@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { paths } from "./paths.ts";
+import { paths, socketTooLong } from "./paths.ts";
 import type { System } from "./system.ts";
 
 /** The agent's launchd label. */
@@ -79,6 +79,9 @@ export function installed(sys: System): boolean {
  */
 export async function install(sys: System, dir: string, retryMs = 250): Promise<string> {
   macOnly(sys);
+  // An agent that would refuse its folder: don't take out the one installed before for it.
+  const tooLong = socketTooLong(paths(dir).socket);
+  if (tooLong !== undefined) throw new Error(tooLong);
   const path = plistPath(sys.home);
   mkdirSync(join(sys.home, "Library", "LaunchAgents"), { recursive: true });
   // launchd opens the agent's log, in Towerline's folder, before it starts the agent: the folder must be there.
@@ -89,7 +92,9 @@ export async function install(sys: System, dir: string, retryMs = 250): Promise<
   // Installed before: take the old one out first (it may not be loaded, which is fine).
   await sys.exec(["launchctl", "bootout", target(sys)]);
   const loaded = await load(sys, path, retryMs);
-  if (loaded === undefined) return `installed: the agent starts with your session (${path})`;
+  if (loaded === undefined) {
+    return `installed: the agent starts with your session (${path}); \`towerline agent status\` says whether it runs`;
+  }
   if (previous === undefined) {
     rmSync(path, { force: true });
     throw new Error(`launchctl couldn't load it: ${loaded}`);

@@ -1,14 +1,29 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import type { AgentInfo } from "./api.ts";
 import { paths } from "./paths.ts";
+
+/** A socket in Towerline's folder that isn't the user's: not their agent, so not talked to. */
+export class ForeignSocket extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ForeignSocket";
+  }
+}
 
 /** Talks to the agent over its socket. */
 export class AgentClient {
   constructor(readonly socket: string) {}
 
-  /** Asks the agent `method path`, with a JSON body when given. Throws when no agent answers, or on `signal`. */
+  /**
+   * Asks the agent `method path`, with a JSON body when given. Throws when no agent answers, or on `signal`, and
+   * without asking when the socket is another user's.
+   */
   request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+    const owner = lstatSync(this.socket, { throwIfNoEntry: false })?.uid;
+    if (owner !== undefined && owner !== process.getuid?.()) {
+      return Promise.reject(new ForeignSocket(`\`${this.socket}\` belongs to another user: it isn't your agent`));
+    }
     return fetch(`http://towerline${path}`, {
       unix: this.socket,
       method,
@@ -22,7 +37,8 @@ export class AgentClient {
     try {
       const res = await this.request("GET", "/v1/agent", undefined, AbortSignal.timeout(timeoutMs));
       return res.ok ? ((await res.json()) as AgentInfo) : undefined;
-    } catch {
+    } catch (error) {
+      if (error instanceof ForeignSocket) throw error;
       return undefined;
     }
   }

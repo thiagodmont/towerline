@@ -147,6 +147,13 @@ describe("the launchd service", () => {
     await expect(install(never, folder(), 1)).rejects.toThrow("no; nor the one installed before: no");
   });
 
+  it("refuses a folder whose agent couldn't serve, before touching what is installed", async () => {
+    const { sys, ran } = mac();
+    await expect(install(sys, join(home, "x".repeat(120)))).rejects.toThrow("past the 103 a socket allows");
+    expect(ran).toEqual([]);
+    expect(existsSync(plistPath(home))).toBe(false);
+  });
+
   it("is macOS's only", async () => {
     const { sys } = mac();
     const linux = { ...sys, platform: "linux" };

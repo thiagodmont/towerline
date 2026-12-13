@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
-import { AgentClient, ensureAgent, selfCommand } from "../src/client.ts";
+import { AgentClient, ensureAgent, ForeignSocket, selfCommand } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -47,6 +47,20 @@ describe("how to start this program again", () => {
 describe("the client", () => {
   it("hears nothing when no agent runs", async () => {
     expect(await new AgentClient(paths(dir).socket).info()).toBeUndefined();
+  });
+
+  it("won't talk to a socket that is another user's", async () => {
+    agents.push(startAgent({ dir }));
+    const getuid = process.getuid as () => number;
+    process.getuid = () => 4242;
+    try {
+      await expect(new AgentClient(paths(dir).socket).info()).rejects.toThrow(ForeignSocket);
+      await expect(ensureAgent(dir, { start: () => {} })).rejects.toThrow(
+        "belongs to another user: it isn't your agent",
+      );
+    } finally {
+      process.getuid = getuid;
+    }
   });
 
   it("uses the agent that runs, without starting another", async () => {

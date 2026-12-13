@@ -36,14 +36,27 @@ export class Queue {
   readonly #onError: (error: unknown) => void;
   #pass: Promise<void> = Promise.resolve();
   #closed = false;
+  /** How long until a failed pass is tried again, doubling while passes fail: a store that comes back is noticed. */
+  readonly #retryMs: number;
+  #retryIn: number;
+  #retry: ReturnType<typeof setTimeout> | undefined;
 
-  /** `onError` hears what made a scheduling pass fail (stderr by default): the next pass runs all the same. */
+  /**
+   * `onError` hears what made a scheduling pass fail (stderr by default). The queue keeps going: a failed pass is
+   * tried again after `retryMs`, then twice as long each time it fails again, up to a minute.
+   */
   constructor(
     store: Store,
-    { slots = 1, onError = report }: { slots?: number; onError?: (error: unknown) => void } = {},
+    {
+      slots = 1,
+      onError = report,
+      retryMs = 1000,
+    }: { slots?: number; onError?: (error: unknown) => void; retryMs?: number } = {},
   ) {
     this.#store = store;
     this.#onError = onError;
+    this.#retryMs = retryMs;
+    this.#retryIn = retryMs;
     this.local = new LocalTarget({
       slots,
       onStart: (job) => {
@@ -144,13 +157,32 @@ export class Queue {
   /** Stops scheduling: what comes after (runs leaving as the agent stops) changes nothing. */
   async close(): Promise<void> {
     this.#closed = true;
+    clearTimeout(this.#retry);
     await this.idle();
   }
 
   #schedule(): void {
     this.#pass = this.#pass
-      .then(() => (this.#closed ? undefined : this.#runPass()))
-      .catch((error: unknown) => this.#onError(error));
+      .then(async () => {
+        if (this.#closed) return;
+        await this.#runPass();
+        this.#retryIn = this.#retryMs;
+      })
+      .catch((error: unknown) => {
+        this.#onError(error);
+        this.#retryLater();
+      });
+  }
+
+  /** Tries the pass again later, once: nothing else may come to ask for one. */
+  #retryLater(): void {
+    if (this.#closed || this.#retry !== undefined) return;
+    this.#retry = setTimeout(() => {
+      this.#retry = undefined;
+      this.#schedule();
+    }, this.#retryIn);
+    this.#retry.unref?.();
+    this.#retryIn = Math.min(this.#retryIn * 2, 60_000);
   }
 
   async #runPass(): Promise<void> {

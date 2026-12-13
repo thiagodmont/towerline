@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, parseEnd, parseRequest } from "./api.ts";
 import type { Job } from "./model.ts";
-import { paths, socketTooLong } from "./paths.ts";
+import { type Paths, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { VERSION } from "./version.ts";
@@ -61,14 +61,27 @@ function takeLock(path: string): Database | undefined {
 
 /**
  * Makes Towerline's folder, or checks the one there: the socket's permissions guard the queue only in a folder that
- * is its user's alone. One of another user's is refused; one of theirs that others can open is closed to them.
+ * is its user's alone. One of another user's is refused, and so is one that others can write to (what is in it can't
+ * be trusted: a file could be another's, or a link elsewhere); one that others can only read is closed to them. The
+ * files the agent opens there must be the user's own, and not links.
  */
-function ownFolder(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const { uid, mode } = statSync(dir);
-  if (uid !== process.getuid?.())
-    throw new Error(`\`${dir}\` belongs to another user: Towerline's folder must be yours`);
-  if ((mode & 0o077) !== 0) chmodSync(dir, 0o700);
+function ownFolder(p: Paths): void {
+  mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+  const { uid, mode } = statSync(p.dir);
+  const me = process.getuid?.();
+  if (uid !== me) throw new Error(`\`${p.dir}\` belongs to another user: Towerline's folder must be yours`);
+  if ((mode & 0o022) !== 0) {
+    throw new Error(
+      `\`${p.dir}\` can be written by other users, so what is in it can't be trusted: check its files, then \`chmod 700\` it`,
+    );
+  }
+  if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
+  for (const file of [p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log]) {
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    if (st !== undefined && (!st.isFile() || st.uid !== me)) {
+      throw new Error(`\`${file}\` isn't a file of yours (a link, or another user's): remove it`);
+    }
+  }
 }
 
 /** Starts the agent on Towerline's folder: the one process that owns the queue (docs/PLAN.md › The local agent). */
@@ -76,7 +89,7 @@ export function startAgent({ dir, slots = 1, heartbeatMs = 15_000 }: AgentOption
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
   if (tooLong !== undefined) throw new Error(tooLong);
-  ownFolder(p.dir);
+  ownFolder(p);
   const lock = takeLock(p.lock);
   if (lock === undefined) throw new AlreadyRunning(`an agent already serves \`${p.dir}\``);
   let store: Store | undefined;

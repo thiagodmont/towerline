@@ -253,6 +253,29 @@ describe("the queue", () => {
     expect(b.kinds().at(-1)).toBe("started");
   });
 
+  it("tries a failed pass again on its own, later, until the store works", async () => {
+    const store = new Store(":memory:");
+    const errors: unknown[] = [];
+    const q = new Queue(store, { onError: (e) => errors.push(e), retryMs: 5 });
+    const [a, b] = [run(), run()];
+    const first = q.submit(request, a.listen);
+    q.submit(request, b.listen);
+    await q.idle();
+    const end = store.end.bind(store);
+    store.end = () => {
+      throw new Error("disk full");
+    };
+    q.leave(first.id);
+    await Bun.sleep(40);
+    // Tried again, with nothing else happening, and failed each time.
+    expect(errors.length).toBeGreaterThan(2);
+    store.end = end;
+    for (let i = 0; i < 100 && b.kinds().at(-1) !== "started"; i++) await Bun.sleep(5);
+    expect(q.get(first.id)?.state).toBe("lost");
+    expect(b.kinds().at(-1)).toBe("started");
+    await q.close();
+  });
+
   it("tells the waiting runs what changed even when a start fails", async () => {
     const store = new Store(":memory:");
     const q = new Queue(store, { onError: () => {} });

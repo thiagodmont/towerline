@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, AlreadyRunning, startAgent } from "../src/agent.ts";
@@ -249,6 +249,16 @@ describe("the agent", () => {
     writeFileSync(paths(dir).lock, "x".repeat(200));
     expect(() => startAgent({ dir })).toThrow(/can't take the agent's lock .* \(remove it if no agent runs\)/);
     rmSync(paths(dir).lock);
+    agent = startAgent({ dir });
+  });
+
+  it("refuses a folder others can write to, and a file of its own there that is a link", () => {
+    chmodSync(dir, 0o777);
+    expect(() => startAgent({ dir })).toThrow("can be written by other users, so what is in it can't be trusted");
+    chmodSync(dir, 0o700);
+    symlinkSync(join(dir, "elsewhere.db"), paths(dir).state);
+    expect(() => startAgent({ dir })).toThrow(`\`${paths(dir).state}\` isn't a file of yours`);
+    rmSync(paths(dir).state);
     agent = startAgent({ dir });
   });
 
