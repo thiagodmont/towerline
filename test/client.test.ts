@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
-import { AgentClient, ensureAgent, ForeignSocket, selfCommand } from "../src/client.ts";
+import { AgentClient, agentEnv, ensureAgent, ForeignSocket, selfCommand } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -41,6 +41,20 @@ describe("how to start this program again", () => {
     expect(selfCommand("/$bunfs/root/towerline", "/usr/local/bin/towerline")).toEqual(["/usr/local/bin/towerline"]);
     expect(selfCommand("B:/~BUN/root/towerline.exe", "C:\\towerline.exe")).toEqual(["C:\\towerline.exe"]);
     expect(selfCommand()).toHaveLength(2);
+  });
+});
+
+describe("an agent started on demand", () => {
+  it("gets what it needs from the environment, and not the rest (a hook's secrets)", () => {
+    expect(
+      agentEnv("/d", { HOME: "/h", PATH: "/bin", XDG_STATE_HOME: "/s", GITHUB_TOKEN: "secret", AWS_KEY: "k" }),
+    ).toEqual({
+      TOWERLINE_HOME: "/d",
+      HOME: "/h",
+      PATH: "/bin",
+      XDG_STATE_HOME: "/s",
+    });
+    expect(agentEnv("/d").TOWERLINE_HOME).toBe("/d");
   });
 });
 

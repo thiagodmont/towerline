@@ -66,7 +66,7 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<void> 
   const child = spawn(program, [...args, "agent"], {
     detached: true,
     stdio: ["ignore", log, log],
-    env: { ...process.env, TOWERLINE_HOME: dir },
+    env: agentEnv(dir),
   });
   child.unref();
   return new Promise((resolve, reject) => {
@@ -79,6 +79,21 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<void> 
       reject(new Error(`couldn't start the agent (\`${self.join(" ")} agent\`): ${error.message}`));
     });
   });
+}
+
+/** What a started agent needs from the environment, and no more: not the secrets a hook was given for its command. */
+const AGENT_ENV = ["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "XDG_STATE_HOME"] as const;
+
+export function agentEnv(
+  dir: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string> {
+  const kept: Record<string, string> = { TOWERLINE_HOME: dir };
+  for (const name of AGENT_ENV) {
+    const value = env[name];
+    if (value !== undefined) kept[name] = value;
+  }
+  return kept;
 }
 
 /**

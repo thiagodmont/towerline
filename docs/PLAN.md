@@ -55,6 +55,8 @@ again.
 - Its state is a SQLite file in the same folder: the jobs, their states and times, and where their logs are.
 - The CLI starts it when it isn't running. `towerline agent install` makes it a launchd service, so it starts with
   the session.
+- Started on demand, it gets only what it needs from the caller's environment (`HOME`, `PATH`, the locale and
+  Towerline's own variables), not the secrets a hook was given for its command.
 - On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
   connected to the agent before it). When it stops, it does the same for the runs still connected to it.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
@@ -109,7 +111,8 @@ The details of `towerline run`:
   the command, its weight 1, its target `local`, and its commit the repository's `HEAD`.
 - **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
   command at once, in the slot already held, instead of waiting for one behind itself: when the agent says that job
-  runs still. A leftover `TOWERLINE_JOB` (its job has ended) waits its turn like any other run.
+  runs still. A leftover `TOWERLINE_JOB` (its job has ended) waits its turn like any other run. When the agent can't
+  say, the run takes the slot as held and says so: queueing behind its own job could wait forever.
 - **The command is the caller's.** `towerline run` runs the command it was given and checked; the agent only gives the
   slot. The agent keeps the command, to show it (`towerline ls`, `status`), in Towerline's folder, which is the user's
   alone.

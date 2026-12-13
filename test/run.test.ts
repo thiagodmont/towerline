@@ -124,6 +124,7 @@ describe("towerline run's arguments", () => {
     const b = { ...a, project: "api", name: "unit", state: "queued" as const };
     expect(behind([a, b])).toBe("web › e2e (running), api › unit (waiting)");
     expect(behind([a, b, a, b, a])).toBe("web › e2e (running), api › unit (waiting), web › e2e (running) and 2 more");
+    expect(behind([{ ...a, project: "x\u001b[2J", name: "a\nb\u009b" }])).toBe("x?[2J › a?b? (running)");
     expect(duration(45_000)).toBe("45 s");
     expect(duration(133_000)).toBe("2 min 13 s");
   });
@@ -163,6 +164,21 @@ describe("towerline run", () => {
     expect((await towerline(inJob(held.id), "--", "sh", "-c", "exit 4")).code).toBe(4);
     expect((await towerline(inJob("j-unknown"), "--", "true")).code).toBe(0);
     expect(agent.queue.list().map((j) => j.state)).toEqual(["passed", "failed", "passed"]);
+  });
+
+  it("runs in the job's slot, saying so, when the agent can't say whether the job runs", async () => {
+    const { sys } = machine();
+    const { code, err } = await towerline(
+      { ...sys, env: { ...sys.env, TOWERLINE_JOB: "j1" } },
+      "--",
+      "sh",
+      "-c",
+      "exit 4",
+    );
+    expect(code).toBe(4);
+    expect(err).toBe(
+      "towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n",
+    );
   });
 
   it("finds a command with no PATH as the command would be found", async () => {

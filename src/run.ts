@@ -107,10 +107,13 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     return RUN_EXIT.failed;
   }
   const dir = folder(sys.env, sys.platform, sys.home);
-  // Run from a job that holds a slot still: waiting for another would wait on itself.
-  if (sys.env.TOWERLINE_JOB && (await stillRunning(dir, sys.env.TOWERLINE_JOB))) {
-    return exitOf(await runChild(command, sys.env, sys, io));
+  // Run from a job that holds a slot still: waiting for another would wait on itself. When the agent can't say,
+  // the slot is taken as held: queueing behind its own job could wait forever, running at once can't.
+  const parent = sys.env.TOWERLINE_JOB ? await jobState(dir, sys.env.TOWERLINE_JOB) : "ended";
+  if (parent === "unknown") {
+    io.err("towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n");
   }
+  if (parent !== "ended") return exitOf(await runChild(command, sys.env, sys, io));
   const request: JobRequest = {
     project: options.project ?? projectOf(sys.cwd),
     name: options.name ?? command.join(" ").slice(0, 80),
@@ -249,8 +252,11 @@ function diskFull(sys: System): string | undefined {
   );
 }
 
-/** Whether the job `id` runs still: a nested run may use its slot only then (a leftover TOWERLINE_JOB may not). */
-async function stillRunning(dir: string, id: string): Promise<boolean> {
+/**
+ * Whether the job `id` runs still, as the agent says: a nested run may use its slot only then. A job that ended, or
+ * that the agent doesn't know (a leftover TOWERLINE_JOB), is `ended`; an agent that doesn't answer, `unknown`.
+ */
+async function jobState(dir: string, id: string): Promise<"running" | "ended" | "unknown"> {
   try {
     const res = await new AgentClient(paths(dir).socket).request(
       "GET",
@@ -258,9 +264,11 @@ async function stillRunning(dir: string, id: string): Promise<boolean> {
       undefined,
       AbortSignal.timeout(2000),
     );
-    return res.ok && ((await res.json()) as { job: Job }).job.state === "running";
+    if (res.status === 404) return "ended";
+    if (!res.ok) return "unknown";
+    return ((await res.json()) as { job: Job }).job.state === "running" ? "running" : "ended";
   } catch {
-    return false;
+    return "unknown";
   }
 }
 
@@ -315,9 +323,14 @@ async function commitOf(sys: System): Promise<{ commit?: string }> {
 export function describe(ahead: readonly Ahead[]): string {
   const named = ahead
     .slice(0, 3)
-    .map((a) => `${a.project} › ${a.name} (${a.state === "running" ? "running" : "waiting"})`)
+    .map((a) => `${printable(a.project)} › ${printable(a.name)} (${a.state === "running" ? "running" : "waiting"})`)
     .join(", ");
   return ahead.length > 3 ? `${named} and ${ahead.length - 3} more` : named;
+}
+
+/** Another job's words, safe to print to this terminal: control characters (escapes, new lines) shown as `?`. */
+function printable(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
 }
 
 /** A wait, in words: "45 s", "2 min 13 s". */
