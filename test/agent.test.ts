@@ -323,10 +323,13 @@ describe("the agent", () => {
     agent = undefined;
     writeFileSync(paths(dir).config, '{"slot": 3}');
     expect(() => startAgent({ dir })).toThrow("has a setting Towerline doesn't know: `slot`");
-    // Refused before it took anything: the next one, with a good file, starts.
+    // It let go of the folder: the next one, with a good file, starts.
     rmSync(paths(dir).config);
     agent = startAgent({ dir });
     expect(await client.info()).toMatchObject({ slots: 1, slotsFrom: "default" });
+    // While it serves, a second agent is told so, whatever the file says now.
+    writeFileSync(paths(dir).config, '{"slot": 3}');
+    expect(() => startAgent({ dir })).toThrow(AlreadyRunning);
   });
 
   it("refuses a folder whose socket path would be too long, and one it can't open, letting go of its lock", () => {

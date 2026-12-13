@@ -66,12 +66,13 @@ export function startAgent({ dir, slots, heartbeatMs = 15_000 }: AgentOptions): 
   const tooLong = socketTooLong(p.socket);
   if (tooLong !== undefined) throw new Error(tooLong);
   ownFolder(p);
-  // Read before anything is taken: a configuration it can't follow, and the agent doesn't start.
-  const config = slots === undefined ? readConfig(p) : { slots, slotsFrom: "option" };
   const lock = takeLock(p.lock);
+  // Another agent serves the folder: that is all a second one needs to know, whatever the configuration says now.
   if (lock === undefined) throw new AlreadyRunning(`an agent already serves \`${p.dir}\``);
   let store: Store | undefined;
   try {
+    // A configuration it can't follow, and the agent doesn't start: it lets go of the lock (below) and says why.
+    const config = slots === undefined ? readConfig(p) : { slots, slotsFrom: "option" };
     // A socket left by an agent that ended without removing it: only the lock's holder may remove it.
     rmSync(p.socket, { force: true });
     store = new Store(p.state);
