@@ -1,0 +1,23 @@
+.gitignore
+  s_47c009958ebb27::t_176ac894feaf2d 1-5
+LICENSE
+  s_47c009958ebb27::t_0e686ff9410291 1-21
+README.md
+  s_47c009958ebb27::t_f6436053e6fb45 1-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "380061c9f324fec11ccc5713e44c201ba8e4ce54",
+  "prompts": {},
+  "sessions": {
+    "s_47c009958ebb27": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0bf2771e-e0c5-46fa-a1bd-636793031617",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
