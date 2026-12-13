@@ -1,0 +1,31 @@
+test/client.test.ts
+  s_e3e3edcd6b45d4::t_340dcfd629eb7e 6,47-57
+  s_e3e3edcd6b45d4::t_c696947e037ddc 58-60
+src/client.ts
+  s_e3e3edcd6b45d4::t_401615c0d319e2 69,84-96
+  s_e3e3edcd6b45d4::t_5ea502cb1befbd 97-98
+test/run.test.ts
+  s_e3e3edcd6b45d4::t_340dcfd629eb7e 127,169-181
+  s_e3e3edcd6b45d4::t_bd0d8672dc0599 182-183
+src/run.ts
+  s_e3e3edcd6b45d4::t_401615c0d319e2 110-114,116,255-259,267-269,271,326,331-333
+  s_e3e3edcd6b45d4::t_db01efb834aefb 334-335
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_58b2d331c1849d 58-59,114-115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7860693a7972446e45232ebc4b7d10a0dc82f59e",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
