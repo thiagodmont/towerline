@@ -68,7 +68,8 @@ export function projectOf(cwd: string): string {
  */
 function unrunnable(program: string, env: System["env"], cwd: string): [string, number] | undefined {
   if (!program.includes("/")) {
-    return Bun.which(program, { PATH: env.PATH ?? "", cwd }) === null
+    // Looked up as the command will be: on its PATH, or with none, on the one a program gets by default.
+    return Bun.which(program, env.PATH === undefined ? { cwd } : { PATH: env.PATH, cwd }) === null
       ? [`command not found: ${program}`, RUN_EXIT.notFound]
       : undefined;
   }
@@ -100,15 +101,15 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     io.err(`towerline run: ${why[0]}\n`);
     return why[1];
   }
-  // Run from a job that already holds a slot: waiting for another would wait on itself.
-  if (sys.env.TOWERLINE_JOB) return exitOf(await runChild(command, sys.env, sys, io));
-  const free = sys.freeBytes(sys.cwd);
-  if (free < MIN_FREE_BYTES) {
-    io.err(
-      `towerline run: only ${Math.floor(free / 1024 ** 2)} MB free on the disk of ${sys.cwd}: ` +
-        "free some space first (a full disk fails the run anyway)\n",
-    );
+  const full = diskFull(sys);
+  if (full !== undefined) {
+    io.err(`towerline run: ${full}\n`);
     return RUN_EXIT.failed;
+  }
+  const dir = folder(sys.env, sys.platform, sys.home);
+  // Run from a job that holds a slot still: waiting for another would wait on itself.
+  if (sys.env.TOWERLINE_JOB && (await stillRunning(dir, sys.env.TOWERLINE_JOB))) {
+    return exitOf(await runChild(command, sys.env, sys, io));
   }
   const request: JobRequest = {
     project: options.project ?? projectOf(sys.cwd),
@@ -118,7 +119,6 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     targets: ["local"],
     ...(await commitOf(sys)),
   };
-  const dir = folder(sys.env, sys.platform, sys.home);
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
   let held = await hold(dir, request, io, sys);
   if (held.kind === "lost") {
@@ -136,7 +136,8 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
       io.err("towerline run: left the queue\n");
       return 128 + signo(held.signal);
     case "started":
-      return runHeld(held, dir, sys, io);
+      // The command run is the one given here and checked above: the agent only gives the slot.
+      return runHeld(held, command, dir, sys, io);
   }
 }
 
@@ -195,7 +196,13 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System): Prom
 }
 
 /** Runs the command of a job that has its slot, then reports how it ended. Its exit code is the run's. */
-async function runHeld(held: Extract<Held, { kind: "started" }>, dir: string, sys: System, io: Io): Promise<number> {
+async function runHeld(
+  held: Extract<Held, { kind: "started" }>,
+  command: readonly string[],
+  dir: string,
+  sys: System,
+  io: Io,
+): Promise<number> {
   // Keep reading the stream (heartbeats) while the command runs; it ends when the agent closes it or goes away.
   const drained = (async () => {
     try {
@@ -204,8 +211,13 @@ async function runHeld(held: Extract<Held, { kind: "started" }>, dir: string, sy
       // The agent went away, or the run hung up: the report below says what that means.
     }
   })();
-  const ended = await runChild(held.job.command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io);
-  const exitCode = ended.code ?? (ended.signal === null ? RUN_EXIT.cannotRun : null);
+  // The disk may have filled while the job waited (the job before it writing): checked again before it starts.
+  const full = diskFull(sys);
+  const ended =
+    full === undefined ? await runChild(command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io) : undefined;
+  if (full !== undefined) io.err(`towerline run: ${full}\n`);
+  const exitCode =
+    ended === undefined ? RUN_EXIT.failed : (ended.code ?? (ended.signal === null ? RUN_EXIT.cannotRun : null));
   try {
     const res = await new AgentClient(paths(dir).socket).request(
       "POST",
@@ -219,7 +231,37 @@ async function runHeld(held: Extract<Held, { kind: "started" }>, dir: string, sy
   }
   held.abort.abort();
   await drained;
-  return exitOf(ended);
+  return ended === undefined ? RUN_EXIT.failed : exitOf(ended);
+}
+
+/** Why the disk the command runs on is too full to start it, or nothing. */
+function diskFull(sys: System): string | undefined {
+  let free: number;
+  try {
+    free = sys.freeBytes(sys.cwd);
+  } catch (error) {
+    return `can't tell how much space is free on the disk of ${sys.cwd}: ${(error as Error).message}`;
+  }
+  if (free >= MIN_FREE_BYTES) return undefined;
+  return (
+    `only ${Math.floor(free / 1024 ** 2)} MB free on the disk of ${sys.cwd}: ` +
+    "free some space first (a full disk fails the run anyway)"
+  );
+}
+
+/** Whether the job `id` runs still: a nested run may use its slot only then (a leftover TOWERLINE_JOB may not). */
+async function stillRunning(dir: string, id: string): Promise<boolean> {
+  try {
+    const res = await new AgentClient(paths(dir).socket).request(
+      "GET",
+      `/v1/jobs/${encodeURIComponent(id)}`,
+      undefined,
+      AbortSignal.timeout(2000),
+    );
+    return res.ok && ((await res.json()) as { job: Job }).job.state === "running";
+  } catch {
+    return false;
+  }
 }
 
 /**

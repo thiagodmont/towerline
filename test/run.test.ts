@@ -151,13 +151,25 @@ describe("towerline run", () => {
     expect(agent.queue.list()).toHaveLength(1);
   });
 
-  it("runs directly when it is already in a job, with no agent", async () => {
+  it("runs directly only in a job that runs still, not with a leftover TOWERLINE_JOB", async () => {
+    agent = startAgent({ dir, slots: 2 });
+    const held = await holdSlot();
     const { sys } = machine();
-    expect(
-      await towerline({ ...sys, env: { ...sys.env, TOWERLINE_JOB: "j1" } }, "--", "sh", "-c", "exit 4"),
-    ).toMatchObject({
-      code: 4,
-    });
+    const inJob = (id: string) => ({ ...sys, env: { ...sys.env, TOWERLINE_JOB: id } });
+    expect((await towerline(inJob(held.id), "--", "sh", "-c", "exit 4")).code).toBe(4);
+    expect(agent.queue.list()).toHaveLength(1);
+    await held.release();
+    // Its job has ended: this one waits its turn like any other.
+    expect((await towerline(inJob(held.id), "--", "sh", "-c", "exit 4")).code).toBe(4);
+    expect((await towerline(inJob("j-unknown"), "--", "true")).code).toBe(0);
+    expect(agent.queue.list().map((j) => j.state)).toEqual(["passed", "failed", "passed"]);
+  });
+
+  it("finds a command with no PATH as the command would be found", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine();
+    const { PATH: _, ...env } = sys.env;
+    expect((await towerline({ ...sys, env }, "--", "sh", "-c", "exit 0")).code).toBe(0);
   });
 
   it("records the commit it runs on, in a git repository", async () => {
@@ -238,12 +250,35 @@ describe("towerline run", () => {
     });
   });
 
-  it("won't start on a disk that is nearly full", async () => {
+  it("won't start on a disk that is nearly full, nested or not", async () => {
     const { sys } = machine({ freeBytes: () => 300 * 1024 ** 2 });
-    expect(await towerline(sys, "--", "true")).toMatchObject({
+    const refused = {
       code: RUN_EXIT.failed,
       err: `towerline run: only 300 MB free on the disk of ${dir}: free some space first (a full disk fails the run anyway)\n`,
+    };
+    expect(await towerline(sys, "--", "true")).toEqual({ ...refused, out: "" });
+    expect(await towerline({ ...sys, env: { ...sys.env, TOWERLINE_JOB: "j1" } }, "--", "true")).toMatchObject(refused);
+    const broken = machine({
+      freeBytes: () => {
+        throw new Error("ENOENT");
+      },
+    }).sys;
+    expect(await towerline(broken, "--", "true")).toMatchObject({
+      code: RUN_EXIT.failed,
+      err: `towerline run: can't tell how much space is free on the disk of ${dir}: ENOENT\n`,
     });
+  });
+
+  it("checks the disk again once it has its slot, and gives the slot back without starting when it filled", async () => {
+    agent = startAgent({ dir });
+    let checks = 0;
+    const { sys } = machine({ freeBytes: () => (++checks === 1 ? MIN_FREE_BYTES * 10 : 300 * 1024 ** 2) });
+    const ran = join(dir, "ran");
+    const { code, err } = await towerline(sys, "--", "sh", "-c", `touch ${ran}`);
+    expect(code).toBe(RUN_EXIT.failed);
+    expect(err).toContain("only 300 MB free");
+    expect(existsSync(ran)).toBe(false);
+    expect(agent.queue.list()[0]).toMatchObject({ state: "failed", exitCode: RUN_EXIT.failed });
   });
 
   it("says when the command can't be started", async () => {

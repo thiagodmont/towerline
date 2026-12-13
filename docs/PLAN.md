@@ -90,7 +90,9 @@ The slot is tied to the open connection between `towerline run` and the agent: w
 is stopped or crashes, the connection closes and the slot is free. A queue can't be left stuck by a run that died.
 
 Before starting, `towerline run` checks free disk space and refuses, saying so, when it is nearly full (a full disk
-took down the runs above): under 1 GiB free on the disk of the folder it runs in.
+took down the runs above): under 1 GiB free on the disk of the folder it runs in. It checks again once it has its
+slot, since the disk may have filled while it waited; then it gives the slot back (the job failed, 125) without
+starting the command.
 
 The details of `towerline run`:
 
@@ -106,7 +108,11 @@ The details of `towerline run`:
 - **Defaults.** The project is the folder name of the git repository it runs in (or of the folder), the job's name is
   the command, its weight 1, its target `local`, and its commit the repository's `HEAD`.
 - **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
-  command at once, in the slot already held, instead of waiting for one behind itself.
+  command at once, in the slot already held, instead of waiting for one behind itself: when the agent says that job
+  runs still. A leftover `TOWERLINE_JOB` (its job has ended) waits its turn like any other run.
+- **The command is the caller's.** `towerline run` runs the command it was given and checked; the agent only gives the
+  slot. The agent keeps the command, to show it (`towerline ls`, `status`), in Towerline's folder, which is the user's
+  alone.
 - **When the agent goes away** while a run waits, the run asks again once (starting an agent), then fails with 125.
   When it goes away while the command runs, the command goes on, and the run exits with its code.
 - **A known limit.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
