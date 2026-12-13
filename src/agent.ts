@@ -20,7 +20,11 @@ export interface AgentOptions {
   dir: string;
   /** The local target's slots. */
   slots?: number;
-  /** How often a waiting or running job's stream says it's alive, in milliseconds. */
+  /**
+   * How often a waiting or running job's stream says it's alive, in milliseconds. Keep it well under the time a
+   * client gives up on a silent stream: Bun's `fetch` does after about 5 minutes of silence (heartbeats keep a stream
+   * open for as long as the job runs).
+   */
   heartbeatMs?: number;
 }
 
