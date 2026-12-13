@@ -1,0 +1,18 @@
+src/model.ts
+  h_5539fd3470b479 1-78
+src/scheduler.ts
+  h_5539fd3470b479 1-41
+src/store.ts
+  h_5539fd3470b479 1-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "150ad9e045068731f49a82412ce7f3e6822dbfb9",
+  "prompts": {},
+  "humans": {
+    "h_5539fd3470b479": {
+      "author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
