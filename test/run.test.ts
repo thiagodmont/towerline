@@ -234,47 +234,6 @@ describe("towerline run", () => {
     expect(said.err).toEndWith("towerline run: canceled while it waited (`towerline cancel`)\n");
   });
 
-  it("doesn't queue its job again when its stream broke because the job was canceled", async () => {
-    const info = { api: 1, version: "0.0.1", pid: 7, startedAt: 1, slots: 1, running: 1, queued: 1 };
-    const job = { id: "j1", project: "p", name: "n", command: ["true"], state: "queued" };
-    let state = "queued";
-    let submitted = 0;
-    const server = Bun.serve({
-      unix: paths(dir).socket,
-      fetch(req) {
-        const path = new URL(req.url).pathname;
-        if (path === "/v1/agent") return Response.json(info);
-        if (path === "/v1/jobs/j1") return Response.json({ job: { ...job, state } });
-        submitted++;
-        // Queued, then the stream ends before the run hears the job was canceled.
-        const line = `${JSON.stringify({ event: "queued", job, ahead: [], token: "t" })}\n`;
-        return new Response(
-          new ReadableStream({
-            start(c) {
-              c.enqueue(new TextEncoder().encode(line));
-              setTimeout(() => c.close(), 50);
-            },
-          }),
-        );
-      },
-    });
-    try {
-      const { sys } = machine();
-      state = "canceled";
-      expect(await towerline(sys, "--", "true")).toMatchObject({
-        code: 143,
-        err: "towerline run: canceled while it waited (`towerline cancel`)\n",
-      });
-      expect(submitted).toBe(1);
-      // Not canceled: the stream just broke. It asks again, once.
-      state = "queued";
-      expect((await towerline(sys, "--", "true")).code).toBe(RUN_EXIT.failed);
-      expect(submitted).toBe(3);
-    } finally {
-      server.stop(true);
-    }
-  });
-
   it("stops its command, and what the command started, when its running job is canceled", async () => {
     agent = startAgent({ dir });
     const { sys } = machine();

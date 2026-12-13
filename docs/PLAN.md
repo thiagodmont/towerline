@@ -131,14 +131,15 @@ The details of `towerline run`:
   slot. The agent keeps the command, to show it (`towerline ls`, `status`), in Towerline's folder, which is the user's
   alone.
 - **When the agent goes away** while a run waits, the run asks again once (starting an agent), then fails with 125.
-  Not when the same agent still answers and says the job was canceled: a cancel it didn't hear isn't undone.
   When it goes away while the command runs, the command goes on, and the run exits with its code.
 - **Known limits.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
   command, which goes on without a slot. The processes a command started are found with `ps`, just before they are
   signaled; without `ps`, only the command itself is. One that left the command's tree (a daemon) or started after
   that isn't, and the slot is free once the command itself ends. A command that ignores SIGTERM isn't killed: its job stays running, and
   `towerline cancel` says it is still stopping. A cancel that comes as the command ends counts the job `canceled`,
-  whatever its exit code.
+  whatever its exit code. A run whose stream breaks just as its waiting job is canceled (it hears `canceled` on that
+  stream, before it closes, otherwise) takes the break for the agent going away and queues the command again, as a
+  new job: `ls` shows it, to cancel again. Telling the two apart would need the agent to keep why a job was canceled.
 
 ## Cloud targets (later)
 

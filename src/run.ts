@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { constants as os } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type { AgentInfo, Ahead, Event } from "./api.ts";
+import type { Ahead, Event } from "./api.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import type { Job, JobRequest } from "./model.ts";
@@ -124,7 +124,6 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
   };
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
   let held = await hold(dir, request, io, sys);
-  if (held.kind === "lost" && (await canceledMeanwhile(dir, held))) held = { kind: "canceled" };
   if (held.kind === "lost") {
     io.err(`towerline run: the agent went away (${held.why}): asking again\n`);
     held = await hold(dir, request, io, sys);
@@ -152,21 +151,17 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
 type Held =
   | { kind: "started"; job: Job; token: string; abort: AbortController; rest: AsyncGenerator<Event, void> }
   | { kind: "refused"; why: string }
-  /** The agent went away, or its stream broke: with the job it had queued, and that agent, when known. */
-  | { kind: "lost"; why: string; job?: string; agent?: AgentInfo }
+  | { kind: "lost"; why: string }
   | { kind: "left"; signal: StopSignal }
   | { kind: "canceled" };
 
 /** Queues the job and waits for its slot, saying who it waits behind. A stop signal while it waits leaves the queue. */
 async function hold(dir: string, request: JobRequest, io: Io, sys: System): Promise<Held> {
-  let agent: AgentInfo;
   try {
-    agent = await ensureAgent(dir, { self: sys.self });
+    await ensureAgent(dir, { self: sys.self });
   } catch (error) {
     return { kind: "lost", why: (error as Error).message };
   }
-  let job: string | undefined;
-  const lost = (why: string): Held => ({ kind: "lost", why, agent, ...(job === undefined ? {} : { job }) });
   const abort = new AbortController();
   let left: StopSignal | undefined;
   const off = sys.onSignal((signal) => {
@@ -185,10 +180,7 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System): Prom
     let told = "";
     for (let next = await stream.next(); !next.done; next = await stream.next()) {
       const event = next.value;
-      if (event.event === "queued") {
-        token = event.token;
-        job = event.job.id;
-      }
+      if (event.event === "queued") token = event.token;
       if (event.event === "queued" || event.event === "waiting") {
         const behind = describe(event.ahead);
         if (behind !== "" && behind !== told) {
@@ -203,34 +195,12 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System): Prom
         return { kind: "started", job: event.job, token, abort, rest: stream };
       }
     }
-    return lost("its stream ended");
+    return { kind: "lost", why: "its stream ended" };
   } catch (error) {
     if (left !== undefined) return { kind: "left", signal: left };
-    return lost((error as Error).message);
+    return { kind: "lost", why: (error as Error).message };
   } finally {
     off();
-  }
-}
-
-/**
- * Whether a job whose stream broke was canceled meanwhile (`towerline cancel`), the run not having heard it: then it
- * mustn't be queued again. Only when the same agent answers: one started since cancels the jobs it found waiting.
- */
-async function canceledMeanwhile(dir: string, held: Extract<Held, { kind: "lost" }>): Promise<boolean> {
-  if (held.job === undefined || held.agent === undefined) return false;
-  try {
-    const client = new AgentClient(paths(dir).socket);
-    const now = await client.info();
-    if (now?.pid !== held.agent.pid || now.startedAt !== held.agent.startedAt) return false;
-    const res = await client.request(
-      "GET",
-      `/v1/jobs/${encodeURIComponent(held.job)}`,
-      undefined,
-      AbortSignal.timeout(2000),
-    );
-    return res.ok && ((await res.json()) as { job: Job }).job.state === "canceled";
-  } catch {
-    return false;
   }
 }
 
