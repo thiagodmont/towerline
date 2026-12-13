@@ -117,8 +117,9 @@ The details of `towerline run`:
 - **Signals.** Ctrl-C (SIGINT) or SIGTERM while it waits leaves the queue. While the command runs, `towerline run`
   waits for it: SIGTERM and SIGHUP are passed on to the command and every process it started (a shell's commands
   would go on without their shell otherwise), SIGINT isn't (a Ctrl-C in the terminal reaches the command already).
-- **Canceled** (`towerline cancel`): while it waits, it leaves; while the command runs, it stops the command as
-  SIGTERM would. Either way it exits with 143, as a command stopped by SIGTERM does.
+- **Canceled** (`towerline cancel`): while it waits, it leaves, with 143 (as a command stopped by SIGTERM). While the
+  command runs, it sends the command SIGTERM, as above, and exits with the command's code: 143 when SIGTERM stopped
+  it.
 - **Defaults.** The project is the folder name of the git repository it runs in (or of the folder), the job's name is
   the command, its weight 1, its target `local`, and its commit the repository's `HEAD`.
 - **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
@@ -130,8 +131,11 @@ The details of `towerline run`:
   alone.
 - **When the agent goes away** while a run waits, the run asks again once (starting an agent), then fails with 125.
   When it goes away while the command runs, the command goes on, and the run exits with its code.
-- **A known limit.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
-  command, which goes on without a slot.
+- **Known limits.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
+  command, which goes on without a slot. The processes a command started are found with `ps`; without `ps`, only
+  the command itself is signaled. A command that ignores SIGTERM isn't killed: its job stays running, and
+  `towerline cancel` says it is still stopping. A cancel that comes as the command ends counts the job `canceled`,
+  whatever its exit code.
 
 ## Cloud targets (later)
 

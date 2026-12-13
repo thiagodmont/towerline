@@ -39,11 +39,21 @@ export interface Child {
   kill(signal: StopSignal): void;
 }
 
-/** The processes below `pid` (its children, theirs, and so on), from `ps`, as they are now. */
-export function descendants(pid: number): number[] {
-  const ps = Bun.spawnSync(["ps", "-A", "-o", "pid=", "-o", "ppid="]);
+/**
+ * The processes below `pid` (its children, theirs, and so on), from `ps`, as they are now; none when `ps` can't say
+ * (a machine without it): then only `pid` itself is signaled.
+ */
+export function descendants(pid: number, ps: readonly string[] = ["ps", "-A", "-o", "pid=", "-o", "ppid="]): number[] {
+  let listed: string;
+  try {
+    const result = Bun.spawnSync([...ps], { stderr: "ignore" });
+    if (result.exitCode !== 0) return [];
+    listed = result.stdout.toString();
+  } catch {
+    return [];
+  }
   const children = new Map<number, number[]>();
-  for (const line of ps.stdout.toString().split("\n")) {
+  for (const line of listed.split("\n")) {
     const [child, parent] = line.trim().split(/\s+/).map(Number);
     if (child === undefined || parent === undefined || Number.isNaN(parent)) continue;
     children.set(parent, [...(children.get(parent) ?? []), child]);

@@ -76,6 +76,9 @@ describe("the real system, for towerline run", () => {
     for (const end = Date.now() + 2000; alive(below[0] as number) && Date.now() < end; ) await Bun.sleep(20);
     expect(alive(below[0] as number)).toBe(false);
     expect(descendants(2 ** 22 + 12345)).toEqual([]);
+    // Without `ps` (or when it fails), none are known: the command itself is still signaled.
+    expect(descendants(process.pid, ["no-such-ps-xyz"])).toEqual([]);
+    expect(descendants(process.pid, ["sh", "-c", "exit 1"])).toEqual([]);
   });
 });
 

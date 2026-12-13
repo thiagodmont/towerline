@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
-import type { Io } from "./cli.ts";
+import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
 import { FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
@@ -37,7 +37,7 @@ export async function command(
     io.err(
       `towerline ${name}: ${unknown === undefined ? "" : `unknown option \`${unknown}\`; `}usage: towerline ${usage[name]}\n`,
     );
-    return 2;
+    return EXIT.usage;
   }
   const call: Call = { args, io, client: new AgentClient(paths(folder(sys.env, sys.platform, sys.home)).socket) };
   try {
@@ -49,7 +49,7 @@ export async function command(
     return await cancel(call, job, cancelWaitMs);
   } catch (error) {
     io.err(`towerline ${name}: ${(error as Error).message}\n`);
-    return 1;
+    return EXIT.error;
   }
 }
 
@@ -60,12 +60,12 @@ async function ls({ args, io, client }: Call): Promise<number> {
     info === undefined ? [] : (await answer<{ jobs: Job[] }>(client, "GET", "/v1/jobs?state=queued,running")).jobs;
   const view = lsView(info, jobs);
   io.out(args.includes("--json") ? `${JSON.stringify(view)}\n` : lsText(view, Date.now()));
-  return 0;
+  return EXIT.ok;
 }
 
 function status({ args, io }: Call, job: Job): number {
   io.out(args.includes("--json") ? `${JSON.stringify(statusView(job))}\n` : statusText(job, Date.now()));
-  return 0;
+  return EXIT.ok;
 }
 
 /**
@@ -75,21 +75,21 @@ function status({ args, io }: Call, job: Job): number {
 async function logs({ args, io, client }: Call, job: Job): Promise<number> {
   if (job.log === null) {
     io.err(`towerline logs: job \`${job.id}\` keeps no log: a local job's output stays in the terminal that ran it\n`);
-    return 1;
+    return EXIT.error;
   }
   if (!job.log.startsWith("/")) {
     io.out(`${job.log}\n`);
-    return 0;
+    return EXIT.ok;
   }
   if (!existsSync(job.log)) {
     io.err(`towerline logs: job \`${job.id}\`'s log \`${job.log}\` isn't there\n`);
-    return 1;
+    return EXIT.error;
   }
   const follow = args.includes("--follow") || args.includes("-f");
   let at = 0;
   for (let current = job; ; ) {
     at = copy(job.log, at, io);
-    if (!follow || FINAL.has(current.state)) return 0;
+    if (!follow || FINAL.has(current.state)) return EXIT.ok;
     await Bun.sleep(250);
     current = (await answer<{ job: Job }>(client, "GET", `/v1/jobs/${encodeURIComponent(job.id)}`)).job;
   }
@@ -122,12 +122,12 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
   }
   if (!res.ok) {
     io.err(`towerline cancel: ${body.error}\n`);
-    return 1;
+    return EXIT.error;
   }
   let current = body.job as Job;
   if (current.state === "canceled") {
     io.out(`canceled ${job.id} (it was waiting)\n`);
-    return 0;
+    return EXIT.ok;
   }
   io.err(`towerline cancel: asked ${job.id} to stop\n`);
   for (const until = Date.now() + waitMs; !FINAL.has(current.state) && Date.now() < until; ) {
@@ -136,20 +136,20 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
   }
   if (!FINAL.has(current.state)) {
     io.out(`${job.id} is still stopping\n`);
-    return 1;
+    return EXIT.error;
   }
   io.out(`${current.state} ${job.id}\n`);
-  return 0;
+  return EXIT.ok;
 }
 
 /**
- * The job `ref` names: its id, or the start of one id (the agent's jobs are asked). Or the exit code, said: 1 when
- * there is none (or no agent), 2 when the start names several.
+ * The job `ref` names: its id, or the start of one id (the agent's jobs are asked). Or the exit code, said: an error
+ * when there is none (or no agent), a usage mistake when the start names several.
  */
 async function findJob({ io, client }: Call, ref: string): Promise<Job | number> {
   if ((await client.info()) === undefined) {
     io.err(`towerline: no agent runs, so there is no job \`${ref}\`\n`);
-    return 1;
+    return EXIT.error;
   }
   const { jobs } = await answer<{ jobs: Job[] }>(client, "GET", "/v1/jobs");
   const exact = jobs.find((j) => j.id === ref);
@@ -158,10 +158,10 @@ async function findJob({ io, client }: Call, ref: string): Promise<Job | number>
   if (matching.length === 1) return matching[0] as Job;
   if (matching.length === 0) {
     io.err(`towerline: no job \`${ref}\`\n`);
-    return 1;
+    return EXIT.error;
   }
   io.err(`towerline: \`${ref}\` starts ${matching.length} jobs' ids: give more of it\n`);
-  return 2;
+  return EXIT.usage;
 }
 
 /** Asks the agent, and says its answer; throws its error. */

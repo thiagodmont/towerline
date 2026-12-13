@@ -167,7 +167,7 @@ export function statusText(job: Job, now: number): string {
   const ago = (t: number) => `${duration(now - t)} ago`;
   const rows: [string, string][] = [["state", stateLine(job, now)]];
   rows.push(["command", printable(job.command.join(" "))]);
-  if (job.commit !== undefined) rows.push(["commit", job.commit]);
+  if (job.commit !== undefined) rows.push(["commit", printable(job.commit)]);
   if (job.weight !== 1) rows.push(["weight", String(job.weight)]);
   rows.push(["queued", ago(job.createdAt)]);
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);
