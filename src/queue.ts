@@ -1,0 +1,212 @@
+import type { Ahead, Event } from "./api.ts";
+import { invalid, type Job, type JobRequest, LocalTarget, type Target } from "./model.ts";
+import { schedule } from "./scheduler.ts";
+import { MoveRefused, type Store } from "./store.ts";
+
+/** A request the queue won't take, and why. */
+export class Refused extends Error {}
+
+/** Something a job's run is told. */
+export type Listener = (event: Event) => void;
+
+/**
+ * The queue the agent owns: its store, its targets and the runs waiting on it. Every change (a job in, a job's end, a
+ * run gone) is followed by a scheduling pass; the passes run one at a time, so no slot is handed out twice.
+ */
+export class Queue {
+  readonly local: LocalTarget;
+  readonly #targets: readonly Target[];
+  readonly #store: Store;
+  /** The runs connected to the agent, by job. */
+  readonly #listeners = new Map<string, Listener>();
+  /** Who each waiting run was last told it waits behind. */
+  readonly #told = new Map<string, string>();
+  readonly #onError: (error: unknown) => void;
+  #pass: Promise<void> = Promise.resolve();
+  #closed = false;
+
+  /** `onError` hears what made a scheduling pass fail (stderr by default): the next pass runs all the same. */
+  constructor(
+    store: Store,
+    { slots = 1, onError = report }: { slots?: number; onError?: (error: unknown) => void } = {},
+  ) {
+    this.#store = store;
+    this.#onError = onError;
+    this.local = new LocalTarget({
+      slots,
+      onStart: (job) => {
+        if (!this.#listeners.has(job.id)) throw new Error(`the run of job \`${job.id}\` is gone`);
+      },
+    });
+    this.#targets = [this.local];
+  }
+
+  /** Ends what no one is left for, from before the agent started (`Store.abandon`). */
+  recover(): Job[] {
+    return this.#store.abandon();
+  }
+
+  /** Why the queue won't take `request`, or nothing. */
+  check(request: JobRequest): string | undefined {
+    return invalid(request, this.#targets);
+  }
+
+  /** Queues a job for a run that `listen`s for its events until it `leave`s. */
+  submit(request: JobRequest, listen: Listener): Job {
+    const why = this.check(request);
+    if (why !== undefined) throw new Refused(why);
+    const job = this.#store.add(request);
+    this.#listeners.set(job.id, listen);
+    const ahead = this.#ahead(job, this.#store.list("queued", "running"));
+    this.#told.set(job.id, key(ahead));
+    listen({ event: "queued", job, ahead });
+    this.#schedule();
+    return job;
+  }
+
+  /** A run says how its command ended: passed with exit code 0, failed otherwise. */
+  end(id: string, exitCode: number | null): Job {
+    const job = this.#store.get(id);
+    if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
+    if (job.state !== "running") throw new MoveRefused(`job \`${id}\` is ${job.state}: only a running job ends`);
+    const state = exitCode === 0 ? "passed" : "failed";
+    this.local.ended(job, { state, exitCode });
+    const ended = this.#store.end(id, state, exitCode);
+    this.local.forget(job);
+    this.#listeners.get(id)?.({ event: "ended", job: ended });
+    this.#listeners.delete(id);
+    this.#schedule();
+    return ended;
+  }
+
+  /** A run's connection closed. A job it was waiting for is canceled; one it ran without saying how it ended, lost. */
+  leave(id: string): void {
+    this.#listeners.delete(id);
+    this.#told.delete(id);
+    if (this.#closed) return;
+    const job = this.#store.get(id);
+    if (job?.state === "queued") this.#store.end(id, "canceled");
+    else if (job?.state === "running") {
+      this.local.ended(job, { state: "lost", exitCode: null });
+      this.#store.end(id, "lost");
+      this.local.forget(job);
+    } else return;
+    this.#schedule();
+  }
+
+  /** Every job, in the order they came. */
+  list(): Job[] {
+    return this.#store.list();
+  }
+
+  get(id: string): Job | undefined {
+    return this.#store.get(id);
+  }
+
+  /** Waits until no scheduling pass is left, counting those a pass asks for. */
+  async idle(): Promise<void> {
+    let pass: Promise<void>;
+    do {
+      pass = this.#pass;
+      await pass;
+    } while (pass !== this.#pass);
+  }
+
+  /** Stops scheduling: what comes after (runs leaving as the agent stops) changes nothing. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    await this.idle();
+  }
+
+  #schedule(): void {
+    this.#pass = this.#pass
+      .then(() => (this.#closed ? undefined : this.#runPass()))
+      .catch((error: unknown) => this.#onError(error));
+  }
+
+  async #runPass(): Promise<void> {
+    let freed = false;
+    for (const start of schedule(this.#store.list("queued", "running"), this.#targets)) {
+      const job = this.#store.get(start.job);
+      const target = this.#targets.find((t) => t.name === start.target);
+      if (job?.state !== "queued" || target === undefined) continue;
+      let log: string | null;
+      try {
+        ({ log } = await target.start(job));
+      } catch {
+        // Its run is gone: it waits for no one.
+        if (this.#store.get(job.id)?.state === "queued") this.#store.end(job.id, "canceled");
+        this.#listeners.delete(job.id);
+        freed = true;
+        continue;
+      }
+      // Its run may have gone while the target started it: then it started for no one.
+      if (this.#store.get(job.id)?.state !== "queued") {
+        await this.#undo(target, job);
+        freed = true;
+        continue;
+      }
+      let running: Job;
+      try {
+        running = this.#store.start(job.id, target.name, log);
+      } catch (error) {
+        // Not kept as started (a full disk, say): the job stays queued for the next pass.
+        await this.#undo(target, job);
+        throw error;
+      }
+      this.#told.delete(job.id);
+      this.#listeners.get(job.id)?.({ event: "started", job: running });
+    }
+    // A job that couldn't start leaves room for the next: look again.
+    if (freed) this.#schedule();
+    else this.#tellWaiting();
+  }
+
+  /** Takes back a start the queue couldn't keep. */
+  async #undo(target: Target, job: Job): Promise<void> {
+    await target.cancel(job);
+    if (target === this.local) {
+      this.local.ended(job, { state: "canceled", exitCode: null });
+      this.local.forget(job);
+    }
+  }
+
+  /** Tells each waiting run who it waits behind, when that changed. */
+  #tellWaiting(): void {
+    const jobs = this.#store.list("queued", "running");
+    for (const job of jobs) {
+      const listen = this.#listeners.get(job.id);
+      if (job.state !== "queued" || listen === undefined) continue;
+      const ahead = this.#ahead(job, jobs);
+      if (this.#told.get(job.id) === key(ahead)) continue;
+      this.#told.set(job.id, key(ahead));
+      listen({ event: "waiting", ahead });
+    }
+  }
+
+  /** The jobs `job` waits behind: running on a target it lists, or queued before it for one. */
+  #ahead(job: Job, jobs: readonly Job[]): Ahead[] {
+    const ahead: Ahead[] = [];
+    let before = true;
+    for (const other of jobs) {
+      if (other.id === job.id) {
+        before = false;
+        continue;
+      }
+      const behind =
+        other.state === "running"
+          ? other.target !== null && job.targets.includes(other.target)
+          : before && other.targets.some((t) => job.targets.includes(t));
+      if (behind) ahead.push({ id: other.id, project: other.project, name: other.name, state: other.state });
+    }
+    return ahead;
+  }
+}
+
+function report(error: unknown): void {
+  console.error(`towerline agent: a scheduling pass failed: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+function key(ahead: readonly Ahead[]): string {
+  return ahead.map((a) => `${a.id}:${a.state}`).join(",");
+}

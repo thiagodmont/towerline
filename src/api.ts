@@ -1,0 +1,75 @@
+import type { Job, JobRequest, JobState } from "./model.ts";
+
+/**
+ * The agent's API version: every path starts with `/v{API}`. A change that breaks a client gets a new version, and
+ * the old one keeps working while released clients use it.
+ */
+export const API = 1;
+
+/** What `GET /v1/agent` says about the agent. */
+export interface AgentInfo {
+  api: number;
+  version: string;
+  pid: number;
+  startedAt: number;
+  /** The local target's slots. */
+  slots: number;
+  running: number;
+  queued: number;
+}
+
+/** A job that one waits behind: running on a target it wants, or queued before it for one. */
+export interface Ahead {
+  id: string;
+  project: string;
+  name: string;
+  state: JobState;
+}
+
+/**
+ * What `POST /v1/jobs` streams, one JSON object a line, while its connection stays open. The connection is the job's
+ * hold on its slot: when it closes without an end reported, a queued job is `canceled` and a running one `lost`.
+ */
+export type Event =
+  /** The job is in the queue, behind these. */
+  | { event: "queued"; job: Job; ahead: Ahead[] }
+  /** Who it waits behind changed. */
+  | { event: "waiting"; ahead: Ahead[] }
+  /** It has its slot: run the command now. */
+  | { event: "started"; job: Job }
+  /** Its end was reported (`POST /v1/jobs/{id}/end`); the stream ends after this. */
+  | { event: "ended"; job: Job }
+  /** Nothing new: sent now and then so a silent wait doesn't look like a dead connection. */
+  | { event: "heartbeat" };
+
+/** A job request as it comes over the socket, checked: the request, or why it can't be one. */
+export function parseRequest(body: unknown): JobRequest | string {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return "a job request is a JSON object";
+  const b = body as Record<string, unknown>;
+  if (typeof b.project !== "string") return "`project` is a string";
+  if (typeof b.name !== "string") return "`name` is a string";
+  if (b.commit !== undefined && typeof b.commit !== "string") return "`commit` is a string";
+  if (!isStrings(b.command)) return "`command` is a list of strings";
+  if (b.weight !== undefined && typeof b.weight !== "number") return "`weight` is a number";
+  if (b.targets !== undefined && !isStrings(b.targets)) return "`targets` is a list of strings";
+  return {
+    project: b.project,
+    name: b.name,
+    ...(b.commit === undefined ? {} : { commit: b.commit }),
+    command: b.command,
+    weight: b.weight ?? 1,
+    targets: b.targets ?? ["local"],
+  };
+}
+
+/** An end report (`{"exitCode": 0}`; `null` for a command stopped by a signal): its exit code, or why it isn't one. */
+export function parseEnd(body: unknown): { exitCode: number | null } | string {
+  if (typeof body !== "object" || body === null || !("exitCode" in body)) return "an end report has an `exitCode`";
+  const { exitCode } = body as { exitCode: unknown };
+  if (exitCode !== null && !Number.isInteger(exitCode)) return "`exitCode` is a whole number, or null";
+  return { exitCode: exitCode as number | null };
+}
+
+function isStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}

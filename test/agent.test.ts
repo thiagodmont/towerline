@@ -1,0 +1,244 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, AlreadyRunning, startAgent } from "../src/agent.ts";
+import type { Event } from "../src/api.ts";
+import { AgentClient } from "../src/client.ts";
+import { paths } from "../src/paths.ts";
+import { Store } from "../src/store.ts";
+import { VERSION } from "../src/version.ts";
+
+const job = { project: "web", name: "e2e", command: ["pnpm", "e2e"] };
+
+/** A run connected to the agent: the events of its job, one at a time, and a way to hang up. */
+class Run {
+  readonly #reader: { read(): Promise<{ value?: Uint8Array | undefined; done: boolean }> };
+  readonly #abort: AbortController;
+  #buffer = "";
+  constructor(res: Response, abort: AbortController) {
+    this.#reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    this.#abort = abort;
+  }
+
+  /** The next event that isn't a heartbeat, or nothing once the stream ends. */
+  async next(heartbeats = false): Promise<Event | undefined> {
+    for (;;) {
+      while (!this.#buffer.includes("\n")) {
+        const { value, done } = await this.#reader.read();
+        if (done) return undefined;
+        this.#buffer += new TextDecoder().decode(value);
+      }
+      const at = this.#buffer.indexOf("\n");
+      const event = JSON.parse(this.#buffer.slice(0, at)) as Event;
+      this.#buffer = this.#buffer.slice(at + 1);
+      if (heartbeats || event.event !== "heartbeat") return event;
+    }
+  }
+
+  hangUp(): void {
+    this.#abort.abort();
+  }
+}
+
+let dir: string;
+let agent: Agent | undefined;
+let client: AgentClient;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-"));
+  client = new AgentClient(paths(dir).socket);
+});
+afterEach(async () => {
+  await agent?.stop();
+  agent = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function submit(body: unknown = job): Promise<Run> {
+  const abort = new AbortController();
+  const res = await fetch("http://towerline/v1/jobs", {
+    unix: paths(dir).socket,
+    method: "POST",
+    body: JSON.stringify(body),
+    signal: abort.signal,
+  });
+  expect(res.status).toBe(200);
+  return new Run(res, abort);
+}
+
+async function until(check: () => boolean, ms = 2000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await Bun.sleep(5);
+  }
+}
+
+describe("the agent", () => {
+  it("says who it is, on a socket only its user can open, in a folder it makes for its user alone", async () => {
+    const home = join(dir, "home");
+    agent = startAgent({ dir: home, slots: 2 });
+    const info = await new AgentClient(paths(home).socket).info();
+    expect(info).toMatchObject({ api: 1, version: VERSION, pid: process.pid, slots: 2, running: 0 });
+    expect(statSync(paths(home).socket).mode & 0o777).toBe(0o600);
+    expect(statSync(home).mode & 0o777).toBe(0o700);
+  });
+
+  it("queues a job, starts it, and ends it as its run reports, then closes the stream", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    const queued = await run.next();
+    expect(queued).toMatchObject({ event: "queued", job: { ...job, state: "queued", weight: 1 }, ahead: [] });
+    const id = (queued as { job: { id: string } }).job.id;
+    expect(await run.next()).toMatchObject({ event: "started", job: { id, state: "running", target: "local" } });
+    expect((await client.info())?.running).toBe(1);
+    const res = await client.request("POST", `/v1/jobs/${id}/end`, { exitCode: 0 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ job: { id, state: "passed", exitCode: 0 } });
+    expect(await run.next()).toMatchObject({ event: "ended", job: { id, state: "passed" } });
+    expect(await run.next()).toBeUndefined();
+    expect(await (await client.request("GET", `/v1/jobs/${id}`)).json()).toMatchObject({ job: { state: "passed" } });
+    expect(await (await client.request("GET", "/v1/jobs")).json()).toMatchObject({ jobs: [{ id, state: "passed" }] });
+  });
+
+  it("keeps a second run waiting, behind the first, and cancels it when it hangs up", async () => {
+    agent = startAgent({ dir });
+    const first = await submit();
+    await first.next();
+    await first.next();
+    const second = await submit({ ...job, name: "unit" });
+    const queued = await second.next();
+    expect(queued).toMatchObject({ event: "queued", ahead: [{ name: "e2e", state: "running" }] });
+    second.hangUp();
+    const id = (queued as { job: { id: string } }).job.id;
+    await until(() => agent?.queue.get(id)?.state === "canceled");
+  });
+
+  it("counts a run that hangs up without reporting as lost, and gives its slot to the next", async () => {
+    agent = startAgent({ dir });
+    const first = await submit();
+    const id = ((await first.next()) as { job: { id: string } }).job.id;
+    await first.next();
+    const second = await submit();
+    await second.next();
+    first.hangUp();
+    expect(await second.next()).toMatchObject({ event: "started" });
+    expect(agent.queue.get(id)).toMatchObject({ state: "lost", exitCode: null });
+  });
+
+  it("counts a run whose process is killed as lost", async () => {
+    agent = startAgent({ dir });
+    const script = join(dir, "hold.ts");
+    writeFileSync(
+      script,
+      `const res = await fetch("http://towerline/v1/jobs", { unix: ${JSON.stringify(paths(dir).socket)}, method: "POST", body: ${JSON.stringify(JSON.stringify(job))} });
+       const reader = res.body.getReader();
+       await reader.read();
+       console.log("held");
+       await Bun.sleep(60_000);`,
+    );
+    const proc = Bun.spawn([process.execPath, script], { stdout: "pipe" });
+    const reader = proc.stdout.getReader();
+    await reader.read();
+    await until(() => agent?.queue.list()[0]?.state === "running");
+    proc.kill("SIGKILL");
+    await proc.exited;
+    await until(() => agent?.queue.list()[0]?.state === "lost");
+  });
+
+  it("sends a heartbeat while a job waits", async () => {
+    agent = startAgent({ dir, heartbeatMs: 20 });
+    const run = await submit();
+    await run.next();
+    await run.next();
+    expect(await run.next(true)).toEqual({ event: "heartbeat" });
+  });
+
+  it(
+    "keeps a silent stream open past Bun's idle timeout (10 s)",
+    async () => {
+      agent = startAgent({ dir, heartbeatMs: 60_000 });
+      const first = await submit();
+      const id = ((await first.next()) as { job: { id: string } }).job.id;
+      await first.next();
+      await Bun.sleep(11_000);
+      expect(agent.queue.get(id)?.state).toBe("running");
+      await client.request("POST", `/v1/jobs/${id}/end`, { exitCode: 1 });
+      expect(await first.next()).toMatchObject({ event: "ended", job: { state: "failed" } });
+    },
+    { timeout: 20_000 },
+  );
+
+  it("answers a mistaken request with what was wrong", async () => {
+    agent = startAgent({ dir });
+    const res = (method: string, path: string, body?: unknown) => client.request(method, path, body);
+    const expectError = async (r: Promise<Response>, status: number, error: string) => {
+      const got = await r;
+      expect(got.status).toBe(status);
+      expect(((await got.json()) as { error: string }).error).toContain(error);
+    };
+    await expectError(res("POST", "/v1/jobs", { name: "n" }), 400, "`project` is a string");
+    await expectError(res("POST", "/v1/jobs", { ...job, targets: ["mars"] }), 400, "no target is called `mars`");
+    await expectError(res("POST", "/v1/jobs", { ...job, weight: 2 }), 400, "no target it lists has room");
+    await expectError(res("GET", "/v1/jobs/nope"), 404, "no such job");
+    await expectError(res("POST", "/v1/jobs/nope/end", { exitCode: 0 }), 404, "no such job");
+    await expectError(res("GET", "/v2/agent"), 404, "this agent serves API v1");
+    await expectError(res("POST", "/v1/agent"), 405, "use GET");
+    await expectError(res("DELETE", "/v1/jobs"), 405, "use GET, POST");
+    await expectError(res("POST", "/v1/jobs/x"), 405, "use GET");
+    await expectError(res("GET", "/v1/jobs/x/end"), 405, "use POST");
+    const run = await submit();
+    const id = ((await run.next()) as { job: { id: string } }).job.id;
+    await run.next();
+    await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: "0" }), 400, "`exitCode` is a whole number");
+    await res("POST", `/v1/jobs/${id}/end`, { exitCode: 0 });
+    await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: 0 }), 409, "only a running job ends");
+    const bad = await fetch("http://towerline/v1/jobs", { unix: paths(dir).socket, method: "POST", body: "{" });
+    expect(bad.status).toBe(400);
+  });
+
+  it("is the only agent on its folder: a second one is refused, and the first keeps its runs", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    await run.next();
+    expect(() => startAgent({ dir })).toThrow(AlreadyRunning);
+    expect(existsSync(paths(dir).socket)).toBe(true);
+    expect(await run.next()).toMatchObject({ event: "started" });
+    expect((await client.info())?.running).toBe(1);
+  });
+
+  it("ends, when it starts again, what was left from before, and removes a stale socket", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    await run.next();
+    await run.next();
+    await submit();
+    await agent.stop();
+    agent = undefined;
+    writeFileSync(paths(dir).socket, "");
+    agent = startAgent({ dir });
+    expect(agent.abandoned.map((j) => j.state)).toEqual(["lost", "canceled"]);
+    expect(await client.info()).toMatchObject({ running: 0, queued: 0 });
+  });
+
+  it("ends the streams of the runs still connected when it stops", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    await run.next();
+    await run.next();
+    await agent.stop();
+    agent = undefined;
+    expect(await run.next()).toBeUndefined();
+    expect(existsSync(paths(dir).socket)).toBe(false);
+  });
+
+  it("refuses a folder whose socket path would be too long, and one it can't open, letting go of its lock", () => {
+    expect(() => startAgent({ dir: join(dir, "x".repeat(120)) })).toThrow("past the 103 a socket allows");
+    new Store(paths(dir).state).close();
+    writeFileSync(paths(dir).state, "not a database");
+    expect(() => startAgent({ dir })).toThrow();
+    writeFileSync(paths(dir).state, "");
+    agent = startAgent({ dir });
+  });
+});

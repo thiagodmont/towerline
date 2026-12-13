@@ -55,7 +55,27 @@ again.
 - Its state is a SQLite file in the same folder: the jobs, their states and times, and where their logs are.
 - The CLI starts it when it isn't running. `towerline agent install` makes it a launchd service, so it starts with
   the session.
-- On start it marks the running jobs it can no longer see as `lost`.
+- On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
+  connected to the agent before it).
+- One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
+  process ends. A second agent finds it held and leaves, without failing (so launchd doesn't restart it).
+- `TOWERLINE_HOME` puts Towerline's folder elsewhere.
+
+### The agent's API, v1
+
+Every path starts with `/v1`; a change that breaks a client gets a new version.
+
+| Request                  | Does                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------- |
+| `GET /v1/agent`          | the agent: API version, Towerline version, pid, slots, how many jobs run and wait     |
+| `GET /v1/jobs`           | every job, in the order they came                                                     |
+| `GET /v1/jobs/{id}`      | one job                                                                               |
+| `POST /v1/jobs`          | queue a job and hold it: the response streams its events, one JSON object a line      |
+| `POST /v1/jobs/{id}/end` | `{"exitCode": 0}` (or `null` for a signal): the job passed or failed; its stream ends |
+
+The stream of `POST /v1/jobs` says `queued` (with the jobs ahead), `waiting` when those change, `started` when the
+job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
+reported cancels a queued job and makes a running one `lost`, freeing its slot.
 
 ## Local jobs run where they were asked for
 
