@@ -42,7 +42,7 @@ describe("the command line", () => {
 
 describe("the program", () => {
   it("runs as a process and exits with the command's code", async () => {
-    const proc = Bun.spawn([process.execPath, "src/main.ts", "--version"], { stdout: "pipe" });
+    const proc = Bun.spawn([process.execPath, `${import.meta.dir}/../src/main.ts`, "--version"], { stdout: "pipe" });
     expect(await proc.exited).toBe(0);
     expect(await new Response(proc.stdout).text()).toBe(`${VERSION}\n`);
   });
