@@ -1,0 +1,94 @@
+import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Job } from "../src/model.ts";
+import { lsText, lsView, statusText, statusView } from "../src/views.ts";
+import { info, jobs, passed, running } from "./fixtures/jobs.ts";
+
+const sample = (name: string): unknown =>
+  JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", name), "utf8"));
+
+describe("ls", () => {
+  it("is what docs/samples shows: the menu bar and scripts read these", () => {
+    expect(lsView(info, jobs)).toEqual(sample("ls.json") as ReturnType<typeof lsView>);
+    expect(lsView({ ...info, running: 0, queued: 0 }, [])).toEqual(sample("ls-idle.json") as ReturnType<typeof lsView>);
+    expect(lsView(undefined, [])).toEqual(sample("ls-no-agent.json") as ReturnType<typeof lsView>);
+  });
+
+  it("groups what runs and waits by target, each waiting job under the target it wants first", () => {
+    const view = lsView(info, [
+      ...jobs,
+      { ...running, id: "remote1", target: "mac-mini", targets: ["mac-mini"] },
+      { ...(jobs[1] as Job), id: "remote2", targets: ["mac-mini", "local"] },
+      { ...(jobs[2] as Job), id: "nowhere", targets: [] },
+      { ...passed, id: "done" },
+    ]);
+    expect(view.targets.map((t) => [t.name, t.slots, t.used, t.running.length, t.queued.length])).toEqual([
+      ["local", 2, 1, 1, 3],
+      ["mac-mini", null, 1, 1, 1],
+    ]);
+    expect(view.targets[0]?.queued.map((j) => [j.id, j.position])).toEqual([
+      ["jmxm8fcot0cce706e", 1],
+      ["jmxm8fd1a2b3c4d5e", 2],
+      ["nowhere", 3],
+    ]);
+    expect(view).toMatchObject({ running: 2, queued: 4 });
+  });
+
+  it("says, in words, what runs and waits on each target, and for how long", () => {
+    const now = 1_800_000_190_000;
+    expect(lsText(lsView(info, jobs), now)).toBe(
+      [
+        "local: 1 of 2 slots in use",
+        "  running  web › e2e   jmxm8fcg7613925b0  for 2 min 9 s",
+        "  waiting  api › unit  jmxm8fcot0cce706e  for 1 min 10 s, 1st in line",
+        "  waiting  cli › test  jmxm8fd1a2b3c4d5e  for 1 min 0 s, 2nd in line",
+        "",
+      ].join("\n"),
+    );
+    expect(lsText(lsView({ ...info, slots: 1 }, []), now)).toBe("local: 0 of 1 slot in use\n  nothing runs or waits\n");
+    expect(lsText(lsView(undefined, []), now)).toBe("no agent runs: nothing runs or waits\n");
+  });
+
+  it("shows another job's words safely, and counts its place in line in English", () => {
+    const many = Array.from({ length: 23 }, (_, i) => ({ ...(jobs[2] as Job), id: `q${i + 1}` }));
+    const text = lsText(lsView(info, [{ ...running, name: "e2e\u001b[2J" }, ...many]), 1_800_000_190_000);
+    expect(text).toContain("web › e2e?[2J");
+    for (const place of ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd"]) {
+      expect(text).toContain(`, ${place} in line`);
+    }
+  });
+});
+
+describe("status", () => {
+  it("is what docs/samples shows, every field there", () => {
+    expect(statusView(passed)).toEqual(sample("status.json") as ReturnType<typeof statusView>);
+    const { commit: _, ...noCommit } = passed;
+    expect(statusView(noCommit).job.commit).toBeNull();
+  });
+
+  it("says a job in words: how it is, what it runs, and when", () => {
+    const now = 1_800_000_360_000;
+    expect(statusText(passed, now)).toBe(
+      [
+        "jmxm8fcg7613925b0  web › e2e",
+        "state      passed",
+        "command    pnpm e2e",
+        "commit     4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+        "queued     5 min 0 s ago",
+        "started    4 min 59 s ago, on local",
+        "ended      1 min 0 s ago",
+        "exit code  0",
+        "log        none: a local job's output stays in the terminal that ran it",
+        "",
+      ].join("\n"),
+    );
+    expect(statusText(running, now)).toContain("state      running, for 4 min 59 s\n");
+    const waiting = jobs[1] as Job;
+    const text = statusText({ ...waiting, log: "https://ci.example/42" }, now);
+    expect(text).toContain("state      waiting, for 4 min 0 s\n");
+    expect(text).toContain("weight     2\n");
+    expect(text).toContain("log        https://ci.example/42\n");
+    expect(text).not.toContain("commit");
+  });
+});

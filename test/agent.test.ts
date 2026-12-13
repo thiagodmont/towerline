@@ -118,6 +118,35 @@ describe("the agent", () => {
     await until(() => agent?.queue.get(id)?.state === "canceled");
   });
 
+  it("cancels a waiting job at once and a running one through its run, and lists jobs by state", async () => {
+    agent = startAgent({ dir });
+    const first = await submit();
+    const { job: running, token } = (await first.next()) as { job: { id: string }; token: string };
+    await first.next();
+    const second = await submit({ ...job, name: "unit" });
+    const waiting = ((await second.next()) as { job: { id: string } }).job;
+    const list = async (query: string) =>
+      ((await (await client.request("GET", `/v1/jobs${query}`)).json()) as { jobs: { id: string }[] }).jobs.map(
+        (j) => j.id,
+      );
+    expect(await list("?state=queued")).toEqual([waiting.id]);
+    expect(await list("?state=queued,running")).toEqual([running.id, waiting.id]);
+
+    const canceled = await client.request("POST", `/v1/jobs/${waiting.id}/cancel`);
+    expect(canceled.status).toBe(200);
+    expect(await canceled.json()).toMatchObject({ job: { id: waiting.id, state: "canceled" } });
+    expect(await second.next()).toMatchObject({ event: "canceled", job: { id: waiting.id, state: "canceled" } });
+    expect(await second.next()).toBeUndefined();
+
+    const asked = await client.request("POST", `/v1/jobs/${running.id}/cancel`);
+    expect(await asked.json()).toMatchObject({ job: { id: running.id, state: "running" } });
+    expect(await first.next()).toEqual({ event: "cancel" });
+    await client.request("POST", `/v1/jobs/${running.id}/end`, { exitCode: 143, token });
+    expect(await first.next()).toMatchObject({ event: "ended", job: { state: "canceled", exitCode: 143 } });
+    expect(await list("?state=queued,running")).toEqual([]);
+    expect(await list("?state=canceled")).toEqual([running.id, waiting.id]);
+  });
+
   it("counts a run that hangs up without reporting as lost, and gives its slot to the next", async () => {
     agent = startAgent({ dir });
     const first = await submit();
@@ -194,6 +223,9 @@ describe("the agent", () => {
     await expectError(res("DELETE", "/v1/jobs"), 405, "use GET, POST");
     await expectError(res("POST", "/v1/jobs/x"), 405, "use GET");
     await expectError(res("GET", "/v1/jobs/x/end"), 405, "use POST");
+    await expectError(res("GET", "/v1/jobs/x/cancel"), 405, "use POST");
+    await expectError(res("POST", "/v1/jobs/nope/cancel"), 404, "no such job");
+    await expectError(res("GET", "/v1/jobs?state=running,done"), 400, "no state is called `done`");
     const run = await submit();
     const {
       job: { id },
@@ -205,6 +237,7 @@ describe("the agent", () => {
     await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: 0, token: "guess" }), 403, "only the run of job");
     await res("POST", `/v1/jobs/${id}/end`, { exitCode: 0, token });
     await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: 0, token }), 409, "only a running job ends");
+    await expectError(res("POST", `/v1/jobs/${id}/cancel`), 409, "has ended already");
     const bad = await fetch("http://towerline/v1/jobs", { unix: paths(dir).socket, method: "POST", body: "{" });
     expect(bad.status).toBe(400);
   });

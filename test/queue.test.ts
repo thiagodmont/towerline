@@ -338,6 +338,87 @@ describe("the queue", () => {
     expect(c.events.at(-1)).toMatchObject({ event: "waiting", ahead: [{ state: "queued" }] });
   });
 
+  it("cancels a waiting job at once, telling its run, and lets the next one through", async () => {
+    const q = queue();
+    const [a, b, c] = [run(), run(), run()];
+    const first = q.submit(request, a.listen);
+    await q.idle();
+    const second = q.submit(request, b.listen);
+    const third = q.submit(request, c.listen);
+    await q.idle();
+    const canceled = await q.cancel(second.id);
+    expect(canceled).toMatchObject({ id: second.id, state: "canceled" });
+    expect(b.events.at(-1)).toEqual({ event: "canceled", job: canceled });
+    await q.idle();
+    expect(c.events.at(-1)).toEqual({ event: "waiting", ahead: [expect.objectContaining({ id: first.id })] });
+    // Its run is gone from the queue: leaving afterwards changes nothing.
+    q.leave(second.id);
+    q.end(first.id, 0, a.token());
+    await q.idle();
+    expect(q.get(third.id)?.state).toBe("running");
+    expect(q.list("queued", "running").map((j) => j.id)).toEqual([third.id]);
+  });
+
+  it("asks a running job's run to stop it, and counts its end as canceled", async () => {
+    const q = queue();
+    const a = run();
+    const job = q.submit(request, a.listen);
+    await q.idle();
+    expect(await q.cancel(job.id)).toMatchObject({ state: "running" });
+    expect(a.events.at(-1)).toEqual({ event: "cancel" });
+    // The command stopped on SIGTERM: whatever its exit code, the job was canceled.
+    expect(q.end(job.id, 143, a.token())).toMatchObject({ state: "canceled", exitCode: 143 });
+    expect(a.events.at(-1)).toMatchObject({ event: "ended", job: { state: "canceled" } });
+  });
+
+  it("counts a job asked to stop whose run leaves without reporting as lost: its command may run still", async () => {
+    const q = queue();
+    const a = run();
+    const job = q.submit(request, a.listen);
+    await q.idle();
+    await q.cancel(job.id);
+    q.leave(job.id);
+    expect(q.get(job.id)?.state).toBe("lost");
+  });
+
+  it("still ends a canceled job canceled when its report is retried after the store failed", async () => {
+    const store = new Store(":memory:");
+    const q = new Queue(store, { onError: () => {} });
+    const a = run();
+    const job = q.submit(request, a.listen);
+    await q.idle();
+    await q.cancel(job.id);
+    const end = store.end.bind(store);
+    store.end = () => {
+      throw new Error("disk full");
+    };
+    expect(() => q.end(job.id, 143, a.token())).toThrow("disk full");
+    store.end = end;
+    expect(q.end(job.id, 143, a.token())).toMatchObject({ state: "canceled" });
+  });
+
+  it("refuses to cancel a job that ended, or none", async () => {
+    const q = queue();
+    const a = run();
+    const job = q.submit(request, a.listen);
+    await q.idle();
+    q.end(job.id, 0, a.token());
+    await expect(q.cancel(job.id)).rejects.toThrow("has ended already: it is passed");
+    await expect(q.cancel("nope")).rejects.toThrow(MoveRefused);
+  });
+
+  it("lists the jobs in some states only", async () => {
+    const q = queue();
+    const a = run();
+    const first = q.submit(request, a.listen);
+    await q.idle();
+    q.end(first.id, 1, a.token());
+    const second = q.submit(request, run().listen);
+    await q.idle();
+    expect(q.list().map((j) => j.state)).toEqual(["failed", "running"]);
+    expect(q.list("queued", "running").map((j) => j.id)).toEqual([second.id]);
+  });
+
   it("changes nothing, and takes no job, once closed", async () => {
     const q = queue();
     const job = q.submit(request, run().listen);

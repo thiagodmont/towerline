@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "job": {
+    "id": "jmxm8fcg7613925b0",
+    "project": "web",
+    "name": "e2e",
+    "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+    "command": ["pnpm", "e2e"],
+    "weight": 1,
+    "targets": ["local"],
+    "state": "passed",
+    "target": "local",
+    "createdAt": 1800000060000,
+    "startedAt": 1800000061000,
+    "endedAt": 1800000300000,
+    "exitCode": 0,
+    "log": null
+  }
+}

@@ -1,0 +1,184 @@
+import type { AgentInfo } from "./api.ts";
+import type { Job } from "./model.ts";
+import { duration, printable } from "./run.ts";
+
+/**
+ * The version of the `--json` shapes below. They are stable: a field is added, never changed or removed, within one
+ * version; the menu bar draws them (docs/samples holds examples its tests use).
+ */
+export const SCHEMA = 1;
+
+/** A job that runs or waits, as `towerline ls --json` shows it. */
+export interface LsJob {
+  id: string;
+  project: string;
+  name: string;
+  state: "running" | "queued";
+  /** The target it runs on; for a queued job, nothing yet. */
+  target: string | null;
+  /** The targets it may run on, in the order it prefers them. */
+  targets: string[];
+  weight: number;
+  commit: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  /** Since when it is in its state: when it started running, or when it was queued (ms since the epoch). */
+  since: number;
+  /** A queued job's place in its target's line, from 1; nothing for a running one. */
+  position: number | null;
+}
+
+/** A target, with what runs on it and what waits for it. */
+export interface LsTarget {
+  name: string;
+  /** How many slots it has; nothing when the agent doesn't say (a target it doesn't know). */
+  slots: number | null;
+  /** The slots its running jobs take. */
+  used: number;
+  running: LsJob[];
+  queued: LsJob[];
+}
+
+/** `towerline ls --json`: what runs and waits, by target. */
+export interface LsView {
+  schema: typeof SCHEMA;
+  /** The agent that answered; nothing when none runs (then nothing runs or waits). */
+  agent: { pid: number; version: string; api: number } | null;
+  running: number;
+  queued: number;
+  targets: LsTarget[];
+}
+
+/**
+ * What runs and waits, by target, from the agent's jobs (those running and queued, in the order they came). A queued
+ * job is shown under the first target it lists: the one it waits for first.
+ */
+export function lsView(info: AgentInfo | undefined, jobs: readonly Job[]): LsView {
+  const targets = new Map<string, LsTarget>();
+  const target = (name: string): LsTarget => {
+    let found = targets.get(name);
+    if (found === undefined) {
+      found = { name, slots: null, used: 0, running: [], queued: [] };
+      targets.set(name, found);
+    }
+    return found;
+  };
+  if (info !== undefined) target("local").slots = info.slots;
+  for (const job of jobs) {
+    if (job.state === "running") {
+      const on = target(job.target ?? "local");
+      on.used += job.weight;
+      on.running.push(lsJob(job, null));
+    } else if (job.state === "queued") {
+      const on = target(job.targets[0] ?? "local");
+      on.queued.push(lsJob(job, on.queued.length + 1));
+    }
+  }
+  const all = [...targets.values()];
+  return {
+    schema: SCHEMA,
+    agent: info === undefined ? null : { pid: info.pid, version: info.version, api: info.api },
+    running: all.reduce((n, t) => n + t.running.length, 0),
+    queued: all.reduce((n, t) => n + t.queued.length, 0),
+    targets: all,
+  };
+}
+
+function lsJob(job: Job, position: number | null): LsJob {
+  const running = job.state === "running";
+  return {
+    id: job.id,
+    project: job.project,
+    name: job.name,
+    state: running ? "running" : "queued",
+    target: running ? job.target : null,
+    targets: [...job.targets],
+    weight: job.weight,
+    commit: job.commit ?? null,
+    createdAt: job.createdAt,
+    startedAt: job.startedAt,
+    since: running ? (job.startedAt ?? job.createdAt) : job.createdAt,
+    position,
+  };
+}
+
+/** `towerline ls`, in words: each target, with its running jobs, then those waiting, in line. */
+export function lsText(view: LsView, now: number): string {
+  if (view.agent === null) return "no agent runs: nothing runs or waits\n";
+  const lines: string[] = [];
+  for (const t of view.targets) {
+    const slots = t.slots === null ? "" : `: ${t.used} of ${t.slots} slot${t.slots === 1 ? "" : "s"} in use`;
+    lines.push(`${t.name}${slots}`);
+    const rows = [...t.running, ...t.queued];
+    if (rows.length === 0) lines.push("  nothing runs or waits");
+    const width = Math.max(0, ...rows.map((j) => title(j).length));
+    for (const j of rows) {
+      const state = j.state === "running" ? "running" : "waiting";
+      const line = j.position === null ? "" : `, ${ordinal(j.position)} in line`;
+      lines.push(`  ${state}  ${title(j).padEnd(width)}  ${j.id}  for ${duration(now - j.since)}${line}`);
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function title(job: { project: string; name: string }): string {
+  return `${printable(job.project)} › ${printable(job.name)}`;
+}
+
+function ordinal(n: number): string {
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
+  return `${n}${suffix}`;
+}
+
+/** A job as `towerline status --json` shows it: every field there, `commit` too (nothing when it has none). */
+export type StatusJob = Omit<Job, "commit"> & { commit: string | null };
+
+/** `towerline status <job> --json`. */
+export interface StatusView {
+  schema: typeof SCHEMA;
+  job: StatusJob;
+}
+
+export function statusView(job: Job): StatusView {
+  return {
+    schema: SCHEMA,
+    job: {
+      id: job.id,
+      project: job.project,
+      name: job.name,
+      commit: job.commit ?? null,
+      command: [...job.command],
+      weight: job.weight,
+      targets: [...job.targets],
+      state: job.state,
+      target: job.target,
+      createdAt: job.createdAt,
+      startedAt: job.startedAt,
+      endedAt: job.endedAt,
+      exitCode: job.exitCode,
+      log: job.log,
+    },
+  };
+}
+
+/** `towerline status <job>`, in words. */
+export function statusText(job: Job, now: number): string {
+  const ago = (t: number) => `${duration(now - t)} ago`;
+  const rows: [string, string][] = [["state", stateLine(job, now)]];
+  rows.push(["command", printable(job.command.join(" "))]);
+  if (job.commit !== undefined) rows.push(["commit", printable(job.commit)]);
+  if (job.weight !== 1) rows.push(["weight", String(job.weight)]);
+  rows.push(["queued", ago(job.createdAt)]);
+  if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);
+  if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
+  if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);
+  rows.push(["log", job.log ?? "none: a local job's output stays in the terminal that ran it"]);
+  return `${job.id}  ${title(job)}\n${rows.map(([k, v]) => `${k.padEnd(9)}  ${v}`).join("\n")}\n`;
+}
+
+function stateLine(job: Job, now: number): string {
+  if (job.state === "running") return `running, for ${duration(now - (job.startedAt ?? job.createdAt))}`;
+  if (job.state === "queued") return `waiting, for ${duration(now - job.createdAt)}`;
+  return job.state;
+}

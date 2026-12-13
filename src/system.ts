@@ -1,4 +1,4 @@
-import { statfsSync } from "node:fs";
+import { existsSync, statfsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { selfCommand } from "./client.ts";
 
@@ -35,7 +35,39 @@ export interface Child {
   pid: number;
   /** How it ended: its exit code, or the signal that stopped it. */
   exited: Promise<{ code: number | null; signal: string | null }>;
+  /** Signals it and every process it started: a shell's children would go on without their shell otherwise. */
   kill(signal: StopSignal): void;
+}
+
+/** The system's `ps`, by its path: not one found on PATH, which may hold a program someone else put there. */
+const PS = ["/bin/ps", "/usr/bin/ps"].find((path) => existsSync(path)) ?? "/bin/ps";
+
+/**
+ * The processes below `pid` (its children, theirs, and so on), from `ps`, as they are now; none when `ps` can't say
+ * (a machine without it): then only `pid` itself is signaled.
+ */
+export function descendants(pid: number, ps: readonly string[] = [PS, "-A", "-o", "pid=", "-o", "ppid="]): number[] {
+  let listed: string;
+  try {
+    const result = Bun.spawnSync([...ps], { stderr: "ignore" });
+    if (result.exitCode !== 0) return [];
+    listed = result.stdout.toString();
+  } catch {
+    return [];
+  }
+  const children = new Map<number, number[]>();
+  for (const line of listed.split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child === undefined || parent === undefined || Number.isNaN(parent)) continue;
+    children.set(parent, [...(children.get(parent) ?? []), child]);
+  }
+  const found: number[] = [];
+  for (let queue = [pid]; queue.length > 0; ) {
+    const next = children.get(queue.shift() as number) ?? [];
+    found.push(...next);
+    queue.push(...next);
+  }
+  return found;
 }
 
 export function realSystem(): System {
@@ -74,7 +106,20 @@ export function realSystem(): System {
           code: proc.exitCode,
           signal: proc.signalCode === null ? null : String(proc.signalCode),
         })),
-        kill: (signal) => proc.kill(signal),
+        kill: (signal) => {
+          // Ended already: its pid may be another process's now, and so may the processes below that.
+          if (proc.exitCode !== null || proc.signalCode !== null) return;
+          // Found before any is signaled: a shell that ends leaves its children to another parent.
+          const below = descendants(proc.pid);
+          proc.kill(signal);
+          for (const pid of below) {
+            try {
+              process.kill(pid, signal);
+            } catch {
+              // Ended already.
+            }
+          }
+        },
       };
     },
     stopped: () =>

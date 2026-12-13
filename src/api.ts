@@ -47,6 +47,10 @@ export type Event =
   | { event: "started"; job: Job }
   /** Its end was reported (`POST /v1/jobs/{id}/end`); the stream ends after this. */
   | { event: "ended"; job: Job }
+  /** It was canceled while it waited (`POST /v1/jobs/{id}/cancel`): don't run it. The stream ends after this. */
+  | { event: "canceled"; job: Job }
+  /** It was canceled while it runs: stop the command, then report its end as usual (the job ends `canceled`). */
+  | { event: "cancel" }
   /** Nothing new: sent now and then so a silent wait doesn't look like a dead connection. */
   | { event: "heartbeat" };
 
