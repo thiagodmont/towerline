@@ -331,18 +331,16 @@ describe("towerline run, as a process", () => {
   it(
     "waits for its command when it gets SIGINT alone, and passes SIGTERM on",
     async () => {
-      const client = new AgentClient(paths(dir).socket);
-      const running = async () => {
-        for (let i = 0; i < 400 && (await client.info())?.running !== 1; i++) await Bun.sleep(10);
-      };
-      const marker = join(dir, "done");
-      const quiet = spawnRun(["--", "sh", "-c", `sleep 0.5; touch ${marker}`]);
-      await running();
+      // Each command says it runs by making a file: the signal is sent while it runs, not before.
+      const started = (name: string) => until(() => existsSync(join(dir, name)), 10_000);
+      const done = join(dir, "done");
+      const quiet = spawnRun(["--", "sh", "-c", `touch ${join(dir, "quiet")}; sleep 0.5; touch ${done}`]);
+      await started("quiet");
       quiet.kill("SIGINT");
       expect(await quiet.exited).toBe(0);
-      expect(await Bun.file(marker).exists()).toBe(true);
-      const term = spawnRun(["--", "sleep", "5"]);
-      await running();
+      expect(existsSync(done)).toBe(true);
+      const term = spawnRun(["--", "sh", "-c", `touch ${join(dir, "term")}; exec sleep 5`]);
+      await started("term");
       term.kill("SIGTERM");
       expect(await term.exited).toBe(143);
     },
