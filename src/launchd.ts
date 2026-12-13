@@ -81,6 +81,8 @@ export async function install(sys: System, dir: string, retryMs = 250): Promise<
   macOnly(sys);
   const path = plistPath(sys.home);
   mkdirSync(join(sys.home, "Library", "LaunchAgents"), { recursive: true });
+  // launchd opens the agent's log, in Towerline's folder, before it starts the agent: the folder must be there.
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const env = sys.env.TOWERLINE_HOME ? { TOWERLINE_HOME: dir } : {};
   writeFileSync(path, plist(sys.self, paths(dir).log, env));
   // Installed before: take the old one out first (it may not be loaded, which is fine).

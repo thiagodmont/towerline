@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { install, installed, LABEL, plist, plistPath, Unsupported, uninstall } from "../src/launchd.ts";
 import type { System } from "../src/system.ts";
 
 let home: string;
+/** Towerline's folder, not made yet. */
+const folder = () => join(home, "towerline");
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "tl-home-"));
 });
@@ -52,7 +54,9 @@ describe("the launchd service", () => {
   it("is installed in the user's LaunchAgents and loaded into their session", async () => {
     const { sys, ran } = mac();
     expect(installed(sys)).toBe(false);
-    expect(await install(sys, "/d")).toContain("installed: the agent starts with your session");
+    expect(await install(sys, folder())).toContain("installed: the agent starts with your session");
+    // launchd opens the agent's log there before starting it.
+    expect(statSync(folder()).mode & 0o777).toBe(0o700);
     expect(installed(sys)).toBe(true);
     expect(plistPath(home)).toBe(join(home, "Library", "LaunchAgents", "dev.towerline.agent.plist"));
     expect(readFileSync(plistPath(home), "utf8")).toContain("<string>/opt/towerline/bin/towerline</string>");
@@ -63,9 +67,10 @@ describe("the launchd service", () => {
   });
 
   it("carries TOWERLINE_HOME when it was set", async () => {
-    const { sys } = mac(0, { TOWERLINE_HOME: "/elsewhere" });
-    await install(sys, "/elsewhere");
-    expect(readFileSync(plistPath(home), "utf8")).toContain("<string>/elsewhere</string>");
+    const elsewhere = join(home, "elsewhere");
+    const { sys } = mac(0, { TOWERLINE_HOME: elsewhere });
+    await install(sys, elsewhere);
+    expect(readFileSync(plistPath(home), "utf8")).toContain(`<string>${elsewhere}</string>`);
   });
 
   it("tries loading again while launchd is still taking out the old one", async () => {
@@ -79,23 +84,23 @@ describe("the launchd service", () => {
         return { code: 0, out: "", err: "" };
       },
     };
-    expect(await install(busy, "/d", 1)).toContain("installed");
+    expect(await install(busy, folder(), 1)).toContain("installed");
     expect(ran.filter((c) => c[1] === "bootstrap")).toHaveLength(3);
   });
 
   it("says why launchctl refused it, and leaves nothing behind", async () => {
     const { sys, ran } = mac(5);
-    await expect(install(sys, "/d", 1)).rejects.toThrow("launchctl couldn't load it: Bootstrap failed: 5");
+    await expect(install(sys, folder(), 1)).rejects.toThrow("launchctl couldn't load it: Bootstrap failed: 5");
     expect(ran.filter((c) => c[1] === "bootstrap")).toHaveLength(4);
     expect(existsSync(plistPath(home))).toBe(false);
     const silent: System = { ...sys, exec: async () => ({ code: 9, out: "", err: "" }) };
-    await expect(install(silent, "/d", 1)).rejects.toThrow("launchctl couldn't load it: exit code 9");
+    await expect(install(silent, folder(), 1)).rejects.toThrow("launchctl couldn't load it: exit code 9");
   });
 
   it("is uninstalled: unloaded and removed, or nothing to do", async () => {
     const { sys, ran } = mac();
     expect(await uninstall(sys)).toBe("not installed: nothing to do");
-    await install(sys, "/d");
+    await install(sys, folder());
     ran.length = 0;
     expect(await uninstall(sys)).toContain("uninstalled");
     expect(ran).toEqual([["launchctl", "bootout", "gui/501/dev.towerline.agent"]]);
@@ -105,7 +110,7 @@ describe("the launchd service", () => {
   it("is macOS's only", async () => {
     const { sys } = mac();
     const linux = { ...sys, platform: "linux" };
-    await expect(install(linux, "/d")).rejects.toThrow(Unsupported);
+    await expect(install(linux, folder())).rejects.toThrow(Unsupported);
     await expect(uninstall(linux)).rejects.toThrow("which is macOS's");
     expect(installed(linux)).toBe(false);
   });
