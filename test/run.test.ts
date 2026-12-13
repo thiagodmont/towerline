@@ -1,0 +1,342 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, startAgent } from "../src/agent.ts";
+import type { Event } from "../src/api.ts";
+import { cli } from "../src/cli.ts";
+import { AgentClient, events } from "../src/client.ts";
+import { paths } from "../src/paths.ts";
+import { describe as behind, duration, MIN_FREE_BYTES, parseRun, projectOf, RUN_EXIT } from "../src/run.ts";
+import { realSystem, type StopSignal, type System } from "../src/system.ts";
+
+const main = join(import.meta.dir, "..", "src", "main.ts");
+
+let dir: string;
+let agent: Agent | undefined;
+let pids: number[] = [];
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-"));
+});
+afterEach(async () => {
+  await agent?.stop();
+  agent = undefined;
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {}
+  }
+  pids = [];
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A machine on Towerline's folder `dir`, whose stop signals the test sends with `signal`. */
+function machine(change: Partial<System> = {}) {
+  const handlers = new Set<(signal: StopSignal) => void>();
+  const sys: System = {
+    ...realSystem(),
+    env: { ...process.env, TOWERLINE_HOME: dir, TOWERLINE_JOB: "" },
+    cwd: dir,
+    self: [process.execPath, main],
+    freeBytes: () => MIN_FREE_BYTES * 10,
+    onSignal(handler) {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+    ...change,
+  };
+  return { sys, signal: (s: StopSignal) => [...handlers].forEach((h) => h(s)) };
+}
+
+/** Runs `towerline run args`, with what it said. */
+async function towerline(sys: System, ...args: string[]) {
+  const said = { out: "", err: "" };
+  const code = await cli(["run", ...args], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+  return { code, ...said };
+}
+
+/** Takes the only slot, as another run would: hold it until `release`. */
+async function holdSlot() {
+  const abort = new AbortController();
+  const res = await fetch("http://towerline/v1/jobs", {
+    unix: paths(dir).socket,
+    method: "POST",
+    body: JSON.stringify({ project: "web", name: "e2e", command: ["x"] }),
+    signal: abort.signal,
+  });
+  const stream = events(res);
+  const queued = (await stream.next()).value as Extract<Event, { event: "queued" }>;
+  await stream.next();
+  return {
+    id: queued.job.id,
+    release: () =>
+      new AgentClient(paths(dir).socket).request("POST", `/v1/jobs/${queued.job.id}/end`, {
+        exitCode: 0,
+        token: queued.token,
+      }),
+    hangUp: () => abort.abort(),
+  };
+}
+
+async function until(check: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await Bun.sleep(5);
+  }
+}
+
+describe("towerline run's arguments", () => {
+  it("take the command after `--`, word for word, and the options before", () => {
+    expect(parseRun(["--", "pnpm", "test", "--", "-x"])).toEqual({ command: ["pnpm", "test", "--", "-x"] });
+    expect(parseRun(["--name", "e2e", "--weight", "2", "--project", "web", "--", "pnpm", "e2e"])).toEqual({
+      name: "e2e",
+      weight: 2,
+      project: "web",
+      command: ["pnpm", "e2e"],
+    });
+  });
+
+  it("refuse what isn't right, saying why", () => {
+    expect(parseRun(["pnpm", "test"])).toContain("put the command after `--`");
+    expect(parseRun(["--"])).toContain("no command after `--`");
+    expect(parseRun(["--fast", "--", "x"])).toBe("unknown option `--fast`");
+    expect(parseRun(["--name", "--", "x"])).toBe("`--name` needs a value");
+    expect(parseRun(["--weight", "0", "--", "x"])).toBe("`--weight` is a whole number, at least 1");
+    expect(parseRun(["--weight", "--", "x"])).toBe("`--weight` needs a value");
+    expect(parseRun(["--name"])).toContain("put the command after `--`");
+    expect(parseRun(["--project", "--", "x"])).toBe("`--project` needs a value");
+    expect(parseRun(["--name", "a", "b", "--", "x"])).toBe("unknown option `b`");
+  });
+
+  it("name the project after its git repository, or else its folder", () => {
+    const repo = join(dir, "web");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(join(repo, "packages", "api"), { recursive: true });
+    expect(projectOf(join(repo, "packages", "api"))).toBe("web");
+    expect(projectOf(dir)).toBe(dir.split("/").at(-1) as string);
+    expect(projectOf("/")).toBe("/");
+  });
+
+  it("say who a job waits behind, and for how long, in a few words", () => {
+    const a = { id: "1", project: "web", name: "e2e", state: "running" as const };
+    const b = { ...a, project: "api", name: "unit", state: "queued" as const };
+    expect(behind([a, b])).toBe("web › e2e (running), api › unit (waiting)");
+    expect(behind([a, b, a, b, a])).toBe("web › e2e (running), api › unit (waiting), web › e2e (running) and 2 more");
+    expect(duration(45_000)).toBe("45 s");
+    expect(duration(133_000)).toBe("2 min 13 s");
+  });
+});
+
+describe("towerline run", () => {
+  it("runs the command with its slot, silently, and exits with its code", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine();
+    expect(await towerline(sys, "--", "sh", "-c", "exit 3")).toEqual({ code: 3, out: "", err: "" });
+    expect(await towerline(sys, "--name", "ok", "--", "true")).toMatchObject({ code: 0, err: "" });
+    expect(agent.queue.list()).toMatchObject([
+      { project: dir.split("/").at(-1), name: "sh -c exit 3", state: "failed", exitCode: 3 },
+      { name: "ok", state: "passed", exitCode: 0 },
+    ]);
+  });
+
+  it("gives the command the job it runs in, and runs a nested run without waiting on itself", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine();
+    const out = join(dir, "job");
+    const nested = `printf %s "$TOWERLINE_JOB" > ${out} && ${process.execPath} ${main} run -- true`;
+    expect((await towerline(sys, "--", "sh", "-c", nested)).code).toBe(0);
+    expect(await Bun.file(out).text()).toBe(agent.queue.list()[0]?.id as string);
+    expect(agent.queue.list()).toHaveLength(1);
+  });
+
+  it("runs directly when it is already in a job, with no agent", async () => {
+    const { sys } = machine();
+    expect(
+      await towerline({ ...sys, env: { ...sys.env, TOWERLINE_JOB: "j1" } }, "--", "sh", "-c", "exit 4"),
+    ).toMatchObject({
+      code: 4,
+    });
+  });
+
+  it("records the commit it runs on, in a git repository", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine({ cwd: join(import.meta.dir, "..") });
+    await towerline(sys, "--", "true");
+    expect(agent.queue.list()[0]?.commit).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("says it waits, behind whom, and how long it waited", async () => {
+    agent = startAgent({ dir });
+    const held = await holdSlot();
+    const { sys } = machine();
+    const said = { out: "", err: "" };
+    const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+    await until(() => said.err.includes("waiting"));
+    expect(said.err).toBe("towerline run: waiting for a slot, behind web › e2e (running)\n");
+    await held.release();
+    expect(await running).toBe(0);
+    expect(said.err).toMatch(/got a slot after \d+ s\n$/);
+  });
+
+  it("leaves the queue when it is asked to stop while it waits", async () => {
+    agent = startAgent({ dir });
+    await holdSlot();
+    const { sys, signal } = machine();
+    const said = { out: "", err: "" };
+    const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+    await until(() => said.err.includes("waiting"));
+    signal("SIGINT");
+    expect(await running).toBe(130);
+    expect(said.err).toContain("left the queue");
+    await until(() => agent?.queue.list()[1]?.state === "canceled");
+  });
+
+  it("passes SIGTERM on to its command, but not SIGINT, which the terminal sends it already", async () => {
+    agent = startAgent({ dir });
+    const { sys, signal } = machine();
+    // Each command says it runs by making a file: the signal is sent while it runs, not while the slot is handed out.
+    const started = (name: string) => until(() => existsSync(join(dir, name)));
+    const quick = towerline(sys, "--", "sh", "-c", `touch ${join(dir, "quick")}; sleep 0.3`);
+    await started("quick");
+    signal("SIGINT");
+    expect((await quick).code).toBe(0);
+    const slow = towerline(sys, "--", "sh", "-c", `touch ${join(dir, "slow")}; exec sleep 5`);
+    await started("slow");
+    signal("SIGTERM");
+    expect((await slow).code).toBe(128 + 15);
+    expect(agent.queue.list()[1]).toMatchObject({ state: "failed", exitCode: null });
+  });
+
+  it("refuses a command that isn't there, or arguments that aren't right, before queueing anything", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine();
+    expect(await towerline(sys, "--", "no-such-command-xyz")).toMatchObject({
+      code: RUN_EXIT.notFound,
+      err: "towerline run: command not found: no-such-command-xyz\n",
+    });
+    expect((await towerline(sys, "--", "./missing.sh")).code).toBe(RUN_EXIT.notFound);
+    expect(await towerline(sys, "pnpm", "test")).toMatchObject({ code: 2, err: expect.stringContaining("after `--`") });
+    expect(agent.queue.list()).toEqual([]);
+  });
+
+  it("says why the agent refused the job", async () => {
+    agent = startAgent({ dir });
+    expect(await towerline(machine().sys, "--weight", "2", "--", "true")).toMatchObject({
+      code: 2,
+      err: "towerline run: no target it lists has room for a job of weight 2\n",
+    });
+  });
+
+  it("won't start on a disk that is nearly full", async () => {
+    const { sys } = machine({ freeBytes: () => 300 * 1024 ** 2 });
+    expect(await towerline(sys, "--", "true")).toMatchObject({
+      code: RUN_EXIT.failed,
+      err: `towerline run: only 300 MB free on the disk of ${dir}: free some space first (a full disk fails the run anyway)\n`,
+    });
+  });
+
+  it("says when the command can't be started", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine({
+      spawn: () => {
+        throw new Error("permission denied");
+      },
+    });
+    expect(await towerline(sys, "--", "true")).toMatchObject({
+      code: RUN_EXIT.cannotRun,
+      err: "towerline run: couldn't start `true`: permission denied\n",
+    });
+    expect(agent.queue.list()[0]).toMatchObject({ state: "failed", exitCode: RUN_EXIT.cannotRun });
+  });
+
+  it(
+    "asks the next agent once when the one it waited on goes away",
+    async () => {
+      agent = startAgent({ dir });
+      await holdSlot();
+      const { sys } = machine();
+      const said = { out: "", err: "" };
+      const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+      await until(() => said.err.includes("waiting"));
+      await agent.stop();
+      agent = undefined;
+      // Its stream ends: it starts an agent of its own (a real one) and gets the slot there.
+      expect(await running).toBe(0);
+      expect(said.err).toContain("the agent went away (its stream ended): asking again");
+      const info = await new AgentClient(paths(dir).socket).info();
+      pids.push(info?.pid as number);
+    },
+    { timeout: 15_000 },
+  );
+
+  it("fails, saying so, when no agent can be had", async () => {
+    const { sys } = machine({ self: [join(dir, "missing")] });
+    const { code, err } = await towerline(sys, "--", "true");
+    expect(code).toBe(RUN_EXIT.failed);
+    expect(err).toContain("asking again");
+    expect(err).toContain("towerline run: no slot: the agent went away (couldn't start the agent");
+  });
+
+  it("still exits with the command's code when it can't report the end", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine();
+    const running = towerline(sys, "--", "sh", "-c", "sleep 0.3; exit 5");
+    await until(() => agent?.queue.list()[0]?.state === "running");
+    await agent.stop();
+    agent = undefined;
+    const { code, err } = await running;
+    expect(code).toBe(5);
+    expect(err).toContain("couldn't tell the agent how it ended");
+  });
+});
+
+describe("towerline run, as a process", () => {
+  /** Starts `towerline run args` with its folder in `dir`, its input `stdin`. */
+  function spawnRun(args: string[], stdin?: string) {
+    return Bun.spawn([process.execPath, main, "run", ...args], {
+      env: { ...process.env, TOWERLINE_HOME: dir, TOWERLINE_JOB: "" },
+      stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  }
+
+  afterEach(async () => {
+    const info = await new AgentClient(paths(dir).socket).info();
+    if (info !== undefined) pids.push(info.pid);
+  });
+
+  it(
+    "passes its input and output through, untouched, and exits with the command's code",
+    async () => {
+      const proc = spawnRun(["--", "sh", "-c", "cat; echo err >&2; exit 7"], "refs from git\n");
+      expect(await new Response(proc.stdout).text()).toBe("refs from git\n");
+      expect(await new Response(proc.stderr).text()).toBe("err\n");
+      expect(await proc.exited).toBe(7);
+    },
+    { timeout: 15_000 },
+  );
+
+  it(
+    "waits for its command when it gets SIGINT alone, and passes SIGTERM on",
+    async () => {
+      const client = new AgentClient(paths(dir).socket);
+      const running = async () => {
+        for (let i = 0; i < 400 && (await client.info())?.running !== 1; i++) await Bun.sleep(10);
+      };
+      const marker = join(dir, "done");
+      const quiet = spawnRun(["--", "sh", "-c", `sleep 0.5; touch ${marker}`]);
+      await running();
+      quiet.kill("SIGINT");
+      expect(await quiet.exited).toBe(0);
+      expect(await Bun.file(marker).exists()).toBe(true);
+      const term = spawnRun(["--", "sleep", "5"]);
+      await running();
+      term.kill("SIGTERM");
+      expect(await term.exited).toBe(143);
+    },
+    { timeout: 15_000 },
+  );
+});

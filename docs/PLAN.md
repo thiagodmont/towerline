@@ -90,7 +90,27 @@ The slot is tied to the open connection between `towerline run` and the agent: w
 is stopped or crashes, the connection closes and the slot is free. A queue can't be left stuck by a run that died.
 
 Before starting, `towerline run` checks free disk space and refuses, saying so, when it is nearly full (a full disk
-took down the runs above).
+took down the runs above): under 1 GiB free on the disk of the folder it runs in.
+
+The details of `towerline run`:
+
+- **Quiet unless it waits.** A run that gets its slot at once prints nothing of its own. One that waits says, on
+  stderr, who it waits behind, and how long it waited once it starts. It never reads its input: the command does.
+- **Exit codes.** The command's own, or 128 + the signal's number when a signal stopped it. Towerline's own, as
+  `env` and `timeout` have them, so a hook can tell them apart: 125 when Towerline couldn't run it (no agent, a full
+  disk), 126 when the command couldn't be started, 127 when there is no such command, and 2 for a mistake in the
+  arguments (or a job the agent refuses, such as a weight no target has room for).
+- **Signals.** Ctrl-C (SIGINT) or SIGTERM while it waits leaves the queue. While the command runs, `towerline run`
+  waits for it: SIGTERM and SIGHUP are passed on to the command, SIGINT isn't (a Ctrl-C in the terminal reaches the
+  command already).
+- **Defaults.** The project is the folder name of the git repository it runs in (or of the folder), the job's name is
+  the command, its weight 1, its target `local`, and its commit the repository's `HEAD`.
+- **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
+  command at once, in the slot already held, instead of waiting for one behind itself.
+- **When the agent goes away** while a run waits, the run asks again once (starting an agent), then fails with 125.
+  When it goes away while the command runs, the command goes on, and the run exits with its code.
+- **A known limit.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
+  command, which goes on without a slot.
 
 ## Cloud targets (later)
 

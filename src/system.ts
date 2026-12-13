@@ -1,3 +1,4 @@
+import { statfsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { selfCommand } from "./client.ts";
 
@@ -13,6 +14,28 @@ export interface System {
   exec(command: readonly string[]): Promise<{ code: number; out: string; err: string }>;
   /** Resolves when this process is asked to stop (SIGINT, SIGTERM). */
   stopped(): Promise<void>;
+  /** The folder this process runs in. */
+  cwd: string;
+  /** The space free for this user on the filesystem of `path`, in bytes. */
+  freeBytes(path: string): number;
+  /**
+   * Hears the signals that ask this process to stop, instead of stopping it, until the returned function is called.
+   */
+  onSignal(handler: (signal: StopSignal) => void): () => void;
+  /** Starts a program with this process's terminal (its input and output) and the environment `env`. */
+  spawn(command: readonly string[], env: Readonly<Record<string, string | undefined>>): Child;
+}
+
+/** The signals that ask a process to stop. */
+export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+export type StopSignal = (typeof STOP_SIGNALS)[number];
+
+/** A program started by `System.spawn`. */
+export interface Child {
+  pid: number;
+  /** How it ended: its exit code, or the signal that stopped it. */
+  exited: Promise<{ code: number | null; signal: string | null }>;
+  kill(signal: StopSignal): void;
 }
 
 export function realSystem(): System {
@@ -30,6 +53,29 @@ export function realSystem(): System {
         proc.exited,
       ]);
       return { code, out, err };
+    },
+    cwd: process.cwd(),
+    freeBytes(path) {
+      const { bavail, bsize } = statfsSync(path);
+      return Number(bavail) * Number(bsize);
+    },
+    onSignal(handler) {
+      const listeners = STOP_SIGNALS.map((signal) => [signal, () => handler(signal)] as const);
+      for (const [signal, listener] of listeners) process.on(signal, listener);
+      return () => {
+        for (const [signal, listener] of listeners) process.off(signal, listener);
+      };
+    },
+    spawn(command, env) {
+      const proc = Bun.spawn([...command], { stdio: ["inherit", "inherit", "inherit"], env: { ...env } });
+      return {
+        pid: proc.pid,
+        exited: proc.exited.then(() => ({
+          code: proc.exitCode,
+          signal: proc.signalCode === null ? null : String(proc.signalCode),
+        })),
+        kill: (signal) => proc.kill(signal),
+      };
     },
     stopped: () =>
       new Promise((resolve) => {

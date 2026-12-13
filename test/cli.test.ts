@@ -7,7 +7,7 @@ import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
-import type { System } from "../src/system.ts";
+import { realSystem, type System } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 
 async function call(...args: string[]) {
@@ -35,7 +35,7 @@ describe("the command line", () => {
   });
 
   it("says a planned command isn't built yet, on stderr", async () => {
-    const { code, out, err } = await call("run", "--", "true");
+    const { code, out, err } = await call("ls");
     expect(code).toBe(EXIT.error);
     expect(out).toBe("");
     expect(err).toContain("isn't built yet");
@@ -79,6 +79,7 @@ describe("towerline agent", () => {
     });
     const ran: string[][] = [];
     const sys: System = {
+      ...realSystem(),
       env: { TOWERLINE_HOME: dir },
       platform,
       home,
