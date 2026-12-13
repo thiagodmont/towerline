@@ -32,6 +32,8 @@ export interface Paths {
   lock: string;
   /** What the agent says, when it was started on demand or by launchd. */
   log: string;
+  /** This machine's settings (`config.json`). */
+  config: string;
 }
 
 export function paths(dir: string): Paths {
@@ -41,6 +43,7 @@ export function paths(dir: string): Paths {
     state: join(dir, "state.db"),
     lock: join(dir, "agent.lock"),
     log: join(dir, "agent.log"),
+    config: join(dir, "config.json"),
   };
 }
 
@@ -68,7 +71,7 @@ export function ownFolder(p: Paths): void {
     );
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
-  for (const file of [p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log]) {
+  for (const file of [p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config]) {
     const st = lstatSync(file, { throwIfNoEntry: false });
     if (st !== undefined && (!st.isFile() || st.uid !== me)) {
       throw new Error(`\`${file}\` isn't a file of yours (a link, or another user's): remove it`);

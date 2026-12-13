@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -153,6 +153,7 @@ describe("towerline agent", () => {
     expect(res.out).toContain(
       `running: pid ${process.pid}, Towerline ${VERSION} (API v1), 0 running, 0 waiting, 2 slots`,
     );
+    expect(res.out).toContain("slots: given when the agent started\n");
     expect(res.out).not.toContain("launchd");
     res = await agentCall(sys, "status", "--json");
     expect(JSON.parse(res.out)).toMatchObject({
@@ -163,6 +164,18 @@ describe("towerline agent", () => {
     await running.stop();
     running = startAgent({ dir });
     expect((await agentCall(sys, "status")).out).toContain(", 1 slot\n");
+    await running.stop();
+    running = startAgent({ dir: dir });
+    // Started with no option: the slots come from the folder's config, here none.
+    expect((await agentCall(sys, "status")).out).toContain(
+      `slots: the default (set "slots" in ${paths(dir).config}, then restart the agent)\n`,
+    );
+    await running.stop();
+    writeFileSync(paths(dir).config, '{"slots": 2}');
+    running = startAgent({ dir });
+    expect((await agentCall(sys, "status")).out).toContain(
+      `slots: from ${paths(dir).config} (read when the agent started)\n`,
+    );
   });
 
   it("installs and uninstalls the launchd service", async () => {

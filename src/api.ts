@@ -14,6 +14,8 @@ export interface AgentInfo {
   startedAt: number;
   /** The local target's slots. */
   slots: number;
+  /** Where the slots' count came from: the config file's path, "default", or "option" (given when it started). */
+  slotsFrom: string;
   running: number;
   queued: number;
 }
