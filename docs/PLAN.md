@@ -1,0 +1,122 @@
+# Towerline: the plan
+
+Towerline is one queue for every project's CI jobs. A job runs on this machine or on a cloud provider, its result
+reaches the pull request, and the command line and the menu bar show what is running and waiting.
+
+Towerline is open source and general-purpose: anyone, person or company, can use it for their own projects. Nothing
+in it is specific to one project, language, test runner or CI provider. A project describes its jobs in its own
+configuration, and every target, provider and integration is behind the same interface, so another one can be added
+without changing the core.
+
+The first part built is the **local queue**. It is built so that cloud targets slot in without a rewrite: the job,
+the target and the queue are the same wherever a job runs.
+
+## Why
+
+Several projects (and coding agents working on them) run their test suites on one machine before a push, because
+local CI is fast and free. Nothing coordinates them. When two heavy runs overlap, both slow down until their tests
+time out, and the push fails. For example, on a 12-core laptop:
+
+- a pre-push hook that takes about 13 minutes on a quiet machine (browser tests, API fuzzing, a database in a
+  container), while another project's test suite starts on every core;
+- the load goes past 20, the slowest steps take six times as long, and the browser tests time out;
+- checking the load before starting doesn't help: the other run can start right after.
+
+The fix is a queue: a heavy run waits its turn instead of colliding.
+
+## Words
+
+- **Job**: one thing to run, such as "web: browser tests at commit abc123". It belongs to a project, has a name, a commit, a
+  command (later a GitHub Actions job), a weight and a list of targets, in order.
+- **Target**: a place a job can run: `local` (this machine), and later GitHub-hosted runners, Cloudflare, boat,
+  InstaBox. Every target answers the same questions: is there room for this job, start it, how is it doing, its log,
+  cancel it.
+- **Slot**: room on a target. The local target has a number of slots (1 by default); a job's weight is how many it
+  takes.
+- **Queue**: the jobs that wait, in the order they came. The scheduler gives a job the first target in its list that
+  has room. Jobs are first in, first out within a target.
+- **Agent**: the one process on a machine that owns the queue (`towerline agent`).
+
+## Job states
+
+```
+queued ──> running ──> passed | failed | canceled | lost
+   └──────────────────────────────> canceled
+```
+
+`lost` is a running job whose owner went away without saying how it ended (a crash, a restart): its slots are free
+again.
+
+## The local agent
+
+- One process per user and machine, serving the queue over a Unix socket in Towerline's own folder
+  (`~/Library/Application Support/towerline` on macOS, `$XDG_STATE_HOME/towerline` elsewhere): HTTP with JSON, its API
+  versioned from the first release.
+- Its state is a SQLite file in the same folder: the jobs, their states and times, and where their logs are.
+- The CLI starts it when it isn't running. `towerline agent install` makes it a launchd service, so it starts with
+  the session.
+- On start it marks the running jobs it can no longer see as `lost`.
+
+## Local jobs run where they were asked for
+
+For a local job the agent only gives out slots. `towerline run -- <command>` asks for a slot, waits, then runs the
+command itself, in the same terminal, with the same environment, directory, input and output, and exits with the
+command's code. That keeps a git hook's or a test runner's behaviour exactly as it is without Towerline.
+
+The slot is tied to the open connection between `towerline run` and the agent: when the command ends, or the process
+is stopped or crashes, the connection closes and the slot is free. A queue can't be left stuck by a run that died.
+
+Before starting, `towerline run` checks free disk space and refuses, saying so, when it is nearly full (a full disk
+took down the runs above).
+
+## Cloud targets (later)
+
+A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the
+provider, follows it, keeps its log, and reports the result as a check on the pull request's commit. The job, its
+states and the queue are the same as for local jobs, so `towerline ls` and the menu bar show both.
+
+Two ways to run a GitHub Actions job, to decide before the first cloud target:
+
+- **As a runner** (`runs-on:`): GitHub still orchestrates; Towerline provides the machine.
+- **On its own**: Towerline reads the workflow file itself, so it works when GitHub's minutes are spent, and the
+  pre-push run uses the same file.
+
+## What stays out of the core
+
+- No project's names, paths, commands or rules: a project's jobs come from its own configuration file.
+- No one provider assumed: GitHub, Cloudflare and the others are targets behind one interface, and the code host
+  (where results are reported) is one too.
+- No one platform assumed beyond what is said: the agent and the CLI run on macOS and Linux; the menu bar is macOS's,
+  and only draws what the CLI says.
+
+## The command line
+
+| Command                                                  | Does                                                 |
+| -------------------------------------------------------- | ---------------------------------------------------- |
+| `towerline run [--name N] [--weight W] -- <command>`     | wait for a slot, run the command, exit with its code |
+| `towerline ls [--json]`                                  | what runs and waits, by target                       |
+| `towerline status <job>` / `logs <job>` / `cancel <job>` | one job                                              |
+| `towerline agent [install\|uninstall\|status]`           | the local agent                                      |
+
+Results go to stdout, messages to stderr. `--json` is stable: the menu bar draws it.
+
+## The menu bar
+
+A small Swift helper that only draws `towerline ls --json`: a count of running and waiting jobs, and a menu with each
+job, its log and a cancel. What it shows and what its items do are the CLI's.
+
+## Stack
+
+TypeScript on Bun, compiled to a standalone binary for each platform (`bun build --compile`). Bun has SQLite and a
+Unix-socket HTTP server built in, so the binary has no dependencies. Released to GitHub Releases, a Homebrew tap and
+npm.
+
+## Order
+
+1. The repository (this).
+2. The job and target model and the queue's state.
+3. The local agent.
+4. `towerline run`.
+5. `towerline ls`, `status`, `logs`, `cancel`.
+6. Release, the menu bar, and using it in real projects' hooks.
+7. The first cloud target, then GitHub Actions workflow files.
