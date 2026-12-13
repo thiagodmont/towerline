@@ -1,0 +1,3 @@
+allowBuilds:
+  # Bun's npm package links its platform binary on install.
+  bun: true
