@@ -190,13 +190,18 @@ describe("towerline logs", () => {
     const job = remote(log);
     const following = towerline("logs", job.id, "--follow");
     await Bun.sleep(300);
-    await appendFile(log, "more\n");
+    // A character written in two parts, read in between: it comes out whole.
+    const check = Buffer.from("✓ more\n");
+    await appendFile(log, check.subarray(0, 1));
     await Bun.sleep(300);
-    await appendFile(log, "done\n");
+    await appendFile(log, check.subarray(1));
+    await Bun.sleep(300);
+    // The log ends with half a character: it is shown as one that can't be read, not dropped.
+    await appendFile(log, Buffer.from("done ✓").subarray(0, 6));
     const store = new Store(paths(dir).state);
     store.end(job.id, "passed", 0);
     store.close();
-    expect(await following).toEqual({ code: 0, out: "start\nmore\ndone\n", err: "" });
+    expect(await following).toEqual({ code: 0, out: "start\n✓ more\ndone \ufffd", err: "" });
   });
 });
 

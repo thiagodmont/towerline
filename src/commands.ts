@@ -87,23 +87,30 @@ async function logs({ args, io, client }: Call, job: Job): Promise<number> {
   }
   const follow = args.includes("--follow") || args.includes("-f");
   let at = 0;
+  // One decoder throughout: a character the writer had only partly written when read is finished by the next read.
+  const decoder = new TextDecoder();
   for (let current = job; ; ) {
-    at = copy(job.log, at, io);
-    if (!follow || FINAL.has(current.state)) return EXIT.ok;
+    at = copy(job.log, at, io, decoder);
+    if (!follow || FINAL.has(current.state)) {
+      const rest = decoder.decode();
+      if (rest !== "") io.out(rest);
+      return EXIT.ok;
+    }
     await Bun.sleep(250);
     current = (await answer<{ job: Job }>(client, "GET", `/v1/jobs/${encodeURIComponent(job.id)}`)).job;
   }
 }
 
 /** Writes what `path` holds from byte `from` on; says where it ended. */
-function copy(path: string, from: number, io: Io): number {
+function copy(path: string, from: number, io: Io, decoder: TextDecoder): number {
   const size = statSync(path).size;
   if (size <= from) return from;
   const fd = openSync(path, "r");
   try {
     const bytes = Buffer.alloc(size - from);
     readSync(fd, bytes, 0, bytes.length, from);
-    io.out(bytes.toString("utf8"));
+    const text = decoder.decode(bytes, { stream: true });
+    if (text !== "") io.out(text);
   } finally {
     closeSync(fd);
   }
