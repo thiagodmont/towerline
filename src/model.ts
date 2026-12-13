@@ -1,0 +1,169 @@
+/** A job's states. `queued` waits for a slot; the last four are final. */
+export const STATES = ["queued", "running", "passed", "failed", "canceled", "lost"] as const;
+export type JobState = (typeof STATES)[number];
+
+/** The states a job ends in. */
+export type EndState = Exclude<JobState, "queued" | "running">;
+
+/** The states a job can't leave. */
+export const FINAL: ReadonlySet<JobState> = new Set<EndState>(["passed", "failed", "canceled", "lost"]);
+
+/** Which state may follow which (docs/PLAN.md › Job states). */
+const NEXT: Record<JobState, readonly JobState[]> = {
+  queued: ["running", "canceled"],
+  running: ["passed", "failed", "canceled", "lost"],
+  passed: [],
+  failed: [],
+  canceled: [],
+  lost: [],
+};
+
+/** Whether a job may move from `from` to `to`. */
+export function mayMove(from: JobState, to: JobState): boolean {
+  return NEXT[from].includes(to);
+}
+
+/** What a project asks to run: the part of a job its submitter decides. */
+export interface JobRequest {
+  /** The project it belongs to, in the submitter's words (a repository's name, a folder). */
+  project: string;
+  /** What it is within the project ("browser tests"). */
+  name: string;
+  /** The commit it runs on, when there is one. */
+  commit?: string;
+  /** The command, as its words (no shell). Later also a GitHub Actions job. */
+  command: readonly string[];
+  /** How much of a target it takes: on the local target, its number of slots (at least 1). */
+  weight: number;
+  /** Where it may run, in the order it prefers them (target names). */
+  targets: readonly string[];
+}
+
+/** A job, as the queue keeps it. */
+export interface Job extends JobRequest {
+  id: string;
+  state: JobState;
+  /** The target it was given, once running. */
+  target: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  /** The command's exit code, when it ended with one. */
+  exitCode: number | null;
+  /** Where its log is (a file's path, a URL), when its target keeps one. */
+  log: string | null;
+}
+
+/** How a started job is doing, as its target sees it. */
+export type Status = { state: "running" } | { state: EndState; exitCode: number | null };
+
+/** What a target says when it starts a job. */
+export interface Started {
+  /** Where the job's log will be, when the target keeps one. */
+  log: string | null;
+}
+
+/**
+ * A place a job can run: this machine, and later a cloud provider. Every target answers the same questions, so the
+ * scheduler and the agent needn't know which one it is (docs/PLAN.md › Words).
+ */
+export interface Target {
+  /** Its name, as jobs list it ("local"). */
+  readonly name: string;
+  /** Whether it could ever run `job`, with nothing else running on it. */
+  fits(job: Pick<Job, "weight">): boolean;
+  /** Whether it has room for `job` now, while `running` (the jobs it was given that haven't ended) run on it. */
+  hasRoom(job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean;
+  /** Starts a job the scheduler gave it. */
+  start(job: Job): Promise<Started>;
+  /** How a job it started is doing. A job it doesn't know is `lost`. */
+  status(job: Job): Promise<Status>;
+  /** A job's log so far, when it keeps one. */
+  logs(job: Job): Promise<string | null>;
+  /** Stops a job it started. Its end comes back through `status`. */
+  cancel(job: Job): Promise<void>;
+}
+
+/** What the local agent does when the local target starts or cancels a job: the target itself runs nothing. */
+export interface LocalHooks {
+  /** Hands the slot to the `towerline run` that asked for it, which then runs the command itself. */
+  onStart?: (job: Job) => void | Promise<void>;
+  /** Tells that run to stop. */
+  onCancel?: (job: Job) => void | Promise<void>;
+}
+
+const LOST: Status = { state: "lost", exitCode: null };
+
+/**
+ * This machine. It only gives out slots: a local job runs where it was asked for, in that terminal, and the run says
+ * how it ended (`ended`) (docs/PLAN.md › Local jobs run where they were asked for). Where a local job's log is kept
+ * is undecided (`towerline run`'s step): for now its output stays in that terminal and the target keeps no log.
+ */
+export class LocalTarget implements Target {
+  readonly name: string;
+  /** How many slots it has: how many weight-1 jobs run at once. */
+  readonly slots: number;
+  readonly #hooks: LocalHooks;
+  readonly #runs = new Map<string, Status>();
+
+  constructor({ name = "local", slots = 1, ...hooks }: { name?: string; slots?: number } & LocalHooks = {}) {
+    if (!Number.isInteger(slots) || slots < 1)
+      throw new RangeError("the local target's slots are a whole number, at least 1");
+    this.name = name;
+    this.slots = slots;
+    this.#hooks = hooks;
+  }
+
+  fits(job: Pick<Job, "weight">): boolean {
+    return job.weight <= this.slots;
+  }
+
+  hasRoom(job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean {
+    return running.reduce((used, j) => used + j.weight, 0) + job.weight <= this.slots;
+  }
+
+  async start(job: Job): Promise<Started> {
+    this.#runs.set(job.id, { state: "running" });
+    await this.#hooks.onStart?.(job);
+    return { log: null };
+  }
+
+  async status(job: Job): Promise<Status> {
+    return this.#runs.get(job.id) ?? LOST;
+  }
+
+  /** Says how a job it started ended: the run reported it, or its connection closed without saying (`lost`). */
+  ended(job: Pick<Job, "id">, status: Exclude<Status, { state: "running" }>): void {
+    if (this.#runs.get(job.id)?.state === "running") this.#runs.set(job.id, status);
+  }
+
+  /** Forgets a job that ended, once its end is kept elsewhere. */
+  forget(job: Pick<Job, "id">): void {
+    if (this.#runs.get(job.id)?.state !== "running") this.#runs.delete(job.id);
+  }
+
+  async logs(_job: Job): Promise<string | null> {
+    return null;
+  }
+
+  async cancel(job: Job): Promise<void> {
+    if (this.#runs.get(job.id)?.state === "running") await this.#hooks.onCancel?.(job);
+  }
+}
+
+/** Why a request can't be queued, or nothing when it can. */
+export function invalid(request: JobRequest, targets: readonly Target[]): string | undefined {
+  if (!request.project.trim()) return "a job needs a project";
+  if (!request.name.trim()) return "a job needs a name";
+  if (request.command.length === 0) return "a job needs a command";
+  if (!Number.isInteger(request.weight) || request.weight < 1) return "a job's weight is a whole number, at least 1";
+  if (request.targets.length === 0) return "a job needs at least one target";
+  if (new Set(request.targets).size !== request.targets.length) return "a job lists a target twice";
+  for (const name of request.targets) {
+    if (!targets.some((t) => t.name === name)) return `no target is called \`${name}\``;
+  }
+  if (!request.targets.some((name) => targets.find((t) => t.name === name)?.fits(request))) {
+    return `no target it lists has room for a job of weight ${request.weight}`;
+  }
+  return undefined;
+}

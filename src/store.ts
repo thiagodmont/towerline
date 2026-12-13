@@ -1,0 +1,190 @@
+import { Database } from "bun:sqlite";
+import { type EndState, type Job, type JobRequest, type JobState, mayMove } from "./model.ts";
+
+/** The schema, one step per version (SQLite's `user_version`). A step is never changed once released. */
+const MIGRATIONS: readonly string[] = [
+  `create table jobs (
+     seq         integer primary key autoincrement, -- the order jobs came in: the queue's order
+     id          text    not null unique,
+     project     text    not null,
+     name        text    not null,
+     commit_sha  text,
+     command     text    not null, -- JSON: the command's words
+     weight      integer not null check (weight >= 1),
+     targets     text    not null, -- JSON: target names, in order
+     state       text    not null check (state in ('queued', 'running', 'passed', 'failed', 'canceled', 'lost')),
+     target      text,
+     created_at  integer not null,
+     started_at  integer,
+     ended_at    integer,
+     exit_code   integer,
+     log         text     -- where its log is, when its target keeps one
+   );
+   create index jobs_by_state on jobs (state, seq);`,
+];
+
+interface Row {
+  id: string;
+  project: string;
+  name: string;
+  commit_sha: string | null;
+  command: string;
+  weight: number;
+  targets: string;
+  state: JobState;
+  target: string | null;
+  created_at: number;
+  started_at: number | null;
+  ended_at: number | null;
+  exit_code: number | null;
+  log: string | null;
+}
+
+const COLUMNS =
+  "id, project, name, commit_sha, command, weight, targets, state, target, created_at, started_at, ended_at, exit_code, log";
+
+function toJob(row: Row): Job {
+  return {
+    id: row.id,
+    project: row.project,
+    name: row.name,
+    ...(row.commit_sha === null ? {} : { commit: row.commit_sha }),
+    command: JSON.parse(row.command) as string[],
+    weight: row.weight,
+    targets: JSON.parse(row.targets) as string[],
+    state: row.state,
+    target: row.target,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    exitCode: row.exit_code,
+    log: row.log,
+  };
+}
+
+/** A move a job can't make (its state changed, or the move isn't allowed). */
+export class MoveRefused extends Error {}
+
+/** How the store tells the time and makes ids: real ones by default, fixed ones in tests. */
+export interface Clock {
+  now: () => number;
+  id: () => string;
+}
+
+const realClock: Clock = {
+  now: () => Date.now(),
+  // The time first, so ids read in roughly the order jobs came; the random part keeps two in one millisecond apart.
+  id: () => `j${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`,
+};
+
+/** The queue's state: its jobs, in a SQLite file (or in memory, with `:memory:`). */
+export class Store {
+  readonly #db: Database;
+  readonly #clock: Clock;
+
+  constructor(path: string, clock: Clock = realClock) {
+    this.#db = new Database(path, { create: true, strict: true });
+    this.#clock = clock;
+    try {
+      this.#db.run("pragma busy_timeout = 5000");
+      this.#migrate();
+      this.#db.run("pragma journal_mode = wal");
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
+  }
+
+  #migrate(): void {
+    const at = (this.#db.query("pragma user_version").get() as { user_version: number }).user_version;
+    if (at > MIGRATIONS.length) {
+      throw new Error(`the queue's state is from a newer Towerline (schema ${at}): update Towerline`);
+    }
+    for (let version = at; version < MIGRATIONS.length; version++) {
+      this.#db.transaction(() => {
+        this.#db.run(MIGRATIONS[version] as string);
+        this.#db.run(`pragma user_version = ${version + 1}`);
+      })();
+    }
+  }
+
+  /** Queues a job and returns it. */
+  add(request: JobRequest): Job {
+    const id = this.#clock.id();
+    this.#db
+      .query(
+        `insert into jobs (id, project, name, commit_sha, command, weight, targets, state, created_at)
+         values ($id, $project, $name, $commit, $command, $weight, $targets, 'queued', $now)`,
+      )
+      .run({
+        id,
+        project: request.project,
+        name: request.name,
+        commit: request.commit ?? null,
+        command: JSON.stringify(request.command),
+        weight: request.weight,
+        targets: JSON.stringify(request.targets),
+        now: this.#clock.now(),
+      });
+    return this.get(id) as Job;
+  }
+
+  /** One job, or nothing. */
+  get(id: string): Job | undefined {
+    const row = this.#db.query(`select ${COLUMNS} from jobs where id = $id`).get({ id }) as Row | null;
+    return row === null ? undefined : toJob(row);
+  }
+
+  /** The jobs in these states (all of them with none), in the order they came. */
+  list(...states: JobState[]): Job[] {
+    const rows = (
+      states.length === 0
+        ? this.#db.query(`select ${COLUMNS} from jobs order by seq`).all()
+        : this.#db
+            .query(`select ${COLUMNS} from jobs where state in (select value from json_each($states)) order by seq`)
+            .all({ states: JSON.stringify(states) })
+    ) as Row[];
+    return rows.map(toJob);
+  }
+
+  /** Starts a queued job on one of the targets it lists, with where the target keeps its log. */
+  start(id: string, target: string, log: string | null = null): Job {
+    return this.#move(id, "running", { target, started_at: this.#clock.now(), log }, (job) =>
+      job.targets.includes(target) ? undefined : `job \`${id}\` doesn't list the target \`${target}\``,
+    );
+  }
+
+  /** Ends a running job (or cancels a queued one), with the command's exit code when there is one. */
+  end(id: string, state: EndState, exitCode: number | null = null): Job {
+    return this.#move(id, state, { ended_at: this.#clock.now(), exit_code: exitCode });
+  }
+
+  /** Marks every running job `lost`: on start, when no one can still be running them. Says which. */
+  loseRunning(): Job[] {
+    return this.#db.transaction(() => this.list("running").map((job) => this.end(job.id, "lost")))();
+  }
+
+  #move(
+    id: string,
+    to: JobState,
+    set: Record<string, string | number | null>,
+    refuse: (job: Job) => string | undefined = () => undefined,
+  ): Job {
+    return this.#db.transaction(() => {
+      const job = this.get(id);
+      if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
+      if (!mayMove(job.state, to)) throw new MoveRefused(`job \`${id}\` is ${job.state}: it can't become ${to}`);
+      const why = refuse(job);
+      if (why !== undefined) throw new MoveRefused(why);
+      const columns = Object.keys(set);
+      this.#db
+        .query(`update jobs set state = $to${columns.map((c) => `, ${c} = $${c}`).join("")} where id = $id`)
+        .run({ id, to, ...set });
+      return this.get(id) as Job;
+    })();
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+}
