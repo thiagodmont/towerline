@@ -176,6 +176,20 @@ describe("towerline agent", () => {
     expect((await agentCall(sys, "status")).out).toContain(
       `slots: from ${paths(dir).config} (read when the agent started)\n`,
     );
+    await running.stop();
+    running = undefined;
+    // An agent from before config.json, which doesn't say where its slots came from.
+    const old = Bun.serve({
+      unix: paths(dir).socket,
+      fetch: () => Response.json({ api: 1, version: "0.0.0", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 }),
+    });
+    try {
+      expect((await agentCall(sys, "status")).out).toContain(
+        "slots: not said by this agent (it is from before config.json: restart it)\n",
+      );
+    } finally {
+      old.stop(true);
+    }
   });
 
   it("installs and uninstalls the launchd service", async () => {

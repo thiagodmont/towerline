@@ -110,6 +110,7 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
 
 /** Where the agent's slot count came from, in words, with how to change it. */
 function slotsFrom(info: AgentInfo, config: string): string {
+  if (info.slotsFrom === undefined) return "not said by this agent (it is from before config.json: restart it)";
   if (info.slotsFrom === "default") return `the default (set "slots" in ${config}, then restart the agent)`;
   if (info.slotsFrom === "option") return "given when the agent started";
   return `from ${info.slotsFrom} (read when the agent started)`;
