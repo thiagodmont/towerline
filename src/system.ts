@@ -1,4 +1,4 @@
-import { statfsSync } from "node:fs";
+import { existsSync, statfsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { selfCommand } from "./client.ts";
 
@@ -39,11 +39,14 @@ export interface Child {
   kill(signal: StopSignal): void;
 }
 
+/** The system's `ps`, by its path: not one found on PATH, which may hold a program someone else put there. */
+const PS = ["/bin/ps", "/usr/bin/ps"].find((path) => existsSync(path)) ?? "/bin/ps";
+
 /**
  * The processes below `pid` (its children, theirs, and so on), from `ps`, as they are now; none when `ps` can't say
  * (a machine without it): then only `pid` itself is signaled.
  */
-export function descendants(pid: number, ps: readonly string[] = ["ps", "-A", "-o", "pid=", "-o", "ppid="]): number[] {
+export function descendants(pid: number, ps: readonly string[] = [PS, "-A", "-o", "pid=", "-o", "ppid="]): number[] {
   let listed: string;
   try {
     const result = Bun.spawnSync([...ps], { stderr: "ignore" });
@@ -104,6 +107,8 @@ export function realSystem(): System {
           signal: proc.signalCode === null ? null : String(proc.signalCode),
         })),
         kill: (signal) => {
+          // Ended already: its pid may be another process's now, and so may the processes below that.
+          if (proc.exitCode !== null || proc.signalCode !== null) return;
           // Found before any is signaled: a shell that ends leaves its children to another parent.
           const below = descendants(proc.pid);
           proc.kill(signal);

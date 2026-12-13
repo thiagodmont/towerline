@@ -73,6 +73,8 @@ describe("the real system, for towerline run", () => {
     expect(below.length).toBe(1);
     shell.kill("SIGTERM");
     expect(await shell.exited).toEqual({ code: null, signal: "SIGTERM" });
+    // Ended: signaling it again does nothing (its pid may be another process's by now).
+    shell.kill("SIGTERM");
     for (const end = Date.now() + 2000; alive(below[0] as number) && Date.now() < end; ) await Bun.sleep(20);
     expect(alive(below[0] as number)).toBe(false);
     expect(descendants(2 ** 22 + 12345)).toEqual([]);
