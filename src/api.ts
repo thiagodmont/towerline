@@ -31,8 +31,11 @@ export interface Ahead {
  * hold on its slot: when it closes without an end reported, a queued job is `canceled` and a running one `lost`.
  */
 export type Event =
-  /** The job is in the queue, behind these. */
-  | { event: "queued"; job: Job; ahead: Ahead[] }
+  /**
+   * The job is in the queue, behind these. `token` is the run's alone: its end report carries it, so no other client
+   * can end the job.
+   */
+  | { event: "queued"; job: Job; ahead: Ahead[]; token: string }
   /** Who it waits behind changed. */
   | { event: "waiting"; ahead: Ahead[] }
   /** It has its slot: run the command now. */
@@ -62,12 +65,16 @@ export function parseRequest(body: unknown): JobRequest | string {
   };
 }
 
-/** An end report (`{"exitCode": 0}`; `null` for a command stopped by a signal): its exit code, or why it isn't one. */
-export function parseEnd(body: unknown): { exitCode: number | null } | string {
+/**
+ * An end report (`{"exitCode": 0, "token": "…"}`; `null` for a command stopped by a signal), with the token its run
+ * was given: the report, or why it isn't one.
+ */
+export function parseEnd(body: unknown): { exitCode: number | null; token: string } | string {
   if (typeof body !== "object" || body === null || !("exitCode" in body)) return "an end report has an `exitCode`";
-  const { exitCode } = body as { exitCode: unknown };
+  const { exitCode, token } = body as { exitCode: unknown; token: unknown };
   if (exitCode !== null && !Number.isInteger(exitCode)) return "`exitCode` is a whole number, or null";
-  return { exitCode: exitCode as number | null };
+  if (typeof token !== "string") return "an end report has the `token` its run was given";
+  return { exitCode: exitCode as number | null, token };
 }
 
 function isStrings(value: unknown): value is string[] {

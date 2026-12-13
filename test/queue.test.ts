@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Event } from "../src/api.ts";
 import type { JobRequest } from "../src/model.ts";
-import { Queue, Refused } from "../src/queue.ts";
+import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 
 const request: JobRequest = { project: "web", name: "e2e", command: ["pnpm", "e2e"], weight: 1, targets: ["local"] };
@@ -9,7 +9,13 @@ const request: JobRequest = { project: "web", name: "e2e", command: ["pnpm", "e2
 /** A run: what it was told. */
 function run() {
   const events: Event[] = [];
-  return { events, listen: (e: Event) => void events.push(e), kinds: () => events.map((e) => e.event) };
+  return {
+    events,
+    listen: (e: Event) => void events.push(e),
+    kinds: () => events.map((e) => e.event),
+    /** The token its job's queued event gave it. */
+    token: () => (events[0] as { token: string }).token,
+  };
 }
 
 function queue(slots = 1) {
@@ -28,7 +34,7 @@ describe("the queue", () => {
     const q = queue();
     const a = run();
     const job = q.submit(request, a.listen);
-    expect(a.events[0]).toEqual({ event: "queued", job, ahead: [] });
+    expect(a.events[0]).toEqual({ event: "queued", job, ahead: [], token: expect.any(String) });
     await q.idle();
     expect(a.kinds()).toEqual(["queued", "started"]);
     expect(a.events[1]).toMatchObject({ event: "started", job: { id: job.id, state: "running", target: "local" } });
@@ -42,13 +48,18 @@ describe("the queue", () => {
     const second = q.submit({ ...request, name: "unit" }, b.listen);
     await q.idle();
     expect(b.events).toEqual([
-      { event: "queued", job: second, ahead: [{ id: first.id, project: "web", name: "e2e", state: "running" }] },
+      {
+        event: "queued",
+        job: second,
+        ahead: [{ id: first.id, project: "web", name: "e2e", state: "running" }],
+        token: expect.any(String),
+      },
     ]);
-    expect(q.end(first.id, 0)).toMatchObject({ state: "passed", exitCode: 0 });
+    expect(q.end(first.id, 0, a.token())).toMatchObject({ state: "passed", exitCode: 0 });
     expect(a.kinds()).toEqual(["queued", "started", "ended"]);
     await q.idle();
     expect(b.kinds()).toEqual(["queued", "started"]);
-    expect(q.end(second.id, 3)).toMatchObject({ state: "failed", exitCode: 3 });
+    expect(q.end(second.id, 3, b.token())).toMatchObject({ state: "failed", exitCode: 3 });
   });
 
   it("tells a waiting run when who it waits behind changes", async () => {
@@ -77,7 +88,7 @@ describe("the queue", () => {
     expect(q.get(first.id)).toMatchObject({ state: "lost", exitCode: null });
     expect(q.get(second.id)?.state).toBe("running");
     // Leaving after the end, or twice, changes nothing.
-    q.end(second.id, 0);
+    q.end(second.id, 0, b.token());
     q.leave(second.id);
     q.leave(second.id);
     expect(q.get(second.id)?.state).toBe("passed");
@@ -89,11 +100,27 @@ describe("the queue", () => {
     const job = q.submit({ ...request }, a.listen);
     const waiting = q.submit({ ...request }, run().listen);
     await q.idle();
-    expect(() => q.end("nope", 0)).toThrow(new MoveRefused("no job `nope`"));
-    expect(() => q.end(waiting.id, 0)).toThrow("is queued: only a running job ends");
-    q.end(job.id, null);
+    expect(() => q.end("nope", 0, "t")).toThrow(new MoveRefused("no job `nope`"));
+    expect(() => q.end(waiting.id, 0, "t")).toThrow("is queued: only a running job ends");
+    q.end(job.id, null, a.token());
     expect(q.get(job.id)).toMatchObject({ state: "failed", exitCode: null });
-    expect(() => q.end(job.id, 0)).toThrow("is failed");
+    expect(() => q.end(job.id, 0, a.token())).toThrow("is failed");
+  });
+
+  it("takes an end only from the job's own run, with its token", async () => {
+    const q = queue();
+    const [a, b] = [run(), run()];
+    const job = q.submit(request, a.listen);
+    q.submit(request, b.listen);
+    await q.idle();
+    expect(a.token()).not.toBe(b.token());
+    expect(() => q.end(job.id, 0, b.token())).toThrow(
+      new NotYours(`only the run of job \`${job.id}\` can report its end`),
+    );
+    expect(() => q.end(job.id, 0, "")).toThrow(NotYours);
+    expect(q.get(job.id)?.state).toBe("running");
+    expect(a.kinds()).toEqual(["queued", "started"]);
+    expect(q.end(job.id, 0, a.token()).state).toBe("passed");
   });
 
   it("cancels a job whose run left before its slot was handed out", async () => {
@@ -200,12 +227,58 @@ describe("the queue", () => {
     expect(said).toEqual(["towerline agent: a scheduling pass failed: disk full"]);
   });
 
-  it("changes nothing once closed", async () => {
+  it("keeps the end of a run that left when the store couldn't, and before the next start", async () => {
+    const store = new Store(":memory:");
+    const errors: unknown[] = [];
+    const q = new Queue(store, { onError: (e) => errors.push(e) });
+    const [a, b] = [run(), run()];
+    const first = q.submit(request, a.listen);
+    q.submit(request, b.listen);
+    await q.idle();
+    const end = store.end.bind(store);
+    store.end = () => {
+      throw new Error("disk full");
+    };
+    const told = b.events.length;
+    q.leave(first.id);
+    await q.idle();
+    expect(errors.length).toBeGreaterThan(0);
+    expect(q.get(first.id)?.state).toBe("running");
+    expect(b.events).toHaveLength(told);
+    // The store works again: the next change keeps the end, and the slot goes on.
+    store.end = end;
+    q.submit(request, run().listen);
+    await q.idle();
+    expect(q.get(first.id)?.state).toBe("lost");
+    expect(b.kinds().at(-1)).toBe("started");
+  });
+
+  it("tells the waiting runs what changed even when a start fails", async () => {
+    const store = new Store(":memory:");
+    const q = new Queue(store, { onError: () => {} });
+    const [a, b, c] = [run(), run(), run()];
+    const first = q.submit(request, a.listen);
+    q.submit(request, b.listen);
+    q.submit(request, c.listen);
+    await q.idle();
+    expect(c.events.at(-1)).toMatchObject({ ahead: [{ id: first.id }, expect.anything()] });
+    store.start = () => {
+      throw new Error("disk full");
+    };
+    q.end(first.id, 0, a.token());
+    await q.idle();
+    // The first job ended: B and C hear it, though B couldn't start.
+    expect(b.events.at(-1)).toEqual({ event: "waiting", ahead: [] });
+    expect(c.events.at(-1)).toMatchObject({ event: "waiting", ahead: [{ state: "queued" }] });
+  });
+
+  it("changes nothing, and takes no job, once closed", async () => {
     const q = queue();
     const job = q.submit(request, run().listen);
     await q.idle();
     await q.close();
     q.leave(job.id);
     expect(q.get(job.id)?.state).toBe("running");
+    expect(() => q.submit(request, run().listen)).toThrow("the agent is stopping");
   });
 });

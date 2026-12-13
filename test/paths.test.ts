@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
 import { parseEnd, parseRequest } from "../src/api.ts";
 import { folder, paths, socketTooLong } from "../src/paths.ts";
 
 describe("Towerline's folder", () => {
-  it("is TOWERLINE_HOME when set", () => {
+  it("is TOWERLINE_HOME when set, made absolute", () => {
     expect(folder({ TOWERLINE_HOME: "/x/tl" }, "darwin", "/Users/a")).toBe("/x/tl");
+    expect(folder({ TOWERLINE_HOME: "state" }, "darwin", "/Users/a")).toBe(join(process.cwd(), "state"));
   });
 
   it("is in Application Support on macOS", () => {
@@ -67,9 +69,10 @@ describe("the API's bodies", () => {
     for (const [body, why] of cases) expect(parseRequest(body)).toBe(why);
   });
 
-  it("take an end report: a whole exit code, or null", () => {
-    expect(parseEnd({ exitCode: 0 })).toEqual({ exitCode: 0 });
-    expect(parseEnd({ exitCode: null })).toEqual({ exitCode: null });
+  it("take an end report: a whole exit code, or null, and the run's token", () => {
+    expect(parseEnd({ exitCode: 0, token: "t" })).toEqual({ exitCode: 0, token: "t" });
+    expect(parseEnd({ exitCode: null, token: "t" })).toEqual({ exitCode: null, token: "t" });
+    expect(parseEnd({ exitCode: 0 })).toBe("an end report has the `token` its run was given");
     expect(parseEnd({})).toBe("an end report has an `exitCode`");
     expect(parseEnd(null)).toBe("an end report has an `exitCode`");
     expect(parseEnd({ exitCode: 1.5 })).toBe("`exitCode` is a whole number, or null");

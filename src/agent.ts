@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, parseEnd, parseRequest } from "./api.ts";
 import type { Job } from "./model.ts";
 import { paths, socketTooLong } from "./paths.ts";
-import { Queue, Refused } from "./queue.ts";
+import { NotYours, Queue, Refused } from "./queue.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { VERSION } from "./version.ts";
 
@@ -40,7 +40,8 @@ export interface Agent {
 
 /**
  * Takes the agent's lock: an exclusive SQLite lock on its own file, held while the agent runs and freed by the
- * system when its process ends, however it ends. Nothing when another agent holds it.
+ * system when its process ends, however it ends. Nothing when another agent holds it; any other failure (a lock file
+ * that isn't one) is thrown, so it isn't mistaken for an agent that runs.
  */
 function takeLock(path: string): Database | undefined {
   const db = new Database(path, { create: true });
@@ -49,10 +50,25 @@ function takeLock(path: string): Database | undefined {
     db.run("pragma locking_mode = exclusive");
     db.run("begin exclusive");
     return db;
-  } catch {
+  } catch (error) {
     db.close();
-    return undefined;
+    if ((error as { code?: unknown }).code === "SQLITE_BUSY") return undefined;
+    throw new Error(
+      `can't take the agent's lock \`${path}\` (remove it if no agent runs): ${(error as Error).message}`,
+    );
   }
+}
+
+/**
+ * Makes Towerline's folder, or checks the one there: the socket's permissions guard the queue only in a folder that
+ * is its user's alone. One of another user's is refused; one of theirs that others can open is closed to them.
+ */
+function ownFolder(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const { uid, mode } = statSync(dir);
+  if (uid !== process.getuid?.())
+    throw new Error(`\`${dir}\` belongs to another user: Towerline's folder must be yours`);
+  if ((mode & 0o077) !== 0) chmodSync(dir, 0o700);
 }
 
 /** Starts the agent on Towerline's folder: the one process that owns the queue (docs/PLAN.md › The local agent). */
@@ -60,7 +76,7 @@ export function startAgent({ dir, slots = 1, heartbeatMs = 15_000 }: AgentOption
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
   if (tooLong !== undefined) throw new Error(tooLong);
-  mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+  ownFolder(p.dir);
   const lock = takeLock(p.lock);
   if (lock === undefined) throw new AlreadyRunning(`an agent already serves \`${p.dir}\``);
   let store: Store | undefined;
@@ -72,6 +88,7 @@ export function startAgent({ dir, slots = 1, heartbeatMs = 15_000 }: AgentOption
     const abandoned = queue.recover();
     const startedAt = Date.now();
     const streams = new Set<() => void>();
+    let stopping = false;
     const info = (): AgentInfo => {
       const jobs = queue.list();
       return {
@@ -89,7 +106,7 @@ export function startAgent({ dir, slots = 1, heartbeatMs = 15_000 }: AgentOption
       // A run holds its stream open, silent, for as long as its job waits and runs: no idle timeout (10 s by
       // default). Bun's types leave `idleTimeout` out of a Unix socket's options, but Bun applies it there too.
       ...({ idleTimeout: 0 } as object),
-      fetch: (req) => route(req, { queue, info, heartbeatMs, streams }),
+      fetch: (req) => route(req, { queue, info, heartbeatMs, streams, stopping: () => stopping }),
       error: (error) => json(500, { error: error.message }),
     });
     chmodSync(p.socket, 0o600);
@@ -99,10 +116,13 @@ export function startAgent({ dir, slots = 1, heartbeatMs = 15_000 }: AgentOption
       queue,
       abandoned,
       async stop() {
+        stopping = true;
         await queue.close();
-        // End each run's stream cleanly, then let the server finish what it was sending before it closes.
+        // End each run's stream cleanly, then let the server finish what it was sending before it closes, but not
+        // wait on a request that never ends (a body that never comes): those are cut after a second.
         for (const end of streams) end();
-        await server.stop();
+        await Promise.race([server.stop(), Bun.sleep(1000)]);
+        await server.stop(true);
         opened.close();
         rmSync(p.socket, { force: true });
         lock.close();
@@ -121,6 +141,8 @@ interface Context {
   heartbeatMs: number;
   /** How to end each open stream, for `stop`. */
   streams: Set<() => void>;
+  /** Whether `stop` has begun: no job is taken then. */
+  stopping: () => boolean;
 }
 
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
@@ -149,8 +171,9 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     const id = decodeURIComponent(end[1] as string);
     if (ctx.queue.get(id) === undefined) return json(404, { error: "no such job" });
     try {
-      return json(200, { job: ctx.queue.end(id, report.exitCode) });
+      return json(200, { job: ctx.queue.end(id, report.exitCode, report.token) });
     } catch (error) {
+      if (error instanceof NotYours) return json(403, { error: error.message });
       if (error instanceof MoveRefused) return json(409, { error: error.message });
       throw error;
     }
@@ -162,6 +185,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
 async function submit(req: Request, ctx: Context): Promise<Response> {
   const request = parseRequest(await body(req));
   if (typeof request === "string") return json(400, { error: request });
+  if (ctx.stopping()) return json(503, { error: "the agent is stopping: try again" });
   const encoder = new TextEncoder();
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   let id: string | undefined;

@@ -102,9 +102,49 @@ describe("the launchd service", () => {
     expect(await uninstall(sys)).toBe("not installed: nothing to do");
     await install(sys, folder());
     ran.length = 0;
+    // This launchctl says bootout failed (the service wasn't loaded), and print finds nothing: removed all the same.
     expect(await uninstall(sys)).toContain("uninstalled");
-    expect(ran).toEqual([["launchctl", "bootout", "gui/501/dev.towerline.agent"]]);
+    expect(ran).toEqual([
+      ["launchctl", "bootout", "gui/501/dev.towerline.agent"],
+      ["launchctl", "print", "gui/501/dev.towerline.agent"],
+    ]);
     expect(existsSync(plistPath(home))).toBe(false);
+  });
+
+  it("stays installed, saying so, when launchd won't unload it", async () => {
+    const { sys } = mac();
+    await install(sys, folder());
+    const stuck: System = {
+      ...sys,
+      exec: async (command) =>
+        command[1] === "bootout" ? { code: 5, out: "", err: "Boot-out failed: 5" } : { code: 0, out: "", err: "" },
+    };
+    await expect(uninstall(stuck)).rejects.toThrow(
+      "launchctl couldn't unload it: Boot-out failed: 5; it is still installed",
+    );
+    expect(existsSync(plistPath(home))).toBe(true);
+  });
+
+  it("puts back the service installed before when the new one won't load", async () => {
+    const { sys } = mac();
+    await install(sys, folder());
+    const before = readFileSync(plistPath(home), "utf8");
+    let bootstraps = 0;
+    const refusing: System = {
+      ...sys,
+      self: ["/elsewhere/towerline"],
+      async exec(command) {
+        // The new one is refused four times; the one put back loads.
+        if (command[1] === "bootstrap" && ++bootstraps <= 4) return { code: 5, out: "", err: "Bootstrap failed: 5" };
+        return { code: 0, out: "", err: "" };
+      },
+    };
+    await expect(install(refusing, folder(), 1)).rejects.toThrow(
+      "Bootstrap failed: 5; the one installed before is back",
+    );
+    expect(readFileSync(plistPath(home), "utf8")).toBe(before);
+    const never: System = { ...refusing, exec: async () => ({ code: 5, out: "", err: "no" }) };
+    await expect(install(never, folder(), 1)).rejects.toThrow("no; nor the one installed before: no");
   });
 
   it("is macOS's only", async () => {

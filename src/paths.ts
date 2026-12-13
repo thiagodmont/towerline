@@ -1,11 +1,12 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /** The longest path a Unix socket can have, in bytes, on macOS (104 with its final zero) and Linux (108). */
 const SOCKET_PATH_MAX = 103;
 
 /**
- * Towerline's own folder: its state, its socket and the agent's log. `TOWERLINE_HOME` puts it elsewhere; otherwise
+ * Towerline's own folder, as an absolute path: its state, its socket and the agent's log. `TOWERLINE_HOME` puts it
+ * elsewhere (a relative one from the current folder, so launchd, which starts in `/`, gets the same one); otherwise
  * it is `~/Library/Application Support/towerline` on macOS and `$XDG_STATE_HOME/towerline` elsewhere
  * (docs/PLAN.md › The local agent).
  */
@@ -14,7 +15,7 @@ export function folder(
   platform: string = process.platform,
   home: string = homedir(),
 ): string {
-  if (env.TOWERLINE_HOME) return env.TOWERLINE_HOME;
+  if (env.TOWERLINE_HOME) return resolve(env.TOWERLINE_HOME);
   if (platform === "darwin") return join(home, "Library", "Application Support", "towerline");
   return join(env.XDG_STATE_HOME || join(home, ".local", "state"), "towerline");
 }

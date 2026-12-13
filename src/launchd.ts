@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "./paths.ts";
 import type { System } from "./system.ts";
@@ -84,19 +84,22 @@ export async function install(sys: System, dir: string, retryMs = 250): Promise<
   // launchd opens the agent's log, in Towerline's folder, before it starts the agent: the folder must be there.
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const env = sys.env.TOWERLINE_HOME ? { TOWERLINE_HOME: dir } : {};
+  const previous = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   writeFileSync(path, plist(sys.self, paths(dir).log, env));
   // Installed before: take the old one out first (it may not be loaded, which is fine).
-  await sys.exec(["launchctl", "bootout", `gui/${sys.uid}/${LABEL}`]);
-  let loaded = await sys.exec(["launchctl", "bootstrap", `gui/${sys.uid}`, path]);
-  for (let attempt = 1; attempt < 4 && loaded.code !== 0; attempt++) {
-    await Bun.sleep(retryMs * attempt);
-    loaded = await sys.exec(["launchctl", "bootstrap", `gui/${sys.uid}`, path]);
-  }
-  if (loaded.code !== 0) {
+  await sys.exec(["launchctl", "bootout", target(sys)]);
+  const loaded = await load(sys, path, retryMs);
+  if (loaded === undefined) return `installed: the agent starts with your session (${path})`;
+  if (previous === undefined) {
     rmSync(path, { force: true });
-    throw new Error(`launchctl couldn't load it: ${(loaded.err || loaded.out).trim() || `exit code ${loaded.code}`}`);
+    throw new Error(`launchctl couldn't load it: ${loaded}`);
   }
-  return `installed: the agent starts with your session (${path})`;
+  // Put back the service that was there, so a failed reinstall leaves what worked.
+  writeFileSync(path, previous);
+  const back = await load(sys, path, retryMs);
+  throw new Error(
+    `launchctl couldn't load it: ${loaded}; ${back === undefined ? "the one installed before is back" : `nor the one installed before: ${back}`}`,
+  );
 }
 
 /** Stops the launchd service and removes it. Says what it did. */
@@ -104,7 +107,29 @@ export async function uninstall(sys: System): Promise<string> {
   macOnly(sys);
   const path = plistPath(sys.home);
   if (!existsSync(path)) return "not installed: nothing to do";
-  await sys.exec(["launchctl", "bootout", `gui/${sys.uid}/${LABEL}`]);
+  const out = await sys.exec(["launchctl", "bootout", target(sys)]);
+  // bootout fails when the service isn't loaded, which is fine; not when it is still there.
+  if (out.code !== 0 && (await sys.exec(["launchctl", "print", target(sys)])).code === 0) {
+    throw new Error(`launchctl couldn't unload it: ${said(out)}; it is still installed (${path})`);
+  }
   rmSync(path, { force: true });
   return `uninstalled: the agent no longer starts with your session (removed ${path})`;
+}
+
+function target(sys: System): string {
+  return `gui/${sys.uid}/${LABEL}`;
+}
+
+/** Loads the service at `path`, a few times while launchd is still taking out the old one. Nothing, or why not. */
+async function load(sys: System, path: string, retryMs: number): Promise<string | undefined> {
+  let out = await sys.exec(["launchctl", "bootstrap", `gui/${sys.uid}`, path]);
+  for (let attempt = 1; attempt < 4 && out.code !== 0; attempt++) {
+    await Bun.sleep(retryMs * attempt);
+    out = await sys.exec(["launchctl", "bootstrap", `gui/${sys.uid}`, path]);
+  }
+  return out.code === 0 ? undefined : said(out);
+}
+
+function said(out: { code: number; out: string; err: string }): string {
+  return (out.err || out.out).trim() || `exit code ${out.code}`;
 }

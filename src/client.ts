@@ -7,19 +7,20 @@ import { paths } from "./paths.ts";
 export class AgentClient {
   constructor(readonly socket: string) {}
 
-  /** Asks the agent `method path`, with a JSON body when given. Throws when no agent answers. */
-  request(method: string, path: string, body?: unknown): Promise<Response> {
+  /** Asks the agent `method path`, with a JSON body when given. Throws when no agent answers, or on `signal`. */
+  request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
     return fetch(`http://towerline${path}`, {
       unix: this.socket,
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+      ...(signal === undefined ? {} : { signal }),
     });
   }
 
-  /** What the agent says about itself, or nothing when no agent answers. */
-  async info(): Promise<AgentInfo | undefined> {
+  /** What the agent says about itself, or nothing when no agent answers within `timeoutMs`. */
+  async info(timeoutMs = 2000): Promise<AgentInfo | undefined> {
     try {
-      const res = await this.request("GET", "/v1/agent");
+      const res = await this.request("GET", "/v1/agent", undefined, AbortSignal.timeout(timeoutMs));
       return res.ok ? ((await res.json()) as AgentInfo) : undefined;
     } catch {
       return undefined;
@@ -37,22 +38,30 @@ export function selfCommand(main: string = Bun.main, execPath: string = process.
 
 /**
  * Starts an agent on Towerline's folder `dir`, on its own: detached from this process's session and terminal, its
- * output to the agent's log, so a git hook or a pipe waiting on this process isn't kept open by it.
+ * output to the agent's log, so a git hook or a pipe waiting on this process isn't kept open by it. Resolves once it
+ * started; rejects, saying why, when it couldn't be (a program that isn't there).
  */
-export function spawnAgent(dir: string, self: readonly string[]): void {
+export function spawnAgent(dir: string, self: readonly string[]): Promise<void> {
   const p = paths(dir);
   mkdirSync(p.dir, { recursive: true, mode: 0o700 });
   const log = openSync(p.log, "a", 0o600);
-  try {
-    const [program, ...args] = self as [string, ...string[]];
-    spawn(program, [...args, "agent"], {
-      detached: true,
-      stdio: ["ignore", log, log],
-      env: { ...process.env, TOWERLINE_HOME: dir },
-    }).unref();
-  } finally {
-    closeSync(log);
-  }
+  const [program, ...args] = self as [string, ...string[]];
+  const child = spawn(program, [...args, "agent"], {
+    detached: true,
+    stdio: ["ignore", log, log],
+    env: { ...process.env, TOWERLINE_HOME: dir },
+  });
+  child.unref();
+  return new Promise((resolve, reject) => {
+    child.once("spawn", () => {
+      closeSync(log);
+      resolve();
+    });
+    child.once("error", (error) => {
+      closeSync(log);
+      reject(new Error(`couldn't start the agent (\`${self.join(" ")} agent\`): ${error.message}`));
+    });
+  });
 }
 
 /**
@@ -64,13 +73,15 @@ export async function ensureAgent(
   { self = selfCommand(), waitMs = 5000, start = spawnAgent }: Partial<EnsureOptions> = {},
 ): Promise<AgentInfo> {
   const client = new AgentClient(paths(dir).socket);
-  const running = await client.info();
-  if (running !== undefined) return running;
-  start(dir, self);
   const until = Date.now() + waitMs;
+  // Each question gets what is left of `waitMs`: an agent that is there but doesn't answer can't hold the caller.
+  const left = () => Math.max(1, until - Date.now());
+  const running = await client.info(left());
+  if (running !== undefined) return running;
+  await start(dir, self);
   while (Date.now() < until) {
     await Bun.sleep(25);
-    const info = await client.info();
+    const info = await client.info(left());
     if (info !== undefined) return info;
   }
   throw new Error(`the agent didn't start within ${waitMs / 1000} s: see \`${paths(dir).log}\``);
@@ -82,5 +93,5 @@ export interface EnsureOptions {
   /** How long to wait for a started agent to answer. */
   waitMs: number;
   /** Starts the agent (`spawnAgent`). */
-  start: (dir: string, self: readonly string[]) => void;
+  start: (dir: string, self: readonly string[]) => void | Promise<void>;
 }

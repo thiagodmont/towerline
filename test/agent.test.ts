@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, AlreadyRunning, startAgent } from "../src/agent.ts";
@@ -90,10 +90,13 @@ describe("the agent", () => {
     const run = await submit();
     const queued = await run.next();
     expect(queued).toMatchObject({ event: "queued", job: { ...job, state: "queued", weight: 1 }, ahead: [] });
-    const id = (queued as { job: { id: string } }).job.id;
+    const {
+      job: { id },
+      token,
+    } = queued as { job: { id: string }; token: string };
     expect(await run.next()).toMatchObject({ event: "started", job: { id, state: "running", target: "local" } });
     expect((await client.info())?.running).toBe(1);
-    const res = await client.request("POST", `/v1/jobs/${id}/end`, { exitCode: 0 });
+    const res = await client.request("POST", `/v1/jobs/${id}/end`, { exitCode: 0, token });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ job: { id, state: "passed", exitCode: 0 } });
     expect(await run.next()).toMatchObject({ event: "ended", job: { id, state: "passed" } });
@@ -160,11 +163,14 @@ describe("the agent", () => {
     async () => {
       agent = startAgent({ dir, heartbeatMs: 60_000 });
       const first = await submit();
-      const id = ((await first.next()) as { job: { id: string } }).job.id;
+      const {
+        job: { id },
+        token,
+      } = (await first.next()) as { job: { id: string }; token: string };
       await first.next();
       await Bun.sleep(11_000);
       expect(agent.queue.get(id)?.state).toBe("running");
-      await client.request("POST", `/v1/jobs/${id}/end`, { exitCode: 1 });
+      await client.request("POST", `/v1/jobs/${id}/end`, { exitCode: 1, token });
       expect(await first.next()).toMatchObject({ event: "ended", job: { state: "failed" } });
     },
     { timeout: 20_000 },
@@ -182,18 +188,23 @@ describe("the agent", () => {
     await expectError(res("POST", "/v1/jobs", { ...job, targets: ["mars"] }), 400, "no target is called `mars`");
     await expectError(res("POST", "/v1/jobs", { ...job, weight: 2 }), 400, "no target it lists has room");
     await expectError(res("GET", "/v1/jobs/nope"), 404, "no such job");
-    await expectError(res("POST", "/v1/jobs/nope/end", { exitCode: 0 }), 404, "no such job");
+    await expectError(res("POST", "/v1/jobs/nope/end", { exitCode: 0, token: "t" }), 404, "no such job");
     await expectError(res("GET", "/v2/agent"), 404, "this agent serves API v1");
     await expectError(res("POST", "/v1/agent"), 405, "use GET");
     await expectError(res("DELETE", "/v1/jobs"), 405, "use GET, POST");
     await expectError(res("POST", "/v1/jobs/x"), 405, "use GET");
     await expectError(res("GET", "/v1/jobs/x/end"), 405, "use POST");
     const run = await submit();
-    const id = ((await run.next()) as { job: { id: string } }).job.id;
+    const {
+      job: { id },
+      token,
+    } = (await run.next()) as { job: { id: string }; token: string };
     await run.next();
-    await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: "0" }), 400, "`exitCode` is a whole number");
-    await res("POST", `/v1/jobs/${id}/end`, { exitCode: 0 });
-    await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: 0 }), 409, "only a running job ends");
+    await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: "0", token }), 400, "`exitCode` is a whole number");
+    await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: 0 }), 400, "the `token` its run was given");
+    await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: 0, token: "guess" }), 403, "only the run of job");
+    await res("POST", `/v1/jobs/${id}/end`, { exitCode: 0, token });
+    await expectError(res("POST", `/v1/jobs/${id}/end`, { exitCode: 0, token }), 409, "only a running job ends");
     const bad = await fetch("http://towerline/v1/jobs", { unix: paths(dir).socket, method: "POST", body: "{" });
     expect(bad.status).toBe(400);
   });
@@ -231,6 +242,38 @@ describe("the agent", () => {
     agent = undefined;
     expect(await run.next()).toBeUndefined();
     expect(existsSync(paths(dir).socket)).toBe(false);
+  });
+
+  it("doesn't take a lock file that isn't one for an agent that runs", () => {
+    new Store(paths(dir).state).close();
+    writeFileSync(paths(dir).lock, "x".repeat(200));
+    expect(() => startAgent({ dir })).toThrow(/can't take the agent's lock .* \(remove it if no agent runs\)/);
+    rmSync(paths(dir).lock);
+    agent = startAgent({ dir });
+  });
+
+  it("closes its folder to other users when it is open to them", () => {
+    chmodSync(dir, 0o755);
+    agent = startAgent({ dir });
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+  });
+
+  it("stops even while a request's body never comes, and lets go of its folder", async () => {
+    agent = startAgent({ dir });
+    const never = new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"project":')) });
+    const hanging = fetch("http://towerline/v1/jobs", {
+      unix: paths(dir).socket,
+      method: "POST",
+      body: never,
+      duplex: "half",
+    } as RequestInit).catch(() => undefined);
+    await Bun.sleep(50);
+    const began = Date.now();
+    await agent.stop();
+    agent = undefined;
+    expect(Date.now() - began).toBeLessThan(3000);
+    await hanging;
+    agent = startAgent({ dir });
   });
 
   it("refuses a folder whose socket path would be too long, and one it can't open, letting go of its lock", () => {

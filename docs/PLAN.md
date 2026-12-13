@@ -65,17 +65,20 @@ again.
 
 Every path starts with `/v1`; a change that breaks a client gets a new version.
 
-| Request                  | Does                                                                                  |
-| ------------------------ | ------------------------------------------------------------------------------------- |
-| `GET /v1/agent`          | the agent: API version, Towerline version, pid, slots, how many jobs run and wait     |
-| `GET /v1/jobs`           | every job, in the order they came                                                     |
-| `GET /v1/jobs/{id}`      | one job                                                                               |
-| `POST /v1/jobs`          | queue a job and hold it: the response streams its events, one JSON object a line      |
-| `POST /v1/jobs/{id}/end` | `{"exitCode": 0}` (or `null` for a signal): the job passed or failed; its stream ends |
+| Request                  | Does                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| `GET /v1/agent`          | the agent: API version, Towerline version, pid, slots, how many jobs run and wait        |
+| `GET /v1/jobs`           | every job, in the order they came                                                        |
+| `GET /v1/jobs/{id}`      | one job                                                                                  |
+| `POST /v1/jobs`          | queue a job and hold it: the response streams its events, one JSON object a line         |
+| `POST /v1/jobs/{id}/end` | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends |
 
 The stream of `POST /v1/jobs` says `queued` (with the jobs ahead), `waiting` when those change, `started` when the
 job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
 reported cancels a queued job and makes a running one `lost`, freeing its slot.
+
+The `queued` event carries a token that only the job's run gets: the end report must carry it, so no other client
+can end the job. A job is ended this way by its own run only; canceling one is another request (`towerline cancel`).
 
 ## Local jobs run where they were asked for
 

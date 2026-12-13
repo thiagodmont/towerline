@@ -62,6 +62,23 @@ describe("the client", () => {
     expect(info.pid).toBe(process.pid);
   });
 
+  it("says why when the program to start isn't there", async () => {
+    await expect(ensureAgent(dir, { self: [join(dir, "missing")] })).rejects.toThrow(
+      `couldn't start the agent (\`${join(dir, "missing")} agent\`)`,
+    );
+  });
+
+  it("doesn't wait past its time on an agent that is there but doesn't answer", async () => {
+    const mute = Bun.serve({ unix: paths(dir).socket, fetch: () => new Promise<Response>(() => {}) });
+    try {
+      const began = Date.now();
+      await expect(ensureAgent(dir, { start: () => {}, waitMs: 300 })).rejects.toThrow("didn't start within 0.3 s");
+      expect(Date.now() - began).toBeLessThan(2000);
+    } finally {
+      mute.stop(true);
+    }
+  });
+
   it("says where to look when the agent doesn't start", async () => {
     await expect(ensureAgent(dir, { start: () => {}, waitMs: 60 })).rejects.toThrow(`see \`${paths(dir).log}\``);
   });

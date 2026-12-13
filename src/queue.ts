@@ -6,6 +6,14 @@ import { MoveRefused, type Store } from "./store.ts";
 /** A request the queue won't take, and why. */
 export class Refused extends Error {}
 
+/** An end reported without the token of the job's run. */
+export class NotYours extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotYours";
+  }
+}
+
 /** Something a job's run is told. */
 export type Listener = (event: Event) => void;
 
@@ -21,6 +29,10 @@ export class Queue {
   readonly #listeners = new Map<string, Listener>();
   /** Who each waiting run was last told it waits behind. */
   readonly #told = new Map<string, string>();
+  /** Each run's token, by job: the run alone may report its job's end. */
+  readonly #tokens = new Map<string, string>();
+  /** The jobs whose runs left, whose end the store couldn't keep yet: kept again before the next pass. */
+  readonly #departing = new Set<string>();
   readonly #onError: (error: unknown) => void;
   #pass: Promise<void> = Promise.resolve();
   #closed = false;
@@ -53,28 +65,33 @@ export class Queue {
 
   /** Queues a job for a run that `listen`s for its events until it `leave`s. */
   submit(request: JobRequest, listen: Listener): Job {
+    if (this.#closed) throw new Refused("the queue is closed: the agent is stopping");
     const why = this.check(request);
     if (why !== undefined) throw new Refused(why);
     const job = this.#store.add(request);
+    const token = crypto.randomUUID();
     this.#listeners.set(job.id, listen);
+    this.#tokens.set(job.id, token);
     const ahead = this.#ahead(job, this.#store.list("queued", "running"));
     this.#told.set(job.id, key(ahead));
-    listen({ event: "queued", job, ahead });
+    listen({ event: "queued", job, ahead, token });
     this.#schedule();
     return job;
   }
 
-  /** A run says how its command ended: passed with exit code 0, failed otherwise. */
-  end(id: string, exitCode: number | null): Job {
+  /** A run says how its command ended, with its token: passed with exit code 0, failed otherwise. */
+  end(id: string, exitCode: number | null, token: string): Job {
     const job = this.#store.get(id);
     if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
     if (job.state !== "running") throw new MoveRefused(`job \`${id}\` is ${job.state}: only a running job ends`);
+    if (this.#tokens.get(id) !== token) throw new NotYours(`only the run of job \`${id}\` can report its end`);
     const state = exitCode === 0 ? "passed" : "failed";
     this.local.ended(job, { state, exitCode });
     const ended = this.#store.end(id, state, exitCode);
     this.local.forget(job);
     this.#listeners.get(id)?.({ event: "ended", job: ended });
     this.#listeners.delete(id);
+    this.#tokens.delete(id);
     this.#schedule();
     return ended;
   }
@@ -83,15 +100,27 @@ export class Queue {
   leave(id: string): void {
     this.#listeners.delete(id);
     this.#told.delete(id);
+    this.#tokens.delete(id);
     if (this.#closed) return;
+    try {
+      this.#depart(id);
+    } catch (error) {
+      // Kept as running or queued, it would hold its place: keep its end again before the next pass.
+      this.#departing.add(id);
+      this.#onError(error);
+    }
+    this.#schedule();
+  }
+
+  /** Ends the job of a run that left: a queued one canceled, a running one lost. */
+  #depart(id: string): void {
     const job = this.#store.get(id);
     if (job?.state === "queued") this.#store.end(id, "canceled");
     else if (job?.state === "running") {
       this.local.ended(job, { state: "lost", exitCode: null });
       this.#store.end(id, "lost");
       this.local.forget(job);
-    } else return;
-    this.#schedule();
+    }
   }
 
   /** Every job, in the order they came. */
@@ -125,6 +154,23 @@ export class Queue {
   }
 
   async #runPass(): Promise<void> {
+    for (const id of this.#departing) {
+      this.#depart(id);
+      this.#departing.delete(id);
+    }
+    let freed = false;
+    try {
+      freed = await this.#startDue();
+    } finally {
+      // Even when a start failed: what changed before it (a job that ended) is news to the runs that wait.
+      if (!freed) this.#tellWaiting();
+    }
+    // A job that couldn't start leaves room for the next: look again.
+    if (freed) this.#schedule();
+  }
+
+  /** Starts the jobs the scheduler gives a target now. Says whether one couldn't start, leaving room. */
+  async #startDue(): Promise<boolean> {
     let freed = false;
     for (const start of schedule(this.#store.list("queued", "running"), this.#targets)) {
       const job = this.#store.get(start.job);
@@ -157,9 +203,7 @@ export class Queue {
       this.#told.delete(job.id);
       this.#listeners.get(job.id)?.({ event: "started", job: running });
     }
-    // A job that couldn't start leaves room for the next: look again.
-    if (freed) this.#schedule();
-    else this.#tellWaiting();
+    return freed;
   }
 
   /** Takes back a start the queue couldn't keep. */
