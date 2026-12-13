@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { homedir } from "node:os";
+import { realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { realSystem } from "../src/system.ts";
 
 describe("the real system", () => {
@@ -48,9 +49,13 @@ describe("the real system, for towerline run", () => {
 
   it("starts a program with this terminal and the environment it is given, and says how it ended", async () => {
     const sys = realSystem();
-    const ok = sys.spawn(["sh", "-c", 'exit "$CODE"'], { PATH: process.env.PATH, CODE: "6" });
+    const ok = sys.spawn(
+      ["sh", "-c", '[ "$PWD" = "$WANT" ] && exit "$CODE"'],
+      { PATH: process.env.PATH, CODE: "6", WANT: realpathSync(tmpdir()) },
+      tmpdir(),
+    );
     expect(await ok.exited).toEqual({ code: 6, signal: null });
-    const slow = sys.spawn(["sleep", "5"], { PATH: process.env.PATH });
+    const slow = sys.spawn(["sleep", "5"], { PATH: process.env.PATH }, sys.cwd);
     expect(slow.pid).toBeGreaterThan(0);
     slow.kill("SIGTERM");
     expect(await slow.exited).toEqual({ code: null, signal: "SIGTERM" });

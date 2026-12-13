@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { constants } from "node:os";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { constants as os } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
 import type { Io } from "./cli.ts";
@@ -62,10 +62,25 @@ export function projectOf(cwd: string): string {
   }
 }
 
-/** Whether `program` can be found: a path that is there, or a name on `PATH`. */
-function found(program: string, env: System["env"], cwd: string): boolean {
-  if (program.includes("/")) return existsSync(resolve(cwd, program));
-  return Bun.which(program, { PATH: env.PATH ?? "", cwd }) !== null;
+/**
+ * Why `program` can't be run, with the exit code that says so, or nothing when it can: a path must be a file that can
+ * be run, a name must be one on `PATH` (which finds only those). Checked before the wait, not after it.
+ */
+function unrunnable(program: string, env: System["env"], cwd: string): [string, number] | undefined {
+  if (!program.includes("/")) {
+    return Bun.which(program, { PATH: env.PATH ?? "", cwd }) === null
+      ? [`command not found: ${program}`, RUN_EXIT.notFound]
+      : undefined;
+  }
+  const path = resolve(cwd, program);
+  if (!existsSync(path)) return [`command not found: ${program}`, RUN_EXIT.notFound];
+  try {
+    accessSync(path, constants.X_OK);
+    if (statSync(path).isFile()) return undefined;
+  } catch {
+    // Not executable: said below.
+  }
+  return [`can't run \`${program}\`: it isn't an executable file`, RUN_EXIT.cannotRun];
 }
 
 /**
@@ -80,9 +95,10 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
   }
   const { command } = options;
   const program = command[0] as string;
-  if (!found(program, sys.env, sys.cwd)) {
-    io.err(`towerline run: command not found: ${program}\n`);
-    return RUN_EXIT.notFound;
+  const why = unrunnable(program, sys.env, sys.cwd);
+  if (why !== undefined) {
+    io.err(`towerline run: ${why[0]}\n`);
+    return why[1];
   }
   // Run from a job that already holds a slot: waiting for another would wait on itself.
   if (sys.env.TOWERLINE_JOB) return exitOf(await runChild(command, sys.env, sys, io));
@@ -218,7 +234,7 @@ async function runChild(
 ): Promise<{ code: number | null; signal: string | null }> {
   let child: ReturnType<System["spawn"]>;
   try {
-    child = sys.spawn(command, env);
+    child = sys.spawn(command, env, sys.cwd);
   } catch (error) {
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
     return { code: null, signal: null };
@@ -240,7 +256,7 @@ function exitOf({ code, signal }: { code: number | null; signal: string | null }
 }
 
 function signo(signal: string): number {
-  return constants.signals[signal as keyof typeof constants.signals] ?? 0;
+  return os.signals[signal as keyof typeof os.signals] ?? 0;
 }
 
 /** The commit of the repository the command runs in, when there is one. */

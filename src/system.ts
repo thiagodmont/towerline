@@ -22,8 +22,8 @@ export interface System {
    * Hears the signals that ask this process to stop, instead of stopping it, until the returned function is called.
    */
   onSignal(handler: (signal: StopSignal) => void): () => void;
-  /** Starts a program with this process's terminal (its input and output) and the environment `env`. */
-  spawn(command: readonly string[], env: Readonly<Record<string, string | undefined>>): Child;
+  /** Starts a program in the folder `cwd`, with this process's terminal (its input and output) and environment `env`. */
+  spawn(command: readonly string[], env: Readonly<Record<string, string | undefined>>, cwd: string): Child;
 }
 
 /** The signals that ask a process to stop. */
@@ -66,8 +66,8 @@ export function realSystem(): System {
         for (const [signal, listener] of listeners) process.off(signal, listener);
       };
     },
-    spawn(command, env) {
-      const proc = Bun.spawn([...command], { stdio: ["inherit", "inherit", "inherit"], env: { ...env } });
+    spawn(command, env, cwd) {
+      const proc = Bun.spawn([...command], { stdio: ["inherit", "inherit", "inherit"], env: { ...env }, cwd });
       return {
         pid: proc.pid,
         exited: proc.exited.then(() => ({

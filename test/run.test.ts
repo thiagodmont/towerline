@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -217,8 +217,17 @@ describe("towerline run", () => {
       err: "towerline run: command not found: no-such-command-xyz\n",
     });
     expect((await towerline(sys, "--", "./missing.sh")).code).toBe(RUN_EXIT.notFound);
+    writeFileSync(join(dir, "ci.sh"), "#!/bin/sh\nexit 0\n");
+    expect(await towerline(sys, "--", "./ci.sh")).toMatchObject({
+      code: RUN_EXIT.cannotRun,
+      err: "towerline run: can't run `./ci.sh`: it isn't an executable file\n",
+    });
+    expect((await towerline(sys, "--", dir)).code).toBe(RUN_EXIT.cannotRun);
+    chmodSync(join(dir, "ci.sh"), 0o755);
+    expect((await towerline(sys, "--", "./ci.sh")).code).toBe(0);
     expect(await towerline(sys, "pnpm", "test")).toMatchObject({ code: 2, err: expect.stringContaining("after `--`") });
-    expect(agent.queue.list()).toEqual([]);
+    // Only the one that could run was queued.
+    expect(agent.queue.list().map((j) => j.name)).toEqual(["./ci.sh"]);
   });
 
   it("says why the agent refused the job", async () => {
