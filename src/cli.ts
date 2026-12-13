@@ -1,6 +1,7 @@
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { AgentClient } from "./client.ts";
+import { command } from "./commands.ts";
 import { install, installed, uninstall } from "./launchd.ts";
 import { folder, paths } from "./paths.ts";
 import { run } from "./run.ts";
@@ -22,14 +23,16 @@ Usage:
   towerline run [--name N] [--weight W] [--project P] -- <command>
                                                         wait for a slot, run the command here, exit with its
                                                         code (125: Towerline failed; 127: no such command)
-  towerline ls [--json]                                 what runs and waits
+  towerline ls [--json]                                 what runs and waits, by target
+  towerline status <job> [--json]                       one job (its id, or the start of it)
+  towerline logs <job> [--follow]                       a job's log, when its target keeps one
+  towerline cancel <job>                                cancel a waiting job, or stop a running one
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
   towerline agent install | uninstall                   start the agent with your session, or stop (macOS)
   towerline --version                                   this version
 
-Not built yet: ls is being built (docs/PLAN.md).
 `;
 
 /** Runs the command line \`args\` (without the program's name) and says the exit code. */
@@ -44,9 +47,8 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
     return EXIT.ok;
   }
   if (first === "run") return run(args.slice(1), io, sys);
-  if (first === "ls") {
-    io.err(`towerline: \`${first}\` isn't built yet (docs/PLAN.md)\n`);
-    return EXIT.error;
+  if (first === "ls" || first === "status" || first === "logs" || first === "cancel") {
+    return command(first, args.slice(1), io, sys);
   }
   if (first === "agent") return agent(args.slice(1), io, sys);
   io.err(`towerline: unknown command \`${first}\`: see \`towerline --help\`\n`);

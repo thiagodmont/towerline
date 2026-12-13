@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.1.0",
+    "api": 1
+  },
+  "running": 1,
+  "queued": 2,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 2,
+      "used": 1,
+      "running": [
+        {
+          "id": "jmxm8fcg7613925b0",
+          "project": "web",
+          "name": "e2e",
+          "state": "running",
+          "target": "local",
+          "targets": ["local"],
+          "weight": 1,
+          "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+          "createdAt": 1800000060000,
+          "startedAt": 1800000061000,
+          "since": 1800000061000,
+          "position": null
+        }
+      ],
+      "queued": [
+        {
+          "id": "jmxm8fcot0cce706e",
+          "project": "api",
+          "name": "unit",
+          "state": "queued",
+          "target": null,
+          "targets": ["local"],
+          "weight": 2,
+          "commit": null,
+          "createdAt": 1800000120000,
+          "startedAt": null,
+          "since": 1800000120000,
+          "position": 1
+        },
+        {
+          "id": "jmxm8fd1a2b3c4d5e",
+          "project": "cli",
+          "name": "test",
+          "state": "queued",
+          "target": null,
+          "targets": ["local"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000130000,
+          "startedAt": null,
+          "since": 1800000130000,
+          "position": 2
+        }
+      ]
+    }
+  ]
+}

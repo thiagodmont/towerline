@@ -72,17 +72,22 @@ again.
 
 Every path starts with `/v1`; a change that breaks a client gets a new version.
 
-| Request                  | Does                                                                                     |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| `GET /v1/agent`          | the agent: API version, Towerline version, pid, slots, how many jobs run and wait        |
-| `GET /v1/jobs`           | every job, in the order they came                                                        |
-| `GET /v1/jobs/{id}`      | one job                                                                                  |
-| `POST /v1/jobs`          | queue a job and hold it: the response streams its events, one JSON object a line         |
-| `POST /v1/jobs/{id}/end` | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends |
+| Request                     | Does                                                                                     |
+| --------------------------- | ---------------------------------------------------------------------------------------- |
+| `GET /v1/agent`             | the agent: API version, Towerline version, pid, slots, how many jobs run and wait        |
+| `GET /v1/jobs`              | every job, in the order they came; `?state=queued,running` for those in some states only |
+| `GET /v1/jobs/{id}`         | one job                                                                                  |
+| `POST /v1/jobs`             | queue a job and hold it: the response streams its events, one JSON object a line         |
+| `POST /v1/jobs/{id}/end`    | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends |
+| `POST /v1/jobs/{id}/cancel` | cancel it: a queued job at once, a running one through its run (below)                   |
 
 The stream of `POST /v1/jobs` says `queued` (with the jobs ahead), `waiting` when those change, `started` when the
 job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
 reported cancels a queued job and makes a running one `lost`, freeing its slot.
+
+Canceling a queued job ends it at once: its stream says `canceled` and ends. A running local job runs in its run's
+terminal, so the agent can't stop it itself: its stream says `cancel`, the run stops the command (SIGTERM, to the
+command and every process it started) and reports its end, and the job ends `canceled` however the command exits.
 
 The `queued` event carries a token that only the job's run gets: the end report must carry it, so no other client
 can end the job. A job is ended this way by its own run only; canceling one is another request (`towerline cancel`).
@@ -110,8 +115,10 @@ The details of `towerline run`:
   disk), 126 when the command couldn't be started, 127 when there is no such command, and 2 for a mistake in the
   arguments (or a job the agent refuses, such as a weight no target has room for).
 - **Signals.** Ctrl-C (SIGINT) or SIGTERM while it waits leaves the queue. While the command runs, `towerline run`
-  waits for it: SIGTERM and SIGHUP are passed on to the command, SIGINT isn't (a Ctrl-C in the terminal reaches the
-  command already).
+  waits for it: SIGTERM and SIGHUP are passed on to the command and every process it started (a shell's commands
+  would go on without their shell otherwise), SIGINT isn't (a Ctrl-C in the terminal reaches the command already).
+- **Canceled** (`towerline cancel`): while it waits, it leaves; while the command runs, it stops the command as
+  SIGTERM would. Either way it exits with 143, as a command stopped by SIGTERM does.
 - **Defaults.** The project is the folder name of the git repository it runs in (or of the folder), the job's name is
   the command, its weight 1, its target `local`, and its commit the repository's `HEAD`.
 - **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
@@ -155,7 +162,15 @@ was set aside for that reason.
 | `towerline status <job>` / `logs <job>` / `cancel <job>` | one job                                              |
 | `towerline agent [install\|uninstall\|status]`           | the local agent                                      |
 
-Results go to stdout, messages to stderr. `--json` is stable: the menu bar draws it.
+Results go to stdout, messages to stderr. `--json` is stable: the menu bar draws it. Its shapes carry a `schema`
+number; within one, fields are only added. `docs/samples` holds examples, which the tests check the CLI still gives.
+
+- `ls` doesn't start an agent: with none, nothing runs or waits. A waiting job is shown under the first target it
+  lists, with its place in that target's line.
+- A job is named by its id or the start of it, when only one id starts so.
+- `logs` shows the log a target keeps: a file's contents (`--follow` until the job ends), or where it is (a URL). A
+  local job keeps none: its output stays in the terminal that ran it.
+- `cancel` waits a little for a running job to stop, and says how it ended (or that it is still stopping, exit 1).
 
 ## The menu bar
 

@@ -1,5 +1,5 @@
 import type { Ahead, Event } from "./api.ts";
-import { invalid, type Job, type JobRequest, LocalTarget, type Target } from "./model.ts";
+import { invalid, type Job, type JobRequest, type JobState, LocalTarget, type Target } from "./model.ts";
 import { schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
@@ -31,6 +31,8 @@ export class Queue {
   readonly #told = new Map<string, string>();
   /** Each run's token, by job: the run alone may report its job's end. */
   readonly #tokens = new Map<string, string>();
+  /** The running jobs asked to stop (`cancel`): their end, however it comes, is `canceled`. */
+  readonly #canceling = new Set<string>();
   /** The jobs whose runs left, whose end the store couldn't keep yet: kept again before the next pass. */
   readonly #departing = new Set<string>();
   readonly #onError: (error: unknown) => void;
@@ -62,6 +64,8 @@ export class Queue {
       onStart: (job) => {
         if (!this.#listeners.has(job.id)) throw new Error(`the run of job \`${job.id}\` is gone`);
       },
+      // A local job runs in its run's terminal: the run stops it.
+      onCancel: (job) => this.#listeners.get(job.id)?.({ event: "cancel" }),
     });
     this.#targets = [this.local];
   }
@@ -104,7 +108,7 @@ export class Queue {
     if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
     if (job.state !== "running") throw new MoveRefused(`job \`${id}\` is ${job.state}: only a running job ends`);
     if (this.#tokens.get(id) !== token) throw new NotYours(`only the run of job \`${id}\` can report its end`);
-    const state = exitCode === 0 ? "passed" : "failed";
+    const state = this.#canceling.delete(id) ? "canceled" : exitCode === 0 ? "passed" : "failed";
     this.local.ended(job, { state, exitCode });
     const ended = this.#store.end(id, state, exitCode);
     this.local.forget(job);
@@ -131,20 +135,45 @@ export class Queue {
     this.#schedule();
   }
 
-  /** Ends the job of a run that left: a queued one canceled, a running one lost. */
+  /** Ends the job of a run that left: a queued one canceled, a running one lost (or canceled, when asked to stop). */
   #depart(id: string): void {
     const job = this.#store.get(id);
     if (job?.state === "queued") this.#store.end(id, "canceled");
     else if (job?.state === "running") {
-      this.local.ended(job, { state: "lost", exitCode: null });
-      this.#store.end(id, "lost");
+      const state = this.#canceling.has(id) ? "canceled" : "lost";
+      this.local.ended(job, { state, exitCode: null });
+      this.#store.end(id, state);
+      this.#canceling.delete(id);
       this.local.forget(job);
     }
   }
 
-  /** Every job, in the order they came. */
-  list(): Job[] {
-    return this.#store.list();
+  /**
+   * Cancels a job: a queued one at once (its run is told, and leaves); a running one is asked to stop, through its
+   * target (for a local job, its run stops the command and reports its end, which is then `canceled`). Says the job as
+   * it is now: `canceled`, or `running` still while it stops.
+   */
+  async cancel(id: string): Promise<Job> {
+    const job = this.#store.get(id);
+    if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
+    if (job.state === "queued") {
+      const canceled = this.#store.end(id, "canceled");
+      this.#listeners.get(id)?.({ event: "canceled", job: canceled });
+      this.#listeners.delete(id);
+      this.#tokens.delete(id);
+      this.#told.delete(id);
+      this.#schedule();
+      return canceled;
+    }
+    if (job.state !== "running") throw new MoveRefused(`job \`${id}\` has ended already: it is ${job.state}`);
+    this.#canceling.add(id);
+    await this.#targets.find((t) => t.name === job.target)?.cancel(job);
+    return job;
+  }
+
+  /** The jobs in these states (all of them with none), in the order they came. */
+  list(...states: JobState[]): Job[] {
+    return this.#store.list(...states);
   }
 
   get(id: string): Job | undefined {
@@ -249,11 +278,14 @@ export class Queue {
 
   /** Takes back a start the queue couldn't keep. */
   async #undo(target: Target, job: Job): Promise<void> {
-    await target.cancel(job);
+    // The local target only handed out the slot, and its run hasn't heard: forgetting it is enough (cancelling it
+    // would tell the run to stop a command it never started).
     if (target === this.local) {
       this.local.ended(job, { state: "canceled", exitCode: null });
       this.local.forget(job);
+      return;
     }
+    await target.cancel(job);
   }
 
   /** Tells each waiting run who it waits behind, when that changed. */

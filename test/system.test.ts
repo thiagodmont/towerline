@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { realSystem } from "../src/system.ts";
+import { descendants, realSystem } from "../src/system.ts";
 
 describe("the real system", () => {
   it("is this process's machine", () => {
@@ -60,4 +60,30 @@ describe("the real system, for towerline run", () => {
     slow.kill("SIGTERM");
     expect(await slow.exited).toEqual({ code: null, signal: "SIGTERM" });
   });
+
+  it("stops a shell's commands with it, not only the shell", async () => {
+    const sys = realSystem();
+    // The shell waits on its sleep (it doesn't exec it): stopping the shell alone would leave the sleep running.
+    const shell = sys.spawn(["sh", "-c", "sleep 30; true"], { PATH: process.env.PATH }, sys.cwd);
+    let below: number[] = [];
+    for (const end = Date.now() + 2000; below.length === 0 && Date.now() < end; ) {
+      await Bun.sleep(20);
+      below = descendants(shell.pid);
+    }
+    expect(below.length).toBe(1);
+    shell.kill("SIGTERM");
+    expect(await shell.exited).toEqual({ code: null, signal: "SIGTERM" });
+    for (const end = Date.now() + 2000; alive(below[0] as number) && Date.now() < end; ) await Bun.sleep(20);
+    expect(alive(below[0] as number)).toBe(false);
+    expect(descendants(2 ** 22 + 12345)).toEqual([]);
+  });
 });
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}

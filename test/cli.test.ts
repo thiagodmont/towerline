@@ -34,13 +34,6 @@ describe("the command line", () => {
     expect(VERSION).toMatch(/^\d+\.\d+\.\d+/);
   });
 
-  it("says a planned command isn't built yet, on stderr", async () => {
-    const { code, out, err } = await call("ls");
-    expect(code).toBe(EXIT.error);
-    expect(out).toBe("");
-    expect(err).toContain("isn't built yet");
-  });
-
   it("refuses an unknown command as a usage mistake", async () => {
     const { code, err } = await call("launch");
     expect(code).toBe(EXIT.usage);

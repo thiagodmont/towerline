@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
+import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { describe as behind, duration, MIN_FREE_BYTES, parseRun, projectOf, RUN_EXIT } from "../src/run.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
@@ -219,6 +220,43 @@ describe("towerline run", () => {
     expect(await running).toBe(130);
     expect(said.err).toContain("left the queue");
     await until(() => agent?.queue.list()[1]?.state === "canceled");
+  });
+
+  it("stops waiting when its job is canceled, as SIGTERM would stop it", async () => {
+    agent = startAgent({ dir });
+    await holdSlot();
+    const { sys } = machine();
+    const said = { out: "", err: "" };
+    const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+    await until(() => said.err.includes("waiting"));
+    await agent.queue.cancel(agent.queue.list("queued")[0]?.id as string);
+    expect(await running).toBe(143);
+    expect(said.err).toEndWith("towerline run: canceled while it waited (`towerline cancel`)\n");
+  });
+
+  it("stops its command, and what the command started, when its running job is canceled", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine();
+    // The shell starts a sleep and waits on it: canceling must stop the sleep too, not leave it running.
+    const pidFile = join(dir, "sleep.pid");
+    const run = towerline(sys, "--", "sh", "-c", `sleep 30 & echo $! > ${pidFile}; wait`);
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
+    const sleep = Number(readFileSync(pidFile, "utf8"));
+    pids.push(sleep);
+    const job = agent.queue.list("running")[0] as Job;
+    expect(await agent.queue.cancel(job.id)).toMatchObject({ state: "running" });
+    const said = await run;
+    expect(said.code).toBe(143);
+    expect(said.err).toBe("towerline run: canceled (`towerline cancel`): stopping the command\n");
+    expect(agent.queue.get(job.id)).toMatchObject({ state: "canceled", exitCode: null });
+    await until(() => {
+      try {
+        process.kill(sleep, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    });
   });
 
   it("passes SIGTERM on to its command, but not SIGINT, which the terminal sends it already", async () => {

@@ -1,0 +1,288 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, startAgent } from "../src/agent.ts";
+import type { Event } from "../src/api.ts";
+import { cli } from "../src/cli.ts";
+import { events } from "../src/client.ts";
+import { command } from "../src/commands.ts";
+import type { Job } from "../src/model.ts";
+import { paths } from "../src/paths.ts";
+import { Store } from "../src/store.ts";
+import { realSystem, type System } from "../src/system.ts";
+
+let dir: string;
+let agent: Agent | undefined;
+let sys: System;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-"));
+  sys = { ...realSystem(), env: { ...process.env, TOWERLINE_HOME: dir } };
+});
+afterEach(async () => {
+  await agent?.stop();
+  agent = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** Runs `towerline <args>`, with what it said. */
+async function towerline(...args: string[]) {
+  const said = { out: "", err: "" };
+  const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+  return { code, ...said };
+}
+
+/** A run of a job on the agent: its job, its events still to come, and how to report its end. */
+async function submit(name = "e2e") {
+  const res = await fetch("http://towerline/v1/jobs", {
+    unix: paths(dir).socket,
+    method: "POST",
+    body: JSON.stringify({ project: "web", name, command: ["pnpm", name] }),
+  });
+  const stream = events(res);
+  const queued = (await stream.next()).value as Extract<Event, { event: "queued" }>;
+  return {
+    job: queued.job,
+    next: async () => {
+      for (;;) {
+        const { value } = await stream.next();
+        if (value?.event !== "heartbeat") return value;
+      }
+    },
+    end: (exitCode: number) =>
+      fetch(`http://towerline/v1/jobs/${queued.job.id}/end`, {
+        unix: paths(dir).socket,
+        method: "POST",
+        body: JSON.stringify({ exitCode, token: queued.token }),
+      }),
+  };
+}
+
+/** A job of another target, written to the agent's store as one would be: with its log. */
+function remote(log: string, state: "running" | "passed" = "running"): Job {
+  const store = new Store(paths(dir).state);
+  try {
+    const job = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: ["mac-mini"] });
+    store.start(job.id, "mac-mini", log);
+    return state === "passed" ? store.end(job.id, "passed", 0) : (store.get(job.id) as Job);
+  } finally {
+    store.close();
+  }
+}
+
+/** A made-up agent on the socket, answering as `answer` says (an older one, or one that fails). */
+function fakeAgent(answer: (path: string, method: string) => Response) {
+  const server = Bun.serve({ unix: paths(dir).socket, fetch: (req) => answer(new URL(req.url).pathname, req.method) });
+  return { stop: () => server.stop(true) };
+}
+
+const info = { api: 1, version: "0.0.1", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 };
+
+describe("towerline ls", () => {
+  it("says nothing runs when no agent does, without starting one", async () => {
+    expect(await towerline("ls")).toEqual({ code: 0, out: "no agent runs: nothing runs or waits\n", err: "" });
+    const json = await towerline("ls", "--json");
+    expect(JSON.parse(json.out)).toMatchObject({ schema: 1, agent: null, targets: [] });
+    expect((await towerline("ls")).out).toContain("no agent runs");
+  });
+
+  it("shows what runs and waits, in words or JSON", async () => {
+    agent = startAgent({ dir });
+    const first = await submit();
+    await first.next();
+    const second = await submit("unit");
+    const text = await towerline("ls");
+    expect(text.code).toBe(0);
+    expect(text.out).toMatch(
+      /^local: 1 of 1 slot in use\n {2}running {2}web › e2e {3}\S+ {2}for .+\n {2}waiting {2}web › unit/,
+    );
+    const view = JSON.parse((await towerline("ls", "--json")).out);
+    expect(view).toMatchObject({
+      schema: 1,
+      agent: { pid: process.pid, api: 1 },
+      running: 1,
+      queued: 1,
+      targets: [
+        {
+          name: "local",
+          slots: 1,
+          used: 1,
+          running: [{ id: first.job.id, state: "running" }],
+          queued: [{ id: second.job.id, position: 1 }],
+        },
+      ],
+    });
+  });
+
+  it("says why it can't ask the agent", async () => {
+    const fake = fakeAgent((path) =>
+      path === "/v1/agent" ? Response.json(info) : Response.json({ error: "the store is gone" }, { status: 500 }),
+    );
+    try {
+      expect(await towerline("ls")).toEqual({ code: 1, out: "", err: "towerline ls: the store is gone\n" });
+    } finally {
+      fake.stop();
+    }
+  });
+});
+
+describe("towerline status", () => {
+  it("shows a job, named by its id or the start of it, in words or JSON", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    await run.next();
+    await run.end(0);
+    const text = await towerline("status", run.job.id.slice(0, 12));
+    expect(text.code).toBe(0);
+    expect(text.out).toStartWith(`${run.job.id}  web › e2e\nstate      passed\ncommand    pnpm e2e\n`);
+    const json = JSON.parse((await towerline("status", run.job.id, "--json")).out);
+    expect(json).toMatchObject({ schema: 1, job: { id: run.job.id, state: "passed", exitCode: 0, commit: null } });
+  });
+
+  it("says when no job, or several, are named so", async () => {
+    expect(await towerline("status", "nope")).toEqual({
+      code: 1,
+      out: "",
+      err: "towerline: no agent runs, so there is no job `nope`\n",
+    });
+    agent = startAgent({ dir });
+    const [a, b] = [await submit(), await submit()];
+    expect(await towerline("status", "nope")).toMatchObject({ code: 1, err: "towerline: no job `nope`\n" });
+    // Two ids made the same millisecond share all but their last characters.
+    let common = 0;
+    while (a.job.id[common] === b.job.id[common]) common++;
+    expect(await towerline("status", a.job.id.slice(0, common))).toMatchObject({
+      code: 2,
+      err: `towerline: \`${a.job.id.slice(0, common)}\` starts 2 jobs' ids: give more of it\n`,
+    });
+  });
+});
+
+describe("towerline logs", () => {
+  it("says a local job keeps no log", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    expect(await towerline("logs", run.job.id)).toEqual({
+      code: 1,
+      out: "",
+      err: `towerline logs: job \`${run.job.id}\` keeps no log: a local job's output stays in the terminal that ran it\n`,
+    });
+  });
+
+  it("shows where a log is kept elsewhere, and a log file's contents, or that it is gone", async () => {
+    agent = startAgent({ dir });
+    const url = remote("https://ci.example/runs/42", "passed");
+    expect(await towerline("logs", url.id)).toEqual({ code: 0, out: "https://ci.example/runs/42\n", err: "" });
+    const log = join(dir, "unit.log");
+    writeFileSync(log, "collected 3 items\n3 passed\n");
+    const file = remote(log, "passed");
+    expect(await towerline("logs", file.id)).toEqual({ code: 0, out: "collected 3 items\n3 passed\n", err: "" });
+    const gone = remote(join(dir, "gone.log"), "passed");
+    expect(await towerline("logs", gone.id)).toMatchObject({ code: 1, err: expect.stringContaining("isn't there") });
+  });
+
+  it("follows a running job's log until the job ends", async () => {
+    agent = startAgent({ dir });
+    const log = join(dir, "unit.log");
+    writeFileSync(log, "start\n");
+    const job = remote(log);
+    const following = towerline("logs", job.id, "--follow");
+    await Bun.sleep(300);
+    await appendFile(log, "more\n");
+    await Bun.sleep(300);
+    await appendFile(log, "done\n");
+    const store = new Store(paths(dir).state);
+    store.end(job.id, "passed", 0);
+    store.close();
+    expect(await following).toEqual({ code: 0, out: "start\nmore\ndone\n", err: "" });
+  });
+});
+
+describe("towerline cancel", () => {
+  it("cancels a waiting job at once: its run hears it", async () => {
+    agent = startAgent({ dir });
+    const first = await submit();
+    await first.next();
+    const second = await submit("unit");
+    expect(await towerline("cancel", second.job.id)).toEqual({
+      code: 0,
+      out: `canceled ${second.job.id} (it was waiting)\n`,
+      err: "",
+    });
+    expect(await second.next()).toMatchObject({ event: "canceled", job: { state: "canceled" } });
+  });
+
+  it("asks a running job's run to stop it, and says how it ended", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    await run.next();
+    const canceling = towerline("cancel", run.job.id);
+    expect(await run.next()).toEqual({ event: "cancel" });
+    await run.end(143);
+    expect(await canceling).toEqual({
+      code: 0,
+      out: `canceled ${run.job.id}\n`,
+      err: `towerline cancel: asked ${run.job.id} to stop\n`,
+    });
+  });
+
+  it("says when a running job is still stopping, and refuses one that ended", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    await run.next();
+    const io = { out: "", err: "" };
+    const code = await command(
+      "cancel",
+      [run.job.id],
+      { out: (t) => (io.out += t), err: (t) => (io.err += t) },
+      sys,
+      200,
+    );
+    expect({ code, out: io.out }).toEqual({ code: 1, out: `${run.job.id} is still stopping\n` });
+    await run.end(0);
+    expect(await towerline("cancel", run.job.id)).toEqual({
+      code: 1,
+      out: "",
+      err: `towerline cancel: job \`${run.job.id}\` has ended already: it is canceled\n`,
+    });
+  });
+
+  it("says when the agent is too old to cancel a job", async () => {
+    const job = { id: "j1", state: "running" };
+    const fake = fakeAgent((path) => {
+      if (path === "/v1/agent") return Response.json(info);
+      if (path === "/v1/jobs") return Response.json({ jobs: [job] });
+      return Response.json(
+        { error: "no such endpoint: POST /v1/jobs/j1/cancel (this agent serves API v1)" },
+        { status: 404 },
+      );
+    });
+    try {
+      expect(await towerline("cancel", "j1")).toEqual({
+        code: 1,
+        out: "",
+        err: "towerline cancel: this agent can't cancel a job: it is from an older Towerline (restart it)\n",
+      });
+    } finally {
+      fake.stop();
+    }
+  });
+});
+
+describe("the job commands", () => {
+  it("refuses a mistaken call as a usage mistake", async () => {
+    for (const [args, usage] of [
+      [["ls", "x"], "towerline ls: usage: towerline ls [--json]"],
+      [["ls", "--all"], "towerline ls: unknown option `--all`; usage: towerline ls [--json]"],
+      [["status"], "usage: towerline status <job> [--json]"],
+      [["logs", "j", "--json"], "unknown option `--json`; usage: towerline logs <job> [--follow]"],
+      [["cancel", "j", "k"], "usage: towerline cancel <job>"],
+    ] as const) {
+      const said = await towerline(...args);
+      expect(said.code).toBe(2);
+      expect(said.err).toContain(usage);
+    }
+  });
+});

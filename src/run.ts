@@ -138,6 +138,10 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     case "left":
       io.err("towerline run: left the queue\n");
       return 128 + signo(held.signal);
+    case "canceled":
+      // As a command stopped by SIGTERM would: it was asked to stop before it started.
+      io.err("towerline run: canceled while it waited (`towerline cancel`)\n");
+      return 128 + signo("SIGTERM");
     case "started":
       // The command run is the one given here and checked above: the agent only gives the slot.
       return runHeld(held, command, dir, sys, io);
@@ -148,7 +152,8 @@ type Held =
   | { kind: "started"; job: Job; token: string; abort: AbortController; rest: AsyncGenerator<Event, void> }
   | { kind: "refused"; why: string }
   | { kind: "lost"; why: string }
-  | { kind: "left"; signal: StopSignal };
+  | { kind: "left"; signal: StopSignal }
+  | { kind: "canceled" };
 
 /** Queues the job and waits for its slot, saying who it waits behind. A stop signal while it waits leaves the queue. */
 async function hold(dir: string, request: JobRequest, io: Io, sys: System): Promise<Held> {
@@ -184,6 +189,7 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System): Prom
         }
         told = behind;
       }
+      if (event.event === "canceled") return { kind: "canceled" };
       if (event.event === "started") {
         if (since !== undefined) io.err(`towerline run: got a slot after ${duration(Date.now() - since)}\n`);
         return { kind: "started", job: event.job, token, abort, rest: stream };
@@ -207,9 +213,17 @@ async function runHeld(
   io: Io,
 ): Promise<number> {
   // Keep reading the stream (heartbeats) while the command runs; it ends when the agent closes it or goes away.
+  // Asked to stop (`towerline cancel`): the command is stopped as SIGTERM would stop it.
+  const cancel: Cancel = { asked: false };
   const drained = (async () => {
     try {
-      while (!(await held.rest.next()).done) {}
+      for (let next = await held.rest.next(); !next.done; next = await held.rest.next()) {
+        if (next.value.event === "cancel" && !cancel.asked) {
+          cancel.asked = true;
+          io.err("towerline run: canceled (`towerline cancel`): stopping the command\n");
+          cancel.stop?.();
+        }
+      }
     } catch {
       // The agent went away, or the run hung up: the report below says what that means.
     }
@@ -217,7 +231,9 @@ async function runHeld(
   // The disk may have filled while the job waited (the job before it writing): checked again before it starts.
   const full = diskFull(sys);
   const ended =
-    full === undefined ? await runChild(command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io) : undefined;
+    full === undefined
+      ? await runChild(command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io, cancel)
+      : undefined;
   if (full !== undefined) io.err(`towerline run: ${full}\n`);
   const exitCode =
     ended === undefined ? RUN_EXIT.failed : (ended.code ?? (ended.signal === null ? RUN_EXIT.cannotRun : null));
@@ -281,6 +297,7 @@ async function runChild(
   env: System["env"],
   sys: System,
   io: Io,
+  cancel: Cancel = { asked: false },
 ): Promise<{ code: number | null; signal: string | null }> {
   let child: ReturnType<System["spawn"]>;
   try {
@@ -289,6 +306,8 @@ async function runChild(
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
     return { code: null, signal: null };
   }
+  // Set before the stream is read again: a cancel that came while it was being started is read after this.
+  cancel.stop = () => child.kill("SIGTERM");
   const off = sys.onSignal((signal) => {
     if (signal !== "SIGINT") child.kill(signal);
   });
@@ -297,6 +316,12 @@ async function runChild(
   } finally {
     off();
   }
+}
+
+/** A cancel of the running job: whether it was asked, and how to stop the command once it runs. */
+interface Cancel {
+  asked: boolean;
+  stop?: () => void;
 }
 
 /** The exit code of a command that ended so: its own, 128 + the signal's number, or 126 when it never started. */
@@ -329,7 +354,7 @@ export function describe(ahead: readonly Ahead[]): string {
 }
 
 /** Another job's words, safe to print to this terminal: control characters (escapes, new lines) shown as `?`. */
-function printable(text: string): string {
+export function printable(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
 }
 

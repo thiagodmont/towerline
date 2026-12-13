@@ -35,7 +35,26 @@ export interface Child {
   pid: number;
   /** How it ended: its exit code, or the signal that stopped it. */
   exited: Promise<{ code: number | null; signal: string | null }>;
+  /** Signals it and every process it started: a shell's children would go on without their shell otherwise. */
   kill(signal: StopSignal): void;
+}
+
+/** The processes below `pid` (its children, theirs, and so on), from `ps`, as they are now. */
+export function descendants(pid: number): number[] {
+  const ps = Bun.spawnSync(["ps", "-A", "-o", "pid=", "-o", "ppid="]);
+  const children = new Map<number, number[]>();
+  for (const line of ps.stdout.toString().split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child === undefined || parent === undefined || Number.isNaN(parent)) continue;
+    children.set(parent, [...(children.get(parent) ?? []), child]);
+  }
+  const found: number[] = [];
+  for (let queue = [pid]; queue.length > 0; ) {
+    const next = children.get(queue.shift() as number) ?? [];
+    found.push(...next);
+    queue.push(...next);
+  }
+  return found;
 }
 
 export function realSystem(): System {
@@ -74,7 +93,18 @@ export function realSystem(): System {
           code: proc.exitCode,
           signal: proc.signalCode === null ? null : String(proc.signalCode),
         })),
-        kill: (signal) => proc.kill(signal),
+        kill: (signal) => {
+          // Found before any is signaled: a shell that ends leaves its children to another parent.
+          const below = descendants(proc.pid);
+          proc.kill(signal);
+          for (const pid of below) {
+            try {
+              process.kill(pid, signal);
+            } catch {
+              // Ended already.
+            }
+          }
+        },
       };
     },
     stopped: () =>

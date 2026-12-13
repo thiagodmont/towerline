@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, rmSync } from "node:fs";
 import { type AgentInfo, API, type Event, parseEnd, parseRequest } from "./api.ts";
 import { readConfig } from "./config.ts";
-import type { Job } from "./model.ts";
+import { type Job, type JobState, STATES } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { MoveRefused, Store } from "./store.ts";
@@ -147,13 +147,21 @@ interface Context {
 
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
+const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
 
 async function route(req: Request, ctx: Context): Promise<Response> {
-  const path = new URL(req.url).pathname;
+  const url = new URL(req.url);
+  const path = url.pathname;
   const method = req.method;
   if (path === "/v1/agent") return method === "GET" ? json(200, ctx.info()) : notAllowed("GET");
   if (path === "/v1/jobs") {
-    if (method === "GET") return json(200, { jobs: ctx.queue.list() });
+    if (method === "GET") {
+      // `?state=queued,running`: only those (what runs and waits), not every job there was.
+      const states = url.searchParams.get("state")?.split(",") ?? [];
+      const unknown = states.find((s) => !(STATES as readonly string[]).includes(s));
+      if (unknown !== undefined) return json(400, { error: `no state is called \`${unknown}\`` });
+      return json(200, { jobs: ctx.queue.list(...(states as JobState[])) });
+    }
     if (method === "POST") return submit(req, ctx);
     return notAllowed("GET, POST");
   }
@@ -174,6 +182,18 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       return json(200, { job: ctx.queue.end(id, report.exitCode, report.token) });
     } catch (error) {
       if (error instanceof NotYours) return json(403, { error: error.message });
+      if (error instanceof MoveRefused) return json(409, { error: error.message });
+      throw error;
+    }
+  }
+  const cancel = CANCEL.exec(path);
+  if (cancel !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const id = decodeURIComponent(cancel[1] as string);
+    if (ctx.queue.get(id) === undefined) return json(404, { error: "no such job" });
+    try {
+      return json(200, { job: await ctx.queue.cancel(id) });
+    } catch (error) {
       if (error instanceof MoveRefused) return json(409, { error: error.message });
       throw error;
     }
@@ -209,7 +229,8 @@ async function submit(req: Request, ctx: Context): Promise<Response> {
       // The run is gone: `cancel` says so.
       return;
     }
-    if (event.event === "ended") close();
+    // The job is over for its run: nothing more comes.
+    if (event.event === "ended" || event.event === "canceled") close();
   };
   const stream = new ReadableStream<Uint8Array>({
     start(c) {
