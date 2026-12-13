@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, AlreadyRunning, startAgent } from "../src/agent.ts";
@@ -219,29 +219,57 @@ describe("the agent", () => {
     expect((await client.info())?.running).toBe(1);
   });
 
-  it("ends, when it starts again, what was left from before, and removes a stale socket", async () => {
-    agent = startAgent({ dir });
-    const run = await submit();
-    await run.next();
-    await run.next();
-    await submit();
-    await agent.stop();
-    agent = undefined;
+  it("ends, when it starts again, what was left from before (a crash), and removes a stale socket", async () => {
+    mkdirSync(dir, { recursive: true });
+    const store = new Store(paths(dir).state);
+    const running = store.add({ ...job, weight: 1, targets: ["local"] });
+    store.start(running.id, "local");
+    store.add({ ...job, weight: 1, targets: ["local"] });
+    store.close();
     writeFileSync(paths(dir).socket, "");
     agent = startAgent({ dir });
     expect(agent.abandoned.map((j) => j.state)).toEqual(["lost", "canceled"]);
     expect(await client.info()).toMatchObject({ running: 0, queued: 0 });
   });
 
-  it("ends the streams of the runs still connected when it stops", async () => {
+  it("ends the jobs and streams of the runs still connected when it stops", async () => {
     agent = startAgent({ dir });
     const run = await submit();
     await run.next();
     await run.next();
+    const waiting = await submit();
+    await waiting.next();
     await agent.stop();
     agent = undefined;
     expect(await run.next()).toBeUndefined();
+    expect(await waiting.next()).toBeUndefined();
     expect(existsSync(paths(dir).socket)).toBe(false);
+    // Kept as their leaving would have: not left for a next start that may never come.
+    const store = new Store(paths(dir).state);
+    expect(store.list().map((j) => j.state)).toEqual(["lost", "canceled"]);
+    store.close();
+  });
+
+  it("stops all the same when it can't end the jobs still connected", async () => {
+    agent = startAgent({ dir });
+    const said: string[] = [];
+    const error = console.error;
+    const abandon = Store.prototype.abandon;
+    console.error = (...args: unknown[]) => void said.push(args.join(" "));
+    Store.prototype.abandon = () => {
+      throw new Error("disk full");
+    };
+    try {
+      await agent.stop();
+    } finally {
+      console.error = error;
+      Store.prototype.abandon = abandon;
+    }
+    agent = undefined;
+    expect(said).toEqual(["towerline agent: couldn't end the jobs still connected: disk full"]);
+    expect(existsSync(paths(dir).socket)).toBe(false);
+    // The folder is let go: another agent can take it.
+    agent = startAgent({ dir });
   });
 
   it("doesn't take a lock file that isn't one for an agent that runs", () => {

@@ -106,6 +106,13 @@ export function startAgent({ dir, slots = 1, heartbeatMs = 15_000 }: AgentOption
       async stop() {
         stopping = true;
         await queue.close();
+        // The runs still connected are about to lose their connection: end their jobs now, as their leaving would
+        // (queued ones canceled, running ones lost), rather than at the next start, which may never come here.
+        try {
+          opened.abandon();
+        } catch (error) {
+          console.error(`towerline agent: couldn't end the jobs still connected: ${(error as Error).message}`);
+        }
         // End each run's stream cleanly, then let the server finish what it was sending before it closes, but not
         // wait on a request that never ends (a body that never comes): those are cut after a second.
         for (const end of streams) end();

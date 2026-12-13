@@ -56,7 +56,7 @@ again.
 - The CLI starts it when it isn't running. `towerline agent install` makes it a launchd service, so it starts with
   the session.
 - On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
-  connected to the agent before it).
+  connected to the agent before it). When it stops, it does the same for the runs still connected to it.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
   process ends. A second agent finds it held and leaves, without failing (so launchd doesn't restart it).
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.
