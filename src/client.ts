@@ -1,0 +1,114 @@
+import { spawn } from "node:child_process";
+import { closeSync, lstatSync } from "node:fs";
+import type { AgentInfo } from "./api.ts";
+import { openLog, ownFolder, paths } from "./paths.ts";
+
+/** A socket in Towerline's folder that isn't the user's: not their agent, so not talked to. */
+export class ForeignSocket extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ForeignSocket";
+  }
+}
+
+/** Talks to the agent over its socket. */
+export class AgentClient {
+  constructor(readonly socket: string) {}
+
+  /**
+   * Asks the agent `method path`, with a JSON body when given. Throws when no agent answers, or on `signal`, and
+   * without asking when the socket is another user's.
+   */
+  request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+    const owner = lstatSync(this.socket, { throwIfNoEntry: false })?.uid;
+    if (owner !== undefined && owner !== process.getuid?.()) {
+      return Promise.reject(new ForeignSocket(`\`${this.socket}\` belongs to another user: it isn't your agent`));
+    }
+    return fetch(`http://towerline${path}`, {
+      unix: this.socket,
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+      ...(signal === undefined ? {} : { signal }),
+    });
+  }
+
+  /** What the agent says about itself, or nothing when no agent answers within `timeoutMs`. */
+  async info(timeoutMs = 2000): Promise<AgentInfo | undefined> {
+    try {
+      const res = await this.request("GET", "/v1/agent", undefined, AbortSignal.timeout(timeoutMs));
+      return res.ok ? ((await res.json()) as AgentInfo) : undefined;
+    } catch (error) {
+      if (error instanceof ForeignSocket) throw error;
+      return undefined;
+    }
+  }
+}
+
+/**
+ * How to start this program again: the compiled binary alone, or Bun with the script it runs. `main` is what Bun ran
+ * (`Bun.main`), which in a compiled binary is a path inside it.
+ */
+export function selfCommand(main: string = Bun.main, execPath: string = process.execPath): string[] {
+  return main.startsWith("/$bunfs/") || /^[A-Z]:[\\/]~BUN[\\/]/.test(main) ? [execPath] : [execPath, main];
+}
+
+/**
+ * Starts an agent on Towerline's folder `dir`, on its own: detached from this process's session and terminal, its
+ * output to the agent's log, so a git hook or a pipe waiting on this process isn't kept open by it. Resolves once it
+ * started; rejects, saying why, when it couldn't be (a program that isn't there).
+ */
+export function spawnAgent(dir: string, self: readonly string[]): Promise<void> {
+  const p = paths(dir);
+  // Checked here too: the log is opened before the agent can check anything.
+  ownFolder(p);
+  const log = openLog(p);
+  const [program, ...args] = self as [string, ...string[]];
+  const child = spawn(program, [...args, "agent"], {
+    detached: true,
+    stdio: ["ignore", log, log],
+    env: { ...process.env, TOWERLINE_HOME: dir },
+  });
+  child.unref();
+  return new Promise((resolve, reject) => {
+    child.once("spawn", () => {
+      closeSync(log);
+      resolve();
+    });
+    child.once("error", (error) => {
+      closeSync(log);
+      reject(new Error(`couldn't start the agent (\`${self.join(" ")} agent\`): ${error.message}`));
+    });
+  });
+}
+
+/**
+ * The agent serving `dir`, started when none answers (docs/PLAN.md › The local agent: the CLI starts it when it isn't
+ * running). Two callers at once may each start one: the second finds the first's lock and leaves.
+ */
+export async function ensureAgent(
+  dir: string,
+  { self = selfCommand(), waitMs = 5000, start = spawnAgent }: Partial<EnsureOptions> = {},
+): Promise<AgentInfo> {
+  const client = new AgentClient(paths(dir).socket);
+  const until = Date.now() + waitMs;
+  // Each question gets what is left of `waitMs`: an agent that is there but doesn't answer can't hold the caller.
+  const left = () => Math.max(1, until - Date.now());
+  const running = await client.info(left());
+  if (running !== undefined) return running;
+  await start(dir, self);
+  while (Date.now() < until) {
+    await Bun.sleep(25);
+    const info = await client.info(left());
+    if (info !== undefined) return info;
+  }
+  throw new Error(`the agent didn't start within ${waitMs / 1000} s: see \`${paths(dir).log}\``);
+}
+
+export interface EnsureOptions {
+  /** How to start this program (`selfCommand`). */
+  self: readonly string[];
+  /** How long to wait for a started agent to answer. */
+  waitMs: number;
+  /** Starts the agent (`spawnAgent`). */
+  start: (dir: string, self: readonly string[]) => void | Promise<void>;
+}

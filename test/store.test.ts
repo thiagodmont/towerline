@@ -96,18 +96,18 @@ describe("the store", () => {
     expect(() => store.end(job.id, "failed")).toThrow("is passed: it can't become failed");
   });
 
-  it("marks the running jobs lost, and says which", () => {
+  it("abandons what no one is left for: running jobs are lost, queued ones canceled", () => {
     const store = new Store(":memory:", fixedClock());
-    const [a, b, c] = [store.add(request), store.add(request), store.add(request)];
+    const [a, b, c, d] = [store.add(request), store.add(request), store.add(request), store.add(request)];
     store.start(a.id, "local");
     store.start(c.id, "local");
-    const lost = store.loseRunning();
-    expect(lost.map((j) => [j.id, j.state])).toEqual([
+    store.end(d.id, "canceled");
+    expect(store.abandon().map((j) => [j.id, j.state])).toEqual([
       [a.id, "lost"],
+      [b.id, "canceled"],
       [c.id, "lost"],
     ]);
-    expect(store.get(b.id)?.state).toBe("queued");
-    expect(store.loseRunning()).toEqual([]);
+    expect(store.abandon()).toEqual([]);
   });
 
   it("keeps its jobs in its file across opens, without migrating twice", () => {

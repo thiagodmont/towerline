@@ -55,7 +55,30 @@ again.
 - Its state is a SQLite file in the same folder: the jobs, their states and times, and where their logs are.
 - The CLI starts it when it isn't running. `towerline agent install` makes it a launchd service, so it starts with
   the session.
-- On start it marks the running jobs it can no longer see as `lost`.
+- On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
+  connected to the agent before it). When it stops, it does the same for the runs still connected to it.
+- One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
+  process ends. A second agent finds it held and leaves, without failing (so launchd doesn't restart it).
+- `TOWERLINE_HOME` puts Towerline's folder elsewhere.
+
+### The agent's API, v1
+
+Every path starts with `/v1`; a change that breaks a client gets a new version.
+
+| Request                  | Does                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| `GET /v1/agent`          | the agent: API version, Towerline version, pid, slots, how many jobs run and wait        |
+| `GET /v1/jobs`           | every job, in the order they came                                                        |
+| `GET /v1/jobs/{id}`      | one job                                                                                  |
+| `POST /v1/jobs`          | queue a job and hold it: the response streams its events, one JSON object a line         |
+| `POST /v1/jobs/{id}/end` | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends |
+
+The stream of `POST /v1/jobs` says `queued` (with the jobs ahead), `waiting` when those change, `started` when the
+job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
+reported cancels a queued job and makes a running one `lost`, freeing its slot.
+
+The `queued` event carries a token that only the job's run gets: the end report must carry it, so no other client
+can end the job. A job is ended this way by its own run only; canceling one is another request (`towerline cancel`).
 
 ## Local jobs run where they were asked for
 
@@ -75,11 +98,11 @@ A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a
 provider, follows it, keeps its log, and reports the result as a check on the pull request's commit. The job, its
 states and the queue are the same as for local jobs, so `towerline ls` and the menu bar show both.
 
-Two ways to run a GitHub Actions job, to decide before the first cloud target:
-
-- **As a runner** (`runs-on:`): GitHub still orchestrates; Towerline provides the machine.
-- **On its own**: Towerline reads the workflow file itself, so it works when GitHub's minutes are spent, and the
-  pre-push run uses the same file.
+A GitHub Actions job runs **on its own** (decided 2026-12-13): Towerline reads the workflow file itself, like `act`,
+and runs its steps on whichever target the queue gives it. Towerline doesn't depend on GitHub Actions being available:
+GitHub is one provider among others, a job still runs when GitHub's minutes are spent, and the pre-push run uses the
+same file. Being a runner for GitHub (`runs-on:`), where GitHub orchestrates and Towerline only provides the machine,
+was set aside for that reason.
 
 ## What stays out of the core
 

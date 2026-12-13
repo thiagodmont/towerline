@@ -1,0 +1,91 @@
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+/** The longest path a Unix socket can have, in bytes, on macOS (104 with its final zero) and Linux (108). */
+const SOCKET_PATH_MAX = 103;
+
+/**
+ * Towerline's own folder, as an absolute path: its state, its socket and the agent's log. `TOWERLINE_HOME` puts it
+ * elsewhere (a relative one from the current folder, so launchd, which starts in `/`, gets the same one); otherwise
+ * it is `~/Library/Application Support/towerline` on macOS and `$XDG_STATE_HOME/towerline` elsewhere
+ * (docs/PLAN.md › The local agent).
+ */
+export function folder(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: string = process.platform,
+  home: string = homedir(),
+): string {
+  if (env.TOWERLINE_HOME) return resolve(env.TOWERLINE_HOME);
+  if (platform === "darwin") return join(home, "Library", "Application Support", "towerline");
+  return join(env.XDG_STATE_HOME || join(home, ".local", "state"), "towerline");
+}
+
+/** The files in Towerline's folder. */
+export interface Paths {
+  dir: string;
+  /** Where the agent serves the queue. */
+  socket: string;
+  /** The queue's state (SQLite). */
+  state: string;
+  /** Held by the one agent that runs. */
+  lock: string;
+  /** What the agent says, when it was started on demand or by launchd. */
+  log: string;
+}
+
+export function paths(dir: string): Paths {
+  return {
+    dir,
+    socket: join(dir, "agent.sock"),
+    state: join(dir, "state.db"),
+    lock: join(dir, "agent.lock"),
+    log: join(dir, "agent.log"),
+  };
+}
+
+/** Why a socket can't be at `path`, or nothing when it can. */
+export function socketTooLong(path: string): string | undefined {
+  const bytes = Buffer.byteLength(path);
+  if (bytes <= SOCKET_PATH_MAX) return undefined;
+  return `the agent's socket path is ${bytes} bytes, past the ${SOCKET_PATH_MAX} a socket allows: \`${path}\` (set TOWERLINE_HOME to a shorter folder)`;
+}
+
+/**
+ * Makes Towerline's folder, or checks the one there: the socket's permissions guard the queue only in a folder that
+ * is its user's alone. One of another user's is refused, and so is one that others can write to (what is in it can't
+ * be trusted: a file could be another's, or a link elsewhere); one that others can only read is closed to them. The
+ * files the agent opens there must be the user's own, and not links.
+ */
+export function ownFolder(p: Paths): void {
+  mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+  const { uid, mode } = statSync(p.dir);
+  const me = process.getuid?.();
+  if (uid !== me) throw new Error(`\`${p.dir}\` belongs to another user: Towerline's folder must be yours`);
+  if ((mode & 0o022) !== 0) {
+    throw new Error(
+      `\`${p.dir}\` can be written by other users, so what is in it can't be trusted: check its files, then \`chmod 700\` it`,
+    );
+  }
+  if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
+  for (const file of [p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log]) {
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    if (st !== undefined && (!st.isFile() || st.uid !== me)) {
+      throw new Error(`\`${file}\` isn't a file of yours (a link, or another user's): remove it`);
+    }
+  }
+}
+
+/**
+ * Opens the agent's log to append to, in a folder `ownFolder` checked: not through a link, and only when it is a file
+ * of the user's. Says the file descriptor.
+ */
+export function openLog(p: Paths): number {
+  const fd = openSync(p.log, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  const st = fstatSync(fd);
+  if (!st.isFile() || st.uid !== process.getuid?.()) {
+    closeSync(fd);
+    throw new Error(`\`${p.log}\` isn't a file of yours: remove it`);
+  }
+  return fd;
+}

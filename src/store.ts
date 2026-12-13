@@ -159,9 +159,14 @@ export class Store {
     return this.#move(id, state, { ended_at: this.#clock.now(), exit_code: exitCode });
   }
 
-  /** Marks every running job `lost`: on start, when no one can still be running them. Says which. */
-  loseRunning(): Job[] {
-    return this.#db.transaction(() => this.list("running").map((job) => this.end(job.id, "lost")))();
+  /**
+   * Ends the jobs no one is left to run or wait for, when the agent starts: running ones are `lost`, queued ones
+   * `canceled` (their runs were connected to the agent before it). Says which, in the order they came.
+   */
+  abandon(): Job[] {
+    return this.#db.transaction(() =>
+      this.list("queued", "running").map((job) => this.end(job.id, job.state === "running" ? "lost" : "canceled")),
+    )();
   }
 
   #move(
