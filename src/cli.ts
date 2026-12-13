@@ -2,6 +2,7 @@ import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import { AgentClient } from "./client.ts";
 import { install, installed, uninstall } from "./launchd.ts";
 import { folder, paths } from "./paths.ts";
+import { run } from "./run.ts";
 import { realSystem, type System } from "./system.ts";
 import { VERSION } from "./version.ts";
 
@@ -17,7 +18,9 @@ export const EXIT = { ok: 0, error: 1, usage: 2 } as const;
 const HELP = `towerline: one queue for every project's CI jobs
 
 Usage:
-  towerline run [--name N] [--weight W] -- <command>   wait for a slot, run it, exit with its code
+  towerline run [--name N] [--weight W] [--project P] -- <command>
+                                                        wait for a slot, run the command here, exit with its
+                                                        code (125: Towerline failed; 127: no such command)
   towerline ls [--json]                                 what runs and waits
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
@@ -25,7 +28,7 @@ Usage:
   towerline agent install | uninstall                   start the agent with your session, or stop (macOS)
   towerline --version                                   this version
 
-Not built yet: run and ls are being built (docs/PLAN.md).
+Not built yet: ls is being built (docs/PLAN.md).
 `;
 
 /** Runs the command line \`args\` (without the program's name) and says the exit code. */
@@ -39,7 +42,8 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
     io.out(`${VERSION}\n`);
     return EXIT.ok;
   }
-  if (first === "run" || first === "ls") {
+  if (first === "run") return run(args.slice(1), io, sys);
+  if (first === "ls") {
     io.err(`towerline: \`${first}\` isn't built yet (docs/PLAN.md)\n`);
     return EXIT.error;
   }

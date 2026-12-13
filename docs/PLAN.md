@@ -55,6 +55,8 @@ again.
 - Its state is a SQLite file in the same folder: the jobs, their states and times, and where their logs are.
 - The CLI starts it when it isn't running. `towerline agent install` makes it a launchd service, so it starts with
   the session.
+- Started on demand, it gets only what it needs from the caller's environment (`HOME`, `PATH`, the locale and
+  Towerline's own variables), not the secrets a hook was given for its command.
 - On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
   connected to the agent before it). When it stops, it does the same for the runs still connected to it.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
@@ -90,7 +92,34 @@ The slot is tied to the open connection between `towerline run` and the agent: w
 is stopped or crashes, the connection closes and the slot is free. A queue can't be left stuck by a run that died.
 
 Before starting, `towerline run` checks free disk space and refuses, saying so, when it is nearly full (a full disk
-took down the runs above).
+took down the runs above): under 1 GiB free on the disk of the folder it runs in. It checks again once it has its
+slot, since the disk may have filled while it waited; then it gives the slot back (the job failed, 125) without
+starting the command.
+
+The details of `towerline run`:
+
+- **Quiet unless it waits.** A run that gets its slot at once prints nothing of its own. One that waits says, on
+  stderr, who it waits behind, and how long it waited once it starts. It never reads its input: the command does.
+- **Exit codes.** The command's own, or 128 + the signal's number when a signal stopped it. Towerline's own, as
+  `env` and `timeout` have them, so a hook can tell them apart: 125 when Towerline couldn't run it (no agent, a full
+  disk), 126 when the command couldn't be started, 127 when there is no such command, and 2 for a mistake in the
+  arguments (or a job the agent refuses, such as a weight no target has room for).
+- **Signals.** Ctrl-C (SIGINT) or SIGTERM while it waits leaves the queue. While the command runs, `towerline run`
+  waits for it: SIGTERM and SIGHUP are passed on to the command, SIGINT isn't (a Ctrl-C in the terminal reaches the
+  command already).
+- **Defaults.** The project is the folder name of the git repository it runs in (or of the folder), the job's name is
+  the command, its weight 1, its target `local`, and its commit the repository's `HEAD`.
+- **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
+  command at once, in the slot already held, instead of waiting for one behind itself: when the agent says that job
+  runs still. A leftover `TOWERLINE_JOB` (its job has ended) waits its turn like any other run. When the agent can't
+  say, the run takes the slot as held and says so: queueing behind its own job could wait forever.
+- **The command is the caller's.** `towerline run` runs the command it was given and checked; the agent only gives the
+  slot. The agent keeps the command, to show it (`towerline ls`, `status`), in Towerline's folder, which is the user's
+  alone.
+- **When the agent goes away** while a run waits, the run asks again once (starting an agent), then fails with 125.
+  When it goes away while the command runs, the command goes on, and the run exits with its code.
+- **A known limit.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
+  command, which goes on without a slot.
 
 ## Cloud targets (later)
 

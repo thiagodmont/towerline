@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { closeSync, lstatSync } from "node:fs";
-import type { AgentInfo } from "./api.ts";
+import type { AgentInfo, Event } from "./api.ts";
 import { openLog, ownFolder, paths } from "./paths.ts";
 
 /** A socket in Towerline's folder that isn't the user's: not their agent, so not talked to. */
@@ -66,7 +66,7 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<void> 
   const child = spawn(program, [...args, "agent"], {
     detached: true,
     stdio: ["ignore", log, log],
-    env: { ...process.env, TOWERLINE_HOME: dir },
+    env: agentEnv(dir),
   });
   child.unref();
   return new Promise((resolve, reject) => {
@@ -79,6 +79,21 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<void> 
       reject(new Error(`couldn't start the agent (\`${self.join(" ")} agent\`): ${error.message}`));
     });
   });
+}
+
+/** What a started agent needs from the environment, and no more: not the secrets a hook was given for its command. */
+const AGENT_ENV = ["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "XDG_STATE_HOME"] as const;
+
+export function agentEnv(
+  dir: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string> {
+  const kept: Record<string, string> = { TOWERLINE_HOME: dir };
+  for (const name of AGENT_ENV) {
+    const value = env[name];
+    if (value !== undefined) kept[name] = value;
+  }
+  return kept;
 }
 
 /**
@@ -111,4 +126,21 @@ export interface EnsureOptions {
   waitMs: number;
   /** Starts the agent (`spawnAgent`). */
   start: (dir: string, self: readonly string[]) => void | Promise<void>;
+}
+
+/** The events of a job's stream (`POST /v1/jobs`), one at a time: done when the stream ends. */
+export async function* events(res: Response): AsyncGenerator<Event, void, undefined> {
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, at);
+      buffer = buffer.slice(at + 1);
+      if (line.trim() !== "") yield JSON.parse(line) as Event;
+    }
+  }
 }

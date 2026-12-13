@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { homedir } from "node:os";
+import { realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { realSystem } from "../src/system.ts";
 
 describe("the real system", () => {
@@ -27,5 +28,36 @@ describe("the real system", () => {
       expect(process.listenerCount("SIGINT")).toBe(signal === "SIGINT" ? before : process.listenerCount("SIGINT"));
       expect(process.listenerCount(signal)).toBe(before);
     }
+  });
+});
+
+describe("the real system, for towerline run", () => {
+  it("runs in this folder, and says how much space is free there", () => {
+    const sys = realSystem();
+    expect(sys.cwd).toBe(process.cwd());
+    expect(sys.freeBytes(sys.cwd)).toBeGreaterThan(0);
+  });
+
+  it("hears the stop signals instead of stopping, until it stops listening", () => {
+    const heard: string[] = [];
+    const off = realSystem().onSignal((signal) => heard.push(signal));
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.emit(signal);
+    off();
+    expect(heard).toEqual(["SIGINT", "SIGTERM", "SIGHUP"]);
+    expect(process.listenerCount("SIGHUP")).toBe(0);
+  });
+
+  it("starts a program with this terminal and the environment it is given, and says how it ended", async () => {
+    const sys = realSystem();
+    const ok = sys.spawn(
+      ["sh", "-c", '[ "$PWD" = "$WANT" ] && exit "$CODE"'],
+      { PATH: process.env.PATH, CODE: "6", WANT: realpathSync(tmpdir()) },
+      tmpdir(),
+    );
+    expect(await ok.exited).toEqual({ code: 6, signal: null });
+    const slow = sys.spawn(["sleep", "5"], { PATH: process.env.PATH }, sys.cwd);
+    expect(slow.pid).toBeGreaterThan(0);
+    slow.kill("SIGTERM");
+    expect(await slow.exited).toEqual({ code: null, signal: "SIGTERM" });
   });
 });

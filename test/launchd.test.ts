@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { install, installed, LABEL, plist, plistPath, Unsupported, uninstall } from "../src/launchd.ts";
-import type { System } from "../src/system.ts";
+import { realSystem, type System } from "../src/system.ts";
 
 let home: string;
 /** Towerline's folder, not made yet. */
@@ -19,6 +19,7 @@ afterEach(() => {
 function mac(code = 0, env: Record<string, string> = {}) {
   const ran: string[][] = [];
   const sys: System = {
+    ...realSystem(),
     env,
     platform: "darwin",
     home,

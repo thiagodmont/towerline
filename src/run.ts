@@ -1,0 +1,340 @@
+import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { constants as os } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import type { Ahead, Event } from "./api.ts";
+import type { Io } from "./cli.ts";
+import { AgentClient, ensureAgent, events } from "./client.ts";
+import type { Job, JobRequest } from "./model.ts";
+import { folder, paths } from "./paths.ts";
+import type { StopSignal, System } from "./system.ts";
+
+/**
+ * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
+ * test that failed from a Towerline that did.
+ */
+export const RUN_EXIT = {
+  /** Towerline couldn't run it (no agent, a full disk). */
+  failed: 125,
+  /** The command is there but couldn't be started. */
+  cannotRun: 126,
+  /** The command isn't there. */
+  notFound: 127,
+} as const;
+
+/** Less free space than this where the command runs, and it isn't started: a full disk would fail it anyway. */
+export const MIN_FREE_BYTES = 1024 ** 3;
+
+const USAGE = "towerline run [--name N] [--weight W] [--project P] -- <command>";
+
+interface Options {
+  name?: string;
+  weight?: number;
+  project?: string;
+  command: string[];
+}
+
+/** `towerline run`'s arguments: everything after `--` is the command, word for word. Or why they aren't right. */
+export function parseRun(args: readonly string[]): Options | string {
+  const split = args.indexOf("--");
+  if (split < 0) return `put the command after \`--\`: ${USAGE}`;
+  const command = args.slice(split + 1);
+  if (command.length === 0) return `no command after \`--\`: ${USAGE}`;
+  const options: Options = { command };
+  const flags = args.slice(0, split);
+  for (let i = 0; i < flags.length; i += 2) {
+    const [flag, value] = [flags[i] as string, flags[i + 1]];
+    if (flag !== "--name" && flag !== "--weight" && flag !== "--project") return `unknown option \`${flag}\``;
+    if (value === undefined) return `\`${flag}\` needs a value`;
+    if (flag === "--weight") {
+      const weight = Number(value);
+      if (!Number.isInteger(weight) || weight < 1) return "`--weight` is a whole number, at least 1";
+      options.weight = weight;
+    } else options[flag === "--name" ? "name" : "project"] = value;
+  }
+  return options;
+}
+
+/** The project a command run in `cwd` belongs to: its git repository's folder name, or else the folder's own. */
+export function projectOf(cwd: string): string {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return basename(dir);
+    if (dirname(dir) === dir) return basename(cwd) || cwd;
+  }
+}
+
+/**
+ * Why `program` can't be run, with the exit code that says so, or nothing when it can: a path must be a file that can
+ * be run, a name must be one on `PATH` (which finds only those). Checked before the wait, not after it.
+ */
+function unrunnable(program: string, env: System["env"], cwd: string): [string, number] | undefined {
+  if (!program.includes("/")) {
+    // Looked up as the command will be: on its PATH, or with none, on the one a program gets by default.
+    return Bun.which(program, env.PATH === undefined ? { cwd } : { PATH: env.PATH, cwd }) === null
+      ? [`command not found: ${program}`, RUN_EXIT.notFound]
+      : undefined;
+  }
+  const path = resolve(cwd, program);
+  if (!existsSync(path)) return [`command not found: ${program}`, RUN_EXIT.notFound];
+  try {
+    accessSync(path, constants.X_OK);
+    if (statSync(path).isFile()) return undefined;
+  } catch {
+    // Not executable: said below.
+  }
+  return [`can't run \`${program}\`: it isn't an executable file`, RUN_EXIT.cannotRun];
+}
+
+/**
+ * `towerline run -- <command>`: waits for a slot, runs the command here (this terminal, environment and folder), and
+ * exits with its code (docs/PLAN.md › Local jobs run where they were asked for). It says nothing unless it has to wait.
+ */
+export async function run(args: readonly string[], io: Io, sys: System): Promise<number> {
+  const options = parseRun(args);
+  if (typeof options === "string") {
+    io.err(`towerline run: ${options}\n`);
+    return 2;
+  }
+  const { command } = options;
+  const program = command[0] as string;
+  const why = unrunnable(program, sys.env, sys.cwd);
+  if (why !== undefined) {
+    io.err(`towerline run: ${why[0]}\n`);
+    return why[1];
+  }
+  const full = diskFull(sys);
+  if (full !== undefined) {
+    io.err(`towerline run: ${full}\n`);
+    return RUN_EXIT.failed;
+  }
+  const dir = folder(sys.env, sys.platform, sys.home);
+  // Run from a job that holds a slot still: waiting for another would wait on itself. When the agent can't say,
+  // the slot is taken as held: queueing behind its own job could wait forever, running at once can't.
+  const parent = sys.env.TOWERLINE_JOB ? await jobState(dir, sys.env.TOWERLINE_JOB) : "ended";
+  if (parent === "unknown") {
+    io.err("towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n");
+  }
+  if (parent !== "ended") return exitOf(await runChild(command, sys.env, sys, io));
+  const request: JobRequest = {
+    project: options.project ?? projectOf(sys.cwd),
+    name: options.name ?? command.join(" ").slice(0, 80),
+    command,
+    weight: options.weight ?? 1,
+    targets: ["local"],
+    ...(await commitOf(sys)),
+  };
+  // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
+  let held = await hold(dir, request, io, sys);
+  if (held.kind === "lost") {
+    io.err(`towerline run: the agent went away (${held.why}): asking again\n`);
+    held = await hold(dir, request, io, sys);
+  }
+  switch (held.kind) {
+    case "refused":
+      io.err(`towerline run: ${held.why}\n`);
+      return 2;
+    case "lost":
+      io.err(`towerline run: no slot: the agent went away (${held.why})\n`);
+      return RUN_EXIT.failed;
+    case "left":
+      io.err("towerline run: left the queue\n");
+      return 128 + signo(held.signal);
+    case "started":
+      // The command run is the one given here and checked above: the agent only gives the slot.
+      return runHeld(held, command, dir, sys, io);
+  }
+}
+
+type Held =
+  | { kind: "started"; job: Job; token: string; abort: AbortController; rest: AsyncGenerator<Event, void> }
+  | { kind: "refused"; why: string }
+  | { kind: "lost"; why: string }
+  | { kind: "left"; signal: StopSignal };
+
+/** Queues the job and waits for its slot, saying who it waits behind. A stop signal while it waits leaves the queue. */
+async function hold(dir: string, request: JobRequest, io: Io, sys: System): Promise<Held> {
+  try {
+    await ensureAgent(dir, { self: sys.self });
+  } catch (error) {
+    return { kind: "lost", why: (error as Error).message };
+  }
+  const abort = new AbortController();
+  let left: StopSignal | undefined;
+  const off = sys.onSignal((signal) => {
+    left = signal;
+    abort.abort();
+  });
+  try {
+    const res = await new AgentClient(paths(dir).socket).request("POST", "/v1/jobs", request, abort.signal);
+    if (!res.ok) {
+      const { error } = (await res.json()) as { error: string };
+      return res.status === 400 ? { kind: "refused", why: error } : { kind: "lost", why: error };
+    }
+    const stream = events(res);
+    let token = "";
+    let since: number | undefined;
+    let told = "";
+    for (let next = await stream.next(); !next.done; next = await stream.next()) {
+      const event = next.value;
+      if (event.event === "queued") token = event.token;
+      if (event.event === "queued" || event.event === "waiting") {
+        const behind = describe(event.ahead);
+        if (behind !== "" && behind !== told) {
+          since ??= Date.now();
+          io.err(`towerline run: waiting for a slot, behind ${behind}\n`);
+        }
+        told = behind;
+      }
+      if (event.event === "started") {
+        if (since !== undefined) io.err(`towerline run: got a slot after ${duration(Date.now() - since)}\n`);
+        return { kind: "started", job: event.job, token, abort, rest: stream };
+      }
+    }
+    return { kind: "lost", why: "its stream ended" };
+  } catch (error) {
+    if (left !== undefined) return { kind: "left", signal: left };
+    return { kind: "lost", why: (error as Error).message };
+  } finally {
+    off();
+  }
+}
+
+/** Runs the command of a job that has its slot, then reports how it ended. Its exit code is the run's. */
+async function runHeld(
+  held: Extract<Held, { kind: "started" }>,
+  command: readonly string[],
+  dir: string,
+  sys: System,
+  io: Io,
+): Promise<number> {
+  // Keep reading the stream (heartbeats) while the command runs; it ends when the agent closes it or goes away.
+  const drained = (async () => {
+    try {
+      while (!(await held.rest.next()).done) {}
+    } catch {
+      // The agent went away, or the run hung up: the report below says what that means.
+    }
+  })();
+  // The disk may have filled while the job waited (the job before it writing): checked again before it starts.
+  const full = diskFull(sys);
+  const ended =
+    full === undefined ? await runChild(command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io) : undefined;
+  if (full !== undefined) io.err(`towerline run: ${full}\n`);
+  const exitCode =
+    ended === undefined ? RUN_EXIT.failed : (ended.code ?? (ended.signal === null ? RUN_EXIT.cannotRun : null));
+  try {
+    const res = await new AgentClient(paths(dir).socket).request(
+      "POST",
+      `/v1/jobs/${encodeURIComponent(held.job.id)}/end`,
+      { exitCode, token: held.token },
+      AbortSignal.timeout(5000),
+    );
+    if (!res.ok) throw new Error(((await res.json()) as { error: string }).error);
+  } catch (error) {
+    io.err(`towerline run: couldn't tell the agent how it ended (${(error as Error).message}): its job is lost\n`);
+  }
+  held.abort.abort();
+  await drained;
+  return ended === undefined ? RUN_EXIT.failed : exitOf(ended);
+}
+
+/** Why the disk the command runs on is too full to start it, or nothing. */
+function diskFull(sys: System): string | undefined {
+  let free: number;
+  try {
+    free = sys.freeBytes(sys.cwd);
+  } catch (error) {
+    return `can't tell how much space is free on the disk of ${sys.cwd}: ${(error as Error).message}`;
+  }
+  if (free >= MIN_FREE_BYTES) return undefined;
+  return (
+    `only ${Math.floor(free / 1024 ** 2)} MB free on the disk of ${sys.cwd}: ` +
+    "free some space first (a full disk fails the run anyway)"
+  );
+}
+
+/**
+ * Whether the job `id` runs still, as the agent says: a nested run may use its slot only then. A job that ended, or
+ * that the agent doesn't know (a leftover TOWERLINE_JOB), is `ended`; an agent that doesn't answer, `unknown`.
+ */
+async function jobState(dir: string, id: string): Promise<"running" | "ended" | "unknown"> {
+  try {
+    const res = await new AgentClient(paths(dir).socket).request(
+      "GET",
+      `/v1/jobs/${encodeURIComponent(id)}`,
+      undefined,
+      AbortSignal.timeout(2000),
+    );
+    if (res.status === 404) return "ended";
+    if (!res.ok) return "unknown";
+    return ((await res.json()) as { job: Job }).job.state === "running" ? "running" : "ended";
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * Runs `command` in this terminal and waits for it. A stop signal doesn't stop `towerline run` before its command:
+ * SIGTERM and SIGHUP are passed on to it, and SIGINT isn't, since a Ctrl-C in the terminal reaches it already.
+ */
+async function runChild(
+  command: readonly string[],
+  env: System["env"],
+  sys: System,
+  io: Io,
+): Promise<{ code: number | null; signal: string | null }> {
+  let child: ReturnType<System["spawn"]>;
+  try {
+    child = sys.spawn(command, env, sys.cwd);
+  } catch (error) {
+    io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
+    return { code: null, signal: null };
+  }
+  const off = sys.onSignal((signal) => {
+    if (signal !== "SIGINT") child.kill(signal);
+  });
+  try {
+    return await child.exited;
+  } finally {
+    off();
+  }
+}
+
+/** The exit code of a command that ended so: its own, 128 + the signal's number, or 126 when it never started. */
+function exitOf({ code, signal }: { code: number | null; signal: string | null }): number {
+  if (code !== null) return code;
+  return signal === null ? RUN_EXIT.cannotRun : 128 + signo(signal);
+}
+
+function signo(signal: string): number {
+  return os.signals[signal as keyof typeof os.signals] ?? 0;
+}
+
+/** The commit of the repository the command runs in, when there is one. */
+async function commitOf(sys: System): Promise<{ commit?: string }> {
+  try {
+    const { code, out } = await sys.exec(["git", "-C", sys.cwd, "rev-parse", "HEAD"]);
+    return code === 0 && out.trim() !== "" ? { commit: out.trim() } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Who a job waits behind, in a few words: "web › e2e (running), api › unit (waiting) and 2 more". */
+export function describe(ahead: readonly Ahead[]): string {
+  const named = ahead
+    .slice(0, 3)
+    .map((a) => `${printable(a.project)} › ${printable(a.name)} (${a.state === "running" ? "running" : "waiting"})`)
+    .join(", ");
+  return ahead.length > 3 ? `${named} and ${ahead.length - 3} more` : named;
+}
+
+/** Another job's words, safe to print to this terminal: control characters (escapes, new lines) shown as `?`. */
+function printable(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
+}
+
+/** A wait, in words: "45 s", "2 min 13 s". */
+export function duration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
