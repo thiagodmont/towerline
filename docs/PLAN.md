@@ -95,11 +95,11 @@ A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a
 provider, follows it, keeps its log, and reports the result as a check on the pull request's commit. The job, its
 states and the queue are the same as for local jobs, so `towerline ls` and the menu bar show both.
 
-Two ways to run a GitHub Actions job, to decide before the first cloud target:
-
-- **As a runner** (`runs-on:`): GitHub still orchestrates; Towerline provides the machine.
-- **On its own**: Towerline reads the workflow file itself, so it works when GitHub's minutes are spent, and the
-  pre-push run uses the same file.
+A GitHub Actions job runs **on its own** (decided 2026-12-13): Towerline reads the workflow file itself, like `act`,
+and runs its steps on whichever target the queue gives it. Towerline doesn't depend on GitHub Actions being available:
+GitHub is one provider among others, a job still runs when GitHub's minutes are spent, and the pre-push run uses the
+same file. Being a runner for GitHub (`runs-on:`), where GitHub orchestrates and Towerline only provides the machine,
+was set aside for that reason.
 
 ## What stays out of the core
 
