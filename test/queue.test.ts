@@ -371,14 +371,30 @@ describe("the queue", () => {
     expect(a.events.at(-1)).toMatchObject({ event: "ended", job: { state: "canceled" } });
   });
 
-  it("counts a canceled job whose run then leaves as canceled, not lost", async () => {
+  it("counts a job asked to stop whose run leaves without reporting as lost: its command may run still", async () => {
     const q = queue();
     const a = run();
     const job = q.submit(request, a.listen);
     await q.idle();
     await q.cancel(job.id);
     q.leave(job.id);
-    expect(q.get(job.id)?.state).toBe("canceled");
+    expect(q.get(job.id)?.state).toBe("lost");
+  });
+
+  it("still ends a canceled job canceled when its report is retried after the store failed", async () => {
+    const store = new Store(":memory:");
+    const q = new Queue(store, { onError: () => {} });
+    const a = run();
+    const job = q.submit(request, a.listen);
+    await q.idle();
+    await q.cancel(job.id);
+    const end = store.end.bind(store);
+    store.end = () => {
+      throw new Error("disk full");
+    };
+    expect(() => q.end(job.id, 143, a.token())).toThrow("disk full");
+    store.end = end;
+    expect(q.end(job.id, 143, a.token())).toMatchObject({ state: "canceled" });
   });
 
   it("refuses to cancel a job that ended, or none", async () => {

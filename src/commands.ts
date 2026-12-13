@@ -108,21 +108,32 @@ function copy(path: string, from: number, io: Io, decoder: TextDecoder): number 
   const fd = openSync(path, "r");
   try {
     const bytes = Buffer.alloc(size - from);
-    readSync(fd, bytes, 0, bytes.length, from);
-    const text = decoder.decode(bytes, { stream: true });
+    // Fewer bytes than that when the file was cut short since: only those read are shown, and counted.
+    const read = readSync(fd, bytes, 0, bytes.length, from);
+    const text = decoder.decode(bytes.subarray(0, read), { stream: true });
     if (text !== "") io.out(text);
+    return from + read;
   } finally {
     closeSync(fd);
   }
-  return size;
 }
 
 /**
  * `towerline cancel <job>`: a waiting job is canceled at once; a running one is asked to stop (its run stops the
- * command), and this waits a little to say how it ended.
+ * command), and this waits, `waitMs` at most in all, to say how it ended: `canceled`, or `lost` when its run went away
+ * without saying it stopped the command (exit 1 then, and when it is still stopping).
  */
 async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<number> {
-  const res = await client.request("POST", `/v1/jobs/${encodeURIComponent(job.id)}/cancel`);
+  const until = Date.now() + waitMs;
+  const left = () => Math.max(1, until - Date.now());
+  const path = `/v1/jobs/${encodeURIComponent(job.id)}`;
+  let res: Response;
+  try {
+    res = await client.request("POST", `${path}/cancel`, undefined, AbortSignal.timeout(Math.min(5000, left())));
+  } catch (error) {
+    if (Date.now() < until) throw error;
+    throw new Error(`the agent didn't answer in time: job \`${job.id}\` may be stopping or not`);
+  }
   const body = (await res.json()) as { job?: Job; error?: string };
   if (res.status === 404 && body.error?.startsWith("no such endpoint")) {
     throw new Error("this agent can't cancel a job: it is from an older Towerline (restart it)");
@@ -137,16 +148,21 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
     return EXIT.ok;
   }
   io.err(`towerline cancel: asked ${job.id} to stop\n`);
-  for (const until = Date.now() + waitMs; !FINAL.has(current.state) && Date.now() < until; ) {
-    await Bun.sleep(100);
-    current = (await answer<{ job: Job }>(client, "GET", `/v1/jobs/${encodeURIComponent(job.id)}`)).job;
+  while (!FINAL.has(current.state) && Date.now() < until) {
+    await Bun.sleep(Math.min(100, left()));
+    try {
+      current = (await answer<{ job: Job }>(client, "GET", path, Math.min(5000, left()))).job;
+    } catch (error) {
+      // Out of time while the agent was asked: what it would have said isn't known, so it is still stopping.
+      if (Date.now() < until) throw error;
+    }
   }
   if (!FINAL.has(current.state)) {
     io.out(`${job.id} is still stopping\n`);
     return EXIT.error;
   }
   io.out(`${current.state} ${job.id}\n`);
-  return EXIT.ok;
+  return current.state === "canceled" ? EXIT.ok : EXIT.error;
 }
 
 /**
@@ -171,9 +187,9 @@ async function findJob({ io, client }: Call, ref: string): Promise<Job | number>
   return EXIT.usage;
 }
 
-/** Asks the agent, and says its answer; throws its error. */
-async function answer<T>(client: AgentClient, method: string, path: string): Promise<T> {
-  const res = await client.request(method, path, undefined, AbortSignal.timeout(5000));
+/** Asks the agent, and says its answer; throws its error, or when it doesn't answer within `ms`. */
+async function answer<T>(client: AgentClient, method: string, path: string, ms = 5000): Promise<T> {
+  const res = await client.request(method, path, undefined, AbortSignal.timeout(ms));
   const body = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(body.error ?? `the agent answered ${res.status}`);
   return body;

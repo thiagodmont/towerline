@@ -73,7 +73,7 @@ function remote(log: string, state: "running" | "passed" = "running"): Job {
 }
 
 /** A made-up agent on the socket, answering as `answer` says (an older one, or one that fails). */
-function fakeAgent(answer: (path: string, method: string) => Response) {
+function fakeAgent(answer: (path: string, method: string) => Response | Promise<Response>) {
   const server = Bun.serve({ unix: paths(dir).socket, fetch: (req) => answer(new URL(req.url).pathname, req.method) });
   return { stop: () => server.stop(true) };
 }
@@ -252,6 +252,51 @@ describe("towerline cancel", () => {
       out: "",
       err: `towerline cancel: job \`${run.job.id}\` has ended already: it is canceled\n`,
     });
+  });
+
+  it("says a job asked to stop whose run went away is lost, not canceled", async () => {
+    agent = startAgent({ dir });
+    const abort = new AbortController();
+    const res = await fetch("http://towerline/v1/jobs", {
+      unix: paths(dir).socket,
+      method: "POST",
+      body: JSON.stringify({ project: "web", name: "e2e", command: ["pnpm", "e2e"] }),
+      signal: abort.signal,
+    });
+    const stream = events(res);
+    const id = ((await stream.next()).value as Extract<Event, { event: "queued" }>).job.id;
+    await stream.next();
+    const canceling = towerline("cancel", id);
+    for (let next = await stream.next(); next.value?.event !== "cancel"; next = await stream.next()) {}
+    abort.abort();
+    expect(await canceling).toMatchObject({ code: 1, out: `lost ${id}\n` });
+  });
+
+  it("keeps to its wait, even when the agent stops answering", async () => {
+    const running = { id: "j1", state: "running" };
+    let hangOn = "";
+    const fake = fakeAgent((path, method) => {
+      if (path === "/v1/agent") return Response.json(info);
+      if (path === "/v1/jobs") return Response.json({ jobs: [running] });
+      if (`${method} ${path}` === hangOn) return new Promise<Response>(() => {});
+      return Response.json({ job: running });
+    });
+    const io = { out: "", err: "" };
+    const cancel = () => command("cancel", ["j1"], { out: (t) => (io.out += t), err: (t) => (io.err += t) }, sys, 300);
+    try {
+      hangOn = "GET /v1/jobs/j1";
+      let started = Date.now();
+      expect(await cancel()).toBe(1);
+      expect(io.out).toBe("j1 is still stopping\n");
+      expect(Date.now() - started).toBeLessThan(2000);
+      hangOn = "POST /v1/jobs/j1/cancel";
+      started = Date.now();
+      expect(await cancel()).toBe(1);
+      expect(io.err).toContain("the agent didn't answer in time: job `j1` may be stopping or not");
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      fake.stop();
+    }
   });
 
   it("says when the agent is too old to cancel a job", async () => {

@@ -88,6 +88,7 @@ reported cancels a queued job and makes a running one `lost`, freeing its slot.
 Canceling a queued job ends it at once: its stream says `canceled` and ends. A running local job runs in its run's
 terminal, so the agent can't stop it itself: its stream says `cancel`, the run stops the command (SIGTERM, to the
 command and every process it started) and reports its end, and the job ends `canceled` however the command exits.
+A run that goes away instead, without reporting, leaves its job `lost`, as ever: its command may run still.
 
 The `queued` event carries a token that only the job's run gets: the end report must carry it, so no other client
 can end the job. A job is ended this way by its own run only; canceling one is another request (`towerline cancel`).
@@ -132,8 +133,9 @@ The details of `towerline run`:
 - **When the agent goes away** while a run waits, the run asks again once (starting an agent), then fails with 125.
   When it goes away while the command runs, the command goes on, and the run exits with its code.
 - **Known limits.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
-  command, which goes on without a slot. The processes a command started are found with `ps`; without `ps`, only
-  the command itself is signaled. A command that ignores SIGTERM isn't killed: its job stays running, and
+  command, which goes on without a slot. The processes a command started are found with `ps`, just before they are
+  signaled; without `ps`, only the command itself is. One that left the command's tree (a daemon) or started after
+  that isn't, and the slot is free once the command itself ends. A command that ignores SIGTERM isn't killed: its job stays running, and
   `towerline cancel` says it is still stopping. A cancel that comes as the command ends counts the job `canceled`,
   whatever its exit code.
 
@@ -174,7 +176,8 @@ number; within one, fields are only added. `docs/samples` holds examples, which 
 - A job is named by its id or the start of it, when only one id starts so.
 - `logs` shows the log a target keeps: a file's contents (`--follow` until the job ends), or where it is (a URL). A
   local job keeps none: its output stays in the terminal that ran it.
-- `cancel` waits a little for a running job to stop, and says how it ended (or that it is still stopping, exit 1).
+- `cancel` waits up to 10 s in all for a running job to stop, and says how it ended: `canceled`, or (exit 1) `lost`
+  when its run went away first, or that it is still stopping.
 
 ## The menu bar
 

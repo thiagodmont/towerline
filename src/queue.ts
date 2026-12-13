@@ -108,9 +108,11 @@ export class Queue {
     if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
     if (job.state !== "running") throw new MoveRefused(`job \`${id}\` is ${job.state}: only a running job ends`);
     if (this.#tokens.get(id) !== token) throw new NotYours(`only the run of job \`${id}\` can report its end`);
-    const state = this.#canceling.delete(id) ? "canceled" : exitCode === 0 ? "passed" : "failed";
+    const state = this.#canceling.has(id) ? "canceled" : exitCode === 0 ? "passed" : "failed";
     this.local.ended(job, { state, exitCode });
     const ended = this.#store.end(id, state, exitCode);
+    // Kept until the end is: a report retried after the store failed still ends it canceled.
+    this.#canceling.delete(id);
     this.local.forget(job);
     this.#listeners.get(id)?.({ event: "ended", job: ended });
     this.#listeners.delete(id);
@@ -135,14 +137,16 @@ export class Queue {
     this.#schedule();
   }
 
-  /** Ends the job of a run that left: a queued one canceled, a running one lost (or canceled, when asked to stop). */
+  /**
+   * Ends the job of a run that left: a queued one canceled, a running one lost. Lost too when it was asked to stop:
+   * its run went away without saying it stopped the command, which may run still.
+   */
   #depart(id: string): void {
     const job = this.#store.get(id);
     if (job?.state === "queued") this.#store.end(id, "canceled");
     else if (job?.state === "running") {
-      const state = this.#canceling.has(id) ? "canceled" : "lost";
-      this.local.ended(job, { state, exitCode: null });
-      this.#store.end(id, state);
+      this.local.ended(job, { state: "lost", exitCode: null });
+      this.#store.end(id, "lost");
       this.#canceling.delete(id);
       this.local.forget(job);
     }
