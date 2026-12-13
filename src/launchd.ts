@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readConfig } from "./config.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import type { System } from "./system.ts";
 
@@ -87,6 +88,8 @@ export async function install(sys: System, dir: string, retryMs = 250): Promise<
   // launchd opens the agent's log, in Towerline's folder, before it starts the agent: the folder must be there, and
   // be the user's alone.
   ownFolder(paths(dir));
+  // An agent that would refuse its configuration: don't take out the one installed before for it.
+  readConfig(paths(dir));
   const env = sys.env.TOWERLINE_HOME ? { TOWERLINE_HOME: dir } : {};
   const previous = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   writeFileSync(path, plist(sys.self, paths(dir).log, env));

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { install, installed, LABEL, plist, plistPath, Unsupported, uninstall } from "../src/launchd.ts";
@@ -161,6 +161,15 @@ describe("the launchd service", () => {
     chmodSync(folder(), 0o777);
     await expect(install(sys, folder())).rejects.toThrow("can be written by other users");
     expect(ran).toEqual([]);
+  });
+
+  it("refuses a configuration the agent would refuse, before touching what is installed", async () => {
+    const { sys, ran } = mac();
+    mkdirSync(folder(), { mode: 0o700 });
+    writeFileSync(join(folder(), "config.json"), '{"slot": 2}');
+    await expect(install(sys, folder())).rejects.toThrow("has a setting Towerline doesn't know: `slot`");
+    expect(ran).toEqual([]);
+    expect(existsSync(plistPath(home))).toBe(false);
   });
 
   it("is macOS's only", async () => {

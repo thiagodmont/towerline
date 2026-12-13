@@ -62,6 +62,11 @@ again.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
   process ends. A second agent finds it held and leaves, without failing (so launchd doesn't restart it).
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.
+- This machine's settings are in `config.json` in that folder, read when the agent starts (by hand, on demand or by
+  launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file). A file the agent can't follow (not
+  JSON, a setting it doesn't know, a wrong value) and it doesn't start, saying why. A change needs the agent restarted:
+  stop it (`towerline agent status` gives its pid), and the next run starts it again. `towerline agent status` says
+  where the count came from.
 
 ### The agent's API, v1
 

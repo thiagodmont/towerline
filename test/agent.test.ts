@@ -314,6 +314,24 @@ describe("the agent", () => {
     agent = startAgent({ dir });
   });
 
+  it("takes its slots from config.json, and doesn't start on one it can't follow", async () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(paths(dir).config, '{"slots": 3}');
+    agent = startAgent({ dir });
+    expect(await client.info()).toMatchObject({ slots: 3, slotsFrom: paths(dir).config });
+    await agent.stop();
+    agent = undefined;
+    writeFileSync(paths(dir).config, '{"slot": 3}');
+    expect(() => startAgent({ dir })).toThrow("has a setting Towerline doesn't know: `slot`");
+    // It let go of the folder: the next one, with a good file, starts.
+    rmSync(paths(dir).config);
+    agent = startAgent({ dir });
+    expect(await client.info()).toMatchObject({ slots: 1, slotsFrom: "default" });
+    // While it serves, a second agent is told so, whatever the file says now.
+    writeFileSync(paths(dir).config, '{"slot": 3}');
+    expect(() => startAgent({ dir })).toThrow(AlreadyRunning);
+  });
+
   it("refuses a folder whose socket path would be too long, and one it can't open, letting go of its lock", () => {
     expect(() => startAgent({ dir: join(dir, "x".repeat(120)) })).toThrow("past the 103 a socket allows");
     new Store(paths(dir).state).close();

@@ -1,4 +1,5 @@
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
+import type { AgentInfo } from "./api.ts";
 import { AgentClient } from "./client.ts";
 import { install, installed, uninstall } from "./launchd.ts";
 import { folder, paths } from "./paths.ts";
@@ -107,6 +108,14 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
   return EXIT.ok;
 }
 
+/** Where the agent's slot count came from, in words, with how to change it. */
+function slotsFrom(info: AgentInfo, config: string): string {
+  if (info.slotsFrom === undefined) return "not said by this agent (it is from before config.json: restart it)";
+  if (info.slotsFrom === "default") return `the default (set "slots" in ${config}, then restart the agent)`;
+  if (info.slotsFrom === "option") return "given when the agent started";
+  return `from ${info.slotsFrom} (read when the agent started)`;
+}
+
 /** `towerline agent status`: whether an agent answers, and what it says. Exit code 1 when none does. */
 async function status(dir: string, json: boolean, io: Io, sys: System): Promise<number> {
   const socket = paths(dir).socket;
@@ -120,6 +129,7 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
     io.out(
       `running: pid ${info.pid}, Towerline ${info.version} (API v${info.api}), ${info.running} running, ` +
         `${info.queued} waiting, ${info.slots} slot${info.slots === 1 ? "" : "s"}\n` +
+        `slots: ${slotsFrom(info, paths(dir).config)}\n` +
         `socket: ${socket}\n`,
     );
   }

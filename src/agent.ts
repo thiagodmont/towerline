@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, rmSync } from "node:fs";
 import { type AgentInfo, API, type Event, parseEnd, parseRequest } from "./api.ts";
+import { readConfig } from "./config.ts";
 import type { Job } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
@@ -18,7 +19,7 @@ export class AlreadyRunning extends Error {
 export interface AgentOptions {
   /** Towerline's folder (`folder()`). */
   dir: string;
-  /** The local target's slots. */
+  /** The local target's slots; by default, what `config.json` in the folder says (`readConfig`). */
   slots?: number;
   /**
    * How often a waiting or running job's stream says it's alive, in milliseconds. Keep it well under the time a
@@ -60,19 +61,22 @@ function takeLock(path: string): Database | undefined {
 }
 
 /** Starts the agent on Towerline's folder: the one process that owns the queue (docs/PLAN.md › The local agent). */
-export function startAgent({ dir, slots = 1, heartbeatMs = 15_000 }: AgentOptions): Agent {
+export function startAgent({ dir, slots, heartbeatMs = 15_000 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
   if (tooLong !== undefined) throw new Error(tooLong);
   ownFolder(p);
   const lock = takeLock(p.lock);
+  // Another agent serves the folder: that is all a second one needs to know, whatever the configuration says now.
   if (lock === undefined) throw new AlreadyRunning(`an agent already serves \`${p.dir}\``);
   let store: Store | undefined;
   try {
+    // A configuration it can't follow, and the agent doesn't start: it lets go of the lock (below) and says why.
+    const config = slots === undefined ? readConfig(p) : { slots, slotsFrom: "option" };
     // A socket left by an agent that ended without removing it: only the lock's holder may remove it.
     rmSync(p.socket, { force: true });
     store = new Store(p.state);
-    const queue = new Queue(store, { slots });
+    const queue = new Queue(store, { slots: config.slots });
     const abandoned = queue.recover();
     const startedAt = Date.now();
     const streams = new Set<() => void>();
@@ -85,6 +89,7 @@ export function startAgent({ dir, slots = 1, heartbeatMs = 15_000 }: AgentOption
         pid: process.pid,
         startedAt,
         slots: queue.local.slots,
+        slotsFrom: config.slotsFrom,
         running: jobs.filter((j) => j.state === "running").length,
         queued: jobs.filter((j) => j.state === "queued").length,
       };
