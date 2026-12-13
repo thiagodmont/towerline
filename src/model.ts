@@ -122,9 +122,15 @@ export class LocalTarget implements Target {
     return running.reduce((used, j) => used + j.weight, 0) + job.weight <= this.slots;
   }
 
+  /** Hands the slot to the run. When that fails, the job didn't start: the target forgets it and says why. */
   async start(job: Job): Promise<Started> {
     this.#runs.set(job.id, { state: "running" });
-    await this.#hooks.onStart?.(job);
+    try {
+      await this.#hooks.onStart?.(job);
+    } catch (error) {
+      this.#runs.delete(job.id);
+      throw error;
+    }
     return { log: null };
   }
 

@@ -97,6 +97,21 @@ describe("the local target", () => {
     expect(await local.status(a)).toEqual({ state: "failed", exitCode: 2 });
   });
 
+  it("doesn't count a job as started when handing out its slot fails", async () => {
+    const local = new LocalTarget({
+      onStart: () => {
+        throw new Error("the run went away");
+      },
+      onCancel: () => {
+        throw new Error("nothing to cancel");
+      },
+    });
+    const a = job("a");
+    await expect(local.start(a)).rejects.toThrow("the run went away");
+    expect(await local.status(a)).toEqual({ state: "lost", exitCode: null });
+    await local.cancel(a);
+  });
+
   it("says a job it doesn't know (never started, or forgotten) is lost", async () => {
     const local = new LocalTarget();
     expect(await local.status(job("x"))).toEqual({ state: "lost", exitCode: null });
