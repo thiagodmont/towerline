@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, lstatSync } from "node:fs";
 import type { AgentInfo } from "./api.ts";
-import { paths } from "./paths.ts";
+import { openLog, ownFolder, paths } from "./paths.ts";
 
 /** A socket in Towerline's folder that isn't the user's: not their agent, so not talked to. */
 export class ForeignSocket extends Error {
@@ -59,8 +59,9 @@ export function selfCommand(main: string = Bun.main, execPath: string = process.
  */
 export function spawnAgent(dir: string, self: readonly string[]): Promise<void> {
   const p = paths(dir);
-  mkdirSync(p.dir, { recursive: true, mode: 0o700 });
-  const log = openSync(p.log, "a", 0o600);
+  // Checked here too: the log is opened before the agent can check anything.
+  ownFolder(p);
+  const log = openLog(p);
   const [program, ...args] = self as [string, ...string[]];
   const child = spawn(program, [...args, "agent"], {
     detached: true,

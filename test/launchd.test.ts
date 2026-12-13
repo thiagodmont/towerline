@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { install, installed, LABEL, plist, plistPath, Unsupported, uninstall } from "../src/launchd.ts";
@@ -152,6 +152,14 @@ describe("the launchd service", () => {
     await expect(install(sys, join(home, "x".repeat(120)))).rejects.toThrow("past the 103 a socket allows");
     expect(ran).toEqual([]);
     expect(existsSync(plistPath(home))).toBe(false);
+  });
+
+  it("refuses a folder others can write to, where launchd would open the log", async () => {
+    const { sys, ran } = mac();
+    mkdirSync(folder(), { mode: 0o700 });
+    chmodSync(folder(), 0o777);
+    await expect(install(sys, folder())).rejects.toThrow("can be written by other users");
+    expect(ran).toEqual([]);
   });
 
   it("is macOS's only", async () => {

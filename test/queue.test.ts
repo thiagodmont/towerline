@@ -276,6 +276,49 @@ describe("the queue", () => {
     await q.close();
   });
 
+  it("drops a retry left waiting once a pass works, so the next failure is tried again soon", async () => {
+    const store = new Store(":memory:");
+    const errors: unknown[] = [];
+    const q = new Queue(store, { onError: (e) => errors.push(e), retryMs: 40 });
+    const start = store.start.bind(store);
+    const fail = () => {
+      store.start = () => {
+        throw new Error("disk full");
+      };
+    };
+    fail();
+    const a = run();
+    const first = q.submit(request, a.listen);
+    // Fails at once, then on the retries after 40 and 80 ms more: the next retry waits 160 ms.
+    for (let i = 0; i < 100 && errors.length < 3; i++) await Bun.sleep(5);
+    store.start = start;
+    const b = run();
+    q.submit(request, b.listen);
+    await q.idle();
+    expect(a.kinds().at(-1)).toBe("started");
+    // The store fails again: the retry comes 40 ms later, not when the old 160 ms one would have.
+    fail();
+    const before = errors.length;
+    q.end(first.id, 0, a.token());
+    await Bun.sleep(100);
+    expect(errors.length).toBeGreaterThanOrEqual(before + 2);
+    await q.close();
+  });
+
+  it("takes a job back when it can't tell its run it is queued", () => {
+    const store = new Store(":memory:");
+    const q = new Queue(store, { onError: () => {} });
+    const list = store.list.bind(store);
+    store.list = () => {
+      throw new Error("disk full");
+    };
+    const a = run();
+    expect(() => q.submit(request, a.listen)).toThrow("disk full");
+    store.list = list;
+    expect(a.events).toEqual([]);
+    expect(q.list().map((j) => j.state)).toEqual(["canceled"]);
+  });
+
   it("tells the waiting runs what changed even when a start fails", async () => {
     const store = new Store(":memory:");
     const q = new Queue(store, { onError: () => {} });

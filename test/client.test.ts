@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -91,6 +91,16 @@ describe("the client", () => {
     } finally {
       mute.stop(true);
     }
+  });
+
+  it("won't start an agent, nor open its log, in a folder others can write to", async () => {
+    chmodSync(dir, 0o777);
+    await expect(ensureAgent(dir, { self })).rejects.toThrow("can be written by other users");
+    expect(existsSync(paths(dir).log)).toBe(false);
+    chmodSync(dir, 0o700);
+    symlinkSync(join(dir, "elsewhere.log"), paths(dir).log);
+    await expect(ensureAgent(dir, { self })).rejects.toThrow(`\`${paths(dir).log}\` isn't a file of yours`);
+    expect(existsSync(join(dir, "elsewhere.log"))).toBe(false);
   });
 
   it("says where to look when the agent doesn't start", async () => {

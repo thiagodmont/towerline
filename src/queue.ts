@@ -85,9 +85,15 @@ export class Queue {
     const token = crypto.randomUUID();
     this.#listeners.set(job.id, listen);
     this.#tokens.set(job.id, token);
-    const ahead = this.#ahead(job, this.#store.list("queued", "running"));
-    this.#told.set(job.id, key(ahead));
-    listen({ event: "queued", job, ahead, token });
+    try {
+      const ahead = this.#ahead(job, this.#store.list("queued", "running"));
+      this.#told.set(job.id, key(ahead));
+      listen({ event: "queued", job, ahead, token });
+    } catch (error) {
+      // Its run never heard of it: take it back, so it can't be given a slot no one holds.
+      this.leave(job.id);
+      throw error;
+    }
     this.#schedule();
     return job;
   }
@@ -166,6 +172,9 @@ export class Queue {
       .then(async () => {
         if (this.#closed) return;
         await this.#runPass();
+        // It worked: a retry still waiting (from a minute's backoff) would only hold back the next one.
+        clearTimeout(this.#retry);
+        this.#retry = undefined;
         this.#retryIn = this.#retryMs;
       })
       .catch((error: unknown) => {

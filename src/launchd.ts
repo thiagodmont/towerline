@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { paths, socketTooLong } from "./paths.ts";
+import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import type { System } from "./system.ts";
 
 /** The agent's launchd label. */
@@ -84,8 +84,9 @@ export async function install(sys: System, dir: string, retryMs = 250): Promise<
   if (tooLong !== undefined) throw new Error(tooLong);
   const path = plistPath(sys.home);
   mkdirSync(join(sys.home, "Library", "LaunchAgents"), { recursive: true });
-  // launchd opens the agent's log, in Towerline's folder, before it starts the agent: the folder must be there.
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // launchd opens the agent's log, in Towerline's folder, before it starts the agent: the folder must be there, and
+  // be the user's alone.
+  ownFolder(paths(dir));
   const env = sys.env.TOWERLINE_HOME ? { TOWERLINE_HOME: dir } : {};
   const previous = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   writeFileSync(path, plist(sys.self, paths(dir).log, env));
