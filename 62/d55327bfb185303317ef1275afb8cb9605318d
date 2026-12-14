@@ -1,0 +1,23 @@
+test/menu.test.ts
+  s_e3e3edcd6b45d4::t_2a63e69722bd3d 1-2,169-181,225-236
+src/launchd.ts
+  s_e3e3edcd6b45d4::t_c2f2b7ce5a4325 13-14,234-237,243
+menubar/Sources/Controller.swift
+  s_e3e3edcd6b45d4::t_4f44c75e820b6b 197-198,200-202,205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "62d55327bfb185303317ef1275afb8cb9605318d",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
