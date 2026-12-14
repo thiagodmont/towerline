@@ -154,13 +154,26 @@ jobs:
         run: |
           files=(release/towerline-*.tar.gz release/checksums.txt)
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            if gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --dir published; then
+            have=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            # What is there must be this build, byte for byte, or the formula's checksums wouldn't match it. Checked
+            # by its checksums.txt, or each archive itself when a run stopped before that was uploaded; a download
+            # that fails stops the step (set -e).
+            if grep -qxF checksums.txt <<<"$have"; then
+              gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --dir published
               if ! diff -u published/checksums.txt release/checksums.txt; then
                 echo "::error::This build's archives differ from those v$VERSION published: release a new version"; exit 1
               fi
+            else
+              for name in $(grep -E '\.tar\.gz$' <<<"$have" || true); do
+                gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir published
+                want=$(awk -v f="$name" '$2 == f { print $1 }' release/checksums.txt)
+                got=$(sha256sum "published/$name" | awk '{ print $1 }')
+                if [ -z "$want" ] || [ "$got" != "$want" ]; then
+                  echo "::error::$name, published with v$VERSION, isn't this build's: release a new version"; exit 1
+                fi
+              done
             fi
             # Only what is missing (a run that stopped halfway): an asset there already stays, so its URL never breaks.
-            have=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
             missing=()
             for f in "${files[@]}"; do grep -qxF "$(basename "$f")" <<<"$have" || missing+=("$f"); done
             if [ ${#missing[@]} -gt 0 ]; then gh release upload "v$VERSION" "${missing[@]}" --repo "$GITHUB_REPOSITORY"; fi
