@@ -34,6 +34,8 @@ export interface Paths {
   log: string;
   /** This machine's settings (`config.json`). */
   config: string;
+  /** The jobs' logs, one file each (`towerline run --log`). */
+  logs: string;
 }
 
 export function paths(dir: string): Paths {
@@ -44,6 +46,7 @@ export function paths(dir: string): Paths {
     lock: join(dir, "agent.lock"),
     log: join(dir, "agent.log"),
     config: join(dir, "config.json"),
+    logs: join(dir, "logs"),
   };
 }
 

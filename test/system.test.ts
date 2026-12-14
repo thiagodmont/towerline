@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { descendants, realSystem } from "../src/system.ts";
+import { join } from "node:path";
+import { descendants, realSystem, writeAll } from "../src/system.ts";
 
 describe("the real system", () => {
   it("is this process's machine", () => {
@@ -59,6 +60,61 @@ describe("the real system, for towerline run", () => {
     expect(slow.pid).toBeGreaterThan(0);
     slow.kill("SIGTERM");
     expect(await slow.exited).toEqual({ code: null, signal: "SIGTERM" });
+  });
+
+  it("gives the outputs asked for to this process instead, and says whether its own are terminals", async () => {
+    const sys = realSystem();
+    const child = sys.spawn(["sh", "-c", "echo out; echo err >&2"], { PATH: process.env.PATH }, sys.cwd, {
+      stdout: true,
+      stderr: true,
+    });
+    const [out, err] = [new Response(child.stdout).text(), new Response(child.stderr).text()];
+    expect(await child.exited).toEqual({ code: 0, signal: null });
+    expect([await out, await err]).toEqual(["out\n", "err\n"]);
+    expect(typeof sys.terminal("stdout")).toBe("boolean");
+    sys.write("stdout", new Uint8Array());
+    expect(sys.spawn(["true"], { PATH: process.env.PATH }, sys.cwd).stdout).toBeUndefined();
+  });
+
+  it("writes all the bytes, however few a write takes, and waits for an output that is full for now", () => {
+    const calls: [number, number][] = [];
+    let busy = true;
+    writeAll(9, new Uint8Array(5), (_fd, _bytes, at, length) => {
+      if (busy) {
+        busy = false;
+        throw Object.assign(new Error("busy"), { code: "EAGAIN" });
+      }
+      calls.push([at, length]);
+      return Math.min(2, length);
+    });
+    expect(calls).toEqual([
+      [0, 5],
+      [2, 3],
+      [4, 1],
+    ]);
+    const gone = Object.assign(new Error("gone"), { code: "EPIPE" });
+    expect(() =>
+      writeAll(9, new Uint8Array(1), () => {
+        throw gone;
+      }),
+    ).toThrow(gone);
+  });
+
+  it("writes to its outputs, and says when no one reads them", async () => {
+    const script = `
+      import { realSystem } from "${join(import.meta.dir, "..", "src", "system.ts")}";
+      const sys = realSystem();
+      sys.write("stdout", new TextEncoder().encode("to out\\n"));
+      sys.write("stderr", new TextEncoder().encode("to err\\n"));
+      await Bun.sleep(300);
+      try { sys.write("stdout", new TextEncoder().encode("x".repeat(1 << 20))); } catch (e) { sys.write("stderr", new TextEncoder().encode(e.code + "\\n")); }
+    `;
+    const proc = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" });
+    const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("to out\n");
+    await reader.cancel();
+    await proc.exited;
+    expect(await new Response(proc.stderr).text()).toBe("to err\nEPIPE\n");
   });
 
   it("stops a shell's commands with it, not only the shell", async () => {

@@ -5,9 +5,10 @@ import type { Ahead, Event } from "./api.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { starter } from "./launchd.ts";
+import { LogFile, logOf, ownLogs } from "./logs.ts";
 import type { Job, JobRequest } from "./model.ts";
 import { folder, paths } from "./paths.ts";
-import type { StopSignal, System } from "./system.ts";
+import type { Output, Piped, StopSignal, System } from "./system.ts";
 
 /**
  * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
@@ -25,12 +26,14 @@ export const RUN_EXIT = {
 /** Less free space than this where the command runs, and it isn't started: a full disk would fail it anyway. */
 export const MIN_FREE_BYTES = 1024 ** 3;
 
-const USAGE = "towerline run [--name N] [--weight W] [--project P] -- <command>";
+const USAGE = "towerline run [--name N] [--weight W] [--project P] [--log] -- <command>";
 
 interface Options {
   name?: string;
   weight?: number;
   project?: string;
+  /** Keep the command's output as the job's log. */
+  log?: boolean;
   command: string[];
 }
 
@@ -44,6 +47,11 @@ export function parseRun(args: readonly string[]): Options | string {
   const flags = args.slice(0, split);
   for (let i = 0; i < flags.length; i += 2) {
     const [flag, value] = [flags[i] as string, flags[i + 1]];
+    if (flag === "--log") {
+      options.log = true;
+      i -= 1;
+      continue;
+    }
     if (flag !== "--name" && flag !== "--weight" && flag !== "--project") return `unknown option \`${flag}\``;
     if (value === undefined) return `\`${flag}\` needs a value`;
     if (flag === "--weight") {
@@ -122,6 +130,7 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     weight: options.weight ?? 1,
     targets: ["local"],
     ...(await commitOf(sys)),
+    ...(options.log ? { keepLog: true } : {}),
   };
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
   let held = await hold(dir, request, io, sys);
@@ -145,7 +154,7 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
       return 128 + signo("SIGTERM");
     case "started":
       // The command run is the one given here and checked above: the agent only gives the slot.
-      return runHeld(held, command, dir, sys, io);
+      return runHeld(held, command, dir, sys, io, options.log === true);
   }
 }
 
@@ -264,7 +273,9 @@ async function runHeld(
   dir: string,
   sys: System,
   io: Io,
+  keepLog: boolean,
 ): Promise<number> {
+  const log = keepLog ? openJobLog(held.job, dir, io) : undefined;
   // Keep reading the stream (heartbeats) while the command runs; it ends when the agent closes it or goes away.
   // Asked to stop (`towerline cancel`): the command is stopped as SIGTERM would stop it.
   const cancel: Cancel = { asked: false };
@@ -285,9 +296,13 @@ async function runHeld(
   const full = diskFull(sys);
   const ended =
     full === undefined
-      ? await runChild(command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io, cancel)
+      ? await runChild(command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io, cancel, log)
       : undefined;
-  if (full !== undefined) io.err(`towerline run: ${full}\n`);
+  if (full !== undefined) {
+    io.err(`towerline run: ${full}\n`);
+    log?.note(full);
+  }
+  log?.close();
   const exitCode =
     ended === undefined ? RUN_EXIT.failed : (ended.code ?? (ended.signal === null ? RUN_EXIT.cannotRun : null));
   try {
@@ -304,6 +319,52 @@ async function runHeld(
   held.abort.abort();
   await drained;
   return ended === undefined ? RUN_EXIT.failed : exitOf(ended);
+}
+
+/**
+ * The log the agent gave the job, created: the file `logOf` names in Towerline's folder, and none other. Without one
+ * (an agent from before `--log`, a file that can't be made), the command runs all the same, and this says why.
+ */
+function openJobLog(job: Job, dir: string, io: Io): LogFile | undefined {
+  const logs = paths(dir).logs;
+  if (job.log !== logOf(logs, job.id)) {
+    io.err("towerline run: the agent keeps no log (it is from an older Towerline: `towerline agent restart`)\n");
+    return undefined;
+  }
+  try {
+    ownLogs(logs);
+    return LogFile.create(job.log);
+  } catch (error) {
+    io.err(`towerline run: can't keep its log (${(error as Error).message}): running it without\n`);
+    return undefined;
+  }
+}
+
+/** How long the output of a command that ended is still read: a process it left running may hold it open. */
+const DRAIN_MS = 2000;
+
+/**
+ * Copies a command's output where it was going, and into its log, as it comes. When no one reads it any more (a
+ * `| head` that ended), the copying stops and the command finds that out as it would without Towerline.
+ */
+function tee(stream: ReadableStream<Uint8Array>, output: Output, log: LogFile, sys: System) {
+  const reader = stream.getReader();
+  const done = (async () => {
+    try {
+      for (let next = await reader.read(); !next.done; next = await reader.read()) {
+        log.write(next.value);
+        try {
+          sys.write(output, next.value);
+        } catch {
+          await reader.cancel();
+          return;
+        }
+      }
+    } catch {
+      // Stopped (below).
+    }
+  })();
+  return { done, stop: () => reader.cancel().catch(() => {}) };
 }
 
 /** Why the disk the command runs on is too full to start it, or nothing. */
@@ -351,11 +412,21 @@ async function runChild(
   sys: System,
   io: Io,
   cancel: Cancel = { asked: false },
+  log?: LogFile,
 ): Promise<{ code: number | null; signal: string | null }> {
+  // Kept: what isn't a terminal. A terminal is left as it is (colours, progress bars, its size), so its output isn't.
+  const piped: Piped = {};
+  for (const output of ["stdout", "stderr"] as const) {
+    if (log === undefined) break;
+    if (sys.terminal(output))
+      log.note(`its ${output} went to a terminal, which Towerline leaves as it is: not kept here`);
+    else piped[output] = true;
+  }
   let child: ReturnType<System["spawn"]>;
   try {
-    child = sys.spawn(command, env, sys.cwd);
+    child = sys.spawn(command, env, sys.cwd, piped);
   } catch (error) {
+    log?.note(`couldn't start \`${command[0]}\`: ${(error as Error).message}`);
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
     return { code: null, signal: null };
   }
@@ -364,12 +435,24 @@ async function runChild(
   const off = sys.onSignal((signal) => {
     if (signal !== "SIGINT") child.kill(signal);
   });
+  const tees =
+    log === undefined
+      ? []
+      : (["stdout", "stderr"] as const).flatMap((output) => {
+          const stream = child[output];
+          return stream === undefined ? [] : [tee(stream, output, log, sys)];
+        });
   try {
     return await child.exited;
   } finally {
     off();
     // Ended: a cancel that comes now has nothing to stop (and its pid may be another process's soon).
     delete cancel.stop;
+    if (tees.length > 0) {
+      await Promise.race([Promise.all(tees.map((t) => t.done)), Bun.sleep(DRAIN_MS)]);
+      await Promise.all(tees.map((t) => t.stop()));
+    }
+    if (log?.stopped !== undefined) io.err(`towerline run: its log stopped early: ${log.stopped}\n`);
   }
 }
 

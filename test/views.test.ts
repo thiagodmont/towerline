@@ -79,7 +79,7 @@ describe("status", () => {
         "started    4 min 59 s ago, on local",
         "ended      1 min 0 s ago",
         "exit code  0",
-        "log        none: a local job's output stays in the terminal that ran it",
+        "log        none: its output went only where it was going (`towerline run --log` keeps it)",
         "",
       ].join("\n"),
     );

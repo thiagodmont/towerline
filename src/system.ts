@@ -1,5 +1,6 @@
-import { existsSync, statfsSync } from "node:fs";
+import { existsSync, statfsSync, writeSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
+import { isatty } from "node:tty";
 import { selfCommand } from "./client.ts";
 
 /** What a command needs from the machine it runs on: real by default, made up in tests. */
@@ -22,9 +23,27 @@ export interface System {
    * Hears the signals that ask this process to stop, instead of stopping it, until the returned function is called.
    */
   onSignal(handler: (signal: StopSignal) => void): () => void;
-  /** Starts a program in the folder `cwd`, with this process's terminal (its input and output) and environment `env`. */
-  spawn(command: readonly string[], env: Readonly<Record<string, string | undefined>>, cwd: string): Child;
+  /**
+   * Starts a program in the folder `cwd`, with this process's terminal (its input and output) and environment `env`.
+   * The outputs in `piped` come to this process instead, as the child's `stdout` and `stderr`.
+   */
+  spawn(
+    command: readonly string[],
+    env: Readonly<Record<string, string | undefined>>,
+    cwd: string,
+    piped?: Piped,
+  ): Child;
+  /** Whether this process's `output` is a terminal. */
+  terminal(output: Output): boolean;
+  /** Writes `bytes` to this process's `output`, all of them; throws when it can't (`EPIPE`: no one reads it). */
+  write(output: Output, bytes: Uint8Array): void;
 }
+
+/** A process's two outputs. */
+export type Output = "stdout" | "stderr";
+
+/** Which of a child's outputs come to its parent. */
+export type Piped = Partial<Record<Output, boolean>>;
 
 /** The signals that ask a process to stop. */
 export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -37,6 +56,30 @@ export interface Child {
   exited: Promise<{ code: number | null; signal: string | null }>;
   /** Signals it and every process it started: a shell's children would go on without their shell otherwise. */
   kill(signal: StopSignal): void;
+  /** Its outputs that were `piped`. */
+  stdout?: ReadableStream<Uint8Array>;
+  stderr?: ReadableStream<Uint8Array>;
+}
+
+const FD: Record<Output, number> = { stdout: 1, stderr: 2 };
+
+/**
+ * Writes all of `bytes` to `fd`, however few each write takes; throws what a write throws (`EPIPE`), but an output
+ * another process made non-blocking, full for now (`EAGAIN`), is waited for as a blocking one would be.
+ */
+export function writeAll(
+  fd: number,
+  bytes: Uint8Array,
+  write: (fd: number, bytes: Uint8Array, at: number, length: number) => number = writeSync,
+): void {
+  for (let at = 0; at < bytes.length; ) {
+    try {
+      at += write(fd, bytes, at, bytes.length - at);
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "EAGAIN") throw error;
+      Bun.sleepSync(1);
+    }
+  }
 }
 
 /** The system's `ps`, by its path: not one found on PATH, which may hold a program someone else put there. */
@@ -98,9 +141,15 @@ export function realSystem(): System {
         for (const [signal, listener] of listeners) process.off(signal, listener);
       };
     },
-    spawn(command, env, cwd) {
-      const proc = Bun.spawn([...command], { stdio: ["inherit", "inherit", "inherit"], env: { ...env }, cwd });
+    spawn(command, env, cwd, piped = {}) {
+      const proc = Bun.spawn([...command], {
+        stdio: ["inherit", piped.stdout ? "pipe" : "inherit", piped.stderr ? "pipe" : "inherit"],
+        env: { ...env },
+        cwd,
+      });
       return {
+        ...(piped.stdout ? { stdout: proc.stdout as ReadableStream<Uint8Array> } : {}),
+        ...(piped.stderr ? { stderr: proc.stderr as ReadableStream<Uint8Array> } : {}),
         pid: proc.pid,
         exited: proc.exited.then(() => ({
           code: proc.exitCode,
@@ -122,6 +171,8 @@ export function realSystem(): System {
         },
       };
     },
+    terminal: (output) => isatty(FD[output]),
+    write: (output, bytes) => writeAll(FD[output], bytes),
     stopped: () =>
       new Promise((resolve) => {
         const stop = () => {

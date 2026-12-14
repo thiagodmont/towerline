@@ -18,7 +18,7 @@ describe("Towerline's folder", () => {
     expect(folder({ XDG_STATE_HOME: "" }, "linux", "/home/a")).toBe("/home/a/.local/state/towerline");
   });
 
-  it("holds the socket, the state, the lock, the log and the config", () => {
+  it("holds the socket, the state, the lock, the log, the config and the jobs' logs", () => {
     expect(paths("/d")).toEqual({
       dir: "/d",
       socket: "/d/agent.sock",
@@ -26,6 +26,7 @@ describe("Towerline's folder", () => {
       lock: "/d/agent.lock",
       log: "/d/agent.log",
       config: "/d/config.json",
+      logs: "/d/logs",
     });
   });
 
@@ -52,6 +53,8 @@ describe("the API's bodies", () => {
       weight: 2,
       targets: ["x"],
     });
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: true })).toMatchObject({ keepLog: true });
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: false })).not.toHaveProperty("keepLog");
   });
 
   it("refuse a job request of the wrong shape, saying why", () => {
@@ -66,6 +69,7 @@ describe("the API's bodies", () => {
       [{ ...ok, command: [1] }, "`command` is a list of strings"],
       [{ ...ok, weight: "2" }, "`weight` is a number"],
       [{ ...ok, targets: "local" }, "`targets` is a list of strings"],
+      [{ ...ok, keepLog: "yes" }, "`keepLog` is true or false"],
     ];
     for (const [body, why] of cases) expect(parseRequest(body)).toBe(why);
   });

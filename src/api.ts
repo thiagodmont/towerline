@@ -91,6 +91,7 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (!isStrings(b.command)) return "`command` is a list of strings";
   if (b.weight !== undefined && typeof b.weight !== "number") return "`weight` is a number";
   if (b.targets !== undefined && !isStrings(b.targets)) return "`targets` is a list of strings";
+  if (b.keepLog !== undefined && typeof b.keepLog !== "boolean") return "`keepLog` is true or false";
   return {
     project: b.project,
     name: b.name,
@@ -98,6 +99,7 @@ export function parseRequest(body: unknown): JobRequest | string {
     command: b.command,
     weight: b.weight ?? 1,
     targets: b.targets ?? ["local"],
+    ...(b.keepLog === true ? { keepLog: true } : {}),
   };
 }
 

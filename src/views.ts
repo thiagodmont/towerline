@@ -162,6 +162,9 @@ export function statusView(job: Job): StatusView {
   };
 }
 
+/** Why a job has no log. */
+export const NO_LOG = "its output went only where it was going (`towerline run --log` keeps it)";
+
 /** `towerline status <job>`, in words. */
 export function statusText(job: Job, now: number): string {
   const ago = (t: number) => `${duration(now - t)} ago`;
@@ -173,7 +176,7 @@ export function statusText(job: Job, now: number): string {
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);
   if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
   if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);
-  rows.push(["log", job.log ?? "none: a local job's output stays in the terminal that ran it"]);
+  rows.push(["log", job.log ?? `none: ${NO_LOG}`]);
   return `${job.id}  ${title(job)}\n${rows.map(([k, v]) => `${k.padEnd(9)}  ${v}`).join("\n")}\n`;
 }
 

@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -96,6 +105,11 @@ describe("towerline run's arguments", () => {
       weight: 2,
       project: "web",
       command: ["pnpm", "e2e"],
+    });
+    expect(parseRun(["--log", "--name", "e2e", "--log", "--", "x"])).toEqual({
+      log: true,
+      name: "e2e",
+      command: ["x"],
     });
   });
 
@@ -483,6 +497,139 @@ describe("towerline run", () => {
   });
 });
 
+describe("towerline run --log", () => {
+  /** A machine whose outputs this test reads: `terminals` are the ones that are terminals. */
+  function logged(terminals: string[] = []) {
+    const said: Record<string, number[]> = { stdout: [], stderr: [] };
+    const { sys } = machine({
+      terminal: (output) => terminals.includes(output),
+      write: (output, bytes) => void said[output]?.push(...bytes),
+    });
+    const text = (output: string) => new TextDecoder().decode(new Uint8Array(said[output] ?? []));
+    return { sys, text };
+  }
+
+  it("passes the output on as it is, keeps it as the job's log, and `logs` shows it", async () => {
+    agent = startAgent({ dir });
+    const { sys, text } = logged();
+    const command = "echo out; echo err >&2; printf '\\303'; printf '\\251\\n'; exit 3";
+    expect(await towerline(sys, "--log", "--", "sh", "-c", command)).toEqual({ code: 3, out: "", err: "" });
+    expect(text("stdout")).toBe("out\né\n");
+    expect(text("stderr")).toBe("err\n");
+    const job = agent.queue.list()[0] as Job;
+    expect(job.log).toBe(join(paths(dir).logs, `${job.id}.log`));
+    expect(
+      readFileSync(job.log as string, "utf8")
+        .split("\n")
+        .sort(),
+    ).toEqual(["", "err", "out", "é"]);
+    const shown = { out: "", err: "" };
+    const io = { out: (t: string) => (shown.out += t), err: (t: string) => (shown.err += t) };
+    expect(await cli(["logs", job.id], io, sys)).toBe(0);
+    expect(shown.out).toContain("out\n");
+  });
+
+  it("leaves a terminal as it is, and says in the log that its output isn't there", async () => {
+    agent = startAgent({ dir });
+    const { sys, text } = logged(["stdout"]);
+    expect((await towerline(sys, "--log", "--", "sh", "-c", "echo err >&2")).code).toBe(0);
+    expect(text("stderr")).toBe("err\n");
+    const log = readFileSync(agent.queue.list()[0]?.log as string, "utf8");
+    expect(log).toBe(
+      "[towerline] its stdout went to a terminal, which Towerline leaves as it is: not kept here\nerr\n",
+    );
+  });
+
+  it("runs the command all the same when its log can't be made, saying why", async () => {
+    agent = startAgent({ dir });
+    rmSync(paths(dir).logs, { recursive: true, force: true });
+    writeFileSync(paths(dir).logs, "not a folder");
+    const { sys, text } = logged();
+    const { code, err } = await towerline(sys, "--log", "--", "sh", "-c", "echo out; exit 2");
+    expect(code).toBe(2);
+    expect(err).toStartWith("towerline run: can't keep its log (");
+    expect(text("stdout")).toBe("");
+  });
+
+  it("notes in the log a command that couldn't start, or a disk that filled", async () => {
+    agent = startAgent({ dir });
+    const { sys } = logged();
+    const broken = {
+      ...sys,
+      spawn: () => {
+        throw new Error("permission denied");
+      },
+    };
+    expect((await towerline(broken, "--log", "--", "true")).code).toBe(RUN_EXIT.cannotRun);
+    let checks = 0;
+    const full = { ...sys, freeBytes: () => (++checks === 1 ? MIN_FREE_BYTES * 10 : 0) };
+    expect((await towerline(full, "--log", "--", "true")).code).toBe(RUN_EXIT.failed);
+    const [first, second] = agent.queue.list().map((j) => readFileSync(j.log as string, "utf8"));
+    expect(first).toBe("[towerline] couldn't start `true`: permission denied\n");
+    expect(second).toContain("only 0 MB free");
+  });
+
+  it("says when its log stopped early", async () => {
+    agent = startAgent({ dir });
+    const { sys } = logged();
+    const big = `head -c ${51 * 1024 ** 2} /dev/zero`;
+    const { code, err } = await towerline(sys, "--log", "--", "sh", "-c", big);
+    expect(code).toBe(0);
+    expect(err).toBe("towerline run: its log stopped early: it reached 50 MB\n");
+  });
+
+  it("keeps no log for a run in a job that runs still: its output is that job's", async () => {
+    agent = startAgent({ dir, slots: 2 });
+    const held = await holdSlot();
+    const { sys, text } = logged();
+    const inJob = { ...sys, env: { ...sys.env, TOWERLINE_JOB: held.id } };
+    expect((await towerline(inJob, "--log", "--", "sh", "-c", "exit 4")).code).toBe(4);
+    expect(text("stdout")).toBe("");
+    expect(readdirSync(paths(dir).logs)).toEqual([]);
+    await held.release();
+  });
+
+  it("runs without a log, saying so, with an agent from before `--log`", async () => {
+    const socket = paths(dir).socket;
+    const job = { id: "j1", project: "p", name: "n", command: ["true"], weight: 1, targets: ["local"] };
+    const started = { ...job, state: "running", target: "local", createdAt: 1, startedAt: 1, endedAt: null };
+    const old = Bun.serve({
+      unix: socket,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/v1/agent") {
+          return Response.json({
+            api: 1,
+            version: "0.1.0",
+            pid: process.pid,
+            startedAt: 1,
+            slots: 1,
+            running: 0,
+            queued: 0,
+          });
+        }
+        if (path === "/v1/jobs") {
+          const lines = [
+            { event: "queued", job: { ...started, state: "queued", log: null }, ahead: [], token: "t" },
+            { event: "started", job: { ...started, exitCode: null, log: null } },
+          ];
+          return new Response(lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
+        }
+        return Response.json({ job: { ...started, state: "passed" } });
+      },
+    });
+    try {
+      const { sys, text } = logged();
+      const { code, err } = await towerline(sys, "--log", "--", "sh", "-c", "echo hi; exit 4");
+      expect(code).toBe(4);
+      expect(err).toContain("towerline run: the agent keeps no log (it is from an older Towerline");
+      expect(text("stdout")).toBe("");
+    } finally {
+      old.stop(true);
+    }
+  });
+});
+
 describe("towerline run, as a process", () => {
   /** Starts `towerline run args` with its folder in `dir`, its input `stdin`. */
   function spawnRun(args: string[], stdin?: string) {
@@ -506,6 +653,25 @@ describe("towerline run, as a process", () => {
       expect(await new Response(proc.stdout).text()).toBe("refs from git\n");
       expect(await new Response(proc.stderr).text()).toBe("err\n");
       expect(await proc.exited).toBe(7);
+    },
+    { timeout: 15_000 },
+  );
+
+  it(
+    "with --log, keeps the output as it passes it on, and doesn't wait long for a process the command left running",
+    async () => {
+      const started = Date.now();
+      const proc = spawnRun(["--log", "--", "sh", "-c", "echo out; echo err >&2; (sleep 5; echo late) & exit 6"]);
+      expect(await new Response(proc.stdout).text()).toBe("out\n");
+      expect(await new Response(proc.stderr).text()).toBe("err\n");
+      expect(await proc.exited).toBe(6);
+      expect(Date.now() - started).toBeLessThan(4500);
+      const [log] = readdirSync(paths(dir).logs);
+      expect(
+        readFileSync(join(paths(dir).logs, log as string), "utf8")
+          .split("\n")
+          .sort(),
+      ).toEqual(["", "err", "out"]);
     },
     { timeout: 15_000 },
   );

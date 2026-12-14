@@ -21,6 +21,7 @@ in System Settings › Privacy & Security). Homebrew and `curl` don't quarantine
 
 ```sh
 towerline run -- pnpm test     # wait for a slot, run the command here, exit with its code
+towerline run --log -- pnpm test  # the same, and keep its output: towerline logs <job>
 towerline ls                   # what runs and waits
 towerline cancel <job>         # stop a job, waiting or running
 towerline agent install        # keep the agent running as a launchd service (macOS); it starts on demand otherwise

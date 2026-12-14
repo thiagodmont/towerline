@@ -4,7 +4,7 @@ import { AgentClient } from "./client.ts";
 import { FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import type { System } from "./system.ts";
-import { lsText, lsView, statusText, statusView } from "./views.ts";
+import { lsText, lsView, NO_LOG, statusText, statusView } from "./views.ts";
 
 /** What a command needs: its words, where it writes, and the agent to ask. */
 interface Call {
@@ -70,11 +70,11 @@ function status({ args, io }: Call, job: Job): number {
 
 /**
  * `towerline logs <job>`: the log its target keeps: a file's contents (followed until the job ends, with
- * `--follow`), or where it is. A local job keeps none: its output went to the terminal that ran it.
+ * `--follow`), or where it is. A local job keeps one only when its run was asked to (`towerline run --log`).
  */
 async function logs({ args, io, client }: Call, job: Job): Promise<number> {
   if (job.log === null) {
-    io.err(`towerline logs: job \`${job.id}\` keeps no log: a local job's output stays in the terminal that ran it\n`);
+    io.err(`towerline logs: job \`${job.id}\` keeps no log: ${NO_LOG}\n`);
     return EXIT.error;
   }
   if (!job.log.startsWith("/")) {

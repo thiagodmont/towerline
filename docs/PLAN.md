@@ -93,7 +93,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/agent/stop`       | leave once its jobs end, taking no new one; `{"restart": true}` to be started again      |
 | `GET /v1/jobs`              | every job, in the order they came; `?state=queued,running` for those in some states only |
 | `GET /v1/jobs/{id}`         | one job                                                                                  |
-| `POST /v1/jobs`             | queue a job and hold it: the response streams its events, one JSON object a line         |
+| `POST /v1/jobs`             | queue a job and hold it: the response streams its events; `keepLog` asks for a log file  |
 | `POST /v1/jobs/{id}/end`    | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends |
 | `POST /v1/jobs/{id}/cancel` | cancel it: a queued job at once, a running one through its run (below)                   |
 
@@ -117,6 +117,26 @@ command's code. That keeps a git hook's or a test runner's behaviour exactly as 
 
 The slot is tied to the open connection between `towerline run` and the agent: when the command ends, or the process
 is stopped or crashes, the connection closes and the slot is free. A queue can't be left stuck by a run that died.
+
+**Its log, when asked.** `towerline run --log` keeps the command's output as the job's log, for `logs` and the menu
+bar: once the terminal is gone, or for a run from a hook or an agent, it says why a job failed. It is asked for, since
+it can't leave everything as it is:
+
+- The run asks (`keepLog` in the job request); the agent names the file, `logs/<job id>.log` in Towerline's folder,
+  and gives it with the started job. The run writes it: the command runs there, not in the agent. An agent from
+  before `--log` gives none, and the command runs without one, the run saying so.
+- An output that is a terminal is left as it is (colours, progress bars, its size, Ctrl-C), and isn't kept: the log
+  says so. A pty would keep it, but would merge stdout and stderr and make the run pass on input, signals and
+  resizes. The others reach the run instead, through a socket Bun makes, and it passes each piece on as it came,
+  bytes and all, to where it was going and to the log. A reader that closes early (`| head`) gets the command an
+  error (`EPIPE`) where a pipe would have stopped it with SIGPIPE.
+- After the command ends, its output is read for 2 s more: a process it left running may hold it open, and what it
+  writes after that isn't kept or passed on.
+- Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped).
+  When a job that keeps one starts, and when the agent starts, logs older than 7 days or past the newest 100 are
+  removed, but never one a running job writes. A log that can't be written stops; the command and its exit code
+  don't change.
+- A nested run (in a job that holds its slot) keeps none: its output is part of its job's.
 
 Before starting, `towerline run` checks free disk space and refuses, saying so, when it is nearly full (a full disk
 took down the runs above): under 1 GiB free on the disk of the folder it runs in. It checks again once it has its
@@ -187,7 +207,7 @@ was set aside for that reason.
 
 | Command                                                  | Does                                                 |
 | -------------------------------------------------------- | ---------------------------------------------------- |
-| `towerline run [--name N] [--weight W] -- <command>`     | wait for a slot, run the command, exit with its code |
+| `towerline run [--name N] [--weight W] [--log] -- <cmd>` | wait for a slot, run the command, exit with its code |
 | `towerline ls [--json]`                                  | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>` | one job                                              |
 | `towerline agent [install\|uninstall\|status]`           | the local agent                                      |
@@ -199,7 +219,7 @@ number; within one, fields are only added. `docs/samples` holds examples, which 
   lists, with its place in that target's line.
 - A job is named by its id or the start of it, when only one id starts so.
 - `logs` shows the log a target keeps: a file's contents (`--follow` until the job ends), or where it is (a URL). A
-  local job keeps none: its output stays in the terminal that ran it.
+  local job keeps one when its run was asked to (`--log`); otherwise its output went only where it was going.
 - `cancel` waits up to 10 s in all for a running job to stop, and says how it ended: `canceled`, or (exit 1) `lost`
   when its run went away first, or that it is still stopping.
 

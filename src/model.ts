@@ -37,6 +37,8 @@ export interface JobRequest {
   weight: number;
   /** Where it may run, in the order it prefers them (target names). */
   targets: readonly string[];
+  /** Keep its output as its log: its run writes it there (`towerline run --log`). */
+  keepLog?: boolean;
 }
 
 /** A job, as the queue keeps it. */
@@ -86,6 +88,8 @@ export interface Target {
 
 /** What the local agent does when the local target starts or cancels a job: the target itself runs nothing. */
 export interface LocalHooks {
+  /** Where the log of a job is, when it keeps one: its run writes the command's output there. */
+  logOf?: (job: Job) => string | null;
   /** Hands the slot to the `towerline run` that asked for it, which then runs the command itself. */
   onStart?: (job: Job) => void | Promise<void>;
   /** Tells that run to stop. */
@@ -96,8 +100,8 @@ const LOST: Status = { state: "lost", exitCode: null };
 
 /**
  * This machine. It only gives out slots: a local job runs where it was asked for, in that terminal, and the run says
- * how it ended (`ended`) (docs/PLAN.md › Local jobs run where they were asked for). Where a local job's log is kept
- * is undecided (`towerline run`'s step): for now its output stays in that terminal and the target keeps no log.
+ * how it ended (`ended`) (docs/PLAN.md › Local jobs run where they were asked for). A job that asked to keep its log
+ * is given a file for it (`logOf`), which its run writes; the target itself never reads it.
  */
 export class LocalTarget implements Target {
   readonly name: string;
@@ -131,7 +135,7 @@ export class LocalTarget implements Target {
       this.#runs.delete(job.id);
       throw error;
     }
-    return { log: null };
+    return { log: this.#hooks.logOf?.(job) ?? null };
   }
 
   async status(job: Job): Promise<Status> {

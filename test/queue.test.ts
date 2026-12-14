@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Event } from "../src/api.ts";
 import type { JobRequest } from "../src/model.ts";
 import { NotYours, Queue, Refused } from "../src/queue.ts";
@@ -23,6 +26,35 @@ function queue(slots = 1) {
 }
 
 describe("the queue", () => {
+  it("gives a job that keeps its log a file in the logs folder when it starts, and prunes the old ones then", async () => {
+    const logs = mkdtempSync(join(tmpdir(), "tl-q-"));
+    try {
+      const old = join(logs, "old.log");
+      writeFileSync(old, "x");
+      utimesSync(old, 0, 0);
+      const q = new Queue(new Store(":memory:"), { slots: 2, logs });
+      const [a, b] = [run(), run()];
+      const kept = q.submit({ ...request, keepLog: true }, a.listen);
+      const plain = q.submit(request, b.listen);
+      await q.idle();
+      expect(a.events[1]).toMatchObject({ event: "started", job: { id: kept.id, log: join(logs, `${kept.id}.log`) } });
+      expect(b.events[1]).toMatchObject({ event: "started", job: { id: plain.id, log: null } });
+      expect(existsSync(old)).toBe(false);
+      q.end(kept.id, 0, a.token());
+      q.leave(plain.id);
+    } finally {
+      rmSync(logs, { recursive: true, force: true });
+    }
+  });
+
+  it("gives no job a log without a logs folder", async () => {
+    const q = queue();
+    const a = run();
+    q.submit({ ...request, keepLog: true }, a.listen);
+    await q.idle();
+    expect(a.events[1]).toMatchObject({ event: "started", job: { log: null } });
+  });
+
   it("refuses a request it can't run, saying why", () => {
     const q = queue();
     expect(q.check({ ...request, targets: ["mars"] })).toBe("no target is called `mars`");

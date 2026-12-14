@@ -167,7 +167,7 @@ describe("towerline logs", () => {
     expect(await towerline("logs", run.job.id)).toEqual({
       code: 1,
       out: "",
-      err: `towerline logs: job \`${run.job.id}\` keeps no log: a local job's output stays in the terminal that ran it\n`,
+      err: `towerline logs: job \`${run.job.id}\` keeps no log: its output went only where it was going (\`towerline run --log\` keeps it)\n`,
     });
   });
 
