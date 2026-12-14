@@ -1,0 +1,40 @@
+test/menu.test.ts
+  s_e3e3edcd6b45d4::t_87e7bd2877864e 52-56,81,83,109,121
+  s_e3e3edcd6b45d4::t_f855314548d8a7 171,173,175-179,202-215
+  s_e3e3edcd6b45d4::t_579a016d61afb5 216-218
+src/paths.ts
+  s_e3e3edcd6b45d4::t_0160bc8ce1cec3 86-92
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_87e7bd2877864e 247-251
+scripts/build.ts
+  s_e3e3edcd6b45d4::t_6dbb389d14d57e 18-20
+menubar/Sources/View.swift
+  s_e3e3edcd6b45d4::t_6dbb389d14d57e 167-174
+menubar/Sources/Controller.swift
+  s_e3e3edcd6b45d4::t_6dbb389d14d57e 9-10,20,23,26-27,30-35,38-49,179-181,194-205,209-219,232-235,251-258,260
+menubar/build.sh
+  s_e3e3edcd6b45d4::t_6dbb389d14d57e 15-26
+  s_e3e3edcd6b45d4::t_87e7bd2877864e 48-52
+menubar/Sources/main.swift
+  s_e3e3edcd6b45d4::t_6dbb389d14d57e 4-6,22-24,34
+src/menu.ts
+  s_e3e3edcd6b45d4::t_f19ffa3eb21780 2-3,6,39-42,46,60,72,87,111,116-130,133-137,154,157-158,160-169
+README.md
+  s_e3e3edcd6b45d4::t_6dbb389d14d57e 27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5eb94471908064e4772c5b79b25523c75692d9bf",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
