@@ -159,7 +159,11 @@ jobs:
                 echo "::error::This build's archives differ from those v$VERSION published: release a new version"; exit 1
               fi
             fi
-            gh release upload "v$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            # Only what is missing (a run that stopped halfway): an asset there already stays, so its URL never breaks.
+            have=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            missing=()
+            for f in "${files[@]}"; do grep -qxF "$(basename "$f")" <<<"$have" || missing+=("$f"); done
+            if [ ${#missing[@]} -gt 0 ]; then gh release upload "v$VERSION" "${missing[@]}" --repo "$GITHUB_REPOSITORY"; fi
           else
             gh release create "v$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "Towerline $VERSION" --notes-file notes.md
@@ -172,9 +176,20 @@ jobs:
           tap="$RUNNER_TEMP/tap"
           mkdir -p "$tap/Formula"
           # A run of an older tag (one run again) mustn't take Homebrew back from a newer version.
+          # By semantic versions: 0.10.0 after 0.9.0, and 0.2.0 after 0.2.0-rc.1.
           current=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$tap/Formula/towerline.rb" 2>/dev/null || true)
-          if [ -n "$current" ] && [ "$current" != "$VERSION" ] \
-            && [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -1)" = "$current" ]; then
+          newer() {
+            python3 - "$1" "$2" <<'PY'
+          import re, sys
+          def key(v):
+              m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?", v)
+              if m is None: sys.exit(f"not a version: {v}")
+              pre = [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in (m[4] or "").split(".") if p]
+              return (int(m[1]), int(m[2]), int(m[3]), 0 if pre else 1, pre)
+          sys.exit(0 if key(sys.argv[1]) > key(sys.argv[2]) else 1)
+          PY
+          }
+          if [ -n "$current" ] && newer "$current" "$VERSION"; then
             echo "::warning::The tap has towerline $current, newer than $VERSION: its formula is left as it is"; exit 0
           fi
           cp "$RUNNER_TEMP/release/release/towerline.rb" "$tap/Formula/towerline.rb"

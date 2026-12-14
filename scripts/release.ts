@@ -59,7 +59,8 @@ ${at("linux-x64", "      ")}    end
     <<~EOS
       The agent starts on demand. To keep it running as a launchd service (macOS):
         towerline agent install
-      After an upgrade, run that again: the agent goes on with the version it started with until then.
+      After an upgrade, run that again once nothing runs (\`towerline ls\`): the agent goes on with the
+      version it started with until then, and restarting it ends the jobs it has.
     EOS
   end
 
