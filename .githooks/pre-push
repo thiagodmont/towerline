@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Before a push: the typecheck, the lint and the tests with coverage (package.json's `check`).
+# Before a push: the typecheck, the lint and the tests with coverage (package.json's `check`), and on a Mac, the menu
+# bar helper's build and check (menubar/build.sh --check: it draws the CLI's samples as its tests say).
 # Installed by `pnpm install` (core.hooksPath).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 pnpm -s check
+if [ "$(uname -s)" = Darwin ]; then menubar/build.sh --check; fi

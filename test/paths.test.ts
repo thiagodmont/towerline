@@ -27,6 +27,9 @@ describe("Towerline's folder", () => {
       log: "/d/agent.log",
       config: "/d/config.json",
       logs: "/d/logs",
+      menubar: "/d/menubar.json",
+      menubarLog: "/d/menubar.log",
+      menubarLock: "/d/menubar.lock",
     });
   });
 

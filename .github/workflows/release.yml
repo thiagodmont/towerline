@@ -19,7 +19,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml", "scripts/**", "package.json", "CHANGELOG.md"]
+    paths: [".github/workflows/release.yml", "scripts/**", "package.json", "CHANGELOG.md", "menubar/**"]
   workflow_dispatch:
 
 concurrency:
@@ -74,6 +74,10 @@ jobs:
             run=(); if [ "$target" = darwin-x64 ]; then run=(arch -x86_64); fi
             codesign --verify --strict "$bin"
             test "$("${run[@]}" "$bin" --version)" = "$VERSION"
+            # The menu bar helper draws the CLI's samples as its tests say (menubar/build.sh --check).
+            helper="dist/bin/$target/towerline-menubar"
+            codesign --verify --strict "$helper"
+            (cd menubar && "${run[@]}" "../$helper" --describe 1800000180000 ../docs/samples/ls*.json test/*.json | diff -u test/describe.txt -)
             export TOWERLINE_HOME="$RUNNER_TEMP/tl-$target"
             # Output kept first: grep -q stopping early would fail the step on a closed pipe (pipefail).
             out=$("${run[@]}" "$bin" ls); grep -q "no agent runs" <<<"$out"

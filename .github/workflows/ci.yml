@@ -20,3 +20,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -s check
+      # The menu bar helper (macOS only): it builds, and draws the CLI's samples as its tests say.
+      - if: runner.os == 'macOS'
+        run: menubar/build.sh --check

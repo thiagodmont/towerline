@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "agent": { "pid": 4242, "version": "0.1.0", "api": 1 },
+  "running": 2,
+  "queued": 1,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 1,
+      "used": 1,
+      "running": [
+        {
+          "id": "j1",
+          "project": "web\u001b[2J",
+          "name": "e2e\nrm -rf",
+          "state": "running",
+          "target": "local",
+          "targets": ["local"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000000000,
+          "startedAt": 1800000000000,
+          "since": 1800000000000,
+          "position": null
+        }
+      ],
+      "queued": []
+    },
+    {
+      "name": "github",
+      "slots": null,
+      "used": 1,
+      "running": [
+        {
+          "id": "j2",
+          "project": "api",
+          "name": "a name long enough to be cut short in the menu, so that it doesn't make the menu as wide as the screen",
+          "state": "running",
+          "target": "github",
+          "targets": ["github"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000100000,
+          "startedAt": 1800000100000,
+          "since": 1800000100000,
+          "position": null,
+          "log": "https://github.com/o/r/actions/runs/1"
+        }
+      ],
+      "queued": [
+        {
+          "id": "j3",
+          "project": "api",
+          "name": "lint",
+          "state": "queued",
+          "target": null,
+          "targets": ["github"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000170000,
+          "startedAt": null,
+          "since": 1800000170000,
+          "position": 1,
+          "log": "http://example.com/plain"
+        }
+      ]
+    }
+  ]
+}

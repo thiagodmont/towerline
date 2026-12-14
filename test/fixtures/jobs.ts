@@ -37,6 +37,7 @@ export const running = job({
   target: "local",
   createdAt: 1_800_000_060_000,
   startedAt: 1_800_000_061_000,
+  log: "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
 });
 
 export const jobs: Job[] = [

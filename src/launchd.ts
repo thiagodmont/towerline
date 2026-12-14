@@ -10,6 +10,8 @@ export const LABEL = "dev.towerline.agent";
 
 /** Set by the service, so its agent knows launchd started it (`AgentInfo.launchd`). */
 export const LAUNCHD_ENV = "TOWERLINE_LAUNCHD";
+/** How long one look at the agent waits for its answer, at least, however little of the wait is left. */
+const ANSWER_MS = 1000;
 
 /** What `install` and `uninstall` may be told. */
 export interface ServiceOptions {
@@ -229,13 +231,16 @@ async function waitForLaunchd(
 ): Promise<string | { note: string } | undefined> {
   const until = Date.now() + waitMs;
   const left = () => Math.max(1, until - Date.now());
-  for (let info = await client.info(left()); ; info = await client.info(left())) {
+  // Each look at the agent has time to be answered, the last too: one given what is left, near nothing at the end,
+  // would say an agent that answers didn't, on a slow machine.
+  const answerMs = () => Math.max(ANSWER_MS, left());
+  for (let info = await client.info(answerMs()); ; info = await client.info(answerMs())) {
     const launchds = info?.launchd === true || (unmarked && info !== undefined && info.launchd !== false);
     if (launchds && info?.leaving?.why !== "asked") return undefined;
     if (info !== undefined && info.launchd === false && info.leaving === null) {
       // Started by a run, while the service was loading: launchd's found it there, and left.
       try {
-        await client.request("POST", "/v1/agent/stop", { restart: false }, AbortSignal.timeout(left()));
+        await client.request("POST", "/v1/agent/stop", { restart: false }, AbortSignal.timeout(answerMs()));
       } catch {
         // Gone: the next look says so.
       }

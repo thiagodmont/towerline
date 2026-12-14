@@ -26,6 +26,7 @@ describe("a release", () => {
     expect(macos.indexOf("darwin-arm64")).toBeLessThan(macos.indexOf("on_intel"));
     expect(macos).not.toContain("linux");
     expect(rb).toContain('bin.install "towerline"');
+    expect(rb).toContain('libexec.install "towerline-menubar" if OS.mac?');
     expect(() => formula("0.1.0", { ...sums, "linux-arm64": "" })).toThrow("no SHA-256 for linux-arm64");
   });
 

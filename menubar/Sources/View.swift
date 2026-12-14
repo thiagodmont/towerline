@@ -1,0 +1,206 @@
+import Foundation
+
+/// The `towerline ls --json` schema this helper draws. Another is a Towerline it doesn't know: it says so rather than
+/// draw that wrong.
+let knownSchema = 1
+
+/// What `towerline ls --json` says (src/views.ts, `LsView`): what runs and waits, by target. Fields added after schema
+/// 1 came out are optional, so an older Towerline is drawn too.
+struct LsView: Decodable {
+  let schema: Int
+  let agent: Agent?
+  let running: Int
+  let queued: Int
+  let targets: [Target]
+
+  struct Agent: Decodable {
+    let pid: Int
+    let version: String
+  }
+
+  struct Target: Decodable {
+    let name: String
+    let slots: Int?
+    let used: Int
+    let running: [Job]
+    let queued: [Job]
+  }
+
+  struct Job: Decodable {
+    let id: String
+    let project: String
+    let name: String
+    let state: String
+    let target: String?
+    /// Since when it is in its state (ms since the epoch).
+    let since: Double
+    /// A queued job's place in its target's line.
+    let position: Int?
+    /// Where its log is: a file's path or a URL; nil without one (and from a Towerline before `run --log`).
+    let log: String?
+  }
+}
+
+/// What the helper has to draw: the view, or why there is none.
+enum Shown {
+  case view(LsView)
+  case problem(String)
+}
+
+/// Reads `towerline ls --json`'s answer: a view of the schema this helper knows, or what is wrong.
+func shownOf(_ data: Data) -> Shown {
+  struct Schema: Decodable { let schema: Int }
+  guard let schema = try? JSONDecoder().decode(Schema.self, from: data) else {
+    return .problem("towerline ls --json said something that isn't its answer")
+  }
+  guard schema.schema == knownSchema else {
+    return .problem("This Towerline is newer than its menu bar icon: run `towerline menu` again")
+  }
+  do {
+    return .view(try JSONDecoder().decode(LsView.self, from: data))
+  } catch {
+    return .problem("towerline ls --json said something this icon can't read")
+  }
+}
+
+/// Where a job's log can be opened: a file, opened in a text editor, or an https page. Anything else isn't opened.
+enum LogPlace: Equatable {
+  case file(String)
+  case page(URL)
+}
+
+func logPlace(_ log: String?) -> LogPlace? {
+  guard let log else { return nil }
+  if log.hasPrefix("/") { return .file(log) }
+  if let url = URL(string: log), url.scheme == "https" { return .page(url) }
+  return nil
+}
+
+/// One row of the menu, before AppKit: the same list makes the menu and `--describe`'s text.
+enum Entry {
+  /// A line that does nothing.
+  case info(String)
+  case job(JobRow)
+  case separator
+  case quit
+}
+
+struct JobRow {
+  let id: String
+  let title: String
+  let detail: String
+  let running: Bool
+  let log: LogPlace?
+}
+
+/// What is beside the icon: how many run, then how many wait ("2", "2·3"); nothing when nothing runs or waits.
+func iconText(_ shown: Shown) -> String? {
+  guard case .view(let view) = shown, view.running + view.queued > 0 else { return nil }
+  return view.queued == 0 ? "\(view.running)" : "\(view.running)·\(view.queued)"
+}
+
+/// What VoiceOver says, and the tooltip.
+func iconLabel(_ shown: Shown) -> String {
+  switch shown {
+  case .problem(let why): return "Towerline: \(why)"
+  case .view(let view):
+    if view.agent == nil { return "Towerline: no agent runs" }
+    if view.running + view.queued == 0 { return "Towerline: nothing runs or waits" }
+    return "Towerline: \(view.running) running, \(view.queued) waiting"
+  }
+}
+
+/// The menu for what is shown, at `now` (ms since the epoch): each target with its jobs, then Quit.
+func entries(of shown: Shown, now: Double) -> [Entry] {
+  var list: [Entry] = []
+  switch shown {
+  case .problem(let why):
+    list.append(.info(why))
+  case .view(let view):
+    guard let agent = view.agent else {
+      list.append(.info("No agent runs: nothing runs or waits"))
+      break
+    }
+    list.append(.info("Towerline \(printable(agent.version))"))
+    for target in view.targets {
+      list.append(.separator)
+      let slots = target.slots.map { ": \(target.used) of \($0) slot\($0 == 1 ? "" : "s") in use" } ?? ""
+      list.append(.info("\(printable(target.name))\(slots)"))
+      if target.running.isEmpty && target.queued.isEmpty { list.append(.info("Nothing runs or waits")) }
+      for job in target.running + target.queued { list.append(.job(row(job, now: now))) }
+    }
+  }
+  list.append(.separator)
+  list.append(.quit)
+  return list
+}
+
+func row(_ job: LsView.Job, now: Double) -> JobRow {
+  let running = job.state == "running"
+  let time = duration(now - job.since)
+  let detail =
+    running
+    ? "running for \(time)\(job.target.map { " on \(printable($0))" } ?? "")"
+    : "waiting for \(time)\(job.position.map { ", \(ordinal($0)) in line" } ?? "")"
+  return JobRow(
+    id: job.id, title: "\(printable(job.project)) › \(printable(job.name))", detail: detail, running: running,
+    log: logPlace(job.log))
+}
+
+/// Another program's words, safe to show: control characters (escapes, new lines) shown as `?`, and cut short.
+func printable(_ text: String, max: Int = 80) -> String {
+  let shown = String(
+    String.UnicodeScalarView(
+      text.unicodeScalars.map { scalar in
+        (scalar.value < 0x20 || (0x7f...0x9f).contains(scalar.value)) ? "?" : scalar
+      }))
+  return shown.count > max ? "\(shown.prefix(max - 1))…" : shown
+}
+
+/// A time, in words, as the CLI says it: "45 s", "2 min 13 s".
+func duration(_ ms: Double) -> String {
+  let s = Int((max(0, ms) / 1000).rounded())
+  return s < 60 ? "\(s) s" : "\(s / 60) min \(s % 60) s"
+}
+
+func ordinal(_ n: Int) -> String {
+  let suffix: String
+  switch (n % 100, n % 10) {
+  case (11...13, _): suffix = "th"
+  case (_, 1): suffix = "st"
+  case (_, 2): suffix = "nd"
+  case (_, 3): suffix = "rd"
+  default: suffix = "th"
+  }
+  return "\(n)\(suffix)"
+}
+
+/// The menu as text: what `--describe` prints for menubar/test/describe.txt.
+func describe(_ shown: Shown, now: Double) -> String {
+  var out = ["icon: \(iconText(shown).map { "\"\($0)\"" } ?? "-") · \(iconLabel(shown))"]
+  for entry in entries(of: shown, now: now) {
+    switch entry {
+    case .info(let text): out.append("  \(text)")
+    case .separator: out.append("  ---")
+    case .quit: out.append("  Quit Towerline's menu bar icon")
+    case .job(let job):
+      out.append("  \(job.title)")
+      out.append("      \(job.detail)")
+      switch job.log {
+      case .file(let path): out.append("      Open its log → open -t \(path)")
+      case .page(let url): out.append("      Open its log → \(url.absoluteString)")
+      case nil: out.append("      (no log)")
+      }
+      out.append("      Cancel\(job.running ? "… (asks first)" : "") → towerline cancel \(job.id)")
+    }
+  }
+  return out.joined(separator: "\n")
+}
+
+/// `--describe NOW FILE…`: the menu of each `ls --json` answer in the files, at NOW (ms since the epoch).
+func describeFiles(_ paths: [String], now: Double) throws -> String {
+  try paths.map { path in
+    let name = URL(fileURLWithPath: path).lastPathComponent
+    return "## \(name)\n\(describe(shownOf(try Data(contentsOf: URL(fileURLWithPath: path))), now: now))\n"
+  }.joined(separator: "\n")
+}
