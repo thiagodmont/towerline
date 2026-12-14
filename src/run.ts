@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
+import { starter } from "./launchd.ts";
 import type { Job, JobRequest } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import type { StopSignal, System } from "./system.ts";
@@ -155,13 +156,61 @@ type Held =
   | { kind: "left"; signal: StopSignal }
   | { kind: "canceled" };
 
+/**
+ * Submits the job to the agent, started when none runs. An agent that is leaving (an upgrade, `agent restart`)
+ * refuses it (503) until it has gone: this tries again, with the next agent. Says the answer; why there is none; or
+ * nothing on `signal`.
+ */
+async function submit(
+  dir: string,
+  request: JobRequest,
+  io: Io,
+  sys: System,
+  signal: AbortSignal,
+): Promise<Response | string | undefined> {
+  const client = new AgentClient(paths(dir).socket);
+  let told = false;
+  // A connection that fails, with an agent answering: tried a few times (it was leaving), then it's what happened.
+  for (let failed = 0; ; ) {
+    try {
+      await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    } catch (error) {
+      return (error as Error).message;
+    }
+    if (signal.aborted) return undefined;
+    let res: Response | undefined;
+    try {
+      res = await client.request("POST", "/v1/jobs", request, signal);
+    } catch (error) {
+      if (signal.aborted) return undefined;
+      if (++failed >= 3) return (error as Error).message;
+    }
+    if (res !== undefined && res.status !== 503) return res;
+    if (!told) io.err("towerline run: the agent is restarting: waiting for the next one\n");
+    told = true;
+    await sleep(RETRY_MS, signal);
+    if (signal.aborted) return undefined;
+  }
+}
+
+/** How long a run waits before it asks again an agent that is leaving. */
+const RETRY_MS = 250;
+
+/** Resolves after `ms`, or as soon as `signal` aborts. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done);
+  });
+}
+
 /** Queues the job and waits for its slot, saying who it waits behind. A stop signal while it waits leaves the queue. */
 async function hold(dir: string, request: JobRequest, io: Io, sys: System): Promise<Held> {
-  try {
-    await ensureAgent(dir, { self: sys.self });
-  } catch (error) {
-    return { kind: "lost", why: (error as Error).message };
-  }
   const abort = new AbortController();
   let left: StopSignal | undefined;
   const off = sys.onSignal((signal) => {
@@ -169,7 +218,9 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System): Prom
     abort.abort();
   });
   try {
-    const res = await new AgentClient(paths(dir).socket).request("POST", "/v1/jobs", request, abort.signal);
+    const res = await submit(dir, request, io, sys, abort.signal);
+    if (res === undefined) return { kind: "left", signal: left as StopSignal };
+    if (typeof res === "string") return { kind: "lost", why: res };
     if (!res.ok) {
       const { error } = (await res.json()) as { error: string };
       return res.status === 400 ? { kind: "refused", why: error } : { kind: "lost", why: error };

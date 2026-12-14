@@ -44,6 +44,52 @@ export class AgentClient {
   }
 }
 
+/** An agent's jobs, in words: "2 running and 1 waiting jobs", "1 running job". */
+export function jobsText({ running, queued }: Pick<AgentInfo, "running" | "queued">): string {
+  const parts = [running > 0 ? `${running} running` : "", queued > 0 ? `${queued} waiting` : ""].filter(Boolean);
+  if (parts.length === 0) return "jobs";
+  return `${parts.join(" and ")} job${running + queued === 1 ? "" : "s"}`;
+}
+
+/**
+ * Asks the agent to leave once its jobs end, taking no new one meanwhile (a run that comes waits for the next agent),
+ * and waits until it has: `restart` to be started again by launchd, when its service started it. Says what the agent
+ * was, or nothing when none runs. An agent from before 0.2.0 can't be asked: one with no job is stopped (SIGTERM), and
+ * one with jobs is left alone, with an error saying so.
+ */
+export async function stopAgent(
+  client: AgentClient,
+  { restart, say = () => {}, pollMs = 100 }: { restart: boolean; say?: (text: string) => void; pollMs?: number },
+): Promise<AgentInfo | undefined> {
+  const info = await client.info();
+  if (info === undefined) return undefined;
+  const res = await client.request("POST", "/v1/agent/stop", { restart }, AbortSignal.timeout(5000));
+  if (res.status === 404) {
+    if (info.running + info.queued > 0) {
+      throw new Error(
+        `the agent (Towerline ${info.version}, pid ${info.pid}) is from before 0.2.0, which can't be asked to wait ` +
+          `for its jobs, and has ${jobsText(info)}: try again once \`towerline ls\` shows none`,
+      );
+    }
+    try {
+      process.kill(info.pid, "SIGTERM");
+    } catch {
+      // Gone already.
+    }
+  } else if (!res.ok) {
+    throw new Error(((await res.json()) as { error?: string }).error ?? `the agent answered ${res.status}`);
+  } else {
+    const now = (await res.json()) as AgentInfo;
+    if (now.running + now.queued > 0) say(`waiting for the agent's ${jobsText(now)} to end; new runs wait too`);
+  }
+  // Until it is gone: no agent answers, or another one does.
+  for (let now = await client.info(); now?.pid === info.pid && now.startedAt === info.startedAt; ) {
+    await Bun.sleep(pollMs);
+    now = await client.info();
+  }
+  return info;
+}
+
 /**
  * How to start this program again: the compiled binary alone, or Bun with the script it runs. `main` is what Bun ran
  * (`Bun.main`), which in a compiled binary is a path inside it.

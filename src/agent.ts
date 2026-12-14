@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, rmSync } from "node:fs";
-import { type AgentInfo, API, type Event, parseEnd, parseRequest } from "./api.ts";
+import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
+import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
 import { readConfig } from "./config.ts";
 import { type Job, type JobState, STATES } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
@@ -27,6 +27,30 @@ export interface AgentOptions {
    * open for as long as the job runs).
    */
   heartbeatMs?: number;
+  /** Whether its launchd service started it: it says so (`AgentInfo.launchd`). */
+  launchd?: boolean;
+  /** The program to watch for an upgrade (`Watch`); none by default. */
+  watch?: Watch;
+  /** How often a leaving agent looks whether nothing runs or waits, in milliseconds. */
+  checkMs?: number;
+}
+
+/**
+ * The agent's own program, watched for a change on disk (an upgrade replaced it, or moved the link to it). When it
+ * changed and the program there says another version, the agent restarts into it once nothing runs or waits.
+ */
+export interface Watch {
+  /** The program's path: the one it is started again with (`selfCommand`), Homebrew's `opt` link for instance. */
+  program: string;
+  /** How often to look, in milliseconds. */
+  everyMs?: number;
+  /** The version the program there says, or nothing when it doesn't run (`programVersion`). */
+  version?: (program: string) => Promise<string | undefined>;
+}
+
+/** How a leaving agent leaves: to be started again (an upgrade, `agent restart`) or not (`agent install`). */
+export interface Left {
+  restart: boolean;
 }
 
 /** A running agent. */
@@ -35,8 +59,42 @@ export interface Agent {
   queue: Queue;
   /** The jobs from before it started that it ended (`Store.abandon`). */
   abandoned: Job[];
+  /**
+   * Resolves once the agent decided to leave (`Leaving`): nothing runs or waits, and it takes no job any more. Its
+   * process stops it then (`stop`), and exits.
+   */
+  left: Promise<Left>;
   /** Stops serving, ends the runs still connected, and lets go of the folder. */
   stop(): Promise<void>;
+}
+
+/** What `path` is on disk now (the file it leads to, and that file's identity), or nothing when it isn't there. */
+export function identity(path: string): string | undefined {
+  try {
+    const real = realpathSync(path);
+    const { ino, size, mtimeMs } = statSync(real);
+    return `${real}:${ino}:${size}:${mtimeMs}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The version `program --version` says, or nothing when it doesn't run, or doesn't say one, within `timeoutMs`. */
+export async function programVersion(program: string, timeoutMs = 5000): Promise<string | undefined> {
+  try {
+    const proc = Bun.spawn([program, "--version"], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: timeoutMs,
+    });
+    // Its end first: a program stopped for its time may leave a child holding its output open.
+    if ((await proc.exited) !== 0) return undefined;
+    const version = (await new Response(proc.stdout).text()).trim();
+    return /^\d+\.\d+\.\d+\S*$/.test(version) ? version : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -61,7 +119,14 @@ function takeLock(path: string): Database | undefined {
 }
 
 /** Starts the agent on Towerline's folder: the one process that owns the queue (docs/PLAN.md › The local agent). */
-export function startAgent({ dir, slots, heartbeatMs = 15_000 }: AgentOptions): Agent {
+export function startAgent({
+  dir,
+  slots,
+  heartbeatMs = 15_000,
+  launchd = false,
+  watch,
+  checkMs = 250,
+}: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
   if (tooLong !== undefined) throw new Error(tooLong);
@@ -81,6 +146,27 @@ export function startAgent({ dir, slots, heartbeatMs = 15_000 }: AgentOptions): 
     const startedAt = Date.now();
     const streams = new Set<() => void>();
     let stopping = false;
+    let leaving: (Leaving & Left) | undefined;
+    let leave!: (left: Left) => void;
+    const left = new Promise<Left>((resolve) => {
+      leave = resolve;
+    });
+    let check: ReturnType<typeof setInterval> | undefined;
+    // Whether nothing runs or waits, and the decision to stop, are one step: no request is heard in between, so no job
+    // comes in that the stop would lose (it is refused, and its run tries again with the next agent).
+    const goIfEmpty = () => {
+      if (leaving === undefined || stopping || !queue.empty()) return;
+      stopping = true;
+      clearInterval(check);
+      leave({ restart: leaving.restart });
+    };
+    const leaveWhenEmpty = (how: Leaving & Left) => {
+      // Asked outranks an upgrade's restart: it drains, and says whether to restart. An upgrade changes nothing then.
+      if (leaving === undefined || how.why === "asked") leaving = how;
+      check ??= setInterval(goIfEmpty, checkMs);
+      goIfEmpty();
+    };
+    const watching = watch === undefined ? undefined : watchProgram(watch, leaveWhenEmpty);
     const info = (): AgentInfo => {
       const jobs = queue.list();
       return {
@@ -92,6 +178,11 @@ export function startAgent({ dir, slots, heartbeatMs = 15_000 }: AgentOptions): 
         slotsFrom: config.slotsFrom,
         running: jobs.filter((j) => j.state === "running").length,
         queued: jobs.filter((j) => j.state === "queued").length,
+        launchd,
+        leaving:
+          leaving === undefined
+            ? null
+            : { why: leaving.why, ...(leaving.version === undefined ? {} : { version: leaving.version }) },
       };
     };
     const server = Bun.serve({
@@ -99,7 +190,15 @@ export function startAgent({ dir, slots, heartbeatMs = 15_000 }: AgentOptions): 
       // A run holds its stream open, silent, for as long as its job waits and runs: no idle timeout (10 s by
       // default). Bun's types leave `idleTimeout` out of a Unix socket's options, but Bun applies it there too.
       ...({ idleTimeout: 0 } as object),
-      fetch: (req) => route(req, { queue, info, heartbeatMs, streams, stopping: () => stopping }),
+      fetch: (req) =>
+        route(req, {
+          queue,
+          info,
+          heartbeatMs,
+          streams,
+          refusing: () => stopping || leaving?.why === "asked",
+          stop: (restart) => leaveWhenEmpty({ why: "asked", restart }),
+        }),
       error: (error) => json(500, { error: error.message }),
     });
     chmodSync(p.socket, 0o600);
@@ -108,8 +207,11 @@ export function startAgent({ dir, slots, heartbeatMs = 15_000 }: AgentOptions): 
       socket: p.socket,
       queue,
       abandoned,
+      left,
       async stop() {
         stopping = true;
+        clearInterval(check);
+        watching?.stop();
         await queue.close();
         // The runs still connected are about to lose their connection: end their jobs now, as their leaving would
         // (queued ones canceled, running ones lost), rather than at the next start, which may never come here.
@@ -135,14 +237,46 @@ export function startAgent({ dir, slots, heartbeatMs = 15_000 }: AgentOptions): 
   }
 }
 
+/**
+ * Looks at `watch.program` every `everyMs`: once it changed on disk and says a version other than this one, the agent
+ * is to restart into it. A program that changed but doesn't run (half copied, or not for this machine) is left alone
+ * until it changes again.
+ */
+function watchProgram(watch: Watch, upgrade: (how: Leaving & Left) => void): { stop(): void } {
+  const { program, everyMs = 30_000, version = programVersion } = watch;
+  let seen = identity(program);
+  let looking = false;
+  const timer = setInterval(async () => {
+    if (looking) return;
+    looking = true;
+    try {
+      const now = identity(program);
+      if (now === undefined || now === seen) return;
+      seen = now;
+      const next = await version(program);
+      if (next === undefined) {
+        console.error(`towerline agent: \`${program}\` changed, but doesn't say its version: staying as I am`);
+      } else if (next !== VERSION) {
+        console.error(`towerline agent: upgraded to ${next}: restarting into it once nothing runs or waits`);
+        upgrade({ why: "upgrade", version: next, restart: true });
+      }
+    } finally {
+      looking = false;
+    }
+  }, everyMs);
+  return { stop: () => clearInterval(timer) };
+}
+
 interface Context {
   queue: Queue;
   info: () => AgentInfo;
   heartbeatMs: number;
   /** How to end each open stream, for `stop`. */
   streams: Set<() => void>;
-  /** Whether `stop` has begun: no job is taken then. */
-  stopping: () => boolean;
+  /** Whether it takes no new job: it is stopping, or was asked to leave (it drains). */
+  refusing: () => boolean;
+  /** Asks it to leave once nothing runs or waits, taking no new job meanwhile (`POST /v1/agent/stop`). */
+  stop: (restart: boolean) => void;
 }
 
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
@@ -154,6 +288,13 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   const path = url.pathname;
   const method = req.method;
   if (path === "/v1/agent") return method === "GET" ? json(200, ctx.info()) : notAllowed("GET");
+  if (path === "/v1/agent/stop") {
+    if (method !== "POST") return notAllowed("POST");
+    const request = parseStop(await body(req));
+    if (typeof request === "string") return json(400, { error: request });
+    ctx.stop(request.restart);
+    return json(202, ctx.info());
+  }
   if (path === "/v1/jobs") {
     if (method === "GET") {
       // `?state=queued,running`: only those (what runs and waits), not every job there was.
@@ -205,7 +346,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
 async function submit(req: Request, ctx: Context): Promise<Response> {
   const request = parseRequest(await body(req));
   if (typeof request === "string") return json(400, { error: request });
-  if (ctx.stopping()) return json(503, { error: "the agent is stopping: try again" });
+  if (ctx.refusing()) return json(503, { error: "the agent is stopping: try again" });
   const encoder = new TextEncoder();
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   let id: string | undefined;
@@ -252,11 +393,16 @@ async function submit(req: Request, ctx: Context): Promise<Response> {
   return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
 }
 
+/** Stands for a body that isn't JSON. */
+const NOT_JSON = Symbol("not JSON");
+
+/** The request's JSON body: nothing when there is none, `NOT_JSON` when it isn't JSON. */
 async function body(req: Request): Promise<unknown> {
   try {
-    return await req.json();
+    const text = await req.text();
+    return text === "" ? undefined : JSON.parse(text);
   } catch {
-    return undefined;
+    return NOT_JSON;
   }
 }
 

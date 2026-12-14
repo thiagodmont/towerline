@@ -64,9 +64,22 @@ again.
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.
 - This machine's settings are in `config.json` in that folder, read when the agent starts (by hand, on demand or by
   launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file). A file the agent can't follow (not
-  JSON, a setting it doesn't know, a wrong value) and it doesn't start, saying why. A change needs the agent restarted:
-  stop it (`towerline agent status` gives its pid), and the next run starts it again. `towerline agent status` says
-  where the count came from.
+  JSON, a setting it doesn't know, a wrong value) and it doesn't start, saying why. A change needs the agent restarted
+  (`towerline agent restart`). `towerline agent status` says where the count came from.
+- **Leaving.** An agent leaves only once nothing runs or waits: it decides that and stops taking jobs in one step, so
+  no job comes in that its stop would lose. A run that comes after is refused (503), and waits for the next agent.
+  Asked to leave (`POST /v1/agent/stop`: `towerline agent restart`, `install`, `uninstall`), it drains: it takes no
+  new job, and the runs that come wait, while the jobs it has end. To be started again, it exits with 75: launchd
+  starts its service again on any exit but 0; started on demand, the next run starts the next one.
+- **Upgrades.** A compiled agent watches its program (the path it is started again with, Homebrew's `opt` link for
+  one) every 30 s. Once that changed and says another version (`--version`), the agent restarts into it when nothing
+  runs or waits, taking jobs meanwhile. A program that doesn't run (half copied) is left until it changes again.
+  `towerline agent status` says when the agent is leaving, and when it is another version than the CLI.
+- **launchd's agent serves.** `towerline agent install` hands over first (the agent serving leaves once its jobs end),
+  loads the service, and checks that the agent serving is launchd's (`AgentInfo.launchd`): one a run started in
+  between hands over too. A service whose agent doesn't answer is taken out again, and the one installed before put
+  back, checked the same way. Once installed, the CLI starts the agent through launchd (`launchctl kickstart`), so the
+  agent serving is the service's.
 
 ### The agent's API, v1
 
@@ -75,6 +88,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | Request                     | Does                                                                                     |
 | --------------------------- | ---------------------------------------------------------------------------------------- |
 | `GET /v1/agent`             | the agent: API version, Towerline version, pid, slots, how many jobs run and wait        |
+| `POST /v1/agent/stop`       | leave once its jobs end, taking no new one; `{"restart": true}` to be started again      |
 | `GET /v1/jobs`              | every job, in the order they came; `?state=queued,running` for those in some states only |
 | `GET /v1/jobs/{id}`         | one job                                                                                  |
 | `POST /v1/jobs`             | queue a job and hold it: the response streams its events, one JSON object a line         |
@@ -131,7 +145,8 @@ The details of `towerline run`:
   slot. The agent keeps the command, to show it (`towerline ls`, `status`), in Towerline's folder, which is the user's
   alone.
 - **When the agent goes away** while a run waits, the run asks again once (starting an agent), then fails with 125.
-  When it goes away while the command runs, the command goes on, and the run exits with its code.
+  When it goes away while the command runs, the command goes on, and the run exits with its code. An agent that is
+  leaving refuses a new run, which waits for the next agent and says so.
 - **Known limits.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
   command, which goes on without a slot. The processes a command started are found with `ps`, just before they are
   signaled; without `ps`, only the command itself is. One that left the command's tree (a daemon) or started after
@@ -140,6 +155,9 @@ The details of `towerline run`:
   whatever its exit code. A run whose stream breaks just as its waiting job is canceled (it hears `canceled` on that
   stream, before it closes, otherwise) takes the break for the agent going away and queues the command again, as a
   new job: `ls` shows it, to cancel again. Telling the two apart would need the agent to keep why a job was canceled.
+  An agent that is never idle never restarts into an upgrade (it takes jobs while it waits for a pause): `towerline
+  agent restart` drains it. An agent from 0.1.0 can't be asked to leave: `agent restart` and `install` stop one that
+  has no job (SIGTERM), and a job that comes in that instant is lost; one with jobs is left alone, saying so.
 
 ## Cloud targets (later)
 
@@ -193,7 +211,8 @@ Unix-socket HTTP server built in, so the binary has no dependencies. Released to
 by a tag (`.github/workflows/release.yml`); npm later, which needs a package for each platform's binary.
 
 Homebrew runs the binary from its version's folder, which the next upgrade deletes: the agent and its launchd service
-are started from Homebrew's lasting link to it (`…/opt/towerline/bin/towerline`) instead.
+are started from Homebrew's lasting link to it (`…/opt/towerline/bin/towerline`) instead, and an agent restarts into
+what that link leads to once an upgrade moved it (The local agent › Upgrades).
 
 ## Order
 

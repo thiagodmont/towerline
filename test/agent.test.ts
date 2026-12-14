@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Agent, AlreadyRunning, startAgent } from "../src/agent.ts";
+import { type Agent, AlreadyRunning, identity, programVersion, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
@@ -372,5 +372,120 @@ describe("the agent", () => {
     expect(() => startAgent({ dir })).toThrow();
     writeFileSync(paths(dir).state, "");
     agent = startAgent({ dir });
+  });
+});
+
+describe("an agent leaving", () => {
+  /** Whether `agent.left` has resolved, and how. */
+  function watchLeft(a: Agent) {
+    const seen: { left?: { restart: boolean } } = {};
+    void a.left.then((l) => {
+      seen.left = l;
+    });
+    return seen;
+  }
+
+  async function started(run: Run) {
+    const queued = (await run.next()) as { job: { id: string }; token: string };
+    await run.next();
+    return queued;
+  }
+
+  it("when asked, takes no new job, and leaves once the ones it has end", async () => {
+    agent = startAgent({ dir, checkMs: 5 });
+    const seen = watchLeft(agent);
+    const run = await submit();
+    const { job: held, token } = await started(run);
+    const res = await client.request("POST", "/v1/agent/stop", { restart: true });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({ running: 1, leaving: { why: "asked" } });
+    // A new run is told to try again (with the next agent); the one it has goes on.
+    const refused = await client.request("POST", "/v1/jobs", job);
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: "the agent is stopping: try again" });
+    await Bun.sleep(30);
+    expect(seen.left).toBeUndefined();
+    await client.request("POST", `/v1/jobs/${held.id}/end`, { exitCode: 0, token });
+    await until(() => seen.left !== undefined);
+    expect(seen.left).toEqual({ restart: true });
+  });
+
+  it("leaves at once when nothing runs or waits, without a restart unless asked for one", async () => {
+    agent = startAgent({ dir });
+    const seen = watchLeft(agent);
+    expect((await client.info())?.leaving).toBeNull();
+    expect((await client.request("POST", "/v1/agent/stop")).status).toBe(202);
+    await until(() => seen.left !== undefined);
+    expect(seen.left).toEqual({ restart: false });
+  });
+
+  it("refuses a stop request it can't read", async () => {
+    agent = startAgent({ dir });
+    const bad = async (body: string) =>
+      (await fetch("http://towerline/v1/agent/stop", { unix: paths(dir).socket, method: "POST", body })).json();
+    expect(await bad("{")).toEqual({ error: "a stop request is a JSON object" });
+    expect(await bad("[]")).toEqual({ error: "a stop request is a JSON object" });
+    expect(await bad('{"restart": "yes"}')).toEqual({ error: "`restart` is true or false" });
+    expect((await client.request("GET", "/v1/agent/stop")).status).toBe(405);
+    expect((await client.info())?.leaving).toBeNull();
+  });
+
+  it("restarts into an upgrade once nothing runs or waits, taking jobs meanwhile", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    let says: string | undefined = "9.9.9";
+    agent = startAgent({
+      dir: join(dir, "home"),
+      checkMs: 5,
+      watch: { program, everyMs: 5, version: async () => says },
+    });
+    client = new AgentClient(paths(join(dir, "home")).socket);
+    const seen = watchLeft(agent);
+    const socket = paths(join(dir, "home")).socket;
+    const res = await fetch("http://towerline/v1/jobs", { unix: socket, method: "POST", body: JSON.stringify(job) });
+    const run = new Run(res, new AbortController());
+    const { job: held, token } = await started(run);
+    // Changed, but it doesn't say a version (half copied): it stays.
+    says = undefined;
+    writeFileSync(program, "half");
+    await Bun.sleep(40);
+    expect((await client.info())?.leaving).toBeNull();
+    says = VERSION;
+    writeFileSync(program, "same version");
+    await Bun.sleep(40);
+    expect((await client.info())?.leaving).toBeNull();
+    says = "9.9.9";
+    writeFileSync(program, "upgraded");
+    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
+    // It takes jobs meanwhile.
+    const second = await fetch("http://towerline/v1/jobs", { unix: socket, method: "POST", body: JSON.stringify(job) });
+    expect(second.status).toBe(200);
+    const waiting = new Run(second, new AbortController());
+    const { job: next, token: nextToken } = (await waiting.next()) as { job: { id: string }; token: string };
+    await client.request("POST", `/v1/jobs/${held.id}/end`, { exitCode: 0, token });
+    expect(await waiting.next()).toMatchObject({ event: "started" });
+    expect(seen.left).toBeUndefined();
+    await client.request("POST", `/v1/jobs/${next.id}/end`, { exitCode: 0, token: nextToken });
+    await until(() => seen.left !== undefined);
+    expect(seen.left).toEqual({ restart: true });
+  });
+
+  it("knows a program by the file it leads to, and asks it its version", async () => {
+    const program = join(dir, "towerline");
+    expect(identity(program)).toBeUndefined();
+    writeFileSync(program, "#!/bin/sh\necho 1.2.3\n");
+    chmodSync(program, 0o755);
+    const link = join(dir, "opt");
+    symlinkSync(program, link);
+    expect(identity(link)).toBe(identity(program));
+    expect(await programVersion(link)).toBe("1.2.3");
+    writeFileSync(program, "#!/bin/sh\necho not a version\n");
+    expect(await programVersion(program)).toBeUndefined();
+    writeFileSync(program, "#!/bin/sh\nexit 1\n");
+    expect(await programVersion(program)).toBeUndefined();
+    expect(await programVersion(join(dir, "missing"))).toBeUndefined();
+    writeFileSync(program, "#!/bin/sh\nsleep 5\n");
+    expect(await programVersion(program, 50)).toBeUndefined();
   });
 });

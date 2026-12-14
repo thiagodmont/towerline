@@ -9,6 +9,7 @@ import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
+import { fakeLaunchd, holdJob } from "./fixtures/launchd.ts";
 
 async function call(...args: string[]) {
   let out = "";
@@ -53,13 +54,16 @@ describe("towerline agent", () => {
   let dir: string;
   let home: string;
   let running: Agent | undefined;
+  let launchd: ReturnType<typeof fakeLaunchd>;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "tl-"));
     home = mkdtempSync(join(tmpdir(), "tl-home-"));
+    launchd = fakeLaunchd(() => dir);
   });
   afterEach(async () => {
     await running?.stop();
     running = undefined;
+    await launchd.stopAll();
     rmSync(dir, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   });
@@ -70,7 +74,6 @@ describe("towerline agent", () => {
     const stopped = new Promise<void>((resolve) => {
       stop = resolve;
     });
-    const ran: string[][] = [];
     const sys: System = {
       ...realSystem(),
       env: { TOWERLINE_HOME: dir },
@@ -78,13 +81,10 @@ describe("towerline agent", () => {
       home,
       uid: 501,
       self: ["/opt/towerline"],
-      async exec(command) {
-        ran.push([...command]);
-        return { code: 0, out: "", err: "" };
-      },
+      exec: launchd.exec,
       stopped: () => stopped,
     };
-    return { sys, stop, ran };
+    return { sys, stop, ran: launchd.ran };
   }
 
   async function agentCall(sys: System, ...args: string[]) {
@@ -188,9 +188,114 @@ describe("towerline agent", () => {
   it("installs and uninstalls the launchd service", async () => {
     const { sys, ran } = machine();
     expect((await agentCall(sys, "install")).out).toContain("installed: the agent starts with your session");
-    expect((await agentCall(sys, "status")).out).toContain("launchd: installed\n");
+    expect((await agentCall(sys, "status")).out).toContain("launchd: installed, and serving\n");
     expect((await agentCall(sys, "uninstall")).out).toContain("uninstalled");
-    expect(ran.map((c) => c[1])).toEqual(["bootout", "bootstrap", "bootout"]);
+    // Its agent left first, as asked: bootout found nothing loaded, and print said so.
+    expect(ran.map((c) => c[1])).toEqual(["bootout", "bootstrap", "bootout", "print"]);
+  });
+
+  it("leaves when asked: exit code 75 to be started again (launchd does), else 0", async () => {
+    const { sys } = machine();
+    const client = new AgentClient(paths(dir).socket);
+    const wait = async () => {
+      for (let i = 0; i < 200 && (await client.info()) === undefined; i++) await Bun.sleep(5);
+    };
+    let serving = agentCall(sys);
+    await wait();
+    await client.request("POST", "/v1/agent/stop", { restart: true });
+    expect(await serving).toMatchObject({ code: EXIT.restart, err: expect.stringContaining("to be started again") });
+    serving = agentCall(sys);
+    await wait();
+    await client.request("POST", "/v1/agent/stop");
+    expect(await serving).toMatchObject({ code: EXIT.ok, err: expect.stringContaining("stopped, as asked") });
+  });
+
+  it("restarts the agent once its jobs end, through launchd when it serves", async () => {
+    const { sys } = machine();
+    // None runs: one is started.
+    let res = await agentCall(
+      { ...sys, self: [process.execPath, join(import.meta.dir, "..", "src", "main.ts")] },
+      "restart",
+    );
+    expect(res).toMatchObject({ code: EXIT.ok, out: expect.stringMatching(/^started: pid \d+, Towerline /) });
+    const client = new AgentClient(paths(dir).socket);
+    const first = await client.info();
+    if (first !== undefined) process.kill(first.pid, "SIGTERM");
+    for (let i = 0; i < 200 && (await client.info()) !== undefined; i++) await Bun.sleep(5);
+    // launchd's, with a job: it waits for it, then launchd starts the next.
+    await agentCall(sys, "install");
+    const job = await holdJob(paths(dir).socket);
+    const restarting = agentCall(sys, "restart");
+    for (let i = 0; i < 200 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    expect((await agentCall(sys, "status")).out).toContain(
+      "leaving: stops once its 1 running job end (it takes no new one: new runs wait for the next agent)",
+    );
+    await job.end();
+    res = await restarting;
+    expect(res.err).toContain("waiting for the agent's 1 running job to end; new runs wait too");
+    expect(res.out).toMatch(/^restarted: pid \d+, Towerline /);
+    expect((await client.info())?.launchd).toBe(true);
+  });
+
+  it("says when the agent is leaving, or is another version than this one", async () => {
+    const { sys } = machine();
+    let said = { version: VERSION, leaving: null as unknown, launchd: false as boolean | undefined };
+    const fake = Bun.serve({
+      unix: paths(dir).socket,
+      fetch: () =>
+        Response.json({ api: 1, pid: 7, startedAt: 0, slots: 1, running: 1, queued: 2, slotsFrom: "default", ...said }),
+    });
+    const status = async () => (await agentCall(sys, "status")).out;
+    try {
+      expect(await status()).not.toContain("leaving");
+      said = { ...said, leaving: { why: "upgrade", version: "9.9.9" } };
+      expect(await status()).toContain(
+        "leaving: restarts as Towerline 9.9.9 once nothing runs or waits (it takes jobs meanwhile)\n",
+      );
+      said = { ...said, leaving: { why: "asked" } };
+      expect(await status()).toContain("leaving: stops once its 1 running and 2 waiting jobs end");
+      said = { ...said, leaving: null, version: "0.0.1" };
+      expect(await status()).toContain(
+        `this is Towerline ${VERSION}, the agent 0.0.1: \`towerline agent restart\` starts this one\n`,
+      );
+      said = { version: "0.0.1", leaving: undefined, launchd: undefined };
+      expect(await status()).toContain("the agent 0.0.1, which doesn't restart on its own");
+    } finally {
+      fake.stop(true);
+    }
+  });
+
+  it("says whether launchd's agent is the one serving", async () => {
+    const { sys } = machine();
+    await agentCall(sys, "install");
+    const client = new AgentClient(paths(dir).socket);
+    await client.request("POST", "/v1/agent/stop");
+    for (let i = 0; i < 200 && (await client.info()) !== undefined; i++) await Bun.sleep(5);
+    running = startAgent({ dir });
+    expect((await agentCall(sys, "status")).out).toContain(
+      "launchd: installed, but the agent serving was started by a run (`towerline agent restart` hands over to launchd's)\n",
+    );
+    await running.stop();
+    running = undefined;
+    expect((await agentCall(sys, "status")).out).toContain("launchd: installed\n");
+  });
+
+  it("says what install and uninstall wait for: the agent's jobs, before it hands over", async () => {
+    const { sys } = machine();
+    const ondemand = startAgent({ dir, checkMs: 5 });
+    void ondemand.left.then(() => ondemand.stop());
+    let job = await holdJob(paths(dir).socket);
+    const installing = agentCall(sys, "install");
+    await Bun.sleep(50);
+    await job.end();
+    expect((await installing).err).toContain("towerline agent: waiting for the agent's 1 running job to end");
+    job = await holdJob(paths(dir).socket);
+    const uninstalling = agentCall(sys, "uninstall");
+    await Bun.sleep(50);
+    await job.end();
+    const res = await uninstalling;
+    expect(res.err).toContain("towerline agent: waiting for the agent's 1 running job to end");
+    expect(res.out).toContain("uninstalled");
   });
 
   it("refuses to install a launchd service off macOS", async () => {
@@ -201,9 +306,9 @@ describe("towerline agent", () => {
 
   it("refuses an unknown command or option", async () => {
     const { sys } = machine();
-    expect(await agentCall(sys, "restart")).toMatchObject({
+    expect(await agentCall(sys, "reload")).toMatchObject({
       code: EXIT.usage,
-      err: expect.stringContaining("unknown command `restart`"),
+      err: expect.stringContaining("unknown command `reload`"),
     });
     expect(await agentCall(sys, "install", "--json")).toMatchObject({
       code: EXIT.usage,

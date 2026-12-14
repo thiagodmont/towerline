@@ -369,6 +369,84 @@ describe("towerline run", () => {
     { timeout: 15_000 },
   );
 
+  it(
+    "waits for the next agent while the one there is leaving, then runs there",
+    async () => {
+      const leaving = startAgent({ dir, checkMs: 5 });
+      agent = leaving;
+      void leaving.left.then(async () => {
+        await leaving.stop();
+        agent = undefined;
+      });
+      const held = await holdSlot();
+      await new AgentClient(paths(dir).socket).request("POST", "/v1/agent/stop", { restart: true });
+      const { sys } = machine();
+      const said = { out: "", err: "" };
+      const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+      await until(() => said.err.includes("the agent is restarting: waiting for the next one"));
+      await held.release();
+      // The one there leaves once its job ended; the run starts the next (a real one), and runs there.
+      expect(await running).toBe(0);
+      expect(said.err.match(/restarting/g)).toHaveLength(1);
+      const info = await new AgentClient(paths(dir).socket).info();
+      expect(info?.pid).not.toBe(process.pid);
+      pids.push(info?.pid as number);
+    },
+    { timeout: 15_000 },
+  );
+
+  it("leaves when it is asked to stop while it waits for the next agent", async () => {
+    agent = startAgent({ dir });
+    await holdSlot();
+    await new AgentClient(paths(dir).socket).request("POST", "/v1/agent/stop");
+    const { sys, signal } = machine();
+    const said = { out: "", err: "" };
+    const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+    await until(() => said.err.includes("restarting"));
+    signal("SIGINT");
+    expect(await running).toBe(130);
+  });
+
+  it("fails, saying so, when the agent can't be reached again and again", async () => {
+    mkdirSync(dir, { recursive: true });
+    // An agent that answers who it is, but cuts the connection of a job request without answering.
+    let cuts = 0;
+    const odd = Bun.listen({
+      unix: paths(dir).socket,
+      socket: {
+        data(socket, data) {
+          if (data.toString().startsWith("GET /v1/agent ")) {
+            const body = JSON.stringify({
+              api: 1,
+              version: "0",
+              pid: 1,
+              startedAt: 0,
+              slots: 1,
+              running: 0,
+              queued: 0,
+            });
+            socket.write(
+              `HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\n\r\n${body}`,
+            );
+          } else {
+            cuts++;
+            socket.end();
+          }
+        },
+      },
+    });
+    try {
+      const { sys } = machine();
+      const { code, err } = await towerline(sys, "--", "true");
+      expect(code).toBe(RUN_EXIT.failed);
+      expect(err).toContain("towerline run: no slot");
+      // Tried a few times (fetch may itself retry a connection cut this way), then given up.
+      expect(cuts).toBeGreaterThanOrEqual(3);
+    } finally {
+      odd.stop(true);
+    }
+  });
+
   it("fails, saying so, when no agent can be had", async () => {
     const { sys } = machine({ self: [join(dir, "missing")] });
     const { code, err } = await towerline(sys, "--", "true");

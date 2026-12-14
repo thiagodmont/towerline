@@ -2,6 +2,18 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- After an upgrade the agent restarts into the new version on its own, once nothing runs or waits: it watches its
+  program, and its jobs aren't lost.
+- `towerline agent restart` restarts the agent once its jobs end (after a change to `config.json`, for instance).
+  Meanwhile it takes no new job: new runs wait for the next agent, and say so.
+- `towerline agent install` and `uninstall` wait for the agent's jobs to end before it hands over, and `install`
+  checks that launchd's agent is the one serving. Once installed, the CLI starts the agent through launchd.
+- `towerline agent status` says when the agent is leaving, when it is another version than the CLI, and whether
+  launchd's agent is the one serving.
+- API v1: `POST /v1/agent/stop`; `GET /v1/agent` says `launchd` and `leaving`.
+
 ## 0.1.0
 
 The local queue: heavy jobs from many projects take turns on this machine instead of slowing each other down until

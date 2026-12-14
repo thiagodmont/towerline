@@ -24,7 +24,10 @@ towerline run -- pnpm test     # wait for a slot, run the command here, exit wit
 towerline ls                   # what runs and waits
 towerline cancel <job>         # stop a job, waiting or running
 towerline agent install        # keep the agent running as a launchd service (macOS); it starts on demand otherwise
+towerline agent restart        # restart it once its jobs end (after editing config.json)
 ```
+
+After an upgrade the agent restarts into the new version on its own, once nothing runs or waits.
 
 Put `towerline run --` in front of a git hook's or an agent's heavy commands, and they take turns.
 
