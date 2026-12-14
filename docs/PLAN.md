@@ -244,9 +244,11 @@ A small Swift helper that only draws `towerline ls --json`: a count of running a
 job, its log and a cancel. What it shows and what its items do are the CLI's.
 
 - `towerline menu` starts it (`towerline-menubar`, in `menubar/`), detached, on Towerline's folder: one per folder, a
-  lock there (`menubar.lock`) keeping a second from drawing. `menubar.json` says its pid and version: `towerline menu`
-  leaves one of its own version, replaces another's (after an upgrade), and `--stop` takes it out; its menu quits
-  it too. Nothing starts it otherwise: not a run, not the agent, not a login item.
+  lock there (`menubar.lock`) keeping a second from drawing. The one with the lock says so in `menubar.json` (its pid,
+  the Towerline version that started it, its program), which `towerline menu` waits for: it leaves one of its own
+  version, replaces another's (after an upgrade) once that one has gone, and `--stop` takes it out; its menu quits it
+  too. Nothing starts it otherwise: not a run, not the agent, not a login item. A stray `menubar.*` file concerns
+  `towerline menu` alone: the agent and runs don't look at them.
 - It calls towerline as the CLI was called (Homebrew's `opt` link, which outlasts an upgrade), with the agent's
   environment. It asks `towerline ls --json` when Towerline's state changes (it watches `state.db` and its WAL), when
   its menu opens, and every 15 s; `ls` starts no agent, so with none it says so and waits.

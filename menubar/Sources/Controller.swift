@@ -6,6 +6,8 @@ final class Controller: NSObject, NSMenuDelegate {
   /// How to run towerline: its program, then any words before the command's (a script's runtime, in development).
   let towerline: [String]
   let folder: String
+  /** The version of the Towerline that started it, for `menubar.json`. */
+  let version: String
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   let menu = NSMenu()
   var shown: Shown = .problem("Asking Towerline…")
@@ -15,19 +17,36 @@ final class Controller: NSObject, NSMenuDelegate {
   var askAgain = false
   var lock: Int32 = -1
 
-  init(towerline: [String], folder: String) {
+  init(towerline: [String], folder: String, version: String) {
     self.towerline = towerline
     self.folder = folder
+    self.version = version
   }
 
-  /// Shows the icon, unless another already does for this folder: then this one quits.
+  /// Shows the icon, unless another already does for this folder: then this one quits. The one that draws says so
+  /// in `menubar.json` (its pid, version and program): `towerline menu` waits for that, and `--stop` stops it.
   func start() {
     lock = open("\(folder)/menubar.lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    if lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0 {
-      FileHandle.standardError.write(Data("towerline-menubar: another icon is drawn for \(folder): leaving\n".utf8))
+    if lock < 0 {
+      say("can't open \(folder)/menubar.lock: \(String(cString: strerror(errno)))")
+      exit(1)
+    }
+    if flock(lock, LOCK_EX | LOCK_NB) != 0 {
+      say("another icon is drawn for \(folder): leaving")
       exit(0)
     }
-    FileHandle.standardError.write(Data("towerline-menubar: drawing for \(folder) (pid \(getpid()))\n".utf8))
+    let shown: [String: Any] = [
+      "pid": Int(getpid()), "version": version, "path": Bundle.main.executablePath ?? CommandLine.arguments[0],
+    ]
+    do {
+      // Written whole and put in place in one step (`.atomic`): never read half written, never through a link.
+      try JSONSerialization.data(withJSONObject: shown).write(
+        to: URL(fileURLWithPath: "\(folder)/menubar.json"), options: .atomic)
+    } catch {
+      say("can't write \(folder)/menubar.json: \(error.localizedDescription)")
+      exit(1)
+    }
+    say("drawing for \(folder) (pid \(getpid()))")
     menu.delegate = self
     item.menu = menu
     draw()
@@ -157,7 +176,9 @@ final class Controller: NSObject, NSMenuDelegate {
   }
 
   @objc func cancel(_ sender: NSMenuItem) {
-    guard let job = sender.representedObject as? JobRow else { return }
+    guard let picked = sender.representedObject as? JobRow else { return }
+    // As it is now, not as it was when the menu was made: one that started meanwhile is asked about too.
+    let job = current(picked)
     if job.running {
       let alert = NSAlert()
       alert.messageText = "Cancel \(job.title)?"
@@ -170,9 +191,30 @@ final class Controller: NSObject, NSMenuDelegate {
     }
     let command = towerline + ["cancel", job.id]
     DispatchQueue.global(qos: .userInitiated).async {
-      _ = run(command)
-      DispatchQueue.main.async { self.ask() }
+      let answer = run(command)
+      DispatchQueue.main.async {
+        self.ask()
+        // Not canceled (still stopping, gone, or towerline failed): say what it said.
+        if answer.code != 0 {
+          let alert = NSAlert()
+          alert.messageText = "\(job.title) wasn't canceled"
+          alert.informativeText = printable(answer.err.isEmpty ? "towerline cancel ended with \(answer.code)" : answer.err, max: 300)
+          NSApp.activate(ignoringOtherApps: true)
+          alert.runModal()
+        }
+      }
     }
+  }
+
+  /// The job as the latest answer shows it; as it was, when it is gone from it.
+  func current(_ job: JobRow) -> JobRow {
+    guard case .view(let view) = shown else { return job }
+    for target in view.targets {
+      if let found = (target.running + target.queued).first(where: { $0.id == job.id }) {
+        return row(found, now: Date().timeIntervalSince1970 * 1000)
+      }
+    }
+    return job
   }
 
   @objc func quit() {
@@ -186,6 +228,10 @@ final class Box<T>: NSObject {
   init(_ value: T) { self.value = value }
 }
 
+
+func say(_ text: String) {
+  FileHandle.standardError.write(Data("towerline-menubar: \(text)\n".utf8))
+}
 
 /// Runs a program to its end: its exit code and output. Never through a shell: `command` is its words.
 func run(_ command: [String]) -> (code: Int32, out: Data, err: String) {
@@ -202,8 +248,16 @@ func run(_ command: [String]) -> (code: Int32, out: Data, err: String) {
   } catch {
     return (127, Data(), "can't run \(command[0]): \(error.localizedDescription)")
   }
+  // Both read at once: a program that fills one while the other is read to its end would wait forever.
+  var said = Data()
+  let group = DispatchGroup()
+  group.enter()
+  DispatchQueue.global().async {
+    said = err.fileHandleForReading.readDataToEndOfFile()
+    group.leave()
+  }
   let data = out.fileHandleForReading.readDataToEndOfFile()
-  let said = err.fileHandleForReading.readDataToEndOfFile()
+  group.wait()
   process.waitUntilExit()
   let text = String(decoding: said, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   return (process.terminationStatus, data, text.split(separator: "\n").last.map(String.init) ?? "")

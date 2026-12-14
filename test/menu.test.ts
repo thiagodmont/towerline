@@ -49,7 +49,11 @@ async function towerline(
   const code = await menu(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys, {
     start: async (...given) => {
       started.push(given);
-      if (stays) procs.set(4242, `/opt/${HELPER}`);
+      // The helper that gets the lock says so.
+      if (stays) {
+        procs.set(4242, `/opt/${HELPER}`);
+        writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 4242, version: VERSION, path: `/opt/${HELPER}` }));
+      }
       return 4242;
     },
     kill: (pid) => {
@@ -57,7 +61,6 @@ async function towerline(
       if (goes) procs.delete(pid);
     },
     waitMs: 100,
-    settleMs: 1,
   });
   return { code, ...said };
 }
@@ -75,9 +78,9 @@ describe("towerline menu", () => {
     expect(started).toHaveLength(1);
     const [helper, args, env] = started[0] as [string, string[], Record<string, string>];
     expect(helper).toBe("/opt/helper");
-    expect(args).toEqual(["--folder", dir, "--", "/usr/local/bin/towerline"]);
+    expect(args).toEqual(["--folder", dir, "--version", VERSION, "--", "/usr/local/bin/towerline"]);
     expect(env).toEqual({ TOWERLINE_HOME: dir, PATH: "/bin" });
-    expect(shown()).toEqual({ pid: 4242, version: VERSION });
+    expect(shown()).toEqual({ pid: 4242, version: VERSION, path: `/opt/${HELPER}` });
   });
 
   it("leaves one of this version there, and replaces another version's", async () => {
@@ -103,7 +106,7 @@ describe("towerline menu", () => {
     expect(started).toEqual([]);
     expect(await towerline(mac(""), [], started, [], { stays: false })).toMatchObject({
       code: 1,
-      err: expect.stringContaining("the icon didn't stay in the menu bar: see"),
+      err: expect.stringContaining("the icon didn't come to the menu bar: see"),
     });
     expect(shown()).toEqual({ pid: 7, version: "0.0.1" });
     // Another `towerline menu` put one there meanwhile.
@@ -115,7 +118,7 @@ describe("towerline menu", () => {
         writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 9, version: VERSION }));
         return 4242;
       },
-      settleMs: 1,
+      waitMs: 100,
     });
     expect(raced).toBe(0);
     expect(shown()).toEqual({ pid: 9, version: VERSION });
@@ -165,10 +168,15 @@ describe("towerline menu", () => {
   });
 });
 
-describe("towerline menu, for real", () => {
+describe("towerline menu, with a real process (`ps` made up)", () => {
   it("starts a helper on its own and stops it", async () => {
+    // A stand-in: it says it draws as the helper does (`--folder DIR --version V`), then waits.
     const helper = join(dir, "helper");
-    writeFileSync(helper, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+    writeFileSync(
+      helper,
+      '#!/bin/sh\nprintf \'{"pid":%s,"version":"%s"}\' $$ "$4" > "$2/menubar.json"\nexec sleep 30\n',
+      { mode: 0o755 },
+    );
     // `ps` names any pid the helper: the stand-in is a script.
     const sys = mac(HELPER, {
       env: { TOWERLINE_HOME: dir, TOWERLINE_MENUBAR: helper, PATH: "/bin:/usr/bin" },
@@ -188,6 +196,23 @@ describe("towerline menu, for real", () => {
       }
     }
     expect(() => process.kill(pid, 0)).toThrow();
+  });
+});
+
+describe("towerline menu --stop, with a helper that went meanwhile", () => {
+  it("takes it out all the same; a process it may not stop is said", async () => {
+    const gone = Bun.spawn(["true"]);
+    await gone.exited;
+    const sys = mac(HELPER, { exec: async () => ({ code: 0, out: `${HELPER}\n`, err: "" }) });
+    const said = { out: "", err: "" };
+    const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+    writeFileSync(paths(dir).menubar, JSON.stringify({ pid: gone.pid, version: VERSION }));
+    expect(await menu(["--stop"], io, sys)).toBe(0);
+    expect(existsSync(paths(dir).menubar)).toBe(false);
+    // pid 1 is launchd's: not this user's to stop.
+    writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 1, version: VERSION }));
+    expect(await menu(["--stop"], io, sys)).toBe(1);
+    expect(said.err).toContain("EPERM");
   });
 });
 

@@ -83,17 +83,13 @@ export function ownFolder(p: Paths): void {
     );
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
-  for (const file of [
-    p.state,
-    `${p.state}-wal`,
-    `${p.state}-shm`,
-    p.lock,
-    p.log,
-    p.config,
-    p.menubar,
-    p.menubarLog,
-    p.menubarLock,
-  ]) {
+  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config]);
+}
+
+/** Checks that each of `files` there is a file of the user's, and not a link: it may be opened. */
+export function ownFiles(files: readonly string[]): void {
+  const me = process.getuid?.();
+  for (const file of files) {
     const st = lstatSync(file, { throwIfNoEntry: false });
     if (st !== undefined && (!st.isFile() || st.uid !== me)) {
       throw new Error(`\`${file}\` isn't a file of yours (a link, or another user's): remove it`);

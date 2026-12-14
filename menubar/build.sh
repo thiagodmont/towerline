@@ -12,6 +12,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+case "${1:-}" in
+"" | --universal | --check) ;;
+*)
+  echo "usage: menubar/build.sh [--universal | --check]" >&2
+  exit 2
+  ;;
+esac
+if [ $# -gt 1 ]; then
+  echo "usage: menubar/build.sh [--universal | --check]" >&2
+  exit 2
+fi
+
 if [ "$(uname -s)" != Darwin ]; then
   echo "menubar: towerline-menubar is macOS only" >&2
   exit 1
@@ -33,7 +45,11 @@ if [ "${1:-}" = --universal ]; then
 else
   compile "$(uname -m)" "$bin"
 fi
-codesign --force --sign - --identifier towerline-menubar "$bin" 2>/dev/null
+# What codesign says is shown when it fails (not its "replacing existing signature" every time).
+if ! said=$(codesign --force --sign - --identifier towerline-menubar "$bin" 2>&1); then
+  echo "$said" >&2
+  exit 1
+fi
 echo "menubar: $bin ($(lipo -archs "$bin"))" >&2
 
 if [ "${1:-}" = --check ]; then

@@ -15,8 +15,9 @@ const version = pkg.version;
 // Before anything is built: a release without notes stops here.
 const releaseNotes = notes(readFileSync(join(root, "CHANGELOG.md"), "utf8"), version);
 
-// The same commit builds the same archives, byte for byte: their files dated by the commit, owned by no one in
-// particular, and gzip without a date. A release run again then publishes what the formula's checksums say.
+// The same commit, with the same tools (Bun, and on a Mac its swiftc), builds the same archives, byte for byte: their
+// files dated by the commit, owned by no one in particular, and gzip without a date. A release run again then
+// publishes what the formula's checksums say.
 const epoch = Number((await $`git log -1 --format=%ct`.cwd(root).text()).trim());
 const owner =
   process.platform === "darwin"

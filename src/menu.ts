@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { Io } from "./cli.ts";
 import { agentEnv } from "./client.ts";
-import { folder, openLog, ownFolder, type Paths, paths } from "./paths.ts";
+import { folder, openLog, ownFiles, ownFolder, type Paths, paths } from "./paths.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 
@@ -36,10 +36,14 @@ export function helperPath(
   return places.find((place) => exists(place));
 }
 
-/** The helper that runs, as `towerline menu` left it: its pid and Towerline version. */
+/**
+ * The helper that draws, as it says in `menubar.json` once it holds the folder's lock: its pid, the version of the
+ * Towerline that started it, and its program.
+ */
 interface Shown {
   pid: number;
   version: string;
+  path?: string;
 }
 
 /** Starts the helper, detached: says its pid. */
@@ -53,10 +57,8 @@ export type StartHelper = (
 export interface MenuOptions {
   start: StartHelper;
   kill: (pid: number) => void;
-  /** How long a replaced helper has to go. */
+  /** How long a replaced helper has to go, and a new one to say it draws. */
   waitMs: number;
-  /** How long a new helper has to find it is the only one, before it is taken to be. */
-  settleMs: number;
 }
 
 /**
@@ -67,12 +69,7 @@ export async function menu(
   args: readonly string[],
   io: Io,
   sys: System,
-  {
-    start = spawnHelper,
-    kill = (pid) => process.kill(pid, "SIGTERM"),
-    waitMs = 3000,
-    settleMs = 500,
-  }: Partial<MenuOptions> = {},
+  { start = spawnHelper, kill = stopProcess, waitMs = 3000 }: Partial<MenuOptions> = {},
 ): Promise<number> {
   const stop = args[0] === "--stop";
   if (args.length > (stop ? 1 : 0)) {
@@ -87,6 +84,7 @@ export async function menu(
   const p = paths(dir);
   try {
     ownFolder(p);
+    ownFiles([p.menubar, p.menubarLog, p.menubarLock]);
     const running = await shownNow(p, sys);
     if (stop) {
       if (running === undefined) io.err("towerline menu: no icon is in the menu bar\n");
@@ -110,25 +108,33 @@ export async function menu(
       io.err(`towerline menu: replacing the icon of Towerline ${running.version}\n`);
       kill(running.pid);
       // Gone first: while it holds the folder's lock, the new one would leave at once.
-      if (!(await until(async () => !(await isHelper(running.pid, sys)), waitMs))) {
+      if (!(await until(async () => !(await isHelper(running, sys)), waitMs))) {
         io.err(`towerline menu: the icon of Towerline ${running.version} didn't go (pid ${running.pid})\n`);
         return 1;
       }
     }
-    const pid = await start(helper, ["--folder", dir, "--", ...sys.self], agentEnv(dir, sys.env), p);
-    // A helper that finds another drawing for this folder (another `towerline menu` at the same time) leaves at once.
-    await Bun.sleep(settleMs);
-    if (!(await isHelper(pid, sys))) {
-      // Another `towerline menu` put one there meanwhile: that is what was asked.
-      if ((await shownNow(p, sys)) !== undefined) {
-        io.err("towerline menu: the icon is in the menu bar already\n");
-        return 0;
-      }
-      io.err(`towerline menu: the icon didn't stay in the menu bar: see \`${p.menubarLog}\`\n`);
+    const pid = await start(
+      helper,
+      ["--folder", dir, "--version", VERSION, "--", ...sys.self],
+      agentEnv(dir, sys.env),
+      p,
+    );
+    // The helper that gets the folder's lock says so in `menubar.json`: this one, or one another `towerline menu`
+    // started at the same time (then this one leaves at once).
+    let drawing: Shown | undefined;
+    await until(async () => {
+      drawing = await shownNow(p, sys);
+      return drawing?.version === VERSION;
+    }, waitMs);
+    if (drawing?.version !== VERSION) {
+      io.err(`towerline menu: the icon didn't come to the menu bar: see \`${p.menubarLog}\`\n`);
       return 1;
     }
-    writeFileSync(p.menubar, `${JSON.stringify({ pid, version: VERSION } satisfies Shown)}\n`, { mode: 0o600 });
-    io.err("towerline menu: the icon is in the menu bar (its menu quits it)\n");
+    io.err(
+      drawing.pid === pid
+        ? "towerline menu: the icon is in the menu bar (its menu quits it)\n"
+        : "towerline menu: the icon is in the menu bar already\n",
+    );
     return 0;
   } catch (error) {
     io.err(`towerline menu: ${(error as Error).message}\n`);
@@ -145,13 +151,22 @@ async function shownNow(p: Paths, sys: System): Promise<Shown | undefined> {
     return undefined;
   }
   if (!Number.isInteger(shown.pid) || typeof shown.version !== "string") return undefined;
-  return (await isHelper(shown.pid, sys)) ? shown : undefined;
+  return (await isHelper(shown, sys)) ? shown : undefined;
 }
 
-/** Whether `pid` is a helper's now (not another process's since, a pid being used again). */
-async function isHelper(pid: number, sys: System): Promise<boolean> {
+/** Whether the helper's pid is its program's now (not another process's since, a pid being used again). */
+async function isHelper({ pid, path }: Shown, sys: System): Promise<boolean> {
   const { code, out } = await sys.exec(["/bin/ps", "-p", String(pid), "-o", "comm="]);
-  return code === 0 && out.trim().endsWith(HELPER);
+  return code === 0 && out.trim().endsWith(typeof path === "string" ? basename(path) : HELPER);
+}
+
+/** Asks a process to stop; one gone already is stopped. */
+function stopProcess(pid: number): void {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== "ESRCH") throw error;
+  }
 }
 
 /** Whether `check` comes true within `ms`, asked every 50 ms. */

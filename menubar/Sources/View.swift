@@ -164,8 +164,14 @@ func duration(_ ms: Double) -> String {
 }
 
 func ordinal(_ n: Int) -> String {
-  let tens = n % 100
-  let suffix = (11...13).contains(tens) ? "th" : (n % 10 < 4 ? ["th", "st", "nd", "rd"][n % 10] : "th")
+  let suffix: String
+  switch (n % 100, n % 10) {
+  case (11...13, _): suffix = "th"
+  case (_, 1): suffix = "st"
+  case (_, 2): suffix = "nd"
+  case (_, 3): suffix = "rd"
+  default: suffix = "th"
+  }
   return "\(n)\(suffix)"
 }
 
