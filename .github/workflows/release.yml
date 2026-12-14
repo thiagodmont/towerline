@@ -171,6 +171,12 @@ jobs:
         run: |
           tap="$RUNNER_TEMP/tap"
           mkdir -p "$tap/Formula"
+          # A run of an older tag (one run again) mustn't take Homebrew back from a newer version.
+          current=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$tap/Formula/towerline.rb" 2>/dev/null || true)
+          if [ -n "$current" ] && [ "$current" != "$VERSION" ] \
+            && [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -1)" = "$current" ]; then
+            echo "::warning::The tap has towerline $current, newer than $VERSION: its formula is left as it is"; exit 0
+          fi
           cp "$RUNNER_TEMP/release/release/towerline.rb" "$tap/Formula/towerline.rb"
           git -C "$tap" add Formula/towerline.rb
           if git -C "$tap" diff --cached --quiet; then echo "The formula is up to date (a re-run)"; exit 0; fi
