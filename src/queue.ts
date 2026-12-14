@@ -80,7 +80,7 @@ export class Queue {
 
   /**
    * Where a starting job's log goes, when it keeps one. Older logs are pruned then, but not those in use; when which
-   * those are can't be read, none is. Pruning never fails the start.
+   * those are can't be read, nothing is pruned. Pruning never fails the start: what stopped it is only said.
    */
   #logOf(job: Job): string | null {
     if (this.#logs === undefined || !this.#keepLog.has(job.id)) return null;
@@ -89,7 +89,9 @@ export class Queue {
       const inUse = this.#store.list("running").flatMap((j) => (j.log === null ? [] : [j.log]));
       pruneLogs(this.#logs, new Set([...inUse, path]));
     } catch (error) {
-      this.#onError(error);
+      console.error(
+        `towerline agent: old logs weren't pruned: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     return path;
   }

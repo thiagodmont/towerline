@@ -47,6 +47,34 @@ describe("the queue", () => {
     }
   });
 
+  it("starts a job with its log though the logs in use can't be read, pruning none and saying so", async () => {
+    const logs = mkdtempSync(join(tmpdir(), "tl-q-"));
+    const said: unknown[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => void said.push(args.join(" "));
+    try {
+      const old = join(logs, "old.log");
+      writeFileSync(old, "x");
+      utimesSync(old, 0, 0);
+      const store = new Store(":memory:");
+      const list = store.list.bind(store);
+      store.list = (...states) => {
+        if (states.length === 1 && states[0] === "running") throw new Error("disk full");
+        return list(...states);
+      };
+      const q = new Queue(store, { logs });
+      const a = run();
+      const job = q.submit({ ...request, keepLog: true }, a.listen);
+      await q.idle();
+      expect(a.events[1]).toMatchObject({ event: "started", job: { log: join(logs, `${job.id}.log`) } });
+      expect(existsSync(old)).toBe(true);
+      expect(said).toEqual(["towerline agent: old logs weren't pruned: disk full"]);
+    } finally {
+      console.error = error;
+      rmSync(logs, { recursive: true, force: true });
+    }
+  });
+
   it("gives no job a log without a logs folder", async () => {
     const q = queue();
     const a = run();

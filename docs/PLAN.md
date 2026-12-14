@@ -140,8 +140,9 @@ it can't leave everything as it is:
   left running may hold the pipe open: it is waited for 2 s at most (and read 1 MB more at most), then the pipe is
   closed, and such a process gets SIGPIPE if it writes again. A run asked to stop (`cancel`, a signal) waits 2 s at
   most for what is left to be read.
-- Two outputs share a pipe only when they go into one pipe already: a file opened twice (`1<f 2>>f`) may be two
-  ways into it, so it gets a pipe each.
+- Two outputs share a pipe only when they go into one pipe already. A file both go to gets a pipe each, so the file
+  may have them in another order: Towerline can't tell `> f 2>&1` (one way into it) from `1<f 2>>f` (two, one of
+  which can't write).
 - An agent that can't use its logs folder (a file, a link, another user's) serves all the same, without logs, and
   says why in its `agent.log`; a run asking for one then says it got none.
 - Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped):
