@@ -46,6 +46,22 @@ describe("a command's pipe", () => {
     expect(child.signalCode).toBe("SIGPIPE");
   });
 
+  it("finishes soon after its command, though a process it left holds it open, or writes on", async () => {
+    for (const left of ["sleep 5", "yes"]) {
+      const pipe = Pipe.open(dir);
+      const child = Bun.spawn(["sh", "-c", `echo a; ${left} & exit 0`], { stdio: ["ignore", pipe.writer, "ignore"] });
+      pipe.closeWriter();
+      await child.exited;
+      const started = Date.now();
+      pipe.finish(200);
+      let read = 0;
+      for await (const bytes of pipe.read()) read += bytes.length;
+      expect(read).toBeGreaterThan(0);
+      expect(Date.now() - started).toBeLessThan(3000);
+      pipe.close();
+    }
+  });
+
   it("says why it can't be made", () => {
     expect(() => Pipe.open(join(dir, "none"))).toThrow();
     expect(() => Pipe.open(dir, "/usr/bin/false")).toThrow("`mkfifo` failed");

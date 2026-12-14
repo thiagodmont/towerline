@@ -8,6 +8,12 @@ const MKFIFO = ["/usr/bin/mkfifo", "/bin/mkfifo"].find((path) => existsSync(path
 const POLL_MS = 10;
 
 /**
+ * How much a pipe that is finishing is still read once past its deadline: more than any pipe holds, so what the
+ * command wrote before it ended is all read, but a process it left writing doesn't keep it going.
+ */
+const PAST_DEADLINE_BYTES = 1024 ** 2;
+
+/**
  * A pipe a command writes its output to: a real one (a FIFO), so the command finds what a pipe gives it (`/dev/stdout`
  * opens, SIGPIPE once no one reads). Bun's own is a socket, which Linux can't open as `/dev/stdout`. Made in a folder
  * of its own in `dir`, removed at once: only its two ends are left.
@@ -18,6 +24,9 @@ export class Pipe {
   readonly #reader: number;
   #writerOpen = true;
   #closed = false;
+  /** When finishing: the time after which an empty pipe, or one read past `PAST_DEADLINE_BYTES`, is done. */
+  #deadline: number | undefined;
+  #pastDeadline = 0;
 
   private constructor(reader: number, writer: number) {
     this.#reader = reader;
@@ -50,7 +59,15 @@ export class Pipe {
     closeSync(this.writer);
   }
 
-  /** What the command writes, each piece as it comes, until the pipe ends or is closed. */
+  /**
+   * The command ended: what it wrote is read to the end, however slowly it is passed on, but a process it left that
+   * holds the pipe open is waited for `ms` at most (and read `PAST_DEADLINE_BYTES` more at most).
+   */
+  finish(ms: number): void {
+    this.#deadline = Date.now() + ms;
+  }
+
+  /** What the command writes, each piece as it comes, until the pipe ends, finishes or is closed. */
   async *read(): AsyncGenerator<Uint8Array> {
     const buffer = Buffer.alloc(64 * 1024);
     while (!this.#closed) {
@@ -58,13 +75,21 @@ export class Pipe {
       try {
         read = readSync(this.#reader, buffer, 0, buffer.length, null);
       } catch (error) {
-        if ((error as { code?: unknown }).code !== "EAGAIN") return;
+        if ((error as { code?: unknown }).code !== "EAGAIN" || this.#late()) return;
         await Bun.sleep(POLL_MS);
         continue;
       }
       if (read === 0) return;
       yield new Uint8Array(buffer.subarray(0, read));
+      if (this.#late()) {
+        this.#pastDeadline += read;
+        if (this.#pastDeadline > PAST_DEADLINE_BYTES) return;
+      }
     }
+  }
+
+  #late(): boolean {
+    return this.#deadline !== undefined && Date.now() >= this.#deadline;
   }
 
   /** Stops reading: a process that writes to it after this gets SIGPIPE, as with any pipe no one reads. */

@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -543,6 +544,36 @@ describe("towerline run --log", () => {
     expect(readFileSync(agent.queue.list()[0]?.log as string, "utf8")).toBe(all);
   });
 
+  it("passes on all the command wrote, however slowly it is read, after the command ended", async () => {
+    agent = startAgent({ dir });
+    let passed = 0;
+    let first = true;
+    const { sys } = machine({
+      terminal: () => false,
+      sameOutputs: () => false,
+      write: async (_output, bytes) => {
+        // A reader that doesn't read for a while (`| less`, not scrolled), past the wait for what was left running.
+        if (first) await Bun.sleep(2500);
+        first = false;
+        passed += bytes.length;
+      },
+    });
+    const size = 300 * 1024;
+    expect((await towerline(sys, "--log", "--", "sh", "-c", `head -c ${size} /dev/zero`)).code).toBe(0);
+    expect(passed).toBe(size);
+    expect(statSync(agent.queue.list()[0]?.log as string).size).toBe(size);
+  }, 15_000);
+
+  it("serves without logs when its logs folder can't be used, and says so", async () => {
+    writeFileSync(paths(dir).logs, "not a folder");
+    agent = startAgent({ dir });
+    const { sys } = logged();
+    expect((await towerline(sys, "--", "sh", "-c", "exit 3")).code).toBe(3);
+    const { code, err } = await towerline(sys, "--log", "--", "sh", "-c", "exit 4");
+    expect(code).toBe(4);
+    expect(err).toContain("the agent keeps no log");
+  });
+
   it("stops passing on what no one reads any more, as a pipe would", async () => {
     agent = startAgent({ dir });
     const { sys } = machine({
@@ -649,7 +680,7 @@ describe("towerline run --log", () => {
       const { sys, text } = logged();
       const { code, err } = await towerline(sys, "--log", "--", "sh", "-c", "echo hi; exit 4");
       expect(code).toBe(4);
-      expect(err).toContain("towerline run: the agent keeps no log (it is from an older Towerline");
+      expect(err).toContain("towerline run: the agent keeps no log: it is from an older Towerline");
       expect(text("stdout")).toBe("");
     } finally {
       old.stop(true);

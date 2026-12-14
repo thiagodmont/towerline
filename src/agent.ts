@@ -141,12 +141,19 @@ export function startAgent({
     const config = slots === undefined ? readConfig(p) : { slots, slotsFrom: "option" };
     // A socket left by an agent that ended without removing it: only the lock's holder may remove it.
     rmSync(p.socket, { force: true });
-    ownLogs(p.logs);
+    // A logs folder it can't use costs the logs, not the queue: jobs run, without one.
+    let logs: string | undefined = p.logs;
+    try {
+      ownLogs(p.logs);
+    } catch (error) {
+      console.error(`towerline agent: no job keeps a log: ${(error as Error).message}`);
+      logs = undefined;
+    }
     store = new Store(p.state);
-    const queue = new Queue(store, { slots: config.slots, logs: p.logs });
+    const queue = new Queue(store, { slots: config.slots, ...(logs === undefined ? {} : { logs }) });
     const abandoned = queue.recover();
     // Nothing runs now: no log is in use.
-    pruneLogs(p.logs, new Set());
+    if (logs !== undefined) pruneLogs(logs, new Set());
     const startedAt = Date.now();
     const streams = new Set<() => void>();
     let stopping = false;

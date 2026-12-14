@@ -136,8 +136,11 @@ it can't leave everything as it is:
   read, which may not be the order they were written. A reader that stops reading (`| head`) stops the command with
   SIGPIPE, as it would without Towerline; one that is slow holds the command up as it would, while the run still hears
   a cancel or a signal.
-- After the command ends, its output is read for 2 s more: a process it left running may hold it open. After that
-  the pipe is closed, and such a process gets SIGPIPE if it writes again.
+- After the command ends, what it wrote is passed on to the end, however slowly it is read (`| less`). A process it
+  left running may hold the pipe open: that is read for 2 s more at most (and 1 MB past them), then the pipe is
+  closed, and such a process gets SIGPIPE if it writes again.
+- An agent that can't use its logs folder (a file, a link, another user's) serves all the same, without logs, and
+  says why in its `agent.log`; a run asking for one then says it got none.
 - Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped):
   with the 100 kept, up to 5 GB. When a job that keeps one starts, and when the agent starts, logs older than 7 days
   or past the newest 100 are removed, but never one a running job writes. A log that can't be written stops; the

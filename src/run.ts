@@ -336,7 +336,9 @@ async function runHeld(
 function openJobLog(job: Job, dir: string, io: Io): LogFile | undefined {
   const logs = paths(dir).logs;
   if (job.log !== logOf(logs, job.id)) {
-    io.err("towerline run: the agent keeps no log (it is from an older Towerline: `towerline agent restart`)\n");
+    io.err(
+      "towerline run: the agent keeps no log: it is from an older Towerline (`towerline agent restart`), or can't use its logs folder (its agent.log says why)\n",
+    );
     return undefined;
   }
   try {
@@ -478,10 +480,11 @@ async function runChild(
     off();
     // Ended: a cancel that comes now has nothing to stop (and its pid may be another process's soon).
     delete cancel.stop;
-    if (passing.length > 0) {
-      await Promise.race([Promise.all(passing), Bun.sleep(DRAIN_MS)]);
-      for (const pipe of unique) pipe.close();
-    }
+    // What the command wrote is passed on to the end, however slowly it is read (`| less`); a process it left that
+    // holds a pipe open is waited for DRAIN_MS at most.
+    for (const pipe of unique) pipe.finish(DRAIN_MS);
+    await Promise.all(passing);
+    for (const pipe of unique) pipe.close();
     if (log?.stopped !== undefined) io.err(`towerline run: its log stopped early: ${log.stopped}\n`);
   }
 }
