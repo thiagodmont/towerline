@@ -334,6 +334,34 @@ describe("the launchd service", () => {
     expect(readFileSync(plistPath(home), "utf8")).toBe(before);
   });
 
+  it("says when the service put back serves only once the jobs of an agent a run started end", async () => {
+    const { sys, launchd } = mac();
+    mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+    const before = plist(sys.self, paths(folder()).log, { [LAUNCHD_ENV]: "1" });
+    writeFileSync(plistPath(home), before);
+    let bootstraps = 0;
+    let job: Awaited<ReturnType<typeof holdJob>> | undefined;
+    const refusing: System = {
+      ...sys,
+      async exec(command) {
+        // The new one loads, but its agent never comes. As the one before is put back, a run starts an agent, and
+        // its job runs still when the check gives up.
+        if (command[1] === "bootstrap" && ++bootstraps === 1) return { code: 0, out: "", err: "" };
+        if (command[1] === "kickstart" && bootstraps === 1) return new Promise(() => {});
+        if (command[1] === "bootstrap") {
+          onDemand();
+          job = await holdJob(paths(folder()).socket);
+        }
+        return launchd.exec(command);
+      },
+    };
+    await expect(install(refusing, folder(), { waitMs: 150 })).rejects.toThrow(
+      "the one installed before is back, and serves once the jobs of the agent serving now (started by a run) end",
+    );
+    expect(readFileSync(plistPath(home), "utf8")).toBe(before);
+    await job?.end();
+  });
+
   it("leaves an agent from before 0.2.0 alone while it has jobs; stops it when it has none", async () => {
     const { sys, ran } = mac();
     mkdirSync(folder(), { recursive: true, mode: 0o700 });

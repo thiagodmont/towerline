@@ -191,9 +191,13 @@ export async function install(
   // One for another folder is back, and that is all this can tell: its agent serves elsewhere.
   if (!serves(sys, dir)) throw new Error(`${failed}; the one installed before is back (for another folder)`);
   const serving = await launchdServes(sys, client, dir, waitMs, !marked(sys));
-  throw new Error(
-    `${failed}; ${typeof serving === "string" ? `nor the one installed before: ${serving}` : "the one installed before is back, and serves"}`,
-  );
+  const after =
+    typeof serving === "string"
+      ? `nor the one installed before: ${serving}`
+      : serving === undefined
+        ? "the one installed before is back, and serves"
+        : "the one installed before is back, and serves once the jobs of the agent serving now (started by a run) end";
+  throw new Error(`${failed}; ${after}`);
 }
 
 /**
