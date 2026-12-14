@@ -1,0 +1,29 @@
+menubar/Sources/Controller.swift
+  s_e3e3edcd6b45d4::t_6da14e818e11cb 26-30
+test/menu.test.ts
+  s_e3e3edcd6b45d4::t_4ef1ba9b12dc2f 109-121
+  s_e3e3edcd6b45d4::t_477235b8f0be39 19-25,27,33-36,41-47,52,55-60,96-108
+  s_e3e3edcd6b45d4::t_db90fc455625b8 172-176
+  s_e3e3edcd6b45d4::t_63821b8eb08b2d 122-123
+.github/workflows/release.yml
+  s_e3e3edcd6b45d4::t_6da14e818e11cb 22
+src/menu.ts
+  s_e3e3edcd6b45d4::t_4ef1ba9b12dc2f 122-126
+  s_e3e3edcd6b45d4::t_6da14e818e11cb 56-59,70-75,112-116,119-121,127-129,148-162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e97cdf6d95210d11c9613eec9631dcd43b23ef8d",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
