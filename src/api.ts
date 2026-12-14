@@ -21,6 +21,33 @@ export interface AgentInfo {
   slotsFrom?: string;
   running: number;
   queued: number;
+  /** Whether its launchd service started it (`towerline agent install`). An agent from before 0.2.0 doesn't say. */
+  launchd?: boolean;
+  /**
+   * When it is leaving: it stops once nothing runs or waits (`Leaving`). Null while it isn't; an agent from before
+   * 0.2.0 doesn't say, and never leaves on its own.
+   */
+  leaving?: Leaving | null;
+}
+
+/**
+ * Why an agent is leaving, and how. `upgrade`: its program changed on disk (an upgrade), to `version`; it restarts into
+ * it once nothing runs or waits, taking jobs meanwhile. `asked` (`POST /v1/agent/stop`): it takes no new job, and stops
+ * once the ones it has have ended.
+ */
+export interface Leaving {
+  why: "upgrade" | "asked";
+  /** The version it restarts into, for an upgrade. */
+  version?: string;
+}
+
+/** A request to stop (`POST /v1/agent/stop`): `restart` to be started again (by launchd, or by the next run). */
+export function parseStop(body: unknown): { restart: boolean } | string {
+  if (body === undefined) return { restart: false };
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return "a stop request is a JSON object";
+  const { restart } = body as { restart?: unknown };
+  if (restart !== undefined && typeof restart !== "boolean") return "`restart` is true or false";
+  return { restart: restart === true };
 }
 
 /** A job that one waits behind: running on a target it wants, or queued before it for one. */

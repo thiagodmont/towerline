@@ -3,7 +3,16 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
-import { AgentClient, agentEnv, ensureAgent, ForeignSocket, lasting, selfCommand } from "../src/client.ts";
+import {
+  AgentClient,
+  agentEnv,
+  ensureAgent,
+  ForeignSocket,
+  jobsText,
+  lasting,
+  selfCommand,
+  stopAgent,
+} from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -180,4 +189,96 @@ describe("the client", () => {
     },
     { timeout: 10_000 },
   );
+});
+
+describe("asking the agent to leave", () => {
+  it("waits until it has gone, not merely until it doesn't answer in time", async () => {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const socket = paths(dir).socket;
+    let asked = false;
+    // An agent that, once asked, answers no more: busy, not gone (its socket is there, its process runs).
+    const busy = Bun.serve({
+      unix: socket,
+      fetch: async (req) => {
+        if (new URL(req.url).pathname === "/v1/agent/stop") {
+          asked = true;
+          return Response.json({ running: 1, queued: 0 }, { status: 202 });
+        }
+        if (asked) await Bun.sleep(10_000);
+        return Response.json({ api: 1, version: "x", pid: process.pid, startedAt: 1, slots: 1, running: 1, queued: 0 });
+      },
+    });
+    const said: string[] = [];
+    let done = false;
+    const stopping = stopAgent(new AgentClient(socket), { restart: false, say: (t) => said.push(t), pollMs: 5 }).then(
+      (info) => {
+        done = true;
+        return info;
+      },
+    );
+    await Bun.sleep(2500);
+    expect(done).toBe(false);
+    // Now it has gone: its socket with it.
+    busy.stop(true);
+    rmSync(socket, { force: true });
+    expect((await stopping)?.pid).toBe(process.pid);
+    expect(said).toEqual(["waiting for the agent's 1 running job to end; new runs wait too"]);
+  }, 10_000);
+
+  it("doesn't take an agent that doesn't answer for none; a socket no one listens on is none", async () => {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const socket = paths(dir).socket;
+    const silent = Bun.serve({ unix: socket, fetch: () => new Promise<Response>(() => {}) });
+    const client = new AgentClient(socket);
+    try {
+      expect(await client.probe(50)).toBe("unknown");
+      await expect(stopAgent(client, { restart: false })).rejects.toThrow(
+        `the agent on \`${socket}\` doesn't answer: try again`,
+      );
+    } finally {
+      silent.stop(true);
+    }
+    // Left by an agent that ended without removing it: no one listens.
+    rmSync(socket, { force: true });
+    Bun.spawnSync([
+      "python3",
+      "-I",
+      "-c",
+      `import socket; s=socket.socket(socket.AF_UNIX); s.bind(${JSON.stringify(socket)})`,
+    ]);
+    expect(existsSync(socket)).toBe(true);
+    expect(await client.probe()).toBe("absent");
+    expect(await stopAgent(client, { restart: false })).toBeUndefined();
+    // An answer that isn't an agent's says nothing either way.
+    rmSync(socket, { force: true });
+    const odd = Bun.serve({ unix: socket, fetch: () => new Response("no", { status: 500 }) });
+    try {
+      expect(await client.probe()).toBe("unknown");
+    } finally {
+      odd.stop(true);
+    }
+  }, 15_000);
+
+  it("says an agent's jobs in a few words", () => {
+    expect(jobsText({ running: 0, queued: 0 })).toBe("jobs");
+    expect(jobsText({ running: 1, queued: 0 })).toBe("1 running job");
+    expect(jobsText({ running: 2, queued: 1 })).toBe("2 running and 1 waiting jobs");
+    expect(jobsText({ running: 0, queued: 3 })).toBe("3 waiting jobs");
+  });
+
+  it("says what the agent answered when it refuses", async () => {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const odd = Bun.serve({
+      unix: paths(dir).socket,
+      fetch: (req) =>
+        new URL(req.url).pathname === "/v1/agent"
+          ? Response.json({ api: 1, version: "x", pid: 1, startedAt: 1, slots: 1, running: 0, queued: 0 })
+          : Response.json({ error: "no" }, { status: 500 }),
+    });
+    try {
+      await expect(stopAgent(new AgentClient(paths(dir).socket), { restart: true })).rejects.toThrow("no");
+    } finally {
+      odd.stop(true);
+    }
+  });
 });

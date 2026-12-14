@@ -1,8 +1,8 @@
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
-import { AgentClient } from "./client.ts";
+import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command } from "./commands.ts";
-import { install, installed, uninstall } from "./launchd.ts";
+import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { folder, paths } from "./paths.ts";
 import { run } from "./run.ts";
 import { realSystem, type System } from "./system.ts";
@@ -14,8 +14,11 @@ export interface Io {
   err: (text: string) => void;
 }
 
-/** Exit codes: 0 ok, 1 an error, 2 a mistake in how it was called. */
-export const EXIT = { ok: 0, error: 1, usage: 2 } as const;
+/**
+ * Exit codes: 0 ok, 1 an error, 2 a mistake in how it was called. 75 (`EX_TEMPFAIL`) is the agent's when it stops to
+ * be started again: launchd starts its service again on any exit but 0.
+ */
+export const EXIT = { ok: 0, error: 1, usage: 2, restart: 75 } as const;
 
 const HELP = `towerline: one queue for every project's CI jobs
 
@@ -30,6 +33,8 @@ Usage:
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
+  towerline agent restart                               restart the agent once its jobs end (new runs wait for
+                                                        it): after a change to config.json, for instance
   towerline agent install | uninstall                   start the agent with your session, or stop (macOS)
   towerline --version                                   this version
 
@@ -71,11 +76,13 @@ async function agent(args: readonly string[], io: Io, sys: System): Promise<numb
         return await serve(dir, io, sys);
       case "status":
         return await status(dir, json, io, sys);
+      case "restart":
+        return await restart(dir, io, sys);
       case "install":
-        io.out(`${await install(sys, dir)}\n`);
+        io.out(`${await install(sys, dir, { say: (text) => io.err(`towerline agent: ${text}\n`) })}\n`);
         return EXIT.ok;
       case "uninstall":
-        io.out(`${await uninstall(sys)}\n`);
+        io.out(`${await uninstall(sys, dir, { say: (text) => io.err(`towerline agent: ${text}\n`) })}\n`);
         return EXIT.ok;
       default:
         io.err(`towerline agent: unknown command \`${sub}\`: see \`towerline --help\`\n`);
@@ -87,11 +94,19 @@ async function agent(args: readonly string[], io: Io, sys: System): Promise<numb
   }
 }
 
-/** `towerline agent`: serves the queue until this process is asked to stop. */
+/**
+ * `towerline agent`: serves the queue until this process is asked to stop, or the agent leaves (`Leaving`): exit code
+ * 75 then when it is to be started again, so its launchd service is.
+ */
 async function serve(dir: string, io: Io, sys: System): Promise<number> {
   let running: Agent;
   try {
-    running = startAgent({ dir });
+    running = startAgent({
+      dir,
+      launchd: sys.env[LAUNCHD_ENV] === "1",
+      // A compiled binary is watched for an upgrade; Bun running the source isn't (it changes as it's worked on).
+      ...(sys.self.length === 1 ? { watch: { program: sys.self[0] as string } } : {}),
+    });
   } catch (error) {
     if (!(error instanceof AlreadyRunning)) throw error;
     // Not a failure: the queue is served. launchd, too, leaves it there (it restarts the agent only on a failure).
@@ -104,9 +119,30 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
     const ended = running.abandoned.map((j) => `${j.id} ${j.state}`).join(", ");
     io.err(`towerline agent: ended the jobs left from before it started: ${ended}\n`);
   }
-  await sys.stopped();
+  const left = await Promise.race([sys.stopped().then(() => undefined), running.left]);
   await running.stop();
-  io.err("towerline agent: stopped\n");
+  if (left?.restart) {
+    io.err("towerline agent: stopped, to be started again\n");
+    return EXIT.restart;
+  }
+  io.err(`towerline agent: stopped${left === undefined ? "" : ", as asked"}\n`);
+  return EXIT.ok;
+}
+
+/**
+ * `towerline agent restart`: the agent leaves once its jobs end, taking no new one meanwhile, and the next is
+ * started: by launchd when its service serves this folder, else here.
+ */
+async function restart(dir: string, io: Io, sys: System): Promise<number> {
+  const before = await stopAgent(new AgentClient(paths(dir).socket), {
+    restart: true,
+    say: (text) => io.err(`towerline agent: ${text}\n`),
+  });
+  const now = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+  io.out(
+    `${before === undefined ? "started" : "restarted"}: pid ${now.pid}, Towerline ${now.version}` +
+      `${before === undefined || before.version === now.version ? "" : ` (was ${before.version})`}\n`,
+  );
   return EXIT.ok;
 }
 
@@ -116,6 +152,36 @@ function slotsFrom(info: AgentInfo, config: string): string {
   if (info.slotsFrom === "default") return `the default (set "slots" in ${config}, then restart the agent)`;
   if (info.slotsFrom === "option") return "given when the agent started";
   return `from ${info.slotsFrom} (read when the agent started)`;
+}
+
+/** What a running agent's version, or its leaving, means for this CLI: nothing to say when all is as expected. */
+function versionText(info: AgentInfo): string | undefined {
+  const { leaving } = info;
+  if (leaving?.why === "upgrade") {
+    return `leaving: restarts as Towerline ${leaving.version} once nothing runs or waits (it takes jobs meanwhile)`;
+  }
+  if (leaving?.why === "asked") {
+    return `leaving: stops once its ${jobsText(info)} end (it takes no new one: new runs wait for the next agent)`;
+  }
+  if (info.version === VERSION) return undefined;
+  if (leaving === undefined) {
+    return (
+      `this is Towerline ${VERSION}, the agent ${info.version}, which doesn't restart on its own: ` +
+      "`towerline agent restart` once `towerline ls` shows nothing"
+    );
+  }
+  return `this is Towerline ${VERSION}, the agent ${info.version}: \`towerline agent restart\` starts this one`;
+}
+
+function launchdText(sys: System, dir: string, info: AgentInfo | undefined): string {
+  if (!installed(sys)) return "not installed (`towerline agent install`)";
+  // Its agent can't tell it was launchd's, and an upgrade doesn't change the service: installing again does.
+  if (!marked(sys)) return "installed by Towerline 0.1.0: `towerline agent install` again, to update it";
+  if (!serves(sys, dir)) return "installed for another Towerline folder, not this one (`towerline agent install` here)";
+  if (info === undefined || info.launchd === undefined) return "installed";
+  return info.launchd
+    ? "installed, and serving"
+    : "installed, but the agent serving was started by a run (`towerline agent restart` hands over to launchd's)";
 }
 
 /** `towerline agent status`: whether an agent answers, and what it says. Exit code 1 when none does. */
@@ -134,9 +200,11 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
         `slots: ${slotsFrom(info, paths(dir).config)}\n` +
         `socket: ${socket}\n`,
     );
+    const version = versionText(info);
+    if (version !== undefined) io.out(`${version}\n`);
   }
   if (!json && sys.platform === "darwin") {
-    io.out(`launchd: ${launchd ? "installed" : "not installed (`towerline agent install`)"}\n`);
+    io.out(`launchd: ${launchdText(sys, dir, info)}\n`);
   }
   return info === undefined ? EXIT.error : EXIT.ok;
 }

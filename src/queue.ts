@@ -184,6 +184,19 @@ export class Queue {
     return this.#store.get(id);
   }
 
+  /**
+   * Whether nothing runs or waits, nor is about to: no job queued or running, no run connected, no end left to keep.
+   * Synchronous, so an agent can decide to stop on it before any other request is heard.
+   */
+  empty(): boolean {
+    return (
+      this.#listeners.size === 0 &&
+      this.#departing.size === 0 &&
+      this.#canceling.size === 0 &&
+      this.#store.list("queued", "running").length === 0
+    );
+  }
+
   /** Waits until no scheduling pass is left, counting those a pass asks for. */
   async idle(): Promise<void> {
     let pass: Promise<void>;
