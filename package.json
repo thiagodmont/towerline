@@ -1,6 +1,6 @@
 {
   "name": "towerline",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "One queue for every project's CI jobs: run them on this machine or in the cloud, and see what's running from the CLI and the menu bar.",
   "license": "MIT",
   "repository": "github:thiagodmont/towerline",
@@ -18,7 +18,8 @@
     "format": "biome check --write .",
     "test": "bun test",
     "test:coverage": "bun test --coverage",
-    "check": "pnpm -s typecheck && pnpm -s lint && pnpm -s test:coverage"
+    "check": "pnpm -s typecheck && pnpm -s lint && pnpm -s test:coverage",
+    "build:release": "bun scripts/build.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

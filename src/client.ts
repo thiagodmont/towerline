@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, lstatSync } from "node:fs";
+import { closeSync, existsSync, lstatSync } from "node:fs";
 import type { AgentInfo, Event } from "./api.ts";
 import { openLog, ownFolder, paths } from "./paths.ts";
 
@@ -48,8 +48,26 @@ export class AgentClient {
  * How to start this program again: the compiled binary alone, or Bun with the script it runs. `main` is what Bun ran
  * (`Bun.main`), which in a compiled binary is a path inside it.
  */
-export function selfCommand(main: string = Bun.main, execPath: string = process.execPath): string[] {
-  return main.startsWith("/$bunfs/") || /^[A-Z]:[\\/]~BUN[\\/]/.test(main) ? [execPath] : [execPath, main];
+export function selfCommand(
+  main: string = Bun.main,
+  execPath: string = process.execPath,
+  exists: (path: string) => boolean = existsSync,
+): string[] {
+  return main.startsWith("/$bunfs/") || /^[A-Z]:[\\/]~BUN[\\/]/.test(main)
+    ? [lasting(execPath, exists)]
+    : [execPath, main];
+}
+
+/**
+ * A path to this binary that outlasts its version. Homebrew runs it from its keg (`…/Cellar/towerline/0.1.0/bin`),
+ * which the next upgrade deletes: a launchd service, or an agent, started from there would be left without a
+ * program. Its `opt` link (`…/opt/towerline/bin`) follows the version installed.
+ */
+export function lasting(execPath: string, exists: (path: string) => boolean = existsSync): string {
+  const keg = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/([^/]+)$/.exec(execPath);
+  if (keg === null) return execPath;
+  const opt = `${keg[1]}/opt/${keg[2]}/bin/${keg[3]}`;
+  return exists(opt) ? opt : execPath;
 }
 
 /**
