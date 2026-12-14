@@ -1,0 +1,71 @@
+src/launchd.ts
+  s_e3e3edcd6b45d4::t_f38e158c6c2b9b 137-138,146,148,151,153,184
+  s_e3e3edcd6b45d4::t_d20a397137d399 3,11-23,91-96,98-99,101-117,129,131-132,139,142-143,157-168,171-183,185-204,208
+  s_e3e3edcd6b45d4::t_2d867614b190d9 169-170
+AGENTS.md
+  s_e3e3edcd6b45d4::t_fbe8ad240d027f 12
+README.md
+  s_e3e3edcd6b45d4::t_fbe8ad240d027f 27,30
+  s_e3e3edcd6b45d4::t_cb8af65f4c953e 31
+src/client.ts
+  s_e3e3edcd6b45d4::t_e978fc5596c334 85-89
+  s_e3e3edcd6b45d4::t_9c804a0dd471ca 47-84,90-92
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_ff40203e9214d2 67-82,91,148-149,158-160,214-215
+src/agent.ts
+  s_e3e3edcd6b45d4::t_fb51bb8b4fe4cd 293,396-399,402-403,405
+  s_e3e3edcd6b45d4::t_7c8c5c7b86d599 91-94
+  s_e3e3edcd6b45d4::t_b2e0212c0671c4 2-3,30-53,62-66,71-90,95-99,122-129,149-169,181-185,193-201,210,213-214,240-269,276-279,291-292,294-297,349
+test/launchd.test.ts
+  s_e3e3edcd6b45d4::t_e50c637ec5d788 28-42,49,228,237,249,266
+  s_e3e3edcd6b45d4::t_1d6d8cf1ee4cc7 21,226-227,229-236,238-248,250-265,267-300,310-347
+  s_e3e3edcd6b45d4::t_c4d0c0a7059faa 150-156
+  s_e3e3edcd6b45d4::t_747b0e01a1a87a 301-309
+  s_e3e3edcd6b45d4::t_a7f8a1bba3792d 5-19,25-27,45,47-48,50-51,55-58,66,69,72-73,99,104-107,111-114,123-127,130,136-138,142,147,157,173,190,193-194,197,199,353
+  s_e3e3edcd6b45d4::t_22f69cb4eafa3d 348
+test/cli.test.ts
+  s_e3e3edcd6b45d4::t_5e3e7ab08f03cf 12,57,61,66,84,87,191,193-215,220-281,309,311
+  s_e3e3edcd6b45d4::t_c4d0c0a7059faa 283-298
+  s_e3e3edcd6b45d4::t_747b0e01a1a87a 216-219
+  s_e3e3edcd6b45d4::t_fd9313b757ca40 282
+test/fixtures/launchd.ts
+  s_e3e3edcd6b45d4::t_e978fc5596c334 1-51
+  s_e3e3edcd6b45d4::t_1d6d8cf1ee4cc7 52-76
+src/cli.ts
+  s_e3e3edcd6b45d4::t_f34f47e6658145 3,5,17-21,36-37,79-80,82,85,97-100,104-109,122,124-145,157-183,200-201,204
+test/run.test.ts
+  s_e3e3edcd6b45d4::t_1f7fd2b1dc6dcb 419-430,443-444
+  s_e3e3edcd6b45d4::t_86ed5ac66cd1ee 372-411,415,437-442,445-449
+  s_e3e3edcd6b45d4::t_ab8b23d4e345cd 412,414,416-418,431-435
+  s_e3e3edcd6b45d4::t_db4df3c3489c79 413,436
+src/queue.ts
+  s_e3e3edcd6b45d4::t_a2614e7a5f2eb6 187-199
+src/run.ts
+  s_e3e3edcd6b45d4::t_5f5776a4f9ee57 7,159-211,221-223
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_ff40203e9214d2 5-16
+src/api.ts
+  s_e3e3edcd6b45d4::t_cda8ccc7f1d9c6 24-50
+scripts/release.ts
+  s_e3e3edcd6b45d4::t_ff40203e9214d2 62-63
+test/agent.test.ts
+  s_e3e3edcd6b45d4::t_aaf1e73603a2df 5,377-464,466,468-490
+  s_e3e3edcd6b45d4::t_861eddad132a7a 465,467
+  s_e3e3edcd6b45d4::t_d5f8ef17491c10 491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3caf081b4325e1381e44c2ca6329e03126f4ece6",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
