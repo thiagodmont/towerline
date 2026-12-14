@@ -2,7 +2,7 @@ import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command } from "./commands.ts";
-import { install, installed, LAUNCHD_ENV, marked, starter, uninstall } from "./launchd.ts";
+import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { folder, paths } from "./paths.ts";
 import { run } from "./run.ts";
 import { realSystem, type System } from "./system.ts";
@@ -173,10 +173,11 @@ function versionText(info: AgentInfo): string | undefined {
   return `this is Towerline ${VERSION}, the agent ${info.version}: \`towerline agent restart\` starts this one`;
 }
 
-function launchdText(sys: System, info: AgentInfo | undefined): string {
+function launchdText(sys: System, dir: string, info: AgentInfo | undefined): string {
   if (!installed(sys)) return "not installed (`towerline agent install`)";
   // Its agent can't tell it was launchd's, and an upgrade doesn't change the service: installing again does.
   if (!marked(sys)) return "installed by Towerline 0.1.0: `towerline agent install` again, to update it";
+  if (!serves(sys, dir)) return "installed for another Towerline folder, not this one (`towerline agent install` here)";
   if (info === undefined || info.launchd === undefined) return "installed";
   return info.launchd
     ? "installed, and serving"
@@ -203,7 +204,7 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
     if (version !== undefined) io.out(`${version}\n`);
   }
   if (!json && sys.platform === "darwin") {
-    io.out(`launchd: ${launchdText(sys, info)}\n`);
+    io.out(`launchd: ${launchdText(sys, dir, info)}\n`);
   }
   return info === undefined ? EXIT.error : EXIT.ok;
 }

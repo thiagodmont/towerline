@@ -471,6 +471,59 @@ describe("an agent leaving", () => {
     expect(seen.left).toEqual({ restart: true });
   });
 
+  it("stays when, before it left, the upgrade was replaced by a program that doesn't run, or by its own version", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    let says: string | undefined = "9.9.9";
+    const home = join(dir, "home");
+    agent = startAgent({ dir: home, checkMs: 5, watch: { program, everyMs: 5, version: async () => says } });
+    client = new AgentClient(paths(home).socket);
+    const seen = watchLeft(agent);
+    const res = await fetch("http://towerline/v1/jobs", {
+      unix: paths(home).socket,
+      method: "POST",
+      body: JSON.stringify(job),
+    });
+    const run = new Run(res, new AbortController());
+    const { job: held, token } = await started(run);
+    writeFileSync(program, "upgraded");
+    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
+    // Replaced again, by one that doesn't run: it stays, as it would for its own version, or none there.
+    says = undefined;
+    writeFileSync(program, "broken");
+    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toBeNull();
+    await client.request("POST", `/v1/jobs/${held.id}/end`, { exitCode: 0, token });
+    await Bun.sleep(40);
+    expect(seen.left).toBeUndefined();
+    says = "9.9.9";
+    writeFileSync(program, "upgraded again");
+    await until(() => seen.left !== undefined);
+    expect(seen.left).toEqual({ restart: true });
+  });
+
+  it("stays when its program goes away, or says its own version again", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    let says = "9.9.9";
+    const home = join(dir, "home");
+    agent = startAgent({ dir: home, checkMs: 5, watch: { program, everyMs: 5, version: async () => says } });
+    client = new AgentClient(paths(home).socket);
+    const seen = watchLeft(agent);
+    await fetch("http://towerline/v1/jobs", { unix: paths(home).socket, method: "POST", body: JSON.stringify(job) });
+    writeFileSync(program, "upgraded");
+    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    rmSync(program);
+    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toBeNull();
+    says = VERSION;
+    writeFileSync(program, "this version");
+    await Bun.sleep(40);
+    expect((await client.info())?.leaving).toBeNull();
+    expect(seen.left).toBeUndefined();
+  });
+
   it("knows a program by the file it leads to, and asks it its version", async () => {
     const program = join(dir, "towerline");
     expect(identity(program)).toBeUndefined();

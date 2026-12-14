@@ -166,7 +166,16 @@ export function startAgent({
       check ??= setInterval(goIfEmpty, checkMs);
       goIfEmpty();
     };
-    const watching = watch === undefined ? undefined : watchProgram(watch, leaveWhenEmpty);
+    // An upgrade there is restarted into; one that no longer runs, or is this version again, isn't: the agent stays.
+    const upgrade = (version: string | undefined) => {
+      if (version !== undefined) leaveWhenEmpty({ why: "upgrade", version, restart: true });
+      else if (leaving?.why === "upgrade" && !stopping) {
+        leaving = undefined;
+        clearInterval(check);
+        check = undefined;
+      }
+    };
+    const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
     const info = (): AgentInfo => {
       const jobs = queue.list();
       return {
@@ -242,7 +251,7 @@ export function startAgent({
  * is to restart into it. A program that changed but doesn't run (half copied, or not for this machine) is left alone
  * until it changes again.
  */
-function watchProgram(watch: Watch, upgrade: (how: Leaving & Left) => void): { stop(): void } {
+function watchProgram(watch: Watch, upgrade: (version: string | undefined) => void): { stop(): void } {
   const { program, everyMs = 30_000, version = programVersion } = watch;
   let seen = identity(program);
   let looking = false;
@@ -251,14 +260,17 @@ function watchProgram(watch: Watch, upgrade: (how: Leaving & Left) => void): { s
     looking = true;
     try {
       const now = identity(program);
-      if (now === undefined || now === seen) return;
+      if (now === seen) return;
       seen = now;
-      const next = await version(program);
+      const next = now === undefined ? undefined : await version(program);
       if (next === undefined) {
-        console.error(`towerline agent: \`${program}\` changed, but doesn't say its version: staying as I am`);
-      } else if (next !== VERSION) {
+        console.error(`towerline agent: \`${program}\` changed, but doesn't run: staying as I am`);
+        upgrade(undefined);
+      } else if (next === VERSION) {
+        upgrade(undefined);
+      } else {
         console.error(`towerline agent: upgraded to ${next}: restarting into it once nothing runs or waits`);
-        upgrade({ why: "upgrade", version: next, restart: true });
+        upgrade(next);
       }
     } finally {
       looking = false;

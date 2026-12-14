@@ -175,6 +175,8 @@ async function submit(
     try {
       await ensureAgent(dir, { self: sys.self, start: starter(sys) });
     } catch (error) {
+      // Asked to stop meanwhile: that, not a failure to try again.
+      if (signal.aborted) return undefined;
       return (error as Error).message;
     }
     if (signal.aborted) return undefined;

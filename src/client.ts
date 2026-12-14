@@ -82,12 +82,27 @@ export async function stopAgent(
     const now = (await res.json()) as AgentInfo;
     if (now.running + now.queued > 0) say(`waiting for the agent's ${jobsText(now)} to end; new runs wait too`);
   }
-  // Until it is gone: no agent answers, or another one does.
-  for (let now = await client.info(); now?.pid === info.pid && now.startedAt === info.startedAt; ) {
+  // Until it is gone: another agent answers, or none does and it is surely gone (its socket removed, or its process
+  // ended). An agent that only didn't answer in time is still there.
+  for (;;) {
+    const now = await client.info();
+    if (now === undefined ? gone(client.socket, info.pid) : now.pid !== info.pid || now.startedAt !== info.startedAt) {
+      return info;
+    }
     await Bun.sleep(pollMs);
-    now = await client.info();
   }
-  return info;
+}
+
+/** Whether the agent with `pid` has gone from `socket`: it removed its socket on its way out, or its process ended. */
+function gone(socket: string, pid: number): boolean {
+  if (!existsSync(socket)) return true;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch {
+    // None with that pid (or another user's, which isn't this agent).
+    return true;
+  }
 }
 
 /**

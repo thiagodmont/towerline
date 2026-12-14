@@ -184,12 +184,15 @@ export async function install(
     rmSync(path, { force: true });
     throw new Error(failed);
   }
-  // Put back the service that was there, so a failed reinstall leaves what worked: loaded, and its agent answering.
+  // Put back the service that was there, so a failed reinstall leaves what worked: loaded, and its agent serving.
   writeFileSync(path, previous);
   const back = await load(sys, path, retryMs);
-  const answer = back === undefined ? await answers(client, waitMs) : back;
+  if (back !== undefined) throw new Error(`${failed}; nor the one installed before: ${back}`);
+  // One for another folder is back, and that is all this can tell: its agent serves elsewhere.
+  if (!serves(sys, dir)) throw new Error(`${failed}; the one installed before is back (for another folder)`);
+  const serving = await launchdServes(sys, client, dir, waitMs, !marked(sys));
   throw new Error(
-    `${failed}; ${answer === undefined ? "the one installed before is back, and serves" : `nor the one installed before: ${answer}`}`,
+    `${failed}; ${typeof serving === "string" ? `nor the one installed before: ${serving}` : "the one installed before is back, and serves"}`,
   );
 }
 
@@ -202,16 +205,42 @@ async function launchdServes(
   client: AgentClient,
   dir: string,
   waitMs: number,
+  /** For a service installed by 0.1.0, whose agent can't say it is launchd's: any but one a run started is. */
+  unmarked = false,
+): Promise<string | { note: string } | undefined> {
+  try {
+    return await waitForLaunchd(sys, client, dir, waitMs, unmarked);
+  } catch (error) {
+    // A socket that isn't the user's (\`ForeignSocket\`): no agent of theirs to check.
+    return `couldn't check its agent: ${(error as Error).message}`;
+  }
+}
+
+async function waitForLaunchd(
+  sys: System,
+  client: AgentClient,
+  dir: string,
+  waitMs: number,
+  unmarked: boolean,
 ): Promise<string | { note: string } | undefined> {
   const until = Date.now() + waitMs;
-  for (let info = await client.info(); ; info = await client.info()) {
-    if (info?.launchd === true && info.leaving?.why !== "asked") return undefined;
+  const left = () => Math.max(1, until - Date.now());
+  for (let info = await client.info(left()); ; info = await client.info(left())) {
+    const launchds = info?.launchd === true || (unmarked && info !== undefined && info.launchd !== false);
+    if (launchds && info?.leaving?.why !== "asked") return undefined;
     if (info !== undefined && info.launchd === false && info.leaving === null) {
       // Started by a run, while the service was loading: launchd's found it there, and left.
-      await client.request("POST", "/v1/agent/stop", { restart: false }, AbortSignal.timeout(5000));
+      try {
+        await client.request("POST", "/v1/agent/stop", { restart: false }, AbortSignal.timeout(left()));
+      } catch {
+        // Gone: the next look says so.
+      }
     }
     // launchd's agent left (an agent held the folder), or hasn't been started: start it now. Nothing when it runs.
-    if (info === undefined) await sys.exec(["launchctl", "kickstart", target(sys)]);
+    // launchd may hold it back: not past the time left.
+    if (info === undefined) {
+      await Promise.race([sys.exec(["launchctl", "kickstart", target(sys)]), Bun.sleep(left())]);
+    }
     if (Date.now() >= until) {
       if (info?.leaving?.why === "asked") {
         return {

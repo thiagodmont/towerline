@@ -279,6 +279,11 @@ describe("towerline agent", () => {
     await running.stop();
     running = undefined;
     expect((await agentCall(sys, "status")).out).toContain("launchd: installed\n");
+    // Installed for another folder.
+    writeFileSync(plistPath(home), plist(sys.self, join(home, "elsewhere", "agent.log"), { TOWERLINE_LAUNCHD: "1" }));
+    expect((await agentCall(sys, "status")).out).toContain(
+      "launchd: installed for another Towerline folder, not this one (`towerline agent install` here)\n",
+    );
     // Installed by 0.1.0: its agent can't say it is launchd's, and only installing again updates it.
     writeFileSync(plistPath(home), plist(sys.self, paths(dir).log));
     expect((await agentCall(sys, "status")).out).toContain(

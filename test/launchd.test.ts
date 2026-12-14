@@ -288,12 +288,50 @@ describe("the launchd service", () => {
       `launchd loaded it, but its agent didn't answer within 0.05 s: see \`${paths(folder()).log}\``,
     );
     expect(existsSync(plistPath(home))).toBe(false);
-    // One installed before, whose agent doesn't answer either once put back.
+    // One installed before for this folder, whose agent doesn't answer either once put back.
+    const before = plist(sys.self, paths(folder()).log, { [LAUNCHD_ENV]: "1" });
+    writeFileSync(plistPath(home), before);
+    await expect(install(sys, folder(), { waitMs: 50 })).rejects.toThrow(
+      "nor the one installed before: launchd loaded it, but its agent didn't answer within 0.05 s",
+    );
+    expect(readFileSync(plistPath(home), "utf8")).toBe(before);
+    // One installed before for another folder: back, and that's all this can tell.
     writeFileSync(plistPath(home), "before");
     await expect(install(sys, folder(), { waitMs: 50 })).rejects.toThrow(
-      "nor the one installed before: its agent didn't answer within 0.05 s",
+      "the one installed before is back (for another folder)",
     );
     expect(readFileSync(plistPath(home), "utf8")).toBe("before");
+  });
+
+  it("puts back a service installed by 0.1.0, whose agent can't say it is launchd's, and checks it serves", async () => {
+    const { sys, launchd } = mac();
+    mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+    const before = plist(sys.self, paths(folder()).log);
+    writeFileSync(plistPath(home), before);
+    let bootstraps = 0;
+    const refusing: System = {
+      ...sys,
+      async exec(command) {
+        // The new one loads, but its agent never comes; the one put back loads, and its agent (0.1.0's) answers.
+        if (command[1] === "bootstrap" && ++bootstraps === 1) return { code: 0, out: "", err: "" };
+        if (command[1] === "kickstart" && bootstraps === 1) return new Promise(() => {});
+        if (command[1] === "bootstrap") {
+          // 0.1.0's agent: it says neither `launchd` nor `leaving`.
+          const old = Bun.serve({
+            unix: paths(folder()).socket,
+            fetch: () =>
+              Response.json({ api: 1, version: "0.1.0", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 }),
+          });
+          others.push(async () => void (await old.stop(true)));
+          return { code: 0, out: "", err: "" };
+        }
+        return launchd.exec(command);
+      },
+    };
+    await expect(install(refusing, folder(), { waitMs: 100 })).rejects.toThrow(
+      /^launchd loaded it, but its agent didn't answer within 0\.1 s: .*; the one installed before is back, and serves$/,
+    );
+    expect(readFileSync(plistPath(home), "utf8")).toBe(before);
   });
 
   it("leaves an agent from before 0.2.0 alone while it has jobs; stops it when it has none", async () => {

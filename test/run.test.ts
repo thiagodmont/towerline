@@ -447,6 +447,21 @@ describe("towerline run", () => {
     }
   });
 
+  it(
+    "leaves when it is asked to stop while the agent starts, even when that fails",
+    async () => {
+      // A program that starts, but never serves: the run waits for it, then gives up.
+      const { sys, signal } = machine({ self: ["/usr/bin/true"] });
+      const said = { out: "", err: "" };
+      const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+      await Bun.sleep(200);
+      signal("SIGINT");
+      expect(await running).toBe(130);
+      expect(said.err).not.toContain("asking again");
+    },
+    { timeout: 15_000 },
+  );
+
   it("fails, saying so, when no agent can be had", async () => {
     const { sys } = machine({ self: [join(dir, "missing")] });
     const { code, err } = await towerline(sys, "--", "true");
