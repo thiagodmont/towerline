@@ -1,5 +1,6 @@
-import { existsSync, statfsSync } from "node:fs";
+import { existsSync, fstatSync, statfsSync, write } from "node:fs";
 import { homedir, userInfo } from "node:os";
+import { isatty } from "node:tty";
 import { selfCommand } from "./client.ts";
 
 /** What a command needs from the machine it runs on: real by default, made up in tests. */
@@ -22,9 +23,29 @@ export interface System {
    * Hears the signals that ask this process to stop, instead of stopping it, until the returned function is called.
    */
   onSignal(handler: (signal: StopSignal) => void): () => void;
-  /** Starts a program in the folder `cwd`, with this process's terminal (its input and output) and environment `env`. */
-  spawn(command: readonly string[], env: Readonly<Record<string, string | undefined>>, cwd: string): Child;
+  /**
+   * Starts a program in the folder `cwd`, with this process's terminal (its input and output) and environment `env`.
+   * The outputs in `outputs` go to those file descriptors instead.
+   */
+  spawn(
+    command: readonly string[],
+    env: Readonly<Record<string, string | undefined>>,
+    cwd: string,
+    outputs?: Partial<Record<Output, number>>,
+  ): Child;
+  /** Whether this process's `output` is a terminal. */
+  terminal(output: Output): boolean;
+  /** Whether this process's two outputs go into one pipe. */
+  sameOutputs(): boolean;
+  /**
+   * Writes `bytes` to this process's `output`, all of them, without holding up the rest of the process meanwhile;
+   * fails when it can't (`EPIPE`: no one reads it).
+   */
+  write(output: Output, bytes: Uint8Array): Promise<void>;
 }
+
+/** A process's two outputs. */
+export type Output = "stdout" | "stderr";
 
 /** The signals that ask a process to stop. */
 export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -37,6 +58,34 @@ export interface Child {
   exited: Promise<{ code: number | null; signal: string | null }>;
   /** Signals it and every process it started: a shell's children would go on without their shell otherwise. */
   kill(signal: StopSignal): void;
+}
+
+const FD: Record<Output, number> = { stdout: 1, stderr: 2 };
+
+/**
+ * Writes all of `bytes` to `fd`, however few each write takes; fails as a write fails (`EPIPE`), but an output
+ * another process made non-blocking, full for now (`EAGAIN`), is waited for as a blocking one would be. A write waits
+ * off the event loop: a reader that is slow to read holds up only this.
+ */
+export async function writeAll(
+  fd: number,
+  bytes: Uint8Array,
+  write: (fd: number, bytes: Uint8Array, at: number, length: number) => Promise<number> = writeOff,
+): Promise<void> {
+  for (let at = 0; at < bytes.length; ) {
+    try {
+      at += await write(fd, bytes, at, bytes.length - at);
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "EAGAIN") throw error;
+      await Bun.sleep(1);
+    }
+  }
+}
+
+function writeOff(fd: number, bytes: Uint8Array, at: number, length: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    write(fd, bytes, at, length, null, (error, written) => (error === null ? resolve(written) : reject(error)));
+  });
 }
 
 /** The system's `ps`, by its path: not one found on PATH, which may hold a program someone else put there. */
@@ -98,8 +147,12 @@ export function realSystem(): System {
         for (const [signal, listener] of listeners) process.off(signal, listener);
       };
     },
-    spawn(command, env, cwd) {
-      const proc = Bun.spawn([...command], { stdio: ["inherit", "inherit", "inherit"], env: { ...env }, cwd });
+    spawn(command, env, cwd, outputs = {}) {
+      const proc = Bun.spawn([...command], {
+        stdio: ["inherit", outputs.stdout ?? "inherit", outputs.stderr ?? "inherit"],
+        env: { ...env },
+        cwd,
+      });
       return {
         pid: proc.pid,
         exited: proc.exited.then(() => ({
@@ -122,6 +175,13 @@ export function realSystem(): System {
         },
       };
     },
+    terminal: (output) => isatty(FD[output]),
+    sameOutputs() {
+      const [out, err] = [fstatSync(FD.stdout), fstatSync(FD.stderr)];
+      // One pipe (`2>&1` into it, a git hook's): a file opened twice (`1<f 2>>f`) may be two ways in, not one.
+      return (out.isFIFO() || out.isSocket()) && out.dev === err.dev && out.ino === err.ino;
+    },
+    write: (output, bytes) => writeAll(FD[output], bytes),
     stopped: () =>
       new Promise((resolve) => {
         const stop = () => {

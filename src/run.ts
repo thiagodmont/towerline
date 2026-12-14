@@ -5,9 +5,11 @@ import type { Ahead, Event } from "./api.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { starter } from "./launchd.ts";
+import { LogFile, logOf, ownLogs } from "./logs.ts";
 import type { Job, JobRequest } from "./model.ts";
 import { folder, paths } from "./paths.ts";
-import type { StopSignal, System } from "./system.ts";
+import { Pipe } from "./pipe.ts";
+import type { Output, StopSignal, System } from "./system.ts";
 
 /**
  * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
@@ -25,12 +27,14 @@ export const RUN_EXIT = {
 /** Less free space than this where the command runs, and it isn't started: a full disk would fail it anyway. */
 export const MIN_FREE_BYTES = 1024 ** 3;
 
-const USAGE = "towerline run [--name N] [--weight W] [--project P] -- <command>";
+const USAGE = "towerline run [--name N] [--weight W] [--project P] [--log] -- <command>";
 
 interface Options {
   name?: string;
   weight?: number;
   project?: string;
+  /** Keep the command's output as the job's log. */
+  log?: boolean;
   command: string[];
 }
 
@@ -44,6 +48,11 @@ export function parseRun(args: readonly string[]): Options | string {
   const flags = args.slice(0, split);
   for (let i = 0; i < flags.length; i += 2) {
     const [flag, value] = [flags[i] as string, flags[i + 1]];
+    if (flag === "--log") {
+      options.log = true;
+      i -= 1;
+      continue;
+    }
     if (flag !== "--name" && flag !== "--weight" && flag !== "--project") return `unknown option \`${flag}\``;
     if (value === undefined) return `\`${flag}\` needs a value`;
     if (flag === "--weight") {
@@ -122,6 +131,7 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     weight: options.weight ?? 1,
     targets: ["local"],
     ...(await commitOf(sys)),
+    ...(options.log ? { keepLog: true } : {}),
   };
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
   let held = await hold(dir, request, io, sys);
@@ -145,7 +155,7 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
       return 128 + signo("SIGTERM");
     case "started":
       // The command run is the one given here and checked above: the agent only gives the slot.
-      return runHeld(held, command, dir, sys, io);
+      return runHeld(held, command, dir, sys, io, options.log === true);
   }
 }
 
@@ -264,7 +274,9 @@ async function runHeld(
   dir: string,
   sys: System,
   io: Io,
+  keepLog: boolean,
 ): Promise<number> {
+  const log = keepLog ? openJobLog(held.job, dir, io) : undefined;
   // Keep reading the stream (heartbeats) while the command runs; it ends when the agent closes it or goes away.
   // Asked to stop (`towerline cancel`): the command is stopped as SIGTERM would stop it.
   const cancel: Cancel = { asked: false };
@@ -285,9 +297,20 @@ async function runHeld(
   const full = diskFull(sys);
   const ended =
     full === undefined
-      ? await runChild(command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io, cancel)
+      ? await runChild(
+          command,
+          { ...sys.env, TOWERLINE_JOB: held.job.id },
+          sys,
+          io,
+          cancel,
+          log === undefined ? undefined : { log, dir: paths(dir).logs },
+        )
       : undefined;
-  if (full !== undefined) io.err(`towerline run: ${full}\n`);
+  if (full !== undefined) {
+    io.err(`towerline run: ${full}\n`);
+    log?.note(full);
+  }
+  log?.close();
   const exitCode =
     ended === undefined ? RUN_EXIT.failed : (ended.code ?? (ended.signal === null ? RUN_EXIT.cannotRun : null));
   try {
@@ -304,6 +327,84 @@ async function runHeld(
   held.abort.abort();
   await drained;
   return ended === undefined ? RUN_EXIT.failed : exitOf(ended);
+}
+
+/**
+ * The log the agent gave the job, created: the file `logOf` names in Towerline's folder, and none other. Without one
+ * (an agent from before `--log`, a file that can't be made), the command runs all the same, and this says why.
+ */
+function openJobLog(job: Job, dir: string, io: Io): LogFile | undefined {
+  const logs = paths(dir).logs;
+  if (job.log !== logOf(logs, job.id)) {
+    io.err(
+      "towerline run: the agent keeps no log: it is from an older Towerline (`towerline agent restart`), or can't use its logs folder (its agent.log says why)\n",
+    );
+    return undefined;
+  }
+  try {
+    ownLogs(logs);
+    return LogFile.create(job.log);
+  } catch (error) {
+    io.err(`towerline run: can't keep its log (${(error as Error).message}): running it without\n`);
+    return undefined;
+  }
+}
+
+/** How long the output of a command that ended is still read: a process it left running may hold it open. */
+const DRAIN_MS = 2000;
+
+/** A command's log, and the folder its pipes are made in. */
+interface Capture {
+  log: LogFile;
+  dir: string;
+}
+
+/**
+ * The pipes a command writes to instead of this process's outputs, to be kept in its log too. A terminal is left as
+ * it is (colours, progress bars, its size), and its output isn't kept. Two outputs that go to the same place (a git
+ * hook's, `2>&1`) share one pipe, which keeps their order.
+ */
+function pipesFor({ log, dir }: Capture, sys: System): Map<Output, Pipe> {
+  const kept = (["stdout", "stderr"] as const).filter((output) => {
+    if (!sys.terminal(output)) return true;
+    log.note(`its ${output} went to a terminal, which Towerline leaves as it is: not kept here`);
+    return false;
+  });
+  const pipes = new Map<Output, Pipe>();
+  try {
+    if (kept.length === 2 && sys.sameOutputs()) {
+      const shared = Pipe.open(dir);
+      pipes.set("stdout", shared).set("stderr", shared);
+    } else for (const output of kept) pipes.set(output, Pipe.open(dir));
+  } catch (error) {
+    for (const pipe of pipes.values()) pipe.close();
+    log.note(`its output isn't kept: ${(error as Error).message}`);
+    return new Map();
+  }
+  return pipes;
+}
+
+/**
+ * Passes on what a command writes to `pipe`, as it comes, to `output` and its log. When no one reads `output` any more
+ * (a `| head` that ended), the pipe is closed: the command finds that out as it would without Towerline (SIGPIPE).
+ */
+async function pass(pipe: Pipe, output: Output, log: LogFile, sys: System, io: Io): Promise<void> {
+  try {
+    for await (const bytes of pipe.read()) {
+      log.write(bytes);
+      try {
+        await sys.write(output, bytes);
+      } catch {
+        pipe.close();
+        return;
+      }
+    }
+  } catch (error) {
+    // The command's output can't be read: it is cut off, as it would be by a reader that went away.
+    pipe.close();
+    log.note(`its output couldn't be read any more: ${(error as Error).message}`);
+    io.err(`towerline run: its output couldn't be read any more (${(error as Error).message})\n`);
+  }
 }
 
 /** Why the disk the command runs on is too full to start it, or nothing. */
@@ -351,25 +452,53 @@ async function runChild(
   sys: System,
   io: Io,
   cancel: Cancel = { asked: false },
+  capture?: Capture,
 ): Promise<{ code: number | null; signal: string | null }> {
+  const log = capture?.log;
+  const pipes = capture === undefined ? new Map<Output, Pipe>() : pipesFor(capture, sys);
+  const unique = [...new Set(pipes.values())];
   let child: ReturnType<System["spawn"]>;
   try {
-    child = sys.spawn(command, env, sys.cwd);
+    child = sys.spawn(
+      command,
+      env,
+      sys.cwd,
+      Object.fromEntries([...pipes].map(([output, pipe]) => [output, pipe.writer])),
+    );
   } catch (error) {
+    for (const pipe of unique) pipe.close();
+    log?.note(`couldn't start \`${command[0]}\`: ${(error as Error).message}`);
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
     return { code: null, signal: null };
   }
   // Set before the stream is read again: a cancel that came while it was being started is read after this.
-  cancel.stop = () => child.kill("SIGTERM");
+  // Asked to stop: what is left of its output is waited for DRAIN_MS at most, however slowly it is read.
+  let stopping = false;
+  cancel.stop = () => {
+    stopping = true;
+    child.kill("SIGTERM");
+  };
   const off = sys.onSignal((signal) => {
+    stopping = true;
     if (signal !== "SIGINT") child.kill(signal);
   });
+  // The command has its own ends now: the pipes end when its are closed.
+  for (const pipe of unique) pipe.closeWriter();
+  const passing = unique.map((pipe) =>
+    pass(pipe, pipes.get("stdout") === pipe ? "stdout" : "stderr", log as LogFile, sys, io),
+  );
   try {
     return await child.exited;
   } finally {
     off();
     // Ended: a cancel that comes now has nothing to stop (and its pid may be another process's soon).
     delete cancel.stop;
+    // What the command wrote is passed on to the end, however slowly it is read (`| less`); a process it left that
+    // holds a pipe open is waited for DRAIN_MS at most.
+    for (const pipe of unique) pipe.finish(DRAIN_MS);
+    await (stopping ? Promise.race([Promise.all(passing), Bun.sleep(DRAIN_MS)]) : Promise.all(passing));
+    for (const pipe of unique) pipe.close();
+    if (log?.stopped !== undefined) io.err(`towerline run: its log stopped early: ${log.stopped}\n`);
   }
 }
 

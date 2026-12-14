@@ -93,7 +93,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/agent/stop`       | leave once its jobs end, taking no new one; `{"restart": true}` to be started again      |
 | `GET /v1/jobs`              | every job, in the order they came; `?state=queued,running` for those in some states only |
 | `GET /v1/jobs/{id}`         | one job                                                                                  |
-| `POST /v1/jobs`             | queue a job and hold it: the response streams its events, one JSON object a line         |
+| `POST /v1/jobs`             | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log  |
 | `POST /v1/jobs/{id}/end`    | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends |
 | `POST /v1/jobs/{id}/cancel` | cancel it: a queued job at once, a running one through its run (below)                   |
 
@@ -117,6 +117,40 @@ command's code. That keeps a git hook's or a test runner's behaviour exactly as 
 
 The slot is tied to the open connection between `towerline run` and the agent: when the command ends, or the process
 is stopped or crashes, the connection closes and the slot is free. A queue can't be left stuck by a run that died.
+
+**Its log, when asked.** `towerline run --log` keeps the command's output as the job's log, for `logs` and the menu
+bar: once the terminal is gone, or for a run from a hook or an agent, it says why a job failed. It is asked for, since
+it can't leave everything as it is:
+
+- The run asks (`keepLog` in the job request); the agent names the file, `logs/<job id>.log` in Towerline's folder,
+  and gives it with the started job. The run writes it: the command runs there, not in the agent. An agent from
+  before `--log` gives none, and the command runs without one, the run saying so.
+- An output that is a terminal is left as it is (colours, progress bars, its size, Ctrl-C), and isn't kept: the log
+  says so. A pty would keep it, but would merge stdout and stderr and make the run pass on input, signals and
+  resizes. So a run typed in a terminal keeps little; one from an agent, or a hook whose output isn't a terminal,
+  keeps it all.
+- The others go to a pipe the run reads, and it passes each piece on as it came, bytes and all, to where it was going
+  and to the log. A real pipe (a FIFO, each read waiting for output off the event loop): Bun's own is a socket, which
+  Linux can't open as `/dev/stdout` and which gives no SIGPIPE. Two outputs that go to one place (a hook under git, `2>&1`) share one
+  pipe, so the log has them in order; two that go apart have a pipe each, and the log has them in the order they were
+  read, which may not be the order they were written. A reader that stops reading (`| head`) stops the command with
+  SIGPIPE, as it would without Towerline; one that is slow holds the command up as it would, while the run still hears
+  a cancel or a signal.
+- After the command ends, what it wrote is passed on to the end, however slowly it is read (`| less`). A process it
+  left running may hold the pipe open: it is waited for 2 s at most (and read 1 MB more at most), then the pipe is
+  closed, and such a process gets SIGPIPE if it writes again. A run asked to stop (`cancel`, a signal) waits 2 s at
+  most for what is left to be read.
+- Two outputs share a pipe only when they go into one pipe already. A file both go to gets a pipe each, so the file
+  may have them in another order: Towerline can't tell `> f 2>&1` (one way into it) from `1<f 2>>f` (two, one of
+  which can't write).
+- An agent that can't use its logs folder (a file, a link, another user's) serves all the same, without logs, and
+  says why in its `agent.log`; a run asking for one then says it got none.
+- Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped):
+  with the 100 kept, up to 5 GB. When a job that keeps one starts, and when the agent starts, logs older than 7 days
+  or past the newest 100 are removed, but never one a running job writes. A log that can't be written stops; the
+  command and its exit code don't change. A job shows its log's path from when it starts, before the run has made the
+  file.
+- A nested run (in a job that holds its slot) keeps none: its output is part of its job's.
 
 Before starting, `towerline run` checks free disk space and refuses, saying so, when it is nearly full (a full disk
 took down the runs above): under 1 GiB free on the disk of the folder it runs in. It checks again once it has its
@@ -187,7 +221,7 @@ was set aside for that reason.
 
 | Command                                                  | Does                                                 |
 | -------------------------------------------------------- | ---------------------------------------------------- |
-| `towerline run [--name N] [--weight W] -- <command>`     | wait for a slot, run the command, exit with its code |
+| `towerline run [--name N] [--weight W] [--log] -- <cmd>` | wait for a slot, run the command, exit with its code |
 | `towerline ls [--json]`                                  | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>` | one job                                              |
 | `towerline agent [install\|uninstall\|status]`           | the local agent                                      |
@@ -199,7 +233,7 @@ number; within one, fields are only added. `docs/samples` holds examples, which 
   lists, with its place in that target's line.
 - A job is named by its id or the start of it, when only one id starts so.
 - `logs` shows the log a target keeps: a file's contents (`--follow` until the job ends), or where it is (a URL). A
-  local job keeps none: its output stays in the terminal that ran it.
+  local job keeps one when its run was asked to (`--log`); otherwise its output went only where it was going.
 - `cancel` waits up to 10 s in all for a running job to stop, and says how it ended: `canceled`, or (exit 1) `lost`
   when its run went away first, or that it is still stopping.
 

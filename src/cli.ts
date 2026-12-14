@@ -23,9 +23,10 @@ export const EXIT = { ok: 0, error: 1, usage: 2, restart: 75 } as const;
 const HELP = `towerline: one queue for every project's CI jobs
 
 Usage:
-  towerline run [--name N] [--weight W] [--project P] -- <command>
+  towerline run [--name N] [--weight W] [--project P] [--log] -- <command>
                                                         wait for a slot, run the command here, exit with its
-                                                        code (125: Towerline failed; 127: no such command)
+                                                        code (125: Towerline failed; 127: no such command);
+                                                        --log keeps its output (but not a terminal's) as its log
   towerline ls [--json]                                 what runs and waits, by target
   towerline status <job> [--json]                       one job (its id, or the start of it)
   towerline logs <job> [--follow]                       a job's log, when its target keeps one

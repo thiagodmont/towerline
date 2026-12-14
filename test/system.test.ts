@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { realpathSync } from "node:fs";
+import { closeSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { descendants, realSystem } from "../src/system.ts";
+import { join } from "node:path";
+import { descendants, realSystem, writeAll } from "../src/system.ts";
 
 describe("the real system", () => {
   it("is this process's machine", () => {
@@ -59,6 +60,93 @@ describe("the real system, for towerline run", () => {
     expect(slow.pid).toBeGreaterThan(0);
     slow.kill("SIGTERM");
     expect(await slow.exited).toEqual({ code: null, signal: "SIGTERM" });
+  });
+
+  it("gives the outputs asked for to the files given, and says whether its own are terminals or one place", async () => {
+    const sys = realSystem();
+    const path = join(tmpdir(), `tl-sys-${process.pid}`);
+    const fd = openSync(path, "w");
+    try {
+      const child = sys.spawn(["sh", "-c", "echo out; echo err >&2"], { PATH: process.env.PATH }, sys.cwd, {
+        stdout: fd,
+        stderr: fd,
+      });
+      expect(await child.exited).toEqual({ code: 0, signal: null });
+      expect(readFileSync(path, "utf8")).toBe("out\nerr\n");
+    } finally {
+      closeSync(fd);
+      rmSync(path, { force: true });
+    }
+    await sys.write("stdout", new Uint8Array());
+    expect(sys.terminal("stdout")).toBe(process.stdout.isTTY === true);
+    expect([true, false]).toContain(sys.sameOutputs());
+    // Asked of a process whose outputs this test sets: one pipe for both (`2>&1`), a pipe each, one file for both.
+    const script = join(tmpdir(), `tl-sys-${process.pid}.ts`);
+    writeFileSync(
+      script,
+      `import { realSystem } from "${join(import.meta.dir, "..", "src", "system.ts")}";
+       const sys = realSystem();
+       console.log(JSON.stringify([sys.terminal("stdout"), sys.terminal("stderr"), sys.sameOutputs()]));`,
+    );
+    const asked = async (how: string) => {
+      const proc = Bun.spawn(["sh", "-c", `"${process.execPath}" "${script}" ${how}`], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = await new Response(proc.stdout).text();
+      await proc.exited;
+      return JSON.parse(out.trim().split("\n")[0] as string);
+    };
+    const file = join(tmpdir(), `tl-sys-out-${process.pid}`);
+    try {
+      expect(await asked("2>&1")).toEqual([false, false, true]);
+      expect(await asked("")).toEqual([false, false, false]);
+      expect(await asked(`>"${file}" 2>&1; cat "${file}"`)).toEqual([false, false, false]);
+    } finally {
+      rmSync(script, { force: true });
+      rmSync(file, { force: true });
+    }
+  });
+
+  it("writes all the bytes, however few a write takes, and waits for an output that is full for now", async () => {
+    const calls: [number, number][] = [];
+    let busy = true;
+    await writeAll(9, new Uint8Array(5), async (_fd, _bytes, at, length) => {
+      if (busy) {
+        busy = false;
+        throw Object.assign(new Error("busy"), { code: "EAGAIN" });
+      }
+      calls.push([at, length]);
+      return Math.min(2, length);
+    });
+    expect(calls).toEqual([
+      [0, 5],
+      [2, 3],
+      [4, 1],
+    ]);
+    const gone = Object.assign(new Error("gone"), { code: "EPIPE" });
+    expect(
+      writeAll(9, new Uint8Array(1), async () => {
+        throw gone;
+      }),
+    ).rejects.toBe(gone);
+  });
+
+  it("writes to its outputs, and says when no one reads them", async () => {
+    const script = `
+      import { realSystem } from "${join(import.meta.dir, "..", "src", "system.ts")}";
+      const sys = realSystem();
+      await sys.write("stdout", new TextEncoder().encode("to out\\n"));
+      await sys.write("stderr", new TextEncoder().encode("to err\\n"));
+      await Bun.sleep(300);
+      try { await sys.write("stdout", new TextEncoder().encode("x".repeat(1 << 20))); } catch (e) { await sys.write("stderr", new TextEncoder().encode(e.code + "\\n")); }
+    `;
+    const proc = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" });
+    const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("to out\n");
+    await reader.cancel();
+    await proc.exited;
+    expect(await new Response(proc.stderr).text()).toBe("to err\nEPIPE\n");
   });
 
   it("stops a shell's commands with it, not only the shell", async () => {

@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
 import { readConfig } from "./config.ts";
+import { ownLogs, pruneLogs } from "./logs.ts";
 import { type Job, type JobState, STATES } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
@@ -140,9 +141,19 @@ export function startAgent({
     const config = slots === undefined ? readConfig(p) : { slots, slotsFrom: "option" };
     // A socket left by an agent that ended without removing it: only the lock's holder may remove it.
     rmSync(p.socket, { force: true });
+    // A logs folder it can't use costs the logs, not the queue: jobs run, without one.
+    let logs: string | undefined = p.logs;
+    try {
+      ownLogs(p.logs);
+    } catch (error) {
+      console.error(`towerline agent: no job keeps a log: ${(error as Error).message}`);
+      logs = undefined;
+    }
     store = new Store(p.state);
-    const queue = new Queue(store, { slots: config.slots });
+    const queue = new Queue(store, { slots: config.slots, ...(logs === undefined ? {} : { logs }) });
     const abandoned = queue.recover();
+    // No job runs now, but the run of one found running may: its command may write its log still.
+    if (logs !== undefined) pruneLogs(logs, new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log]))));
     const startedAt = Date.now();
     const streams = new Set<() => void>();
     let stopping = false;

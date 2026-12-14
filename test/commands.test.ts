@@ -167,7 +167,7 @@ describe("towerline logs", () => {
     expect(await towerline("logs", run.job.id)).toEqual({
       code: 1,
       out: "",
-      err: `towerline logs: job \`${run.job.id}\` keeps no log: a local job's output stays in the terminal that ran it\n`,
+      err: `towerline logs: job \`${run.job.id}\` keeps no log: its output went only where it was going (\`towerline run --log\` keeps it)\n`,
     });
   });
 
@@ -202,6 +202,35 @@ describe("towerline logs", () => {
     store.end(job.id, "passed", 0);
     store.close();
     expect(await following).toEqual({ code: 0, out: "start\n✓ more\ndone \ufffd", err: "" });
+  });
+});
+
+describe("towerline logs --follow, before the log is there", () => {
+  it("waits for a waiting job to start, and for its log to be made, then follows it", async () => {
+    agent = startAgent({ dir });
+    const log = join(dir, "later.log");
+    const store = new Store(paths(dir).state);
+    try {
+      const job = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: ["mac-mini"] });
+      const following = towerline("logs", job.id, "--follow");
+      await Bun.sleep(300);
+      store.start(job.id, "mac-mini", log);
+      await Bun.sleep(300);
+      writeFileSync(log, "made\n");
+      await Bun.sleep(300);
+      store.end(job.id, "passed", 0);
+      expect(await following).toEqual({ code: 0, out: "made\n", err: "" });
+      // One that ended without its log made says so.
+      const none = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: ["mac-mini"] });
+      store.start(none.id, "mac-mini", join(dir, "never.log"));
+      store.end(none.id, "failed", 1);
+      expect(await towerline("logs", none.id, "--follow")).toMatchObject({
+        code: 1,
+        err: expect.stringContaining("isn't there"),
+      });
+    } finally {
+      store.close();
+    }
   });
 });
 

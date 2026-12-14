@@ -1,4 +1,5 @@
 import type { Ahead, Event } from "./api.ts";
+import { logOf, pruneLogs } from "./logs.ts";
 import { invalid, type Job, type JobRequest, type JobState, LocalTarget, type Target } from "./model.ts";
 import { schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
@@ -31,6 +32,9 @@ export class Queue {
   readonly #told = new Map<string, string>();
   /** Each run's token, by job: the run alone may report its job's end. */
   readonly #tokens = new Map<string, string>();
+  /** The jobs that keep their log, until they end: each gets a file in `#logs` when it starts. */
+  readonly #keepLog = new Set<string>();
+  readonly #logs: string | undefined;
   /** The running jobs asked to stop (`cancel`): their end, however it comes, is `canceled`. */
   readonly #canceling = new Set<string>();
   /** The jobs whose runs left, whose end the store couldn't keep yet: kept again before the next pass. */
@@ -45,7 +49,8 @@ export class Queue {
 
   /**
    * `onError` hears what made a scheduling pass fail (stderr by default). The queue keeps going: a failed pass is
-   * tried again after `retryMs`, then twice as long each time it fails again, up to a minute.
+   * tried again after `retryMs`, then twice as long each time it fails again, up to a minute. `logs` is the folder of
+   * the jobs' logs: without it, no job keeps one.
    */
   constructor(
     store: Store,
@@ -53,9 +58,11 @@ export class Queue {
       slots = 1,
       onError = report,
       retryMs = 1000,
-    }: { slots?: number; onError?: (error: unknown) => void; retryMs?: number } = {},
+      logs,
+    }: { slots?: number; onError?: (error: unknown) => void; retryMs?: number; logs?: string } = {},
   ) {
     this.#store = store;
+    this.#logs = logs;
     this.#onError = onError;
     this.#retryMs = retryMs;
     this.#retryIn = retryMs;
@@ -66,8 +73,27 @@ export class Queue {
       },
       // A local job runs in its run's terminal: the run stops it.
       onCancel: (job) => this.#listeners.get(job.id)?.({ event: "cancel" }),
+      logOf: (job) => this.#logOf(job),
     });
     this.#targets = [this.local];
+  }
+
+  /**
+   * Where a starting job's log goes, when it keeps one. Older logs are pruned then, but not those in use; when which
+   * those are can't be read, nothing is pruned. Pruning never fails the start: what stopped it is only said.
+   */
+  #logOf(job: Job): string | null {
+    if (this.#logs === undefined || !this.#keepLog.has(job.id)) return null;
+    const path = logOf(this.#logs, job.id);
+    try {
+      const inUse = this.#store.list("running").flatMap((j) => (j.log === null ? [] : [j.log]));
+      pruneLogs(this.#logs, new Set([...inUse, path]));
+    } catch (error) {
+      console.error(
+        `towerline agent: old logs weren't pruned: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return path;
   }
 
   /** Ends what no one is left for, from before the agent started (`Store.abandon`). */
@@ -86,6 +112,7 @@ export class Queue {
     const why = this.check(request);
     if (why !== undefined) throw new Refused(why);
     const job = this.#store.add(request);
+    if (request.keepLog === true) this.#keepLog.add(job.id);
     const token = crypto.randomUUID();
     this.#listeners.set(job.id, listen);
     this.#tokens.set(job.id, token);
@@ -117,6 +144,7 @@ export class Queue {
     this.#listeners.get(id)?.({ event: "ended", job: ended });
     this.#listeners.delete(id);
     this.#tokens.delete(id);
+    this.#keepLog.delete(id);
     this.#schedule();
     return ended;
   }
@@ -126,6 +154,7 @@ export class Queue {
     this.#listeners.delete(id);
     this.#told.delete(id);
     this.#tokens.delete(id);
+    this.#keepLog.delete(id);
     if (this.#closed) return;
     try {
       this.#depart(id);
@@ -166,6 +195,7 @@ export class Queue {
       this.#listeners.delete(id);
       this.#tokens.delete(id);
       this.#told.delete(id);
+      this.#keepLog.delete(id);
       this.#schedule();
       return canceled;
     }
@@ -270,6 +300,7 @@ export class Queue {
         // Its run is gone: it waits for no one.
         if (this.#store.get(job.id)?.state === "queued") this.#store.end(job.id, "canceled");
         this.#listeners.delete(job.id);
+        this.#keepLog.delete(job.id);
         freed = true;
         continue;
       }
