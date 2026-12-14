@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
-import { AgentClient, agentEnv, ensureAgent, ForeignSocket, selfCommand } from "../src/client.ts";
+import { AgentClient, agentEnv, ensureAgent, ForeignSocket, lasting, selfCommand } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -41,6 +41,19 @@ describe("how to start this program again", () => {
     expect(selfCommand("/$bunfs/root/towerline", "/usr/local/bin/towerline")).toEqual(["/usr/local/bin/towerline"]);
     expect(selfCommand("B:/~BUN/root/towerline.exe", "C:\\towerline.exe")).toEqual(["C:\\towerline.exe"]);
     expect(selfCommand()).toHaveLength(2);
+  });
+
+  it("is Homebrew's lasting link to the binary, not its version's folder, which an upgrade deletes", () => {
+    const keg = "/opt/homebrew/Cellar/towerline/0.1.0/bin/towerline";
+    const opt = "/opt/homebrew/opt/towerline/bin/towerline";
+    expect(selfCommand("/$bunfs/root/towerline", keg, (p) => p === opt)).toEqual([opt]);
+    // No link (a keg that isn't linked, or not Homebrew's layout): the path it runs from.
+    expect(lasting(keg, () => false)).toBe(keg);
+    expect(lasting("/home/linuxbrew/.linuxbrew/Cellar/towerline/0.2.0/bin/towerline", () => true)).toBe(
+      "/home/linuxbrew/.linuxbrew/opt/towerline/bin/towerline",
+    );
+    expect(lasting("/usr/local/bin/towerline", () => true)).toBe("/usr/local/bin/towerline");
+    expect(lasting(keg)).toBe(keg);
   });
 });
 

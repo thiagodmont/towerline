@@ -1,0 +1,163 @@
+name: Release
+
+# Releases Towerline: standalone binaries (built with Bun, no runtime needed) on this repository's Releases, and the
+# Homebrew formula that installs them in thiagodmont/homebrew-tap (`brew install thiagodmont/tap/towerline`).
+#
+# To release: on main, set the version in package.json and write its section in CHANGELOG.md (its notes), then push
+# a tag for it:
+#   git tag v0.1.0 origin/main && git push origin v0.1.0
+#
+# The secret HOMEBREW_TAP_TOKEN is a fine-grained token that can only write the contents of thiagodmont/homebrew-tap
+# (the formula's commit). The release on this repository is made with the workflow's own token.
+#
+# macOS binaries are signed ad hoc (Apple silicon runs nothing unsigned), not with a Developer ID: Towerline keeps
+# nothing in the Keychain, and Homebrew doesn't need one.
+#
+# On a pull request that changes the release, and when run by hand, it is a dry run: everything but publishing. A
+# failed release can be run again: the release's files and the formula are replaced in place.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "scripts/**", "package.json", "CHANGELOG.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # On a Mac: the macOS binaries are signed as they are built (codesign), and both are run here.
+    runs-on: macos-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: The tag is this version, on main, and the tap can be written
+        id: version
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" != "push" ]; then exit 0; fi
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME isn't package.json's version ($version)"; exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME isn't on main"; exit 1; }
+          if [ -z "$TAP_TOKEN" ]; then echo "::error::The secret HOMEBREW_TAP_TOKEN is needed to release"; exit 1; fi
+
+      - run: pnpm -s check
+      - name: Binaries, archives, checksums, the formula and the notes (scripts/build.ts)
+        run: pnpm -s build:release
+
+      # Each binary as a user runs it: its version, `ls` with no agent, and a run, which starts an agent from the
+      # binary itself. The Intel one runs under Rosetta.
+      - name: Smoke test the macOS binaries
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for target in darwin-arm64 darwin-x64; do
+            bin="dist/bin/$target/towerline"
+            run=(); if [ "$target" = darwin-x64 ]; then run=(arch -x86_64); fi
+            codesign --verify --strict "$bin"
+            test "$("${run[@]}" "$bin" --version)" = "$VERSION"
+            export TOWERLINE_HOME="$RUNNER_TEMP/tl-$target"
+            # Output kept first: grep -q stopping early would fail the step on a closed pipe (pipefail).
+            out=$("${run[@]}" "$bin" ls); grep -q "no agent runs" <<<"$out"
+            "${run[@]}" "$bin" run -- sh -c 'test -n "$TOWERLINE_JOB"'
+            out=$("${run[@]}" "$bin" ls --json); grep -q '"schema":1' <<<"$out"
+            kill "$("$bin" agent status --json | node -p 'JSON.parse(require("fs").readFileSync(0)).agent.pid')"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist/release/
+            dist/notes.md
+          retention-days: 7
+
+  linux:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: linux-x64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Check the archives, and smoke test the ${{ matrix.target }} binary
+        working-directory: ${{ runner.temp }}/release/release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          sha256sum --check checksums.txt
+          mkdir bin && tar -xzf "towerline-$VERSION-${{ matrix.target }}.tar.gz" -C bin
+          test "$(bin/towerline --version)" = "$VERSION"
+          export TOWERLINE_HOME="$RUNNER_TEMP/tl"
+          out=$(bin/towerline ls); grep -q "no agent runs" <<<"$out"
+          bin/towerline run -- sh -c 'test -n "$TOWERLINE_JOB"'
+          out=$(bin/towerline ls --json); grep -q '"schema":1' <<<"$out"
+          kill "$(bin/towerline agent status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["agent"]["pid"])')"
+          cat towerline.rb
+
+  publish:
+    needs: [build, linux]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      - name: The release, with its binaries and notes
+        working-directory: ${{ runner.temp }}/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          files=(release/towerline-*.tar.gz release/checksums.txt)
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "v$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "v$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Towerline $VERSION" --notes-file notes.md
+          fi
+
+      - name: The formula in thiagodmont/homebrew-tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tap="$RUNNER_TEMP/tap"
+          git clone --quiet "https://x-access-token:${TAP_TOKEN}@github.com/thiagodmont/homebrew-tap.git" "$tap"
+          mkdir -p "$tap/Formula"
+          cp "$RUNNER_TEMP/release/release/towerline.rb" "$tap/Formula/towerline.rb"
+          git -C "$tap" add Formula/towerline.rb
+          if git -C "$tap" diff --cached --quiet; then echo "The formula is up to date (a re-run)"; exit 0; fi
+          git -C "$tap" -c user.name="towerline release" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "towerline $VERSION"
+          git -C "$tap" push --quiet origin HEAD:main

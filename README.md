@@ -3,8 +3,28 @@
 One queue for every project's CI jobs. Towerline runs each job on this machine or on a cloud provider, reports the
 result to the pull request, and shows what is running and waiting from the command line and the menu bar.
 
-> **Status: early.** Nothing to install yet. The first part being built is the local queue: heavy jobs from many
-> projects (test suites, browser tests) take turns on one machine instead of slowing each other down until they fail.
+> **Status: early.** The local queue works: heavy jobs from many projects (test suites, browser tests) take turns on
+> one machine instead of slowing each other down until they fail. Cloud targets come next.
+
+## Install
+
+```sh
+brew install thiagodmont/tap/towerline
+```
+
+Or download a binary for macOS or Linux (arm64, x64) from the [Releases](https://github.com/thiagodmont/towerline/releases):
+it needs nothing else.
+
+## Use
+
+```sh
+towerline run -- pnpm test     # wait for a slot, run the command here, exit with its code
+towerline ls                   # what runs and waits
+towerline cancel <job>         # stop a job, waiting or running
+towerline agent install        # keep the agent running as a launchd service (macOS); it starts on demand otherwise
+```
+
+Put `towerline run --` in front of a git hook's or an agent's heavy commands, and they take turns.
 
 ## Why
 

@@ -9,3 +9,5 @@
 - The CLI: results to stdout, messages to stderr, exit codes in `EXIT` (`src/cli.ts`), `--json` stable once released.
 - Before a push the hook runs `pnpm check` (typecheck, lint, tests with coverage). Work on a branch and open a pull
   request.
+- Releases: set the version in `package.json`, write its section in `CHANGELOG.md`, merge, then push the tag
+  `v<version>` (`.github/workflows/release.yml` says what it does and needs).

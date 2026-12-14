@@ -189,8 +189,11 @@ job, its log and a cancel. What it shows and what its items do are the CLI's.
 ## Stack
 
 TypeScript on Bun, compiled to a standalone binary for each platform (`bun build --compile`). Bun has SQLite and a
-Unix-socket HTTP server built in, so the binary has no dependencies. Released to GitHub Releases, a Homebrew tap and
-npm.
+Unix-socket HTTP server built in, so the binary has no dependencies. Released to GitHub Releases and a Homebrew tap
+by a tag (`.github/workflows/release.yml`); npm later, which needs a package for each platform's binary.
+
+Homebrew runs the binary from its version's folder, which the next upgrade deletes: the agent and its launchd service
+are started from Homebrew's lasting link to it (`…/opt/towerline/bin/towerline`) instead.
 
 ## Order
 
