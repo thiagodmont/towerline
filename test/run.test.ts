@@ -498,12 +498,16 @@ describe("towerline run", () => {
 });
 
 describe("towerline run --log", () => {
-  /** A machine whose outputs this test reads: `terminals` are the ones that are terminals. */
-  function logged(terminals: string[] = []) {
+  /**
+   * A machine whose outputs this test reads: `terminals` are the ones that are terminals, and `same` says whether
+   * both go to one place.
+   */
+  function logged(terminals: string[] = [], same = false) {
     const said: Record<string, number[]> = { stdout: [], stderr: [] };
     const { sys } = machine({
       terminal: (output) => terminals.includes(output),
-      write: (output, bytes) => void said[output]?.push(...bytes),
+      sameOutputs: () => same,
+      write: async (output, bytes) => void said[output]?.push(...bytes),
     });
     const text = (output: string) => new TextDecoder().decode(new Uint8Array(said[output] ?? []));
     return { sys, text };
@@ -527,6 +531,29 @@ describe("towerline run --log", () => {
     const io = { out: (t: string) => (shown.out += t), err: (t: string) => (shown.err += t) };
     expect(await cli(["logs", job.id], io, sys)).toBe(0);
     expect(shown.out).toContain("out\n");
+  });
+
+  it("keeps the order of two outputs that go to one place, through one pipe", async () => {
+    agent = startAgent({ dir });
+    const { sys, text } = logged([], true);
+    const command = "for i in 1 2 3; do echo out$i; echo err$i >&2; done; echo x > /dev/stderr";
+    expect((await towerline(sys, "--log", "--", "sh", "-c", command)).code).toBe(0);
+    const all = "out1\nerr1\nout2\nerr2\nout3\nerr3\nx\n";
+    expect(text("stdout")).toBe(all);
+    expect(readFileSync(agent.queue.list()[0]?.log as string, "utf8")).toBe(all);
+  });
+
+  it("stops passing on what no one reads any more, as a pipe would", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine({
+      terminal: () => false,
+      sameOutputs: () => false,
+      write: async () => {
+        throw Object.assign(new Error("EPIPE"), { code: "EPIPE" });
+      },
+    });
+    const { code } = await towerline(sys, "--log", "--", "yes");
+    expect(code).toBe(141);
   });
 
   it("leaves a terminal as it is, and says in the log that its output isn't there", async () => {
@@ -661,7 +688,13 @@ describe("towerline run, as a process", () => {
     "with --log, keeps the output as it passes it on, and doesn't wait long for a process the command left running",
     async () => {
       const started = Date.now();
-      const proc = spawnRun(["--log", "--", "sh", "-c", "echo out; echo err >&2; (sleep 5; echo late) & exit 6"]);
+      const proc = spawnRun([
+        "--log",
+        "--",
+        "sh",
+        "-c",
+        "echo out > /dev/stdout; echo err > /dev/stderr; (sleep 5; echo late) & exit 6",
+      ]);
       expect(await new Response(proc.stdout).text()).toBe("out\n");
       expect(await new Response(proc.stderr).text()).toBe("err\n");
       expect(await proc.exited).toBe(6);

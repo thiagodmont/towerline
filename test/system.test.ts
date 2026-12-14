@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { realpathSync } from "node:fs";
+import { closeSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { descendants, realSystem, writeAll } from "../src/system.ts";
@@ -62,24 +62,30 @@ describe("the real system, for towerline run", () => {
     expect(await slow.exited).toEqual({ code: null, signal: "SIGTERM" });
   });
 
-  it("gives the outputs asked for to this process instead, and says whether its own are terminals", async () => {
+  it("gives the outputs asked for to the files given, and says whether its own are terminals or one place", async () => {
     const sys = realSystem();
-    const child = sys.spawn(["sh", "-c", "echo out; echo err >&2"], { PATH: process.env.PATH }, sys.cwd, {
-      stdout: true,
-      stderr: true,
-    });
-    const [out, err] = [new Response(child.stdout).text(), new Response(child.stderr).text()];
-    expect(await child.exited).toEqual({ code: 0, signal: null });
-    expect([await out, await err]).toEqual(["out\n", "err\n"]);
+    const path = join(tmpdir(), `tl-sys-${process.pid}`);
+    const fd = openSync(path, "w");
+    try {
+      const child = sys.spawn(["sh", "-c", "echo out; echo err >&2"], { PATH: process.env.PATH }, sys.cwd, {
+        stdout: fd,
+        stderr: fd,
+      });
+      expect(await child.exited).toEqual({ code: 0, signal: null });
+      expect(readFileSync(path, "utf8")).toBe("out\nerr\n");
+    } finally {
+      closeSync(fd);
+      rmSync(path, { force: true });
+    }
     expect(typeof sys.terminal("stdout")).toBe("boolean");
-    sys.write("stdout", new Uint8Array());
-    expect(sys.spawn(["true"], { PATH: process.env.PATH }, sys.cwd).stdout).toBeUndefined();
+    expect(typeof sys.sameOutputs()).toBe("boolean");
+    await sys.write("stdout", new Uint8Array());
   });
 
-  it("writes all the bytes, however few a write takes, and waits for an output that is full for now", () => {
+  it("writes all the bytes, however few a write takes, and waits for an output that is full for now", async () => {
     const calls: [number, number][] = [];
     let busy = true;
-    writeAll(9, new Uint8Array(5), (_fd, _bytes, at, length) => {
+    await writeAll(9, new Uint8Array(5), async (_fd, _bytes, at, length) => {
       if (busy) {
         busy = false;
         throw Object.assign(new Error("busy"), { code: "EAGAIN" });
@@ -93,21 +99,21 @@ describe("the real system, for towerline run", () => {
       [4, 1],
     ]);
     const gone = Object.assign(new Error("gone"), { code: "EPIPE" });
-    expect(() =>
-      writeAll(9, new Uint8Array(1), () => {
+    expect(
+      writeAll(9, new Uint8Array(1), async () => {
         throw gone;
       }),
-    ).toThrow(gone);
+    ).rejects.toBe(gone);
   });
 
   it("writes to its outputs, and says when no one reads them", async () => {
     const script = `
       import { realSystem } from "${join(import.meta.dir, "..", "src", "system.ts")}";
       const sys = realSystem();
-      sys.write("stdout", new TextEncoder().encode("to out\\n"));
-      sys.write("stderr", new TextEncoder().encode("to err\\n"));
+      await sys.write("stdout", new TextEncoder().encode("to out\\n"));
+      await sys.write("stderr", new TextEncoder().encode("to err\\n"));
       await Bun.sleep(300);
-      try { sys.write("stdout", new TextEncoder().encode("x".repeat(1 << 20))); } catch (e) { sys.write("stderr", new TextEncoder().encode(e.code + "\\n")); }
+      try { await sys.write("stdout", new TextEncoder().encode("x".repeat(1 << 20))); } catch (e) { await sys.write("stderr", new TextEncoder().encode(e.code + "\\n")); }
     `;
     const proc = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" });
     const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();

@@ -13,8 +13,9 @@ Each release's notes are its section here; the release workflow publishes them.
 - `towerline agent status` says when the agent is leaving, when it is another version than the CLI, and whether
   launchd's agent is the one serving.
 - `towerline run --log` keeps the command's output as its job's log, for `towerline logs` (and `--follow`) and
-  `status`, while it still goes where it was going. A terminal is left as it is and its output isn't kept. Logs are
-  private files in Towerline's folder (`logs/`), 50 MB at most each, kept for 7 days and the newest 100.
+  `status`, while it still goes where it was going, in order when stdout and stderr go to one place. A terminal is
+  left as it is and its output isn't kept. Logs are private files in Towerline's folder (`logs/`), 50 MB at most
+  each, kept for 7 days and the newest 100.
 - API v1: `POST /v1/agent/stop`; `GET /v1/agent` says `launchd` and `leaving`; a job request may ask `keepLog`.
 
 ## 0.1.0

@@ -127,15 +127,22 @@ it can't leave everything as it is:
   before `--log` gives none, and the command runs without one, the run saying so.
 - An output that is a terminal is left as it is (colours, progress bars, its size, Ctrl-C), and isn't kept: the log
   says so. A pty would keep it, but would merge stdout and stderr and make the run pass on input, signals and
-  resizes. The others reach the run instead, through a socket Bun makes, and it passes each piece on as it came,
-  bytes and all, to where it was going and to the log. A reader that closes early (`| head`) gets the command an
-  error (`EPIPE`) where a pipe would have stopped it with SIGPIPE.
-- After the command ends, its output is read for 2 s more: a process it left running may hold it open, and what it
-  writes after that isn't kept or passed on.
-- Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped).
-  When a job that keeps one starts, and when the agent starts, logs older than 7 days or past the newest 100 are
-  removed, but never one a running job writes. A log that can't be written stops; the command and its exit code
-  don't change.
+  resizes. So a run typed in a terminal keeps little; one from an agent, or a hook whose output isn't a terminal,
+  keeps it all.
+- The others go to a pipe the run reads, and it passes each piece on as it came, bytes and all, to where it was going
+  and to the log. A real pipe (a FIFO, read as it fills): Bun's own is a socket, which Linux can't open as
+  `/dev/stdout` and which gives no SIGPIPE. Two outputs that go to one place (a hook under git, `2>&1`) share one
+  pipe, so the log has them in order; two that go apart have a pipe each, and the log has them in the order they were
+  read, which may not be the order they were written. A reader that stops reading (`| head`) stops the command with
+  SIGPIPE, as it would without Towerline; one that is slow holds the command up as it would, while the run still hears
+  a cancel or a signal.
+- After the command ends, its output is read for 2 s more: a process it left running may hold it open. After that
+  the pipe is closed, and such a process gets SIGPIPE if it writes again.
+- Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped):
+  with the 100 kept, up to 5 GB. When a job that keeps one starts, and when the agent starts, logs older than 7 days
+  or past the newest 100 are removed, but never one a running job writes. A log that can't be written stops; the
+  command and its exit code don't change. A job shows its log's path from when it starts, before the run has made the
+  file.
 - A nested run (in a job that holds its slot) keeps none: its output is part of its job's.
 
 Before starting, `towerline run` checks free disk space and refuses, saying so, when it is nearly full (a full disk

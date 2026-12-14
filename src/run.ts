@@ -8,7 +8,8 @@ import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import type { Job, JobRequest } from "./model.ts";
 import { folder, paths } from "./paths.ts";
-import type { Output, Piped, StopSignal, System } from "./system.ts";
+import { Pipe } from "./pipe.ts";
+import type { Output, StopSignal, System } from "./system.ts";
 
 /**
  * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
@@ -296,7 +297,14 @@ async function runHeld(
   const full = diskFull(sys);
   const ended =
     full === undefined
-      ? await runChild(command, { ...sys.env, TOWERLINE_JOB: held.job.id }, sys, io, cancel, log)
+      ? await runChild(
+          command,
+          { ...sys.env, TOWERLINE_JOB: held.job.id },
+          sys,
+          io,
+          cancel,
+          log === undefined ? undefined : { log, dir: paths(dir).logs },
+        )
       : undefined;
   if (full !== undefined) {
     io.err(`towerline run: ${full}\n`);
@@ -343,28 +351,51 @@ function openJobLog(job: Job, dir: string, io: Io): LogFile | undefined {
 /** How long the output of a command that ended is still read: a process it left running may hold it open. */
 const DRAIN_MS = 2000;
 
+/** A command's log, and the folder its pipes are made in. */
+interface Capture {
+  log: LogFile;
+  dir: string;
+}
+
 /**
- * Copies a command's output where it was going, and into its log, as it comes. When no one reads it any more (a
- * `| head` that ended), the copying stops and the command finds that out as it would without Towerline.
+ * The pipes a command writes to instead of this process's outputs, to be kept in its log too. A terminal is left as
+ * it is (colours, progress bars, its size), and its output isn't kept. Two outputs that go to the same place (a git
+ * hook's, `2>&1`) share one pipe, which keeps their order.
  */
-function tee(stream: ReadableStream<Uint8Array>, output: Output, log: LogFile, sys: System) {
-  const reader = stream.getReader();
-  const done = (async () => {
+function pipesFor({ log, dir }: Capture, sys: System): Map<Output, Pipe> {
+  const kept = (["stdout", "stderr"] as const).filter((output) => {
+    if (!sys.terminal(output)) return true;
+    log.note(`its ${output} went to a terminal, which Towerline leaves as it is: not kept here`);
+    return false;
+  });
+  const pipes = new Map<Output, Pipe>();
+  try {
+    if (kept.length === 2 && sys.sameOutputs()) {
+      const shared = Pipe.open(dir);
+      pipes.set("stdout", shared).set("stderr", shared);
+    } else for (const output of kept) pipes.set(output, Pipe.open(dir));
+  } catch (error) {
+    for (const pipe of pipes.values()) pipe.close();
+    log.note(`its output isn't kept: ${(error as Error).message}`);
+    return new Map();
+  }
+  return pipes;
+}
+
+/**
+ * Passes on what a command writes to `pipe`, as it comes, to `output` and its log. When no one reads `output` any more
+ * (a `| head` that ended), the pipe is closed: the command finds that out as it would without Towerline (SIGPIPE).
+ */
+async function pass(pipe: Pipe, output: Output, log: LogFile, sys: System): Promise<void> {
+  for await (const bytes of pipe.read()) {
+    log.write(bytes);
     try {
-      for (let next = await reader.read(); !next.done; next = await reader.read()) {
-        log.write(next.value);
-        try {
-          sys.write(output, next.value);
-        } catch {
-          await reader.cancel();
-          return;
-        }
-      }
+      await sys.write(output, bytes);
     } catch {
-      // Stopped (below).
+      pipe.close();
+      return;
     }
-  })();
-  return { done, stop: () => reader.cancel().catch(() => {}) };
+  }
 }
 
 /** Why the disk the command runs on is too full to start it, or nothing. */
@@ -412,20 +443,21 @@ async function runChild(
   sys: System,
   io: Io,
   cancel: Cancel = { asked: false },
-  log?: LogFile,
+  capture?: Capture,
 ): Promise<{ code: number | null; signal: string | null }> {
-  // Kept: what isn't a terminal. A terminal is left as it is (colours, progress bars, its size), so its output isn't.
-  const piped: Piped = {};
-  for (const output of ["stdout", "stderr"] as const) {
-    if (log === undefined) break;
-    if (sys.terminal(output))
-      log.note(`its ${output} went to a terminal, which Towerline leaves as it is: not kept here`);
-    else piped[output] = true;
-  }
+  const log = capture?.log;
+  const pipes = capture === undefined ? new Map<Output, Pipe>() : pipesFor(capture, sys);
+  const unique = [...new Set(pipes.values())];
   let child: ReturnType<System["spawn"]>;
   try {
-    child = sys.spawn(command, env, sys.cwd, piped);
+    child = sys.spawn(
+      command,
+      env,
+      sys.cwd,
+      Object.fromEntries([...pipes].map(([output, pipe]) => [output, pipe.writer])),
+    );
   } catch (error) {
+    for (const pipe of unique) pipe.close();
     log?.note(`couldn't start \`${command[0]}\`: ${(error as Error).message}`);
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
     return { code: null, signal: null };
@@ -435,22 +467,20 @@ async function runChild(
   const off = sys.onSignal((signal) => {
     if (signal !== "SIGINT") child.kill(signal);
   });
-  const tees =
-    log === undefined
-      ? []
-      : (["stdout", "stderr"] as const).flatMap((output) => {
-          const stream = child[output];
-          return stream === undefined ? [] : [tee(stream, output, log, sys)];
-        });
+  // The command has its own ends now: the pipes end when its are closed.
+  for (const pipe of unique) pipe.closeWriter();
+  const passing = unique.map((pipe) =>
+    pass(pipe, pipes.get("stdout") === pipe ? "stdout" : "stderr", log as LogFile, sys),
+  );
   try {
     return await child.exited;
   } finally {
     off();
     // Ended: a cancel that comes now has nothing to stop (and its pid may be another process's soon).
     delete cancel.stop;
-    if (tees.length > 0) {
-      await Promise.race([Promise.all(tees.map((t) => t.done)), Bun.sleep(DRAIN_MS)]);
-      await Promise.all(tees.map((t) => t.stop()));
+    if (passing.length > 0) {
+      await Promise.race([Promise.all(passing), Bun.sleep(DRAIN_MS)]);
+      for (const pipe of unique) pipe.close();
     }
     if (log?.stopped !== undefined) io.err(`towerline run: its log stopped early: ${log.stopped}\n`);
   }
