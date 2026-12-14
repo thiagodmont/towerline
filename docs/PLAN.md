@@ -225,6 +225,7 @@ was set aside for that reason.
 | `towerline ls [--json]`                                  | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>` | one job                                              |
 | `towerline agent [install\|uninstall\|status]`           | the local agent                                      |
+| `towerline menu [--stop]`                                | Towerline's icon in the macOS menu bar               |
 
 Results go to stdout, messages to stderr. `--json` is stable: the menu bar draws it. Its shapes carry a `schema`
 number; within one, fields are only added. `docs/samples` holds examples, which the tests check the CLI still gives.
@@ -241,6 +242,25 @@ number; within one, fields are only added. `docs/samples` holds examples, which 
 
 A small Swift helper that only draws `towerline ls --json`: a count of running and waiting jobs, and a menu with each
 job, its log and a cancel. What it shows and what its items do are the CLI's.
+
+- `towerline menu` starts it (`towerline-menubar`, in `menubar/`), detached, on Towerline's folder: one per folder, a
+  lock there (`menubar.lock`) keeping a second from drawing. `menubar.json` says its pid and version: `towerline menu`
+  leaves one of its own version, replaces another's (after an upgrade), and `--stop` takes it out; its menu quits
+  it too. Nothing starts it otherwise: not a run, not the agent, not a login item.
+- It calls towerline as the CLI was called (Homebrew's `opt` link, which outlasts an upgrade), with the agent's
+  environment. It asks `towerline ls --json` when Towerline's state changes (it watches `state.db` and its WAL), when
+  its menu opens, and every 15 s; `ls` starts no agent, so with none it says so and waits.
+- The icon: a stack, and beside it how many run, then how many wait (`2·3`); a warning sign when `ls` fails or speaks
+  a schema it doesn't know ("run `towerline menu` again"). VoiceOver reads it.
+- The menu, by target: each job (project › name; running for how long and where, or waiting and its place in line).
+  A job's log opens in a text editor (`open -t`), never by what its name says it is; a URL only when it is https.
+  Cancel runs `towerline cancel`; for a running job it asks first, Don't cancel the default. Job names are shown as
+  text, control characters as `?`.
+- A job that ended is gone from the menu, as from `ls`: its log with it (`towerline logs <job>` still has it).
+- Found beside the binary (an archive), in its Homebrew keg's `libexec`, or `TOWERLINE_MENUBAR`. The release builds it
+  universal (Apple silicon and Intel), signed ad hoc as the CLI is, in both macOS archives. Its test: it draws
+  `docs/samples/ls*.json` and its own samples as `menubar/test/describe.txt` says (`menubar/build.sh --check`: CI on
+  macOS, the pre-push hook on a Mac, the release on each archive).
 
 ## Stack
 

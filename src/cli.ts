@@ -3,6 +3,7 @@ import type { AgentInfo } from "./api.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command } from "./commands.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
+import { menu } from "./menu.ts";
 import { folder, paths } from "./paths.ts";
 import { run } from "./run.ts";
 import { realSystem, type System } from "./system.ts";
@@ -37,6 +38,8 @@ Usage:
   towerline agent restart                               restart the agent once its jobs end (new runs wait for
                                                         it): after a change to config.json, for instance
   towerline agent install | uninstall                   start the agent with your session, or stop (macOS)
+  towerline menu [--stop]                               Towerline's icon in the menu bar: what runs and waits,
+                                                        each job's log, cancel (macOS)
   towerline --version                                   this version
 
 `;
@@ -57,6 +60,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
     return command(first, args.slice(1), io, sys);
   }
   if (first === "agent") return agent(args.slice(1), io, sys);
+  if (first === "menu") return menu(args.slice(1), io, sys);
   io.err(`towerline: unknown command \`${first}\`: see \`towerline --help\`\n`);
   return EXIT.usage;
 }

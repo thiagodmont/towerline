@@ -79,9 +79,12 @@ describe("status", () => {
         "started    4 min 59 s ago, on local",
         "ended      1 min 0 s ago",
         "exit code  0",
-        "log        none: its output went only where it was going (`towerline run --log` keeps it)",
+        "log        /Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
         "",
       ].join("\n"),
+    );
+    expect(statusText({ ...passed, log: null }, now)).toContain(
+      "log        none: its output went only where it was going (`towerline run --log` keeps it)\n",
     );
     expect(statusText(running, now)).toContain("state      running, for 4 min 59 s\n");
     const waiting = jobs[1] as Job;

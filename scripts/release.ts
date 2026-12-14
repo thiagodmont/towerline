@@ -53,6 +53,8 @@ ${at("linux-x64", "      ")}    end
 
   def install
     bin.install "towerline"
+    # The menu bar icon's helper (\`towerline menu\`), off the PATH.
+    libexec.install "towerline-menubar" if OS.mac?
   end
 
   def caveats
@@ -62,6 +64,7 @@ ${at("linux-x64", "      ")}    end
       After an upgrade the agent restarts into the new version once nothing runs or waits.
       One from 0.1.0 doesn't: once \`towerline ls\` shows nothing, run \`towerline agent install\`
       again if you installed it with 0.1.0, else \`towerline agent restart\`.
+      To see what runs and waits in the menu bar (macOS): towerline menu
     EOS
   end
 

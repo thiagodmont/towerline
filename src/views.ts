@@ -26,6 +26,8 @@ export interface LsJob {
   since: number;
   /** A queued job's place in its target's line, from 1; nothing for a running one. */
   position: number | null;
+  /** Where its log is (a file's path, a URL), once it runs and keeps one (`towerline run --log`). */
+  log: string | null;
 }
 
 /** A target, with what runs on it and what waits for it. */
@@ -99,6 +101,7 @@ function lsJob(job: Job, position: number | null): LsJob {
     startedAt: job.startedAt,
     since: running ? (job.startedAt ?? job.createdAt) : job.createdAt,
     position,
+    log: job.log,
   };
 }
 

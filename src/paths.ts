@@ -36,6 +36,12 @@ export interface Paths {
   config: string;
   /** The jobs' logs, one file each (`towerline run --log`). */
   logs: string;
+  /** The menu bar helper that runs: its pid and version (`towerline menu`). */
+  menubar: string;
+  /** What the menu bar helper says. */
+  menubarLog: string;
+  /** Held by the one menu bar helper that runs. */
+  menubarLock: string;
 }
 
 export function paths(dir: string): Paths {
@@ -47,6 +53,9 @@ export function paths(dir: string): Paths {
     log: join(dir, "agent.log"),
     config: join(dir, "config.json"),
     logs: join(dir, "logs"),
+    menubar: join(dir, "menubar.json"),
+    menubarLog: join(dir, "menubar.log"),
+    menubarLock: join(dir, "menubar.lock"),
   };
 }
 
@@ -74,7 +83,17 @@ export function ownFolder(p: Paths): void {
     );
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
-  for (const file of [p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config]) {
+  for (const file of [
+    p.state,
+    `${p.state}-wal`,
+    `${p.state}-shm`,
+    p.lock,
+    p.log,
+    p.config,
+    p.menubar,
+    p.menubarLog,
+    p.menubarLock,
+  ]) {
     const st = lstatSync(file, { throwIfNoEntry: false });
     if (st !== undefined && (!st.isFile() || st.uid !== me)) {
       throw new Error(`\`${file}\` isn't a file of yours (a link, or another user's): remove it`);
@@ -83,15 +102,15 @@ export function ownFolder(p: Paths): void {
 }
 
 /**
- * Opens the agent's log to append to, in a folder `ownFolder` checked: not through a link, and only when it is a file
- * of the user's. Says the file descriptor.
+ * Opens the agent's log (or another of its folder's, `path`) to append to, in a folder `ownFolder` checked: not
+ * through a link, and only when it is a file of the user's. Says the file descriptor.
  */
-export function openLog(p: Paths): number {
-  const fd = openSync(p.log, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+export function openLog(p: Paths, path: string = p.log): number {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   const st = fstatSync(fd);
   if (!st.isFile() || st.uid !== process.getuid?.()) {
     closeSync(fd);
-    throw new Error(`\`${p.log}\` isn't a file of yours: remove it`);
+    throw new Error(`\`${path}\` isn't a file of yours: remove it`);
   }
   return fd;
 }

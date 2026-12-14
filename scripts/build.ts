@@ -3,7 +3,7 @@
  * formula and the release notes. `pnpm build:release`; the release workflow runs it.
  */
 
-import { copyFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { $ } from "bun";
 import pkg from "../package.json" with { type: "json" };
@@ -25,6 +25,14 @@ const owner =
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(join(dist, "release"), { recursive: true });
+
+// The menu bar icon's helper (menubar/): one universal binary, in both macOS archives. Only a Mac has swiftc: the
+// release workflow builds there.
+const helper = join(dist, "menubar", "towerline-menubar");
+if (process.platform === "darwin") {
+  await $`${join(root, "menubar", "build.sh")} --universal`.env({ ...process.env, OUT: join(dist, "menubar") }).quiet();
+} else console.warn("no menu bar helper (no swiftc here): don't release this build");
+
 const sums = {} as Record<Target, string>;
 for (const target of TARGETS) {
   const dir = join(dist, "bin", target);
@@ -39,9 +47,14 @@ for (const target of TARGETS) {
     } else console.warn(`${target}: not signed again (no codesign here): don't release this build`);
   }
   copyFileSync(join(root, "LICENSE"), join(dir, "LICENSE"));
-  for (const name of ["towerline", "LICENSE"]) utimesSync(join(dir, name), epoch, epoch);
+  const files = ["towerline", "LICENSE"];
+  if (target.startsWith("darwin") && existsSync(helper)) {
+    copyFileSync(helper, join(dir, "towerline-menubar"));
+    files.push("towerline-menubar");
+  }
+  for (const name of files) utimesSync(join(dir, name), epoch, epoch);
   const file = join(dist, "release", archive(version, target));
-  await $`tar --format ustar ${owner} -cf - -C ${dir} towerline LICENSE | gzip -n -9 > ${file}`;
+  await $`tar --format ustar ${owner} -cf - -C ${dir} ${files} | gzip -n -9 > ${file}`;
   sums[target] = new Bun.CryptoHasher("sha256").update(readFileSync(file)).digest("hex");
   console.log(`${archive(version, target)}  ${sums[target]}`);
 }

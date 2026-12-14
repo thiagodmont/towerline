@@ -16,6 +16,10 @@ Each release's notes are its section here; the release workflow publishes them.
   `status`, while it still goes where it was going, in order when stdout and stderr go to one place. A terminal is
   left as it is and its output isn't kept. Logs are private files in Towerline's folder (`logs/`), 50 MB at most
   each, kept for 7 days and the newest 100.
+- `towerline menu` puts Towerline's icon in the macOS menu bar: how many jobs run and wait, and a menu with each
+  job, where and for how long, its log and a cancel. `--stop` takes it out. It ships in the macOS archives and the
+  formula (`towerline-menubar`).
+- `towerline ls --json` says each job's `log`.
 - API v1: `POST /v1/agent/stop`; `GET /v1/agent` says `launchd` and `leaving`; a job request may ask `keepLog`.
 
 ## 0.1.0

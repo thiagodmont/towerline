@@ -1,0 +1,68 @@
+## ls-idle.json
+icon: - · Towerline: nothing runs or waits
+  Towerline 0.1.0
+  ---
+  local: 0 of 2 slots in use
+  Nothing runs or waits
+  ---
+  Quit Towerline's menu bar icon
+
+## ls-no-agent.json
+icon: - · Towerline: no agent runs
+  No agent runs: nothing runs or waits
+  ---
+  Quit Towerline's menu bar icon
+
+## ls.json
+icon: "1·2" · Towerline: 1 running, 2 waiting
+  Towerline 0.1.0
+  ---
+  local: 1 of 2 slots in use
+  web › e2e
+      running for 1 min 59 s on local
+      Open its log → open -t /Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log
+      Cancel… (asks first) → towerline cancel jmxm8fcg7613925b0
+  api › unit
+      waiting for 1 min 0 s, 1st in line
+      (no log)
+      Cancel → towerline cancel jmxm8fcot0cce706e
+  cli › test
+      waiting for 50 s, 2nd in line
+      (no log)
+      Cancel → towerline cancel jmxm8fd1a2b3c4d5e
+  ---
+  Quit Towerline's menu bar icon
+
+## newer-schema.json
+icon: - · Towerline: This Towerline is newer than its menu bar icon: run `towerline menu` again
+  This Towerline is newer than its menu bar icon: run `towerline menu` again
+  ---
+  Quit Towerline's menu bar icon
+
+## not-an-answer.json
+icon: - · Towerline: towerline ls --json said something that isn't its answer
+  towerline ls --json said something that isn't its answer
+  ---
+  Quit Towerline's menu bar icon
+
+## older-towerline-and-a-cloud-target.json
+icon: "2·1" · Towerline: 2 running, 1 waiting
+  Towerline 0.1.0
+  ---
+  local: 1 of 1 slot in use
+  web?[2J › e2e?rm -rf
+      running for 3 min 0 s on local
+      (no log)
+      Cancel… (asks first) → towerline cancel j1
+  ---
+  github
+  api › a name long enough to be cut short in the menu, so that it doesn't make the men…
+      running for 1 min 20 s on github
+      Open its log → https://github.com/o/r/actions/runs/1
+      Cancel… (asks first) → towerline cancel j2
+  api › lint
+      waiting for 10 s, 1st in line
+      (no log)
+      Cancel → towerline cancel j3
+  ---
+  Quit Towerline's menu bar icon
