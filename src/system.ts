@@ -35,7 +35,7 @@ export interface System {
   ): Child;
   /** Whether this process's `output` is a terminal. */
   terminal(output: Output): boolean;
-  /** Whether this process's two outputs go to the same place (one pipe, one file). */
+  /** Whether this process's two outputs go into one pipe. */
   sameOutputs(): boolean;
   /**
    * Writes `bytes` to this process's `output`, all of them, without holding up the rest of the process meanwhile;
@@ -178,7 +178,8 @@ export function realSystem(): System {
     terminal: (output) => isatty(FD[output]),
     sameOutputs() {
       const [out, err] = [fstatSync(FD.stdout), fstatSync(FD.stderr)];
-      return out.dev === err.dev && out.ino === err.ino;
+      // One pipe (`2>&1` into it, a git hook's): a file opened twice (`1<f 2>>f`) may be two ways in, not one.
+      return (out.isFIFO() || out.isSocket()) && out.dev === err.dev && out.ino === err.ino;
     },
     write: (output, bytes) => writeAll(FD[output], bytes),
     stopped: () =>

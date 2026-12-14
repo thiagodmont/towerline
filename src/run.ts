@@ -472,8 +472,14 @@ async function runChild(
     return { code: null, signal: null };
   }
   // Set before the stream is read again: a cancel that came while it was being started is read after this.
-  cancel.stop = () => child.kill("SIGTERM");
+  // Asked to stop: what is left of its output is waited for DRAIN_MS at most, however slowly it is read.
+  let stopping = false;
+  cancel.stop = () => {
+    stopping = true;
+    child.kill("SIGTERM");
+  };
   const off = sys.onSignal((signal) => {
+    stopping = true;
     if (signal !== "SIGINT") child.kill(signal);
   });
   // The command has its own ends now: the pipes end when its are closed.
@@ -490,7 +496,7 @@ async function runChild(
     // What the command wrote is passed on to the end, however slowly it is read (`| less`); a process it left that
     // holds a pipe open is waited for DRAIN_MS at most.
     for (const pipe of unique) pipe.finish(DRAIN_MS);
-    await Promise.all(passing);
+    await (stopping ? Promise.race([Promise.all(passing), Bun.sleep(DRAIN_MS)]) : Promise.all(passing));
     for (const pipe of unique) pipe.close();
     if (log?.stopped !== undefined) io.err(`towerline run: its log stopped early: ${log.stopped}\n`);
   }

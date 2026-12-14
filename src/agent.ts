@@ -152,8 +152,8 @@ export function startAgent({
     store = new Store(p.state);
     const queue = new Queue(store, { slots: config.slots, ...(logs === undefined ? {} : { logs }) });
     const abandoned = queue.recover();
-    // Nothing runs now: no log is in use.
-    if (logs !== undefined) pruneLogs(logs, new Set());
+    // No job runs now, but the run of one found running may: its command may write its log still.
+    if (logs !== undefined) pruneLogs(logs, new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log]))));
     const startedAt = Date.now();
     const streams = new Set<() => void>();
     let stopping = false;

@@ -130,15 +130,18 @@ it can't leave everything as it is:
   resizes. So a run typed in a terminal keeps little; one from an agent, or a hook whose output isn't a terminal,
   keeps it all.
 - The others go to a pipe the run reads, and it passes each piece on as it came, bytes and all, to where it was going
-  and to the log. A real pipe (a FIFO, read as it fills): Bun's own is a socket, which Linux can't open as
-  `/dev/stdout` and which gives no SIGPIPE. Two outputs that go to one place (a hook under git, `2>&1`) share one
+  and to the log. A real pipe (a FIFO, each read waiting for output off the event loop): Bun's own is a socket, which
+  Linux can't open as `/dev/stdout` and which gives no SIGPIPE. Two outputs that go to one place (a hook under git, `2>&1`) share one
   pipe, so the log has them in order; two that go apart have a pipe each, and the log has them in the order they were
   read, which may not be the order they were written. A reader that stops reading (`| head`) stops the command with
   SIGPIPE, as it would without Towerline; one that is slow holds the command up as it would, while the run still hears
   a cancel or a signal.
 - After the command ends, what it wrote is passed on to the end, however slowly it is read (`| less`). A process it
-  left running may hold the pipe open: that is read for 2 s more at most (and 1 MB past them), then the pipe is
-  closed, and such a process gets SIGPIPE if it writes again.
+  left running may hold the pipe open: it is waited for 2 s at most (and read 1 MB more at most), then the pipe is
+  closed, and such a process gets SIGPIPE if it writes again. A run asked to stop (`cancel`, a signal) waits 2 s at
+  most for what is left to be read.
+- Two outputs share a pipe only when they go into one pipe already: a file opened twice (`1<f 2>>f`) may be two
+  ways into it, so it gets a pipe each.
 - An agent that can't use its logs folder (a file, a link, another user's) serves all the same, without logs, and
   says why in its `agent.log`; a run asking for one then says it got none.
 - Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped):

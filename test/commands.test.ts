@@ -205,6 +205,35 @@ describe("towerline logs", () => {
   });
 });
 
+describe("towerline logs --follow, before the log is there", () => {
+  it("waits for a waiting job to start, and for its log to be made, then follows it", async () => {
+    agent = startAgent({ dir });
+    const log = join(dir, "later.log");
+    const store = new Store(paths(dir).state);
+    try {
+      const job = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: ["mac-mini"] });
+      const following = towerline("logs", job.id, "--follow");
+      await Bun.sleep(300);
+      store.start(job.id, "mac-mini", log);
+      await Bun.sleep(300);
+      writeFileSync(log, "made\n");
+      await Bun.sleep(300);
+      store.end(job.id, "passed", 0);
+      expect(await following).toEqual({ code: 0, out: "made\n", err: "" });
+      // One that ended without its log made says so.
+      const none = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: ["mac-mini"] });
+      store.start(none.id, "mac-mini", join(dir, "never.log"));
+      store.end(none.id, "failed", 1);
+      expect(await towerline("logs", none.id, "--follow")).toMatchObject({
+        code: 1,
+        err: expect.stringContaining("isn't there"),
+      });
+    } finally {
+      store.close();
+    }
+  });
+});
+
 describe("towerline cancel", () => {
   it("cancels a waiting job at once: its run hears it", async () => {
     agent = startAgent({ dir });

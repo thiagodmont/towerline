@@ -72,32 +72,44 @@ function status({ args, io }: Call, job: Job): number {
  * `towerline logs <job>`: the log its target keeps: a file's contents (followed until the job ends, with
  * `--follow`), or where it is. A local job keeps one only when its run was asked to (`towerline run --log`).
  */
-async function logs({ args, io, client }: Call, job: Job): Promise<number> {
-  if (job.log === null) {
+async function logs({ args, io, client }: Call, given: Job): Promise<number> {
+  const follow = args.includes("--follow") || args.includes("-f");
+  const again = async (job: Job) => {
+    await Bun.sleep(250);
+    return (await answer<{ job: Job }>(client, "GET", `/v1/jobs/${encodeURIComponent(job.id)}`)).job;
+  };
+  let job = given;
+  // Followed, a job that waits has no log yet, and one that just started may not have made it yet: wait for them.
+  while (
+    follow &&
+    (job.state === "queued" || (job.state === "running" && job.log?.startsWith("/") && !existsSync(job.log)))
+  ) {
+    job = await again(job);
+  }
+  const log = job.log;
+  if (log === null) {
     io.err(`towerline logs: job \`${job.id}\` keeps no log: ${NO_LOG}\n`);
     return EXIT.error;
   }
-  if (!job.log.startsWith("/")) {
-    io.out(`${job.log}\n`);
+  if (!log.startsWith("/")) {
+    io.out(`${log}\n`);
     return EXIT.ok;
   }
-  if (!existsSync(job.log)) {
-    io.err(`towerline logs: job \`${job.id}\`'s log \`${job.log}\` isn't there\n`);
+  if (!existsSync(log)) {
+    io.err(`towerline logs: job \`${job.id}\`'s log \`${log}\` isn't there\n`);
     return EXIT.error;
   }
-  const follow = args.includes("--follow") || args.includes("-f");
   let at = 0;
   // One decoder throughout: a character the writer had only partly written when read is finished by the next read.
   const decoder = new TextDecoder();
-  for (let current = job; ; ) {
-    at = copy(job.log, at, io, decoder);
-    if (!follow || FINAL.has(current.state)) {
+  for (;;) {
+    at = copy(log, at, io, decoder);
+    if (!follow || FINAL.has(job.state)) {
       const rest = decoder.decode();
       if (rest !== "") io.out(rest);
       return EXIT.ok;
     }
-    await Bun.sleep(250);
-    current = (await answer<{ job: Job }>(client, "GET", `/v1/jobs/${encodeURIComponent(job.id)}`)).job;
+    job = await again(job);
   }
 }
 

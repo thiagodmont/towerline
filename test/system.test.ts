@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { closeSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { descendants, realSystem, writeAll } from "../src/system.ts";
@@ -80,28 +80,32 @@ describe("the real system, for towerline run", () => {
     await sys.write("stdout", new Uint8Array());
     expect(sys.terminal("stdout")).toBe(process.stdout.isTTY === true);
     expect([true, false]).toContain(sys.sameOutputs());
-    // Asked of a process whose outputs this test sets: a file both, then a file and a pipe.
-    const script = `
-      import { realSystem } from "${join(import.meta.dir, "..", "src", "system.ts")}";
-      const sys = realSystem();
-      console.log(JSON.stringify([sys.terminal("stdout"), sys.terminal("stderr"), sys.sameOutputs()]));
-    `;
-    const asked = async (stderr: "same" | "pipe") => {
-      const out = join(tmpdir(), `tl-sys-out-${process.pid}`);
-      const fd = openSync(out, "w");
-      try {
-        const proc = Bun.spawn([process.execPath, "-e", script], {
-          stdio: ["ignore", fd, stderr === "same" ? fd : "pipe"],
-        });
-        await proc.exited;
-        return JSON.parse(readFileSync(out, "utf8"));
-      } finally {
-        closeSync(fd);
-        rmSync(out, { force: true });
-      }
+    // Asked of a process whose outputs this test sets: one pipe for both (`2>&1`), a pipe each, one file for both.
+    const script = join(tmpdir(), `tl-sys-${process.pid}.ts`);
+    writeFileSync(
+      script,
+      `import { realSystem } from "${join(import.meta.dir, "..", "src", "system.ts")}";
+       const sys = realSystem();
+       console.log(JSON.stringify([sys.terminal("stdout"), sys.terminal("stderr"), sys.sameOutputs()]));`,
+    );
+    const asked = async (how: string) => {
+      const proc = Bun.spawn(["sh", "-c", `"${process.execPath}" "${script}" ${how}`], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = await new Response(proc.stdout).text();
+      await proc.exited;
+      return JSON.parse(out.trim().split("\n")[0] as string);
     };
-    expect(await asked("same")).toEqual([false, false, true]);
-    expect(await asked("pipe")).toEqual([false, false, false]);
+    const file = join(tmpdir(), `tl-sys-out-${process.pid}`);
+    try {
+      expect(await asked("2>&1")).toEqual([false, false, true]);
+      expect(await asked("")).toEqual([false, false, false]);
+      expect(await asked(`>"${file}" 2>&1; cat "${file}"`)).toEqual([false, false, false]);
+    } finally {
+      rmSync(script, { force: true });
+      rmSync(file, { force: true });
+    }
   });
 
   it("writes all the bytes, however few a write takes, and waits for an output that is full for now", async () => {

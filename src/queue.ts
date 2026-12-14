@@ -78,12 +78,19 @@ export class Queue {
     this.#targets = [this.local];
   }
 
-  /** Where a starting job's log goes, when it keeps one; older logs are pruned then, but not those in use. */
+  /**
+   * Where a starting job's log goes, when it keeps one. Older logs are pruned then, but not those in use; when which
+   * those are can't be read, none is. Pruning never fails the start.
+   */
   #logOf(job: Job): string | null {
     if (this.#logs === undefined || !this.#keepLog.has(job.id)) return null;
     const path = logOf(this.#logs, job.id);
-    const inUse = this.#store.list("running").flatMap((j) => (j.log === null ? [] : [j.log]));
-    pruneLogs(this.#logs, new Set([...inUse, path]));
+    try {
+      const inUse = this.#store.list("running").flatMap((j) => (j.log === null ? [] : [j.log]));
+      pruneLogs(this.#logs, new Set([...inUse, path]));
+    } catch (error) {
+      this.#onError(error);
+    }
     return path;
   }
 
@@ -291,6 +298,7 @@ export class Queue {
         // Its run is gone: it waits for no one.
         if (this.#store.get(job.id)?.state === "queued") this.#store.end(job.id, "canceled");
         this.#listeners.delete(job.id);
+        this.#keepLog.delete(job.id);
         freed = true;
         continue;
       }

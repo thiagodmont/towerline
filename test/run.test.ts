@@ -558,10 +558,27 @@ describe("towerline run --log", () => {
         passed += bytes.length;
       },
     });
-    const size = 300 * 1024;
+    // Less than a pipe holds: the command has ended, with all of it written, before the reader reads.
+    const size = 12_000;
     expect((await towerline(sys, "--log", "--", "sh", "-c", `head -c ${size} /dev/zero`)).code).toBe(0);
     expect(passed).toBe(size);
     expect(statSync(agent.queue.list()[0]?.log as string).size).toBe(size);
+  }, 15_000);
+
+  it("ends a canceled job soon, though no one reads what is left of its output", async () => {
+    agent = startAgent({ dir });
+    const { sys } = machine({
+      terminal: () => false,
+      sameOutputs: () => false,
+      write: () => new Promise(() => {}),
+    });
+    const running = towerline(sys, "--log", "--", "yes");
+    await until(() => agent?.queue.list()[0]?.state === "running");
+    const started = Date.now();
+    await agent.queue.cancel(agent.queue.list()[0]?.id as string);
+    expect((await running).code).toBe(143);
+    expect(Date.now() - started).toBeLessThan(4500);
+    expect(agent.queue.list()[0]?.state).toBe("canceled");
   }, 15_000);
 
   it("serves without logs when its logs folder can't be used, and says so", async () => {
