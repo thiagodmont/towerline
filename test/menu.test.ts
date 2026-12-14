@@ -16,26 +16,48 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A Mac on Towerline's folder `dir`, whose `ps` says `comm` runs for any pid. */
+/** The processes `ps` knows on the made-up Mac, by pid: what each is. */
+let procs: Map<number, string>;
+
+/**
+ * A Mac on Towerline's folder `dir`, whose `ps` says pid 7 is `comm` (the helper `menubar.json` may name). A started
+ * helper is pid 4242, and stays unless `stays` is false; a killed one goes unless `goes` is false.
+ */
 function mac(comm = HELPER, change: Partial<System> = {}): System {
+  procs = new Map(comm === "" ? [] : [[7, comm]]);
   return {
     ...realSystem(),
     platform: "darwin",
     env: { TOWERLINE_HOME: dir, TOWERLINE_MENUBAR: "/opt/helper", PATH: "/bin" },
     self: ["/usr/local/bin/towerline"],
-    exec: async () => ({ code: comm === "" ? 1 : 0, out: `${comm}\n`, err: "" }),
+    exec: async (command) => {
+      const found = procs.get(Number(command[2]));
+      return { code: found === undefined ? 1 : 0, out: found === undefined ? "" : `${found}\n`, err: "" };
+    },
     ...change,
   };
 }
 
-async function towerline(sys: System, args: string[], started: unknown[][] = [], killed: number[] = []) {
+async function towerline(
+  sys: System,
+  args: string[],
+  started: unknown[][] = [],
+  killed: number[] = [],
+  { stays = true, goes = true } = {},
+) {
   const said = { out: "", err: "" };
   const code = await menu(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys, {
     start: async (...given) => {
       started.push(given);
+      if (stays) procs.set(4242, `/opt/${HELPER}`);
       return 4242;
     },
-    kill: (pid) => void killed.push(pid),
+    kill: (pid) => {
+      killed.push(pid);
+      if (goes) procs.delete(pid);
+    },
+    waitMs: 100,
+    settleMs: 1,
   });
   return { code, ...said };
 }
@@ -69,6 +91,34 @@ describe("towerline menu", () => {
     expect(err).toStartWith("towerline menu: replacing the icon of Towerline 0.0.1\n");
     expect(killed).toEqual([7]);
     expect(started).toHaveLength(1);
+  });
+
+  it("says when the one it replaces doesn't go, or the new one doesn't stay", async () => {
+    writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 7, version: "0.0.1" }));
+    const started: unknown[][] = [];
+    expect(await towerline(mac(), [], started, [], { goes: false })).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("the icon of Towerline 0.0.1 didn't go (pid 7)"),
+    });
+    expect(started).toEqual([]);
+    expect(await towerline(mac(""), [], started, [], { stays: false })).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("the icon didn't stay in the menu bar: see"),
+    });
+    expect(shown()).toEqual({ pid: 7, version: "0.0.1" });
+    // Another `towerline menu` put one there meanwhile.
+    const sys = mac("");
+    const io = { out: () => {}, err: () => {} };
+    const raced = await menu([], io, sys, {
+      start: async () => {
+        procs.set(9, HELPER);
+        writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 9, version: VERSION }));
+        return 4242;
+      },
+      settleMs: 1,
+    });
+    expect(raced).toBe(0);
+    expect(shown()).toEqual({ pid: 9, version: VERSION });
   });
 
   it("starts one again when the pid it kept is no helper's any more, or unreadable", async () => {
@@ -119,7 +169,11 @@ describe("towerline menu, for real", () => {
   it("starts a helper on its own and stops it", async () => {
     const helper = join(dir, "helper");
     writeFileSync(helper, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
-    const sys = mac(HELPER, { env: { TOWERLINE_HOME: dir, TOWERLINE_MENUBAR: helper, PATH: "/bin:/usr/bin" } });
+    // `ps` names any pid the helper: the stand-in is a script.
+    const sys = mac(HELPER, {
+      env: { TOWERLINE_HOME: dir, TOWERLINE_MENUBAR: helper, PATH: "/bin:/usr/bin" },
+      exec: async () => ({ code: 0, out: `${HELPER}\n`, err: "" }),
+    });
     const io = { out: () => {}, err: () => {} };
     expect(await menu([], io, sys)).toBe(0);
     const { pid } = shown();

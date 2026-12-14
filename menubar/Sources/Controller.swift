@@ -23,7 +23,11 @@ final class Controller: NSObject, NSMenuDelegate {
   /// Shows the icon, unless another already does for this folder: then this one quits.
   func start() {
     lock = open("\(folder)/menubar.lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    if lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0 { exit(0) }
+    if lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0 {
+      FileHandle.standardError.write(Data("towerline-menubar: another icon is drawn for \(folder): leaving\n".utf8))
+      exit(0)
+    }
+    FileHandle.standardError.write(Data("towerline-menubar: drawing for \(folder) (pid \(getpid()))\n".utf8))
     menu.delegate = self
     item.menu = menu
     draw()
