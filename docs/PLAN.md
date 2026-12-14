@@ -70,13 +70,15 @@ again.
   no job comes in that its stop would lose. A run that comes after is refused (503), and waits for the next agent.
   Asked to leave (`POST /v1/agent/stop`: `towerline agent restart`, `install`, `uninstall`), it drains: it takes no
   new job, and the runs that come wait, while the jobs it has end. To be started again, it exits with 75: launchd
-  starts its service again on any exit but 0; started on demand, the next run starts the next one.
+  starts its service again on any exit but 0 (after a second: `ThrottleInterval`, 10 s by default, would keep the
+  runs waiting); started on demand, the next run starts the next one.
 - **Upgrades.** A compiled agent watches its program (the path it is started again with, Homebrew's `opt` link for
   one) every 30 s. Once that changed and says another version (`--version`), the agent restarts into it when nothing
   runs or waits, taking jobs meanwhile. A program that doesn't run (half copied) is left until it changes again.
   `towerline agent status` says when the agent is leaving, and when it is another version than the CLI.
-- **launchd's agent serves.** `towerline agent install` hands over first (the agent serving leaves once its jobs end),
-  loads the service, and checks that the agent serving is launchd's (`AgentInfo.launchd`): one a run started in
+- **launchd's agent serves.** `towerline agent install` hands over first (the agent serving leaves once its jobs end;
+  the service's file is out of the way meanwhile, so a run that comes starts an agent of its own, not the service's,
+  which the bootout would stop), loads the service, and checks that the agent serving is launchd's (`AgentInfo.launchd`): one a run started in
   between hands over too. A service whose agent doesn't answer is taken out again, and the one installed before put
   back, checked the same way. Once installed, the CLI starts the agent through launchd (`launchctl kickstart`), so the
   agent serving is the service's.
@@ -157,7 +159,9 @@ The details of `towerline run`:
   new job: `ls` shows it, to cancel again. Telling the two apart would need the agent to keep why a job was canceled.
   An agent that is never idle never restarts into an upgrade (it takes jobs while it waits for a pause): `towerline
   agent restart` drains it. An agent from 0.1.0 can't be asked to leave: `agent restart` and `install` stop one that
-  has no job (SIGTERM), and a job that comes in that instant is lost; one with jobs is left alone, saying so.
+  has no job (SIGTERM), and a job that comes in that instant is lost; one with jobs is left alone, saying so. A
+  service installed by 0.1.0 doesn't tell its agent it is launchd's: `towerline agent install` again updates it
+  (`agent status` says so).
 
 ## Cloud targets (later)
 

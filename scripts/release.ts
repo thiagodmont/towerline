@@ -60,7 +60,8 @@ ${at("linux-x64", "      ")}    end
       The agent starts on demand. To keep it running as a launchd service (macOS):
         towerline agent install
       After an upgrade the agent restarts into the new version once nothing runs or waits.
-      One from 0.1.0 doesn't: run \`towerline agent restart\` once \`towerline ls\` shows nothing.
+      One from 0.1.0 doesn't: once \`towerline ls\` shows nothing, run \`towerline agent install\`
+      again if you installed it with 0.1.0, else \`towerline agent restart\`.
     EOS
   end
 

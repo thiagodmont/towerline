@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
+import { plist, plistPath } from "../src/launchd.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { realSystem, type System } from "../src/system.ts";
@@ -278,6 +279,11 @@ describe("towerline agent", () => {
     await running.stop();
     running = undefined;
     expect((await agentCall(sys, "status")).out).toContain("launchd: installed\n");
+    // Installed by 0.1.0: its agent can't say it is launchd's, and only installing again updates it.
+    writeFileSync(plistPath(home), plist(sys.self, paths(dir).log));
+    expect((await agentCall(sys, "status")).out).toContain(
+      "launchd: installed by Towerline 0.1.0: `towerline agent install` again, to update it\n",
+    );
   });
 
   it("says what install and uninstall wait for: the agent's jobs, before it hands over", async () => {

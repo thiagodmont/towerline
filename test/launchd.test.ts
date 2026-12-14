@@ -9,6 +9,7 @@ import {
   installed,
   LABEL,
   LAUNCHD_ENV,
+  marked,
   plist,
   plistPath,
   serves,
@@ -80,6 +81,7 @@ describe("the launchd service", () => {
     );
     expect(text).toContain("<key>RunAtLoad</key>\n  <true/>");
     expect(text).toContain("<key>SuccessfulExit</key>\n    <false/>");
+    expect(text).toContain("<key>ThrottleInterval</key>\n  <integer>1</integer>");
     expect(text).toContain("<key>StandardErrorPath</key>\n  <string>/d/agent.log</string>");
     expect(text).not.toContain("EnvironmentVariables");
     expect(plist(["/t"], "/l", { TOWERLINE_HOME: "/x<y" })).toContain(
@@ -105,6 +107,10 @@ describe("the launchd service", () => {
     expect((await client().info())?.launchd).toBe(true);
     expect(serves(sys, folder())).toBe(true);
     expect(serves(sys, join(home, "elsewhere"))).toBe(false);
+    expect(marked(sys)).toBe(true);
+    // One installed by 0.1.0 doesn't tell its agent it is launchd's.
+    writeFileSync(plistPath(home), plist(sys.self, paths(folder()).log));
+    expect(marked(sys)).toBe(false);
   });
 
   it("carries TOWERLINE_HOME when it was set", async () => {
@@ -151,7 +157,8 @@ describe("the launchd service", () => {
     const job = await holdJob(paths(folder()).socket);
     const uninstalling = uninstall(sys, folder());
     await Bun.sleep(30);
-    expect(existsSync(plistPath(home))).toBe(true);
+    // Meanwhile a run starts an agent of its own, not the service's, which the bootout would stop.
+    expect(serves(sys, folder())).toBe(false);
     await job.end();
     expect(await uninstalling).toContain("uninstalled");
     expect(await client().info()).toBeUndefined();
@@ -315,6 +322,12 @@ describe("the launchd service", () => {
       );
       expect(ran).toEqual([]);
       expect(existsSync(plistPath(home))).toBe(false);
+      // Installed before: its file is put back as it was.
+      mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+      writeFileSync(plistPath(home), "before");
+      await expect(install(sys, folder())).rejects.toThrow("is from before 0.2.0");
+      expect(readFileSync(plistPath(home), "utf8")).toBe("before");
+      rmSync(plistPath(home));
       jobs = 0;
       const installing = install(sys, folder());
       await sleeper.exited;
@@ -340,6 +353,14 @@ describe("the launchd service", () => {
     await start(folder(), [join(home, "missing")]);
     expect(ran).toEqual([["launchctl", "kickstart", "gui/501/dev.towerline.agent"]]);
     expect((await client().info())?.launchd).toBe(true);
+    // launchd says it started it, but its agent doesn't answer: started here.
+    const { sys: silent } = mac(0, {}, false);
+    await client().request("POST", "/v1/agent/stop");
+    for (let i = 0; i < 200 && (await client().info()) !== undefined; i++) await Bun.sleep(5);
+    await expect(starter(silent, 50)(folder(), [join(home, "missing")])).rejects.toThrow("couldn't start the agent");
+    // launchd holds it back past the time given: started here.
+    const slow = starter({ ...sys, exec: () => new Promise(() => {}) }, 20);
+    await expect(slow(folder(), [join(home, "missing")])).rejects.toThrow("couldn't start the agent");
     // launchd refuses: started here.
     const refusing = starter({ ...sys, exec: async () => ({ code: 113, out: "", err: "no such service" }) });
     await expect(refusing(folder(), [join(home, "missing")])).rejects.toThrow("couldn't start the agent");

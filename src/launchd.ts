@@ -33,7 +33,10 @@ export function plistPath(home: string): string {
   return join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
 }
 
-/** The launchd job: `towerline agent`, started with the session, started again only when it crashed. */
+/**
+ * The launchd job: `towerline agent`, started with the session, started again only when it crashed or left to be
+ * (exit code 75): after a second, not launchd's usual ten, so a restart doesn't keep the runs waiting.
+ */
 export function plist(program: readonly string[], log: string, env: Readonly<Record<string, string>> = {}): string {
   const strings = (values: readonly string[]) => values.map((v) => `    <string>${xml(v)}</string>`).join("\n");
   const vars = Object.entries(env);
@@ -62,6 +65,8 @@ ${vars.map(([k, v]) => `    <key>${xml(k)}</key>\n    <string>${xml(v)}</string>
     <key>SuccessfulExit</key>
     <false/>
   </dict>
+  <key>ThrottleInterval</key>
+  <integer>1</integer>
   <key>StandardOutPath</key>
   <string>${xml(log)}</string>
   <key>StandardErrorPath</key>
@@ -94,15 +99,49 @@ export function serves(sys: System, dir: string): boolean {
   return readFileSync(plistPath(sys.home), "utf8").includes(`<string>${xml(paths(dir).log)}</string>`);
 }
 
+/** Whether the service installed says so to its agent (`LAUNCHD_ENV`): one installed by 0.1.0 doesn't. */
+export function marked(sys: System): boolean {
+  return installed(sys) && readFileSync(plistPath(sys.home), "utf8").includes(`<key>${LAUNCHD_ENV}</key>`);
+}
+
 /**
  * How the CLI starts the agent of `dir` (`ensureAgent`): through launchd when its service is that agent, so the agent
- * serving is the service's; else (or when launchd doesn't start it) here.
+ * serving is the service's; else here. Here too when launchd doesn't start it, or its agent doesn't answer within
+ * `launchdMs`.
  */
-export function starter(sys: System): (dir: string, self: readonly string[]) => Promise<void> {
+export function starter(sys: System, launchdMs = 2000): (dir: string, self: readonly string[]) => Promise<void> {
   return async (dir, self) => {
-    if (serves(sys, dir) && (await sys.exec(["launchctl", "kickstart", target(sys)])).code === 0) return;
+    if (serves(sys, dir)) {
+      // launchd may hold it back a while (a service started again too soon): not past `launchdMs`.
+      const kicked = await Promise.race([
+        sys.exec(["launchctl", "kickstart", target(sys)]),
+        Bun.sleep(launchdMs).then(() => undefined),
+      ]);
+      if (kicked?.code === 0 && (await answers(new AgentClient(paths(dir).socket), launchdMs)) === undefined) return;
+    }
     await spawnAgent(dir, self);
   };
+}
+
+/**
+ * Has the agent serving leave once its jobs end (`stopAgent`), with the service's file out of the way meanwhile: a run
+ * that comes then starts an agent of its own, not the service's, which the bootout that follows would stop with the
+ * job it took. The file is put back when the agent can't be asked to leave.
+ */
+async function handOver(
+  sys: System,
+  client: AgentClient,
+  previous: string | undefined,
+  say: (text: string) => void,
+): Promise<void> {
+  const path = plistPath(sys.home);
+  rmSync(path, { force: true });
+  try {
+    await stopAgent(client, { restart: false, say });
+  } catch (error) {
+    if (previous !== undefined) writeFileSync(path, previous);
+    throw error;
+  }
 }
 
 /**
@@ -129,10 +168,10 @@ export async function install(
   const env = { [LAUNCHD_ENV]: "1", ...(sys.env.TOWERLINE_HOME ? { TOWERLINE_HOME: dir } : {}) };
   const previous = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   const client = new AgentClient(paths(dir).socket);
-  await stopAgent(client, { restart: false, say });
-  writeFileSync(path, plist(sys.self, paths(dir).log, env));
+  await handOver(sys, client, previous, say);
   // Installed before: take the old one out first (it may not be loaded, which is fine).
   await sys.exec(["launchctl", "bootout", target(sys)]);
+  writeFileSync(path, plist(sys.self, paths(dir).log, env));
   const loaded = await load(sys, path, retryMs);
   const failed =
     loaded === undefined ? await launchdServes(sys, client, dir, waitMs) : `launchctl couldn't load it: ${loaded}`;
@@ -205,13 +244,15 @@ export async function uninstall(sys: System, dir: string, { say = () => {} }: Se
   macOnly(sys);
   const path = plistPath(sys.home);
   if (!existsSync(path)) return "not installed: nothing to do";
-  if (serves(sys, dir)) await stopAgent(new AgentClient(paths(dir).socket), { restart: false, say });
+  const previous = readFileSync(path, "utf8");
+  if (serves(sys, dir)) await handOver(sys, new AgentClient(paths(dir).socket), previous, say);
+  else rmSync(path, { force: true });
   const out = await sys.exec(["launchctl", "bootout", target(sys)]);
   // bootout fails when the service isn't loaded, which is fine; not when it is still there.
   if (out.code !== 0 && (await sys.exec(["launchctl", "print", target(sys)])).code === 0) {
+    writeFileSync(path, previous);
     throw new Error(`launchctl couldn't unload it: ${said(out)}; it is still installed (${path})`);
   }
-  rmSync(path, { force: true });
   return `uninstalled: the agent no longer starts with your session (removed ${path})`;
 }
 
