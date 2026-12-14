@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HELPER, helperPath, menu, spawnHelper } from "../src/menu.ts";
@@ -166,6 +166,19 @@ describe("towerline menu", () => {
     expect(failing).toBe(1);
     expect(said.err).toBe("towerline menu: no such file\n");
   });
+
+  it("refuses its files when one is a link, before reading or starting anything", async () => {
+    for (const file of [paths(dir).menubar, paths(dir).menubarLog, paths(dir).menubarLock]) {
+      symlinkSync(join(dir, "elsewhere"), file);
+      const started: unknown[][] = [];
+      expect(await towerline(mac(), [], started)).toMatchObject({
+        code: 1,
+        err: `towerline menu: \`${file}\` isn't a file of yours (a link, or another user's): remove it\n`,
+      });
+      expect(started).toEqual([]);
+      rmSync(file);
+    }
+  });
 });
 
 describe("towerline menu, with a real process (`ps` made up)", () => {
@@ -209,10 +222,18 @@ describe("towerline menu --stop, with a helper that went meanwhile", () => {
     writeFileSync(paths(dir).menubar, JSON.stringify({ pid: gone.pid, version: VERSION }));
     expect(await menu(["--stop"], io, sys)).toBe(0);
     expect(existsSync(paths(dir).menubar)).toBe(false);
-    // pid 1 is launchd's: not this user's to stop.
-    writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 1, version: VERSION }));
-    expect(await menu(["--stop"], io, sys)).toBe(1);
-    expect(said.err).toContain("EPERM");
+    // A process not this user's to stop: said, and no signal is sent for real.
+    const kill = spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("kill() failed: EPERM: operation not permitted"), { code: "EPERM" });
+    });
+    try {
+      writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 4243, version: VERSION }));
+      expect(await menu(["--stop"], io, sys)).toBe(1);
+      expect(said.err).toContain("EPERM");
+      expect(kill).toHaveBeenCalledWith(4243, "SIGTERM");
+    } finally {
+      kill.mockRestore();
+    }
   });
 });
 

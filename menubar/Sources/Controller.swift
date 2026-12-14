@@ -194,11 +194,15 @@ final class Controller: NSObject, NSMenuDelegate {
       let answer = run(command)
       DispatchQueue.main.async {
         self.ask()
-        // Not canceled (still stopping, gone, or towerline failed): say what it said.
+        // Not canceled (still stopping, ended otherwise, gone, or towerline failed): say what it said. How it ended is
+        // its answer's last line; why it failed, its last message.
         if answer.code != 0 {
+          let outcome = String(decoding: answer.out, as: UTF8.self)
+            .split(separator: "\n").last.map(String.init) ?? ""
+          let said = !outcome.isEmpty ? outcome : !answer.err.isEmpty ? answer.err : "towerline cancel ended with \(answer.code)"
           let alert = NSAlert()
           alert.messageText = "\(job.title) wasn't canceled"
-          alert.informativeText = printable(answer.err.isEmpty ? "towerline cancel ended with \(answer.code)" : answer.err, max: 300)
+          alert.informativeText = printable(said, max: 300)
           NSApp.activate(ignoringOtherApps: true)
           alert.runModal()
         }
