@@ -4,8 +4,12 @@ import { join } from "node:path";
 /** The system's `mkfifo`, by its path: not one found on PATH. */
 const MKFIFO = ["/usr/bin/mkfifo", "/bin/mkfifo"].find((path) => existsSync(path)) ?? "/usr/bin/mkfifo";
 
-/** How long a pipe with nothing in it waits before it is read again. */
+/**
+ * How long a pipe with nothing in it waits before it is read again: 10 ms after output, then longer while it stays
+ * empty, up to 100 ms, so a quiet command doesn't keep waking the run.
+ */
 const POLL_MS = 10;
+const POLL_MAX_MS = 100;
 
 /**
  * How much a pipe that is finishing is still read once past its deadline: more than any pipe holds, so what the
@@ -28,12 +32,18 @@ export class Pipe {
   #deadline: number | undefined;
   #pastDeadline = 0;
 
-  private constructor(reader: number, writer: number) {
+  readonly #read: typeof readSync;
+
+  private constructor(reader: number, writer: number, read: typeof readSync) {
     this.#reader = reader;
     this.writer = writer;
+    this.#read = read;
   }
 
-  static open(dir: string, mkfifo: string = MKFIFO): Pipe {
+  static open(
+    dir: string,
+    { mkfifo = MKFIFO, read = readSync }: { mkfifo?: string; read?: typeof readSync } = {},
+  ): Pipe {
     const where = mkdtempSync(join(dir, ".pipe-"));
     try {
       const path = join(where, "pipe");
@@ -42,7 +52,7 @@ export class Pipe {
       // The reader first, without waiting for a writer; then the writer, which finds it.
       const reader = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
       try {
-        return new Pipe(reader, openSync(path, constants.O_WRONLY | constants.O_NOFOLLOW));
+        return new Pipe(reader, openSync(path, constants.O_WRONLY | constants.O_NOFOLLOW), read);
       } catch (error) {
         closeSync(reader);
         throw error;
@@ -70,15 +80,19 @@ export class Pipe {
   /** What the command writes, each piece as it comes, until the pipe ends, finishes or is closed. */
   async *read(): AsyncGenerator<Uint8Array> {
     const buffer = Buffer.alloc(64 * 1024);
-    while (!this.#closed) {
+    for (let wait = POLL_MS; !this.#closed; ) {
       let read: number;
       try {
-        read = readSync(this.#reader, buffer, 0, buffer.length, null);
+        read = this.#read(this.#reader, buffer, 0, buffer.length, null);
       } catch (error) {
-        if ((error as { code?: unknown }).code !== "EAGAIN" || this.#late()) return;
-        await Bun.sleep(POLL_MS);
+        // Anything but an empty pipe is a failure to read, which the caller says.
+        if ((error as { code?: unknown }).code !== "EAGAIN") throw error;
+        if (this.#late()) return;
+        await Bun.sleep(wait);
+        wait = Math.min(wait * 2, POLL_MAX_MS);
         continue;
       }
+      wait = POLL_MS;
       if (read === 0) return;
       yield new Uint8Array(buffer.subarray(0, read));
       if (this.#late()) {

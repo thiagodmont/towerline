@@ -14,6 +14,9 @@ import { join } from "node:path";
 /** A log stops growing here: the rest of the output still goes where it went, but isn't kept. */
 export const LOG_CAP = 50 * 1024 ** 2;
 
+/** What is kept of a log's cap for the note that says it stopped. */
+const NOTE_ROOM = 256;
+
 /** Logs older than this are removed, and so are those past the newest `KEEP_LOGS`. */
 export const LOG_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 export const KEEP_LOGS = 100;
@@ -75,7 +78,8 @@ export class LogFile {
   /** Adds `bytes` as they are; past the cap, a line saying so, and nothing after. */
   write(bytes: Uint8Array): void {
     if (this.#stopped !== undefined) return;
-    const room = this.#cap - this.#size;
+    // Room is kept for the note that says where the log stopped: the file is never larger than the cap.
+    const room = this.#cap - NOTE_ROOM - this.#size;
     if (bytes.length <= room) return this.#put(bytes);
     this.#put(bytes.subarray(0, room));
     const full = `it reached ${Math.round(this.#cap / 1024 ** 2)} MB`;
@@ -85,7 +89,11 @@ export class LogFile {
 
   /** A line of Towerline's own, on a line of its own. */
   note(text: string): void {
-    this.#put(new TextEncoder().encode(`${this.#midLine ? "\n" : ""}[towerline] ${text}\n`));
+    this.#put(this.#line(text));
+  }
+
+  #line(text: string): Uint8Array {
+    return new TextEncoder().encode(`${this.#midLine ? "\n" : ""}[towerline] ${text}\n`);
   }
 
   close(): void {

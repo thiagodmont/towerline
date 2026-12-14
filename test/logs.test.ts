@@ -59,11 +59,10 @@ describe("a job's log", () => {
     log.write(bytes("more"));
     log.close();
     const kept = readFileSync(path, "utf8");
-    expect(
-      kept.endsWith(
-        "bc\n[towerline] the log stops here: it reached 2 MB; the rest of the output went only where it was going\n",
-      ),
-    ).toBe(true);
+    expect(kept).toEndWith(
+      "a\n[towerline] the log stops here: it reached 2 MB; the rest of the output went only where it was going\n",
+    );
+    expect(statSync(path).size).toBeLessThanOrEqual(2 * 1024 ** 2);
     expect(log.stopped).toBe("it reached 2 MB");
   });
 

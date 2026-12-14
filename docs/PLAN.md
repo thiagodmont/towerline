@@ -93,7 +93,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/agent/stop`       | leave once its jobs end, taking no new one; `{"restart": true}` to be started again      |
 | `GET /v1/jobs`              | every job, in the order they came; `?state=queued,running` for those in some states only |
 | `GET /v1/jobs/{id}`         | one job                                                                                  |
-| `POST /v1/jobs`             | queue a job and hold it: the response streams its events; `keepLog` asks for a log file  |
+| `POST /v1/jobs`             | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log  |
 | `POST /v1/jobs/{id}/end`    | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends |
 | `POST /v1/jobs/{id}/cancel` | cancel it: a queued job at once, a running one through its run (below)                   |
 

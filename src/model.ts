@@ -131,11 +131,11 @@ export class LocalTarget implements Target {
     this.#runs.set(job.id, { state: "running" });
     try {
       await this.#hooks.onStart?.(job);
+      return { log: this.#hooks.logOf?.(job) ?? null };
     } catch (error) {
       this.#runs.delete(job.id);
       throw error;
     }
-    return { log: this.#hooks.logOf?.(job) ?? null };
   }
 
   async status(job: Job): Promise<Status> {

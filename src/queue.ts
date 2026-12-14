@@ -186,6 +186,7 @@ export class Queue {
       this.#listeners.delete(id);
       this.#tokens.delete(id);
       this.#told.delete(id);
+      this.#keepLog.delete(id);
       this.#schedule();
       return canceled;
     }

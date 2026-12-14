@@ -388,15 +388,22 @@ function pipesFor({ log, dir }: Capture, sys: System): Map<Output, Pipe> {
  * Passes on what a command writes to `pipe`, as it comes, to `output` and its log. When no one reads `output` any more
  * (a `| head` that ended), the pipe is closed: the command finds that out as it would without Towerline (SIGPIPE).
  */
-async function pass(pipe: Pipe, output: Output, log: LogFile, sys: System): Promise<void> {
-  for await (const bytes of pipe.read()) {
-    log.write(bytes);
-    try {
-      await sys.write(output, bytes);
-    } catch {
-      pipe.close();
-      return;
+async function pass(pipe: Pipe, output: Output, log: LogFile, sys: System, io: Io): Promise<void> {
+  try {
+    for await (const bytes of pipe.read()) {
+      log.write(bytes);
+      try {
+        await sys.write(output, bytes);
+      } catch {
+        pipe.close();
+        return;
+      }
     }
+  } catch (error) {
+    // The command's output can't be read: it is cut off, as it would be by a reader that went away.
+    pipe.close();
+    log.note(`its output couldn't be read any more: ${(error as Error).message}`);
+    io.err(`towerline run: its output couldn't be read any more (${(error as Error).message})\n`);
   }
 }
 
@@ -472,7 +479,7 @@ async function runChild(
   // The command has its own ends now: the pipes end when its are closed.
   for (const pipe of unique) pipe.closeWriter();
   const passing = unique.map((pipe) =>
-    pass(pipe, pipes.get("stdout") === pipe ? "stdout" : "stderr", log as LogFile, sys),
+    pass(pipe, pipes.get("stdout") === pipe ? "stdout" : "stderr", log as LogFile, sys, io),
   );
   try {
     return await child.exited;

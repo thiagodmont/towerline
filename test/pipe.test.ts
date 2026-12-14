@@ -62,9 +62,19 @@ describe("a command's pipe", () => {
     }
   });
 
+  it("says when what is in it can't be read", async () => {
+    const pipe = Pipe.open(dir, {
+      read: () => {
+        throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      },
+    });
+    expect(all(pipe)).rejects.toThrow("EIO");
+    pipe.close();
+  });
+
   it("says why it can't be made", () => {
     expect(() => Pipe.open(join(dir, "none"))).toThrow();
-    expect(() => Pipe.open(dir, "/usr/bin/false")).toThrow("`mkfifo` failed");
+    expect(() => Pipe.open(dir, { mkfifo: "/usr/bin/false" })).toThrow("`mkfifo` failed");
     expect(readdirSync(dir)).toEqual([]);
   });
 });

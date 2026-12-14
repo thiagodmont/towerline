@@ -77,9 +77,31 @@ describe("the real system, for towerline run", () => {
       closeSync(fd);
       rmSync(path, { force: true });
     }
-    expect(typeof sys.terminal("stdout")).toBe("boolean");
-    expect(typeof sys.sameOutputs()).toBe("boolean");
     await sys.write("stdout", new Uint8Array());
+    expect(sys.terminal("stdout")).toBe(process.stdout.isTTY === true);
+    expect([true, false]).toContain(sys.sameOutputs());
+    // Asked of a process whose outputs this test sets: a file both, then a file and a pipe.
+    const script = `
+      import { realSystem } from "${join(import.meta.dir, "..", "src", "system.ts")}";
+      const sys = realSystem();
+      console.log(JSON.stringify([sys.terminal("stdout"), sys.terminal("stderr"), sys.sameOutputs()]));
+    `;
+    const asked = async (stderr: "same" | "pipe") => {
+      const out = join(tmpdir(), `tl-sys-out-${process.pid}`);
+      const fd = openSync(out, "w");
+      try {
+        const proc = Bun.spawn([process.execPath, "-e", script], {
+          stdio: ["ignore", fd, stderr === "same" ? fd : "pipe"],
+        });
+        await proc.exited;
+        return JSON.parse(readFileSync(out, "utf8"));
+      } finally {
+        closeSync(fd);
+        rmSync(out, { force: true });
+      }
+    };
+    expect(await asked("same")).toEqual([false, false, true]);
+    expect(await asked("pipe")).toEqual([false, false, false]);
   });
 
   it("writes all the bytes, however few a write takes, and waits for an output that is full for now", async () => {

@@ -504,13 +504,13 @@ describe("towerline run --log", () => {
    * both go to one place.
    */
   function logged(terminals: string[] = [], same = false) {
-    const said: Record<string, number[]> = { stdout: [], stderr: [] };
+    const said: Record<string, Uint8Array[]> = { stdout: [], stderr: [] };
     const { sys } = machine({
       terminal: (output) => terminals.includes(output),
       sameOutputs: () => same,
-      write: async (output, bytes) => void said[output]?.push(...bytes),
+      write: async (output, bytes) => void said[output]?.push(bytes),
     });
-    const text = (output: string) => new TextDecoder().decode(new Uint8Array(said[output] ?? []));
+    const text = (output: string) => new TextDecoder().decode(Buffer.concat(said[output] ?? []));
     return { sys, text };
   }
 
