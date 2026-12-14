@@ -1,0 +1,20 @@
+.github/workflows/release.yml
+  s_e3e3edcd6b45d4::t_c1b7d988f9a871 42-43,50-51,135-141
+  s_e3e3edcd6b45d4::t_fe02ce37ae1ba1 142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "74594a806704e4c6448c7d82bf37534422f6ea62",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
