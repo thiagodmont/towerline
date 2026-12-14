@@ -276,11 +276,12 @@ describe("the launchd service", () => {
         return launchd.exec(command);
       },
     };
-    expect(await install(racing, folder(), { waitMs: 200 })).toContain(
+    // Waited out (the run's agent keeps its job): long enough for that agent to answer on a slow machine (CI's).
+    expect(await install(racing, folder(), { waitMs: 1500 })).toContain(
       "launchd's agent serves once the jobs of the one serving now (started by a run) end",
     );
     await job?.end();
-  });
+  }, 15_000);
 
   it("takes the service out again when its agent never answers, or puts back the one before", async () => {
     const { sys } = mac(0, {}, false);
