@@ -154,22 +154,29 @@ export function startAgent({
     let check: ReturnType<typeof setInterval> | undefined;
     // Whether nothing runs or waits, and the decision to stop, are one step: no request is heard in between, so no job
     // comes in that the stop would lose (it is refused, and its run tries again with the next agent).
+    // The program an upgrade restarts into, as it was when the upgrade was seen.
+    let upgradeSeen: string | undefined;
     const goIfEmpty = () => {
       if (leaving === undefined || stopping || !queue.empty()) return;
+      // Changed again since (the watcher hasn't looked yet): not into what may not run. The next look decides.
+      if (leaving.why === "upgrade" && watch !== undefined && identity(watch.program) !== upgradeSeen) return;
       stopping = true;
       clearInterval(check);
       leave({ restart: leaving.restart });
     };
     const leaveWhenEmpty = (how: Leaving & Left) => {
-      // Asked outranks an upgrade's restart: it drains, and says whether to restart. An upgrade changes nothing then.
-      if (leaving === undefined || how.why === "asked") leaving = how;
+      // Asked outranks an upgrade's restart: it drains, and says whether to restart. An upgrade changes nothing then,
+      // but a later one replaces an earlier.
+      if (leaving === undefined || how.why === "asked" || leaving.why === "upgrade") leaving = how;
       check ??= setInterval(goIfEmpty, checkMs);
       goIfEmpty();
     };
     // An upgrade there is restarted into; one that no longer runs, or is this version again, isn't: the agent stays.
-    const upgrade = (version: string | undefined) => {
-      if (version !== undefined) leaveWhenEmpty({ why: "upgrade", version, restart: true });
-      else if (leaving?.why === "upgrade" && !stopping) {
+    const upgrade = (version: string | undefined, seen?: string) => {
+      if (version !== undefined) {
+        upgradeSeen = seen;
+        leaveWhenEmpty({ why: "upgrade", version, restart: true });
+      } else if (leaving?.why === "upgrade" && !stopping) {
         leaving = undefined;
         clearInterval(check);
         check = undefined;
@@ -251,7 +258,7 @@ export function startAgent({
  * is to restart into it. A program that changed but doesn't run (half copied, or not for this machine) is left alone
  * until it changes again.
  */
-function watchProgram(watch: Watch, upgrade: (version: string | undefined) => void): { stop(): void } {
+function watchProgram(watch: Watch, upgrade: (version: string | undefined, seen?: string) => void): { stop(): void } {
   const { program, everyMs = 30_000, version = programVersion } = watch;
   let seen = identity(program);
   let looking = false;
@@ -270,7 +277,7 @@ function watchProgram(watch: Watch, upgrade: (version: string | undefined) => vo
         upgrade(undefined);
       } else {
         console.error(`towerline agent: upgraded to ${next}: restarting into it once nothing runs or waits`);
-        upgrade(next);
+        upgrade(next, now);
       }
     } finally {
       looking = false;

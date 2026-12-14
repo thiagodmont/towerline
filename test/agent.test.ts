@@ -503,6 +503,48 @@ describe("an agent leaving", () => {
     expect(seen.left).toEqual({ restart: true });
   });
 
+  it("doesn't leave into a program that changed again since the upgrade was seen, until it has looked at it", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    let answer: (version: string | undefined) => void = () => {};
+    let version = async (): Promise<string | undefined> => "9.9.9";
+    const home = join(dir, "home");
+    agent = startAgent({ dir: home, checkMs: 5, watch: { program, everyMs: 5, version: () => version() } });
+    client = new AgentClient(paths(home).socket);
+    const seen = watchLeft(agent);
+    const res = await fetch("http://towerline/v1/jobs", {
+      unix: paths(home).socket,
+      method: "POST",
+      body: JSON.stringify(job),
+    });
+    const { job: held, token } = await started(new Run(res, new AbortController()));
+    writeFileSync(program, "upgraded");
+    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    // A later upgrade replaces the earlier one.
+    version = async () => "9.9.10";
+    writeFileSync(program, "upgraded again");
+    for (let i = 0; i < 100 && (await client.info())?.leaving?.version !== "9.9.10"; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.10" });
+    // Changed again, and the watcher is still asking it its version when the job ends: the agent waits for that.
+    let asked = false;
+    version = () => {
+      asked = true;
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    };
+    writeFileSync(program, "half copied");
+    await until(() => asked);
+    await client.request("POST", `/v1/jobs/${held.id}/end`, { exitCode: 0, token });
+    await Bun.sleep(40);
+    expect(seen.left).toBeUndefined();
+    // It doesn't run: the agent stays.
+    answer(undefined);
+    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toBeNull();
+    expect(seen.left).toBeUndefined();
+  });
+
   it("stays when its program goes away, or says its own version again", async () => {
     const program = join(dir, "towerline");
     writeFileSync(program, "old");

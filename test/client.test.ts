@@ -225,6 +225,40 @@ describe("asking the agent to leave", () => {
     expect(said).toEqual(["waiting for the agent's 1 running job to end; new runs wait too"]);
   }, 10_000);
 
+  it("doesn't take an agent that doesn't answer for none; a socket no one listens on is none", async () => {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const socket = paths(dir).socket;
+    const silent = Bun.serve({ unix: socket, fetch: () => new Promise<Response>(() => {}) });
+    const client = new AgentClient(socket);
+    try {
+      expect(await client.probe(50)).toBe("unknown");
+      await expect(stopAgent(client, { restart: false })).rejects.toThrow(
+        `the agent on \`${socket}\` doesn't answer: try again`,
+      );
+    } finally {
+      silent.stop(true);
+    }
+    // Left by an agent that ended without removing it: no one listens.
+    rmSync(socket, { force: true });
+    Bun.spawnSync([
+      "python3",
+      "-I",
+      "-c",
+      `import socket; s=socket.socket(socket.AF_UNIX); s.bind(${JSON.stringify(socket)})`,
+    ]);
+    expect(existsSync(socket)).toBe(true);
+    expect(await client.probe()).toBe("absent");
+    expect(await stopAgent(client, { restart: false })).toBeUndefined();
+    // An answer that isn't an agent's says nothing either way.
+    rmSync(socket, { force: true });
+    const odd = Bun.serve({ unix: socket, fetch: () => new Response("no", { status: 500 }) });
+    try {
+      expect(await client.probe()).toBe("unknown");
+    } finally {
+      odd.stop(true);
+    }
+  }, 15_000);
+
   it("says an agent's jobs in a few words", () => {
     expect(jobsText({ running: 0, queued: 0 })).toBe("jobs");
     expect(jobsText({ running: 1, queued: 0 })).toBe("1 running job");

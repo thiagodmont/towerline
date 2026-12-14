@@ -34,12 +34,21 @@ export class AgentClient {
 
   /** What the agent says about itself, or nothing when no agent answers within `timeoutMs`. */
   async info(timeoutMs = 2000): Promise<AgentInfo | undefined> {
+    const probe = await this.probe(timeoutMs);
+    return typeof probe === "string" ? undefined : probe;
+  }
+
+  /**
+   * What the agent says about itself; `absent` when surely none runs (no socket, or no one listening on it); `unknown`
+   * when it didn't answer in time, or not as an agent would.
+   */
+  async probe(timeoutMs = 2000): Promise<AgentInfo | "absent" | "unknown"> {
     try {
       const res = await this.request("GET", "/v1/agent", undefined, AbortSignal.timeout(timeoutMs));
-      return res.ok ? ((await res.json()) as AgentInfo) : undefined;
+      return res.ok ? ((await res.json()) as AgentInfo) : "unknown";
     } catch (error) {
       if (error instanceof ForeignSocket) throw error;
-      return undefined;
+      return (error as { code?: unknown }).code === "FailedToOpenSocket" ? "absent" : "unknown";
     }
   }
 }
@@ -61,8 +70,13 @@ export async function stopAgent(
   client: AgentClient,
   { restart, say = () => {}, pollMs = 100 }: { restart: boolean; say?: (text: string) => void; pollMs?: number },
 ): Promise<AgentInfo | undefined> {
-  const info = await client.info();
-  if (info === undefined) return undefined;
+  let info = await client.probe();
+  // Not answering isn't gone: it may be busy. Asked again a few times, then this says so.
+  for (let tries = 1; info === "unknown" && tries < 3; tries++) info = await client.probe();
+  if (info === "absent") return undefined;
+  if (info === "unknown") {
+    throw new Error(`the agent on \`${client.socket}\` doesn't answer: try again (\`towerline agent status\`)`);
+  }
   const res = await client.request("POST", "/v1/agent/stop", { restart }, AbortSignal.timeout(5000));
   if (res.status === 404) {
     if (info.running + info.queued > 0) {
@@ -82,26 +96,12 @@ export async function stopAgent(
     const now = (await res.json()) as AgentInfo;
     if (now.running + now.queued > 0) say(`waiting for the agent's ${jobsText(now)} to end; new runs wait too`);
   }
-  // Until it is gone: another agent answers, or none does and it is surely gone (its socket removed, or its process
-  // ended). An agent that only didn't answer in time is still there.
+  // Until it is gone: another agent answers, or surely none runs. One that only didn't answer in time is still there.
   for (;;) {
-    const now = await client.info();
-    if (now === undefined ? gone(client.socket, info.pid) : now.pid !== info.pid || now.startedAt !== info.startedAt) {
-      return info;
-    }
+    const now = await client.probe();
+    if (now === "absent") return info;
+    if (typeof now === "object" && (now.pid !== info.pid || now.startedAt !== info.startedAt)) return info;
     await Bun.sleep(pollMs);
-  }
-}
-
-/** Whether the agent with `pid` has gone from `socket`: it removed its socket on its way out, or its process ended. */
-function gone(socket: string, pid: number): boolean {
-  if (!existsSync(socket)) return true;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch {
-    // None with that pid (or another user's, which isn't this agent).
-    return true;
   }
 }
 
