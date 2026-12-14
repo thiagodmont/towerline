@@ -1,0 +1,81 @@
+menubar/Sources/Controller.swift
+  s_e3e3edcd6b45d4::t_0bba57260e48a2 1-59,61-206
+  s_e3e3edcd6b45d4::t_a7a8e1839e855b 60
+menubar/test/newer-schema.json
+  s_e3e3edcd6b45d4::t_383319976e8061 1
+src/menu.ts
+  s_e3e3edcd6b45d4::t_76d42ac72a84fb 1-150
+test/fixtures/jobs.ts
+  s_e3e3edcd6b45d4::t_5fe8d59563e0ec 40
+menubar/test/describe.txt
+  s_e3e3edcd6b45d4::t_f2a3a4910c2a68 1-68
+test/release.test.ts
+  s_e3e3edcd6b45d4::t_1086a09c615acf 29
+menubar/test/older-towerline-and-a-cloud-target.json
+  s_e3e3edcd6b45d4::t_383319976e8061 1-4,6-69
+  s_e3e3edcd6b45d4::t_f2a3a4910c2a68 5
+scripts/release.ts
+  s_e3e3edcd6b45d4::t_1086a09c615acf 56-57,67
+menubar/Sources/main.swift
+  s_e3e3edcd6b45d4::t_0bba57260e48a2 1-33
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_a4434f1aa33764 228,246-263
+  s_e3e3edcd6b45d4::t_ffabadc375efd0 264
+.github/workflows/release.yml
+  s_e3e3edcd6b45d4::t_1086a09c615acf 77-80
+test/paths.test.ts
+  s_e3e3edcd6b45d4::t_76d42ac72a84fb 30-32
+AGENTS.md
+  s_e3e3edcd6b45d4::t_a4434f1aa33764 9-11
+menubar/test/not-an-answer.json
+  s_e3e3edcd6b45d4::t_383319976e8061 1
+test/menu.test.ts
+  s_e3e3edcd6b45d4::t_10e337aef00418 118-139
+  s_e3e3edcd6b45d4::t_6ca9042806f024 1-117,140-171
+.gitignore
+  s_e3e3edcd6b45d4::t_0bba57260e48a2 6
+menubar/build.sh
+  s_e3e3edcd6b45d4::t_0bba57260e48a2 1-48
+docs/samples/status.json
+  s_e3e3edcd6b45d4::t_7b3c35d446b4bd 17
+src/cli.ts
+  s_e3e3edcd6b45d4::t_76d42ac72a84fb 6,41-42,63
+scripts/build.ts
+  s_e3e3edcd6b45d4::t_1086a09c615acf 6,28-35,50-55,57
+.github/workflows/ci.yml
+  s_e3e3edcd6b45d4::t_0da2944c486cfa 23-25
+test/views.test.ts
+  s_e3e3edcd6b45d4::t_7b3c35d446b4bd 82,86-87
+  s_e3e3edcd6b45d4::t_1db9f108d6a841 88
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_a4434f1aa33764 19-22
+src/views.ts
+  s_e3e3edcd6b45d4::t_a7a8e1839e855b 29-30,104
+.githooks/pre-push
+  s_e3e3edcd6b45d4::t_0da2944c486cfa 2-3,8
+src/paths.ts
+  s_e3e3edcd6b45d4::t_76d42ac72a84fb 39-44,56-58,86-96,105-106,108-109,113
+README.md
+  s_e3e3edcd6b45d4::t_a4434f1aa33764 27
+docs/samples/ls.json
+  s_e3e3edcd6b45d4::t_4034e9e4f6a945 28-29,45-46,60-61
+menubar/Sources/View.swift
+  s_e3e3edcd6b45d4::t_575255eef0df77 1-50,52-197,199-200
+  s_e3e3edcd6b45d4::t_a7a8e1839e855b 51,198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7336f372c094aa7c4cab5d27affbb90e915a92b4",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
