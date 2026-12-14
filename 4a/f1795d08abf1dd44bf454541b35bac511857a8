@@ -1,0 +1,48 @@
+src/client.ts
+  s_e3e3edcd6b45d4::t_6135badbc2e9da 51-70
+  s_e3e3edcd6b45d4::t_93e4c890d2b6df 2
+tsconfig.json
+  s_e3e3edcd6b45d4::t_8ed47fe2b77654 17
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_dc06eaf2ab3e1c 192-196
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_8ed47fe2b77654 1-14
+package.json
+  s_e3e3edcd6b45d4::t_8ed47fe2b77654 3,21-22
+scripts/release.ts
+  s_e3e3edcd6b45d4::t_e56cf69e8ad66c 1-28,34-86
+  s_e3e3edcd6b45d4::t_8ed47fe2b77654 29
+  s_e3e3edcd6b45d4::t_031b3859752894 30-33
+test/client.test.ts
+  s_e3e3edcd6b45d4::t_6135badbc2e9da 6,45-56
+  s_e3e3edcd6b45d4::t_af7c61e9694088 57
+scripts/build.ts
+  s_e3e3edcd6b45d4::t_e56cf69e8ad66c 1-4,6-7,9-24,33-41
+  s_e3e3edcd6b45d4::t_8ed47fe2b77654 5,8
+  s_e3e3edcd6b45d4::t_031b3859752894 25-32
+.github/workflows/release.yml
+  s_e3e3edcd6b45d4::t_46890330932b7c 79-80,82,118,120
+  s_e3e3edcd6b45d4::t_43444830316edf 1-78,81,83-117,119,121-163
+README.md
+  s_e3e3edcd6b45d4::t_dc06eaf2ab3e1c 6-27
+AGENTS.md
+  s_e3e3edcd6b45d4::t_dc06eaf2ab3e1c 12-13
+test/release.test.ts
+  s_e3e3edcd6b45d4::t_e56cf69e8ad66c 1-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4af1795d08abf1dd44bf454541b35bac511857a8",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
