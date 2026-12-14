@@ -3,7 +3,7 @@
  * formula and the release notes. `pnpm build:release`; the release workflow runs it.
  */
 
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { $ } from "bun";
 import pkg from "../package.json" with { type: "json" };
@@ -14,6 +14,14 @@ const dist = join(root, "dist");
 const version = pkg.version;
 // Before anything is built: a release without notes stops here.
 const releaseNotes = notes(readFileSync(join(root, "CHANGELOG.md"), "utf8"), version);
+
+// The same commit builds the same archives, byte for byte: their files dated by the commit, owned by no one in
+// particular, and gzip without a date. A release run again then publishes what the formula's checksums say.
+const epoch = Number((await $`git log -1 --format=%ct`.cwd(root).text()).trim());
+const owner =
+  process.platform === "darwin"
+    ? ["--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root", "--no-xattrs", "--no-mac-metadata"]
+    : ["--owner=0", "--group=0", "--numeric-owner"];
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(join(dist, "release"), { recursive: true });
@@ -31,8 +39,9 @@ for (const target of TARGETS) {
     } else console.warn(`${target}: not signed again (no codesign here): don't release this build`);
   }
   copyFileSync(join(root, "LICENSE"), join(dir, "LICENSE"));
+  for (const name of ["towerline", "LICENSE"]) utimesSync(join(dir, name), epoch, epoch);
   const file = join(dist, "release", archive(version, target));
-  await $`tar -czf ${file} -C ${dir} towerline LICENSE`;
+  await $`tar --format ustar ${owner} -cf - -C ${dir} towerline LICENSE | gzip -n -9 > ${file}`;
   sums[target] = new Bun.CryptoHasher("sha256").update(readFileSync(file)).digest("hex");
   console.log(`${archive(version, target)}  ${sums[target]}`);
 }

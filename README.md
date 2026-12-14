@@ -13,7 +13,9 @@ brew install thiagodmont/tap/towerline
 ```
 
 Or download a binary for macOS or Linux (arm64, x64) from the [Releases](https://github.com/thiagodmont/towerline/releases):
-it needs nothing else.
+it needs nothing else to run. The macOS ones are signed ad hoc, not notarized: one downloaded with a browser is
+quarantined, and macOS won't open it until you clear that (`xattr -d com.apple.quarantine towerline`, or Open Anyway
+in System Settings › Privacy & Security). Homebrew and `curl` don't quarantine it.
 
 ## Use
 

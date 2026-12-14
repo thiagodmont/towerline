@@ -132,14 +132,20 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release
 
-      # Before anything is published: a release whose formula can't follow would be half done.
-      - name: The tap can be written
+      # Before anything is published: a release whose formula can't follow would be half done. A dry-run push asks
+      # GitHub for the tap's receive-pack, which it gives only to a token that may write there.
+      - name: The tap, cloned, and a token that can write to it
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           if [ -z "$TAP_TOKEN" ]; then echo "::error::The secret HOMEBREW_TAP_TOKEN is needed to release"; exit 1; fi
-          git ls-remote "https://x-access-token:${TAP_TOKEN}@github.com/thiagodmont/homebrew-tap.git" HEAD > /dev/null
+          tap="$RUNNER_TEMP/tap"
+          git clone --quiet "https://x-access-token:${TAP_TOKEN}@github.com/thiagodmont/homebrew-tap.git" "$tap"
+          git -C "$tap" push --dry-run --quiet origin HEAD:main \
+            || { echo "::error::HOMEBREW_TAP_TOKEN can't write to thiagodmont/homebrew-tap"; exit 1; }
 
+      # The build is reproducible (scripts/build.ts): a run again builds the archives already published, byte for
+      # byte. One that doesn't would change what the formula's checksums say, so it stops before touching anything.
       - name: The release, with its binaries and notes
         working-directory: ${{ runner.temp }}/release
         env:
@@ -148,6 +154,11 @@ jobs:
         run: |
           files=(release/towerline-*.tar.gz release/checksums.txt)
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            if gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --dir published; then
+              if ! diff -u published/checksums.txt release/checksums.txt; then
+                echo "::error::This build's archives differ from those v$VERSION published: release a new version"; exit 1
+              fi
+            fi
             gh release upload "v$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "v$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
@@ -156,11 +167,9 @@ jobs:
 
       - name: The formula in thiagodmont/homebrew-tap
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           tap="$RUNNER_TEMP/tap"
-          git clone --quiet "https://x-access-token:${TAP_TOKEN}@github.com/thiagodmont/homebrew-tap.git" "$tap"
           mkdir -p "$tap/Formula"
           cp "$RUNNER_TEMP/release/release/towerline.rb" "$tap/Formula/towerline.rb"
           git -C "$tap" add Formula/towerline.rb
