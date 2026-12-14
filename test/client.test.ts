@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -53,7 +53,20 @@ describe("how to start this program again", () => {
       "/home/linuxbrew/.linuxbrew/opt/towerline/bin/towerline",
     );
     expect(lasting("/usr/local/bin/towerline", () => true)).toBe("/usr/local/bin/towerline");
-    expect(lasting(keg)).toBe(keg);
+  });
+
+  it("finds Homebrew's link on the disk", () => {
+    // A Homebrew of its own: the machine's may have Towerline installed, or not.
+    const prefix = mkdtempSync(join(tmpdir(), "tl-brew-"));
+    try {
+      const keg = join(prefix, "Cellar", "towerline", "0.1.0", "bin", "towerline");
+      expect(lasting(keg)).toBe(keg);
+      mkdirSync(join(prefix, "opt", "towerline", "bin"), { recursive: true });
+      writeFileSync(join(prefix, "opt", "towerline", "bin", "towerline"), "");
+      expect(lasting(keg)).toBe(join(prefix, "opt", "towerline", "bin", "towerline"));
+    } finally {
+      rmSync(prefix, { recursive: true, force: true });
+    }
   });
 });
 
