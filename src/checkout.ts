@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /**
  * The variables that point git at one repository (`git rev-parse --local-env-vars`). A git hook is given some (a push
@@ -137,9 +137,15 @@ export async function lease(
 
 /** Whether the folder at `path` is a worktree git knows of the repository whose top folder is `repo`. */
 async function sameRepository(path: string, repo: string, git: Git): Promise<boolean> {
+  // Resolved here rather than with `--path-format=absolute` (git 2.31): an older git says it relative to the folder.
   const common = async (at: string) => {
-    const { code, out } = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], at);
-    return code === 0 ? out : undefined;
+    const { code, out } = await git(["rev-parse", "--git-common-dir"], at);
+    if (code !== 0) return undefined;
+    try {
+      return realpathSync(resolve(at, out));
+    } catch {
+      return undefined;
+    }
   };
   const [its, theirs] = await Promise.all([common(path), common(repo)]);
   return its !== undefined && its === theirs;

@@ -131,7 +131,7 @@ describe("a project's checkouts", () => {
     one.release();
     rmSync(one.path, { recursive: true, force: true });
     mkdirSync(one.path);
-    await git(["init", "-q"], one.path);
+    expect((await git(["init", "-q"], one.path)).code).toBe(0);
     const again = await lease({ checkouts, project: "web", repo, commit: first }, git);
     expect(again.path).toBe(one.path);
     expect(readFileSync(join(again.path, "a"), "utf8")).toBe("1");
