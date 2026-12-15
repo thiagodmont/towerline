@@ -19,7 +19,7 @@ icon: "1·2" · Towerline: 1 running, 2 waiting
   ---
   local: 1 of 2 slots in use
   web › e2e
-      running for 1 min 59 s on local
+      running for 1 min 59 s on local · fix/login #12
       Open its log → open -t /Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log
       Cancel… (asks first) → towerline cancel jmxm8fcg7613925b0
   api › unit

@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
+import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import type { Job, JobRequest } from "./model.ts";
@@ -27,12 +28,29 @@ export const RUN_EXIT = {
 /** Less free space than this where the command runs, and it isn't started: a full disk would fail it anyway. */
 export const MIN_FREE_BYTES = 1024 ** 3;
 
-const USAGE = "towerline run [--name N] [--weight W] [--project P] [--log] -- <command>";
+const USAGE =
+  "towerline run [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] -- <command>";
+
+/** The flags that take a value, and the option each sets. */
+const VALUED = {
+  "--name": "name",
+  "--weight": "weight",
+  "--project": "project",
+  "--commit": "commit",
+  "--branch": "branch",
+  "--repo": "repo",
+  "--pr": "pr",
+} as const;
 
 interface Options {
   name?: string;
   weight?: number;
   project?: string;
+  /** What it was run for, when the run says it rather than git: the commit, branch, repository and pull request. */
+  commit?: string;
+  branch?: string;
+  repo?: string;
+  pr?: PullRequest;
   /** Keep the command's output as the job's log. */
   log?: boolean;
   command: string[];
@@ -53,13 +71,28 @@ export function parseRun(args: readonly string[]): Options | string {
       i -= 1;
       continue;
     }
-    if (flag !== "--name" && flag !== "--weight" && flag !== "--project") return `unknown option \`${flag}\``;
+    if (!Object.hasOwn(VALUED, flag)) return `unknown option \`${flag}\``;
     if (value === undefined) return `\`${flag}\` needs a value`;
-    if (flag === "--weight") {
+    const option = VALUED[flag as keyof typeof VALUED];
+    if (option === "weight") {
       const weight = Number(value);
       if (!Number.isInteger(weight) || weight < 1) return "`--weight` is a whole number, at least 1";
       options.weight = weight;
-    } else options[flag === "--name" ? "name" : "project"] = value;
+    } else if (option === "pr") {
+      const pr = parsePullRequest(value);
+      if (typeof pr === "string") return pr;
+      options.pr = pr;
+    } else if (option === "commit") {
+      if (!/^[0-9a-f]{7,64}$/i.test(value)) return "`--commit` is a commit's hash";
+      options.commit = value.toLowerCase();
+    } else if (option === "branch") {
+      const branch = value.replace(/^refs\/heads\//, "");
+      if (branch.trim() === "") return "`--branch` is a branch's name";
+      options.branch = branch;
+    } else if (option === "repo") {
+      if (value.trim() === "") return "`--repo` is a repository's URL";
+      options.repo = repoUrl(value);
+    } else options[option] = value;
   }
   return options;
 }
@@ -130,7 +163,7 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     command,
     weight: options.weight ?? 1,
     targets: ["local"],
-    ...(await commitOf(sys)),
+    ...(await madeFor(options, sys)),
     ...(options.log ? { keepLog: true } : {}),
   };
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
@@ -518,14 +551,46 @@ function signo(signal: string): number {
   return os.signals[signal as keyof typeof os.signals] ?? 0;
 }
 
-/** The commit of the repository the command runs in, when there is one. */
-async function commitOf(sys: System): Promise<{ commit?: string }> {
-  try {
-    const { code, out } = await sys.exec(["git", "-C", sys.cwd, "rev-parse", "HEAD"]);
-    return code === 0 && out.trim() !== "" ? { commit: out.trim() } : {};
-  } catch {
-    return {};
+/**
+ * What a run is for: its commit, branch, repository and pull request. What the run says (`--commit`…) wins; the rest
+ * comes from the git repository the command runs in, when there is one. A detached head has no branch; the repository
+ * is the branch's remote's (or `origin`'s), without credentials. The pull request is the agent's to find.
+ */
+export async function madeFor(
+  options: Pick<Options, "commit" | "branch" | "repo" | "pr">,
+  sys: System,
+): Promise<Pick<JobRequest, "commit" | "branch" | "repo" | "pr">> {
+  const git = async (...args: string[]): Promise<string | undefined> => {
+    try {
+      const { code, out } = await sys.exec(["git", "-C", sys.cwd, ...args]);
+      return code === 0 && out.trim() !== "" ? out.trim() : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const [commit, head] = await Promise.all([
+    options.commit ?? git("rev-parse", "HEAD"),
+    options.branch === undefined || options.repo === undefined ? git("rev-parse", "--abbrev-ref", "HEAD") : undefined,
+  ]);
+  const branch = options.branch ?? (head === "HEAD" ? undefined : head);
+  let repo = options.repo;
+  if (repo === undefined && (commit !== undefined || head !== undefined)) {
+    // The remote the branch pushes to (the one the run named, else the one checked out), else `origin`.
+    const remote = (branch === undefined ? undefined : await git("config", `branch.${branch}.remote`)) ?? "origin";
+    const url = await git("remote", "get-url", remote);
+    repo = url === undefined ? undefined : repoUrl(url);
   }
+  // A number alone gets its page when the code host is known.
+  const pr =
+    options.pr === undefined || options.pr.url !== null || repo === undefined
+      ? options.pr
+      : { number: options.pr.number, url: hostOf(repo)?.pullUrl(options.pr.number) ?? null };
+  return {
+    ...(commit === undefined ? {} : { commit }),
+    ...(branch === undefined ? {} : { branch }),
+    ...(repo === undefined ? {} : { repo }),
+    ...(pr === undefined ? {} : { pr }),
+  };
 }
 
 /** Who a job waits behind, in a few words: "web › e2e (running), api › unit (waiting) and 2 more". */

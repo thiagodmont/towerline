@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
+import { PullRequests } from "./codehost.ts";
 import { readConfig } from "./config.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
 import { type Job, type JobState, STATES } from "./model.ts";
@@ -8,6 +9,9 @@ import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { VERSION } from "./version.ts";
+
+/** How long a stopping agent waits for the pull request lookups still going. */
+const LOOKUP_GRACE_MS = 2000;
 
 /** Another agent holds Towerline's folder. */
 export class AlreadyRunning extends Error {
@@ -34,6 +38,8 @@ export interface AgentOptions {
   watch?: Watch;
   /** How often a leaving agent looks whether nothing runs or waits, in milliseconds. */
   checkMs?: number;
+  /** How it finds the pull request of a job's branch, when its run didn't say one (its code host, by default). */
+  pullRequests?: PullRequests;
 }
 
 /**
@@ -127,6 +133,7 @@ export function startAgent({
   launchd = false,
   watch,
   checkMs = 250,
+  pullRequests = new PullRequests(),
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -212,6 +219,23 @@ export function startAgent({
             : { why: leaving.why, ...(leaving.version === undefined ? {} : { version: leaving.version }) },
       };
     };
+    // A job's pull request is looked for after it is queued, never holding it up; no answer leaves it without one.
+    // A stop waits a moment for the lookups still going, so a job that just ended keeps what they find.
+    const looking = new Set<Promise<void>>();
+    let closed = false;
+    const findPullRequest = (job: Job) => {
+      if (job.pr !== undefined || job.repo === undefined || job.branch === undefined) return;
+      const lookup = pullRequests
+        .find(job.repo, job.branch)
+        .then((pr) => {
+          if (pr !== undefined && !closed) queue.setPullRequest(job.id, pr);
+        })
+        .catch((error: unknown) => {
+          console.error(`towerline agent: couldn't keep the pull request of job \`${job.id}\`: ${String(error)}`);
+        })
+        .finally(() => looking.delete(lookup));
+      looking.add(lookup);
+    };
     const server = Bun.serve({
       unix: p.socket,
       // A run holds its stream open, silent, for as long as its job waits and runs: no idle timeout (10 s by
@@ -224,6 +248,7 @@ export function startAgent({
           heartbeatMs,
           streams,
           refusing: () => stopping || leaving?.why === "asked",
+          findPullRequest,
           stop: (restart) => leaveWhenEmpty({ why: "asked", restart }),
         }),
       error: (error) => json(500, { error: error.message }),
@@ -252,6 +277,8 @@ export function startAgent({
         for (const end of streams) end();
         await Promise.race([server.stop(), Bun.sleep(1000)]);
         await server.stop(true);
+        await Promise.race([Promise.all(looking), Bun.sleep(LOOKUP_GRACE_MS)]);
+        closed = true;
         opened.close();
         rmSync(p.socket, { force: true });
         lock.close();
@@ -307,6 +334,8 @@ interface Context {
   refusing: () => boolean;
   /** Asks it to leave once nothing runs or waits, taking no new job meanwhile (`POST /v1/agent/stop`). */
   stop: (restart: boolean) => void;
+  /** Looks for the pull request of a job just queued, when its run didn't say one. */
+  findPullRequest: (job: Job) => void;
 }
 
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
@@ -412,12 +441,15 @@ async function submit(req: Request, ctx: Context): Promise<Response> {
       if (id !== undefined) ctx.queue.leave(id);
     },
   });
+  let job: Job;
   try {
-    id = ctx.queue.submit(request, send).id;
+    job = ctx.queue.submit(request, send);
   } catch (error) {
     if (error instanceof Refused) return json(400, { error: error.message });
     throw error;
   }
+  id = job.id;
+  ctx.findPullRequest(job);
   beat = setInterval(() => send({ event: "heartbeat" }), ctx.heartbeatMs);
   ctx.streams.add(close);
   return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });

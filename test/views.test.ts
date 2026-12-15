@@ -40,7 +40,7 @@ describe("ls", () => {
     expect(lsText(lsView(info, jobs), now)).toBe(
       [
         "local: 1 of 2 slots in use",
-        "  running  web › e2e   jmxm8fcg7613925b0  for 2 min 9 s",
+        "  running  web › e2e   jmxm8fcg7613925b0  for 2 min 9 s  fix/login #12",
         "  waiting  api › unit  jmxm8fcot0cce706e  for 1 min 10 s, 1st in line",
         "  waiting  cli › test  jmxm8fd1a2b3c4d5e  for 1 min 0 s, 2nd in line",
         "",
@@ -54,6 +54,9 @@ describe("ls", () => {
     const many = Array.from({ length: 23 }, (_, i) => ({ ...(jobs[2] as Job), id: `q${i + 1}` }));
     const text = lsText(lsView(info, [{ ...running, name: "e2e\u001b[2J" }, ...many]), 1_800_000_190_000);
     expect(text).toContain("web › e2e?[2J");
+    const { pr: _, ...noPr } = running;
+    const branchOnly = lsText(lsView(info, [{ ...noPr, branch: "a\u001bb" }]), 1_800_000_190_000);
+    expect(branchOnly).toContain("for 2 min 9 s  a?b\n");
     for (const place of ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd"]) {
       expect(text).toContain(`, ${place} in line`);
     }
@@ -63,8 +66,8 @@ describe("ls", () => {
 describe("status", () => {
   it("is what docs/samples shows, every field there", () => {
     expect(statusView(passed)).toEqual(sample("status.json") as ReturnType<typeof statusView>);
-    const { commit: _, ...noCommit } = passed;
-    expect(statusView(noCommit).job.commit).toBeNull();
+    const { commit: _, branch: _b, repo: _r, pr: _p, ...bare } = passed;
+    expect(statusView(bare).job).toMatchObject({ commit: null, branch: null, repo: null, pr: null });
   });
 
   it("says a job in words: how it is, what it runs, and when", () => {
@@ -75,6 +78,9 @@ describe("status", () => {
         "state      passed",
         "command    pnpm e2e",
         "commit     4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+        "branch     fix/login",
+        "pr         #12 https://github.com/acme/web/pull/12",
+        "repo       https://github.com/acme/web.git",
         "queued     5 min 0 s ago",
         "started    4 min 59 s ago, on local",
         "ended      1 min 0 s ago",
@@ -93,5 +99,7 @@ describe("status", () => {
     expect(text).toContain("weight     2\n");
     expect(text).toContain("log        https://ci.example/42\n");
     expect(text).not.toContain("commit");
+    expect(text).not.toContain("branch");
+    expect(statusText({ ...passed, pr: { number: 7, url: null } }, now)).toContain("pr         #7\n");
   });
 });
