@@ -605,11 +605,12 @@ describe("towerline run --log", () => {
     expect(text("stderr")).toBe("err\n");
     const job = agent.queue.list()[0] as Job;
     expect(job.log).toBe(join(paths(dir).logs, `${job.id}.log`));
-    expect(
-      readFileSync(job.log as string, "utf8")
-        .split("\n")
-        .sort(),
-    ).toEqual(["", "err", "out", "é"]);
+    // Both outputs, each in its order; where one comes between the other's writes is up to the system (even between
+    // the two bytes of `é`, written apart).
+    const log = readFileSync(job.log as string);
+    const err = log.indexOf("err\n");
+    expect(err).toBeGreaterThanOrEqual(0);
+    expect(Buffer.concat([log.subarray(0, err), log.subarray(err + 4)])).toEqual(Buffer.from("out\né\n"));
     const shown = { out: "", err: "" };
     const io = { out: (t: string) => (shown.out += t), err: (t: string) => (shown.err += t) };
     expect(await cli(["logs", job.id], io, sys)).toBe(0);
