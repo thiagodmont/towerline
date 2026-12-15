@@ -50,9 +50,9 @@ export interface JobRequest {
   /** Post its status on its commit at the code host as it changes (`towerline run --report`). */
   report?: boolean;
   /**
-   * Its run doesn't hold up its commit's push (`towerline run --detach`): a commit that never reaches the code host
-   * means the push didn't happen, and the job is canceled. A run in the foreground of a pre-push hook holds the push
-   * until it ends.
+   * Its run doesn't hold up its commit's push (`towerline run --detach`): when it reports (`report`), a commit that never
+   * reaches the code host means the push didn't happen, and the job is canceled. A run in the foreground of a pre-push
+   * hook holds the push until it ends.
    */
   background?: boolean;
 }

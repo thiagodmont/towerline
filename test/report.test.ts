@@ -188,6 +188,18 @@ describe("the reporter", () => {
     expect(canceled).toEqual([]);
   });
 
+  it("tries a job's post again as soon as it changes, not after its wait", async () => {
+    let there = false;
+    const { posted, fake } = host(() => (there ? "posted" : "no-commit"));
+    const { store } = reporting(fake, { retryMs: 60_000 });
+    const job = store.add(request);
+    store.start(job.id, "local");
+    await until(() => posted.length === 1);
+    there = true;
+    store.end(job.id, "passed", 0);
+    await until(() => store.reported(job.id)?.startsWith("success") === true, 1000);
+  });
+
   it("gives up on a job that ended without its commit at the code host, without canceling it", async () => {
     const never = host(() => "no-commit");
     const { store, canceled } = reporting(never.fake, { giveUpMs: 0 });

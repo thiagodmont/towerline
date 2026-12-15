@@ -75,6 +75,8 @@ export class Reporter {
   readonly #posting = new Map<string, Promise<void>>();
   /** The jobs that changed while being posted. */
   readonly #again = new Set<string>();
+  /** How to wake the post of a job that waits to try again. */
+  readonly #waiting = new Map<string, () => void>();
   /** What was said once already, not to say it at each post. */
   readonly #said = new Set<string>();
   #closed = false;
@@ -106,6 +108,8 @@ export class Reporter {
     // Being posted: the loop reads its latest state again before it ends, and once more after (`#again`).
     if (this.#posting.has(job.id)) {
       this.#again.add(job.id);
+      // Waiting to try again: it tries now, with the new state (a foreground job's end, its push just landed).
+      this.#waiting.get(job.id)?.();
       return;
     }
     const posting = this.#post(job.id)
@@ -190,7 +194,7 @@ export class Reporter {
       }
       // Asked less often the longer it waits: a foreground job may hold its push for an hour.
       const tries = Math.max(failed, Math.floor(missing / 6));
-      await this.#sleep(Math.min(this.#retryMs * 2 ** Math.max(0, tries - 1), MAX_RETRY_MS));
+      await this.#sleep(Math.min(this.#retryMs * 2 ** Math.max(0, tries - 1), MAX_RETRY_MS), id);
     }
   }
 
@@ -200,16 +204,18 @@ export class Reporter {
     this.#say(text);
   }
 
-  /** Waits `ms`, or until the reporter closes. */
-  #sleep(ms: number): Promise<void> {
+  /** Waits `ms`, or until the job `id` changes, or the reporter closes. */
+  #sleep(ms: number, id: string): Promise<void> {
     return new Promise((resolve) => {
       const wake = () => {
         clearTimeout(timer);
         this.#wake.delete(wake);
+        this.#waiting.delete(id);
         resolve();
       };
       const timer = setTimeout(wake, ms);
       this.#wake.add(wake);
+      this.#waiting.set(id, wake);
     });
   }
 }
