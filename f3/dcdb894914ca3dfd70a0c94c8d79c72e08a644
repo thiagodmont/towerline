@@ -1,0 +1,88 @@
+test/run.test.ts
+  s_e3e3edcd6b45d4::t_f22a70a009afc0 437-441,481-483
+  s_e3e3edcd6b45d4::t_4c59fecc40e1e0 88,93,154-162,424-436,442-480,484
+  s_e3e3edcd6b45d4::t_fe6a044295ce2f 485
+src/commands.ts
+  s_e3e3edcd6b45d4::t_0f67c986e1566f 6,48,67-73
+test/store.test.ts
+  s_e3e3edcd6b45d4::t_d27225b27cdd88 123,145,149-153
+  s_e3e3edcd6b45d4::t_ed7562562a8590 154-155
+test/paths.test.ts
+  s_e3e3edcd6b45d4::t_e5124433acee49 96-100,119-120
+src/model.ts
+  s_e3e3edcd6b45d4::t_34393d81ddd47d 63-67,192-208,215-219
+docs/samples/status.json
+  s_e3e3edcd6b45d4::t_9f6af252b08da4 17
+  s_e3e3edcd6b45d4::t_701328da9380c0 16
+test/views.test.ts
+  s_e3e3edcd6b45d4::t_f5d3c926201555 45,73-87,99
+test/commands.test.ts
+  s_e3e3edcd6b45d4::t_458afdaa0cc064 38,42,144-160
+  s_e3e3edcd6b45d4::t_e9929ca079d402 161-162
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_0e7753888cc47f 5-14
+test/queue.test.ts
+  s_e3e3edcd6b45d4::t_29c10c26b755ea 125-141,143-144,146-147,149-165,170-182
+  s_e3e3edcd6b45d4::t_ae68ae54a5c9fd 142,145,148
+  s_e3e3edcd6b45d4::t_52efeb677b0353 166-169
+docs/samples/ls.json
+  s_e3e3edcd6b45d4::t_9f6af252b08da4 35,37,57-59,77,79-87
+  s_e3e3edcd6b45d4::t_701328da9380c0 36,78
+src/queue.ts
+  s_e3e3edcd6b45d4::t_a130f0636bbe27 1,5,129-133,384,389-392,409,415-422,427-429
+src/views.ts
+  s_e3e3edcd6b45d4::t_0f67c986e1566f 5,13-18,45-48,87,92,95,108-121,140-141,157-159,192,194-197,214,227-228,247,250-251,261
+  s_e3e3edcd6b45d4::t_52efeb677b0353 1
+src/scheduler.ts
+  s_e3e3edcd6b45d4::t_6e5b641dd4376b 15-22,27-40,58,62,68-69,78,94-95,99,101
+  s_e3e3edcd6b45d4::t_52badbf7d302cd 9-14,23-26,41-42,45,50-53,60-61,70-71,77,88-93,96-98,100,102-104
+src/api.ts
+  s_e3e3edcd6b45d4::t_a130f0636bbe27 62-67,77-79
+  s_e3e3edcd6b45d4::t_34393d81ddd47d 2,114,133
+README.md
+  s_e3e3edcd6b45d4::t_0e7753888cc47f 41-47
+  s_e3e3edcd6b45d4::t_62f7530e00933d 29
+  s_e3e3edcd6b45d4::t_6028e1e98844e3 48
+src/store.ts
+  s_e3e3edcd6b45d4::t_52badbf7d302cd 3
+  s_e3e3edcd6b45d4::t_34393d81ddd47d 36-37,52,66-67,84,149-152
+  s_e3e3edcd6b45d4::t_52efeb677b0353 165-166
+test/fixtures/jobs.ts
+  s_e3e3edcd6b45d4::t_9f6af252b08da4 41,62
+menubar/test/describe.txt
+  s_e3e3edcd6b45d4::t_03562701b1359b 30
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_306fe8ad9bdf8d 39-40,101,276-302,337
+  s_e3e3edcd6b45d4::t_0e7753888cc47f 105-106
+test/scheduler.test.ts
+  s_e3e3edcd6b45d4::t_52efeb677b0353 156-158
+  s_e3e3edcd6b45d4::t_d5b35481407609 3,95-155,159-167
+  s_e3e3edcd6b45d4::t_4a047a1c7caeba 168
+menubar/Sources/View.swift
+  s_e3e3edcd6b45d4::t_03562701b1359b 45
+  s_e3e3edcd6b45d4::t_617d0e028ceb76 46,53-64,167,175-178
+  s_e3e3edcd6b45d4::t_872dec423d523d 179-180
+src/run.ts
+  s_e3e3edcd6b45d4::t_88f5e5d9ccde2c 608-612
+  s_e3e3edcd6b45d4::t_51745fba9e5582 833,843-844,850-852
+  s_e3e3edcd6b45d4::t_52efeb677b0353 615
+  s_e3e3edcd6b45d4::t_df2c36e7b3b092 402,829-831
+  s_e3e3edcd6b45d4::t_d7e7d995314306 23,45,65,85-86,133-137,394-401,403-411,424,451-455,514-515,598-604
+  s_e3e3edcd6b45d4::t_c8a3745609a111 853-854
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f3dcdb894914ca3dfd70a0c94c8d79c72e08a644",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
