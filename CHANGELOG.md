@@ -4,6 +4,15 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+## 0.2.0
+
+The queue at a glance and in its logs: an icon in the macOS menu bar, the output of a run kept as its job's log, and an
+agent that keeps itself up to date.
+
+Upgrading from 0.1.0: an agent of 0.1.0 that runs keeps serving until it stops (`towerline agent status` says it is
+another version). Once nothing runs or waits, stop it with `kill` and the pid `towerline agent status` shows; the next
+run starts the new one. From 0.2.0 on, the agent does that on its own.
+
 - After an upgrade the agent restarts into the new version on its own, once nothing runs or waits: it watches its
   program, and its jobs aren't lost.
 - `towerline agent restart` restarts the agent once its jobs end (after a change to `config.json`, for instance).
