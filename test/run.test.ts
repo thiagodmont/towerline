@@ -319,16 +319,31 @@ describe("towerline run", () => {
     expect(await towerline(sys, "--replace", "--", "true")).toEqual({
       code: 2,
       out: "",
-      err: "towerline run: `--replace` replaces the older runs of the job's branch: run it on a branch, or say `--branch`\n",
+      err: "towerline run: `--replace` replaces the older runs of the job's branch in its repository: run it on a branch of a repository with a remote, or say `--branch` and `--repo`\n",
     });
     // Waiting: it leaves, saying which run replaced it.
     const held = await holdSlot();
     const said = { out: "", err: "" };
     const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
-    const older = cli(["run", "--branch", "b", "--name", "check", "--", "true"], io, sys);
+    const older = cli(
+      ["run", "--branch", "b", "--repo", "https://github.com/acme/web.git", "--name", "check", "--", "true"],
+      io,
+      sys,
+    );
     await until(() => said.err.includes("waiting"));
     const newer = cli(
-      ["run", "--branch", "b", "--name", "check", "--replace", "--", "true"],
+      [
+        "run",
+        "--branch",
+        "b",
+        "--repo",
+        "https://github.com/acme/web.git",
+        "--name",
+        "check",
+        "--replace",
+        "--",
+        "true",
+      ],
       { out() {}, err() {} },
       sys,
     );
@@ -340,13 +355,36 @@ describe("towerline run", () => {
     // Running: it is stopped, and says why.
     const running = { out: "", err: "" };
     const slow = cli(
-      ["run", "--branch", "b", "--name", "check", "--", "sh", "-c", `touch ${join(dir, "slow")}; exec sleep 5`],
+      [
+        "run",
+        "--branch",
+        "b",
+        "--repo",
+        "https://github.com/acme/web.git",
+        "--name",
+        "check",
+        "--",
+        "sh",
+        "-c",
+        `touch ${join(dir, "slow")}; exec sleep 5`,
+      ],
       { out: (t) => (running.out += t), err: (t) => (running.err += t) },
       sys,
     );
     await until(() => existsSync(join(dir, "slow")));
     const fresh = cli(
-      ["run", "--branch", "b", "--name", "check", "--replace=running", "--", "true"],
+      [
+        "run",
+        "--branch",
+        "b",
+        "--repo",
+        "https://github.com/acme/web.git",
+        "--name",
+        "check",
+        "--replace=running",
+        "--",
+        "true",
+      ],
       { out() {}, err() {} },
       sys,
     );

@@ -119,12 +119,16 @@ export class Queue {
     if (why !== undefined) throw new Refused(why);
     const job = this.#store.add(request);
     if (request.keepLog === true) this.#keepLog.add(job.id);
-    this.#replaceOlder(job, request.replace);
+    // The older jobs it replaces are canceled once it is queued (its run told), and it doesn't wait behind them.
+    const replaced = new Set(this.#replaces(job, request.replace).map((old) => old.id));
     const token = crypto.randomUUID();
     this.#listeners.set(job.id, listen);
     this.#tokens.set(job.id, token);
     try {
-      const ahead = this.#ahead(job, this.#store.list("queued", "running"));
+      const ahead = this.#ahead(
+        job,
+        this.#store.list("queued", "running").filter((other) => !replaced.has(other.id)),
+      );
       this.#told.set(job.id, key(ahead));
       listen({ event: "queued", job, ahead, token });
     } catch (error) {
@@ -132,6 +136,7 @@ export class Queue {
       this.leave(job.id);
       throw error;
     }
+    for (const id of replaced) void this.cancel(id, job.id).catch(this.#onError);
     this.#schedule();
     return job;
   }
@@ -142,20 +147,24 @@ export class Queue {
   }
 
   /**
-   * Cancels the older jobs a newer one replaces (`replace`): of its project, name and branch, those still waiting, and
-   * with `running` those that run too. A job without a branch replaces none: the branch says which runs are of one
-   * line of work. What fails to cancel one is only said: the newer job is queued all the same.
+   * The older jobs a newer one replaces (`replace`): of its repository, project, name and branch, those still waiting,
+   * and with `running` those that run too. A job without a branch or a repository replaces none: they say which runs
+   * are of one line of work. What fails to cancel one is only said: the newer job is queued all the same.
    */
-  #replaceOlder(job: Job, replace: JobRequest["replace"]): void {
-    if (replace === undefined || job.branch === undefined) return;
-    for (const old of this.#store.list("queued", "running")) {
-      // The same repository too: two folders of one name (the project, by default) are other lines of work.
-      const same =
-        old.project === job.project && old.repo === job.repo && old.name === job.name && old.branch === job.branch;
-      if (old.id === job.id || !same) continue;
-      if (old.state === "running" && replace !== "running") continue;
-      void this.cancel(old.id, job.id).catch(this.#onError);
-    }
+  #replaces(job: Job, replace: JobRequest["replace"]): Job[] {
+    if (replace === undefined || job.branch === undefined || job.repo === undefined) return [];
+    // The same repository too: two folders of one name (the project, by default) are other lines of work.
+    return this.#store
+      .list("queued", "running")
+      .filter(
+        (old) =>
+          old.id !== job.id &&
+          old.project === job.project &&
+          old.repo === job.repo &&
+          old.name === job.name &&
+          old.branch === job.branch &&
+          (old.state === "queued" || replace === "running"),
+      );
   }
 
   /** A run says how its command ended, with its token: passed with exit code 0, failed otherwise. */

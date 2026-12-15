@@ -26,7 +26,7 @@ function queue(slots = 1) {
 }
 
 describe("replacing older runs", () => {
-  const onBranch = { ...request, branch: "fix/login" };
+  const onBranch = { ...request, branch: "fix/login", repo: "https://github.com/acme/web.git" };
 
   it("cancels the older jobs of its project, name and branch that wait, saying which job replaced them", async () => {
     const q = queue(1);
@@ -75,6 +75,11 @@ describe("replacing older runs", () => {
     q.submit(request, run().listen);
     const second = q.submit({ ...request, replace: "running" }, run().listen);
     expect(q.get(first.id)?.state).toBe("running");
+    // Nor without a repository: two folders of one name may be two of them.
+    const noRepo = { ...request, branch: "b" };
+    const waiting = q.submit(noRepo, run().listen);
+    q.submit({ ...noRepo, replace: "queued" }, run().listen);
+    expect(q.get(waiting.id)?.state).toBe("queued");
     const said: unknown[] = [];
     const failing = new Queue(new Store(":memory:"), { slots: 1, onError: (e) => void said.push(e) });
     const blocker = failing.submit(onBranch, run().listen);

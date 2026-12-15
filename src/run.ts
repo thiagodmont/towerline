@@ -399,9 +399,9 @@ async function runHere(options: Options, io: Io, sys: System, dir: string, backg
     ...(background === undefined ? {} : { background: true }),
     ...(options.replace === undefined ? {} : { replace: options.replace }),
   };
-  if (options.replace !== undefined && request.branch === undefined) {
+  if (options.replace !== undefined && (request.branch === undefined || request.repo === undefined)) {
     io.err(
-      "towerline run: `--replace` replaces the older runs of the job's branch: run it on a branch, or say `--branch`\n",
+      "towerline run: `--replace` replaces the older runs of the job's branch in its repository: run it on a branch of a repository with a remote, or say `--branch` and `--repo`\n",
     );
     return 2;
   }
@@ -839,6 +839,8 @@ async function runChild(
     stopping = true;
     child.kill("SIGTERM");
   };
+  // Asked before it started (while its checkout was made ready): stopped now.
+  if (cancel.asked) cancel.stop();
   const off = sys.onSignal((signal) => {
     stopping = true;
     if (signal !== "SIGINT") child.kill(signal);

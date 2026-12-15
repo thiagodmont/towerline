@@ -40,19 +40,20 @@ Put `towerline run --` in front of a git hook's or an agent's heavy commands, an
 ### Push first, check after
 
 A pre-push hook that waits for its checks holds the push for as long as they take. With `--detach` the push goes at
-once, and each check runs after it, in a checkout of the commit pushed, and reports on its pull request as
-`towerline/<name>`, beside CI's checks. The hook reads the commits being pushed from its input:
+once: each check runs when it has a slot (it may start while the push is still going), in a checkout of the commit
+pushed, and reports on its pull request as `towerline/<name>`, beside CI's checks. The hook reads the commits being
+pushed from its input, and where they go from its second argument:
 
 ```sh
 #!/bin/sh
-# .githooks/pre-push (git config core.hooksPath .githooks)
-zero=0000000000000000000000000000000000000000
+# .githooks/pre-push (chmod +x it, and git config core.hooksPath .githooks)
 while read -r _local_ref local_sha remote_ref _remote_sha; do
   case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac # branches only, not tags
-  [ "$local_sha" = "$zero" ] && continue                      # a deleted branch has nothing to check
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac        # a deleted branch (all zeros) has nothing to check
   for check in lint test; do
-    towerline run --detach --report --replace --name "$check" \
-      --commit "$local_sha" --branch "${remote_ref#refs/heads/}" -- pnpm "$check" >/dev/null
+    # A check that can't be queued stops the push, saying why.
+    towerline run --detach --report --replace --name "$check" --repo "$2" \
+      --commit "$local_sha" --branch "${remote_ref#refs/heads/}" -- pnpm "$check" >/dev/null || exit 1
   done
 done
 ```
