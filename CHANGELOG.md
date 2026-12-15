@@ -5,8 +5,9 @@ Each release's notes are its section here; the release workflow publishes them.
 ## 0.3.0
 
 Push first, check after: a pre-push hook queues its checks for the commit pushed and the push goes at once. Each check
-runs later in a checkout of that commit and posts its status on the pull request, beside CI's. A newer push of the
-branch replaces the checks of the older one still waiting.
+runs when it has a slot (it may start while the push still goes), in a checkout of that commit, and posts its status
+on the commit, which its pull request shows beside CI's checks. A newer push of the branch replaces the checks of the
+older one still waiting.
 
 Upgrading from 0.2.0: the agent restarts into the new version on its own once nothing runs or waits, and its jobs are
 kept (their state moves to the new format as it starts). A menu bar icon that runs keeps the old helper: `towerline
