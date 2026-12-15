@@ -158,7 +158,9 @@ function ordinal(n: number): string {
  * A job as `towerline status --json` shows it: every field there, those a job may not have too (nothing when it
  * hasn't).
  */
-export type StatusJob = Omit<Job, "commit" | "branch" | "repo" | "pr"> & {
+export type StatusJob = Omit<Job, "commit" | "branch" | "repo" | "pr" | "keepLog" | "report" | "background"> & {
+  /** Whether its status is posted on its commit at the code host (`run --report`). */
+  report: boolean;
   commit: string | null;
   branch: string | null;
   repo: string | null;
@@ -182,6 +184,7 @@ export function statusView(job: Job): StatusView {
       branch: job.branch ?? null,
       repo: job.repo ?? null,
       pr: job.pr ?? null,
+      report: job.report === true,
       command: [...job.command],
       weight: job.weight,
       targets: [...job.targets],
@@ -210,6 +213,7 @@ export function statusText(job: Job, now: number): string {
     rows.push(["pr", `#${job.pr.number}${job.pr.url === null ? "" : ` ${printable(job.pr.url)}`}`]);
   }
   if (job.repo !== undefined) rows.push(["repo", printable(job.repo)]);
+  if (job.report === true) rows.push(["reports", `its status on its commit, as towerline/${printable(job.name)}`]);
   if (job.weight !== 1) rows.push(["weight", String(job.weight)]);
   rows.push(["queued", ago(job.createdAt)]);
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);

@@ -128,6 +128,48 @@ describe("GitHub", () => {
   });
 });
 
+describe("a commit status on GitHub", () => {
+  const status = { state: "success", context: "towerline/check", description: "@passed in 6 min" } as const;
+
+  it("is posted through gh, its words as they are", async () => {
+    const asked: (readonly string[])[] = [];
+    const exec: Exec = async (command) => {
+      asked.push(command);
+      return { code: 0, out: "{}" };
+    };
+    expect(await new GitHub("acme/web", exec).postStatus("abc", status)).toBe("posted");
+    expect(asked).toEqual([
+      [
+        "gh",
+        "api",
+        "--method=POST",
+        "repos/acme/web/statuses/abc",
+        "-f",
+        "state=success",
+        "-f",
+        "context=towerline/check",
+        "-f",
+        "description=@passed in 6 min",
+      ],
+    ]);
+  });
+
+  it("says when GitHub has no such commit yet, or the post failed", async () => {
+    const answering =
+      (code: number, out: string): Exec =>
+      async () => ({ code, out });
+    const noCommit = '{"message":"No commit found for SHA: abc","status":"422"}';
+    expect(await new GitHub("acme/web", answering(1, noCommit)).postStatus("abc", status)).toBe("no-commit");
+    expect(await new GitHub("acme/web", answering(1, '{"message":"Bad credentials"}')).postStatus("abc", status)).toBe(
+      "failed",
+    );
+    const throwing: Exec = async () => {
+      throw new Error("no");
+    };
+    expect(await new GitHub("acme/web", throwing).postStatus("abc", status)).toBe("failed");
+  });
+});
+
 describe("running a code host's program", () => {
   it("finds it on PATH, says what it wrote, and never lets it ask anything", async () => {
     const gh = join(dir, "gh");
@@ -166,8 +208,7 @@ describe("running a code host's program", () => {
 describe("finding a branch's pull request", () => {
   function counting(answer: number | undefined) {
     const asked: string[] = [];
-    const host: CodeHost = {
-      pullUrl: (n) => `u/${n}`,
+    const host: Pick<CodeHost, "pullRequest"> = {
       pullRequest: async (branch) => {
         asked.push(branch);
         return answer === undefined ? undefined : { number: answer, url: `u/${answer}` };

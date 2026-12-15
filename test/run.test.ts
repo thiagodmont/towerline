@@ -14,12 +14,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
+import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
-import { describe as behind, duration, MIN_FREE_BYTES, parseRun, projectOf, RUN_EXIT } from "../src/run.ts";
+import {
+  describe as behind,
+  DETACHED_ENV,
+  duration,
+  MIN_FREE_BYTES,
+  parseRun,
+  projectOf,
+  RUN_EXIT,
+} from "../src/run.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -27,6 +36,8 @@ const main = join(import.meta.dir, "..", "src", "main.ts");
 let dir: string;
 let agent: Agent | undefined;
 let pids: number[] = [];
+/** What the runs of a test said on the desktop. */
+let notified: string[] = [];
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "tl-"));
@@ -40,6 +51,7 @@ afterEach(async () => {
     } catch {}
   }
   pids = [];
+  notified = [];
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -48,7 +60,11 @@ function machine(change: Partial<System> = {}) {
   const handlers = new Set<(signal: StopSignal) => void>();
   const sys: System = {
     ...realSystem(),
-    env: { ...process.env, TOWERLINE_HOME: dir, TOWERLINE_JOB: "" },
+    // The background runs the tests start show nothing on the desktop either.
+    env: { ...process.env, TOWERLINE_HOME: dir, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
+    notify: async (title, text) => {
+      notified.push(`${title}: ${text}`);
+    },
     cwd: dir,
     self: [process.execPath, main],
     freeBytes: () => MIN_FREE_BYTES * 10,
@@ -130,6 +146,7 @@ describe("towerline run's arguments", () => {
     expect(parseRun(["--repo", "", "--", "x"])).toBe("`--repo` is a repository's URL");
     expect(parseRun(["--pr", "0", "--", "x"])).toBe("`--pr` is a pull request's number, or its page's URL");
     expect(parseRun(["--toString", "x", "--", "x"])).toBe("unknown option `--toString`");
+    expect(parseRun(["--report", "--detach", "--", "x"])).toEqual({ report: true, detach: true, command: ["x"] });
   });
 
   it("take what the run is for: commit, branch, repository and pull request", () => {
@@ -241,7 +258,7 @@ describe("towerline run", () => {
     const repo = join(dir, "web");
     mkdirSync(repo);
     const git = (...args: string[]) => {
-      const done = Bun.spawnSync(["git", "-C", repo, ...args], { env: { ...process.env, GIT_DIR: undefined } });
+      const done = Bun.spawnSync(["git", "-C", repo, ...args], { env: withoutGitEnv(process.env) });
       if (done.exitCode !== 0) throw new Error(done.stderr.toString());
       return done.stdout.toString().trim();
     };
@@ -251,7 +268,6 @@ describe("towerline run", () => {
     const asked: string[] = [];
     const pullRequests = new PullRequests({
       hostOf: () => ({
-        pullUrl: (n) => `https://github.com/acme/web/pull/${n}`,
         pullRequest: async (branch) => {
           asked.push(branch);
           return { number: 12, url: "https://github.com/acme/web/pull/12" };
@@ -785,6 +801,242 @@ describe("towerline run --log", () => {
     } finally {
       old.stop(true);
     }
+  });
+});
+
+describe("towerline run --detach", () => {
+  /** A git repository with one commit of `job.sh`, which says where it runs and with what. */
+  function repository() {
+    const repo = join(dir, "web");
+    mkdirSync(repo);
+    const git = (...args: string[]) => {
+      const done = Bun.spawnSync(["git", "-C", repo, ...args], { env: withoutGitEnv(process.env) });
+      if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+      return done.stdout.toString().trim();
+    };
+    git("init", "-q", "-b", "main");
+    writeFileSync(
+      join(repo, "job.sh"),
+      '#!/bin/sh\necho "in $(pwd) foo=$FOO git=${GIT_DIR:-none} job=${TOWERLINE_JOB:+set} detached=${TOWERLINE_DETACHED:-none}"\nexit "${CODE:-0}"\n',
+    );
+    chmodSync(join(repo, "job.sh"), 0o755);
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "one");
+    return { repo, git, sha: git("rev-parse", "HEAD") };
+  }
+
+  async function ended(id: string): Promise<Job> {
+    let job: Job | undefined;
+    await until(() => {
+      job = agent?.queue.get(id);
+      return job !== undefined && job.state !== "queued" && job.state !== "running";
+    }, 15_000);
+    return job as Job;
+  }
+
+  it("queues the commit's job and returns its id; the command runs in a checkout of the commit, its log kept", async () => {
+    agent = startAgent({ dir });
+    const { repo, sha } = repository();
+    writeFileSync(join(repo, "job.sh"), "#!/bin/sh\necho changed, not committed\n");
+    const { sys } = machine({ cwd: repo, env: { ...machine().sys.env, FOO: "bar", GIT_DIR: join(repo, ".git") } });
+    const { code, out, err } = await towerline(sys, "--detach", "--name", "check", "--", "./job.sh");
+    expect(code).toBe(0);
+    const id = out.trim();
+    expect(err).toBe(
+      `towerline run: queued web › check at ${sha.slice(0, 12)}: it runs in the background (\`towerline status ${id}\`, \`towerline logs ${id}\`)\n`,
+    );
+    const job = await ended(id);
+    expect(job).toMatchObject({ state: "passed", commit: sha, branch: "main", name: "check" });
+    const log = readFileSync(job.log as string, "utf8");
+    expect(log).toContain(`it runs in ${paths(dir).checkouts}/web-`);
+    expect(log).toMatch(/in \S+\/checkouts\/web-[0-9a-f]+\/1 foo=bar git=none job=set detached=none\n/);
+    expect(readFileSync(paths(dir).detachedLog, "utf8")).toContain(`towerline run: queued web › check as ${id}\n`);
+  });
+
+  it("ends the job failed with the command's code, in the background as in the foreground", async () => {
+    agent = startAgent({ dir });
+    const { repo } = repository();
+    const { sys } = machine({ cwd: repo, env: { ...machine().sys.env, CODE: "3" } });
+    const { code, out } = await towerline(sys, "--detach", "--", "./job.sh");
+    expect(code).toBe(0);
+    expect(await ended(out.trim())).toMatchObject({ state: "failed", exitCode: 3 });
+  });
+
+  it("refuses what it can't run in the background, before starting anything", async () => {
+    agent = startAgent({ dir });
+    const { repo } = repository();
+    const outside = await towerline(machine().sys, "--detach", "--", "true");
+    expect(outside).toMatchObject({ code: 2, err: expect.stringContaining("`--detach` runs a commit") });
+    const { sys } = machine({ cwd: repo });
+    const missing = "0123456789abcdef0123456789abcdef01234567";
+    expect(await towerline(sys, "--detach", "--commit", missing, "--", "true")).toMatchObject({
+      code: 2,
+      err: `towerline run: no commit ${missing} in this repository\n`,
+    });
+    expect(await towerline(sys, "--detach", "--", "towerline-no-such-program")).toMatchObject({
+      code: RUN_EXIT.notFound,
+      err: "towerline run: command not found: towerline-no-such-program\n",
+    });
+    expect(agent.queue.list()).toEqual([]);
+  });
+
+  it("looks for a program given by its path in the commit's checkout, not the working tree", async () => {
+    agent = startAgent({ dir });
+    const { repo } = repository();
+    const { sys } = machine({ cwd: repo });
+    // Not in the working tree, nor in the commit: the job fails as the command would, saying so.
+    const { code, out } = await towerline(sys, "--detach", "--", "./nope.sh");
+    expect(code).toBe(0);
+    const job = await ended(out.trim());
+    expect(job).toMatchObject({ state: "failed", exitCode: RUN_EXIT.notFound });
+    expect(readFileSync(job.log as string, "utf8")).toContain("command not found: ./nope.sh");
+    // Deleted from the working tree, but the commit's: it runs.
+    rmSync(join(repo, "job.sh"));
+    const kept = await towerline(sys, "--detach", "--", "./job.sh");
+    expect((await ended(kept.out.trim())).state).toBe("passed");
+  });
+
+  it("says why its background run didn't queue the job", async () => {
+    agent = startAgent({ dir });
+    const { repo } = repository();
+    const { sys } = machine({ cwd: repo });
+    expect(await towerline(sys, "--detach", "--weight", "5", "--", "./job.sh")).toMatchObject({
+      code: 2,
+      err: "towerline run: no target it lists has room for a job of weight 5\n",
+    });
+    const gone = await towerline({ ...sys, self: [join(dir, "no-such-towerline")] }, "--detach", "--", "./job.sh");
+    expect(gone.code).toBe(RUN_EXIT.failed);
+    expect(gone.err).toContain("towerline run: the background run didn't queue its job: it couldn't start");
+  });
+
+  it("as the background run: tells its starter the job is queued, or why it isn't, once, and logs what it says", async () => {
+    agent = startAgent({ dir });
+    const { repo } = repository();
+    const ready = join(dir, "ready.json");
+    const background = (env: Record<string, string>) =>
+      machine({ cwd: repo, env: { ...machine().sys.env, [DETACHED_ENV]: ready, ...env } }).sys;
+    const queued = await towerline(background({}), "--name", "check", "--", "./job.sh");
+    expect(queued).toEqual({ code: 0, out: "", err: "" });
+    expect(notified).toEqual([]);
+    const told = JSON.parse(readFileSync(ready, "utf8"));
+    expect(told).toEqual({ id: expect.any(String), title: "web › check" });
+    const job = agent.queue.get(told.id) as Job;
+    expect(job).toMatchObject({ state: "passed" });
+    expect(readFileSync(job.log as string, "utf8")).toMatch(/in \S+\/checkouts\/web-\w+\/1 foo= git=none/);
+    // One that doesn't pass is said on the desktop.
+    rmSync(ready);
+    expect((await towerline(background({ CODE: "4" }), "--name", "check", "--", "./job.sh")).code).toBe(4);
+    const failed = JSON.parse(readFileSync(ready, "utf8")).id;
+    expect(notified).toEqual([`Towerline: web › check failed (exit 4): towerline logs ${failed}`]);
+    rmSync(ready);
+    expect((await towerline(background({ CODE: "143" }), "--name", "check", "--", "./job.sh")).code).toBe(143);
+    expect(notified[1]).toContain("web › check was canceled or stopped: towerline logs");
+    rmSync(ready);
+    expect(await towerline(background({}), "--weight", "0", "--", "./job.sh")).toMatchObject({ code: 2, err: "" });
+    expect(notified).toHaveLength(2);
+    expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({
+      error: "`--weight` is a whole number, at least 1",
+      code: 2,
+    });
+    rmSync(ready);
+    expect(await towerline(background({}), "--weight", "9", "--", "./job.sh")).toMatchObject({ code: 2 });
+    expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({
+      error: "no target it lists has room for a job of weight 9",
+      code: 2,
+    });
+    const said = readFileSync(paths(dir).detachedLog, "utf8");
+    expect(said).toMatch(/^\S+Z \[\d+\] towerline run: queued web › check as \w+\n/);
+    expect(said).toContain("towerline run: `--weight` is a whole number, at least 1\n");
+    // A starter that gave up waiting, and a folder where its log can't be: nothing to tell, nowhere to say it.
+    rmSync(ready);
+    mkdirSync(ready);
+    writeFileSync(join(dir, "elsewhere"), "");
+    const lost = machine({
+      cwd: repo,
+      env: { ...machine().sys.env, TOWERLINE_HOME: join(dir, "elsewhere"), [DETACHED_ENV]: ready },
+    }).sys;
+    expect((await towerline(lost, "--weight", "0", "--", "true")).code).toBe(2);
+  });
+
+  it("reports its status on its commit, when asked; refuses to when it can't", async () => {
+    const posted: string[] = [];
+    agent = startAgent({
+      dir,
+      pullRequests: new PullRequests({ hostOf: () => undefined }),
+      hostOf: () => ({
+        pullUrl: (n) => `u/${n}`,
+        pullRequest: async () => undefined,
+        postStatus: async (commit, status) => {
+          posted.push(`${commit.slice(0, 7)} ${status.context} ${status.state}`);
+          return "posted";
+        },
+      }),
+    });
+    const { repo, git, sha } = repository();
+    const { sys } = machine({ cwd: repo });
+    expect(await towerline(sys, "--detach", "--report", "--", "./job.sh")).toMatchObject({
+      code: 2,
+      err: "towerline run: `--report` needs `--name`: the status is named after the job, for all to see\n",
+    });
+    expect(await towerline(sys, "--detach", "--report", "--name", "check", "--", "./job.sh")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("`--report` needs the commit and its repository"),
+    });
+    expect(await towerline(sys, "--report", "--name", "check", "--", "./job.sh")).toMatchObject({ code: 2 });
+    git("remote", "add", "origin", "https://example.com/acme/web.git");
+    expect(await towerline(sys, "--detach", "--report", "--name", "check", "--", "./job.sh")).toMatchObject({
+      code: 2,
+      err: "towerline run: `--report`: Towerline doesn't know the code host of https://example.com/acme/web.git\n",
+    });
+    git("remote", "set-url", "origin", "https://github.com/acme/web.git");
+    const { code, out } = await towerline(sys, "--detach", "--report", "--name", "check", "--", "./job.sh");
+    expect(code).toBe(0);
+    expect(await ended(out.trim())).toMatchObject({ state: "passed", report: true });
+    await until(() => posted.length === 3);
+    expect(posted).toEqual([
+      `${sha.slice(0, 7)} towerline/check pending`,
+      `${sha.slice(0, 7)} towerline/check pending`,
+      `${sha.slice(0, 7)} towerline/check success`,
+    ]);
+  });
+
+  it("runs the command from the folder of the checkout it was run from, and marks the job as in the background", async () => {
+    agent = startAgent({ dir });
+    const { repo, git } = repository();
+    mkdirSync(join(repo, "sub"));
+    writeFileSync(join(repo, "sub", "here.sh"), '#!/bin/sh\necho "in $(pwd)"\n');
+    chmodSync(join(repo, "sub", "here.sh"), 0o755);
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "two");
+    const { sys } = machine({ cwd: join(repo, "sub") });
+    const { code, out } = await towerline(sys, "--detach", "--", "./here.sh");
+    expect(code).toBe(0);
+    const job = await ended(out.trim());
+    expect(job).toMatchObject({ state: "passed", background: true });
+    expect(readFileSync(job.log as string, "utf8")).toMatch(/in \S+\/checkouts\/web-\w+\/1\/sub\n/);
+    // A folder its commit doesn't have: the job fails, saying so.
+    mkdirSync(join(repo, "new"));
+    writeFileSync(join(repo, "new", "x.sh"), "#!/bin/sh\n");
+    chmodSync(join(repo, "new", "x.sh"), 0o755);
+    const missing = await towerline(machine({ cwd: join(repo, "new") }).sys, "--detach", "--", "./x.sh");
+    const failed = await ended(missing.out.trim());
+    expect(failed.state).toBe("failed");
+    expect(readFileSync(failed.log as string, "utf8")).toContain(
+      "its commit has no folder `new/`, where it was run from",
+    );
+  });
+
+  it("fails the job, saying why, when its commit can't be checked out", async () => {
+    agent = startAgent({ dir });
+    const { repo } = repository();
+    // Towerline's folder can't hold checkouts: a file where their folder goes.
+    writeFileSync(paths(dir).checkouts, "");
+    const { sys } = machine({ cwd: repo });
+    const { code, out } = await towerline(sys, "--detach", "--", "./job.sh");
+    expect(code).toBe(0);
+    const job = await ended(out.trim());
+    expect(job.state).toBe("failed");
+    expect(readFileSync(job.log as string, "utf8")).toContain("couldn't make a checkout of its commit");
   });
 });
 

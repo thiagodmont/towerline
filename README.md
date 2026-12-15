@@ -23,6 +23,8 @@ in System Settings › Privacy & Security). Homebrew and `curl` don't quarantine
 towerline run -- pnpm test     # wait for a slot, run the command here, exit with its code
 towerline run --log -- pnpm test  # the same, and keep its output (not a terminal's): towerline logs <job>
 towerline run --branch fix/login --pr 12 -- pnpm test  # say what it runs for (git and gh say it otherwise)
+towerline run --detach -- pnpm test  # queue it for HEAD and return: it runs in the background, in a checkout of HEAD
+towerline run --detach --report --name test -- pnpm test  # the same, its status on the commit and its pull request (gh)
 towerline ls                   # what runs and waits
 towerline cancel <job>         # stop a job, waiting or running
 towerline menu                 # what runs and waits, in the menu bar (macOS 13 or later)

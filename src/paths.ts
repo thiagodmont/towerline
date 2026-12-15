@@ -42,6 +42,10 @@ export interface Paths {
   menubarLog: string;
   /** Held by the one menu bar helper that runs. */
   menubarLock: string;
+  /** The checkouts the background runs of `run --detach` run their commands in, by project. */
+  checkouts: string;
+  /** What the background runs of `run --detach` say. */
+  detachedLog: string;
 }
 
 export function paths(dir: string): Paths {
@@ -56,6 +60,8 @@ export function paths(dir: string): Paths {
     menubar: join(dir, "menubar.json"),
     menubarLog: join(dir, "menubar.log"),
     menubarLock: join(dir, "menubar.lock"),
+    checkouts: join(dir, "checkouts"),
+    detachedLog: join(dir, "detached.log"),
   };
 }
 

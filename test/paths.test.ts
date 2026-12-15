@@ -30,6 +30,8 @@ describe("Towerline's folder", () => {
       menubar: "/d/menubar.json",
       menubarLog: "/d/menubar.log",
       menubarLock: "/d/menubar.lock",
+      checkouts: "/d/checkouts",
+      detachedLog: "/d/detached.log",
     });
   });
 
@@ -58,6 +60,13 @@ describe("the API's bodies", () => {
     });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: true })).toMatchObject({ keepLog: true });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: false })).not.toHaveProperty("keepLog");
+    expect(
+      parseRequest({ project: "p", name: "n", command: ["a"], report: true, commit: "c", repo: "r" }),
+    ).toMatchObject({ report: true });
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], report: false })).not.toHaveProperty("report");
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], background: true })).toMatchObject({
+      background: true,
+    });
     const pr = { number: 12, url: "https://github.com/o/r/pull/12", extra: 1 };
     expect(parseRequest({ project: "p", name: "n", command: ["a"], branch: "b", repo: "r", pr })).toEqual({
       project: "p",
@@ -96,6 +105,11 @@ describe("the API's bodies", () => {
       [{ ...ok, weight: "2" }, "`weight` is a number"],
       [{ ...ok, targets: "local" }, "`targets` is a list of strings"],
       [{ ...ok, keepLog: "yes" }, "`keepLog` is true or false"],
+      [{ ...ok, report: 1 }, "`report` is true or false"],
+      [{ ...ok, background: "yes" }, "`background` is true or false"],
+      [{ ...ok, report: true, commit: "c" }, "a job that reports its status needs a `commit` and a `repo`"],
+      [{ ...ok, report: true, commit: " ", repo: "r" }, "a job that reports its status needs a `commit` and a `repo`"],
+      [{ ...ok, report: true, repo: "r" }, "a job that reports its status needs a `commit` and a `repo`"],
       [{ ...ok, branch: 1 }, "`branch` is a string, not a blank one"],
       [{ ...ok, branch: " " }, "`branch` is a string, not a blank one"],
       [{ ...ok, repo: [] }, "`repo` is a string, not a blank one"],

@@ -11,6 +11,7 @@
       "number": 12,
       "url": "https://github.com/acme/web/pull/12"
     },
+    "report": false,
     "command": ["pnpm", "e2e"],
     "weight": 1,
     "targets": ["local"],

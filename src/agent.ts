@@ -1,12 +1,13 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
-import { PullRequests } from "./codehost.ts";
+import { type CodeHost, PullRequests } from "./codehost.ts";
 import { readConfig } from "./config.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
 import { type Job, type JobState, STATES } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
+import { Reporter } from "./report.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { VERSION } from "./version.ts";
 
@@ -40,6 +41,8 @@ export interface AgentOptions {
   checkMs?: number;
   /** How it finds the pull request of a job's branch, when its run didn't say one (its code host, by default). */
   pullRequests?: PullRequests;
+  /** The code host of a repository, for the jobs that report their status (`hostOf`, by default). */
+  hostOf?: (repo: string) => CodeHost | undefined;
 }
 
 /**
@@ -134,6 +137,7 @@ export function startAgent({
   watch,
   checkMs = 250,
   pullRequests = new PullRequests(),
+  hostOf,
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -158,7 +162,18 @@ export function startAgent({
     }
     store = new Store(p.state);
     const queue = new Queue(store, { slots: config.slots, ...(logs === undefined ? {} : { logs }) });
+    // The jobs that report their status: posted as they change, from the jobs this start ends on.
+    const reporter = new Reporter({
+      store,
+      ...(hostOf === undefined ? {} : { hostOf }),
+      cancel: (id) =>
+        queue.cancel(id).catch((error: unknown) => {
+          console.error(`towerline agent: couldn't cancel job \`${id}\`: ${String(error)}`);
+        }),
+    });
+    store.onChange = (job) => reporter.changed(job);
     const abandoned = queue.recover();
+    reporter.sweep();
     // No job runs now, but the run of one found running may: its command may write its log still.
     if (logs !== undefined) pruneLogs(logs, new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log]))));
     const startedAt = Date.now();
@@ -278,6 +293,12 @@ export function startAgent({
         await Promise.race([server.stop(), Bun.sleep(1000)]);
         await server.stop(true);
         await Promise.race([Promise.all(looking), Bun.sleep(LOOKUP_GRACE_MS)]);
+        // The statuses of the jobs just ended, posted if they can be in time; the next start posts the rest.
+        try {
+          await reporter.close(LOOKUP_GRACE_MS);
+        } catch (error) {
+          console.error(`towerline agent: couldn't post the statuses of the jobs just ended: ${String(error)}`);
+        }
         closed = true;
         opened.close();
         rmSync(p.socket, { force: true });

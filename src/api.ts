@@ -97,6 +97,11 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.weight !== undefined && typeof b.weight !== "number") return "`weight` is a number";
   if (b.targets !== undefined && !isStrings(b.targets)) return "`targets` is a list of strings";
   if (b.keepLog !== undefined && typeof b.keepLog !== "boolean") return "`keepLog` is true or false";
+  if (b.report !== undefined && typeof b.report !== "boolean") return "`report` is true or false";
+  if (b.background !== undefined && typeof b.background !== "boolean") return "`background` is true or false";
+  if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
+    return "a job that reports its status needs a `commit` and a `repo`";
+  }
   return {
     project: b.project,
     name: b.name,
@@ -109,6 +114,8 @@ export function parseRequest(body: unknown): JobRequest | string {
     weight: b.weight ?? 1,
     targets: b.targets ?? ["local"],
     ...(b.keepLog === true ? { keepLog: true } : {}),
+    ...(b.report === true ? { report: true } : {}),
+    ...(b.background === true ? { background: true } : {}),
   };
 }
 
