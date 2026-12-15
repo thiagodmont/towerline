@@ -25,6 +25,103 @@ function queue(slots = 1) {
   return new Queue(new Store(":memory:"), { slots });
 }
 
+describe("replacing older runs", () => {
+  const onBranch = { ...request, branch: "fix/login", repo: "https://github.com/acme/web.git" };
+
+  it("cancels the older jobs of its project, name and branch that wait, saying which job replaced them", async () => {
+    const q = queue(1);
+    const [holder, older, other, newer] = [run(), run(), run(), run()];
+    const held = q.submit({ ...onBranch, name: "slot" }, holder.listen);
+    await q.idle();
+    const old = q.submit(onBranch, older.listen);
+    const elsewhere = q.submit({ ...onBranch, branch: "main" }, other.listen);
+    const otherRepo = q.submit({ ...onBranch, repo: "https://github.com/other/web.git" }, run().listen);
+    const kept = q.submit(request, run().listen);
+    const next = q.submit({ ...onBranch, replace: "queued" }, newer.listen);
+    expect(older.events.at(-1)).toMatchObject({ event: "canceled", job: { id: old.id, replacedBy: next.id } });
+    expect(q.get(old.id)).toMatchObject({ state: "canceled", replacedBy: next.id });
+    // Another branch, or none, is left as it is; the newer one waits behind those, not the one it replaced.
+    expect(q.get(elsewhere.id)?.state).toBe("queued");
+    expect(q.get(otherRepo.id)?.state).toBe("queued");
+    expect(q.get(kept.id)?.state).toBe("queued");
+    expect(newer.events[0]).toMatchObject({ event: "queued" });
+    expect((newer.events[0] as { ahead: { id: string }[] }).ahead.map((a) => a.id)).toEqual([
+      held.id,
+      elsewhere.id,
+      otherRepo.id,
+      kept.id,
+    ]);
+  });
+
+  it("leaves a running one alone, unless asked to replace those too: then its run is told to stop", async () => {
+    const q = queue(1);
+    const first = run();
+    const running = q.submit(onBranch, first.listen);
+    await q.idle();
+    q.submit({ ...onBranch, replace: "queued" }, run().listen);
+    expect(q.get(running.id)?.state).toBe("running");
+    const third = q.submit({ ...onBranch, replace: "running" }, run().listen);
+    await q.idle();
+    expect(first.events.at(-1)).toEqual({ event: "cancel", replacedBy: third.id });
+    const ended = q.end(running.id, 143, first.token());
+    expect(ended).toMatchObject({ state: "canceled", replacedBy: third.id, exitCode: 143 });
+  });
+
+  it("replaces nothing for a job without a branch, and says what fails to cancel one without refusing the newer", async () => {
+    const q = queue(1);
+    const a = run();
+    const first = q.submit(request, a.listen);
+    await q.idle();
+    q.submit(request, run().listen);
+    const second = q.submit({ ...request, replace: "running" }, run().listen);
+    expect(q.get(first.id)?.state).toBe("running");
+    // Nor without a repository: two folders of one name may be two of them.
+    const noRepo = { ...request, branch: "b" };
+    const waiting = q.submit(noRepo, run().listen);
+    q.submit({ ...noRepo, replace: "queued" }, run().listen);
+    expect(q.get(waiting.id)?.state).toBe("queued");
+    const said: unknown[] = [];
+    const failing = new Queue(new Store(":memory:"), { slots: 1, onError: (e) => void said.push(e) });
+    const blocker = failing.submit(onBranch, run().listen);
+    await failing.idle();
+    const cancel = failing.cancel.bind(failing);
+    failing.cancel = async () => {
+      throw new Error("no");
+    };
+    failing.submit({ ...onBranch, replace: "running" }, run().listen);
+    await Bun.sleep(5);
+    expect(said).toEqual([new Error("no")]);
+    failing.cancel = cancel;
+    expect(failing.get(blocker.id)?.state).toBe("running");
+    expect(q.get(second.id)?.state).toBe("queued");
+  });
+
+  it("takes the newer job back when the jobs it replaces can't be read", () => {
+    const store = new Store(":memory:");
+    const q = new Queue(store, { slots: 1 });
+    const list = store.list.bind(store);
+    store.list = () => {
+      throw new Error("disk");
+    };
+    const newer = run();
+    expect(() => q.submit({ ...onBranch, replace: "queued" }, newer.listen)).toThrow("disk");
+    store.list = list;
+    expect(newer.events).toEqual([]);
+    expect(q.list().map((j) => j.state)).toEqual(["canceled"]);
+  });
+
+  it("forgets a replaced running job whose run went away: it is lost, not replaced", async () => {
+    const q = queue(1);
+    const first = run();
+    const running = q.submit(onBranch, first.listen);
+    await q.idle();
+    q.submit({ ...onBranch, replace: "running" }, run().listen);
+    q.leave(running.id);
+    expect(q.get(running.id)).toMatchObject({ state: "lost" });
+    expect(q.get(running.id)).not.toHaveProperty("replacedBy");
+  });
+});
+
 describe("the queue", () => {
   it("gives a job that keeps its log a file in the logs folder when it starts, and prunes the old ones then", async () => {
     const logs = mkdtempSync(join(tmpdir(), "tl-q-"));

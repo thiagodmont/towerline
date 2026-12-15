@@ -77,8 +77,11 @@ export type Event =
   | { event: "ended"; job: Job }
   /** It was canceled while it waited (`POST /v1/jobs/{id}/cancel`): don't run it. The stream ends after this. */
   | { event: "canceled"; job: Job }
-  /** It was canceled while it runs: stop the command, then report its end as usual (the job ends `canceled`). */
-  | { event: "cancel" }
+  /**
+   * It was canceled while it runs: stop the command, then report its end as usual (the job ends `canceled`). By a
+   * newer job that replaced it (`replace`), that one's id.
+   */
+  | { event: "cancel"; replacedBy?: string }
   /** Nothing new: sent now and then so a silent wait doesn't look like a dead connection. */
   | { event: "heartbeat" };
 
@@ -99,6 +102,9 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.keepLog !== undefined && typeof b.keepLog !== "boolean") return "`keepLog` is true or false";
   if (b.report !== undefined && typeof b.report !== "boolean") return "`report` is true or false";
   if (b.background !== undefined && typeof b.background !== "boolean") return "`background` is true or false";
+  if (b.replace !== undefined && b.replace !== "queued" && b.replace !== "running") {
+    return "`replace` is `queued` or `running`";
+  }
   if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
     return "a job that reports its status needs a `commit` and a `repo`";
   }
@@ -116,6 +122,7 @@ export function parseRequest(body: unknown): JobRequest | string {
     ...(b.keepLog === true ? { keepLog: true } : {}),
     ...(b.report === true ? { report: true } : {}),
     ...(b.background === true ? { background: true } : {}),
+    ...(b.replace === undefined ? {} : { replace: b.replace }),
   };
 }
 

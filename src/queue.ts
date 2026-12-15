@@ -38,6 +38,8 @@ export class Queue {
   readonly #logs: string | undefined;
   /** The running jobs asked to stop (`cancel`): their end, however it comes, is `canceled`. */
   readonly #canceling = new Set<string>();
+  /** The running jobs asked to stop for a newer one (`replace`): that one's id, kept with their end. */
+  readonly #replacing = new Map<string, string>();
   /** The jobs whose runs left, whose end the store couldn't keep yet: kept again before the next pass. */
   readonly #departing = new Set<string>();
   readonly #onError: (error: unknown) => void;
@@ -73,7 +75,10 @@ export class Queue {
         if (!this.#listeners.has(job.id)) throw new Error(`the run of job \`${job.id}\` is gone`);
       },
       // A local job runs in its run's terminal: the run stops it.
-      onCancel: (job) => this.#listeners.get(job.id)?.({ event: "cancel" }),
+      onCancel: (job) => {
+        const replacedBy = this.#replacing.get(job.id);
+        this.#listeners.get(job.id)?.({ event: "cancel", ...(replacedBy === undefined ? {} : { replacedBy }) });
+      },
       logOf: (job) => this.#logOf(job),
     });
     this.#targets = [this.local];
@@ -117,15 +122,23 @@ export class Queue {
     const token = crypto.randomUUID();
     this.#listeners.set(job.id, listen);
     this.#tokens.set(job.id, token);
+    // The older jobs it replaces are canceled once it is queued (its run told), and it doesn't wait behind them.
+    let replaced = new Set<string>();
     try {
-      const ahead = this.#ahead(job, this.#store.list("queued", "running"));
+      replaced = new Set(this.#replaces(job, request.replace).map((old) => old.id));
+      const ahead = this.#ahead(
+        job,
+        this.#store.list("queued", "running").filter((other) => !replaced.has(other.id)),
+      );
       this.#told.set(job.id, key(ahead));
       listen({ event: "queued", job, ahead, token });
     } catch (error) {
-      // Its run never heard of it: take it back, so it can't be given a slot no one holds.
+      // Its run never heard of it (or the jobs it replaces couldn't be read): take it back, so it can't be given a
+      // slot no one holds.
       this.leave(job.id);
       throw error;
     }
+    for (const id of replaced) void this.cancel(id, job.id).catch(this.#onError);
     this.#schedule();
     return job;
   }
@@ -133,6 +146,27 @@ export class Queue {
   /** Says the pull request a job was run for, once found: only a job that has none yet. Whether it took it. */
   setPullRequest(id: string, pr: PullRequest): boolean {
     return this.#store.setPullRequest(id, pr);
+  }
+
+  /**
+   * The older jobs a newer one replaces (`replace`): of its repository, project, name and branch, those still waiting,
+   * and with `running` those that run too. A job without a branch or a repository replaces none: they say which runs
+   * are of one line of work. What fails to cancel one is only said: the newer job is queued all the same.
+   */
+  #replaces(job: Job, replace: JobRequest["replace"]): Job[] {
+    if (replace === undefined || job.branch === undefined || job.repo === undefined) return [];
+    // The same repository too: two folders of one name (the project, by default) are other lines of work.
+    return this.#store
+      .list("queued", "running")
+      .filter(
+        (old) =>
+          old.id !== job.id &&
+          old.project === job.project &&
+          old.repo === job.repo &&
+          old.name === job.name &&
+          old.branch === job.branch &&
+          (old.state === "queued" || replace === "running"),
+      );
   }
 
   /** A run says how its command ended, with its token: passed with exit code 0, failed otherwise. */
@@ -143,9 +177,10 @@ export class Queue {
     if (this.#tokens.get(id) !== token) throw new NotYours(`only the run of job \`${id}\` can report its end`);
     const state = this.#canceling.has(id) ? "canceled" : exitCode === 0 ? "passed" : "failed";
     this.local.ended(job, { state, exitCode });
-    const ended = this.#store.end(id, state, exitCode);
+    const ended = this.#store.end(id, state, exitCode, (state === "canceled" && this.#replacing.get(id)) || null);
     // Kept until the end is: a report retried after the store failed still ends it canceled.
     this.#canceling.delete(id);
+    this.#replacing.delete(id);
     this.local.forget(job);
     this.#listeners.get(id)?.({ event: "ended", job: ended });
     this.#listeners.delete(id);
@@ -183,6 +218,7 @@ export class Queue {
       this.local.ended(job, { state: "lost", exitCode: null });
       this.#store.end(id, "lost");
       this.#canceling.delete(id);
+      this.#replacing.delete(id);
       this.local.forget(job);
     }
   }
@@ -192,11 +228,11 @@ export class Queue {
    * target (for a local job, its run stops the command and reports its end, which is then `canceled`). Says the job as
    * it is now: `canceled`, or `running` still while it stops.
    */
-  async cancel(id: string): Promise<Job> {
+  async cancel(id: string, replacedBy?: string): Promise<Job> {
     const job = this.#store.get(id);
     if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
     if (job.state === "queued") {
-      const canceled = this.#store.end(id, "canceled");
+      const canceled = this.#store.end(id, "canceled", null, replacedBy ?? null);
       this.#listeners.get(id)?.({ event: "canceled", job: canceled });
       this.#listeners.delete(id);
       this.#tokens.delete(id);
@@ -207,6 +243,7 @@ export class Queue {
     }
     if (job.state !== "running") throw new MoveRefused(`job \`${id}\` has ended already: it is ${job.state}`);
     this.#canceling.add(id);
+    if (replacedBy !== undefined) this.#replacing.set(id, replacedBy);
     await this.#targets.find((t) => t.name === job.target)?.cancel(job);
     return job;
   }

@@ -55,6 +55,11 @@ export interface JobRequest {
    * hook holds the push until it ends.
    */
   background?: boolean;
+  /**
+   * Cancel the older jobs of its project, name and branch when it is queued (`towerline run --replace`): those that wait
+   * (`queued`), or those that run too (`running`).
+   */
+  replace?: "queued" | "running";
 }
 
 /** A job, as the queue keeps it. */
@@ -70,6 +75,8 @@ export interface Job extends JobRequest {
   exitCode: number | null;
   /** Where its log is (a file's path, a URL), when its target keeps one. */
   log: string | null;
+  /** The newer job that replaced it (`replace`), when one did: it ended `canceled`. */
+  replacedBy?: string;
 }
 
 /** How a started job is doing, as its target sees it. */

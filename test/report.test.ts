@@ -109,6 +109,10 @@ describe("a job's status", () => {
     });
     expect(statusOf(job({ state: "failed" }))).toMatchObject({ description: "failed" });
     expect(statusOf(job({ state: "canceled" }))).toMatchObject({ state: "error", description: "canceled" });
+    expect(statusOf(job({ state: "canceled", replacedBy: "j2" }))).toMatchObject({
+      state: "error",
+      description: "replaced by a newer run",
+    });
     expect(statusOf(job({ state: "lost" }))).toMatchObject({ state: "error", description: "lost: its run went away" });
     expect(statusOf(job({ name: "x".repeat(300) })).context).toHaveLength(200);
   });

@@ -18,7 +18,7 @@ export function statusOf(job: Job): CommitStatus {
       case "failed":
         return ["failure", `failed${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}${took}`];
       case "canceled":
-        return ["error", "canceled"];
+        return ["error", job.replacedBy === undefined ? "canceled" : "replaced by a newer run"];
       case "lost":
         return ["error", "lost: its run went away"];
     }

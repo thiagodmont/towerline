@@ -158,7 +158,12 @@ function ordinal(n: number): string {
  * A job as `towerline status --json` shows it: every field there, those a job may not have too (nothing when it
  * hasn't).
  */
-export type StatusJob = Omit<Job, "commit" | "branch" | "repo" | "pr" | "keepLog" | "report" | "background"> & {
+export type StatusJob = Omit<
+  Job,
+  "commit" | "branch" | "repo" | "pr" | "keepLog" | "report" | "background" | "replace" | "replacedBy"
+> & {
+  /** The newer job that replaced it (`run --replace`); nothing when none did. */
+  replacedBy: string | null;
   /** Whether its status is posted on its commit at the code host (`run --report`). */
   report: boolean;
   commit: string | null;
@@ -185,6 +190,7 @@ export function statusView(job: Job): StatusView {
       repo: job.repo ?? null,
       pr: job.pr ?? null,
       report: job.report === true,
+      replacedBy: job.replacedBy ?? null,
       command: [...job.command],
       weight: job.weight,
       targets: [...job.targets],
@@ -219,6 +225,7 @@ export function statusText(job: Job, now: number): string {
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);
   if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
   if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);
+  if (job.replacedBy !== undefined) rows.push(["replaced", `by a newer run of this job, ${job.replacedBy}`]);
   rows.push(["log", job.log ?? `none: ${NO_LOG}`]);
   return `${job.id}  ${title(job)}\n${rows.map(([k, v]) => `${k.padEnd(9)}  ${v}`).join("\n")}\n`;
 }

@@ -259,6 +259,17 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   dependencies) are the job's to make, the first time in each checkout (`pnpm install` before the tests, for
   instance), and the environment carries the rest.
 
+## Replacing outdated runs
+
+Push twice in a row and the first push's checks wait for a slot, then run on a commit no one needs checked any more.
+`towerline run --replace` does for the queue what a CI's `concurrency` with `cancel-in-progress` does for workflow
+runs. When its job is queued, the older jobs of the same project, name and branch that still wait are canceled, and
+keep which job replaced them (`replacedBy`, in `status` and its `--json`). `--replace=running` stops the running ones
+too, through their runs, as `towerline cancel` does. A job without a branch replaces nothing: the branch is what says
+two runs are of one line of work. A replaced run says so and exits as a canceled one does (143). A background one
+shows no notification, since nothing failed. A job that reports posts `error: replaced by a newer run` on its commit.
+Its job and the newer one are told apart in history (TOW-16) by `replacedBy`.
+
 ## Cloud targets (later)
 
 A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the
@@ -292,6 +303,7 @@ parser and expression evaluator.
 | `… run [--commit C] [--branch B] [--repo U] [--pr N\|URL]` | the same, saying what it was run for                 |
 | `towerline run --detach … -- <cmd>`                        | queue it for the commit and return; it runs later    |
 | `towerline run --report … -- <cmd>`                        | post its status on its commit as it changes (`gh`)   |
+| `towerline run --replace[=running] … -- <cmd>`             | cancel older runs of the job on its branch           |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |
