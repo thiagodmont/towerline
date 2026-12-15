@@ -575,8 +575,8 @@ export async function madeFor(
   const branch = options.branch ?? (head === "HEAD" ? undefined : head);
   let repo = options.repo;
   if (repo === undefined && (commit !== undefined || head !== undefined)) {
-    // The remote the branch pushes to, else `origin`.
-    const remote = (head === undefined ? undefined : await git("config", `branch.${head}.remote`)) ?? "origin";
+    // The remote the branch pushes to (the one the run named, else the one checked out), else `origin`.
+    const remote = (branch === undefined ? undefined : await git("config", `branch.${branch}.remote`)) ?? "origin";
     const url = await git("remote", "get-url", remote);
     repo = url === undefined ? undefined : repoUrl(url);
   }

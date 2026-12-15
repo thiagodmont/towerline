@@ -269,10 +269,15 @@ describe("towerline run", () => {
       pr: { number: 12, url: "https://github.com/acme/web/pull/12" },
     });
     expect(asked).toEqual(["fix/login"]);
+    // A branch the run names pushes to its own remote, whatever is checked out.
+    git("remote", "add", "fork", "git@github.com:me/web.git");
+    git("config", "branch.feature.remote", "fork");
+    expect((await towerline(sys, "--branch", "feature", "--pr", "5", "--", "true")).code).toBe(0);
+    expect(agent.queue.list()[1]).toMatchObject({ branch: "feature", repo: "git@github.com:me/web.git" });
     // A detached head has no branch; what the run says wins, and its pull request isn't looked for.
     git("checkout", "-q", "--detach");
     expect((await towerline(sys, "--pr", "3", "--", "true")).code).toBe(0);
-    const detached = agent.queue.list()[1];
+    const detached = agent.queue.list()[2];
     expect(detached).not.toHaveProperty("branch");
     expect(detached?.pr).toEqual({ number: 3, url: "https://github.com/acme/web/pull/3" });
     expect(asked).toEqual(["fix/login"]);
