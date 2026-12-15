@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_0b1e46e6142396 7-15
+package.json
+  s_e3e3edcd6b45d4::t_0b1e46e6142396 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fa04bc8ecff744c27a57df01e1d5d819f20eaa4b",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
