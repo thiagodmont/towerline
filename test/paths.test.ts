@@ -100,12 +100,18 @@ describe("the API's bodies", () => {
       [{ ...ok, branch: " " }, "`branch` is a string, not a blank one"],
       [{ ...ok, repo: [] }, "`repo` is a string, not a blank one"],
       [{ ...ok, repo: "" }, "`repo` is a string, not a blank one"],
-      ...[12, null, { number: 0, url: null }, { number: 1.5, url: null }, { number: 1 }, { number: 1, url: 2 }].map(
-        (pr): [unknown, string] => [
-          { ...ok, pr },
-          "`pr` is `{number, url}`: a whole number from 1, and a string or null",
-        ],
-      ),
+      ...[
+        12,
+        null,
+        { number: 0, url: null },
+        { number: 1.5, url: null },
+        { number: 1 },
+        { number: 1, url: 2 },
+        { number: 1, url: " " },
+      ].map((pr): [unknown, string] => [
+        { ...ok, pr },
+        "`pr` is `{number, url}`: a whole number from 1, and a string (not a blank one) or null",
+      ]),
     ];
     for (const [body, why] of cases) expect(parseRequest(body)).toBe(why);
   });

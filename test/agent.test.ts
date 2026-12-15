@@ -87,11 +87,12 @@ describe("the agent", () => {
         },
       }),
     });
-    const stopping = startAgent({ dir, pullRequests });
+    agent = startAgent({ dir, pullRequests });
     const run = await submit({ ...job, repo: "r", branch: "b" });
     const id = ((await run.next()) as Extract<Event, { event: "queued" }>).job.id;
     run.hangUp();
-    await stopping.stop();
+    await agent.stop();
+    agent = undefined;
     const store = new Store(paths(dir).state);
     expect(store.get(id)?.pr).toEqual({ number: 9, url: "u/9" });
     store.close();

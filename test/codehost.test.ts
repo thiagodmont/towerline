@@ -143,7 +143,7 @@ describe("running a code host's program", () => {
 
   it("doesn't wait on a child it left holding its output", async () => {
     const leaves = join(dir, "leaves");
-    writeFileSync(leaves, "#!/bin/sh\nsleep 5 &\nexit 0\n");
+    writeFileSync(leaves, "#!/bin/sh\n/bin/sleep 5 &\nexit 0\n");
     chmodSync(leaves, 0o755);
     const started = Date.now();
     expect(await execWith(dir)(["leaves"])).toEqual({ code: 0, out: "" });
@@ -152,10 +152,13 @@ describe("running a code host's program", () => {
 
   it("stops one that takes too long", async () => {
     const slow = join(dir, "slow");
-    writeFileSync(slow, "#!/bin/sh\nexec sleep 5\n");
+    // `sleep` by its path: the PATH given here is the test's folder and Homebrew's, which may not have it.
+    writeFileSync(slow, "#!/bin/sh\nexec /bin/sleep 5\n");
     chmodSync(slow, 0o755);
     const started = Date.now();
-    expect((await execWith(dir, 100)(["slow"])).code).not.toBe(0);
+    const { code } = await execWith(dir, 100)(["slow"]);
+    expect([0, 127]).not.toContain(code);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(90);
     expect(Date.now() - started).toBeLessThan(3000);
   });
 });

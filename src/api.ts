@@ -92,7 +92,7 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.branch !== undefined && !isText(b.branch)) return "`branch` is a string, not a blank one";
   if (b.repo !== undefined && !isText(b.repo)) return "`repo` is a string, not a blank one";
   if (b.pr !== undefined && !isPullRequest(b.pr))
-    return "`pr` is `{number, url}`: a whole number from 1, and a string or null";
+    return "`pr` is `{number, url}`: a whole number from 1, and a string (not a blank one) or null";
   if (!isStrings(b.command)) return "`command` is a list of strings";
   if (b.weight !== undefined && typeof b.weight !== "number") return "`weight` is a number";
   if (b.targets !== undefined && !isStrings(b.targets)) return "`targets` is a list of strings";
@@ -131,7 +131,7 @@ function isText(value: unknown): value is string {
 function isPullRequest(value: unknown): value is PullRequest {
   if (typeof value !== "object" || value === null) return false;
   const { number, url } = value as { number?: unknown; url?: unknown };
-  return Number.isSafeInteger(number) && (number as number) >= 1 && (url === null || typeof url === "string");
+  return Number.isSafeInteger(number) && (number as number) >= 1 && (url === null || isText(url));
 }
 
 function isStrings(value: unknown): value is string[] {
