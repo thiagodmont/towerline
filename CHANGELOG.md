@@ -5,8 +5,9 @@ Each release's notes are its section here; the release workflow publishes them.
 ## Unreleased
 
 - Each job says what it was run for: its branch and repository, from git (`--branch`, `--repo` and `--commit` say them
-  instead), and its pull request, which the agent finds through `gh` when the run doesn't say it (`--pr`). `ls`,
-  `status`, their `--json` (`branch`, `repo`, `pr`) and the menu bar show them.
+  instead), and its pull request, which the agent finds through `gh` when the run doesn't say it (`--pr`). `status` and
+  the `--json` of `ls` and `status` have all three (`branch`, `repo`, `pr`); `ls` and the menu bar show the branch and
+  the pull request's number.
 
 ## 0.2.0
 

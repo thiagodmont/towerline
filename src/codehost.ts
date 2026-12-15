@@ -27,6 +27,9 @@ const MORE_PATH = ["/opt/homebrew/bin", "/usr/local/bin"];
 /** How long a code host's program may take to answer. */
 const EXEC_MS = 15_000;
 
+/** How long what a program that ended wrote is read: a child it left may hold its output open. */
+const READ_MS = 1000;
+
 /**
  * Runs programs with `path` and the usual folders as `PATH`, never asking anything (no terminal), and stops one that
  * takes longer than `timeoutMs`. A program that isn't there ends with 127, as a shell says.
@@ -43,9 +46,11 @@ export function execWith(path: string | undefined = process.env.PATH, timeoutMs 
       stderr: "ignore",
       timeout: timeoutMs,
     });
-    // Its end first: a program stopped for its time may leave a child holding its output open.
+    // Its end first: a program stopped for its time may leave a child holding its output open, so what it wrote is
+    // read for a moment more at most.
     const code = await proc.exited;
-    return { code, out: await new Response(proc.stdout).text() };
+    const out = await Promise.race([new Response(proc.stdout).text(), Bun.sleep(READ_MS).then(() => "")]);
+    return { code, out };
   };
 }
 
@@ -95,26 +100,35 @@ export class GitHub implements CodeHost {
     return `https://github.com/${this.#slug}/pull/${number}`;
   }
 
+  /**
+   * The open pull request from `branch` of this repository: into this repository, or, for a fork, into the one it
+   * was forked from.
+   */
   async pullRequest(branch: string): Promise<PullRequest | undefined> {
-    try {
-      const { code, out } = await this.#exec([
-        "gh",
-        "pr",
-        "list",
-        // Joined to their flags: a branch that starts with `-` stays a value.
-        `--repo=${this.#slug}`,
-        `--head=${branch}`,
-        "--state=open",
-        "--json=number,url",
-        "--limit=1",
-      ]);
-      if (code !== 0) return undefined;
-      const [found] = JSON.parse(out) as { number?: unknown; url?: unknown }[];
-      if (found === undefined || !Number.isInteger(found.number) || (found.number as number) < 1) return undefined;
+    const owner = this.#slug.split("/")[0] as string;
+    const head = encodeURIComponent(`${owner}:${branch}`);
+    const into = async (slug: string) => {
+      const found = await this.#api(`repos/${slug}/pulls?head=${head}&state=open&per_page=1`);
+      const [pr] = Array.isArray(found) ? (found as { number?: unknown; html_url?: unknown }[]) : [];
+      if (pr === undefined || !Number.isSafeInteger(pr.number) || (pr.number as number) < 1) return undefined;
+      const number = pr.number as number;
       return {
-        number: found.number as number,
-        url: typeof found.url === "string" ? found.url : this.pullUrl(found.number as number),
+        number,
+        url: typeof pr.html_url === "string" ? pr.html_url : `https://github.com/${slug}/pull/${number}`,
       };
+    };
+    const here = await into(this.#slug);
+    if (here !== undefined) return here;
+    const parent = ((await this.#api(`repos/${this.#slug}`)) as { parent?: { full_name?: unknown } } | undefined)
+      ?.parent?.full_name;
+    return typeof parent === "string" && /^[\w.-]+\/[\w.-]+$/.test(parent) ? into(parent) : undefined;
+  }
+
+  /** What GitHub's API answers to a GET of `path`, through `gh`; nothing when it can't be asked or doesn't answer. */
+  async #api(path: string): Promise<unknown> {
+    try {
+      const { code, out } = await this.#exec(["gh", "api", "--method=GET", path]);
+      return code === 0 ? JSON.parse(out) : undefined;
     } catch {
       return undefined;
     }

@@ -1,4 +1,4 @@
-import type { PullRequest } from "./codehost.ts";
+import { type PullRequest, repoUrl } from "./codehost.ts";
 import type { Job, JobRequest, JobState } from "./model.ts";
 
 /**
@@ -89,8 +89,8 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (typeof b.project !== "string") return "`project` is a string";
   if (typeof b.name !== "string") return "`name` is a string";
   if (b.commit !== undefined && typeof b.commit !== "string") return "`commit` is a string";
-  if (b.branch !== undefined && typeof b.branch !== "string") return "`branch` is a string";
-  if (b.repo !== undefined && typeof b.repo !== "string") return "`repo` is a string";
+  if (b.branch !== undefined && !isText(b.branch)) return "`branch` is a string, not a blank one";
+  if (b.repo !== undefined && !isText(b.repo)) return "`repo` is a string, not a blank one";
   if (b.pr !== undefined && !isPullRequest(b.pr))
     return "`pr` is `{number, url}`: a whole number from 1, and a string or null";
   if (!isStrings(b.command)) return "`command` is a list of strings";
@@ -102,8 +102,9 @@ export function parseRequest(body: unknown): JobRequest | string {
     name: b.name,
     ...(b.commit === undefined ? {} : { commit: b.commit }),
     ...(b.branch === undefined ? {} : { branch: b.branch }),
-    ...(b.repo === undefined ? {} : { repo: b.repo }),
-    ...(b.pr === undefined ? {} : { pr: { number: b.pr.number, url: b.pr.url } }),
+    // Kept and shown: without the credentials a URL may carry, as `towerline run` says them.
+    ...(b.repo === undefined ? {} : { repo: repoUrl(b.repo) }),
+    ...(b.pr === undefined ? {} : { pr: { number: b.pr.number, url: b.pr.url === null ? null : repoUrl(b.pr.url) } }),
     command: b.command,
     weight: b.weight ?? 1,
     targets: b.targets ?? ["local"],
@@ -121,6 +122,10 @@ export function parseEnd(body: unknown): { exitCode: number | null; token: strin
   if (exitCode !== null && !Number.isInteger(exitCode)) return "`exitCode` is a whole number, or null";
   if (typeof token !== "string") return "an end report has the `token` its run was given";
   return { exitCode: exitCode as number | null, token };
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
 }
 
 function isPullRequest(value: unknown): value is PullRequest {

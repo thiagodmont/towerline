@@ -77,6 +77,26 @@ async function until(check: () => boolean, ms = 2000): Promise<void> {
 }
 
 describe("the agent", () => {
+  it("keeps the pull request a lookup finds while the agent stops", async () => {
+    const pullRequests = new PullRequests({
+      hostOf: () => ({
+        pullUrl: (n) => `u/${n}`,
+        pullRequest: async () => {
+          await Bun.sleep(300);
+          return { number: 9, url: "u/9" };
+        },
+      }),
+    });
+    const stopping = startAgent({ dir, pullRequests });
+    const run = await submit({ ...job, repo: "r", branch: "b" });
+    const id = ((await run.next()) as Extract<Event, { event: "queued" }>).job.id;
+    run.hangUp();
+    await stopping.stop();
+    const store = new Store(paths(dir).state);
+    expect(store.get(id)?.pr).toEqual({ number: 9, url: "u/9" });
+    store.close();
+  });
+
   it("finds the pull request of a job's branch after queueing it, when its run said none", async () => {
     const asked: string[] = [];
     let fail = false;

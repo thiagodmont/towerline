@@ -10,6 +10,9 @@ import { NotYours, Queue, Refused } from "./queue.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { VERSION } from "./version.ts";
 
+/** How long a stopping agent waits for the pull request lookups still going. */
+const LOOKUP_GRACE_MS = 2000;
+
 /** Another agent holds Towerline's folder. */
 export class AlreadyRunning extends Error {
   constructor(message: string) {
@@ -217,16 +220,21 @@ export function startAgent({
       };
     };
     // A job's pull request is looked for after it is queued, never holding it up; no answer leaves it without one.
+    // A stop waits a moment for the lookups still going, so a job that just ended keeps what they find.
+    const looking = new Set<Promise<void>>();
+    let closed = false;
     const findPullRequest = (job: Job) => {
       if (job.pr !== undefined || job.repo === undefined || job.branch === undefined) return;
-      pullRequests
+      const lookup = pullRequests
         .find(job.repo, job.branch)
         .then((pr) => {
-          if (pr !== undefined && !stopping) queue.setPullRequest(job.id, pr);
+          if (pr !== undefined && !closed) queue.setPullRequest(job.id, pr);
         })
         .catch((error: unknown) => {
           console.error(`towerline agent: couldn't keep the pull request of job \`${job.id}\`: ${String(error)}`);
-        });
+        })
+        .finally(() => looking.delete(lookup));
+      looking.add(lookup);
     };
     const server = Bun.serve({
       unix: p.socket,
@@ -269,6 +277,8 @@ export function startAgent({
         for (const end of streams) end();
         await Promise.race([server.stop(), Bun.sleep(1000)]);
         await server.stop(true);
+        await Promise.race([Promise.all(looking), Bun.sleep(LOOKUP_GRACE_MS)]);
+        closed = true;
         opened.close();
         rmSync(p.socket, { force: true });
         lock.close();

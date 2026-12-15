@@ -79,33 +79,52 @@ describe("--pr", () => {
 });
 
 describe("GitHub", () => {
-  it("asks gh for the open pull request of a branch, the branch kept a value", async () => {
-    const asked: (readonly string[])[] = [];
+  /** gh, answering each API path as `answers` says (nothing: it fails), and the paths it was asked. */
+  function gh(answers: Record<string, unknown>) {
+    const asked: string[] = [];
     const exec: Exec = async (command) => {
-      asked.push(command);
-      return { code: 0, out: '[{"number":12,"url":"https://github.com/acme/web/pull/12"}]' };
+      const path = command.at(-1) as string;
+      asked.push(command.join(" "));
+      return path in answers ? { code: 0, out: JSON.stringify(answers[path]) } : { code: 1, out: "" };
     };
-    expect(await new GitHub("acme/web", exec).pullRequest("-x")).toEqual({
+    return { asked, exec };
+  }
+  const pulls = (slug: string, head: string) =>
+    `repos/${slug}/pulls?head=${encodeURIComponent(head)}&state=open&per_page=1`;
+
+  it("asks for the open pull request from the branch into this repository", async () => {
+    const { asked, exec } = gh({
+      [pulls("acme/web", "acme:fix/login")]: [{ number: 12, html_url: "https://github.com/acme/web/pull/12" }],
+    });
+    expect(await new GitHub("acme/web", exec).pullRequest("fix/login")).toEqual({
       number: 12,
       url: "https://github.com/acme/web/pull/12",
     });
-    expect(asked).toEqual([
-      ["gh", "pr", "list", "--repo=acme/web", "--head=-x", "--state=open", "--json=number,url", "--limit=1"],
-    ]);
+    expect(asked).toEqual([`gh api --method=GET ${pulls("acme/web", "acme:fix/login")}`]);
   });
 
-  it("has none when gh finds none, fails, or says something else", async () => {
-    const answering =
-      (code: number, out: string): Exec =>
-      async () => ({ code, out });
-    expect(await new GitHub("acme/web", answering(0, "[]")).pullRequest("b")).toBeUndefined();
-    expect(await new GitHub("acme/web", answering(1, "")).pullRequest("b")).toBeUndefined();
-    expect(await new GitHub("acme/web", answering(0, "not json")).pullRequest("b")).toBeUndefined();
-    expect(await new GitHub("acme/web", answering(0, '[{"number":0}]')).pullRequest("b")).toBeUndefined();
-    expect(await new GitHub("acme/web", answering(0, '[{"number":4}]')).pullRequest("b")).toEqual({
-      number: 4,
-      url: "https://github.com/acme/web/pull/4",
+  it("and for a fork, into the repository it was forked from", async () => {
+    const { exec } = gh({
+      [pulls("me/web", "me:fix")]: [],
+      "repos/me/web": { parent: { full_name: "acme/web" } },
+      [pulls("acme/web", "me:fix")]: [{ number: 7 }],
     });
+    expect(await new GitHub("me/web", exec).pullRequest("fix")).toEqual({
+      number: 7,
+      url: "https://github.com/acme/web/pull/7",
+    });
+  });
+
+  it("has none when there is none, gh fails, or says something else", async () => {
+    const none = (answers: Record<string, unknown>) => new GitHub("me/web", gh(answers).exec).pullRequest("b");
+    expect(await none({})).toBeUndefined();
+    expect(await none({ [pulls("me/web", "me:b")]: [], "repos/me/web": {} })).toBeUndefined();
+    expect(
+      await none({ [pulls("me/web", "me:b")]: [{ number: 0 }], "repos/me/web": { parent: { full_name: "x" } } }),
+    ).toBeUndefined();
+    expect(await none({ [pulls("me/web", "me:b")]: { message: "Not Found" } })).toBeUndefined();
+    const garbled: Exec = async () => ({ code: 0, out: "not json" });
+    expect(await new GitHub("me/web", garbled).pullRequest("b")).toBeUndefined();
   });
 });
 
@@ -120,6 +139,15 @@ describe("running a code host's program", () => {
   it("ends with 127 for a program that isn't there", async () => {
     expect(await execWith(dir)(["towerline-no-such-program"])).toEqual({ code: 127, out: "" });
     expect(await execWith(undefined)(["towerline-no-such-program"])).toEqual({ code: 127, out: "" });
+  });
+
+  it("doesn't wait on a child it left holding its output", async () => {
+    const leaves = join(dir, "leaves");
+    writeFileSync(leaves, "#!/bin/sh\nsleep 5 &\nexit 0\n");
+    chmodSync(leaves, 0o755);
+    const started = Date.now();
+    expect(await execWith(dir)(["leaves"])).toEqual({ code: 0, out: "" });
+    expect(Date.now() - started).toBeLessThan(3000);
   });
 
   it("stops one that takes too long", async () => {

@@ -59,10 +59,24 @@ describe("the API's bodies", () => {
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: true })).toMatchObject({ keepLog: true });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: false })).not.toHaveProperty("keepLog");
     const pr = { number: 12, url: "https://github.com/o/r/pull/12", extra: 1 };
-    expect(parseRequest({ project: "p", name: "n", command: ["a"], branch: "b", repo: "r", pr })).toMatchObject({
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], branch: "b", repo: "r", pr })).toEqual({
+      project: "p",
+      name: "n",
+      command: ["a"],
       branch: "b",
       repo: "r",
       pr: { number: 12, url: "https://github.com/o/r/pull/12" },
+      weight: 1,
+      targets: ["local"],
+    });
+    // Kept without credentials, as `towerline run` says them.
+    const secret = {
+      repo: "https://me:tok@github.com/o/r.git",
+      pr: { number: 1, url: "https://tok@github.com/o/r/pull/1" },
+    };
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], ...secret })).toMatchObject({
+      repo: "https://github.com/o/r.git",
+      pr: { number: 1, url: "https://github.com/o/r/pull/1" },
     });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], pr: { number: 3, url: null } })).toMatchObject({
       pr: { number: 3, url: null },
@@ -82,8 +96,10 @@ describe("the API's bodies", () => {
       [{ ...ok, weight: "2" }, "`weight` is a number"],
       [{ ...ok, targets: "local" }, "`targets` is a list of strings"],
       [{ ...ok, keepLog: "yes" }, "`keepLog` is true or false"],
-      [{ ...ok, branch: 1 }, "`branch` is a string"],
-      [{ ...ok, repo: [] }, "`repo` is a string"],
+      [{ ...ok, branch: 1 }, "`branch` is a string, not a blank one"],
+      [{ ...ok, branch: " " }, "`branch` is a string, not a blank one"],
+      [{ ...ok, repo: [] }, "`repo` is a string, not a blank one"],
+      [{ ...ok, repo: "" }, "`repo` is a string, not a blank one"],
       ...[12, null, { number: 0, url: null }, { number: 1.5, url: null }, { number: 1 }, { number: 1, url: 2 }].map(
         (pr): [unknown, string] => [
           { ...ok, pr },
