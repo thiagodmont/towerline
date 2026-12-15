@@ -188,7 +188,7 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
     const result = await runHere(options, background.io, sys, dir, background);
     background.ended(result);
     // No one watches its terminal: a job that didn't pass is said on the desktop.
-    await background.notify(result, sys);
+    await background.notify(result, sys, dir);
     return result;
   } finally {
     background.close();
@@ -237,9 +237,11 @@ class Background {
   }
 
   /** Says on the desktop that its job, which was queued, didn't pass: it ended with `code`. */
-  async notify(code: number, sys: System): Promise<void> {
-    // Passed, or stopped as SIGTERM stops it: canceled (by its user, or replaced by a newer run), not a failure.
-    if (this.#job === undefined || code === 0 || code === 128 + signo("SIGTERM")) return;
+  async notify(code: number, sys: System, dir: string): Promise<void> {
+    if (this.#job === undefined || code === 0) return;
+    // Canceled (by its user, or replaced by a newer run) is no failure: how it ended is the agent's to say. A command
+    // that a SIGTERM no one sent through Towerline stopped failed, and is said.
+    if ((await endOf(dir, this.#job.id)) === "canceled") return;
     await sys.notify("Towerline", `${title(this.#job)} failed (exit ${code}): towerline logs ${this.#job.id}`);
   }
 
@@ -764,6 +766,21 @@ function diskFull(sys: System): string | undefined {
     `only ${Math.floor(free / 1024 ** 2)} MB free on the disk of ${sys.cwd}: ` +
     "free some space first (a full disk fails the run anyway)"
   );
+}
+
+/** How the job `id` ended, as the agent says, or nothing when it can't say. */
+async function endOf(dir: string, id: string): Promise<Job["state"] | undefined> {
+  try {
+    const res = await new AgentClient(paths(dir).socket).request(
+      "GET",
+      `/v1/jobs/${encodeURIComponent(id)}`,
+      undefined,
+      AbortSignal.timeout(2000),
+    );
+    return res.ok ? ((await res.json()) as { job: Job }).job.state : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

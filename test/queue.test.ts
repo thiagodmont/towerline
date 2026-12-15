@@ -35,17 +35,20 @@ describe("replacing older runs", () => {
     await q.idle();
     const old = q.submit(onBranch, older.listen);
     const elsewhere = q.submit({ ...onBranch, branch: "main" }, other.listen);
+    const otherRepo = q.submit({ ...onBranch, repo: "https://github.com/other/web.git" }, run().listen);
     const kept = q.submit(request, run().listen);
     const next = q.submit({ ...onBranch, replace: "queued" }, newer.listen);
     expect(older.events.at(-1)).toMatchObject({ event: "canceled", job: { id: old.id, replacedBy: next.id } });
     expect(q.get(old.id)).toMatchObject({ state: "canceled", replacedBy: next.id });
     // Another branch, or none, is left as it is; the newer one waits behind those, not the one it replaced.
     expect(q.get(elsewhere.id)?.state).toBe("queued");
+    expect(q.get(otherRepo.id)?.state).toBe("queued");
     expect(q.get(kept.id)?.state).toBe("queued");
     expect(newer.events[0]).toMatchObject({ event: "queued" });
     expect((newer.events[0] as { ahead: { id: string }[] }).ahead.map((a) => a.id)).toEqual([
       held.id,
       elsewhere.id,
+      otherRepo.id,
       kept.id,
     ]);
   });

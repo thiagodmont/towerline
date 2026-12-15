@@ -977,12 +977,28 @@ describe("towerline run --detach", () => {
     const failed = JSON.parse(readFileSync(ready, "utf8")).id;
     expect(notified).toEqual([`Towerline: web › check failed (exit 4): towerline logs ${failed}`]);
     rmSync(ready);
-    // Stopped as SIGTERM stops it (canceled, or replaced by a newer run): not a failure, nothing said.
+    // Exit 143 of its own (a SIGTERM no one sent through Towerline): a failure, said.
     expect((await towerline(background({ CODE: "143" }), "--name", "check", "--", "./job.sh")).code).toBe(143);
-    expect(notified).toHaveLength(1);
+    expect(notified[1]).toContain("web › check failed (exit 143)");
+    // Canceled while it runs (by its user, or a newer run): no failure, nothing said.
+    rmSync(ready);
+    const stopped = towerline(
+      background({}),
+      "--name",
+      "check",
+      "--",
+      "sh",
+      "-c",
+      `touch ${join(dir, "go")}; exec sleep 5`,
+    );
+    await until(() => existsSync(join(dir, "go")));
+    const running = agent.queue.list().find((j) => j.state === "running") as Job;
+    await agent.queue.cancel(running.id);
+    expect((await stopped).code).toBe(143);
+    expect(notified).toHaveLength(2);
     rmSync(ready);
     expect(await towerline(background({}), "--weight", "0", "--", "./job.sh")).toMatchObject({ code: 2, err: "" });
-    expect(notified).toHaveLength(1);
+    expect(notified).toHaveLength(2);
     expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({
       error: "`--weight` is a whole number, at least 1",
       code: 2,

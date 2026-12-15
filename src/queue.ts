@@ -149,8 +149,10 @@ export class Queue {
   #replaceOlder(job: Job, replace: JobRequest["replace"]): void {
     if (replace === undefined || job.branch === undefined) return;
     for (const old of this.#store.list("queued", "running")) {
-      if (old.id === job.id || old.project !== job.project || old.name !== job.name || old.branch !== job.branch)
-        continue;
+      // The same repository too: two folders of one name (the project, by default) are other lines of work.
+      const same =
+        old.project === job.project && old.repo === job.repo && old.name === job.name && old.branch === job.branch;
+      if (old.id === job.id || !same) continue;
       if (old.state === "running" && replace !== "running") continue;
       void this.cancel(old.id, job.id).catch(this.#onError);
     }
