@@ -2,14 +2,22 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.4.0
+
+Locks: jobs that use one port, one database or one device take turns on it, while the jobs that share nothing with
+them use the other slots. More than one slot is safe once the jobs that can't run side by side say so.
+
+Upgrading from 0.3.0: the agent restarts into the new version on its own once nothing runs or waits (if it says it is
+another version than the CLI, `towerline agent restart`). Its jobs are kept. A run that names a lock refuses to run on
+an agent from before locks, rather than run without it. A menu bar icon that runs keeps the old helper: `towerline
+menu --stop`, then `towerline menu`, shows the lock a job waits for.
 
 - `towerline run --lock NAME` (more than once for several): the job runs only when no running job holds any lock it
   names, so jobs that use one port or one database take turns while others use the free slots. Locks go in the order
   the jobs came, all of a job's at once, and are free once the job ends, however it ends. `ls`, `status`, their
   `--json` (`locks`, `waitsFor`) and the menu bar say which lock a waiting job waits for, and which job holds it (or
-  reserved it before). A nested run uses its job's locks, and refuses one its job doesn't hold. An agent from before locks would run the job
-  without them: the run leaves instead (125), saying to restart the agent.
+  reserved it before). A nested run uses its job's locks, and refuses one its job doesn't hold. An agent from before
+  locks would run the job without them: the run leaves instead (125), saying to restart the agent.
 - API v1: a job request may name `locks`; the `queued` and `waiting` events say the `lock` a job waits for.
 
 ## 0.3.0
