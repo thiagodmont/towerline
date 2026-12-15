@@ -3,6 +3,7 @@ import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
 import { FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
+import { lockWaits } from "./scheduler.ts";
 import type { System } from "./system.ts";
 import { lsText, lsView, NO_LOG, statusText, statusView } from "./views.ts";
 
@@ -42,9 +43,10 @@ export async function command(
   const call: Call = { args, io, client: new AgentClient(paths(folder(sys.env, sys.platform, sys.home)).socket) };
   try {
     if (name === "ls") return await ls(call);
-    const job = await findJob(call, words[0] as string);
-    if (typeof job === "number") return job;
-    if (name === "status") return status(call, job);
+    const found = await findJob(call, words[0] as string);
+    if (typeof found === "number") return found;
+    const { job } = found;
+    if (name === "status") return status(call, job, found.jobs);
     if (name === "logs") return await logs(call, job);
     return await cancel(call, job, cancelWaitMs);
   } catch (error) {
@@ -63,8 +65,10 @@ async function ls({ args, io, client }: Call): Promise<number> {
   return EXIT.ok;
 }
 
-function status({ args, io }: Call, job: Job): number {
-  io.out(args.includes("--json") ? `${JSON.stringify(statusView(job))}\n` : statusText(job, Date.now()));
+function status({ args, io }: Call, job: Job, jobs: readonly Job[]): number {
+  // A queued job that names locks may wait for one: which, and behind whom, from the jobs it was found among.
+  const wait = job.state === "queued" ? lockWaits(jobs).get(job.id) : undefined;
+  io.out(args.includes("--json") ? `${JSON.stringify(statusView(job, wait))}\n` : statusText(job, Date.now(), wait));
   return EXIT.ok;
 }
 
@@ -181,16 +185,16 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
  * The job `ref` names: its id, or the start of one id (the agent's jobs are asked). Or the exit code, said: an error
  * when there is none (or no agent), a usage mistake when the start names several.
  */
-async function findJob({ io, client }: Call, ref: string): Promise<Job | number> {
+async function findJob({ io, client }: Call, ref: string): Promise<{ job: Job; jobs: Job[] } | number> {
   if ((await client.info()) === undefined) {
     io.err(`towerline: no agent runs, so there is no job \`${ref}\`\n`);
     return EXIT.error;
   }
   const { jobs } = await answer<{ jobs: Job[] }>(client, "GET", "/v1/jobs");
   const exact = jobs.find((j) => j.id === ref);
-  if (exact !== undefined) return exact;
+  if (exact !== undefined) return { job: exact, jobs };
   const matching = jobs.filter((j) => j.id.startsWith(ref));
-  if (matching.length === 1) return matching[0] as Job;
+  if (matching.length === 1) return { job: matching[0] as Job, jobs };
   if (matching.length === 0) {
     io.err(`towerline: no job \`${ref}\`\n`);
     return EXIT.error;

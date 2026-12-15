@@ -122,6 +122,84 @@ describe("replacing older runs", () => {
   });
 });
 
+describe("locks", () => {
+  it("starts a job once no running job holds its lock, telling its run which lock it waits for and who has it", async () => {
+    const q = queue(2);
+    const holder = run();
+    const first = q.submit({ ...request, name: "database", locks: ["monoban:db"] }, holder.listen);
+    await q.idle();
+    expect(holder.kinds()).toEqual(["queued", "started"]);
+    expect(q.get(first.id)?.locks).toEqual(["monoban:db"]);
+    const waiter = run();
+    const second = q.submit({ ...request, name: "e2e", locks: ["port:18787", "monoban:db"] }, waiter.listen);
+    // Sorted, each once.
+    expect(second.locks).toEqual(["monoban:db", "port:18787"]);
+    const free = run();
+    q.submit({ ...request, name: "check" }, free.listen);
+    await q.idle();
+    const by = { id: first.id, project: "web", name: "database", state: "running" };
+    expect(waiter.events[0]).toMatchObject({ event: "queued", lock: { name: "monoban:db", by } });
+    expect(waiter.kinds()).not.toContain("started");
+    // One that needs none of its locks runs meanwhile: the one waiting for a lock holds no slot.
+    expect(free.kinds()).toEqual(["queued", "started"]);
+    expect(waiter.events.at(-1)).toMatchObject({ event: "waiting", lock: { name: "monoban:db", by } });
+    q.end(first.id, 0, holder.token());
+    await q.idle();
+    expect(waiter.kinds().at(-1)).toBe("started");
+  });
+
+  it("tells a run when the lock it waits for passes to another job", async () => {
+    const q = queue(2);
+    const a = run();
+    const held = q.submit({ ...request, locks: ["db"] }, a.listen);
+    await q.idle();
+    const b = run();
+    const reserved = q.submit({ ...request, locks: ["db"], weight: 2 }, b.listen);
+    const c = run();
+    q.submit({ ...request, locks: ["db"] }, c.listen);
+    await q.idle();
+    expect(c.events[0]).toMatchObject({ lock: { name: "db", by: { id: held.id, state: "running" } } });
+    // `held` ends: `reserved` has the lock, but waits for both slots no longer, and starts; `c` waits behind it.
+    q.end(held.id, 0, a.token());
+    await q.idle();
+    expect(b.kinds()).toEqual(["queued", "started"]);
+    expect(c.events.at(-1)).toMatchObject({
+      event: "waiting",
+      lock: { name: "db", by: { id: reserved.id, state: "running" } },
+    });
+  });
+
+  it("refuses a lock with a name it can't be, or too many", () => {
+    const q = queue();
+    expect(() => q.submit({ ...request, locks: ["-db"] }, run().listen)).toThrow(Refused);
+    expect(() => q.submit({ ...request, locks: ["a b"] }, run().listen)).toThrow("not `a b`");
+    expect(() => q.submit({ ...request, locks: ["x".repeat(65)] }, run().listen)).toThrow(Refused);
+    const many = Array.from({ length: 17 }, (_, i) => `l${i}`);
+    expect(() => q.submit({ ...request, locks: many }, run().listen)).toThrow("at most 16 locks");
+    expect(q.submit({ ...request, locks: ["x".repeat(64), "a.b_c-d:e/f@g+h"] }, run().listen).locks).toHaveLength(2);
+    // The limit is on names: one named many times is one.
+    expect(q.submit({ ...request, locks: Array(17).fill("db") }, run().listen).locks).toEqual(["db"]);
+  });
+
+  it("says a running job it replaces holds the lock until it has stopped", async () => {
+    const q = queue(2);
+    const onBranch = { ...request, branch: "b", repo: "https://github.com/acme/web.git", locks: ["db"] };
+    const older = run();
+    const old = q.submit(onBranch, older.listen);
+    await q.idle();
+    const newer = run();
+    q.submit({ ...onBranch, replace: "running" }, newer.listen);
+    expect(newer.events[0]).toMatchObject({
+      event: "queued",
+      lock: { name: "db", by: { id: old.id, state: "running" } },
+    });
+    expect(older.events.at(-1)).toMatchObject({ event: "cancel" });
+    q.end(old.id, 143, older.token());
+    await q.idle();
+    expect(newer.kinds().at(-1)).toBe("started");
+  });
+});
+
 describe("the queue", () => {
   it("gives a job that keeps its log a file in the logs folder when it starts, and prunes the old ones then", async () => {
     const logs = mkdtempSync(join(tmpdir(), "tl-q-"));

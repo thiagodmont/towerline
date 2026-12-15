@@ -27,7 +27,7 @@ icon: "1·2" · Towerline: 1 running, 2 waiting
       (no log)
       Cancel → towerline cancel jmxm8fcot0cce706e
   cli › test
-      waiting for 50 s, 2nd in line
+      waiting for 50 s, 2nd in line, for the lock port:8787, held by web › e2e
       (no log)
       Cancel → towerline cancel jmxm8fd1a2b3c4d5e
   ---

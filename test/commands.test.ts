@@ -35,11 +35,11 @@ async function towerline(...args: string[]) {
 }
 
 /** A run of a job on the agent: its job, its events still to come, and how to report its end. */
-async function submit(name = "e2e") {
+async function submit(name = "e2e", locks?: string[]) {
   const res = await fetch("http://towerline/v1/jobs", {
     unix: paths(dir).socket,
     method: "POST",
-    body: JSON.stringify({ project: "web", name, command: ["pnpm", name] }),
+    body: JSON.stringify({ project: "web", name, command: ["pnpm", name], ...(locks === undefined ? {} : { locks }) }),
   });
   const stream = events(res);
   const queued = (await stream.next()).value as Extract<Event, { event: "queued" }>;
@@ -139,6 +139,25 @@ describe("towerline status", () => {
     expect(text.out).toStartWith(`${run.job.id}  web › e2e\nstate      passed\ncommand    pnpm e2e\n`);
     const json = JSON.parse((await towerline("status", run.job.id, "--json")).out);
     expect(json).toMatchObject({ schema: 1, job: { id: run.job.id, state: "passed", exitCode: 0, commit: null } });
+  });
+
+  it("says which lock a waiting job waits for, and which job holds it", async () => {
+    agent = startAgent({ dir, slots: 2 });
+    const holder = await submit("database", ["web:db"]);
+    await holder.next();
+    const waiting = await submit("e2e", ["web:db"]);
+    await agent.queue.idle();
+    const text = (await towerline("status", waiting.job.id)).out;
+    expect(text).toContain(`\nwaits      for the lock web:db, held by web › database (${holder.job.id})\n`);
+    expect(text).toContain("\nlocks      web:db\n");
+    const json = JSON.parse((await towerline("status", waiting.job.id, "--json")).out);
+    expect(json.job).toMatchObject({
+      locks: ["web:db"],
+      waitsFor: { lock: "web:db", job: { id: holder.job.id, state: "running" } },
+    });
+    const ls = JSON.parse((await towerline("ls", "--json")).out);
+    expect(ls.targets[0].queued[0].waitsFor).toMatchObject({ lock: "web:db", job: { id: holder.job.id } });
+    expect((await towerline("ls")).out).toContain(", for the lock web:db, held by web › database");
   });
 
   it("says when no job, or several, are named so", async () => {

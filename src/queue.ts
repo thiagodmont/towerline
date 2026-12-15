@@ -1,8 +1,8 @@
-import type { Ahead, Event } from "./api.ts";
+import type { Ahead, Event, LockAhead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import { logOf, pruneLogs } from "./logs.ts";
 import { invalid, type Job, type JobRequest, type JobState, LocalTarget, type Target } from "./model.ts";
-import { schedule } from "./scheduler.ts";
+import { type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
 /** A request the queue won't take, and why. */
@@ -126,12 +126,17 @@ export class Queue {
     let replaced = new Set<string>();
     try {
       replaced = new Set(this.#replaces(job, request.replace).map((old) => old.id));
+      const all = this.#store.list("queued", "running");
       const ahead = this.#ahead(
         job,
-        this.#store.list("queued", "running").filter((other) => !replaced.has(other.id)),
+        all.filter((other) => !replaced.has(other.id)),
       );
-      this.#told.set(job.id, key(ahead));
-      listen({ event: "queued", job, ahead, token });
+      // A running job it replaces holds its locks until it has stopped; a queued one it replaces reserves none.
+      const lock = lockAhead(
+        lockWaits(all.filter((other) => !replaced.has(other.id) || other.state === "running")).get(job.id),
+      );
+      this.#told.set(job.id, key(ahead, lock));
+      listen({ event: "queued", job, ahead, ...(lock === undefined ? {} : { lock }), token });
     } catch (error) {
       // Its run never heard of it (or the jobs it replaces couldn't be read): take it back, so it can't be given a
       // slot no one holds.
@@ -382,13 +387,15 @@ export class Queue {
   /** Tells each waiting run who it waits behind, when that changed. */
   #tellWaiting(): void {
     const jobs = this.#store.list("queued", "running");
+    const waits = lockWaits(jobs);
     for (const job of jobs) {
       const listen = this.#listeners.get(job.id);
       if (job.state !== "queued" || listen === undefined) continue;
       const ahead = this.#ahead(job, jobs);
-      if (this.#told.get(job.id) === key(ahead)) continue;
-      this.#told.set(job.id, key(ahead));
-      listen({ event: "waiting", ahead });
+      const lock = lockAhead(waits.get(job.id));
+      if (this.#told.get(job.id) === key(ahead, lock)) continue;
+      this.#told.set(job.id, key(ahead, lock));
+      listen({ event: "waiting", ahead, ...(lock === undefined ? {} : { lock }) });
     }
   }
 
@@ -405,16 +412,25 @@ export class Queue {
         other.state === "running"
           ? other.target !== null && job.targets.includes(other.target)
           : before && other.targets.some((t) => job.targets.includes(t));
-      if (behind) ahead.push({ id: other.id, project: other.project, name: other.name, state: other.state });
+      if (behind) ahead.push(aheadOf(other));
     }
     return ahead;
   }
+}
+
+function aheadOf(job: Job): Ahead {
+  return { id: job.id, project: job.project, name: job.name, state: job.state };
+}
+
+function lockAhead(wait: LockWait | undefined): LockAhead | undefined {
+  return wait === undefined ? undefined : { name: wait.lock, by: aheadOf(wait.by) };
 }
 
 function report(error: unknown): void {
   console.error(`towerline agent: a scheduling pass failed: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-function key(ahead: readonly Ahead[]): string {
-  return ahead.map((a) => `${a.id}:${a.state}`).join(",");
+function key(ahead: readonly Ahead[], lock: LockAhead | undefined): string {
+  const behind = ahead.map((a) => `${a.id}:${a.state}`).join(",");
+  return lock === undefined ? behind : `${behind};${lock.name}:${lock.by.id}:${lock.by.state}`;
 }

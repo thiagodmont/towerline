@@ -60,6 +60,11 @@ export interface JobRequest {
    * (`queued`), or those that run too (`running`).
    */
   replace?: "queued" | "running";
+  /**
+   * What it needs alone (`towerline run --lock`): it starts only when no running job holds any of them (docs/PLAN.md ›
+   * Locks). Sorted, each once; nothing when it names none.
+   */
+  locks?: readonly string[];
 }
 
 /** A job, as the queue keeps it. */
@@ -184,12 +189,34 @@ export class LocalTarget implements Target {
   }
 }
 
+/** How many locks a job may name. */
+export const MAX_LOCKS = 16;
+
+const LOCK_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,63}$/;
+
+/** Why `name` can't be a lock's name, or nothing when it can. */
+export function badLock(name: string): string | undefined {
+  return LOCK_NAME.test(name)
+    ? undefined
+    : `a lock's name is 1 to 64 letters, digits and \`. _ - : / @ +\`, starting with a letter or a digit: not \`${name}\``;
+}
+
+/** The locks a job names, as it keeps them: sorted, each once. */
+export function lockList(names: readonly string[]): string[] {
+  return [...new Set(names)].sort();
+}
+
 /** Why a request can't be queued, or nothing when it can. */
 export function invalid(request: JobRequest, targets: readonly Target[]): string | undefined {
   if (!request.project.trim()) return "a job needs a project";
   if (!request.name.trim()) return "a job needs a name";
   if (request.command.length === 0) return "a job needs a command";
   if (!Number.isInteger(request.weight) || request.weight < 1) return "a job's weight is a whole number, at least 1";
+  for (const name of request.locks ?? []) {
+    const why = badLock(name);
+    if (why !== undefined) return why;
+  }
+  if (new Set(request.locks).size > MAX_LOCKS) return `a job names at most ${MAX_LOCKS} locks`;
   if (request.targets.length === 0) return "a job needs at least one target";
   if (new Set(request.targets).size !== request.targets.length) return "a job lists a target twice";
   for (const name of request.targets) {

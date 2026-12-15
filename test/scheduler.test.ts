@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { type Job, type JobState, LocalTarget } from "../src/model.ts";
-import { schedule } from "../src/scheduler.ts";
+import { lockWaits, schedule } from "../src/scheduler.ts";
 
 let next = 0;
 function job(targets: string[], weight = 1, state: JobState = "queued", target: string | null = null): Job {
@@ -90,5 +90,80 @@ describe("the scheduler", () => {
       { job: after.id, target: "local" },
     ]);
     expect(schedule([job(["local"], 1, "running", "gone"), job(["local"])], targets)).toHaveLength(1);
+  });
+});
+
+describe("locks", () => {
+  const locked = (locks: string[], weight = 1, state: JobState = "queued"): Job => ({
+    ...job(["local"], weight, state, state === "running" ? "local" : null),
+    locks,
+  });
+  const ids = (starts: { job: string }[]) => starts.map((s) => s.job);
+
+  it("starts no job that names a lock a running job holds, and starts one that names another", () => {
+    const db = locked(["db"], 1, "running");
+    const waits = locked(["db"]);
+    const other = locked(["port:8787"]);
+    const none = job(["local"]);
+    expect(ids(schedule([db, waits, other, none], [new LocalTarget({ slots: 3 })]))).toEqual([other.id, none.id]);
+    expect(lockWaits([db, waits, other, none])).toEqual(new Map([[waits.id, { lock: "db", by: db }]]));
+  });
+
+  it("gives a lock to the first of two queued jobs that name it, and keeps it from the later one", () => {
+    const [first, second] = [locked(["db"]), locked(["db"])];
+    expect(ids(schedule([first, second], [new LocalTarget({ slots: 2 })]))).toEqual([first.id]);
+  });
+
+  it("lets a job that needs none of its locks pass one that waits for a lock: that one holds no slot", () => {
+    const db = locked(["db"], 1, "running");
+    const waits = locked(["db"]);
+    const later = job(["local"]);
+    expect(ids(schedule([db, waits, later], [new LocalTarget({ slots: 2 })]))).toEqual([later.id]);
+  });
+
+  it("keeps a lock for a job that waits for it, from a later one that would find it free", () => {
+    // `first` waits for `a`; `b` is free, but `first` reserved it: `later` waits behind it, never before.
+    const a = locked(["a"], 1, "running");
+    const first = locked(["a", "b"]);
+    const later = locked(["b"]);
+    expect(ids(schedule([a, first, later], [new LocalTarget({ slots: 3 })]))).toEqual([]);
+    expect(lockWaits([a, first, later])).toEqual(
+      new Map([
+        [first.id, { lock: "a", by: a }],
+        [later.id, { lock: "b", by: first }],
+      ]),
+    );
+  });
+
+  it("takes all of a job's locks at once: two that name the same two never hold one each", () => {
+    // Named in either order: each takes both, or neither.
+    const [ab, ba] = [locked(["a", "b"]), locked(["b", "a"])];
+    expect(ids(schedule([ab, ba], [new LocalTarget({ slots: 2 })]))).toEqual([ab.id]);
+    const running = { ...ab, state: "running" as const, target: "local" };
+    expect(ids(schedule([running, ba], [new LocalTarget({ slots: 2 })]))).toEqual([]);
+    expect(ids(schedule([{ ...running, state: "passed" as const }, ba], [new LocalTarget({ slots: 2 })]))).toEqual([
+      ba.id,
+    ]);
+  });
+
+  it("keeps the locks of a job that waits for a slot, so it isn't passed once the slot is free", () => {
+    // `heavy` (weight 2) waits for both slots; `later`, which names its lock, waits behind it although a slot is free.
+    const busy = job(["local"], 1, "running", "local");
+    const heavy = locked(["db"], 2);
+    const later = locked(["db"]);
+    expect(ids(schedule([busy, heavy, later], [new LocalTarget({ slots: 2 })]))).toEqual([]);
+    expect(lockWaits([busy, heavy, later])).toEqual(new Map([[later.id, { lock: "db", by: heavy }]]));
+    // Once the slot is free, the heavy job starts first.
+    expect(
+      ids(schedule([{ ...busy, state: "passed" as const }, heavy, later], [new LocalTarget({ slots: 2 })])),
+    ).toEqual([heavy.id]);
+  });
+
+  it("frees a lock once its job ends, however it ends", () => {
+    for (const state of ["passed", "failed", "canceled", "lost"] as const) {
+      const ended = locked(["db"], 1, state);
+      const waits = locked(["db"]);
+      expect(ids(schedule([ended, waits], [new LocalTarget()]))).toEqual([waits.id]);
+    }
   });
 });

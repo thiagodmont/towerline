@@ -42,7 +42,7 @@ describe("ls", () => {
         "local: 1 of 2 slots in use",
         "  running  web › e2e   jmxm8fcg7613925b0  for 2 min 9 s  fix/login #12",
         "  waiting  api › unit  jmxm8fcot0cce706e  for 1 min 10 s, 1st in line",
-        "  waiting  cli › test  jmxm8fd1a2b3c4d5e  for 1 min 0 s, 2nd in line",
+        "  waiting  cli › test  jmxm8fd1a2b3c4d5e  for 1 min 0 s, 2nd in line, for the lock port:8787, held by web › e2e",
         "",
       ].join("\n"),
     );
@@ -70,6 +70,21 @@ describe("status", () => {
     expect(statusView(bare).job).toMatchObject({ commit: null, branch: null, repo: null, pr: null });
   });
 
+  it("says the lock a waiting job waits for, and which job holds it or will have it first", () => {
+    const now = 1_800_000_360_000;
+    const waiting = jobs[2] as Job;
+    const held = statusText(waiting, now, { lock: "port:8787", by: running });
+    expect(held).toContain("\nwaits      for the lock port:8787, held by web › e2e (jmxm8fcg7613925b0)\n");
+    expect(held).toContain("\nlocks      port:8787\n");
+    const after = statusView(waiting, { lock: "port:8787", by: jobs[1] as Job }).job.waitsFor;
+    expect(after).toEqual({
+      lock: "port:8787",
+      job: { id: "jmxm8fcot0cce706e", project: "api", name: "unit", state: "queued" },
+    });
+    expect(statusText(waiting, now, { lock: "port:8787", by: jobs[1] as Job })).toContain("after api › unit");
+    expect(statusView(passed).job.waitsFor).toBeNull();
+  });
+
   it("says a job in words: how it is, what it runs, and when", () => {
     const now = 1_800_000_360_000;
     expect(statusText(passed, now)).toBe(
@@ -81,6 +96,7 @@ describe("status", () => {
         "branch     fix/login",
         "pr         #12 https://github.com/acme/web/pull/12",
         "repo       https://github.com/acme/web.git",
+        "locks      port:8787",
         "queued     5 min 0 s ago",
         "started    4 min 59 s ago, on local",
         "ended      1 min 0 s ago",

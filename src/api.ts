@@ -1,5 +1,5 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
-import type { Job, JobRequest, JobState } from "./model.ts";
+import { type Job, type JobRequest, type JobState, lockList } from "./model.ts";
 
 /**
  * The agent's API version: every path starts with `/v{API}`. A change that breaks a client gets a new version, and
@@ -59,6 +59,12 @@ export interface Ahead {
   state: JobState;
 }
 
+/** The lock a waiting job waits for, and the job that holds it (running) or reserved it first (waiting). */
+export interface LockAhead {
+  name: string;
+  by: Ahead;
+}
+
 /**
  * What `POST /v1/jobs` streams, one JSON object a line, while its connection stays open. The connection is the job's
  * hold on its slot: when it closes without an end reported, a queued job is `canceled` and a running one `lost`.
@@ -68,9 +74,9 @@ export type Event =
    * The job is in the queue, behind these. `token` is the run's alone: its end report carries it, so no other client
    * can end the job.
    */
-  | { event: "queued"; job: Job; ahead: Ahead[]; token: string }
-  /** Who it waits behind changed. */
-  | { event: "waiting"; ahead: Ahead[] }
+  | { event: "queued"; job: Job; ahead: Ahead[]; lock?: LockAhead; token: string }
+  /** Who it waits behind changed, or the lock it waits for (`lock`: nothing once it waits for none). */
+  | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead }
   /** It has its slot: run the command now. */
   | { event: "started"; job: Job }
   /** Its end was reported (`POST /v1/jobs/{id}/end`); the stream ends after this. */
@@ -105,6 +111,7 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.replace !== undefined && b.replace !== "queued" && b.replace !== "running") {
     return "`replace` is `queued` or `running`";
   }
+  if (b.locks !== undefined && !isStrings(b.locks)) return "`locks` is a list of strings";
   if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
     return "a job that reports its status needs a `commit` and a `repo`";
   }
@@ -123,6 +130,7 @@ export function parseRequest(body: unknown): JobRequest | string {
     ...(b.report === true ? { report: true } : {}),
     ...(b.background === true ? { background: true } : {}),
     ...(b.replace === undefined ? {} : { replace: b.replace }),
+    ...(b.locks === undefined || b.locks.length === 0 ? {} : { locks: lockList(b.locks) }),
   };
 }
 

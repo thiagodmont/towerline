@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { PullRequest } from "./codehost.ts";
-import { type EndState, type Job, type JobRequest, type JobState, mayMove } from "./model.ts";
+import { type EndState, type Job, type JobRequest, type JobState, lockList, mayMove } from "./model.ts";
 
 /** The schema, one step per version (SQLite's `user_version`). A step is never changed once released. */
 const MIGRATIONS: readonly string[] = [
@@ -33,6 +33,8 @@ const MIGRATIONS: readonly string[] = [
    alter table jobs add column background integer not null default 0;`,
   // The newer job that replaced a canceled one (`run --replace`).
   `alter table jobs add column replaced_by text;`,
+  // What a job needs alone (`run --lock`): a JSON list of names, or nothing.
+  `alter table jobs add column locks text;`,
 ];
 
 interface Row {
@@ -47,6 +49,7 @@ interface Row {
   report: number;
   background: number;
   replaced_by: string | null;
+  locks: string | null;
   command: string;
   weight: number;
   targets: string;
@@ -60,7 +63,8 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, replaced_by, command, weight, " +
+  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, command, " +
+  "weight, " +
   "targets, state, target, " +
   "created_at, " +
   "started_at, ended_at, exit_code, log";
@@ -77,6 +81,7 @@ function toJob(row: Row): Job {
     ...(row.report === 1 ? { report: true } : {}),
     ...(row.background === 1 ? { background: true } : {}),
     ...(row.replaced_by === null ? {} : { replacedBy: row.replaced_by }),
+    ...(row.locks === null ? {} : { locks: JSON.parse(row.locks) as string[] }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -141,10 +146,10 @@ export class Store {
     const id = this.#clock.id();
     this.#db
       .query(
-        `insert into jobs (id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, command,
-                           weight, targets, state, created_at)
-         values ($id, $project, $name, $commit, $branch, $repo, $pr_number, $pr_url, $report, $background, $command,
-                 $weight, $targets, 'queued', $now)`,
+        `insert into jobs (id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, locks,
+                           command, weight, targets, state, created_at)
+         values ($id, $project, $name, $commit, $branch, $repo, $pr_number, $pr_url, $report, $background, $locks,
+                 $command, $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -157,6 +162,8 @@ export class Store {
         pr_url: request.pr?.url ?? null,
         report: request.report === true ? 1 : 0,
         background: request.background === true ? 1 : 0,
+        locks:
+          request.locks === undefined || request.locks.length === 0 ? null : JSON.stringify(lockList(request.locks)),
         command: JSON.stringify(request.command),
         weight: request.weight,
         targets: JSON.stringify(request.targets),

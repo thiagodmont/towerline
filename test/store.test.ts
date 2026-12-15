@@ -120,7 +120,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 4 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 5 });
     db.close();
   });
 
@@ -142,7 +142,15 @@ describe("the store", () => {
     expect(job).toMatchObject({ id: "j1", commit: "abc", state: "passed" });
     expect(job).not.toHaveProperty("branch");
     expect(job).not.toHaveProperty("pr");
+    expect(job).not.toHaveProperty("locks");
     store.close();
+  });
+
+  it("keeps the locks a job names, sorted and each once, and none when it names none", () => {
+    const store = new Store(":memory:", fixedClock());
+    const job = store.add({ ...request, locks: ["port:8787", "db", "db"] });
+    expect(store.get(job.id)?.locks).toEqual(["db", "port:8787"]);
+    expect(store.get(store.add({ ...request, locks: [] }).id)).not.toHaveProperty("locks");
   });
 
   it("keeps what a job was run for, and the pull request found for it once", () => {
