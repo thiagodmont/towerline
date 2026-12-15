@@ -29,7 +29,8 @@ const MIGRATIONS: readonly string[] = [
    alter table jobs add column pr_url text;`,
   // Whether a job's status is posted on its commit (`run --report`), and the last one posted.
   `alter table jobs add column report integer not null default 0;
-   alter table jobs add column reported text;`,
+   alter table jobs add column reported text;
+   alter table jobs add column background integer not null default 0;`,
 ];
 
 interface Row {
@@ -42,6 +43,7 @@ interface Row {
   pr_number: number | null;
   pr_url: string | null;
   report: number;
+  background: number;
   command: string;
   weight: number;
   targets: string;
@@ -55,7 +57,8 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, command, weight, targets, state, target, " +
+  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, command, weight, targets, " +
+  "state, target, " +
   "created_at, " +
   "started_at, ended_at, exit_code, log";
 
@@ -69,6 +72,7 @@ function toJob(row: Row): Job {
     ...(row.repo === null ? {} : { repo: row.repo }),
     ...(row.pr_number === null ? {} : { pr: { number: row.pr_number, url: row.pr_url } }),
     ...(row.report === 1 ? { report: true } : {}),
+    ...(row.background === 1 ? { background: true } : {}),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -133,10 +137,10 @@ export class Store {
     const id = this.#clock.id();
     this.#db
       .query(
-        `insert into jobs (id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, command, weight,
-                           targets, state, created_at)
-         values ($id, $project, $name, $commit, $branch, $repo, $pr_number, $pr_url, $report, $command, $weight,
-                 $targets, 'queued', $now)`,
+        `insert into jobs (id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, command,
+                           weight, targets, state, created_at)
+         values ($id, $project, $name, $commit, $branch, $repo, $pr_number, $pr_url, $report, $background, $command,
+                 $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -148,6 +152,7 @@ export class Store {
         pr_number: request.pr?.number ?? null,
         pr_url: request.pr?.url ?? null,
         report: request.report === true ? 1 : 0,
+        background: request.background === true ? 1 : 0,
         command: JSON.stringify(request.command),
         weight: request.weight,
         targets: JSON.stringify(request.targets),

@@ -299,14 +299,16 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
   const [self, ...selfArgs] = sys.self as [string, ...string[]];
   const { TOWERLINE_JOB: _, ...env } = sys.env;
   let ended: string | undefined;
+  let child: ReturnType<typeof spawn> | undefined;
   try {
-    const child = spawn(self, [...selfArgs, "run", ...flags, ...said, ...args.slice(split)], {
+    child = spawn(self, [...selfArgs, "run", ...flags, ...said, ...args.slice(split)], {
       detached: true,
       stdio: "ignore",
       cwd: sys.cwd,
       env: { ...env, [DETACHED_ENV]: ready },
     });
     child.once("exit", (code, signal) => {
+      child = undefined;
       ended = `it ended (${signal ?? `exit ${code}`}) before its job was queued`;
     });
     child.once("error", (error) => {
@@ -319,6 +321,9 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
   }
   for (const until = Date.now() + DETACH_WAIT_MS; !existsSync(ready); ) {
     if (ended !== undefined || Date.now() > until) {
+      // It may queue the job still: it is stopped (it leaves the queue), and what it would have said goes too.
+      child?.kill("SIGTERM");
+      rmSync(ready, { force: true });
       io.err(
         `towerline run: the background run didn't queue its job: ${ended ?? `no word from it in ${DETACH_WAIT_MS / 1000} s`} (${p.detachedLog} says more)\n`,
       );
@@ -375,6 +380,7 @@ async function runHere(options: Options, io: Io, sys: System, dir: string, backg
     ...(await madeFor(options, sys)),
     ...(options.log || background !== undefined ? { keepLog: true } : {}),
     ...(options.report ? { report: true } : {}),
+    ...(background === undefined ? {} : { background: true }),
   };
   const unreported = options.report ? unreportable(request, options.name) : undefined;
   if (unreported !== undefined) {
@@ -419,12 +425,19 @@ async function checkoutFor(job: Job, sys: System, dir: string): Promise<Where> {
   if (top.code !== 0 || job.commit === undefined) {
     throw new Error(`\`${sys.cwd}\` isn't in a git repository any more: ${top.err || "no commit"}`);
   }
+  // Run from a folder of the repository, it runs from that folder of the checkout.
+  const prefix = (await git(["rev-parse", "--show-prefix"], sys.cwd)).out;
   const held = await lease(
     { checkouts: paths(dir).checkouts, project: job.project, repo: top.out, commit: job.commit },
     git,
   );
+  const cwd = join(held.path, prefix);
+  if (!existsSync(cwd)) {
+    held.release();
+    throw new Error(`its commit has no folder \`${prefix}\`, where it was run from`);
+  }
   const { [DETACHED_ENV]: _, ...env } = withoutGitEnv(sys.env);
-  return { cwd: held.path, env, release: held.release };
+  return { cwd, env, release: held.release };
 }
 
 /** Where a command runs, when not here: its folder and environment, and what to do once it ended. */

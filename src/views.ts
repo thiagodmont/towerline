@@ -158,7 +158,7 @@ function ordinal(n: number): string {
  * A job as `towerline status --json` shows it: every field there, those a job may not have too (nothing when it
  * hasn't).
  */
-export type StatusJob = Omit<Job, "commit" | "branch" | "repo" | "pr" | "keepLog" | "report"> & {
+export type StatusJob = Omit<Job, "commit" | "branch" | "repo" | "pr" | "keepLog" | "report" | "background"> & {
   /** Whether its status is posted on its commit at the code host (`run --report`). */
   report: boolean;
   commit: string | null;

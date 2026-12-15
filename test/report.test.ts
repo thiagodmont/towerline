@@ -159,7 +159,7 @@ describe("the reporter", () => {
 
     const never = host(() => "no-commit");
     const gone = reporting(never.fake, { giveUpMs: 0 });
-    const lost = gone.store.add(request);
+    const lost = gone.store.add({ ...request, background: true });
     await until(() => gone.store.reported(lost.id) === GAVE_UP);
     expect(gone.canceled).toEqual([lost.id]);
     expect(gone.store.get(lost.id)?.state).toBe("canceled");
@@ -169,6 +169,19 @@ describe("the reporter", () => {
     // Given up: its cancel isn't posted either.
     await Bun.sleep(20);
     expect(never.posted).toHaveLength(1);
+  });
+
+  it("never cancels a foreground job for its commit: its push waits for it; its time counts from its end", async () => {
+    const never = host(() => "no-commit");
+    const { store, canceled } = reporting(never.fake, { giveUpMs: 0 });
+    const job = store.add(request);
+    store.start(job.id, "local");
+    await until(() => never.posted.length >= 3);
+    expect(canceled).toEqual([]);
+    expect(store.reported(job.id)).toBeUndefined();
+    store.end(job.id, "passed", 0);
+    await until(() => store.reported(job.id) === GAVE_UP);
+    expect(canceled).toEqual([]);
   });
 
   it("gives up on a job that ended without its commit at the code host, without canceling it", async () => {

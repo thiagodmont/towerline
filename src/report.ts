@@ -29,6 +29,9 @@ export function statusOf(job: Job): CommitStatus {
 /** Kept as a job's `reported` once its status won't be posted: its commit never reached the code host. */
 export const GAVE_UP = "gave up";
 
+/** The longest wait before a post is tried again. */
+const MAX_RETRY_MS = 60_000;
+
 /** Kept as a job's `reported` once a later job of the same repository, commit and name reports instead. */
 export const SUPERSEDED = "superseded";
 
@@ -118,7 +121,7 @@ export class Reporter {
   }
 
   async #post(id: string): Promise<void> {
-    for (let failed = 0; !this.#closed; ) {
+    for (let failed = 0, missing = 0; !this.#closed; ) {
       const job = this.#store.get(id);
       const reported = this.#store.reported(id);
       if (job === undefined || reported === GAVE_UP || reported === SUPERSEDED) return;
@@ -142,20 +145,27 @@ export class Reporter {
       if (posted === "posted") {
         this.#store.setReported(id, key(status));
         failed = 0;
+        missing = 0;
         continue;
       }
       if (posted === "no-commit") {
-        if (this.#now() - job.createdAt >= this.#giveUpMs) {
+        // A background job's push goes on at once: its commit not there in time, the push didn't happen, and the job
+        // is canceled. A foreground one holds its push until it ends: its time counts from then, and it isn't.
+        const since = job.background === true ? job.createdAt : job.endedAt;
+        if (since !== null && this.#now() - since >= this.#giveUpMs) {
           this.#store.setReported(id, GAVE_UP);
           this.#say(`job \`${id}\`: its commit ${job.commit.slice(0, 12)} never reached the code host: not reported`);
-          if (!FINAL.has(job.state)) await this.#cancel(id);
+          if (job.background === true && !FINAL.has(job.state)) await this.#cancel(id);
           return;
         }
+        missing++;
       } else if (++failed >= this.#tries) {
         this.#say(`job \`${id}\`: its status couldn't be posted (${this.#tries} tries): \`gh auth status\` says why`);
         return;
       }
-      await this.#sleep(this.#retryMs * 2 ** Math.max(0, failed - 1));
+      // Asked less often the longer it waits: a foreground job may hold its push for an hour.
+      const tries = Math.max(failed, Math.floor(missing / 6));
+      await this.#sleep(Math.min(this.#retryMs * 2 ** Math.max(0, tries - 1), MAX_RETRY_MS));
     }
   }
 

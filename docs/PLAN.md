@@ -241,8 +241,10 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   App, which is the cloud targets'. One post at a time for each job, always its latest state, kept once posted, so
   what changed while the agent was away (a restart, a stop) is posted when it starts again; every job that reports
   ends with a final status, never a pending one. A pre-push hook queues its jobs before the commits reach the code
-  host: GitHub has no such commit yet (422), and the post is tried again every few seconds. Ten minutes after the job
-  came, the agent gives up on it and cancels the job: its push never happened. A post that fails otherwise (no `gh`,
+  host: GitHub has no such commit yet (422), and the post is tried again, every few seconds at first, then less often
+  (a minute at most). A background job (`--detach`) doesn't hold its push: ten minutes after it came, the agent gives
+  up on it and cancels it, since its push never happened. A foreground one holds the push until it ends, so its ten
+  minutes count from its end, and it is never canceled for it. A post that fails otherwise (no `gh`,
   not logged in) is tried five times, then left until the job changes again, and the agent's log says why. A status is
   the user's own word: a branch rule that requires `towerline/…` checks trusts whoever can push. The status's name is
   public, so `--report` needs `--name` (a job's name is its command otherwise, which may carry what isn't). A later

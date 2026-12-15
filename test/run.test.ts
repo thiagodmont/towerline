@@ -984,6 +984,32 @@ describe("towerline run --detach", () => {
     ]);
   });
 
+  it("runs the command from the folder of the checkout it was run from, and marks the job as in the background", async () => {
+    agent = startAgent({ dir });
+    const { repo, git } = repository();
+    mkdirSync(join(repo, "sub"));
+    writeFileSync(join(repo, "sub", "here.sh"), '#!/bin/sh\necho "in $(pwd)"\n');
+    chmodSync(join(repo, "sub", "here.sh"), 0o755);
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "two");
+    const { sys } = machine({ cwd: join(repo, "sub") });
+    const { code, out } = await towerline(sys, "--detach", "--", "./here.sh");
+    expect(code).toBe(0);
+    const job = await ended(out.trim());
+    expect(job).toMatchObject({ state: "passed", background: true });
+    expect(readFileSync(job.log as string, "utf8")).toMatch(/in \S+\/checkouts\/web-\w+\/1\/sub\n/);
+    // A folder its commit doesn't have: the job fails, saying so.
+    mkdirSync(join(repo, "new"));
+    writeFileSync(join(repo, "new", "x.sh"), "#!/bin/sh\n");
+    chmodSync(join(repo, "new", "x.sh"), 0o755);
+    const missing = await towerline(machine({ cwd: join(repo, "new") }).sys, "--detach", "--", "./x.sh");
+    const failed = await ended(missing.out.trim());
+    expect(failed.state).toBe("failed");
+    expect(readFileSync(failed.log as string, "utf8")).toContain(
+      "its commit has no folder `new/`, where it was run from",
+    );
+  });
+
   it("fails the job, saying why, when its commit can't be checked out", async () => {
     agent = startAgent({ dir });
     const { repo } = repository();
