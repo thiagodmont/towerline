@@ -203,11 +203,16 @@ A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a
 provider, follows it, keeps its log, and reports the result as a check on the pull request's commit. The job, its
 states and the queue are the same as for local jobs, so `towerline ls` and the menu bar show both.
 
-A GitHub Actions job runs **on its own** (decided 2026-12-13): Towerline reads the workflow file itself, like `act`,
-and runs its steps on whichever target the queue gives it. Towerline doesn't depend on GitHub Actions being available:
-GitHub is one provider among others, a job still runs when GitHub's minutes are spent, and the pre-push run uses the
-same file. Being a runner for GitHub (`runs-on:`), where GitHub orchestrates and Towerline only provides the machine,
-was set aside for that reason.
+A GitHub Actions job runs **on its own** (decided 2026-12-13): Towerline reads the workflow file itself and runs its
+`run:` steps on whichever target the queue gives it (never JavaScript or Docker actions, unlike `act`). Towerline
+doesn't depend on GitHub Actions being available: GitHub is one provider among others, a job still runs when GitHub's
+minutes are spent, and the pre-push run uses the same file. Being a runner for GitHub (`runs-on:`), where GitHub
+orchestrates and Towerline only provides the machine, was set aside for that reason.
+
+The workflow is the job's recipe, and Towerline has no job language of its own (decided 2026-12-14). A project's
+optional `towerline.yml` holds only Towerline's settings for those jobs (weight, targets, steps to skip here, named
+sets such as the pre-push one) and one-command jobs that have no workflow job. Workflows are read with GitHub's own
+parser and expression evaluator.
 
 ## What stays out of the core
 
@@ -282,4 +287,6 @@ what that link leads to once an upgrade moved it (The local agent › Upgrades).
 4. `towerline run`.
 5. `towerline ls`, `status`, `logs`, `cancel`.
 6. Release, the menu bar, and using it in real projects' hooks.
-7. The first cloud target, then GitHub Actions workflow files.
+7. Local first (decided 2026-12-14): the history and stats of the jobs, a local dashboard the agent serves, signals,
+   each job's CPU and memory, and GitHub Actions workflow files run through the queue.
+8. The first cloud target.
