@@ -119,12 +119,13 @@ export class Queue {
     if (why !== undefined) throw new Refused(why);
     const job = this.#store.add(request);
     if (request.keepLog === true) this.#keepLog.add(job.id);
-    // The older jobs it replaces are canceled once it is queued (its run told), and it doesn't wait behind them.
-    const replaced = new Set(this.#replaces(job, request.replace).map((old) => old.id));
     const token = crypto.randomUUID();
     this.#listeners.set(job.id, listen);
     this.#tokens.set(job.id, token);
+    // The older jobs it replaces are canceled once it is queued (its run told), and it doesn't wait behind them.
+    let replaced = new Set<string>();
     try {
+      replaced = new Set(this.#replaces(job, request.replace).map((old) => old.id));
       const ahead = this.#ahead(
         job,
         this.#store.list("queued", "running").filter((other) => !replaced.has(other.id)),
@@ -132,7 +133,8 @@ export class Queue {
       this.#told.set(job.id, key(ahead));
       listen({ event: "queued", job, ahead, token });
     } catch (error) {
-      // Its run never heard of it: take it back, so it can't be given a slot no one holds.
+      // Its run never heard of it (or the jobs it replaces couldn't be read): take it back, so it can't be given a
+      // slot no one holds.
       this.leave(job.id);
       throw error;
     }

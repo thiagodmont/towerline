@@ -51,9 +51,12 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
   case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac # branches only, not tags
   case "$local_sha" in *[!0]*) ;; *) continue ;; esac        # a deleted branch (all zeros) has nothing to check
   for check in lint test; do
-    # A check that can't be queued stops the push, saying why.
+    # A check that can't be queued stops the push, saying why. It runs in a checkout of its own (a git worktree,
+    # without your node_modules), so it installs there first.
     towerline run --detach --report --replace --name "$check" --repo "$2" \
-      --commit "$local_sha" --branch "${remote_ref#refs/heads/}" -- pnpm "$check" >/dev/null || exit 1
+      --commit "$local_sha" --branch "${remote_ref#refs/heads/}" \
+      -- sh -c 'pnpm install --frozen-lockfile --prefer-offline >/dev/null && exec pnpm "$1"' sh "$check" \
+      >/dev/null || exit 1
   done
 done
 ```

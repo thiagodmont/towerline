@@ -96,6 +96,20 @@ describe("replacing older runs", () => {
     expect(q.get(second.id)?.state).toBe("queued");
   });
 
+  it("takes the newer job back when the jobs it replaces can't be read", () => {
+    const store = new Store(":memory:");
+    const q = new Queue(store, { slots: 1 });
+    const list = store.list.bind(store);
+    store.list = () => {
+      throw new Error("disk");
+    };
+    const newer = run();
+    expect(() => q.submit({ ...onBranch, replace: "queued" }, newer.listen)).toThrow("disk");
+    store.list = list;
+    expect(newer.events).toEqual([]);
+    expect(q.list().map((j) => j.state)).toEqual(["canceled"]);
+  });
+
   it("forgets a replaced running job whose run went away: it is lost, not replaced", async () => {
     const q = queue(1);
     const first = run();
