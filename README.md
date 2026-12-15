@@ -25,6 +25,7 @@ towerline run --log -- pnpm test  # the same, and keep its output (not a termina
 towerline run --branch fix/login --pr 12 -- pnpm test  # say what it runs for (git and gh say it otherwise)
 towerline run --detach -- pnpm test  # queue it for HEAD and return: it runs in the background, in a checkout of HEAD
 towerline run --detach --report --name test -- pnpm test  # the same, its status on the commit and its pull request (gh)
+towerline run --replace -- pnpm test  # cancel this job's older run on this branch that still waits
 towerline ls                   # what runs and waits
 towerline cancel <job>         # stop a job, waiting or running
 towerline menu                 # what runs and waits, in the menu bar (macOS 13 or later)
@@ -35,6 +36,30 @@ towerline agent restart        # restart it once its jobs end (after editing con
 After an upgrade the agent restarts into the new version on its own, once nothing runs or waits.
 
 Put `towerline run --` in front of a git hook's or an agent's heavy commands, and they take turns.
+
+### Push first, check after
+
+A pre-push hook that waits for its checks holds the push for as long as they take. With `--detach` the push goes at
+once, and each check runs after it, in a checkout of the commit pushed, and reports on its pull request as
+`towerline/<name>`, beside CI's checks. The hook reads the commits being pushed from its input:
+
+```sh
+#!/bin/sh
+# .githooks/pre-push (git config core.hooksPath .githooks)
+zero=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac # branches only, not tags
+  [ "$local_sha" = "$zero" ] && continue                      # a deleted branch has nothing to check
+  for check in lint test; do
+    towerline run --detach --report --replace --name "$check" \
+      --commit "$local_sha" --branch "${remote_ref#refs/heads/}" -- pnpm "$check" >/dev/null
+  done
+done
+```
+
+`--replace` cancels the checks of an older push of the branch still waiting. To keep a hook that blocks the push
+until its checks pass, leave out `--detach`: `towerline run --report --name test -- pnpm test` waits, and still
+reports.
 
 ## Why
 

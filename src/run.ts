@@ -42,7 +42,7 @@ export const RUN_EXIT = {
 export const MIN_FREE_BYTES = 1024 ** 3;
 
 const USAGE =
-  "towerline run [--detach] [--report] [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] -- <command>";
+  "towerline run [--detach] [--report] [--replace[=running]] [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] -- <command>";
 
 /**
  * Set for the background run of `towerline run --detach`: the file it says there that its job was queued (or why it
@@ -79,6 +79,8 @@ interface Options {
   detach?: boolean;
   /** Post its status on its commit at the code host, as it changes. */
   report?: boolean;
+  /** Cancel the older jobs of its project, name and branch: those waiting, or those running too. */
+  replace?: "queued" | "running";
   command: string[];
 }
 
@@ -92,6 +94,13 @@ export function parseRun(args: readonly string[]): Options | string {
   const flags = args.slice(0, split);
   for (let i = 0; i < flags.length; i += 2) {
     const [flag, value] = [flags[i] as string, flags[i + 1]];
+    if (flag === "--replace" || flag.startsWith("--replace=")) {
+      const which = flag === "--replace" ? "queued" : flag.slice("--replace=".length);
+      if (which !== "queued" && which !== "running") return "`--replace` is `--replace` or `--replace=running`";
+      options.replace = which;
+      i -= 1;
+      continue;
+    }
     if (flag === "--log" || flag === "--detach" || flag === "--report") {
       options[flag === "--log" ? "log" : flag === "--detach" ? "detach" : "report"] = true;
       i -= 1;
@@ -229,9 +238,9 @@ class Background {
 
   /** Says on the desktop that its job, which was queued, didn't pass: it ended with `code`. */
   async notify(code: number, sys: System): Promise<void> {
-    if (this.#job === undefined || code === 0) return;
-    const how = code === 128 + signo("SIGTERM") ? "was canceled or stopped" : `failed (exit ${code})`;
-    await sys.notify("Towerline", `${title(this.#job)} ${how}: towerline logs ${this.#job.id}`);
+    // Passed, or stopped as SIGTERM stops it: canceled (by its user, or replaced by a newer run), not a failure.
+    if (this.#job === undefined || code === 0 || code === 128 + signo("SIGTERM")) return;
+    await sys.notify("Towerline", `${title(this.#job)} failed (exit ${code}): towerline logs ${this.#job.id}`);
   }
 
   /** It ended, with `code`: when its job was never queued, why, to the run that started it. */
@@ -386,7 +395,14 @@ async function runHere(options: Options, io: Io, sys: System, dir: string, backg
     ...(options.log || background !== undefined ? { keepLog: true } : {}),
     ...(options.report ? { report: true } : {}),
     ...(background === undefined ? {} : { background: true }),
+    ...(options.replace === undefined ? {} : { replace: options.replace }),
   };
+  if (options.replace !== undefined && request.branch === undefined) {
+    io.err(
+      "towerline run: `--replace` replaces the older runs of the job's branch: run it on a branch, or say `--branch`\n",
+    );
+    return 2;
+  }
   const unreported = options.report ? unreportable(request, options.name) : undefined;
   if (unreported !== undefined) {
     io.err(`towerline run: ${unreported}\n`);
@@ -411,7 +427,11 @@ async function runHere(options: Options, io: Io, sys: System, dir: string, backg
       return 128 + signo(held.signal);
     case "canceled":
       // As a command stopped by SIGTERM would: it was asked to stop before it started.
-      io.err("towerline run: canceled while it waited (`towerline cancel`)\n");
+      io.err(
+        held.replacedBy === undefined
+          ? "towerline run: canceled while it waited (`towerline cancel`)\n"
+          : `towerline run: replaced while it waited by a newer run of this job (${held.replacedBy})\n`,
+      );
       return 128 + signo("SIGTERM");
     case "started":
       // The command run is the one given here and checked above: the agent only gives the slot.
@@ -461,7 +481,7 @@ type Held =
   | { kind: "refused"; why: string }
   | { kind: "lost"; why: string }
   | { kind: "left"; signal: StopSignal }
-  | { kind: "canceled" };
+  | { kind: "canceled"; replacedBy?: string };
 
 /**
  * Submits the job to the agent, started when none runs. An agent that is leaving (an upgrade, `agent restart`)
@@ -552,7 +572,11 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System, queue
         }
         told = behind;
       }
-      if (event.event === "canceled") return { kind: "canceled" };
+      if (event.event === "canceled") {
+        return event.job.replacedBy === undefined
+          ? { kind: "canceled" }
+          : { kind: "canceled", replacedBy: event.job.replacedBy };
+      }
       if (event.event === "started") {
         if (since !== undefined) io.err(`towerline run: got a slot after ${duration(Date.now() - since)}\n`);
         return { kind: "started", job: event.job, token, abort, rest: stream };
@@ -586,7 +610,12 @@ async function runHeld(
       for (let next = await held.rest.next(); !next.done; next = await held.rest.next()) {
         if (next.value.event === "cancel" && !cancel.asked) {
           cancel.asked = true;
-          io.err("towerline run: canceled (`towerline cancel`): stopping the command\n");
+          const { replacedBy } = next.value;
+          io.err(
+            replacedBy === undefined
+              ? "towerline run: canceled (`towerline cancel`): stopping the command\n"
+              : `towerline run: replaced by a newer run of this job (${replacedBy}): stopping the command\n`,
+          );
           cancel.stop?.();
         }
       }

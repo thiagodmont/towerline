@@ -105,5 +105,8 @@ describe("status", () => {
       "reports    its status on its commit, as towerline/e2e\n",
     );
     expect(statusView({ ...passed, report: true }).job.report).toBe(true);
+    const replaced = { ...passed, state: "canceled" as const, replacedBy: "jnewer" };
+    expect(statusText(replaced, now)).toContain("replaced   by a newer run of this job, jnewer\n");
+    expect(statusView(replaced).job.replacedBy).toBe("jnewer");
   });
 });

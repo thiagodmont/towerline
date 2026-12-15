@@ -31,6 +31,8 @@ const MIGRATIONS: readonly string[] = [
   `alter table jobs add column report integer not null default 0;
    alter table jobs add column reported text;
    alter table jobs add column background integer not null default 0;`,
+  // The newer job that replaced a canceled one (`run --replace`).
+  `alter table jobs add column replaced_by text;`,
 ];
 
 interface Row {
@@ -44,6 +46,7 @@ interface Row {
   pr_url: string | null;
   report: number;
   background: number;
+  replaced_by: string | null;
   command: string;
   weight: number;
   targets: string;
@@ -57,8 +60,8 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, command, weight, targets, " +
-  "state, target, " +
+  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, replaced_by, command, weight, " +
+  "targets, state, target, " +
   "created_at, " +
   "started_at, ended_at, exit_code, log";
 
@@ -73,6 +76,7 @@ function toJob(row: Row): Job {
     ...(row.pr_number === null ? {} : { pr: { number: row.pr_number, url: row.pr_url } }),
     ...(row.report === 1 ? { report: true } : {}),
     ...(row.background === 1 ? { background: true } : {}),
+    ...(row.replaced_by === null ? {} : { replacedBy: row.replaced_by }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -239,9 +243,16 @@ export class Store {
     );
   }
 
-  /** Ends a running job (or cancels a queued one), with the command's exit code when there is one. */
-  end(id: string, state: EndState, exitCode: number | null = null): Job {
-    return this.#move(id, state, { ended_at: this.#clock.now(), exit_code: exitCode });
+  /**
+   * Ends a running job (or cancels a queued one), with the command's exit code when there is one, and the newer job
+   * that replaced it when one did.
+   */
+  end(id: string, state: EndState, exitCode: number | null = null, replacedBy: string | null = null): Job {
+    return this.#move(id, state, {
+      ended_at: this.#clock.now(),
+      exit_code: exitCode,
+      ...(replacedBy === null ? {} : { replaced_by: replacedBy }),
+    });
   }
 
   /**

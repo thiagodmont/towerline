@@ -147,6 +147,10 @@ describe("towerline run's arguments", () => {
     expect(parseRun(["--pr", "0", "--", "x"])).toBe("`--pr` is a pull request's number, or its page's URL");
     expect(parseRun(["--toString", "x", "--", "x"])).toBe("unknown option `--toString`");
     expect(parseRun(["--report", "--detach", "--", "x"])).toEqual({ report: true, detach: true, command: ["x"] });
+    expect(parseRun(["--replace", "--", "x"])).toEqual({ replace: "queued", command: ["x"] });
+    expect(parseRun(["--replace=running", "--", "x"])).toEqual({ replace: "running", command: ["x"] });
+    expect(parseRun(["--replace=queued", "--", "x"])).toEqual({ replace: "queued", command: ["x"] });
+    expect(parseRun(["--replace=all", "--", "x"])).toBe("`--replace` is `--replace` or `--replace=running`");
   });
 
   it("take what the run is for: commit, branch, repository and pull request", () => {
@@ -307,6 +311,50 @@ describe("towerline run", () => {
     expect(job).not.toHaveProperty("commit");
     expect(job).not.toHaveProperty("repo");
     expect(job).toMatchObject({ branch: "main", pr: { number: 4, url: null } });
+  });
+
+  it("replaces the older runs of its job and branch: one that waits leaves, one that runs is stopped", async () => {
+    agent = startAgent({ dir, pullRequests: new PullRequests({ hostOf: () => undefined }) });
+    const { sys } = machine();
+    expect(await towerline(sys, "--replace", "--", "true")).toEqual({
+      code: 2,
+      out: "",
+      err: "towerline run: `--replace` replaces the older runs of the job's branch: run it on a branch, or say `--branch`\n",
+    });
+    // Waiting: it leaves, saying which run replaced it.
+    const held = await holdSlot();
+    const said = { out: "", err: "" };
+    const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+    const older = cli(["run", "--branch", "b", "--name", "check", "--", "true"], io, sys);
+    await until(() => said.err.includes("waiting"));
+    const newer = cli(
+      ["run", "--branch", "b", "--name", "check", "--replace", "--", "true"],
+      { out() {}, err() {} },
+      sys,
+    );
+    expect(await older).toBe(143);
+    const replacer = agent.queue.list().find((j) => j.state === "queued" && j.name === "check") as Job;
+    expect(said.err).toContain(`towerline run: replaced while it waited by a newer run of this job (${replacer.id})\n`);
+    await held.release();
+    expect(await newer).toBe(0);
+    // Running: it is stopped, and says why.
+    const running = { out: "", err: "" };
+    const slow = cli(
+      ["run", "--branch", "b", "--name", "check", "--", "sh", "-c", `touch ${join(dir, "slow")}; exec sleep 5`],
+      { out: (t) => (running.out += t), err: (t) => (running.err += t) },
+      sys,
+    );
+    await until(() => existsSync(join(dir, "slow")));
+    const fresh = cli(
+      ["run", "--branch", "b", "--name", "check", "--replace=running", "--", "true"],
+      { out() {}, err() {} },
+      sys,
+    );
+    expect(await slow).toBe(143);
+    expect(running.err).toMatch(/towerline run: replaced by a newer run of this job \(\w+\): stopping the command\n/);
+    expect(await fresh).toBe(0);
+    const replaced = agent.queue.list().filter((j) => j.replacedBy !== undefined);
+    expect(replaced.map((j) => j.state)).toEqual(["canceled", "canceled"]);
   });
 
   it("says it waits, behind whom, and how long it waited", async () => {
@@ -929,11 +977,12 @@ describe("towerline run --detach", () => {
     const failed = JSON.parse(readFileSync(ready, "utf8")).id;
     expect(notified).toEqual([`Towerline: web › check failed (exit 4): towerline logs ${failed}`]);
     rmSync(ready);
+    // Stopped as SIGTERM stops it (canceled, or replaced by a newer run): not a failure, nothing said.
     expect((await towerline(background({ CODE: "143" }), "--name", "check", "--", "./job.sh")).code).toBe(143);
-    expect(notified[1]).toContain("web › check was canceled or stopped: towerline logs");
+    expect(notified).toHaveLength(1);
     rmSync(ready);
     expect(await towerline(background({}), "--weight", "0", "--", "./job.sh")).toMatchObject({ code: 2, err: "" });
-    expect(notified).toHaveLength(2);
+    expect(notified).toHaveLength(1);
     expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({
       error: "`--weight` is a whole number, at least 1",
       code: 2,
