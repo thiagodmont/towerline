@@ -316,11 +316,15 @@ describe("towerline run", () => {
   it("replaces the older runs of its job and branch: one that waits leaves, one that runs is stopped", async () => {
     agent = startAgent({ dir, pullRequests: new PullRequests({ hostOf: () => undefined }) });
     const { sys } = machine();
-    expect(await towerline(sys, "--replace", "--", "true")).toEqual({
+    const refused = {
       code: 2,
       out: "",
       err: "towerline run: `--replace` replaces the older runs of the job's branch in its repository: run it on a branch of a repository with a remote, or say `--branch` and `--repo`\n",
-    });
+    };
+    expect(await towerline(sys, "--replace", "--", "true")).toEqual(refused);
+    // A branch without a repository is refused too.
+    expect(await towerline(sys, "--replace", "--branch", "b", "--", "true")).toEqual(refused);
+    expect(agent.queue.list()).toEqual([]);
     // Waiting: it leaves, saying which run replaced it.
     const held = await holdSlot();
     const said = { out: "", err: "" };
