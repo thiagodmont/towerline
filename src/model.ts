@@ -216,7 +216,7 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
     const why = badLock(name);
     if (why !== undefined) return why;
   }
-  if ((request.locks?.length ?? 0) > MAX_LOCKS) return `a job names at most ${MAX_LOCKS} locks`;
+  if (new Set(request.locks).size > MAX_LOCKS) return `a job names at most ${MAX_LOCKS} locks`;
   if (request.targets.length === 0) return "a job needs at least one target";
   if (new Set(request.targets).size !== request.targets.length) return "a job lists a target twice";
   for (const name of request.targets) {

@@ -175,7 +175,7 @@ func row(_ job: LsView.Job, now: Double) -> JobRow {
 /// The lock a waiting job waits for, in words: ", for the lock port:8787, held by web › e2e".
 func lockWait(_ wait: LsView.WaitsFor) -> String {
   let by = wait.job.state == "running" ? "held by" : "after"
-  return ", for the lock \(printable(wait.lock, max: 40)), \(by) \(printable(wait.job.project)) › \(printable(wait.job.name))"
+  return ", for the lock \(printable(wait.lock)), \(by) \(printable(wait.job.project)) › \(printable(wait.job.name))"
 }
 
 /// Another program's words, safe to show: control characters (escapes, new lines) shown as `?`, and cut short.

@@ -43,8 +43,8 @@ Put `towerline run --` in front of a git hook's or an agent's heavy commands, an
 How many jobs run at once is this machine's: `{"slots": 2}` in `config.json`, in Towerline's folder, then `towerline
 agent restart`. Jobs that can't run side by side, because they use one port or one database, name it with `--lock`
 (more than once for several), and take turns on it while other jobs use the free slots. A lock's name is the
-machine's, whatever the project: put the project in it for a project's own database (`web:db`), and the port for a
-port (`port:8787`). `towerline ls` says which lock a waiting job waits for, and which job holds it.
+machine's (its agent's), whatever the project: put the project in it for a project's own database (`web:db`), and the port for a
+port (`port:8787`). `towerline ls` says which lock a waiting job waits for, and which job holds it, or reserved it before.
 
 ### Push first, check after
 

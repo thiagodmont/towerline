@@ -124,7 +124,7 @@ describe("replacing older runs", () => {
 
 describe("locks", () => {
   it("starts a job once no running job holds its lock, telling its run which lock it waits for and who has it", async () => {
-    const q = queue(3);
+    const q = queue(2);
     const holder = run();
     const first = q.submit({ ...request, name: "database", locks: ["monoban:db"] }, holder.listen);
     await q.idle();
@@ -177,6 +177,26 @@ describe("locks", () => {
     const many = Array.from({ length: 17 }, (_, i) => `l${i}`);
     expect(() => q.submit({ ...request, locks: many }, run().listen)).toThrow("at most 16 locks");
     expect(q.submit({ ...request, locks: ["x".repeat(64), "a.b_c-d:e/f@g+h"] }, run().listen).locks).toHaveLength(2);
+    // The limit is on names: one named many times is one.
+    expect(q.submit({ ...request, locks: Array(17).fill("db") }, run().listen).locks).toEqual(["db"]);
+  });
+
+  it("says a running job it replaces holds the lock until it has stopped", async () => {
+    const q = queue(2);
+    const onBranch = { ...request, branch: "b", repo: "https://github.com/acme/web.git", locks: ["db"] };
+    const older = run();
+    const old = q.submit(onBranch, older.listen);
+    await q.idle();
+    const newer = run();
+    q.submit({ ...onBranch, replace: "running" }, newer.listen);
+    expect(newer.events[0]).toMatchObject({
+      event: "queued",
+      lock: { name: "db", by: { id: old.id, state: "running" } },
+    });
+    expect(older.events.at(-1)).toMatchObject({ event: "cancel" });
+    q.end(old.id, 143, older.token());
+    await q.idle();
+    expect(newer.kinds().at(-1)).toBe("started");
   });
 });
 

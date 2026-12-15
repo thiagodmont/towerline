@@ -190,7 +190,8 @@ The details of `towerline run`:
 - **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
   command at once, in the slot already held, instead of waiting for one behind itself: when the agent says that job
   runs still. A leftover `TOWERLINE_JOB` (its job has ended) waits its turn like any other run. When the agent can't
-  say, the run takes the slot as held and says so: queueing behind its own job could wait forever.
+  say, the run takes the slot as held and says so: queueing behind its own job could wait forever. One that names
+  locks doesn't run then (125), since it can't tell that its job holds them (› Locks).
 - **The command is the caller's.** `towerline run` runs the command it was given and checked; the agent only gives the
   slot. The agent keeps the command, to show it (`towerline ls`, `status`), in Towerline's folder, which is the user's
   alone.
@@ -281,7 +282,8 @@ itself. `towerline run --lock NAME` (more than once for several) names what the 
 when it has its slots and no running job holds any of its locks.
 
 - **A name is the machine's.** Two jobs that name one lock never run at once, whatever their projects. A port is the
-  machine's. A project's own database is named with its project in it (`monoban:db`), since a project's name is only
+  machine's. The locks are the agent's, so they hold between the jobs of one Towerline folder: an agent of another
+  folder (`TOWERLINE_HOME`) has locks of its own. A project's own database is named with its project in it (`monoban:db`), since a project's name is only
   a folder's by default. A name is 1 to 64 characters: letters, digits and `.` `_` `-` `:` `/` `@` `+`, starting with
   a letter or a digit. A job has at most 16.
 - **All of them at once.** A job takes every lock it names when it starts, or none: two jobs that name `a` and `b`
@@ -294,7 +296,8 @@ when it has its slots and no running job holds any of its locks.
   passed, failed, canceled, or lost when its run went away or the agent restarted. The agent keeps no lock of its
   own: it reads them from the running jobs.
 - **A nested run** (in a job that holds its slot) runs in its job's slot, and with its job's locks. One that names a
-  lock its job doesn't hold is refused (2), rather than run without it.
+  lock its job doesn't hold is refused (2), rather than run without it. When the agent can't say which locks its job
+  holds, it doesn't run (125).
 - **What a job waits for.** `towerline ls`, `status`, their `--json` and the menu bar say whether a waiting job waits
   for a slot, or for a lock, and which job holds or reserves it. The run says the same while it waits.
 - **An older agent** doesn't know locks, and would run the job without them. The run checks that the job it was

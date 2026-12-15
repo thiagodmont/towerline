@@ -7,8 +7,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - `towerline run --lock NAME` (more than once for several): the job runs only when no running job holds any lock it
   names, so jobs that use one port or one database take turns while others use the free slots. Locks go in the order
   the jobs came, all of a job's at once, and are free once the job ends, however it ends. `ls`, `status`, their
-  `--json` (`locks`, `waitsFor`) and the menu bar say which lock a waiting job waits for, and which job holds it. A
-  nested run uses its job's locks, and refuses one its job doesn't hold. An agent from before locks would run the job
+  `--json` (`locks`, `waitsFor`) and the menu bar say which lock a waiting job waits for, and which job holds it (or
+  reserved it before). A nested run uses its job's locks, and refuses one its job doesn't hold. An agent from before locks would run the job
   without them: the run leaves instead (125), saying to restart the agent.
 - API v1: a job request may name `locks`; the `queued` and `waiting` events say the `lock` a job waits for.
 

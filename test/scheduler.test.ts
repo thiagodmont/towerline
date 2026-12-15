@@ -136,7 +136,8 @@ describe("locks", () => {
   });
 
   it("takes all of a job's locks at once: two that name the same two never hold one each", () => {
-    const [ab, ba] = [locked(["a", "b"]), locked(["a", "b"])];
+    // Named in either order: each takes both, or neither.
+    const [ab, ba] = [locked(["a", "b"]), locked(["b", "a"])];
     expect(ids(schedule([ab, ba], [new LocalTarget({ slots: 2 })]))).toEqual([ab.id]);
     const running = { ...ab, state: "running" as const, target: "local" };
     expect(ids(schedule([running, ba], [new LocalTarget({ slots: 2 })]))).toEqual([]);

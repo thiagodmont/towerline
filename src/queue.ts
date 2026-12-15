@@ -126,9 +126,15 @@ export class Queue {
     let replaced = new Set<string>();
     try {
       replaced = new Set(this.#replaces(job, request.replace).map((old) => old.id));
-      const jobs = this.#store.list("queued", "running").filter((other) => !replaced.has(other.id));
-      const ahead = this.#ahead(job, jobs);
-      const lock = lockAhead(lockWaits(jobs).get(job.id));
+      const all = this.#store.list("queued", "running");
+      const ahead = this.#ahead(
+        job,
+        all.filter((other) => !replaced.has(other.id)),
+      );
+      // A running job it replaces holds its locks until it has stopped; a queued one it replaces reserves none.
+      const lock = lockAhead(
+        lockWaits(all.filter((other) => !replaced.has(other.id) || other.state === "running")).get(job.id),
+      );
       this.#told.set(job.id, key(ahead, lock));
       listen({ event: "queued", job, ahead, ...(lock === undefined ? {} : { lock }), token });
     } catch (error) {
