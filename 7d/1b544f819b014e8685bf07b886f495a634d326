@@ -1,0 +1,25 @@
+test/paths.test.ts
+  s_e3e3edcd6b45d4::t_d69a2df3506efe 103-114
+src/api.ts
+  s_e3e3edcd6b45d4::t_d69a2df3506efe 95,134
+test/agent.test.ts
+  s_e3e3edcd6b45d4::t_d69a2df3506efe 90,94-95
+test/codehost.test.ts
+  s_e3e3edcd6b45d4::t_d69a2df3506efe 146,155-156,159-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7d1b544f819b014e8685bf07b886f495a634d326",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
