@@ -229,8 +229,8 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   `git worktree list`; deleting the folder and `git worktree prune` removes them.
 - **What the command gets.** The environment `--detach` was run with (what a hook exports for its jobs), without
   git's variables for one repository (`git rev-parse --local-env-vars`: a hook gives some, and they would point the
-  command's git at the hook's repository) and without `TOWERLINE_JOB` (a job of the run that started it is not this
-  one's slot). It always keeps its log: no one watches its terminal.
+  command's git at the hook's repository), with `TOWERLINE_JOB` set to its own job's id (not the starter's, whose
+  slot it doesn't hold). It always keeps its log: no one watches its terminal.
 - **Seen without a terminal.** A job that doesn't pass is said in a desktop notification (macOS; `TOWERLINE_NOTIFY=0`
   turns them off), with the command to read its log.
 - **Reported on the pull request** (`--report`, with or without `--detach`). The agent posts the job's status on its
@@ -239,8 +239,9 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   pull request's checks, as a CI job's does. On GitHub it is a commit status (`POST /repos/…/statuses/<sha>`), through
   `gh` with the user's own login, so it carries the user's name: a check run, with its summary and log, needs a GitHub
   App, which is the cloud targets'. One post at a time for each job, always its latest state, kept once posted, so
-  what changed while the agent was away (a restart, a stop) is posted when it starts again; every job that reports
-  ends with a final status, never a pending one. A pre-push hook queues its jobs before the commits reach the code
+  what changed while the agent was away (a restart, a stop) is posted when it starts again. A job ends with its final
+  status as far as the code host takes it: one whose posts keep failing is left until it changes again or the agent
+  starts again. A pre-push hook queues its jobs before the commits reach the code
   host: GitHub has no such commit yet (422), and the post is tried again, every few seconds at first, then less often
   (a minute at most). A background job (`--detach`) doesn't hold its push: ten minutes after it came, the agent gives
   up on it and cancels it, since its push never happened. A foreground one holds the push until it ends, so its ten
@@ -249,6 +250,10 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   the user's own word: a branch rule that requires `towerline/…` checks trusts whoever can push. The status's name is
   public, so `--report` needs `--name` (a job's name is its command otherwise, which may carry what isn't). A later
   run of the same job on the same commit replaces its status: the earlier one's posts stop.
+- **The commit's program.** A program given by its path (`./ci.sh`) is the commit's: it is looked for in the checkout
+  when the job starts, not in the working tree (where it may have changed or gone); one on `PATH` is looked for
+  before anything starts. A background run that loses its agent queues its job again, under a new id, which
+  `detached.log` says (the run that started it knew only the first).
 - **Not in the checkout:** what the commit doesn't have. Files the repository ignores and a job needs (a `.env`, the
   dependencies) are the job's to make, the first time in each checkout (`pnpm install` before the tests, for
   instance), and the environment carries the rest.

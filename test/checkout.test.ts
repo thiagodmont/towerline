@@ -111,10 +111,14 @@ describe("a project's checkouts", () => {
     expect(again.path).toBe(one.path);
     expect(readFileSync(join(again.path, "a"), "utf8")).toBe("1");
     again.release();
+    mkdirSync(join(again.path, "deps"));
+    writeFileSync(join(again.path, "deps", "installed"), "yes");
     const missing = "0123456789abcdef0123456789abcdef01234567";
     await expect(lease({ checkouts, project: "web", repo, commit: missing }, git)).rejects.toThrow(
       /couldn't check out 0123456789ab in `.*`: /,
     );
+    // A move that fails keeps the checkout, and what it ignores.
+    expect(existsSync(join(again.path, "deps", "installed"))).toBe(true);
     // Its lock was let go: the next job gets it.
     const after = await lease({ checkouts, project: "web", repo, commit: first }, git);
     expect(after.path).toBe(one.path);

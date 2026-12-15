@@ -213,7 +213,7 @@ export function statusText(job: Job, now: number): string {
     rows.push(["pr", `#${job.pr.number}${job.pr.url === null ? "" : ` ${printable(job.pr.url)}`}`]);
   }
   if (job.repo !== undefined) rows.push(["repo", printable(job.repo)]);
-  if (job.report === true) rows.push(["reported", `on its commit, as towerline/${printable(job.name)}`]);
+  if (job.report === true) rows.push(["reports", `its status on its commit, as towerline/${printable(job.name)}`]);
   if (job.weight !== 1) rows.push(["weight", String(job.weight)]);
   rows.push(["queued", ago(job.createdAt)]);
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);

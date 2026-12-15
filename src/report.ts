@@ -73,6 +73,8 @@ export class Reporter {
   readonly #say: (text: string) => void;
   /** The jobs being posted: a change meanwhile is posted by the same loop. */
   readonly #posting = new Map<string, Promise<void>>();
+  /** The jobs that changed while being posted. */
+  readonly #again = new Set<string>();
   /** What was said once already, not to say it at each post. */
   readonly #said = new Set<string>();
   #closed = false;
@@ -100,8 +102,21 @@ export class Reporter {
 
   /** A job changed: its status is posted, when it asked for that. */
   changed(job: Job): void {
-    if (job.report !== true || this.#closed || this.#posting.has(job.id)) return;
-    const posting = this.#post(job.id).finally(() => this.#posting.delete(job.id));
+    if (job.report !== true || this.#closed) return;
+    // Being posted: the loop reads its latest state again before it ends, and once more after (`#again`).
+    if (this.#posting.has(job.id)) {
+      this.#again.add(job.id);
+      return;
+    }
+    const posting = this.#post(job.id)
+      .catch((error: unknown) => this.#say(`job \`${job.id}\`: its status wasn't posted: ${String(error)}`))
+      .finally(() => {
+        this.#posting.delete(job.id);
+        if (this.#again.delete(job.id)) {
+          const now = this.#closed ? undefined : this.#store.get(job.id);
+          if (now !== undefined) this.changed(now);
+        }
+      });
     this.#posting.set(job.id, posting);
   }
 
@@ -146,6 +161,16 @@ export class Reporter {
         this.#store.setReported(id, key(status));
         failed = 0;
         missing = 0;
+        // A later run of the job came while this post was on its way, and may have posted first: its status is the
+        // one to show, and is posted again over this one.
+        const newest = this.#store.newestReporting(id);
+        if (newest !== id) {
+          this.#store.setReported(id, SUPERSEDED);
+          this.#store.clearReported(newest);
+          const job = this.#store.get(newest);
+          if (job !== undefined) this.changed(job);
+          return;
+        }
         continue;
       }
       if (posted === "no-commit") {

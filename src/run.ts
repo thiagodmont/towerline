@@ -219,8 +219,11 @@ class Background {
 
   /** Its job is queued: said to the run that started it. */
   queued(job: Job): void {
+    // Queued again, after the agent it was queued with went away: the run that started it heard of the first only.
+    if (this.#job !== undefined) {
+      this.io.err(`towerline run: queued again as ${job.id}, after the agent restarted (it was ${this.#job.id})\n`);
+    } else this.io.err(`towerline run: queued ${title(job)} as ${job.id}\n`);
     this.#job = job;
-    this.io.err(`towerline run: queued ${title(job)} as ${job.id}\n`);
     this.#tell({ id: job.id, title: title(job) });
   }
 
@@ -274,8 +277,9 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     io.err(`towerline run: no commit ${made.commit} in this repository\n`);
     return 2;
   }
+  // A program on PATH is looked for here; one by its path is the commit's, looked for in its checkout when it runs.
   const program = options.command[0] as string;
-  const why = unrunnable(program, sys.env, sys.cwd);
+  const why = program.includes("/") ? undefined : unrunnable(program, sys.env, sys.cwd);
   if (why !== undefined) {
     io.err(`towerline run: ${why[0]}\n`);
     return why[1];
@@ -352,7 +356,8 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
 async function runHere(options: Options, io: Io, sys: System, dir: string, background?: Background): Promise<number> {
   const { command } = options;
   const program = command[0] as string;
-  const why = unrunnable(program, sys.env, sys.cwd);
+  // A background run's program by its path is its commit's: looked for in the checkout, once it has its slot.
+  const why = background !== undefined && program.includes("/") ? undefined : unrunnable(program, sys.env, sys.cwd);
   if (why !== undefined) {
     io.err(`towerline run: ${why[0]}\n`);
     return why[1];
@@ -598,6 +603,9 @@ async function runHeld(
     full = `couldn't make a checkout of its commit: ${(error as Error).message}`;
   }
   const on: System = at === undefined ? sys : { ...sys, cwd: at.cwd, env: at.env };
+  // In a checkout, the program is the commit's: there or not, runnable or not.
+  const missing = at === undefined ? undefined : unrunnable(command[0] as string, on.env, on.cwd);
+  full ??= missing?.[0];
   // The disk may have filled while the job waited (the job before it writing): checked again before it starts.
   full ??= diskFull(on);
   if (at !== undefined) log?.note(`it runs in ${at.cwd}, at ${held.job.commit}`);
@@ -618,8 +626,8 @@ async function runHeld(
     log?.note(full);
   }
   log?.close();
-  const exitCode =
-    ended === undefined ? RUN_EXIT.failed : (ended.code ?? (ended.signal === null ? RUN_EXIT.cannotRun : null));
+  const notRun = missing?.[1] ?? RUN_EXIT.failed;
+  const exitCode = ended === undefined ? notRun : (ended.code ?? (ended.signal === null ? RUN_EXIT.cannotRun : null));
   try {
     const res = await new AgentClient(paths(dir).socket).request(
       "POST",
@@ -633,7 +641,7 @@ async function runHeld(
   }
   held.abort.abort();
   await drained;
-  return ended === undefined ? RUN_EXIT.failed : exitOf(ended);
+  return ended === undefined ? notRun : exitOf(ended);
 }
 
 /**

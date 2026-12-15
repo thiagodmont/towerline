@@ -99,7 +99,7 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.keepLog !== undefined && typeof b.keepLog !== "boolean") return "`keepLog` is true or false";
   if (b.report !== undefined && typeof b.report !== "boolean") return "`report` is true or false";
   if (b.background !== undefined && typeof b.background !== "boolean") return "`background` is true or false";
-  if (b.report === true && (b.commit === undefined || b.repo === undefined)) {
+  if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
     return "a job that reports its status needs a `commit` and a `repo`";
   }
   return {

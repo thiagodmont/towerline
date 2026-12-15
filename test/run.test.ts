@@ -873,11 +873,27 @@ describe("towerline run --detach", () => {
       code: 2,
       err: `towerline run: no commit ${missing} in this repository\n`,
     });
-    expect(await towerline(sys, "--detach", "--", "./nope.sh")).toMatchObject({
+    expect(await towerline(sys, "--detach", "--", "towerline-no-such-program")).toMatchObject({
       code: RUN_EXIT.notFound,
-      err: "towerline run: command not found: ./nope.sh\n",
+      err: "towerline run: command not found: towerline-no-such-program\n",
     });
     expect(agent.queue.list()).toEqual([]);
+  });
+
+  it("looks for a program given by its path in the commit's checkout, not the working tree", async () => {
+    agent = startAgent({ dir });
+    const { repo } = repository();
+    const { sys } = machine({ cwd: repo });
+    // Not in the working tree, nor in the commit: the job fails as the command would, saying so.
+    const { code, out } = await towerline(sys, "--detach", "--", "./nope.sh");
+    expect(code).toBe(0);
+    const job = await ended(out.trim());
+    expect(job).toMatchObject({ state: "failed", exitCode: RUN_EXIT.notFound });
+    expect(readFileSync(job.log as string, "utf8")).toContain("command not found: ./nope.sh");
+    // Deleted from the working tree, but the commit's: it runs.
+    rmSync(join(repo, "job.sh"));
+    const kept = await towerline(sys, "--detach", "--", "./job.sh");
+    expect((await ended(kept.out.trim())).state).toBe("passed");
   });
 
   it("says why its background run didn't queue the job", async () => {

@@ -137,12 +137,15 @@ export async function lease(
 
 /** Puts the checkout at `path` on `commit`: moved there, or made again when it isn't a worktree of `repo` any more. */
 async function checkOut(path: string, repo: string, commit: string, git: Git): Promise<void> {
-  if (existsSync(join(path, ".git"))) {
+  // A worktree git still knows is moved, and kept whatever happens: what it ignores (installed dependencies, build
+  // caches) is what makes the next job fast.
+  if (existsSync(join(path, ".git")) && (await git(["rev-parse", "--git-dir"], path)).code === 0) {
     const moved = await git(["checkout", "--quiet", "--force", "--detach", commit], path);
-    if (moved.code === 0) {
-      const cleaned = await git(["clean", "--quiet", "--force", "-d"], path);
-      if (cleaned.code === 0) return;
-    }
+    const cleaned = moved.code === 0 ? await git(["clean", "--quiet", "--force", "-d"], path) : moved;
+    if (cleaned.code === 0) return;
+    throw new Error(
+      `couldn't check out ${commit.slice(0, 12)} in \`${path}\`: ${cleaned.err || `git ended with ${cleaned.code}`}`,
+    );
   }
   // Not there, or not a worktree git still knows (pruned, its repository moved): made again.
   rmSync(path, { recursive: true, force: true });

@@ -179,14 +179,25 @@ export class Store {
    * the code host shows, and this one's mustn't replace it.
    */
   superseded(id: string): boolean {
+    return this.newestReporting(id) !== id;
+  }
+
+  /** The last job that reports for the same repository, commit and name as this one (itself, when none came after). */
+  newestReporting(id: string): string {
     const row = this.#db
       .query(
-        `select exists (select 1 from jobs newer, jobs this
-                        where this.id = $id and newer.report = 1 and newer.seq > this.seq and newer.name = this.name
-                          and newer.repo is this.repo and newer.commit_sha is this.commit_sha) as found`,
+        `select newer.id from jobs newer, jobs this
+         where this.id = $id and newer.report = 1 and newer.seq > this.seq and newer.name = this.name
+           and newer.repo is this.repo and newer.commit_sha is this.commit_sha
+         order by newer.seq desc limit 1`,
       )
-      .get({ id }) as { found: number };
-    return row.found === 1;
+      .get({ id }) as { id: string } | null;
+    return row?.id ?? id;
+  }
+
+  /** Forgets the last status posted on a job's commit: it is posted again. */
+  clearReported(id: string): void {
+    this.#db.query("update jobs set reported = null where id = $id").run({ id });
   }
 
   /** Keeps the last status posted on a job's commit. */

@@ -158,7 +158,7 @@ describe("the store", () => {
     expect(store.get(job.id)?.pr).toEqual(pr);
   });
 
-  it("tells each job queued and each move, once kept; those ended at a start, after they all are", () => {
+  it("tells onChange of each queued and moved job, and of the jobs abandoned at a start once all are kept", () => {
     const store = new Store(":memory:", fixedClock());
     const heard: string[] = [];
     store.onChange = (job) => heard.push(`${job.id} ${job.state}`);

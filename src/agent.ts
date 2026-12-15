@@ -294,7 +294,11 @@ export function startAgent({
         await server.stop(true);
         await Promise.race([Promise.all(looking), Bun.sleep(LOOKUP_GRACE_MS)]);
         // The statuses of the jobs just ended, posted if they can be in time; the next start posts the rest.
-        await reporter.close(LOOKUP_GRACE_MS);
+        try {
+          await reporter.close(LOOKUP_GRACE_MS);
+        } catch (error) {
+          console.error(`towerline agent: couldn't post the statuses of the jobs just ended: ${String(error)}`);
+        }
         closed = true;
         opened.close();
         rmSync(p.socket, { force: true });

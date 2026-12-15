@@ -108,6 +108,7 @@ describe("the API's bodies", () => {
       [{ ...ok, report: 1 }, "`report` is true or false"],
       [{ ...ok, background: "yes" }, "`background` is true or false"],
       [{ ...ok, report: true, commit: "c" }, "a job that reports its status needs a `commit` and a `repo`"],
+      [{ ...ok, report: true, commit: " ", repo: "r" }, "a job that reports its status needs a `commit` and a `repo`"],
       [{ ...ok, report: true, repo: "r" }, "a job that reports its status needs a `commit` and a `repo`"],
       [{ ...ok, branch: 1 }, "`branch` is a string, not a blank one"],
       [{ ...ok, branch: " " }, "`branch` is a string, not a blank one"],

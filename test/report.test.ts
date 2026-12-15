@@ -41,9 +41,12 @@ async function until(check: () => boolean, ms = 2000): Promise<void> {
 
 let store: Store | undefined;
 let reporter: Reporter | undefined;
+/** Every store and reporter a test made, closed after it. */
+let made: { store: Store; reporter: Reporter }[] = [];
 afterEach(async () => {
-  await reporter?.close(0);
-  store?.close();
+  for (const m of made) await m.reporter.close(0);
+  for (const m of made) m.store.close();
+  made = [];
   reporter = undefined;
   store = undefined;
 });
@@ -67,6 +70,7 @@ function reporting(fake: CodeHost, options: { retryMs?: number; giveUpMs?: numbe
   s.onChange = (job) => r.changed(job);
   store = s;
   reporter = r;
+  made.push({ store: s, reporter: r });
   return { store: s, reporter: r, said, canceled };
 }
 
@@ -220,6 +224,7 @@ describe("the reporter", () => {
     store = s;
     reporter = new Reporter({ store: s, cancel: () => {} });
     const r = reporter;
+    made.push({ store: s, reporter: r });
     s.onChange = (job) => r.changed(job);
     const said: string[] = [];
     const error = console.error;
@@ -259,6 +264,48 @@ describe("the reporter", () => {
     await Bun.sleep(20);
     expect(posted.filter((p) => p.includes("towerline/check")).length).toBe(2);
     expect(store.superseded(newer.id)).toBe(false);
+  });
+
+  it("posts the later run's status again when the earlier one's post landed after it", async () => {
+    let release!: () => void;
+    const held = new Promise<Posted>((resolve) => {
+      release = () => resolve("posted");
+    });
+    let first = true;
+    const { posted, fake } = host(() => {
+      if (!first) return "posted";
+      first = false;
+      return held;
+    });
+    const { store } = reporting(fake);
+    const older = store.add(request);
+    const newer = store.add(request);
+    await until(() => store.reported(newer.id) !== undefined);
+    release();
+    await until(() => store.reported(older.id) === SUPERSEDED && posted.length === 3);
+    // The last post on the commit is the later run's.
+    expect(posted.at(-1)).toBe("4e3f386 towerline/check pending: waiting for a slot → posted");
+    expect(store.reported(newer.id)).toBe("pending: waiting for a slot");
+  });
+
+  it("posts a change that came during its last post's tries, and says what failed it", async () => {
+    let calls = 0;
+    const { posted, fake } = host(() => (++calls <= 2 ? "failed" : "posted"));
+    const { store, said } = reporting(fake, { tries: 2 });
+    const job = store.add(request);
+    store.start(job.id, "local");
+    await until(() => store.reported(job.id) === "pending: running");
+    expect(said[0]).toContain("couldn't be posted (2 tries)");
+    expect(posted.at(-1)).toContain("pending: running → posted");
+    // A store that fails mid-post: said, never thrown.
+    const broken = reporting(host().fake);
+    const failing = broken.store.add(request);
+    broken.store.reported = () => {
+      throw new Error("disk");
+    };
+    broken.reporter.changed(failing);
+    await until(() => broken.said.length > 0);
+    expect(broken.said[0]).toBe(`job \`${failing.id}\`: its status wasn't posted: Error: disk`);
   });
 
   it("posts, when it starts, what changed while no agent was there to post it", async () => {
