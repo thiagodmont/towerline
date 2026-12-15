@@ -252,8 +252,9 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   run of the same job on the same commit replaces its status: the earlier one's posts stop.
 - **The commit's program.** A program given by its path (`./ci.sh`) is the commit's: it is looked for in the checkout
   when the job starts, not in the working tree (where it may have changed or gone); one on `PATH` is looked for
-  before anything starts. A background run that loses its agent queues its job again, under a new id, which
-  `detached.log` says (the run that started it knew only the first).
+  before anything starts. A background run whose agent goes away while its job waits for a slot queues it again, under
+  a new id, which `detached.log` says (the run that started it knew only the first). Once its command runs, it isn't
+  run again: the job is `lost`, as any run's.
 - **Not in the checkout:** what the commit doesn't have. Files the repository ignores and a job needs (a `.env`, the
   dependencies) are the job's to make, the first time in each checkout (`pnpm install` before the tests, for
   instance), and the environment carries the rest.

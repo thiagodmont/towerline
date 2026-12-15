@@ -135,11 +135,21 @@ export async function lease(
   return { path, release: () => held.close() };
 }
 
+/** Whether the folder at `path` is a worktree git knows of the repository whose top folder is `repo`. */
+async function sameRepository(path: string, repo: string, git: Git): Promise<boolean> {
+  const common = async (at: string) => {
+    const { code, out } = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], at);
+    return code === 0 ? out : undefined;
+  };
+  const [its, theirs] = await Promise.all([common(path), common(repo)]);
+  return its !== undefined && its === theirs;
+}
+
 /** Puts the checkout at `path` on `commit`: moved there, or made again when it isn't a worktree of `repo` any more. */
 async function checkOut(path: string, repo: string, commit: string, git: Git): Promise<void> {
   // A worktree git still knows is moved, and kept whatever happens: what it ignores (installed dependencies, build
   // caches) is what makes the next job fast.
-  if (existsSync(join(path, ".git")) && (await git(["rev-parse", "--git-dir"], path)).code === 0) {
+  if (existsSync(join(path, ".git")) && (await sameRepository(path, repo, git))) {
     const moved = await git(["checkout", "--quiet", "--force", "--detach", commit], path);
     const cleaned = moved.code === 0 ? await git(["clean", "--quiet", "--force", "-d"], path) : moved;
     if (cleaned.code === 0) return;

@@ -315,7 +315,6 @@ describe("the reporter", () => {
     broken.store.reported = () => {
       throw new Error("disk");
     };
-    broken.reporter.changed(failing);
     await until(() => broken.said.length > 0);
     expect(broken.said[0]).toBe(`job \`${failing.id}\`: its status wasn't posted: Error: disk`);
   });

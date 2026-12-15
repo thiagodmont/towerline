@@ -125,6 +125,20 @@ describe("a project's checkouts", () => {
     after.release();
   });
 
+  it("make one again where the folder holds another repository", async () => {
+    const first = await commit("a", "1");
+    const one = await lease({ checkouts, project: "web", repo, commit: first }, git);
+    one.release();
+    rmSync(one.path, { recursive: true, force: true });
+    mkdirSync(one.path);
+    await git(["init", "-q"], one.path);
+    const again = await lease({ checkouts, project: "web", repo, commit: first }, git);
+    expect(again.path).toBe(one.path);
+    expect(readFileSync(join(again.path, "a"), "utf8")).toBe("1");
+    expect(await inRepo("worktree", "list")).toContain(again.path);
+    again.release();
+  });
+
   it("refuse a lock file that isn't one", async () => {
     const first = await commit("a", "1");
     const base = checkoutsOf(checkouts, "web", repo);
