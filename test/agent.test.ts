@@ -80,7 +80,6 @@ describe("the agent", () => {
   it("keeps the pull request a lookup finds while the agent stops", async () => {
     const pullRequests = new PullRequests({
       hostOf: () => ({
-        pullUrl: (n) => `u/${n}`,
         pullRequest: async () => {
           await Bun.sleep(300);
           return { number: 9, url: "u/9" };
@@ -107,7 +106,6 @@ describe("the agent", () => {
         repo === "elsewhere"
           ? undefined
           : {
-              pullUrl: (n) => `u/${n}`,
               pullRequest: async (branch) => {
                 asked.push(branch);
                 if (fail) throw new Error("no gh");

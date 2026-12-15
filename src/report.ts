@@ -1,0 +1,180 @@
+import { type CodeHost, type CommitStatus, hostOf as codeHostOf } from "./codehost.ts";
+import { FINAL, type Job } from "./model.ts";
+import { duration } from "./run.ts";
+import type { Store } from "./store.ts";
+
+/** What a job's status says on its commit, at the code host: its state there, its name, and a line of words. */
+export function statusOf(job: Job): CommitStatus {
+  const context = `towerline/${job.name}`.slice(0, 200);
+  const took = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
+  const [state, description]: [CommitStatus["state"], string] = (() => {
+    switch (job.state) {
+      case "queued":
+        return ["pending", "waiting for a slot"];
+      case "running":
+        return ["pending", "running"];
+      case "passed":
+        return ["success", `passed${took}`];
+      case "failed":
+        return ["failure", `failed${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}${took}`];
+      case "canceled":
+        return ["error", "canceled"];
+      case "lost":
+        return ["error", "lost: its run went away"];
+    }
+  })();
+  return { state, context, description: description.slice(0, 140) };
+}
+
+/** Kept as a job's `reported` once its status won't be posted: its commit never reached the code host. */
+export const GAVE_UP = "gave up";
+
+/** Kept as a job's `reported` once a later job of the same repository, commit and name reports instead. */
+export const SUPERSEDED = "superseded";
+
+/** What a job's last posted status was, as `reported` keeps it. */
+function key(status: CommitStatus): string {
+  return `${status.state}: ${status.description}`;
+}
+
+export interface ReporterOptions {
+  store: Store;
+  /** Cancels a job (its commit never reached the code host). */
+  cancel: (id: string) => unknown;
+  hostOf?: (repo: string) => CodeHost | undefined;
+  /** How long until a post is tried again, when its commit isn't at the code host yet or the post failed. */
+  retryMs?: number;
+  /** How long after a job came a commit that isn't at the code host is given up on: its push never happened. */
+  giveUpMs?: number;
+  /** How many times in a row a failing post is tried, before it waits for the next change or start. */
+  tries?: number;
+  now?: () => number;
+  say?: (text: string) => void;
+}
+
+/**
+ * Posts the status of the jobs that asked for it (`towerline run --report`) on their commits at the code host, as
+ * they change: pending while they wait and run, then how they ended. One post at a time for each job, always its
+ * latest state, kept in the store once posted (`reported`), so a status missed while the agent was away is posted when
+ * it starts again (`sweep`). A push's jobs are queued before its commits reach the code host: the post is tried again
+ * until they do, and once `giveUpMs` passed without them the job is canceled (its push never happened).
+ */
+export class Reporter {
+  readonly #store: Store;
+  readonly #cancel: (id: string) => unknown;
+  readonly #hostOf: (repo: string) => CodeHost | undefined;
+  readonly #retryMs: number;
+  readonly #giveUpMs: number;
+  readonly #tries: number;
+  readonly #now: () => number;
+  readonly #say: (text: string) => void;
+  /** The jobs being posted: a change meanwhile is posted by the same loop. */
+  readonly #posting = new Map<string, Promise<void>>();
+  /** What was said once already, not to say it at each post. */
+  readonly #said = new Set<string>();
+  #closed = false;
+  readonly #wake = new Set<() => void>();
+
+  constructor({
+    store,
+    cancel,
+    hostOf = (repo) => codeHostOf(repo),
+    retryMs = 5000,
+    giveUpMs = 10 * 60_000,
+    tries = 5,
+    now = Date.now,
+    say = (text) => console.error(`towerline agent: ${text}`),
+  }: ReporterOptions) {
+    this.#store = store;
+    this.#cancel = cancel;
+    this.#hostOf = hostOf;
+    this.#retryMs = retryMs;
+    this.#giveUpMs = giveUpMs;
+    this.#tries = tries;
+    this.#now = now;
+    this.#say = say;
+  }
+
+  /** A job changed: its status is posted, when it asked for that. */
+  changed(job: Job): void {
+    if (job.report !== true || this.#closed || this.#posting.has(job.id)) return;
+    const posting = this.#post(job.id).finally(() => this.#posting.delete(job.id));
+    this.#posting.set(job.id, posting);
+  }
+
+  /** Posts what wasn't, for the jobs that asked: those that changed while no agent was there to post it. */
+  sweep(): void {
+    for (const job of this.#store.list()) {
+      const reported = this.#store.reported(job.id);
+      if (job.report === true && reported !== SUPERSEDED && reported !== key(statusOf(job))) this.changed(job);
+    }
+  }
+
+  /** Stops posting: waits `ms` at most for the posts going on; the rest are posted when the agent starts again. */
+  async close(ms: number): Promise<void> {
+    await Promise.race([Promise.all(this.#posting.values()), Bun.sleep(ms)]);
+    this.#closed = true;
+    for (const wake of this.#wake) wake();
+  }
+
+  async #post(id: string): Promise<void> {
+    for (let failed = 0; !this.#closed; ) {
+      const job = this.#store.get(id);
+      const reported = this.#store.reported(id);
+      if (job === undefined || reported === GAVE_UP || reported === SUPERSEDED) return;
+      // A later run of the same job on the same commit: its status is the one shown, not to be replaced by this one's.
+      if (this.#store.superseded(id)) {
+        this.#store.setReported(id, SUPERSEDED);
+        return;
+      }
+      const status = statusOf(job);
+      if (reported === key(status)) return;
+      const host = job.repo === undefined ? undefined : this.#hostOf(job.repo);
+      if (host === undefined || job.commit === undefined) {
+        this.#once(
+          `no-host ${job.repo}`,
+          `can't report jobs of \`${job.repo ?? "no repository"}\`: Towerline doesn't know its code host`,
+        );
+        return;
+      }
+      const posted = await host.postStatus(job.commit, status);
+      if (this.#closed) return;
+      if (posted === "posted") {
+        this.#store.setReported(id, key(status));
+        failed = 0;
+        continue;
+      }
+      if (posted === "no-commit") {
+        if (this.#now() - job.createdAt >= this.#giveUpMs) {
+          this.#store.setReported(id, GAVE_UP);
+          this.#say(`job \`${id}\`: its commit ${job.commit.slice(0, 12)} never reached the code host: not reported`);
+          if (!FINAL.has(job.state)) await this.#cancel(id);
+          return;
+        }
+      } else if (++failed >= this.#tries) {
+        this.#say(`job \`${id}\`: its status couldn't be posted (${this.#tries} tries): \`gh auth status\` says why`);
+        return;
+      }
+      await this.#sleep(this.#retryMs * 2 ** Math.max(0, failed - 1));
+    }
+  }
+
+  #once(what: string, text: string): void {
+    if (this.#said.has(what)) return;
+    this.#said.add(what);
+    this.#say(text);
+  }
+
+  /** Waits `ms`, or until the reporter closes. */
+  #sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.#wake.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, ms);
+      this.#wake.add(wake);
+    });
+  }
+}

@@ -1,14 +1,27 @@
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+  accessSync,
+  closeSync,
+  constants,
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { constants as os } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
+import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import type { Job, JobRequest } from "./model.ts";
-import { folder, paths } from "./paths.ts";
+import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 
@@ -29,7 +42,16 @@ export const RUN_EXIT = {
 export const MIN_FREE_BYTES = 1024 ** 3;
 
 const USAGE =
-  "towerline run [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] -- <command>";
+  "towerline run [--detach] [--report] [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] -- <command>";
+
+/**
+ * Set for the background run of `towerline run --detach`: the file it says there that its job was queued (or why it
+ * wasn't), for the run that started it. Not passed on to the command.
+ */
+export const DETACHED_ENV = "TOWERLINE_DETACHED";
+
+/** How long `--detach` waits for its background run to say its job was queued: the agent may have to start first. */
+const DETACH_WAIT_MS = 30_000;
 
 /** The flags that take a value, and the option each sets. */
 const VALUED = {
@@ -53,6 +75,10 @@ interface Options {
   pr?: PullRequest;
   /** Keep the command's output as the job's log. */
   log?: boolean;
+  /** Queue it and return: it runs in the background, in a checkout of its commit (`detach`). */
+  detach?: boolean;
+  /** Post its status on its commit at the code host, as it changes. */
+  report?: boolean;
   command: string[];
 }
 
@@ -66,8 +92,8 @@ export function parseRun(args: readonly string[]): Options | string {
   const flags = args.slice(0, split);
   for (let i = 0; i < flags.length; i += 2) {
     const [flag, value] = [flags[i] as string, flags[i + 1]];
-    if (flag === "--log") {
-      options.log = true;
+    if (flag === "--log" || flag === "--detach" || flag === "--report") {
+      options[flag === "--log" ? "log" : flag === "--detach" ? "detach" : "report"] = true;
       i -= 1;
       continue;
     }
@@ -131,12 +157,194 @@ function unrunnable(program: string, env: System["env"], cwd: string): [string, 
  * `towerline run -- <command>`: waits for a slot, runs the command here (this terminal, environment and folder), and
  * exits with its code (docs/PLAN.md › Local jobs run where they were asked for). It says nothing unless it has to wait.
  */
-export async function run(args: readonly string[], io: Io, sys: System): Promise<number> {
+export async function run(args: readonly string[], given: Io, sys: System): Promise<number> {
   const options = parseRun(args);
-  if (typeof options === "string") {
-    io.err(`towerline run: ${options}\n`);
+  const dir = folder(sys.env, sys.platform, sys.home);
+  // The background run of `--detach`: it says what happens in its own log, and where it was asked to when queued.
+  const ready = sys.env[DETACHED_ENV] || undefined;
+  if (ready === undefined) {
+    if (typeof options === "string") {
+      given.err(`towerline run: ${options}\n`);
+      return 2;
+    }
+    return options.detach ? detach(args, options, given, sys, dir) : runHere(options, given, sys, dir);
+  }
+  const background = new Background(ready, dir);
+  try {
+    if (typeof options === "string") {
+      background.io.err(`towerline run: ${options}\n`);
+      background.ended(2);
+      return 2;
+    }
+    const result = await runHere(options, background.io, sys, dir, background);
+    background.ended(result);
+    // No one watches its terminal: a job that didn't pass is said on the desktop.
+    await background.notify(result, sys);
+    return result;
+  } finally {
+    background.close();
+  }
+}
+
+/**
+ * The background run of `towerline run --detach`. It says what happens in its own log (`detached.log`), and tells the
+ * run that started it, once, how its job is: queued, or why not (the last thing it said).
+ */
+class Background {
+  readonly #ready: string;
+  readonly #fd: number | undefined;
+  #told = false;
+  #lastSaid = "it ended";
+  /** Its job, once queued. */
+  #job: Job | undefined;
+  readonly io: Io;
+
+  constructor(ready: string, dir: string) {
+    this.#ready = ready;
+    const p = paths(dir);
+    try {
+      ownFolder(p);
+      this.#fd = openLog(p, p.detachedLog);
+    } catch {
+      // Nowhere to say it: said nowhere, as a program without outputs would.
+    }
+    this.io = {
+      out: () => {},
+      err: (text) => {
+        this.#lastSaid = text.trim().replace(/^towerline run: /, "");
+        if (this.#fd !== undefined) writeSync(this.#fd, `${new Date().toISOString()} [${process.pid}] ${text}`);
+      },
+    };
+  }
+
+  /** Its job is queued: said to the run that started it. */
+  queued(job: Job): void {
+    this.#job = job;
+    this.io.err(`towerline run: queued ${title(job)} as ${job.id}\n`);
+    this.#tell({ id: job.id, title: title(job) });
+  }
+
+  /** Says on the desktop that its job, which was queued, didn't pass: it ended with `code`. */
+  async notify(code: number, sys: System): Promise<void> {
+    if (this.#job === undefined || code === 0) return;
+    const how = code === 128 + signo("SIGTERM") ? "was canceled or stopped" : `failed (exit ${code})`;
+    await sys.notify("Towerline", `${title(this.#job)} ${how}: towerline logs ${this.#job.id}`);
+  }
+
+  /** It ended, with `code`: when its job was never queued, why, to the run that started it. */
+  ended(code: number): void {
+    this.#tell({ error: this.#lastSaid, code });
+  }
+
+  #tell(said: { id: string; title: string } | { error: string; code: number }): void {
+    if (this.#told) return;
+    this.#told = true;
+    try {
+      const next = `${this.#ready}.${process.pid}`;
+      writeFileSync(next, JSON.stringify(said), { mode: 0o600 });
+      renameSync(next, this.#ready);
+    } catch {
+      // The run that started it gave up waiting, or its folder went: nothing to tell.
+    }
+  }
+
+  close(): void {
+    if (this.#fd !== undefined) closeSync(this.#fd);
+  }
+}
+
+/**
+ * `towerline run --detach -- <command>`: queues the job for this repository's commit (`HEAD`, or `--commit`) and
+ * returns at once, with its id. A background run holds its place in the queue, then runs the command in a checkout of
+ * that commit (`lease`), never in the working tree, with this environment but git's own variables, and keeps its log.
+ * A git hook's push goes on while its jobs wait and run.
+ */
+async function detach(args: readonly string[], options: Options, io: Io, sys: System, dir: string): Promise<number> {
+  const made = await madeFor(options, sys);
+  if (made.commit === undefined) {
+    io.err("towerline run: `--detach` runs a commit: run it in a git repository, or say `--commit`\n");
     return 2;
   }
+  const unreported = options.report ? unreportable(made, options.name) : undefined;
+  if (unreported !== undefined) {
+    io.err(`towerline run: ${unreported}\n`);
+    return 2;
+  }
+  if ((await gitWith(sys.env)(["cat-file", "-e", `${made.commit}^{commit}`], sys.cwd)).code !== 0) {
+    io.err(`towerline run: no commit ${made.commit} in this repository\n`);
+    return 2;
+  }
+  const program = options.command[0] as string;
+  const why = unrunnable(program, sys.env, sys.cwd);
+  if (why !== undefined) {
+    io.err(`towerline run: ${why[0]}\n`);
+    return why[1];
+  }
+  const p = paths(dir);
+  try {
+    ownFolder(p);
+  } catch (error) {
+    io.err(`towerline run: ${(error as Error).message}\n`);
+    return RUN_EXIT.failed;
+  }
+  // What it runs for, as found here: the background run starts a moment later, and the user may have moved on.
+  const split = args.indexOf("--");
+  const flags = args.slice(0, split).filter((a) => a !== "--detach");
+  const said = [
+    ...(options.commit === undefined ? ["--commit", made.commit] : []),
+    ...(options.branch === undefined && made.branch !== undefined ? ["--branch", made.branch] : []),
+    ...(options.repo === undefined && made.repo !== undefined ? ["--repo", made.repo] : []),
+  ];
+  const ready = join(p.dir, `detach-${crypto.randomUUID()}.json`);
+  const [self, ...selfArgs] = sys.self as [string, ...string[]];
+  const { TOWERLINE_JOB: _, ...env } = sys.env;
+  let ended: string | undefined;
+  try {
+    const child = spawn(self, [...selfArgs, "run", ...flags, ...said, ...args.slice(split)], {
+      detached: true,
+      stdio: "ignore",
+      cwd: sys.cwd,
+      env: { ...env, [DETACHED_ENV]: ready },
+    });
+    child.once("exit", (code, signal) => {
+      ended = `it ended (${signal ?? `exit ${code}`}) before its job was queued`;
+    });
+    child.once("error", (error) => {
+      ended = `it couldn't start: ${error.message}`;
+    });
+    child.unref();
+  } catch (error) {
+    io.err(`towerline run: couldn't start the background run: ${(error as Error).message}\n`);
+    return RUN_EXIT.failed;
+  }
+  for (const until = Date.now() + DETACH_WAIT_MS; !existsSync(ready); ) {
+    if (ended !== undefined || Date.now() > until) {
+      io.err(
+        `towerline run: the background run didn't queue its job: ${ended ?? `no word from it in ${DETACH_WAIT_MS / 1000} s`} (${p.detachedLog} says more)\n`,
+      );
+      return RUN_EXIT.failed;
+    }
+    await Bun.sleep(20);
+  }
+  let answer: { id?: string; title?: string; error?: string; code?: number };
+  try {
+    answer = JSON.parse(readFileSync(ready, "utf8"));
+  } finally {
+    rmSync(ready, { force: true });
+  }
+  if (answer.id === undefined) {
+    io.err(`towerline run: ${answer.error}\n`);
+    return answer.code ?? RUN_EXIT.failed;
+  }
+  io.out(`${answer.id}\n`);
+  io.err(
+    `towerline run: queued ${answer.title} at ${made.commit.slice(0, 12)}: it runs in the background (\`towerline status ${answer.id}\`, \`towerline logs ${answer.id}\`)\n`,
+  );
+  return 0;
+}
+
+/** Waits for a slot and runs the command: here, or (the background run of `--detach`, `ready`) in a checkout. */
+async function runHere(options: Options, io: Io, sys: System, dir: string, background?: Background): Promise<number> {
   const { command } = options;
   const program = command[0] as string;
   const why = unrunnable(program, sys.env, sys.cwd);
@@ -149,10 +357,11 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     io.err(`towerline run: ${full}\n`);
     return RUN_EXIT.failed;
   }
-  const dir = folder(sys.env, sys.platform, sys.home);
   // Run from a job that holds a slot still: waiting for another would wait on itself. When the agent can't say,
   // the slot is taken as held: queueing behind its own job could wait forever, running at once can't.
-  const parent = sys.env.TOWERLINE_JOB ? await jobState(dir, sys.env.TOWERLINE_JOB) : "ended";
+  // A background run is never in its starter's slot: it runs after it.
+  const parent =
+    sys.env.TOWERLINE_JOB && background === undefined ? await jobState(dir, sys.env.TOWERLINE_JOB) : "ended";
   if (parent === "unknown") {
     io.err("towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n");
   }
@@ -164,13 +373,20 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
     weight: options.weight ?? 1,
     targets: ["local"],
     ...(await madeFor(options, sys)),
-    ...(options.log ? { keepLog: true } : {}),
+    ...(options.log || background !== undefined ? { keepLog: true } : {}),
+    ...(options.report ? { report: true } : {}),
   };
+  const unreported = options.report ? unreportable(request, options.name) : undefined;
+  if (unreported !== undefined) {
+    io.err(`towerline run: ${unreported}\n`);
+    return 2;
+  }
+  const queued = background === undefined ? undefined : (job: Job) => background.queued(job);
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
-  let held = await hold(dir, request, io, sys);
+  let held = await hold(dir, request, io, sys, queued);
   if (held.kind === "lost") {
     io.err(`towerline run: the agent went away (${held.why}): asking again\n`);
-    held = await hold(dir, request, io, sys);
+    held = await hold(dir, request, io, sys, queued);
   }
   switch (held.kind) {
     case "refused":
@@ -188,8 +404,38 @@ export async function run(args: readonly string[], io: Io, sys: System): Promise
       return 128 + signo("SIGTERM");
     case "started":
       // The command run is the one given here and checked above: the agent only gives the slot.
-      return runHeld(held, command, dir, sys, io, options.log === true);
+      if (background === undefined) return runHeld(held, command, dir, sys, io, options.log === true);
+      return runHeld(held, command, dir, sys, io, true, (job) => checkoutFor(job, sys, dir));
   }
+}
+
+/**
+ * The checkout a background run's command runs in, at its job's commit (`lease`), and the environment it runs with:
+ * this one, but git's variables for one repository, and the background run's own.
+ */
+async function checkoutFor(job: Job, sys: System, dir: string): Promise<Where> {
+  const git = gitWith(sys.env);
+  const top = await git(["rev-parse", "--show-toplevel"], sys.cwd);
+  if (top.code !== 0 || job.commit === undefined) {
+    throw new Error(`\`${sys.cwd}\` isn't in a git repository any more: ${top.err || "no commit"}`);
+  }
+  const held = await lease(
+    { checkouts: paths(dir).checkouts, project: job.project, repo: top.out, commit: job.commit },
+    git,
+  );
+  const { [DETACHED_ENV]: _, ...env } = withoutGitEnv(sys.env);
+  return { cwd: held.path, env, release: held.release };
+}
+
+/** Where a command runs, when not here: its folder and environment, and what to do once it ended. */
+interface Where {
+  cwd: string;
+  env: System["env"];
+  release(): void;
+}
+
+function title(job: Pick<Job, "project" | "name">): string {
+  return `${printable(job.project)} › ${printable(job.name)}`;
 }
 
 type Held =
@@ -255,7 +501,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Queues the job and waits for its slot, saying who it waits behind. A stop signal while it waits leaves the queue. */
-async function hold(dir: string, request: JobRequest, io: Io, sys: System): Promise<Held> {
+async function hold(dir: string, request: JobRequest, io: Io, sys: System, queued?: (job: Job) => void): Promise<Held> {
   const abort = new AbortController();
   let left: StopSignal | undefined;
   const off = sys.onSignal((signal) => {
@@ -276,7 +522,10 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System): Prom
     let told = "";
     for (let next = await stream.next(); !next.done; next = await stream.next()) {
       const event = next.value;
-      if (event.event === "queued") token = event.token;
+      if (event.event === "queued") {
+        token = event.token;
+        queued?.(event.job);
+      }
       if (event.event === "queued" || event.event === "waiting") {
         const behind = describe(event.ahead);
         if (behind !== "" && behind !== told) {
@@ -308,6 +557,7 @@ async function runHeld(
   sys: System,
   io: Io,
   keepLog: boolean,
+  where?: (job: Job) => Promise<Where>,
 ): Promise<number> {
   const log = keepLog ? openJobLog(held.job, dir, io) : undefined;
   // Keep reading the stream (heartbeats) while the command runs; it ends when the agent closes it or goes away.
@@ -326,19 +576,30 @@ async function runHeld(
       // The agent went away, or the run hung up: the report below says what that means.
     }
   })();
+  // Where it runs, when not here: a checkout of its commit, made ready now that it has its slot.
+  let at: Where | undefined;
+  let full: string | undefined;
+  try {
+    at = await where?.(held.job);
+  } catch (error) {
+    full = `couldn't make a checkout of its commit: ${(error as Error).message}`;
+  }
+  const on: System = at === undefined ? sys : { ...sys, cwd: at.cwd, env: at.env };
   // The disk may have filled while the job waited (the job before it writing): checked again before it starts.
-  const full = diskFull(sys);
+  full ??= diskFull(on);
+  if (at !== undefined) log?.note(`it runs in ${at.cwd}, at ${held.job.commit}`);
   const ended =
     full === undefined
       ? await runChild(
           command,
-          { ...sys.env, TOWERLINE_JOB: held.job.id },
-          sys,
+          { ...on.env, TOWERLINE_JOB: held.job.id },
+          on,
           io,
           cancel,
           log === undefined ? undefined : { log, dir: paths(dir).logs },
         )
       : undefined;
+  at?.release();
   if (full !== undefined) {
     io.err(`towerline run: ${full}\n`);
     log?.note(full);
@@ -552,6 +813,20 @@ function signo(signal: string): number {
 }
 
 /**
+ * Why a job can't report its status on its commit, or nothing when it can. Its status is named after it, where
+ * everyone who sees the repository sees it: the name is the run's to give, never the command's words (which may carry
+ * what isn't to be published).
+ */
+function unreportable(made: Pick<JobRequest, "commit" | "repo">, name: string | undefined): string | undefined {
+  if (name === undefined) return "`--report` needs `--name`: the status is named after the job, for all to see";
+  if (made.commit === undefined || made.repo === undefined) {
+    return "`--report` needs the commit and its repository: run it in a git repository with a remote, or say `--commit` and `--repo`";
+  }
+  if (hostOf(made.repo) === undefined) return `\`--report\`: Towerline doesn't know the code host of ${made.repo}`;
+  return undefined;
+}
+
+/**
  * What a run is for: its commit, branch, repository and pull request. What the run says (`--commit`…) wins; the rest
  * comes from the git repository the command runs in, when there is one. A detached head has no branch; the repository
  * is the branch's remote's (or `origin`'s), without credentials. The pull request is the agent's to find.
@@ -560,13 +835,11 @@ export async function madeFor(
   options: Pick<Options, "commit" | "branch" | "repo" | "pr">,
   sys: System,
 ): Promise<Pick<JobRequest, "commit" | "branch" | "repo" | "pr">> {
+  // The repository is the folder's: not the one git's variables may point at (a hook's, from a worktree).
+  const inFolder = gitWith(sys.env);
   const git = async (...args: string[]): Promise<string | undefined> => {
-    try {
-      const { code, out } = await sys.exec(["git", "-C", sys.cwd, ...args]);
-      return code === 0 && out.trim() !== "" ? out.trim() : undefined;
-    } catch {
-      return undefined;
-    }
+    const { code, out } = await inFolder(args, sys.cwd);
+    return code === 0 && out !== "" ? out : undefined;
   };
   const [commit, head] = await Promise.all([
     options.commit ?? git("rev-parse", "HEAD"),

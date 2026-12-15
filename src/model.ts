@@ -47,6 +47,8 @@ export interface JobRequest {
   targets: readonly string[];
   /** Keep its output as its log: its run writes it there (`towerline run --log`). */
   keepLog?: boolean;
+  /** Post its status on its commit at the code host as it changes (`towerline run --report`). */
+  report?: boolean;
 }
 
 /** A job, as the queue keeps it. */

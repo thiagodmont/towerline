@@ -1,0 +1,292 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import type { CodeHost, CommitStatus, Posted } from "../src/codehost.ts";
+import type { Job, JobRequest } from "../src/model.ts";
+import { GAVE_UP, Reporter, SUPERSEDED, statusOf } from "../src/report.ts";
+import { Store } from "../src/store.ts";
+
+const sha = "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7";
+const request: JobRequest = {
+  project: "web",
+  name: "check",
+  command: ["pnpm", "check"],
+  weight: 1,
+  targets: ["local"],
+  commit: sha,
+  repo: "https://github.com/acme/web.git",
+  report: true,
+};
+
+/** A code host that answers each post as `answer` says, and keeps what was posted. */
+function host(answer: (status: CommitStatus) => Posted | Promise<Posted> = () => "posted") {
+  const posted: string[] = [];
+  const fake: CodeHost = {
+    pullUrl: (n) => `u/${n}`,
+    pullRequest: async () => undefined,
+    postStatus: async (commit, status) => {
+      const said = await answer(status);
+      posted.push(`${commit.slice(0, 7)} ${status.context} ${status.state}: ${status.description} → ${said}`);
+      return said;
+    },
+  };
+  return { posted, fake };
+}
+
+async function until(check: () => boolean, ms = 2000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await Bun.sleep(2);
+  }
+}
+
+let store: Store | undefined;
+let reporter: Reporter | undefined;
+afterEach(async () => {
+  await reporter?.close(0);
+  store?.close();
+  reporter = undefined;
+  store = undefined;
+});
+
+/** A store whose changes a reporter posts, through `fake`. */
+function reporting(fake: CodeHost, options: { retryMs?: number; giveUpMs?: number; tries?: number } = {}) {
+  const said: string[] = [];
+  const canceled: string[] = [];
+  const s = new Store(":memory:");
+  const r = new Reporter({
+    store: s,
+    hostOf: (repo) => (repo.includes("github.com") ? fake : undefined),
+    cancel: (id) => {
+      canceled.push(id);
+      s.end(id, "canceled");
+    },
+    retryMs: 5,
+    say: (text) => said.push(text),
+    ...options,
+  });
+  s.onChange = (job) => r.changed(job);
+  store = s;
+  reporter = r;
+  return { store: s, reporter: r, said, canceled };
+}
+
+describe("a job's status", () => {
+  const job = (fields: Partial<Job>): Job => ({
+    ...request,
+    id: "j",
+    state: "queued",
+    target: null,
+    createdAt: 0,
+    startedAt: null,
+    endedAt: null,
+    exitCode: null,
+    log: null,
+    ...fields,
+  });
+
+  it("is pending while it waits and runs, then says how it ended and how long it took", () => {
+    const ran = { startedAt: 1000, endedAt: 373_000 };
+    expect(statusOf(job({}))).toEqual({
+      state: "pending",
+      context: "towerline/check",
+      description: "waiting for a slot",
+    });
+    expect(statusOf(job({ state: "running", startedAt: 1 }))).toMatchObject({
+      state: "pending",
+      description: "running",
+    });
+    expect(statusOf(job({ state: "passed", ...ran }))).toMatchObject({
+      state: "success",
+      description: "passed in 6 min 12 s",
+    });
+    expect(statusOf(job({ state: "failed", exitCode: 3, ...ran }))).toMatchObject({
+      state: "failure",
+      description: "failed (exit 3) in 6 min 12 s",
+    });
+    expect(statusOf(job({ state: "failed" }))).toMatchObject({ description: "failed" });
+    expect(statusOf(job({ state: "canceled" }))).toMatchObject({ state: "error", description: "canceled" });
+    expect(statusOf(job({ state: "lost" }))).toMatchObject({ state: "error", description: "lost: its run went away" });
+    expect(statusOf(job({ name: "x".repeat(300) })).context).toHaveLength(200);
+  });
+});
+
+describe("the reporter", () => {
+  it("posts each change of a job that reports, its latest state once, and keeps what it posted", async () => {
+    const { posted, fake } = host();
+    const { store } = reporting(fake);
+    const job = store.add(request);
+    store.add({ ...request, report: false });
+    await until(() => posted.length === 1);
+    store.start(job.id, "local");
+    await until(() => posted.length === 2);
+    store.end(job.id, "passed", 0);
+    await until(() => posted.length === 3);
+    expect(posted).toEqual([
+      "4e3f386 towerline/check pending: waiting for a slot → posted",
+      "4e3f386 towerline/check pending: running → posted",
+      expect.stringMatching(/^4e3f386 towerline\/check success: passed in \d+ s → posted$/),
+    ]);
+    expect(store.reported(job.id)).toMatch(/^success: passed in/);
+  });
+
+  it("posts only the latest state, when a job changed while its post was on its way", async () => {
+    let release!: () => void;
+    const first = new Promise<Posted>((resolve) => {
+      release = () => resolve("posted");
+    });
+    const { posted, fake } = host((status) => (status.description === "waiting for a slot" ? first : "posted"));
+    const { store } = reporting(fake);
+    const job = store.add(request);
+    store.start(job.id, "local");
+    store.end(job.id, "failed", 1);
+    release();
+    await until(() => posted.length === 2);
+    await Bun.sleep(20);
+    expect(posted.map((p) => p.split(": ")[1])).toEqual([
+      "waiting for a slot → posted",
+      "failed (exit 1) in 0 s → posted",
+    ]);
+  });
+
+  it("tries again while the commit isn't at the code host, and gives up on it, canceling the job, in time", async () => {
+    let there = false;
+    const { posted, fake } = host(() => (there ? "posted" : "no-commit"));
+    const { store } = reporting(fake);
+    const job = store.add(request);
+    await until(() => posted.length >= 3);
+    there = true;
+    await until(() => store.reported(job.id) === "pending: waiting for a slot");
+
+    const never = host(() => "no-commit");
+    const gone = reporting(never.fake, { giveUpMs: 0 });
+    const lost = gone.store.add(request);
+    await until(() => gone.store.reported(lost.id) === GAVE_UP);
+    expect(gone.canceled).toEqual([lost.id]);
+    expect(gone.store.get(lost.id)?.state).toBe("canceled");
+    expect(gone.said).toEqual([
+      `job \`${lost.id}\`: its commit 4e3f386b6521 never reached the code host: not reported`,
+    ]);
+    // Given up: its cancel isn't posted either.
+    await Bun.sleep(20);
+    expect(never.posted).toHaveLength(1);
+  });
+
+  it("gives up on a job that ended without its commit at the code host, without canceling it", async () => {
+    const never = host(() => "no-commit");
+    const { store, canceled } = reporting(never.fake, { giveUpMs: 0 });
+    store.onChange = undefined;
+    const job = store.add(request);
+    store.start(job.id, "local");
+    store.end(job.id, "passed", 0);
+    reporter?.sweep();
+    await until(() => store.reported(job.id) === GAVE_UP);
+    expect(canceled).toEqual([]);
+  });
+
+  it("stops trying a post that keeps failing, saying so, until the job changes again", async () => {
+    const { posted, fake } = host(() => "failed");
+    const { store, said } = reporting(fake, { tries: 3 });
+    const job = store.add(request);
+    await until(() => said.length === 1);
+    expect(posted).toHaveLength(3);
+    expect(said[0]).toBe(`job \`${job.id}\`: its status couldn't be posted (3 tries): \`gh auth status\` says why`);
+  });
+
+  it("says once that it can't report a repository whose code host it doesn't know", async () => {
+    const { posted, fake } = host();
+    const { store, said } = reporting(fake);
+    store.add({ ...request, repo: "https://example.com/web.git" });
+    store.add({ ...request, repo: "https://example.com/web.git" });
+    await Bun.sleep(20);
+    expect(posted).toEqual([]);
+    expect(said).toEqual(["can't report jobs of `https://example.com/web.git`: Towerline doesn't know its code host"]);
+  });
+
+  it("knows the code hosts Towerline knows, and says what it can't do in the agent's log, by default", async () => {
+    const s = new Store(":memory:");
+    store = s;
+    reporter = new Reporter({ store: s, cancel: () => {} });
+    const r = reporter;
+    s.onChange = (job) => r.changed(job);
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => said.push(args.join(" "));
+    try {
+      s.add({ ...request, repo: "/Users/me/src/web" });
+      await until(() => said.length === 1);
+    } finally {
+      console.error = error;
+    }
+    expect(said).toEqual([
+      "towerline agent: can't report jobs of `/Users/me/src/web`: Towerline doesn't know its code host",
+    ]);
+  });
+
+  it("never posts over a later run of the same job on the same commit", async () => {
+    let release!: () => void;
+    const held = new Promise<Posted>((resolve) => {
+      release = () => resolve("failed");
+    });
+    let first = true;
+    const { posted, fake } = host(() => {
+      if (!first) return "posted";
+      first = false;
+      return held;
+    });
+    const { store } = reporting(fake);
+    const older = store.add(request);
+    const newer = store.add(request);
+    store.add({ ...request, name: "e2e" });
+    await until(() => store.reported(newer.id) !== undefined);
+    release();
+    await until(() => store.reported(older.id) === SUPERSEDED);
+    // At the next start, the older is passed over too.
+    store.start(older.id, "local");
+    reporter?.sweep();
+    await Bun.sleep(20);
+    expect(posted.filter((p) => p.includes("towerline/check")).length).toBe(2);
+    expect(store.superseded(newer.id)).toBe(false);
+  });
+
+  it("posts, when it starts, what changed while no agent was there to post it", async () => {
+    const { posted, fake } = host();
+    const { store, reporter } = reporting(fake);
+    store.onChange = undefined;
+    const job = store.add(request);
+    store.start(job.id, "local");
+    store.setReported(job.id, "pending: waiting for a slot");
+    const other = store.add({ ...request, name: "e2e" });
+    store.setReported(other.id, "pending: waiting for a slot");
+    reporter.sweep();
+    await until(() => posted.length === 1);
+    expect(posted[0]).toContain("towerline/check pending: running");
+  });
+
+  it("stops posting once closed, leaving the rest to the next start", async () => {
+    const { posted, fake } = host(() => "no-commit");
+    const { store, reporter } = reporting(fake, { retryMs: 60_000 });
+    const job = store.add(request);
+    await until(() => posted.length === 1);
+    const started = Date.now();
+    await reporter.close(10);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(store.reported(job.id)).toBeUndefined();
+    store.start(job.id, "local");
+    await Bun.sleep(10);
+    expect(posted).toHaveLength(1);
+  });
+
+  it("doesn't keep a post that comes back after it closed", async () => {
+    let release!: () => void;
+    const slow = new Promise<Posted>((resolve) => {
+      release = () => resolve("posted");
+    });
+    const { fake } = host(() => slow);
+    const { store, reporter } = reporting(fake);
+    const job = store.add(request);
+    await reporter.close(0);
+    release();
+    await Bun.sleep(10);
+    expect(store.reported(job.id)).toBeUndefined();
+  });
+});

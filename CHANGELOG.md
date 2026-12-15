@@ -4,6 +4,15 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- `towerline run --detach` queues the job for a commit (`HEAD`, or `--commit`) and returns with its id: a background
+  run waits for its slot and runs the command in a checkout of that commit, one of a few git worktrees each project
+  keeps in Towerline's folder, never the working tree, and keeps its log. A pre-push hook's push goes on while its
+  jobs wait and run. One that doesn't pass is said in a macOS notification (`TOWERLINE_NOTIFY=0` turns them off).
+- `towerline run --report` posts the job's status on its commit at the code host as it changes, named
+  `towerline/<job name>`: pending, then success, failure or error, beside the pull request's other checks. On GitHub
+  it goes through `gh`, with your own login. Its commit not there yet (a pre-push hook's), the post is tried again;
+  after ten minutes the job is canceled, its push having never happened.
+
 - Each job says what it was run for: its branch and repository, from git (`--branch`, `--repo` and `--commit` say them
   instead), and its pull request, which the agent finds through `gh` when the run doesn't say it (`--pr`). `status` and
   the `--json` of `ls` and `status` have all three (`branch`, `repo`, `pr`); `ls` and the menu bar show the branch and

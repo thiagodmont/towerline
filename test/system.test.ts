@@ -1,8 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import { closeSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { descendants, realSystem, writeAll } from "../src/system.ts";
+import { descendants, notify, realSystem, writeAll } from "../src/system.ts";
 
 describe("the real system", () => {
   it("is this process's machine", () => {
@@ -180,3 +190,45 @@ function alive(pid: number): boolean {
     return false;
   }
 }
+
+describe("a notification", () => {
+  it("is shown through osascript on macOS, its words as arguments; not elsewhere, nor when turned off", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tl-notify-"));
+    try {
+      const fake = join(dir, "osascript");
+      const said = join(dir, "said");
+      writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > '${said}'\n`);
+      chmodSync(fake, 0o755);
+      await notify("Towerline", 'a "quoted" end', "darwin", {}, fake);
+      expect(readFileSync(said, "utf8")).toBe(
+        [
+          "-e",
+          "on run argv",
+          "-e",
+          "display notification (item 2 of argv) with title (item 1 of argv)",
+          "-e",
+          "end run",
+          "Towerline",
+          'a "quoted" end',
+          "",
+        ].join("\n"),
+      );
+      rmSync(said);
+      await notify("Towerline", "x", "linux", {}, fake);
+      await notify("Towerline", "x", "darwin", { TOWERLINE_NOTIFY: "0" }, fake);
+      expect(existsSync(said)).toBe(false);
+      await notify("Towerline", "x", "darwin", {}, join(dir, "missing"));
+      // The real one, turned off: a test shows nothing on the desktop.
+      const before = process.env.TOWERLINE_NOTIFY;
+      process.env.TOWERLINE_NOTIFY = "0";
+      try {
+        await realSystem().notify("Towerline", "x");
+      } finally {
+        if (before === undefined) delete process.env.TOWERLINE_NOTIFY;
+        else process.env.TOWERLINE_NOTIFY = before;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

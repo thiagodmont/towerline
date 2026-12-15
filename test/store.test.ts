@@ -120,7 +120,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 2 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 3 });
     db.close();
   });
 
@@ -156,6 +156,34 @@ describe("the store", () => {
     expect(store.setPullRequest(job.id, { number: 5, url: null })).toBe(false);
     expect(store.get(other.id)?.pr).toEqual({ number: 3, url: null });
     expect(store.get(job.id)?.pr).toEqual(pr);
+  });
+
+  it("tells each job queued and each move, once kept; those ended at a start, after they all are", () => {
+    const store = new Store(":memory:", fixedClock());
+    const heard: string[] = [];
+    store.onChange = (job) => heard.push(`${job.id} ${job.state}`);
+    const a = store.add({ ...request, report: true, commit: "c", repo: "r" });
+    expect(a.report).toBe(true);
+    store.start(a.id, "local");
+    const b = store.add(request);
+    expect(() => store.end(b.id, "passed")).toThrow(MoveRefused);
+    store.abandon();
+    expect(heard).toEqual([`${a.id} queued`, `${a.id} running`, `${b.id} queued`, `${a.id} lost`, `${b.id} canceled`]);
+    // What it does with them never fails a move.
+    const error = console.error;
+    console.error = () => {};
+    try {
+      store.onChange = () => {
+        throw new Error("deaf");
+      };
+      expect(store.add(request).state).toBe("queued");
+    } finally {
+      console.error = error;
+    }
+    expect(store.reported(a.id)).toBeUndefined();
+    store.setReported(a.id, "error: lost");
+    expect(store.reported(a.id)).toBe("error: lost");
+    expect(store.reported("nope")).toBeUndefined();
   });
 
   it("refuses a file from a newer Towerline", () => {

@@ -208,6 +208,49 @@ The details of `towerline run`:
   service installed by 0.1.0 doesn't tell its agent it is launchd's: `towerline agent install` again updates it
   (`agent status` says so).
 
+## Push first, check after
+
+The usual flow, the one CI follows and the cloud targets will: the push goes at once, and the jobs run for the commit
+pushed, each one reported on its own. `towerline run --detach -- <command>` is that flow on this machine. It
+queues the job for the repository's commit (`HEAD`, or `--commit`: a pre-push hook knows the commits being pushed
+from its input), prints the job's id, and returns, so a pre-push hook's `git push` goes on while its jobs wait.
+
+- **A background run.** The job's run is a `towerline run` of its own, started detached from the terminal and the
+  hook (its own session), with the same command and options. It holds the job's place in the queue as any run does,
+  so the agent stays what it was: it gives slots, and a background run that dies leaves its job `lost`. It tells the
+  run that started it once the job is queued, or why it isn't (a job the agent refuses, no agent), and that is what
+  `--detach` says and exits with. What it says later goes to `detached.log` in Towerline's folder.
+- **A checkout of the commit, never the working tree,** which keeps changing as its user works on. Each project has a
+  few checkouts in Towerline's folder (`checkouts/<project>-<hash of its repository>/1`, `2`…): git worktrees of the
+  repository, so they share its objects and history (a job can still diff against `main`). A job takes one once it
+  has its slot: a free one already at its commit, else any free one, moved to the commit, else one more. Moving one
+  keeps the files git ignores (installed dependencies, build caches) and removes the others, as a runner's work folder
+  does. Each is locked while a job uses it, so two jobs never share one. They show in the repository's
+  `git worktree list`; deleting the folder and `git worktree prune` removes them.
+- **What the command gets.** The environment `--detach` was run with (what a hook exports for its jobs), without
+  git's variables for one repository (`git rev-parse --local-env-vars`: a hook gives some, and they would point the
+  command's git at the hook's repository) and without `TOWERLINE_JOB` (a job of the run that started it is not this
+  one's slot). It always keeps its log: no one watches its terminal.
+- **Seen without a terminal.** A job that doesn't pass is said in a desktop notification (macOS; `TOWERLINE_NOTIFY=0`
+  turns them off), with the command to read its log.
+- **Reported on the pull request** (`--report`, with or without `--detach`). The agent posts the job's status on its
+  commit at the code host as it changes, named `towerline/<job name>`: pending while it waits and runs, then
+  success, failure (with its exit code and time), or error (canceled, lost). It shows next to the commit and in the
+  pull request's checks, as a CI job's does. On GitHub it is a commit status (`POST /repos/…/statuses/<sha>`), through
+  `gh` with the user's own login, so it carries the user's name: a check run, with its summary and log, needs a GitHub
+  App, which is the cloud targets'. One post at a time for each job, always its latest state, kept once posted, so
+  what changed while the agent was away (a restart, a stop) is posted when it starts again; every job that reports
+  ends with a final status, never a pending one. A pre-push hook queues its jobs before the commits reach the code
+  host: GitHub has no such commit yet (422), and the post is tried again every few seconds. Ten minutes after the job
+  came, the agent gives up on it and cancels the job: its push never happened. A post that fails otherwise (no `gh`,
+  not logged in) is tried five times, then left until the job changes again, and the agent's log says why. A status is
+  the user's own word: a branch rule that requires `towerline/…` checks trusts whoever can push. The status's name is
+  public, so `--report` needs `--name` (a job's name is its command otherwise, which may carry what isn't). A later
+  run of the same job on the same commit replaces its status: the earlier one's posts stop.
+- **Not in the checkout:** what the commit doesn't have. Files the repository ignores and a job needs (a `.env`, the
+  dependencies) are the job's to make, the first time in each checkout (`pnpm install` before the tests, for
+  instance), and the environment carries the rest.
+
 ## Cloud targets (later)
 
 A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the
@@ -239,6 +282,8 @@ parser and expression evaluator.
 | ---------------------------------------------------------- | ---------------------------------------------------- |
 | `towerline run [--name N] [--weight W] [--log] -- <cmd>`   | wait for a slot, run the command, exit with its code |
 | `… run [--commit C] [--branch B] [--repo U] [--pr N\|URL]` | the same, saying what it was run for                 |
+| `towerline run --detach … -- <cmd>`                        | queue it for the commit and return; it runs later    |
+| `towerline run --report … -- <cmd>`                        | post its status on its commit as it changes (`gh`)   |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |

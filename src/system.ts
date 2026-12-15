@@ -42,6 +42,11 @@ export interface System {
    * fails when it can't (`EPIPE`: no one reads it).
    */
   write(output: Output, bytes: Uint8Array): Promise<void>;
+  /**
+   * Shows a notification on the desktop, where Towerline knows how (macOS); nothing elsewhere, or with
+   * `TOWERLINE_NOTIFY=0`. Never fails.
+   */
+  notify(title: string, text: string): Promise<void>;
 }
 
 /** A process's two outputs. */
@@ -119,6 +124,32 @@ export function descendants(pid: number, ps: readonly string[] = [PS, "-A", "-o"
   return found;
 }
 
+/**
+ * Shows a notification through AppleScript on macOS, its words given as arguments (never as part of the script). One
+ * that doesn't show in 5 s is let go.
+ */
+export async function notify(
+  title: string,
+  text: string,
+  platform: string = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  osascript = "/usr/bin/osascript",
+): Promise<void> {
+  if (platform !== "darwin" || env.TOWERLINE_NOTIFY === "0") return;
+  try {
+    const script = ["on run argv", "display notification (item 2 of argv) with title (item 1 of argv)", "end run"];
+    const proc = Bun.spawn([osascript, ...script.flatMap((line) => ["-e", line]), title, text], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      timeout: 5000,
+    });
+    await proc.exited;
+  } catch {
+    // No osascript: no notification.
+  }
+}
+
 export function realSystem(): System {
   return {
     env: process.env,
@@ -182,6 +213,7 @@ export function realSystem(): System {
       return (out.isFIFO() || out.isSocket()) && out.dev === err.dev && out.ino === err.ino;
     },
     write: (output, bytes) => writeAll(FD[output], bytes),
+    notify: (title, text) => notify(title, text),
     stopped: () =>
       new Promise((resolve) => {
         const stop = () => {

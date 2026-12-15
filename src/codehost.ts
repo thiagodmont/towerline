@@ -4,6 +4,18 @@ export interface PullRequest {
   url: string | null;
 }
 
+/** A job's status on its commit, as a code host shows it next to the commit and its pull request's checks. */
+export interface CommitStatus {
+  state: "pending" | "success" | "failure" | "error";
+  /** Its name there (`towerline/check`): a later status of the same name replaces it. */
+  context: string;
+  /** A line of words: "passed in 6 min 12 s". */
+  description: string;
+}
+
+/** How a post went: posted, the commit isn't at the code host (yet), or it failed. */
+export type Posted = "posted" | "no-commit" | "failed";
+
 /**
  * A repository's code host, as Towerline uses it. Every host answers the same questions, so the core needn't know
  * which one it is (docs/PLAN.md › What stays out of the core).
@@ -13,6 +25,8 @@ export interface CodeHost {
   pullUrl(number: number): string;
   /** The open pull request whose head is `branch`, or nothing (none, or the host couldn't be asked). */
   pullRequest(branch: string): Promise<PullRequest | undefined>;
+  /** Posts a job's status on `commit`. */
+  postStatus(commit: string, status: CommitStatus): Promise<Posted>;
 }
 
 /** Runs a program and says how it ended: its exit code, and what it wrote to stdout. */
@@ -124,6 +138,29 @@ export class GitHub implements CodeHost {
     return typeof parent === "string" && /^[\w.-]+\/[\w.-]+$/.test(parent) ? into(parent) : undefined;
   }
 
+  async postStatus(commit: string, status: CommitStatus): Promise<Posted> {
+    try {
+      const { code, out } = await this.#exec([
+        "gh",
+        "api",
+        "--method=POST",
+        `repos/${this.#slug}/statuses/${commit}`,
+        // `-f`: each value as a string, as it is (`-F` would read `@file` and numbers).
+        "-f",
+        `state=${status.state}`,
+        "-f",
+        `context=${status.context}`,
+        "-f",
+        `description=${status.description}`,
+      ]);
+      if (code === 0) return "posted";
+      // GitHub has no such commit (422): a push not there yet.
+      return /No commit found for SHA/i.test(out) ? "no-commit" : "failed";
+    } catch {
+      return "failed";
+    }
+  }
+
   /** What GitHub's API answers to a GET of `path`, through `gh`; nothing when it can't be asked or doesn't answer. */
   async #api(path: string): Promise<unknown> {
     try {
@@ -161,7 +198,7 @@ export function parsePullRequest(value: string): PullRequest | string {
  * push come together, and needn't ask each.
  */
 export class PullRequests {
-  readonly #hostOf: (repo: string) => CodeHost | undefined;
+  readonly #hostOf: (repo: string) => Pick<CodeHost, "pullRequest"> | undefined;
   readonly #ttlMs: number;
   readonly #now: () => number;
   readonly #asked = new Map<string, { at: number; answer: Promise<PullRequest | undefined> }>();
@@ -170,7 +207,11 @@ export class PullRequests {
     hostOf: hosts = (repo: string) => hostOf(repo),
     ttlMs = 60_000,
     now = Date.now,
-  }: { hostOf?: (repo: string) => CodeHost | undefined; ttlMs?: number; now?: () => number } = {}) {
+  }: {
+    hostOf?: (repo: string) => Pick<CodeHost, "pullRequest"> | undefined;
+    ttlMs?: number;
+    now?: () => number;
+  } = {}) {
     this.#hostOf = hosts;
     this.#ttlMs = ttlMs;
     this.#now = now;

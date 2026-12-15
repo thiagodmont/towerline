@@ -27,6 +27,9 @@ const MIGRATIONS: readonly string[] = [
    alter table jobs add column repo text;
    alter table jobs add column pr_number integer;
    alter table jobs add column pr_url text;`,
+  // Whether a job's status is posted on its commit (`run --report`), and the last one posted.
+  `alter table jobs add column report integer not null default 0;
+   alter table jobs add column reported text;`,
 ];
 
 interface Row {
@@ -38,6 +41,7 @@ interface Row {
   repo: string | null;
   pr_number: number | null;
   pr_url: string | null;
+  report: number;
   command: string;
   weight: number;
   targets: string;
@@ -51,7 +55,8 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, command, weight, targets, state, target, created_at, " +
+  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, command, weight, targets, state, target, " +
+  "created_at, " +
   "started_at, ended_at, exit_code, log";
 
 function toJob(row: Row): Job {
@@ -63,6 +68,7 @@ function toJob(row: Row): Job {
     ...(row.branch === null ? {} : { branch: row.branch }),
     ...(row.repo === null ? {} : { repo: row.repo }),
     ...(row.pr_number === null ? {} : { pr: { number: row.pr_number, url: row.pr_url } }),
+    ...(row.report === 1 ? { report: true } : {}),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -127,10 +133,10 @@ export class Store {
     const id = this.#clock.id();
     this.#db
       .query(
-        `insert into jobs (id, project, name, commit_sha, branch, repo, pr_number, pr_url, command, weight, targets,
-                           state, created_at)
-         values ($id, $project, $name, $commit, $branch, $repo, $pr_number, $pr_url, $command, $weight, $targets,
-                 'queued', $now)`,
+        `insert into jobs (id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, command, weight,
+                           targets, state, created_at)
+         values ($id, $project, $name, $commit, $branch, $repo, $pr_number, $pr_url, $report, $command, $weight,
+                 $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -141,12 +147,46 @@ export class Store {
         repo: request.repo ?? null,
         pr_number: request.pr?.number ?? null,
         pr_url: request.pr?.url ?? null,
+        report: request.report === true ? 1 : 0,
         command: JSON.stringify(request.command),
         weight: request.weight,
         targets: JSON.stringify(request.targets),
         now: this.#clock.now(),
       });
-    return this.get(id) as Job;
+    const job = this.get(id) as Job;
+    this.#heard(job);
+    return job;
+  }
+
+  /** Hears each job queued and each move a job makes, once kept. */
+  onChange: ((job: Job) => void) | undefined;
+
+  /** The last status posted on a job's commit (`Reporter`), or nothing. */
+  reported(id: string): string | undefined {
+    const row = this.#db.query("select reported from jobs where id = $id").get({ id }) as {
+      reported: string | null;
+    } | null;
+    return row?.reported ?? undefined;
+  }
+
+  /**
+   * Whether a job that reports came after this one, for the same repository, commit and name: its status is the one
+   * the code host shows, and this one's mustn't replace it.
+   */
+  superseded(id: string): boolean {
+    const row = this.#db
+      .query(
+        `select exists (select 1 from jobs newer, jobs this
+                        where this.id = $id and newer.report = 1 and newer.seq > this.seq and newer.name = this.name
+                          and newer.repo is this.repo and newer.commit_sha is this.commit_sha) as found`,
+      )
+      .get({ id }) as { found: number };
+    return row.found === 1;
+  }
+
+  /** Keeps the last status posted on a job's commit. */
+  setReported(id: string, reported: string): void {
+    this.#db.query("update jobs set reported = $reported where id = $id").run({ id, reported });
   }
 
   /** One job, or nothing. */
@@ -193,9 +233,17 @@ export class Store {
    * `canceled` (their runs were connected to the agent before it). Says which, in the order they came.
    */
   abandon(): Job[] {
-    return this.#db.transaction(() =>
-      this.list("queued", "running").map((job) => this.end(job.id, job.state === "running" ? "lost" : "canceled")),
-    )();
+    this.#quiet = true;
+    let ended: Job[];
+    try {
+      ended = this.#db.transaction(() =>
+        this.list("queued", "running").map((job) => this.end(job.id, job.state === "running" ? "lost" : "canceled")),
+      )();
+    } finally {
+      this.#quiet = false;
+    }
+    for (const job of ended) this.#heard(job);
+    return ended;
   }
 
   #move(
@@ -204,7 +252,7 @@ export class Store {
     set: Record<string, string | number | null>,
     refuse: (job: Job) => string | undefined = () => undefined,
   ): Job {
-    return this.#db.transaction(() => {
+    const moved = this.#db.transaction(() => {
       const job = this.get(id);
       if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
       if (!mayMove(job.state, to)) throw new MoveRefused(`job \`${id}\` is ${job.state}: it can't become ${to}`);
@@ -216,6 +264,20 @@ export class Store {
         .run({ id, to, ...set });
       return this.get(id) as Job;
     })();
+    if (!this.#quiet) this.#heard(moved);
+    return moved;
+  }
+
+  /** Whether moves are told only once the transaction they are in is kept (`abandon`). */
+  #quiet = false;
+
+  /** Tells `onChange` of a job: what it does with it never fails a move that is kept already. */
+  #heard(job: Job): void {
+    try {
+      this.onChange?.(job);
+    } catch (error) {
+      console.error(`towerline agent: a job's change wasn't heard: ${(error as Error).message}`);
+    }
   }
 
   close(): void {

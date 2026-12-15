@@ -101,5 +101,7 @@ describe("status", () => {
     expect(text).not.toContain("commit");
     expect(text).not.toContain("branch");
     expect(statusText({ ...passed, pr: { number: 7, url: null } }, now)).toContain("pr         #7\n");
+    expect(statusText({ ...passed, report: true }, now)).toContain("reported   on its commit, as towerline/e2e\n");
+    expect(statusView({ ...passed, report: true }).job.report).toBe(true);
   });
 });

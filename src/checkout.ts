@@ -1,0 +1,156 @@
+import { Database } from "bun:sqlite";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * The variables that point git at one repository (`git rev-parse --local-env-vars`). A git hook is given some (a push
+ * from a worktree, GIT_DIR), and every git its commands start would act on the hook's repository instead of theirs.
+ */
+const GIT_LOCAL_ENV = new Set([
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
+]);
+
+/** `env` without git's variables for one repository (`GIT_LOCAL_ENV`, and the `GIT_CONFIG_COUNT` pairs). */
+export function withoutGitEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => !GIT_LOCAL_ENV.has(name) && !/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(name)),
+  );
+}
+
+/** How git went: its exit code, and what it wrote. */
+export type Git = (args: readonly string[], cwd: string) => Promise<{ code: number; out: string; err: string }>;
+
+/** Runs git in `cwd`, with `env` but none of git's variables for one repository: git finds it from the folder. */
+export function gitWith(env: Readonly<Record<string, string | undefined>>): Git {
+  const clean = withoutGitEnv(env);
+  return async (args, cwd) => {
+    try {
+      const proc = Bun.spawn(["git", ...args], { cwd, env: clean, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const [out, err, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      return { code, out: out.trim(), err: err.trim() };
+    } catch (error) {
+      return { code: 127, out: "", err: (error as Error).message };
+    }
+  };
+}
+
+/** A checkout held for one job: its folder, at the job's commit, until `release`. */
+export interface Lease {
+  path: string;
+  release(): void;
+}
+
+/**
+ * Takes the lock of a checkout: an exclusive SQLite lock on its own file, held while a job uses the checkout and freed
+ * by the system when the process ends, however it ends. Nothing when another job holds it.
+ */
+function lock(path: string): Database | undefined {
+  let db: Database | undefined;
+  try {
+    db = new Database(path, { create: true });
+    db.run("pragma busy_timeout = 0");
+    db.run("pragma locking_mode = exclusive");
+    db.run("begin exclusive");
+    return db;
+  } catch (error) {
+    db?.close();
+    if ((error as { code?: unknown }).code === "SQLITE_BUSY") return undefined;
+    throw new Error(`can't take the lock of the checkout \`${path}\`: ${(error as Error).message}`);
+  }
+}
+
+/** The folder of a project's checkouts: its name, made safe, and the repository's, hashed (two may share a name). */
+export function checkoutsOf(checkouts: string, project: string, repo: string): string {
+  const name =
+    project
+      .replace(/[^\w.-]+/g, "-")
+      .replace(/^[.-]+/, "")
+      .slice(0, 40) || "project";
+  const hash = new Bun.CryptoHasher("sha256").update(repo).digest("hex").slice(0, 10);
+  return join(checkouts, `${name}-${hash}`);
+}
+
+/**
+ * A checkout of `commit` for one job, from the repository whose top folder is `repo`, never its working tree (which
+ * changes as its user works). The project keeps a few, as a runner keeps its work folder, each a git worktree of the
+ * repository in `checkouts`: a free one already at the commit is taken first, then any free one, which is moved to
+ * the commit; none free, and one more is made. Moving one keeps the files git ignores (installed dependencies, build
+ * caches) and removes the others that aren't the commit's.
+ */
+export async function lease(
+  { checkouts, project, repo, commit }: { checkouts: string; project: string; repo: string; commit: string },
+  git: Git,
+): Promise<Lease> {
+  const base = checkoutsOf(checkouts, project, repo);
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const numbers = readdirSync(base)
+    .filter((f) => /^\d+$/.test(f))
+    .map(Number)
+    .sort((a, b) => a - b);
+  const free: { n: number; held: Database }[] = [];
+  for (const n of numbers) {
+    const held = lock(join(base, `${n}.lock`));
+    if (held !== undefined) free.push({ n, held });
+  }
+  let chosen: { n: number; held: Database } | undefined;
+  for (const f of free) {
+    if ((await git(["rev-parse", "HEAD"], join(base, String(f.n)))).out === commit) {
+      chosen = f;
+      break;
+    }
+  }
+  chosen ??= free[0];
+  for (const f of free) if (f !== chosen) f.held.close();
+  // None free: the next number no one holds (another job may be making one at the same time).
+  for (let n = (numbers.at(-1) ?? 0) + 1; chosen === undefined; n++) {
+    const held = lock(join(base, `${n}.lock`));
+    if (held !== undefined) chosen = { n, held };
+  }
+  const { n, held } = chosen;
+  const path = join(base, String(n));
+  try {
+    await checkOut(path, repo, commit, git);
+  } catch (error) {
+    held.close();
+    throw error;
+  }
+  return { path, release: () => held.close() };
+}
+
+/** Puts the checkout at `path` on `commit`: moved there, or made again when it isn't a worktree of `repo` any more. */
+async function checkOut(path: string, repo: string, commit: string, git: Git): Promise<void> {
+  if (existsSync(join(path, ".git"))) {
+    const moved = await git(["checkout", "--quiet", "--force", "--detach", commit], path);
+    if (moved.code === 0) {
+      const cleaned = await git(["clean", "--quiet", "--force", "-d"], path);
+      if (cleaned.code === 0) return;
+    }
+  }
+  // Not there, or not a worktree git still knows (pruned, its repository moved): made again.
+  rmSync(path, { recursive: true, force: true });
+  await git(["worktree", "prune"], repo);
+  const added = await git(["worktree", "add", "--quiet", "--force", "--detach", path, commit], repo);
+  if (added.code !== 0) {
+    throw new Error(
+      `couldn't check out ${commit.slice(0, 12)} in \`${path}\`: ${added.err || `git ended with ${added.code}`}`,
+    );
+  }
+}
