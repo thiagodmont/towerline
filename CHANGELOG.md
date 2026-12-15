@@ -2,10 +2,18 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.3.0
 
-- `towerline run --replace` cancels the older jobs of the same project, name and branch that still wait when its job
-  is queued (`--replace=running`: the running ones too), as a CI's `cancel-in-progress` does. The replaced job keeps
+Push first, check after: a pre-push hook queues its checks for the commit pushed and the push goes at once. Each check
+runs later in a checkout of that commit and posts its status on the pull request, beside CI's. A newer push of the
+branch replaces the checks of the older one still waiting.
+
+Upgrading from 0.2.0: the agent restarts into the new version on its own once nothing runs or waits, and its jobs are
+kept (their state moves to the new format as it starts). A menu bar icon that runs keeps the old helper: `towerline
+menu --stop`, then `towerline menu`, shows each job's branch and pull request.
+
+- `towerline run --replace` cancels the older jobs of the same repository, project, name and branch that still wait
+  when its job is queued (`--replace=running`: the running ones too), as a CI's `cancel-in-progress` does. The replaced job keeps
   which one replaced it (`status`, `replacedBy` in its `--json`), and its run says so.
 - `towerline run --detach` queues the job for a commit (`HEAD`, or `--commit`) and returns with its id: a background
   run waits for its slot and runs the command in a checkout of that commit, one of a few git worktrees each project
