@@ -1,0 +1,23 @@
+src/queue.ts
+  s_e3e3edcd6b45d4::t_4715482d2413e4 125-126,128,136-137
+test/queue.test.ts
+  s_e3e3edcd6b45d4::t_4715482d2413e4 99-112
+README.md
+  s_e3e3edcd6b45d4::t_594846df669544 54-55,57-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d1c51c79dfbb4d5f29ccb0961a66bf1f20f3a7cb",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
