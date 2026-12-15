@@ -210,8 +210,8 @@ minutes are spent, and the pre-push run uses the same file. Being a runner for G
 orchestrates and Towerline only provides the machine, was set aside for that reason.
 
 The workflow is the job's recipe, and Towerline has no job language of its own (decided 2026-12-14). A project's
-optional `towerline.yml` holds only Towerline's settings for those jobs (weight, targets, steps to skip here, named
-sets such as the pre-push one) and one-command jobs that have no workflow job. Workflows are read with GitHub's own
+optional `towerline.yml` holds only Towerline's settings for those jobs (weight, targets, steps to skip when a job
+runs through Towerline rather than on GitHub, named sets such as the pre-push one) and one-command jobs that have no workflow job. Workflows are read with GitHub's own
 parser and expression evaluator.
 
 ## What stays out of the core
