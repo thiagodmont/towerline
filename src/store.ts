@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import type { PullRequest } from "./codehost.ts";
 import { type EndState, type Job, type JobRequest, type JobState, mayMove } from "./model.ts";
 
 /** The schema, one step per version (SQLite's `user_version`). A step is never changed once released. */
@@ -21,6 +22,11 @@ const MIGRATIONS: readonly string[] = [
      log         text     -- where its log is, when its target keeps one
    );
    create index jobs_by_state on jobs (state, seq);`,
+  // What a job was run for: its branch, its repository (a remote's URL, without credentials) and its pull request.
+  `alter table jobs add column branch text;
+   alter table jobs add column repo text;
+   alter table jobs add column pr_number integer;
+   alter table jobs add column pr_url text;`,
 ];
 
 interface Row {
@@ -28,6 +34,10 @@ interface Row {
   project: string;
   name: string;
   commit_sha: string | null;
+  branch: string | null;
+  repo: string | null;
+  pr_number: number | null;
+  pr_url: string | null;
   command: string;
   weight: number;
   targets: string;
@@ -41,7 +51,8 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, command, weight, targets, state, target, created_at, started_at, ended_at, exit_code, log";
+  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, command, weight, targets, state, target, created_at, " +
+  "started_at, ended_at, exit_code, log";
 
 function toJob(row: Row): Job {
   return {
@@ -49,6 +60,9 @@ function toJob(row: Row): Job {
     project: row.project,
     name: row.name,
     ...(row.commit_sha === null ? {} : { commit: row.commit_sha }),
+    ...(row.branch === null ? {} : { branch: row.branch }),
+    ...(row.repo === null ? {} : { repo: row.repo }),
+    ...(row.pr_number === null ? {} : { pr: { number: row.pr_number, url: row.pr_url } }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -113,14 +127,20 @@ export class Store {
     const id = this.#clock.id();
     this.#db
       .query(
-        `insert into jobs (id, project, name, commit_sha, command, weight, targets, state, created_at)
-         values ($id, $project, $name, $commit, $command, $weight, $targets, 'queued', $now)`,
+        `insert into jobs (id, project, name, commit_sha, branch, repo, pr_number, pr_url, command, weight, targets,
+                           state, created_at)
+         values ($id, $project, $name, $commit, $branch, $repo, $pr_number, $pr_url, $command, $weight, $targets,
+                 'queued', $now)`,
       )
       .run({
         id,
         project: request.project,
         name: request.name,
         commit: request.commit ?? null,
+        branch: request.branch ?? null,
+        repo: request.repo ?? null,
+        pr_number: request.pr?.number ?? null,
+        pr_url: request.pr?.url ?? null,
         command: JSON.stringify(request.command),
         weight: request.weight,
         targets: JSON.stringify(request.targets),
@@ -145,6 +165,15 @@ export class Store {
             .all({ states: JSON.stringify(states) })
     ) as Row[];
     return rows.map(toJob);
+  }
+
+  /** Says the pull request a job was run for, once found: only a job that has none yet. Whether it took it. */
+  setPullRequest(id: string, pr: PullRequest): boolean {
+    return (
+      this.#db
+        .query("update jobs set pr_number = $number, pr_url = $url where id = $id and pr_number is null")
+        .run({ id, number: pr.number, url: pr.url }).changes > 0
+    );
   }
 
   /** Starts a queued job on one of the targets it lists, with where the target keeps its log. */

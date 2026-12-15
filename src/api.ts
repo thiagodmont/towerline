@@ -1,3 +1,4 @@
+import type { PullRequest } from "./codehost.ts";
 import type { Job, JobRequest, JobState } from "./model.ts";
 
 /**
@@ -88,6 +89,10 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (typeof b.project !== "string") return "`project` is a string";
   if (typeof b.name !== "string") return "`name` is a string";
   if (b.commit !== undefined && typeof b.commit !== "string") return "`commit` is a string";
+  if (b.branch !== undefined && typeof b.branch !== "string") return "`branch` is a string";
+  if (b.repo !== undefined && typeof b.repo !== "string") return "`repo` is a string";
+  if (b.pr !== undefined && !isPullRequest(b.pr))
+    return "`pr` is `{number, url}`: a whole number from 1, and a string or null";
   if (!isStrings(b.command)) return "`command` is a list of strings";
   if (b.weight !== undefined && typeof b.weight !== "number") return "`weight` is a number";
   if (b.targets !== undefined && !isStrings(b.targets)) return "`targets` is a list of strings";
@@ -96,6 +101,9 @@ export function parseRequest(body: unknown): JobRequest | string {
     project: b.project,
     name: b.name,
     ...(b.commit === undefined ? {} : { commit: b.commit }),
+    ...(b.branch === undefined ? {} : { branch: b.branch }),
+    ...(b.repo === undefined ? {} : { repo: b.repo }),
+    ...(b.pr === undefined ? {} : { pr: { number: b.pr.number, url: b.pr.url } }),
     command: b.command,
     weight: b.weight ?? 1,
     targets: b.targets ?? ["local"],
@@ -113,6 +121,12 @@ export function parseEnd(body: unknown): { exitCode: number | null; token: strin
   if (exitCode !== null && !Number.isInteger(exitCode)) return "`exitCode` is a whole number, or null";
   if (typeof token !== "string") return "an end report has the `token` its run was given";
   return { exitCode: exitCode as number | null, token };
+}
+
+function isPullRequest(value: unknown): value is PullRequest {
+  if (typeof value !== "object" || value === null) return false;
+  const { number, url } = value as { number?: unknown; url?: unknown };
+  return Number.isSafeInteger(number) && (number as number) >= 1 && (url === null || typeof url === "string");
 }
 
 function isStrings(value: unknown): value is string[] {

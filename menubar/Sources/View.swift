@@ -38,6 +38,15 @@ struct LsView: Decodable {
     let position: Int?
     /// Where its log is: a file's path or a URL; nil without one (and from a Towerline before `run --log`).
     let log: String?
+    /// The branch it was run for; nil without one (and from a Towerline before 0.3.0).
+    let branch: String?
+    /// The pull request it was run for, once known.
+    let pr: PullRequest?
+  }
+
+  struct PullRequest: Decodable {
+    let number: Int
+    let url: String?
   }
 }
 
@@ -142,8 +151,10 @@ func row(_ job: LsView.Job, now: Double) -> JobRow {
     running
     ? "running for \(time)\(job.target.map { " on \(printable($0))" } ?? "")"
     : "waiting for \(time)\(job.position.map { ", \(ordinal($0)) in line" } ?? "")"
+  let madeFor = [job.branch.map { printable($0, max: 40) }, job.pr.map { "#\($0.number)" }].compactMap { $0 }
   return JobRow(
-    id: job.id, title: "\(printable(job.project)) › \(printable(job.name))", detail: detail, running: running,
+    id: job.id, title: "\(printable(job.project)) › \(printable(job.name))",
+    detail: madeFor.isEmpty ? detail : "\(detail) · \(madeFor.joined(separator: " "))", running: running,
     log: logPlace(job.log))
 }
 

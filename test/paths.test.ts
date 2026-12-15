@@ -58,6 +58,15 @@ describe("the API's bodies", () => {
     });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: true })).toMatchObject({ keepLog: true });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: false })).not.toHaveProperty("keepLog");
+    const pr = { number: 12, url: "https://github.com/o/r/pull/12", extra: 1 };
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], branch: "b", repo: "r", pr })).toMatchObject({
+      branch: "b",
+      repo: "r",
+      pr: { number: 12, url: "https://github.com/o/r/pull/12" },
+    });
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], pr: { number: 3, url: null } })).toMatchObject({
+      pr: { number: 3, url: null },
+    });
   });
 
   it("refuse a job request of the wrong shape, saying why", () => {
@@ -73,6 +82,14 @@ describe("the API's bodies", () => {
       [{ ...ok, weight: "2" }, "`weight` is a number"],
       [{ ...ok, targets: "local" }, "`targets` is a list of strings"],
       [{ ...ok, keepLog: "yes" }, "`keepLog` is true or false"],
+      [{ ...ok, branch: 1 }, "`branch` is a string"],
+      [{ ...ok, repo: [] }, "`repo` is a string"],
+      ...[12, null, { number: 0, url: null }, { number: 1.5, url: null }, { number: 1 }, { number: 1, url: 2 }].map(
+        (pr): [unknown, string] => [
+          { ...ok, pr },
+          "`pr` is `{number, url}`: a whole number from 1, and a string or null",
+        ],
+      ),
     ];
     for (const [body, why] of cases) expect(parseRequest(body)).toBe(why);
   });

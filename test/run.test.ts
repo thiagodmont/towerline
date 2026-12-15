@@ -16,6 +16,7 @@ import { type Agent, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
+import { PullRequests } from "../src/codehost.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { describe as behind, duration, MIN_FREE_BYTES, parseRun, projectOf, RUN_EXIT } from "../src/run.ts";
@@ -124,6 +125,38 @@ describe("towerline run's arguments", () => {
     expect(parseRun(["--name"])).toContain("put the command after `--`");
     expect(parseRun(["--project", "--", "x"])).toBe("`--project` needs a value");
     expect(parseRun(["--name", "a", "b", "--", "x"])).toBe("unknown option `b`");
+    expect(parseRun(["--commit", "main", "--", "x"])).toBe("`--commit` is a commit's hash");
+    expect(parseRun(["--branch", " ", "--", "x"])).toBe("`--branch` is a branch's name");
+    expect(parseRun(["--repo", "", "--", "x"])).toBe("`--repo` is a repository's URL");
+    expect(parseRun(["--pr", "0", "--", "x"])).toBe("`--pr` is a pull request's number, or its page's URL");
+    expect(parseRun(["--toString", "x", "--", "x"])).toBe("unknown option `--toString`");
+  });
+
+  it("take what the run is for: commit, branch, repository and pull request", () => {
+    const sha = "4E3F386B6521138B8FF3E3FC20EBDF1810C007F7";
+    expect(
+      parseRun([
+        "--commit",
+        sha,
+        "--branch",
+        "refs/heads/fix/login",
+        "--repo",
+        "https://me:secret@github.com/acme/web.git",
+        "--pr",
+        "#12",
+        "--",
+        "x",
+      ]),
+    ).toEqual({
+      commit: sha.toLowerCase(),
+      branch: "fix/login",
+      repo: "https://github.com/acme/web.git",
+      pr: { number: 12, url: null },
+      command: ["x"],
+    });
+    expect(parseRun(["--pr", "https://github.com/acme/web/pull/7/files", "--", "x"])).toMatchObject({
+      pr: { number: 7, url: "https://github.com/acme/web/pull/7/files" },
+    });
   });
 
   it("name the project after its git repository, or else its folder", () => {
@@ -204,11 +237,55 @@ describe("towerline run", () => {
     expect((await towerline({ ...sys, env }, "--", "sh", "-c", "exit 0")).code).toBe(0);
   });
 
-  it("records the commit it runs on, in a git repository", async () => {
-    agent = startAgent({ dir });
-    const { sys } = machine({ cwd: join(import.meta.dir, "..") });
-    await towerline(sys, "--", "true");
-    expect(agent.queue.list()[0]?.commit).toMatch(/^[0-9a-f]{40}$/);
+  it("records what it runs for in a git repository: commit, branch, repository; the agent finds the pull request", async () => {
+    const repo = join(dir, "web");
+    mkdirSync(repo);
+    const git = (...args: string[]) => {
+      const done = Bun.spawnSync(["git", "-C", repo, ...args], { env: { ...process.env, GIT_DIR: undefined } });
+      if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+      return done.stdout.toString().trim();
+    };
+    git("init", "-q", "-b", "fix/login");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one");
+    git("remote", "add", "origin", "https://me:secret@github.com/acme/web.git");
+    const asked: string[] = [];
+    const pullRequests = new PullRequests({
+      hostOf: () => ({
+        pullUrl: (n) => `https://github.com/acme/web/pull/${n}`,
+        pullRequest: async (branch) => {
+          asked.push(branch);
+          return { number: 12, url: "https://github.com/acme/web/pull/12" };
+        },
+      }),
+    });
+    agent = startAgent({ dir, pullRequests });
+    const { sys } = machine({ cwd: repo });
+    expect((await towerline(sys, "--", "true")).code).toBe(0);
+    const [job] = agent.queue.list();
+    expect(job).toMatchObject({
+      commit: git("rev-parse", "HEAD"),
+      branch: "fix/login",
+      repo: "https://github.com/acme/web.git",
+      pr: { number: 12, url: "https://github.com/acme/web/pull/12" },
+    });
+    expect(asked).toEqual(["fix/login"]);
+    // A detached head has no branch; what the run says wins, and its pull request isn't looked for.
+    git("checkout", "-q", "--detach");
+    expect((await towerline(sys, "--pr", "3", "--", "true")).code).toBe(0);
+    const detached = agent.queue.list()[1];
+    expect(detached).not.toHaveProperty("branch");
+    expect(detached?.pr).toEqual({ number: 3, url: "https://github.com/acme/web/pull/3" });
+    expect(asked).toEqual(["fix/login"]);
+  });
+
+  it("says nothing of what it runs for outside a git repository, but what the run says", async () => {
+    agent = startAgent({ dir, pullRequests: new PullRequests({ hostOf: () => undefined }) });
+    const { sys } = machine();
+    expect((await towerline(sys, "--branch", "main", "--pr", "4", "--", "true")).code).toBe(0);
+    const [job] = agent.queue.list();
+    expect(job).not.toHaveProperty("commit");
+    expect(job).not.toHaveProperty("repo");
+    expect(job).toMatchObject({ branch: "main", pr: { number: 4, url: null } });
   });
 
   it("says it waits, behind whom, and how long it waited", async () => {

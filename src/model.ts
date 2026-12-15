@@ -1,3 +1,5 @@
+import type { PullRequest } from "./codehost.ts";
+
 /** A job's states. `queued` waits for a slot; the last four are final. */
 export const STATES = ["queued", "running", "passed", "failed", "canceled", "lost"] as const;
 export type JobState = (typeof STATES)[number];
@@ -31,6 +33,12 @@ export interface JobRequest {
   name: string;
   /** The commit it runs on, when there is one. */
   commit?: string;
+  /** The branch it was run for, when there is one. */
+  branch?: string;
+  /** The repository it came from: its remote's URL, without credentials (`repoUrl`). */
+  repo?: string;
+  /** The pull request it was run for: said by its run, or found by the agent from the branch. */
+  pr?: PullRequest;
   /** The command, as its words (no shell). Later also a GitHub Actions job. */
   command: readonly string[];
   /** How much of a target it takes: on the local target, its number of slots (at least 1). */

@@ -1,4 +1,5 @@
 import type { AgentInfo } from "./api.ts";
+import type { PullRequest } from "./codehost.ts";
 import type { Job } from "./model.ts";
 import { duration, printable } from "./run.ts";
 
@@ -20,6 +21,12 @@ export interface LsJob {
   targets: string[];
   weight: number;
   commit: string | null;
+  /** The branch it was run for; nothing when it has none (a detached head, or from before Towerline said it). */
+  branch: string | null;
+  /** The repository it came from (a remote's URL, without credentials). */
+  repo: string | null;
+  /** The pull request it was run for, once known. */
+  pr: PullRequest | null;
   createdAt: number;
   startedAt: number | null;
   /** Since when it is in its state: when it started running, or when it was queued (ms since the epoch). */
@@ -97,6 +104,9 @@ function lsJob(job: Job, position: number | null): LsJob {
     targets: [...job.targets],
     weight: job.weight,
     commit: job.commit ?? null,
+    branch: job.branch ?? null,
+    repo: job.repo ?? null,
+    pr: job.pr ?? null,
     createdAt: job.createdAt,
     startedAt: job.startedAt,
     since: running ? (job.startedAt ?? job.createdAt) : job.createdAt,
@@ -118,10 +128,20 @@ export function lsText(view: LsView, now: number): string {
     for (const j of rows) {
       const state = j.state === "running" ? "running" : "waiting";
       const line = j.position === null ? "" : `, ${ordinal(j.position)} in line`;
-      lines.push(`  ${state}  ${title(j).padEnd(width)}  ${j.id}  for ${duration(now - j.since)}${line}`);
+      const what = madeFor(j);
+      lines.push(
+        `  ${state}  ${title(j).padEnd(width)}  ${j.id}  for ${duration(now - j.since)}${line}${what === "" ? "" : `  ${what}`}`,
+      );
     }
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** What a job was run for, in words: its branch and pull request (`fix/login #12`), or nothing. */
+function madeFor(job: { branch?: string | null; pr?: PullRequest | null }): string {
+  return [job.branch == null ? "" : printable(job.branch), job.pr == null ? "" : `#${job.pr.number}`]
+    .filter((s) => s !== "")
+    .join(" ");
 }
 
 function title(job: { project: string; name: string }): string {
@@ -134,8 +154,16 @@ function ordinal(n: number): string {
   return `${n}${suffix}`;
 }
 
-/** A job as `towerline status --json` shows it: every field there, `commit` too (nothing when it has none). */
-export type StatusJob = Omit<Job, "commit"> & { commit: string | null };
+/**
+ * A job as `towerline status --json` shows it: every field there, those a job may not have too (nothing when it
+ * hasn't).
+ */
+export type StatusJob = Omit<Job, "commit" | "branch" | "repo" | "pr"> & {
+  commit: string | null;
+  branch: string | null;
+  repo: string | null;
+  pr: PullRequest | null;
+};
 
 /** `towerline status <job> --json`. */
 export interface StatusView {
@@ -151,6 +179,9 @@ export function statusView(job: Job): StatusView {
       project: job.project,
       name: job.name,
       commit: job.commit ?? null,
+      branch: job.branch ?? null,
+      repo: job.repo ?? null,
+      pr: job.pr ?? null,
       command: [...job.command],
       weight: job.weight,
       targets: [...job.targets],
@@ -174,6 +205,11 @@ export function statusText(job: Job, now: number): string {
   const rows: [string, string][] = [["state", stateLine(job, now)]];
   rows.push(["command", printable(job.command.join(" "))]);
   if (job.commit !== undefined) rows.push(["commit", printable(job.commit)]);
+  if (job.branch !== undefined) rows.push(["branch", printable(job.branch)]);
+  if (job.pr !== undefined) {
+    rows.push(["pr", `#${job.pr.number}${job.pr.url === null ? "" : ` ${printable(job.pr.url)}`}`]);
+  }
+  if (job.repo !== undefined) rows.push(["repo", printable(job.repo)]);
   if (job.weight !== 1) rows.push(["weight", String(job.weight)]);
   rows.push(["queued", ago(job.createdAt)]);
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);

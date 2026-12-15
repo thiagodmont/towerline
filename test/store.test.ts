@@ -120,8 +120,42 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 1 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 2 });
     db.close();
+  });
+
+  it("moves a file of the first schema to the next, keeping its jobs; what they were run for starts unknown", () => {
+    const path = join(dir, "state.db");
+    const old = new Database(path);
+    old.run(`create table jobs (
+       seq integer primary key autoincrement, id text not null unique, project text not null, name text not null,
+       commit_sha text, command text not null, weight integer not null check (weight >= 1), targets text not null,
+       state text not null, target text, created_at integer not null, started_at integer, ended_at integer,
+       exit_code integer, log text);
+     create index jobs_by_state on jobs (state, seq);
+     insert into jobs (id, project, name, commit_sha, command, weight, targets, state, created_at)
+       values ('j1', 'web', 'e2e', 'abc', '["x"]', 1, '["local"]', 'passed', 5);
+     pragma user_version = 1;`);
+    old.close();
+    const store = new Store(path);
+    const job = store.get("j1");
+    expect(job).toMatchObject({ id: "j1", commit: "abc", state: "passed" });
+    expect(job).not.toHaveProperty("branch");
+    expect(job).not.toHaveProperty("pr");
+    store.close();
+  });
+
+  it("keeps what a job was run for, and the pull request found for it once", () => {
+    const store = new Store(":memory:", fixedClock());
+    const pr = { number: 12, url: "https://github.com/o/r/pull/12" };
+    const job = store.add({ ...request, branch: "fix/login", repo: "https://github.com/o/r.git", pr });
+    expect(store.get(job.id)).toMatchObject({ branch: "fix/login", repo: "https://github.com/o/r.git", pr });
+    const other = store.add(request);
+    expect(store.setPullRequest(other.id, { number: 3, url: null })).toBe(true);
+    expect(store.setPullRequest(other.id, { number: 4, url: null })).toBe(false);
+    expect(store.setPullRequest(job.id, { number: 5, url: null })).toBe(false);
+    expect(store.get(other.id)?.pr).toEqual({ number: 3, url: null });
+    expect(store.get(job.id)?.pr).toEqual(pr);
   });
 
   it("refuses a file from a newer Towerline", () => {

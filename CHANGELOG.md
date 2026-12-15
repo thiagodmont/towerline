@@ -4,6 +4,10 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- Each job says what it was run for: its branch and repository, from git (`--branch`, `--repo` and `--commit` say them
+  instead), and its pull request, which the agent finds through `gh` when the run doesn't say it (`--pr`). `ls`,
+  `status`, their `--json` (`branch`, `repo`, `pr`) and the menu bar show them.
+
 ## 0.2.0
 
 The queue at a glance and in its logs: an icon in the macOS menu bar, the output of a run kept as its job's log, and an

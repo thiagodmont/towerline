@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type Agent, AlreadyRunning, identity, programVersion, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
+import { PullRequests } from "../src/codehost.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { VERSION } from "../src/version.ts";
@@ -76,6 +77,49 @@ async function until(check: () => boolean, ms = 2000): Promise<void> {
 }
 
 describe("the agent", () => {
+  it("finds the pull request of a job's branch after queueing it, when its run said none", async () => {
+    const asked: string[] = [];
+    let fail = false;
+    const pullRequests = new PullRequests({
+      ttlMs: 0,
+      hostOf: (repo) =>
+        repo === "elsewhere"
+          ? undefined
+          : {
+              pullUrl: (n) => `u/${n}`,
+              pullRequest: async (branch) => {
+                asked.push(branch);
+                if (fail) throw new Error("no gh");
+                return { number: 12, url: "u/12" };
+              },
+            },
+    });
+    agent = startAgent({ dir, slots: 3, pullRequests });
+    const found = await submit({ ...job, repo: "r", branch: "fix/login" });
+    const id = ((await found.next()) as Extract<Event, { event: "queued" }>).job.id;
+    await until(() => agent?.queue.get(id)?.pr !== undefined);
+    expect(agent.queue.get(id)?.pr).toEqual({ number: 12, url: "u/12" });
+    // Said by its run, without a branch, or in a repository whose host isn't known: nothing is asked.
+    await submit({ ...job, repo: "r", branch: "b", pr: { number: 3, url: null } });
+    await submit({ ...job, repo: "r" });
+    await submit({ ...job, repo: "elsewhere", branch: "b" });
+    expect(asked).toEqual(["fix/login"]);
+    // A host that fails leaves the job without one, and says so in the agent's log.
+    fail = true;
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => said.push(args.join(" "));
+    try {
+      const failing = await submit({ ...job, repo: "r", branch: "x" });
+      const other = ((await failing.next()) as Extract<Event, { event: "queued" }>).job.id;
+      await until(() => said.length > 0);
+      expect(said[0]).toContain(`couldn't keep the pull request of job \`${other}\``);
+      expect(agent.queue.get(other)?.pr).toBeUndefined();
+    } finally {
+      console.error = error;
+    }
+  });
+
   it("says who it is, on a socket only its user can open, in a folder it makes for its user alone", async () => {
     const home = join(dir, "home");
     agent = startAgent({ dir: home, slots: 2 });

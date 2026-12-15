@@ -1,4 +1,5 @@
 import type { Ahead, Event } from "./api.ts";
+import type { PullRequest } from "./codehost.ts";
 import { logOf, pruneLogs } from "./logs.ts";
 import { invalid, type Job, type JobRequest, type JobState, LocalTarget, type Target } from "./model.ts";
 import { schedule } from "./scheduler.ts";
@@ -127,6 +128,11 @@ export class Queue {
     }
     this.#schedule();
     return job;
+  }
+
+  /** Says the pull request a job was run for, once found: only a job that has none yet. Whether it took it. */
+  setPullRequest(id: string, pr: PullRequest): boolean {
+    return this.#store.setPullRequest(id, pr);
   }
 
   /** A run says how its command ended, with its token: passed with exit code 0, failed otherwise. */

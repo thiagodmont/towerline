@@ -27,7 +27,8 @@ The fix is a queue: a heavy run waits its turn instead of colliding.
 ## Words
 
 - **Job**: one thing to run, such as "web: browser tests at commit abc123". It belongs to a project, has a name, a commit, a
-  command (later a GitHub Actions job), a weight and a list of targets, in order.
+  command (later a GitHub Actions job), a weight and a list of targets, in order. It also says what it was run for,
+  when there is one: its branch, its repository and its pull request.
 - **Target**: a place a job can run: `local` (this machine), and later GitHub-hosted runners, Cloudflare, boat,
   InstaBox. Every target answers the same questions: is there room for this job, start it, how is it doing, its log,
   cancel it.
@@ -94,6 +95,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `GET /v1/jobs`              | every job, in the order they came; `?state=queued,running` for those in some states only |
 | `GET /v1/jobs/{id}`         | one job                                                                                  |
 | `POST /v1/jobs`             | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log  |
+|                             | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`)             |
 | `POST /v1/jobs/{id}/end`    | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends |
 | `POST /v1/jobs/{id}/cancel` | cancel it: a queued job at once, a running one through its run (below)                   |
 
@@ -173,6 +175,13 @@ The details of `towerline run`:
   it.
 - **Defaults.** The project is the folder name of the git repository it runs in (or of the folder), the job's name is
   the command, its weight 1, its target `local`, and its commit the repository's `HEAD`.
+- **What it was run for.** Besides the commit, a run says its branch (none on a detached head) and its repository: the
+  URL of the branch's remote, or `origin`'s, without the credentials a URL may carry. `--commit`, `--branch`, `--repo`
+  and `--pr` (a number, or the pull request's page) say them instead: a pre-push hook knows the commit and branch
+  being pushed from its input, which may not be what is checked out. When the run says no pull request, the agent
+  looks for the open one of its branch after queueing it, through the code host (GitHub through `gh`, with the user's
+  own login: Towerline holds no token), once a minute at most for a branch, and never holding the job up. No code
+  host it knows, no `gh`, or no pull request, and the job has none.
 - **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
   command at once, in the slot already held, instead of waiting for one behind itself: when the agent says that job
   runs still. A leftover `TOWERLINE_JOB` (its job has ended) waits its turn like any other run. When the agent can't
@@ -227,6 +236,7 @@ parser and expression evaluator.
 | Command                                                  | Does                                                 |
 | -------------------------------------------------------- | ---------------------------------------------------- |
 | `towerline run [--name N] [--weight W] [--log] -- <cmd>` | wait for a slot, run the command, exit with its code |
+| `… run [--commit C] [--branch B] [--repo U] [--pr N]`    | the same, saying what it was run for                 |
 | `towerline ls [--json]`                                  | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>` | one job                                              |
 | `towerline agent [install\|uninstall\|status]`           | the local agent                                      |
