@@ -36,6 +36,8 @@ The fix is a queue: a heavy run waits its turn instead of colliding.
   takes.
 - **Queue**: the jobs that wait, in the order they came. The scheduler gives a job the first target in its list that
   has room. Jobs are first in, first out within a target.
+- **Lock**: a name for something two jobs can't use at once, such as a port or a database (`towerline run --lock`).
+  A job runs only when no running job holds any lock it names.
 - **Agent**: the one process on a machine that owns the queue (`towerline agent`).
 
 ## Job states
@@ -96,11 +98,12 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `GET /v1/jobs/{id}`         | one job                                                                                         |
 | `POST /v1/jobs`             | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
 |                             | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
+|                             | (optional: `locks`, a list of names: it runs only when no running job holds one)                |
 | `POST /v1/jobs/{id}/end`    | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
 | `POST /v1/jobs/{id}/cancel` | cancel it: a queued job at once, a running one through its run (below)                          |
 
-The stream of `POST /v1/jobs` says `queued` (with the jobs ahead), `waiting` when those change, `started` when the
-job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
+The stream of `POST /v1/jobs` says `queued` (with the jobs ahead, and the lock it waits for), `waiting` when those
+change, `started` when the job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
 reported cancels a queued job and makes a running one `lost`, freeing its slot.
 
 Canceling a queued job ends it at once: its stream says `canceled` and ends. A running local job runs in its run's
@@ -270,6 +273,33 @@ two runs are of one line of work. A replaced run says so and exits as a canceled
 shows no notification, since nothing failed. A job that reports posts `error: replaced by a newer run` on its commit.
 Its job and the newer one are told apart in history (TOW-16) by `replacedBy`.
 
+## Locks
+
+More than one slot helps only when the jobs can run side by side, and some can't. Two jobs may use one port, one
+database or one device. A weight doesn't say that: it is how much of the machine a job takes, not what it needs for
+itself. `towerline run --lock NAME` (more than once for several) names what the job needs alone. A job starts only
+when it has its slots and no running job holds any of its locks.
+
+- **A name is the machine's.** Two jobs that name one lock never run at once, whatever their projects. A port is the
+  machine's. A project's own database is named with its project in it (`monoban:db`), since a project's name is only
+  a folder's by default. A name is 1 to 64 characters: letters, digits and `.` `_` `-` `:` `/` `@` `+`, starting with
+  a letter or a digit. A job has at most 16.
+- **All of them at once.** A job takes every lock it names when it starts, or none: two jobs that name `a` and `b`
+  can't each hold one and wait for the other.
+- **In the order they came.** A queued job that waits for a lock reserves every lock it names: a later job that names
+  one of them waits behind it, so none waits forever behind later ones. One that waits for a slot reserves its locks
+  too. A job that waits for a lock holds no slot, and doesn't stop a later job that names none of its locks from
+  running.
+- **Nothing to give back.** A lock is held while its job runs, and is free once the job ends, however it ends:
+  passed, failed, canceled, or lost when its run went away or the agent restarted. The agent keeps no lock of its
+  own: it reads them from the running jobs.
+- **A nested run** (in a job that holds its slot) runs in its job's slot, and with its job's locks. One that names a
+  lock its job doesn't hold is refused (2), rather than run without it.
+- **What a job waits for.** `towerline ls`, `status`, their `--json` and the menu bar say whether a waiting job waits
+  for a slot, or for a lock, and which job holds or reserves it. The run says the same while it waits.
+- **An older agent** doesn't know locks, and would run the job without them. The run checks that the job it was
+  queued as names its locks, and leaves otherwise (125), saying to restart the agent (`towerline agent restart`).
+
 ## Cloud targets (later)
 
 A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the
@@ -304,6 +334,7 @@ parser and expression evaluator.
 | `towerline run --detach … -- <cmd>`                        | queue it for the commit and return; it runs later    |
 | `towerline run --report … -- <cmd>`                        | post its status on its commit as it changes (`gh`)   |
 | `towerline run --replace[=running] … -- <cmd>`             | cancel older runs of the job on its branch           |
+| `towerline run --lock NAME … -- <cmd>`                     | run only when no running job holds the lock          |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |

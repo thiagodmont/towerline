@@ -85,12 +85,12 @@ async function towerline(sys: System, ...args: string[]) {
 }
 
 /** Takes the only slot, as another run would: hold it until `release`. */
-async function holdSlot() {
+async function holdSlot(locks?: string[]) {
   const abort = new AbortController();
   const res = await fetch("http://towerline/v1/jobs", {
     unix: paths(dir).socket,
     method: "POST",
-    body: JSON.stringify({ project: "web", name: "e2e", command: ["x"] }),
+    body: JSON.stringify({ project: "web", name: "e2e", command: ["x"], ...(locks === undefined ? {} : { locks }) }),
     signal: abort.signal,
   });
   const stream = events(res);
@@ -151,6 +151,15 @@ describe("towerline run's arguments", () => {
     expect(parseRun(["--replace=running", "--", "x"])).toEqual({ replace: "running", command: ["x"] });
     expect(parseRun(["--replace=queued", "--", "x"])).toEqual({ replace: "queued", command: ["x"] });
     expect(parseRun(["--replace=all", "--", "x"])).toBe("`--replace` is `--replace` or `--replace=running`");
+    // Locks: more than once, sorted, each once.
+    expect(parseRun(["--lock", "port:8787", "--lock", "web:db", "--lock", "port:8787", "--", "x"])).toEqual({
+      locks: ["port:8787", "web:db"],
+      command: ["x"],
+    });
+    expect(parseRun(["--lock", "a b", "--", "x"])).toMatch(/^`--lock`: a lock's name is 1 to 64 .* not `a b`$/);
+    expect(parseRun(["--lock", "--", "x"])).toBe("`--lock` needs a value");
+    const many = Array.from({ length: 17 }, (_, i) => ["--lock", `l${i}`]).flat();
+    expect(parseRun([...many, "--", "x"])).toBe("a run names at most 16 locks");
   });
 
   it("take what the run is for: commit, branch, repository and pull request", () => {
@@ -410,6 +419,68 @@ describe("towerline run", () => {
     await held.release();
     expect(await running).toBe(0);
     expect(said.err).toMatch(/got a slot after \d+ s\n$/);
+  });
+
+  it("waits for a lock a running job holds, saying which and behind whom, though a slot is free", async () => {
+    agent = startAgent({ dir, slots: 2 });
+    const held = await holdSlot(["web:db"]);
+    const { sys } = machine();
+    const said = { out: "", err: "" };
+    const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+    const running = cli(["run", "--lock", "web:db", "--", "true"], io, sys);
+    await until(() => said.err.includes("waiting"));
+    expect(said.err).toBe("towerline run: waiting for the lock `web:db`, behind web › e2e (running)\n");
+    // Another lock, or none, runs meanwhile.
+    expect((await towerline(sys, "--lock", "port:8787", "--", "true")).code).toBe(0);
+    await held.release();
+    expect(await running).toBe(0);
+    expect(agent.queue.list().map((j) => [j.locks, j.state])).toEqual([
+      [["web:db"], "passed"],
+      [["web:db"], "passed"],
+      [["port:8787"], "passed"],
+    ]);
+  });
+
+  it("runs nested in its job's slot only with locks its job holds", async () => {
+    agent = startAgent({ dir });
+    const held = await holdSlot(["web:db"]);
+    const { sys } = machine();
+    const inJob = { ...sys, env: { ...sys.env, TOWERLINE_JOB: held.id } };
+    expect((await towerline(inJob, "--lock", "web:db", "--", "true")).code).toBe(0);
+    expect(await towerline(inJob, "--lock", "web:db", "--lock", "port:1", "--", "true")).toEqual({
+      code: 2,
+      out: "",
+      err: "towerline run: it runs in its job's slot (web › e2e), which doesn't hold `port:1`: name it in that job's `--lock`\n",
+    });
+    await held.release();
+    // An agent that can't say whether its job holds them: it doesn't run.
+    await agent.stop();
+    agent = undefined;
+    expect(await towerline(inJob, "--lock", "web:db", "--", "true")).toEqual({
+      code: 125,
+      out: "",
+      err: "towerline run: couldn't ask the agent whether this job holds the locks it names: not running it\n",
+    });
+  });
+
+  it("leaves rather than run without its locks, when the agent drops them (one from before locks)", async () => {
+    agent = startAgent({ dir });
+    const submit = agent.queue.submit.bind(agent.queue);
+    agent.queue.submit = (request, listen) => {
+      const { locks: _, ...old } = request;
+      return submit(old, listen);
+    };
+    const { sys } = machine();
+    const ran = join(dir, "ran");
+    const { code, err } = await towerline(sys, "--lock", "web:db", "--", "touch", ran);
+    expect(code).toBe(125);
+    expect(err).toMatch(
+      /^towerline run: the agent \(Towerline \S+\) doesn't know locks, and would run it without `web:db`: restart it into this version once nothing runs or waits \(`towerline agent restart`\)\n$/,
+    );
+    expect(existsSync(ran)).toBe(false);
+    // Its job ends as its stream closes: canceled while it waits, or lost once it was given its slot.
+    await until(() => agent?.queue.list("queued", "running").length === 0);
+    expect(agent.queue.list()[0]?.state).toMatch(/^(canceled|lost)$/);
   });
 
   it("leaves the queue when it is asked to stop while it waits", async () => {

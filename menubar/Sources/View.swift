@@ -42,11 +42,25 @@ struct LsView: Decodable {
     let branch: String?
     /// The pull request it was run for, once known.
     let pr: PullRequest?
+    /// The lock a queued job waits for, and who has it; nil when it waits for a slot (and from a Towerline before locks).
+    let waitsFor: WaitsFor?
   }
 
   struct PullRequest: Decodable {
     let number: Int
     let url: String?
+  }
+
+  struct WaitsFor: Decodable {
+    let lock: String
+    let job: Ahead
+  }
+
+  /// The job that holds a lock (running) or will have it first (waiting).
+  struct Ahead: Decodable {
+    let project: String
+    let name: String
+    let state: String
   }
 }
 
@@ -150,12 +164,18 @@ func row(_ job: LsView.Job, now: Double) -> JobRow {
   let detail =
     running
     ? "running for \(time)\(job.target.map { " on \(printable($0))" } ?? "")"
-    : "waiting for \(time)\(job.position.map { ", \(ordinal($0)) in line" } ?? "")"
+    : "waiting for \(time)\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.waitsFor.map(lockWait) ?? "")"
   let madeFor = [job.branch.map { printable($0, max: 40) }, job.pr.map { "#\($0.number)" }].compactMap { $0 }
   return JobRow(
     id: job.id, title: "\(printable(job.project)) › \(printable(job.name))",
     detail: madeFor.isEmpty ? detail : "\(detail) · \(madeFor.joined(separator: " "))", running: running,
     log: logPlace(job.log))
+}
+
+/// The lock a waiting job waits for, in words: ", for the lock port:8787, held by web › e2e".
+func lockWait(_ wait: LsView.WaitsFor) -> String {
+  let by = wait.job.state == "running" ? "held by" : "after"
+  return ", for the lock \(printable(wait.lock, max: 40)), \(by) \(printable(wait.job.project)) › \(printable(wait.job.name))"
 }
 
 /// Another program's words, safe to show: control characters (escapes, new lines) shown as `?`, and cut short.

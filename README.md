@@ -26,6 +26,7 @@ towerline run --branch fix/login --pr 12 -- pnpm test  # say what it runs for (g
 towerline run --detach -- pnpm test  # queue it for HEAD and return: it runs in the background, in a checkout of HEAD
 towerline run --detach --report --name test -- pnpm test  # the same, its status on the commit and its pull request (gh)
 towerline run --replace -- pnpm test  # cancel this job's older run on this branch that still waits
+towerline run --lock web:db -- pnpm test:db  # run only while no other job holds the lock web:db
 towerline ls                   # what runs and waits
 towerline cancel <job>         # stop a job, waiting or running
 towerline menu                 # what runs and waits, in the menu bar (macOS 13 or later)
@@ -36,6 +37,14 @@ towerline agent restart        # restart it once its jobs end (after editing con
 After an upgrade the agent restarts into the new version on its own, once nothing runs or waits.
 
 Put `towerline run --` in front of a git hook's or an agent's heavy commands, and they take turns.
+
+### Slots and locks
+
+How many jobs run at once is this machine's: `{"slots": 2}` in `config.json`, in Towerline's folder, then `towerline
+agent restart`. Jobs that can't run side by side, because they use one port or one database, name it with `--lock`
+(more than once for several), and take turns on it while other jobs use the free slots. A lock's name is the
+machine's, whatever the project: put the project in it for a project's own database (`web:db`), and the port for a
+port (`port:8787`). `towerline ls` says which lock a waiting job waits for, and which job holds it.
 
 ### Push first, check after
 

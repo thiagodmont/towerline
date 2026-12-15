@@ -93,6 +93,11 @@ describe("the API's bodies", () => {
     expect(parseRequest({ project: "p", name: "n", command: ["a"], pr: { number: 3, url: null } })).toMatchObject({
       pr: { number: 3, url: null },
     });
+    // Locks: sorted, each once; none named is none.
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], locks: ["db", "a", "db"] })).toMatchObject({
+      locks: ["a", "db"],
+    });
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], locks: [] })).not.toHaveProperty("locks");
   });
 
   it("refuse a job request of the wrong shape, saying why", () => {
@@ -111,6 +116,8 @@ describe("the API's bodies", () => {
       [{ ...ok, report: 1 }, "`report` is true or false"],
       [{ ...ok, background: "yes" }, "`background` is true or false"],
       [{ ...ok, replace: true }, "`replace` is `queued` or `running`"],
+      [{ ...ok, locks: "db" }, "`locks` is a list of strings"],
+      [{ ...ok, locks: [1] }, "`locks` is a list of strings"],
       [{ ...ok, report: true, commit: "c" }, "a job that reports its status needs a `commit` and a `repo`"],
       [{ ...ok, report: true, commit: " ", repo: "r" }, "a job that reports its status needs a `commit` and a `repo`"],
       [{ ...ok, report: true, repo: "r" }, "a job that reports its status needs a `commit` and a `repo`"],

@@ -20,7 +20,7 @@ import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
-import type { Job, JobRequest } from "./model.ts";
+import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS } from "./model.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Output, StopSignal, System } from "./system.ts";
@@ -42,7 +42,7 @@ export const RUN_EXIT = {
 export const MIN_FREE_BYTES = 1024 ** 3;
 
 const USAGE =
-  "towerline run [--detach] [--report] [--replace[=running]] [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] -- <command>";
+  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] -- <command>";
 
 /**
  * Set for the background run of `towerline run --detach`: the file it says there that its job was queued (or why it
@@ -62,6 +62,7 @@ const VALUED = {
   "--branch": "branch",
   "--repo": "repo",
   "--pr": "pr",
+  "--lock": "lock",
 } as const;
 
 interface Options {
@@ -81,6 +82,8 @@ interface Options {
   report?: boolean;
   /** Cancel the older jobs of its project, name and branch: those waiting, or those running too. */
   replace?: "queued" | "running";
+  /** What it needs alone: it starts only when no running job holds any of these (`--lock`, more than once). */
+  locks?: string[];
   command: string[];
 }
 
@@ -127,6 +130,11 @@ export function parseRun(args: readonly string[]): Options | string {
     } else if (option === "repo") {
       if (value.trim() === "") return "`--repo` is a repository's URL";
       options.repo = repoUrl(value);
+    } else if (option === "lock") {
+      const why = badLock(value);
+      if (why !== undefined) return `\`--lock\`: ${why}`;
+      options.locks = lockList([...(options.locks ?? []), value]);
+      if (options.locks.length > MAX_LOCKS) return `a run names at most ${MAX_LOCKS} locks`;
     } else options[option] = value;
   }
   return options;
@@ -383,10 +391,25 @@ async function runHere(options: Options, io: Io, sys: System, dir: string, backg
   // A background run is never in its starter's slot: it runs after it.
   const parent =
     sys.env.TOWERLINE_JOB && background === undefined ? await jobState(dir, sys.env.TOWERLINE_JOB) : "ended";
-  if (parent === "unknown") {
-    io.err("towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n");
+  if (parent !== "ended") {
+    // In its job's slot, with its job's locks: one its job doesn't hold, and it doesn't run (docs/PLAN.md › Locks).
+    const locks = options.locks ?? [];
+    if (parent === "unknown" && locks.length > 0) {
+      io.err("towerline run: couldn't ask the agent whether this job holds the locks it names: not running it\n");
+      return RUN_EXIT.failed;
+    }
+    const missing = parent === "unknown" ? [] : locks.filter((lock) => !(parent.locks ?? []).includes(lock));
+    if (parent !== "unknown" && missing.length > 0) {
+      io.err(
+        `towerline run: it runs in its job's slot (${title(parent)}), which doesn't hold ${missing.map((l) => `\`${l}\``).join(", ")}: name ${missing.length === 1 ? "it" : "them"} in that job's \`--lock\`\n`,
+      );
+      return 2;
+    }
+    if (parent === "unknown") {
+      io.err("towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n");
+    }
+    return exitOf(await runChild(command, sys.env, sys, io));
   }
-  if (parent !== "ended") return exitOf(await runChild(command, sys.env, sys, io));
   const request: JobRequest = {
     project: options.project ?? projectOf(sys.cwd),
     name: options.name ?? command.join(" ").slice(0, 80),
@@ -398,6 +421,7 @@ async function runHere(options: Options, io: Io, sys: System, dir: string, backg
     ...(options.report ? { report: true } : {}),
     ...(background === undefined ? {} : { background: true }),
     ...(options.replace === undefined ? {} : { replace: options.replace }),
+    ...(options.locks === undefined ? {} : { locks: options.locks }),
   };
   if (options.replace !== undefined && (request.branch === undefined || request.repo === undefined)) {
     io.err(
@@ -423,6 +447,11 @@ async function runHere(options: Options, io: Io, sys: System, dir: string, backg
       return 2;
     case "lost":
       io.err(`towerline run: no slot: the agent went away (${held.why})\n`);
+      return RUN_EXIT.failed;
+    case "unlocked":
+      io.err(
+        `towerline run: the agent (Towerline ${held.version}) doesn't know locks, and would run it without ${(request.locks ?? []).map((l) => `\`${l}\``).join(", ")}: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
+      );
       return RUN_EXIT.failed;
     case "left":
       io.err("towerline run: left the queue\n");
@@ -482,6 +511,8 @@ type Held =
   | { kind: "started"; job: Job; token: string; abort: AbortController; rest: AsyncGenerator<Event, void> }
   | { kind: "refused"; why: string }
   | { kind: "lost"; why: string }
+  /** The agent queued it without the locks it names: one from before locks, which would run it without them. */
+  | { kind: "unlocked"; version: string }
   | { kind: "left"; signal: StopSignal }
   | { kind: "canceled"; replacedBy?: string };
 
@@ -564,13 +595,24 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System, queue
       const event = next.value;
       if (event.event === "queued") {
         token = event.token;
+        // An agent from before locks drops them: leave (its job is canceled as the stream closes), rather than run
+        // without them.
+        const kept = event.job.locks ?? [];
+        if ((request.locks ?? []).some((lock) => !kept.includes(lock))) {
+          abort.abort();
+          return { kind: "unlocked", version: await agentVersion(dir) };
+        }
         queued?.(event.job);
       }
       if (event.event === "queued" || event.event === "waiting") {
-        const behind = describe(event.ahead);
+        // Waiting for a lock, it says that: the slots don't matter until it has it.
+        const behind =
+          event.lock === undefined
+            ? describe(event.ahead)
+            : `the lock \`${printable(event.lock.name)}\`, behind ${describe([event.lock.by])}`;
         if (behind !== "" && behind !== told) {
           since ??= Date.now();
-          io.err(`towerline run: waiting for a slot, behind ${behind}\n`);
+          io.err(`towerline run: waiting for ${event.lock === undefined ? `a slot, behind ${behind}` : behind}\n`);
         }
         told = behind;
       }
@@ -784,10 +826,11 @@ async function endOf(dir: string, id: string): Promise<Job["state"] | undefined>
 }
 
 /**
- * Whether the job `id` runs still, as the agent says: a nested run may use its slot only then. A job that ended, or
- * that the agent doesn't know (a leftover TOWERLINE_JOB), is `ended`; an agent that doesn't answer, `unknown`.
+ * The job `id` while it runs still, as the agent says: a nested run may use its slot (and its locks) only then. A job
+ * that ended, or that the agent doesn't know (a leftover TOWERLINE_JOB), is `ended`; an agent that doesn't answer,
+ * `unknown`.
  */
-async function jobState(dir: string, id: string): Promise<"running" | "ended" | "unknown"> {
+async function jobState(dir: string, id: string): Promise<Job | "ended" | "unknown"> {
   try {
     const res = await new AgentClient(paths(dir).socket).request(
       "GET",
@@ -797,10 +840,16 @@ async function jobState(dir: string, id: string): Promise<"running" | "ended" | 
     );
     if (res.status === 404) return "ended";
     if (!res.ok) return "unknown";
-    return ((await res.json()) as { job: Job }).job.state === "running" ? "running" : "ended";
+    const { job } = (await res.json()) as { job: Job };
+    return job.state === "running" ? job : "ended";
   } catch {
     return "unknown";
   }
+}
+
+/** The version of the agent that answers, in words: "an older one" when it doesn't say. */
+async function agentVersion(dir: string): Promise<string> {
+  return (await new AgentClient(paths(dir).socket).info())?.version ?? "of an older version";
 }
 
 /**

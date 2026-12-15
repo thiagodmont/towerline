@@ -32,7 +32,9 @@
           "startedAt": 1800000061000,
           "since": 1800000061000,
           "position": null,
-          "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log"
+          "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
+          "locks": ["port:8787"],
+          "waitsFor": null
         }
       ],
       "queued": [
@@ -52,7 +54,9 @@
           "startedAt": null,
           "since": 1800000120000,
           "position": 1,
-          "log": null
+          "log": null,
+          "locks": [],
+          "waitsFor": null
         },
         {
           "id": "jmxm8fd1a2b3c4d5e",
@@ -70,7 +74,17 @@
           "startedAt": null,
           "since": 1800000130000,
           "position": 2,
-          "log": null
+          "log": null,
+          "locks": ["port:8787"],
+          "waitsFor": {
+            "lock": "port:8787",
+            "job": {
+              "id": "jmxm8fcg7613925b0",
+              "project": "web",
+              "name": "e2e",
+              "state": "running"
+            }
+          }
         }
       ]
     }

@@ -3,6 +3,7 @@ import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
 import { FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
+import { lockWaits } from "./scheduler.ts";
 import type { System } from "./system.ts";
 import { lsText, lsView, NO_LOG, statusText, statusView } from "./views.ts";
 
@@ -44,7 +45,7 @@ export async function command(
     if (name === "ls") return await ls(call);
     const job = await findJob(call, words[0] as string);
     if (typeof job === "number") return job;
-    if (name === "status") return status(call, job);
+    if (name === "status") return await status(call, job);
     if (name === "logs") return await logs(call, job);
     return await cancel(call, job, cancelWaitMs);
   } catch (error) {
@@ -63,8 +64,13 @@ async function ls({ args, io, client }: Call): Promise<number> {
   return EXIT.ok;
 }
 
-function status({ args, io }: Call, job: Job): number {
-  io.out(args.includes("--json") ? `${JSON.stringify(statusView(job))}\n` : statusText(job, Date.now()));
+async function status({ args, io, client }: Call, job: Job): Promise<number> {
+  // A queued job that names locks may wait for one: which, and behind whom, is read from the jobs that run and wait.
+  const wait =
+    job.state === "queued" && job.locks !== undefined
+      ? lockWaits((await answer<{ jobs: Job[] }>(client, "GET", "/v1/jobs?state=queued,running")).jobs).get(job.id)
+      : undefined;
+  io.out(args.includes("--json") ? `${JSON.stringify(statusView(job, wait))}\n` : statusText(job, Date.now(), wait));
   return EXIT.ok;
 }
 
