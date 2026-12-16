@@ -37,7 +37,8 @@ Usage:
                                                         and ran, against their usual time
   towerline stats [--project P] [--since 7d] [--json]   each job's runs, share passed, p50, p90 and trend
   towerline signals [--project P] [--since 7d] [--json] the patterns that cost time: waiting for a slot or a
-                                                        lock, flaky runs, a commit run again, late cancels
+                                                        lock, flaky runs, the same commit passed again, runs
+                                                        canceled (or replaced) after half their usual time
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)

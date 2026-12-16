@@ -120,7 +120,8 @@ export function parseRequest(body: unknown): JobRequest | string {
     project: b.project,
     name: b.name,
     ...(b.commit === undefined ? {} : { commit: b.commit }),
-    ...(b.dirty === true ? { dirty: true } : {}),
+    // A background run runs a checkout of its commit: nothing in it changed.
+    ...(b.dirty === true && b.background !== true ? { dirty: true } : {}),
     ...(b.branch === undefined ? {} : { branch: b.branch }),
     // Kept and shown: without the credentials a URL may carry, as `towerline run` says them.
     ...(b.repo === undefined ? {} : { repo: repoUrl(b.repo) }),

@@ -403,10 +403,11 @@ saved. `towerline signals [--project P] [--since 7d] [--json]` finds them in the
   A push again with no new commit, for instance.
 - **Canceled after half the usual time or more**: runs canceled, or replaced by a newer run, after at least half their
   job's usual time. A job with no usual time yet has none.
-- **A commit's runs** are those that ran it alone: a run marks its job `dirty` when its working tree has changes to
-  tracked files (`git status`, untracked files aside), and a dirty run counts for neither commit signal, since it ran
-  something else. A background run (`--detach`) runs a checkout of its commit, never dirty. Runs from before 0.7.0
-  didn't look, and count as clean. A run without a commit (outside git) counts for neither.
+- **A commit's runs** are those that ran it alone: a run marks its job `dirty` when, as it queues the job (not later,
+  while it waits or runs), its working tree has changes to tracked files (`git status`, untracked files aside), and a
+  dirty run counts for neither commit signal, since it ran something else. A background run (`--detach`) runs a checkout
+  of its commit, never dirty. Runs from before 0.7.0 didn't look, and count as clean. A run without a commit (outside
+  git) counts for neither.
 - **What shows**: a signal shows once it covers 10 minutes and 1% of the time the jobs ran in the stretch (those of
   `--project` with it), most time first. The others are listed after them ("no sign of"), with their runs and time when
   they have some, so it's clear what was looked for.

@@ -4,15 +4,19 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+Upgrading from 0.6.0: the agent's state moves to a newer schema (`dirty`), so going back to 0.6.0 means starting with an
+empty queue and no job history (`state.db` moved away).
+
 - `towerline signals [--project P] [--since 7d] [--json]`: the patterns in the jobs the agent keeps that cost time, most
-  time first. Waiting for a slot (and how busy the machine was meanwhile: another slot may help, or not), waiting for a
-  lock, flaky runs (failed on a commit the job also passed on), the same commit passing again, and runs canceled after
-  half their usual time or more. A signal shows once it covers 10 minutes and 1% of the time run; the others are listed,
-  so it is clear what was looked for. Each row gives the `towerline history` command that lists its runs; `--json` their
-  ids too (docs/samples/signals.json). It reads what `history` reads: an agent of 0.5.0 or later.
-- A run marks its job `dirty` when its working tree has changes to tracked files: it ran them, not its commit alone. A
-  dirty run counts for neither commit signal. `status` says it, and `history --json` and `status --json` (`dirty`). A
-  background run (`--detach`) runs a checkout of its commit, never dirty.
+  time first. Waiting for a slot (and, for waits an agent of 0.6.0 or later read the machine's load in, how busy it was
+  meanwhile: another slot may help, or not), waiting for a lock, flaky runs (failed on a commit the job also passed on),
+  the same commit passing again, and runs canceled after half their usual time or more. A signal shows once it covers 10
+  minutes and 1% of the time run; the others are listed, so it is clear what was looked for. Each row gives the
+  `towerline history` command that lists its runs; `--json` their ids too (docs/samples/signals.json). It reads what
+  `history` reads: an agent of 0.5.0 or later.
+- A run marks its job `dirty` when its working tree has changes to tracked files as it queues it: it ran them, not its
+  commit alone. A dirty run counts for neither commit signal. `status` says it, and `history --json` and `status --json`
+  (`dirty`). A background run (`--detach`) runs a checkout of its commit, never dirty.
 - API v1: a job request takes an optional `dirty`; jobs carry it when true.
 
 ## 0.6.0

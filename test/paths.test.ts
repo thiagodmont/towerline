@@ -61,7 +61,17 @@ describe("the API's bodies", () => {
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: true })).toMatchObject({ keepLog: true });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: false })).not.toHaveProperty("keepLog");
     expect(parseRequest({ project: "p", name: "n", command: ["a"], dirty: true })).toMatchObject({ dirty: true });
-    expect(parseRequest({ project: "p", name: "n", command: ["a"], dirty: false })).not.toHaveProperty("dirty");
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], dirty: false })).toEqual({
+      project: "p",
+      name: "n",
+      command: ["a"],
+      weight: 1,
+      targets: ["local"],
+    });
+    // A background run runs a checkout of its commit: never dirty.
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], dirty: true, background: true })).not.toHaveProperty(
+      "dirty",
+    );
     expect(parseRequest({ project: "p", name: "n", command: ["a"], dirty: "yes" })).toBe("`dirty` is true or false");
     expect(
       parseRequest({ project: "p", name: "n", command: ["a"], report: true, commit: "c", repo: "r" }),

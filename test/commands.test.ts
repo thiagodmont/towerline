@@ -35,11 +35,17 @@ async function towerline(...args: string[]) {
 }
 
 /** A run of a job on the agent: its job, its events still to come, and how to report its end. */
-async function submit(name = "e2e", locks?: string[]) {
+async function submit(name = "e2e", locks?: string[], commit?: string) {
   const res = await fetch("http://towerline/v1/jobs", {
     unix: paths(dir).socket,
     method: "POST",
-    body: JSON.stringify({ project: "web", name, command: ["pnpm", name], ...(locks === undefined ? {} : { locks }) }),
+    body: JSON.stringify({
+      project: "web",
+      name,
+      command: ["pnpm", name],
+      ...(locks === undefined ? {} : { locks }),
+      ...(commit === undefined ? {} : { commit }),
+    }),
   });
   const stream = events(res);
   const queued = (await stream.next()).value as Extract<Event, { event: "queued" }>;
@@ -437,14 +443,14 @@ describe("towerline history, stats and signals", () => {
   it("say what the jobs the agent keeps say, in words or JSON", async () => {
     agent = startAgent({ dir });
     for (const name of ["e2e", "e2e", "unit"]) {
-      const run = await submit(name);
+      const run = await submit(name, undefined, name === "e2e" ? "c0ffee" : undefined);
       await run.next();
       await run.end(name === "unit" ? 1 : 0);
     }
     const text = await towerline("history", "--project", "web");
     expect(text.code).toBe(0);
     expect(text.out).toStartWith("2 passed runs in the last 7 days: p50 ");
-    expect(text.out).toMatch(/ web › unit {2}- {2}failed \(exit 1\) {2}\d+ s ago: waited \d+ s, ran \d+ s\n/);
+    expect(text.out).toMatch(/ web › unit {2}- +failed \(exit 1\) {2}\d+ s ago: waited \d+ s, ran \d+ s\n/);
     const json = JSON.parse((await towerline("history", "--json", "-n", "1")).out);
     expect(json).toMatchObject({
       schema: 1,
@@ -459,7 +465,13 @@ describe("towerline history, stats and signals", () => {
     ]);
     expect((await towerline("stats")).out).toMatch(/^job +runs +passed/);
     const signals = JSON.parse((await towerline("signals", "--json", "--project", "web")).out);
-    expect(signals).toMatchObject({ schema: 1, minMs: 600_000 });
+    expect(signals).toMatchObject({ schema: 1, ended: 3, minMs: 600_000 });
+    // e2e passed twice on its commit: a rerun, too short to show.
+    expect(signals.signals.find((s: { kind: string }) => s.kind === "rerun")).toMatchObject({
+      runs: 1,
+      shown: false,
+      rows: [{ project: "web", name: "e2e", runs: 1 }],
+    });
     expect(signals.signals.map((s: { kind: string }) => s.kind).sort()).toEqual([
       "canceled-late",
       "flaky",
