@@ -2,7 +2,15 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.8.0
+
+Workflow jobs: a project's GitHub Actions jobs, copied into `.towerline/workflows` (`towerline import`), run through
+the queue here (`towerline run --job ci/test`), and `.towerline/towerline.yml` says where and how each runs (targets,
+weight, env, steps to skip, sudo, locks) and which run together (`sets:`, `towerline run --set pre-push`).
+
+Upgrading from 0.7.0: the agent restarts into the new version on its own once nothing runs or waits (if it says it is
+another version than the CLI, `towerline agent restart`). Its state is the same as 0.7.0's, so going back keeps the
+queue and the history.
 
 - npm: `towerline` and one package per platform's binary (`@towerline/darwin-arm64`, …), built by each release and
   tested on a machine without Bun; published once npm's trusted publishing is set up for them.
@@ -13,29 +21,30 @@ Each release's notes are its section here; the release workflow publishes them.
   `GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH` and `GITHUB_STEP_SUMMARY`; `needs` and outputs; `hashFiles`. Actions
   come from a table: checkout, caches and artifacts are skipped, `setup-*` use the installed tool; `actions:` in
   `.towerline/towerline.yml` adds a project's own. Services, containers, reusable workflows, other actions, secrets
-  and `sudo` are refused: `towerline jobs` says what keeps each job from running, and a run that reaches one exits
-  125. `github.event_name` is `workflow_dispatch` where the workflow has it. Steps see `TOWERLINE=1`.
+  and `sudo` (unless the job's settings say `sudo: true`) are refused: `towerline jobs` says what keeps each job from
+  running, and a run that reaches one exits 125. `github.event_name` is `workflow_dispatch` where the workflow has it.
+  Steps see `TOWERLINE=1`.
 - `towerline jobs [--json]`: the project's jobs, where each may run, and whether it runs here.
-- Routing in `.towerline/towerline.yml`: `defaults:` and `jobs:` say each job's `targets` (the queue gives it the
-  first with room), `weight`, `env`, the steps to `skip` (by id or name), its `locks` (with the defaults' and
-  `--lock`'s), and whether its steps may run `sudo`. A name with `run:` is a one-command job. A name that names no job and has no `run:`, or a step that isn't there, is an error.
-  `towerline run --on TARGET` runs a job on a target this once, over its settings' targets (`local`, the only one until
-  the first cloud target).
+- Routing in `.towerline/towerline.yml`: `defaults:` and `jobs:` say each job's `targets` (the queue gives it the first
+  with room), `weight`, `env`, the steps to `skip` (by id or name), its `locks` (with the defaults' and `--lock`'s), and
+  whether its steps may run `sudo`. A name with `run:` is a one-command job (no `skip` or `sudo`: it has no steps). A
+  name that names no job and has no `run:`, or a step that isn't there, is an error. `towerline run --on TARGET` runs a
+  job on that target this once, in place of its settings' targets (`local`, the only one until the first cloud target);
+  its weight and its other settings still apply.
 - `sets:` in `.towerline/towerline.yml` names jobs run together: `towerline run --set pre-push` checks them all, then
   runs each in turn (the rest after a failure, a job several need once) and exits with the first failure's code; a
-  canceled job, or leaving the queue, stops it. An unknown set, or one naming no job, is refused. With `--detach`, for
-  the commit.
+  canceled job, or the run stopped (Ctrl-C, SIGTERM, SIGHUP), stops it. An unknown set, or one naming no job, is
+  refused. With `--detach`, for the commit.
 - `towerline import <workflow file>` copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows`, lists
   its jobs and what keeps each from running here, and, for one in `.github/workflows`, says to remove the original
   once its jobs run here. It never overwrites a workflow, and copies none GitHub's parser refuses.
 - `towerline run --detach --job <workflow>/<job>` queues a workflow job for a commit and returns: the commit's own
   workflows say what it is, and each matrix entry chosen for this machine runs in a checkout of the commit, in the
   background.
-
 - The menu bar icon gives way to the new version's after an upgrade: `towerline ls --json` says the version that
   answered (`towerline`), and an icon of another version runs that one's `towerline menu`. When it can't, it goes on
-  drawing, says so in `menubar.log` with what to run, and doesn't try that version again. An icon from before this one needs `towerline menu --stop`, then
-  `towerline menu`, once.
+  drawing, says so in `menubar.log` with what to run, and doesn't try that version again. An icon from before this one
+  needs `towerline menu --stop`, then `towerline menu`, once.
 - The agent asks an upgraded program that didn't run again (10 times, 30 s apart) instead of only once: one still being
   installed, or that macOS checks on its first start, kept the agent on its old version until `towerline agent restart`.
   If it gives up, its log says so, and what to run.
