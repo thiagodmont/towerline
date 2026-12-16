@@ -1,0 +1,304 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Io } from "./cli.ts";
+import { condition, evaluate, type Scope, type Status, truthy, type Value, valueOf } from "./expressions.ts";
+import { type Background, madeFor, type Options, RUN_EXIT, runHere } from "./run.ts";
+import { readSettings } from "./settings.ts";
+import type { JobResult, StepsSpec } from "./steps.ts";
+import type { System } from "./system.ts";
+import {
+  type Entry,
+  entriesHere,
+  entryName,
+  field,
+  matrixOf,
+  plan,
+  readWorkflows,
+  repoRoot,
+  WORKFLOWS_DIR,
+  type Workflow,
+  type WorkflowJob,
+} from "./workflows.ts";
+
+/**
+ * Where a project's jobs come from (docs/PLAN.md › Workflow jobs): its workflows in `.towerline/workflows` first;
+ * one-command jobs from its settings next. Each source lists its jobs, with what keeps each from running here.
+ */
+export interface JobSource {
+  read(root: string): { jobs: ProjectJob[]; problems: string[] };
+}
+
+/** A job a project has, as `towerline jobs` lists it. */
+export interface ProjectJob {
+  /** How `towerline run --job` names it. */
+  key: string;
+  /** Where it is written: a workflow's file. */
+  file: string;
+  title?: string;
+  needs: string[];
+  /** Why it can't run here, by name; none when it can. */
+  blockers: string[];
+  /** What it does here that GitHub wouldn't. */
+  notes: string[];
+}
+
+/** The first source: the workflows in `.towerline/workflows`, read with GitHub's own parser. */
+export const workflowSource: JobSource = {
+  read(root) {
+    const settings = readSettings(root);
+    if (typeof settings === "string") return { jobs: [], problems: [settings] };
+    const workflows = readWorkflows(root, settings.actions);
+    return {
+      jobs: workflows.flatMap((w) => w.jobs.map(projectJob)),
+      problems: workflows.flatMap((w) => w.errors.map((e) => `${w.file}: ${e}`)),
+    };
+  },
+};
+
+function projectJob(job: WorkflowJob): ProjectJob {
+  return {
+    key: job.key,
+    file: job.workflow.file,
+    ...(job.title === undefined ? {} : { title: job.title }),
+    needs: job.needs,
+    blockers: job.blockers,
+    notes: job.notes,
+  };
+}
+
+/** `towerline jobs [--json]`: the project's jobs, whether each runs here, and why not. */
+export async function jobs(args: readonly string[], io: Io, sys: System): Promise<number> {
+  const json = args.includes("--json");
+  const unknown = args.find((a) => a !== "--json");
+  if (unknown !== undefined) {
+    io.err(`towerline jobs: unknown option \`${unknown}\`: usage: towerline jobs [--json]\n`);
+    return 2;
+  }
+  const root = repoRoot(sys.cwd);
+  if (root === undefined) {
+    io.err(`towerline jobs: not in a git repository: a project's jobs are in its ${WORKFLOWS_DIR}\n`);
+    return 1;
+  }
+  const { jobs: found, problems } = workflowSource.read(root);
+  if (json) {
+    io.out(
+      `${JSON.stringify({ schema: 1, root, jobs: found.map((j) => ({ ...j, runsHere: j.blockers.length === 0 })), problems })}\n`,
+    );
+  } else {
+    for (const problem of problems) io.err(`towerline jobs: ${problem}\n`);
+    if (found.length === 0 && problems.length === 0) {
+      io.err(
+        `towerline jobs: no jobs: a project's are the jobs of its workflows in ${WORKFLOWS_DIR} (GitHub Actions' syntax)\n`,
+      );
+    }
+    const width = Math.max(0, ...found.map((j) => j.key.length));
+    for (const job of found) {
+      const said = [
+        job.blockers.length === 0 ? "runs here" : `can't run here: ${job.blockers.join("; ")}`,
+        ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
+        ...job.notes,
+      ];
+      io.out(`${job.key.padEnd(width)}  ${said.join(" · ")}\n`);
+    }
+  }
+  return problems.length > 0 ? 1 : 0;
+}
+
+/** Each job's result and outputs, for the `needs` of those after it. */
+type Needs = StepsSpec["needs"];
+
+/**
+ * `towerline run --job <workflow>/<job>`: the job, and those it needs before it, each matrix entry a job of the queue
+ * that runs the steps here (`towerline steps`), in the repository's root. Exits with the first failing one's code.
+ */
+export async function runJob(options: Options, io: Io, sys: System, dir: string, background?: Background) {
+  const say = (line: string) => io.err(`towerline run: ${line}\n`);
+  const root = repoRoot(sys.cwd);
+  if (root === undefined) {
+    say(`\`--job\` runs a job of the project's ${WORKFLOWS_DIR}: run it in a git repository`);
+    return 2;
+  }
+  const settings = readSettings(root);
+  if (typeof settings === "string") {
+    say(settings);
+    return 2;
+  }
+  const workflows = readWorkflows(root, settings.actions);
+  const planned = plan(workflows, options.job as string);
+  if (typeof planned === "string") {
+    say(planned);
+    return 2;
+  }
+  const blocked = planned.find((job) => job.blockers.length > 0);
+  if (blocked !== undefined) {
+    say(`${blocked.key} can't run here: ${blocked.blockers.join("; ")}`);
+    return RUN_EXIT.failed;
+  }
+  const at = { ...sys, cwd: root };
+  const workflow = (planned[0] as WorkflowJob).workflow;
+  const github = await githubContext(workflow, options, at);
+  const inputs = dispatchInputs(workflow);
+  const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
+  const results: Needs = {};
+  let failed: number | undefined;
+  try {
+    for (const job of planned) {
+      const needs: Needs = Object.fromEntries(job.needs.map((id) => [id, results[id] as Needs[string]]));
+      const ended = Object.values(needs).map((n) => n.result);
+      const status: Status = ended.includes("cancelled")
+        ? "cancelled"
+        : ended.includes("failure")
+          ? "failure"
+          : ended.includes("skipped")
+            ? "skipped"
+            : "success";
+      const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
+      const scope: Scope = { contexts, status, workspace: root };
+      // A needed job that didn't pass skips this one, as GitHub's default `if: success()` does.
+      const go = truthy(evaluate(condition(job.if), scope));
+      if (!go) {
+        say(
+          `${job.key}: skipped (${job.if === undefined ? "a job it needs didn't pass" : `its if: ${job.if.trim()}`})`,
+        );
+        results[job.id] = { result: "skipped", outputs: {} };
+        continue;
+      }
+      const runsOn = field(job.token, "runs-on");
+      const entries = entriesHere(
+        matrixOf(job, scope),
+        (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
+        sys.platform,
+      );
+      const strategy = field(job.token, "strategy");
+      const failFast = truthy(valueOf(field(strategy, "fail-fast"), scope) ?? true);
+      let result: JobResult = "success";
+      let outputs: Record<string, string> = {};
+      for (const [index, entry] of entries.entries()) {
+        const name = `${job.key}${entryName(entry)}`;
+        if (result !== "success" && failFast) {
+          say(`${name}: not run (fail-fast: an entry before it failed)`);
+          continue;
+        }
+        const ended = await runEntry(
+          job,
+          entry,
+          index,
+          entries.length,
+          needs,
+          github,
+          inputs,
+          temp,
+          options,
+          io,
+          at,
+          dir,
+          background,
+        );
+        failed ??= ended.code === 0 ? undefined : ended.code;
+        if (ended.result !== "success") result = ended.result === "cancelled" ? "cancelled" : "failure";
+        outputs = { ...outputs, ...ended.outputs };
+        // Canceled, or left the queue: nothing after it runs.
+        if (ended.result === "cancelled") return ended.code;
+      }
+      results[job.id] = { result, outputs };
+    }
+    const last = planned.at(-1) as WorkflowJob;
+    if (results[last.id]?.result === "skipped" && failed === undefined) say(`${last.key} was skipped: nothing ran`);
+    return failed ?? 0;
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/** One matrix entry of a job, run through the queue: how it ended, from what its step runner wrote. */
+async function runEntry(
+  job: WorkflowJob,
+  entry: Entry,
+  index: number,
+  total: number,
+  needs: Needs,
+  github: Record<string, Value>,
+  inputs: Record<string, Value>,
+  temp: string,
+  options: Options,
+  io: Io,
+  sys: System,
+  dir: string,
+  background: Background | undefined,
+): Promise<{ result: JobResult; outputs: Record<string, string>; code: number }> {
+  const strategy = field(job.token, "strategy");
+  const scope: Scope = { contexts: { github, inputs, vars: {}, needs }, status: "success", workspace: sys.cwd };
+  const failFast = truthy(valueOf(field(strategy, "fail-fast"), scope) ?? true);
+  const maxParallel = Number(valueOf(field(strategy, "max-parallel"), scope) ?? total) || total;
+  const result = join(temp, `${job.id}-${index}.result.json`);
+  const spec: StepsSpec = {
+    file: job.workflow.file,
+    job: job.id,
+    entry,
+    needs,
+    github: { ...github, job: job.id },
+    inputs,
+    strategy: { "fail-fast": failFast, "job-index": index, "job-total": total, "max-parallel": maxParallel },
+    result,
+  };
+  const specFile = join(temp, `${job.id}-${index}.json`);
+  writeFileSync(specFile, JSON.stringify(spec), { mode: 0o600 });
+  const { job: _, ...rest } = options;
+  const code = await runHere(
+    { ...rest, name: `${job.key}${entryName(entry)}`, command: [...sys.self, "steps", specFile] },
+    io,
+    sys,
+    dir,
+    background,
+  );
+  if (existsSync(result)) {
+    const ended = JSON.parse(readFileSync(result, "utf8")) as { result: JobResult; outputs: Record<string, string> };
+    return { ...ended, code };
+  }
+  // It never ran its steps: it left the queue, was canceled while it waited, or Towerline couldn't run it.
+  return { result: code === 130 || code === 143 ? "cancelled" : "failure", outputs: {}, code: code === 0 ? 1 : code };
+}
+
+/** The `github` context of a run here: its commit, branch and repository, and the event (a dispatch when it can be). */
+async function githubContext(workflow: Workflow, options: Options, sys: System): Promise<Record<string, Value>> {
+  const made = await madeFor(options, sys);
+  const repository = made.repo === undefined ? "" : (/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/.exec(made.repo)?.[1] ?? "");
+  return {
+    event_name: workflow.dispatch ? "workflow_dispatch" : "push",
+    event: {},
+    sha: made.commit ?? "",
+    ref: made.branch === undefined ? "" : `refs/heads/${made.branch}`,
+    ref_name: made.branch ?? "",
+    ref_type: "branch",
+    head_ref: "",
+    base_ref: "",
+    repository,
+    repository_owner: repository.split("/")[0] ?? "",
+    workspace: sys.cwd,
+    workflow: workflow.title ?? workflow.file,
+    actor: sys.env.USER ?? "",
+    run_id: "1",
+    run_number: "1",
+    run_attempt: "1",
+    server_url: "https://github.com",
+    action: "",
+    token: "",
+  };
+}
+
+/** A dispatch's inputs, each its default: what `inputs` says when the job is started by hand with none given. */
+function dispatchInputs(workflow: Workflow): Record<string, Value> {
+  const inputs = field(field(field(workflow.root, "on"), "workflow_dispatch"), "inputs");
+  const none: Scope = { contexts: {}, status: "success", workspace: "" };
+  const said = valueOf(inputs, none);
+  if (said === null || typeof said !== "object" || Array.isArray(said)) return {};
+  return Object.fromEntries(
+    Object.entries(said).map(([name, input]) => [
+      name,
+      input !== null && typeof input === "object" && !Array.isArray(input)
+        ? ((input as Record<string, Value>).default ?? "")
+        : "",
+    ]),
+  );
+}

@@ -419,6 +419,54 @@ saved. `towerline signals [--project P] [--since 7d] [--json]` finds them in the
 - **Each row leads to its runs**: the `towerline history` command that lists them, among the job's other runs in those
   states (`-n` large enough for all of them). `--json` gives the runs' ids too, and the command as its words.
 
+## Workflow jobs
+
+A project's jobs are the jobs of its workflows, written in GitHub Actions' syntax (decided 2026-12-14): Towerline has
+no job language of its own. Towerline is the only one that starts them, and routes each (decided 2026-12-16):
+
+- **Its workflows are in `.towerline/workflows`.** GitHub runs only those in `.github/workflows`, so it never starts
+  these: no workflow disabled on GitHub that runs all the same somewhere else. `.github/workflows` stays GitHub's
+  (releases, deploys), and Towerline never runs one from there. A project copies its CI there once (`towerline
+  import`, next).
+- **Its settings are `.towerline/towerline.yml`**, beside them, committed: today `actions:` (an action's name, then
+  `skip` or `tool <program>`); where each job may run, its weight and named sets come with the routing. Never steps,
+  `needs`, a matrix or expressions. A key it doesn't know is an error. The machine's settings stay in `config.json`.
+- **Read with GitHub's own parser and evaluator** (`@actions/workflow-parser`, `@actions/expressions`, the first
+  runtime dependencies): a workflow GitHub would refuse is refused, and `${{ }}` means what it means there.
+  `success()`, `failure()`, `cancelled()`, `always()` and `hashFiles` are Towerline's to give.
+- **`towerline run --job <workflow>/<job>`**: the job, after those it `needs` (and theirs), in order. Each matrix
+  entry is a job of the queue, named `<workflow>/<job>` and its values (`ci/test (macos-latest, 20)`), which waits for
+  a slot like any run, then runs `towerline steps` (its steps, here, in the repository's root) as its command: its
+  log, signals, cancel and exit code are a run's. A job a needed one didn't pass is skipped, unless its `if:` says
+  otherwise (`always()`, `!cancelled()`); a matrix stops at its first failure unless `fail-fast: false`. It exits with
+  the first failing entry's code, 0 when its job was skipped. One at a time: the queue decides what runs together.
+- **Steps**: `run:` steps in order, with their shell (`bash -e` unless said, `bash … -o pipefail` for `bash`, `sh`,
+  `python`, `pwsh`, or a command with `{0}`), `working-directory`, `defaults.run`, `env` (the workflow's, the job's,
+  the step's), `if:`, `continue-on-error` and `timeout-minutes` (the step's and the job's). `GITHUB_ENV`,
+  `GITHUB_OUTPUT`, `GITHUB_PATH` and `GITHUB_STEP_SUMMARY` are files read back after each step (the summary is printed
+  at the end); `GITHUB_WORKSPACE`, `GITHUB_SHA`, `GITHUB_REF`, `RUNNER_OS` and the like are set, `GITHUB_ACTIONS` and
+  `CI` aren't. `TOWERLINE=1` is: `if: ${{ !env.TOWERLINE }}` leaves a step out here.
+- **Contexts**: `github` (the commit, branch and repository the run is for; `event_name` is `workflow_dispatch` where
+  the workflow has it, else `push`), `inputs` (a dispatch's defaults), `matrix`, `strategy`, `needs` (results and
+  outputs), `steps`, `env`, `runner` (this machine's system and architecture), `job`. No `secrets` or `vars`.
+- **Actions from a table**, never run: `actions/checkout` (it runs in this working tree, at this commit), the caches
+  and the artifacts are skipped; `setup-node`, `pnpm/action-setup`, `setup-python`, `setup-go`, `setup-java`,
+  `setup-bun`, `setup-deno`, `setup-ruby`, `setup-uv` and the Rust toolchains use the tool installed here, and say
+  when its version isn't the one asked for (an input, or a file it names). A project adds its own (`actions:`).
+- **What doesn't run, by name**: services, a container, a reusable workflow, a Docker action or one in the
+  repository, an action the table doesn't have, a secret, `sudo`. `towerline jobs` says it before; a step the job
+  reaches says it and the job fails (125). Never pretended: what was skipped or mapped is said, so a pass here isn't
+  taken for GitHub's.
+- **`runs-on`** removes nothing: the job runs here, and says what it asked for. When it changes with the matrix, the
+  entries for this machine's system run (`macos-*` on a Mac, `ubuntu-*` on Linux), or the first's when none is.
+- **Not in this version**: composite actions and reusable workflows, services and containers, secrets, artifacts
+  between jobs, `concurrency`, `--detach` with `--job`, `towerline import`.
+- **`towerline jobs [--json]`**: each job of the project's workflows, what it needs, and whether it runs here (and
+  why not). A job source is one interface: the workflows are the first; one-command jobs from the settings next.
+
+Rehearse (rehearse.sh) runs workflow steps on the host too, with shims for actions and a pre-push hook; Towerline's
+difference is the queue across projects, the history, and the cloud targets.
+
 ## Cloud targets (later)
 
 A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the
@@ -431,10 +479,7 @@ doesn't depend on GitHub Actions being available: GitHub is one provider among o
 minutes are spent, and the pre-push run uses the same file. Being a runner for GitHub (`runs-on:`), where GitHub
 orchestrates and Towerline only provides the machine, was set aside for that reason.
 
-The workflow is the job's recipe, and Towerline has no job language of its own (decided 2026-12-14). A project's
-optional `towerline.yml` holds only Towerline's settings for those jobs (weight, targets, steps to skip when a job
-runs through Towerline rather than on GitHub, named sets such as the pre-push one) and one-command jobs that have no workflow job. Workflows are read with GitHub's own
-parser and expression evaluator.
+The workflow is the job's recipe, wherever it runs (› Workflow jobs).
 
 ## What stays out of the core
 
@@ -457,6 +502,8 @@ parser and expression evaluator.
 | `towerline history [--project P] [--since 7d] [--json]`    | the jobs that ended, newest first, and their times   |
 | `towerline stats [--project P] [--since 7d] [--json]`      | each job's runs, share passed, p50, p90 and trend    |
 | `towerline signals [--project P] [--since 7d] [--json]`    | the patterns that cost time, and the runs of each    |
+| `towerline run --job <workflow>/<job> …`                   | a workflow's job, after those it needs, through it   |
+| `towerline jobs [--json]`                                  | the project's workflow jobs, and whether each runs   |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |

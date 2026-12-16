@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ACTIONS,
+  type ActionUse,
+  actionName,
+  askedVersion,
+  parseActions,
+  unrunnableAction,
+  versionFromFile,
+  versionIn,
+  versionMatches,
+} from "../src/actions.ts";
+import { readSettings, SETTINGS_FILE } from "../src/settings.ts";
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-actions-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const tool = (name: string) => ACTIONS[name] as Extract<ActionUse, { kind: "tool" }>;
+
+describe("the action table", () => {
+  it("names an action without its ref, in lower case", () => {
+    expect(actionName("actions/checkout@v4")).toBe("actions/checkout");
+    expect(actionName("Swatinem/rust-cache@v2")).toBe("swatinem/rust-cache");
+    expect(actionName("actions/cache/save@v4")).toBe("actions/cache/save");
+    expect(ACTIONS["actions/checkout"]).toMatchObject({ kind: "skip" });
+    expect(ACTIONS["actions/setup-node"]).toMatchObject({ kind: "tool", tool: "node" });
+  });
+
+  it("can't run a Docker action or one in the repository, whatever the table", () => {
+    expect(unrunnableAction("docker://alpine:3")).toContain("Docker");
+    expect(unrunnableAction("./.github/actions/x")).toContain("in the repository");
+    expect(unrunnableAction("actions/checkout@v4")).toBeUndefined();
+  });
+
+  it("takes a project's own: skip, or tool <program>", () => {
+    expect(parseActions(undefined)).toEqual({});
+    expect(parseActions({ "Acme/Setup@v1": "skip", "acme/tool": "tool  acme " })).toEqual({
+      "acme/setup": { kind: "skip", why: "`.towerline/towerline.yml` says to skip it" },
+      "acme/tool": { kind: "tool", tool: "acme" },
+    });
+    expect(parseActions(["x"])).toContain("maps an action");
+    expect(parseActions({ x: "run it" })).toContain("`actions: x` is `skip` or `tool <program>`");
+  });
+});
+
+describe("a tool's version", () => {
+  it("is the first version a program says", () => {
+    expect(versionIn("v20.11.0")).toBe("20.11.0");
+    expect(versionIn("go version go1.22.3 darwin/arm64")).toBe("1.22.3");
+    expect(versionIn("nothing")).toBeUndefined();
+  });
+
+  it("matches when its numbers start with those asked; anything for a range or a name", () => {
+    expect(versionMatches("20", "20.11.0")).toBe(true);
+    expect(versionMatches("v20.11", "20.11.0")).toBe(true);
+    expect(versionMatches("20.x", "20.1.0")).toBe(true);
+    expect(versionMatches("18", "20.11.0")).toBe(false);
+    expect(versionMatches("lts/*", "20.11.0")).toBe(true);
+    expect(versionMatches(">=18", "16.0.0")).toBe(true);
+  });
+
+  it("is read from the file a step names: package.json, go.mod, or the first line", () => {
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ volta: { node: "22.1.0" }, engines: { bun: ">=1" }, packageManager: "pnpm@11.2.0" }),
+    );
+    writeFileSync(join(dir, "go.mod"), "module x\n\ngo 1.22\n");
+    writeFileSync(join(dir, ".nvmrc"), "# comment\n\n20\n");
+    expect(versionFromFile(join(dir, "package.json"), "node")).toBe("22.1.0");
+    expect(versionFromFile(join(dir, "package.json"), "bun")).toBe(">=1");
+    expect(versionFromFile(join(dir, "package.json"), "pnpm")).toBe("11.2.0");
+    expect(versionFromFile(join(dir, "package.json"), "deno")).toBeUndefined();
+    expect(versionFromFile(join(dir, "go.mod"), "go")).toBe("1.22");
+    expect(versionFromFile(join(dir, ".nvmrc"), "node")).toBe("20");
+    expect(versionFromFile(join(dir, "missing"), "node")).toBeUndefined();
+    mkdirSync(join(dir, "broken"));
+    writeFileSync(join(dir, "broken", "package.json"), "{");
+    expect(versionFromFile(join(dir, "broken", "package.json"), "node")).toBeUndefined();
+  });
+
+  it("is what the step asks: an input, a file it names, or package.json's packageManager for pnpm", () => {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ volta: { node: "22" }, packageManager: "pnpm@11.2.0" }));
+    const node = tool("actions/setup-node");
+    expect(askedVersion(node, { "node-version": "20" }, dir)).toBe("20");
+    expect(askedVersion(node, { "node-version-file": "package.json" }, dir)).toBe("22");
+    expect(askedVersion(node, {}, dir)).toBeUndefined();
+    expect(askedVersion(tool("pnpm/action-setup"), {}, dir)).toBe("11.2.0");
+  });
+});
+
+describe("a project's settings", () => {
+  it("are none without a file, else what .towerline/towerline.yml says", () => {
+    expect(readSettings(dir)).toEqual({ actions: {} });
+    mkdirSync(join(dir, ".towerline"));
+    const write = (text: string) => writeFileSync(join(dir, SETTINGS_FILE), text);
+    write("");
+    expect(readSettings(dir)).toEqual({ actions: {} });
+    write("actions:\n  acme/x: skip\n");
+    expect(readSettings(dir)).toEqual({
+      actions: { "acme/x": { kind: "skip", why: "`.towerline/towerline.yml` says to skip it" } },
+    });
+  });
+
+  it("say what is wrong in them", () => {
+    mkdirSync(join(dir, ".towerline"));
+    const write = (text: string) => writeFileSync(join(dir, SETTINGS_FILE), text);
+    write("[1, 2]");
+    expect(readSettings(dir)).toContain("a mapping of keys");
+    write("jobz: {}");
+    expect(readSettings(dir)).toContain("unknown key `jobz`");
+    write("actions: [1]");
+    expect(readSettings(dir)).toContain("`actions:` maps");
+    write("a: [\n");
+    expect(readSettings(dir)).toContain(`${SETTINGS_FILE}:`);
+  });
+});

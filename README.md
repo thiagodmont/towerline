@@ -27,6 +27,8 @@ towerline run --detach -- pnpm test  # queue it for HEAD and return: it runs in 
 towerline run --detach --report --name test -- pnpm test  # the same, its status on the commit and its pull request (gh)
 towerline run --replace -- pnpm test  # cancel this job's older run on this branch that still waits
 towerline run --lock web:db -- pnpm test:db  # run only while no other job holds the lock web:db
+towerline run --job ci/test    # a job of .towerline/workflows/ci.yml (GitHub Actions' syntax), and those it needs
+towerline jobs                 # the project's workflow jobs, and whether each runs here
 towerline ls                   # what runs and waits
 towerline history              # the jobs that ended, newest first: their wait and run time, their CPU and memory
 towerline stats                # each job's runs, share passed, p50, p90, CPU, memory and trend over 7 days (--since 30d)
@@ -41,6 +43,24 @@ towerline agent restart        # restart it once its jobs end (after editing con
 After an upgrade the agent restarts into the new version on its own, once nothing runs or waits.
 
 Put `towerline run --` in front of a git hook's or an agent's heavy commands, and they take turns.
+
+### Workflow jobs
+
+A project's jobs can be the jobs of its workflows in `.towerline/workflows`, written as GitHub Actions workflows (copy a
+`.github/workflows` file there: GitHub never starts the ones in `.towerline`). `towerline run --job ci/test` runs
+`test` of `ci.yml`, after the jobs it `needs`, each matrix entry a job of the queue that waits for a slot, then runs
+its steps here, in the repository's root, with `${{ }}` read by GitHub's own evaluator, `GITHUB_ENV`, `GITHUB_OUTPUT`,
+`GITHUB_PATH` and `GITHUB_STEP_SUMMARY`, `needs` and its outputs, and `if:`. It runs on this machine, never in a
+container: `actions/checkout`, the caches and artifacts are skipped, a `setup-*` action uses the installed tool (and
+says when its version isn't the one asked for), and a job with services, a container, another action or a secret
+doesn't run, saying which. A step sees `TOWERLINE=1`: `if: ${{ !env.TOWERLINE }}` leaves it out here. Map an action
+of your own in `.towerline/towerline.yml`:
+
+```yaml
+actions:
+  acme/setup-thing: tool thing # use the installed `thing`
+  acme/notify: skip
+```
 
 ### Slots and locks
 

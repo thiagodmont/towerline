@@ -1,0 +1,66 @@
+# A made-up workflow with what real projects' CI does: a job that decides what to run (its outputs), a check with a
+# step that needs root, a heavy job only run by hand, services, a container, actions and secrets Towerline can't use.
+name: Sample
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: which suite
+        default: all
+env:
+  SHARED: from-the-workflow
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: paths
+        run: echo "code=true" >> "$GITHUB_OUTPUT"
+  check:
+    name: check
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+      - run: echo install
+      - if: needs.changes.outputs.code != 'false'
+        run: sudo apt-get install -y zsh
+      - if: always() && hashFiles('coverage/*.json') != ''
+        run: echo coverage
+  e2e:
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - if: ${{ !env.TOWERLINE }}
+        uses: acme/only-on-github@v1
+      - run: echo "suite ${{ inputs.suite }}"
+  database:
+    needs: [changes, check]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+    steps:
+      - run: echo db
+  deploy:
+    runs-on: ubuntu-latest
+    container: node:22
+    env:
+      TOKEN: ${{ secrets.TOKEN }}
+    steps:
+      - uses: docker://alpine:3
+      - uses: ./.github/actions/local
+      - uses: acme/unknown@v1
+      - run: echo "${{ secrets['KEY'] }}"
+  reuse:
+    uses: acme/flows/.github/workflows/x.yml@v1

@@ -1,0 +1,309 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
+import {
+  isBasicExpression,
+  isMapping,
+  isSequence,
+  isString,
+  NoOperationTraceWriter,
+  parseWorkflow,
+} from "@actions/workflow-parser";
+import type { MappingToken } from "@actions/workflow-parser/templates/tokens/mapping-token";
+import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
+import { ACTIONS, type ActionUse, actionName, unrunnableAction } from "./actions.ts";
+import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
+import { TOWERLINE_DIR } from "./settings.ts";
+
+/** Where a project's workflows are: Towerline's own, never `.github/workflows` (GitHub starts those itself). */
+export const WORKFLOWS_DIR = join(TOWERLINE_DIR, "workflows");
+
+/** A workflow file in `.towerline/workflows`, read. */
+export interface Workflow {
+  /** Its file's name without `.yml`: the first half of its jobs' names. */
+  name: string;
+  /** Its path from the repository's root. */
+  file: string;
+  /** Its `name:`, when it says one plainly. */
+  title?: string;
+  /** What GitHub's parser found wrong in it: then it has no jobs. */
+  errors: string[];
+  /** Whether it can be started by hand (`workflow_dispatch`): then `github.event_name` is that. */
+  dispatch: boolean;
+  root?: MappingToken;
+  jobs: WorkflowJob[];
+}
+
+/** A job of a workflow. */
+export interface WorkflowJob {
+  /** `<workflow>/<job id>`: how `towerline run --job` names it. */
+  key: string;
+  id: string;
+  workflow: Workflow;
+  /** Its `name:`, when it says one plainly. */
+  title?: string;
+  /** The jobs of its workflow it needs, by id. */
+  needs: string[];
+  /** Its `if:`, as written. */
+  if?: string;
+  token: MappingToken;
+  /** What keeps it from running here, by name: services, a container, a reusable workflow, actions, secrets. */
+  blockers: string[];
+  /** What it does here that GitHub wouldn't: said, never hidden (`sudo`, runs-on). */
+  notes: string[];
+}
+
+/** The folder of the git repository `cwd` is in (its working tree's), or nothing. */
+export function repoRoot(cwd: string): string | undefined {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+/** A mapping's value at `key`, when the mapping has one. */
+export function field(token: TemplateToken | undefined, key: string): TemplateToken | undefined {
+  return token !== undefined && isMapping(token) ? token.find(key) : undefined;
+}
+
+/** A plain string's value (no expression in it), or nothing. */
+export function literal(token: TemplateToken | undefined): string | undefined {
+  return token !== undefined && isString(token) ? token.value : undefined;
+}
+
+/** The workflows in `.towerline/workflows` of the project at `root`, by name. */
+export function readWorkflows(root: string, actions: Readonly<Record<string, ActionUse>> = {}): Workflow[] {
+  const dir = join(root, WORKFLOWS_DIR);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => [".yml", ".yaml"].includes(extname(name)))
+    .sort()
+    .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), actions));
+}
+
+/** One workflow file (`file` from the repository's root), read. */
+export function readWorkflow(root: string, file: string, actions: Readonly<Record<string, ActionUse>> = {}): Workflow {
+  const name = basename(file, extname(file));
+  const workflow: Workflow = { name, file, errors: [], dispatch: false, jobs: [] };
+  let content: string;
+  try {
+    content = readFileSync(join(root, file), "utf8");
+  } catch (error) {
+    workflow.errors.push((error as Error).message);
+    return workflow;
+  }
+  const parsed = parseWorkflow({ name: file, content }, new NoOperationTraceWriter());
+  workflow.errors = parsed.context.errors.getErrors().map((e) => e.message);
+  if (workflow.errors.length > 0 || parsed.value === undefined || !isMapping(parsed.value)) {
+    if (workflow.errors.length === 0) workflow.errors.push("it isn't a workflow");
+    return workflow;
+  }
+  const rootToken = parsed.value;
+  workflow.root = rootToken;
+  const title = literal(rootToken.find("name"));
+  if (title !== undefined) workflow.title = title;
+  workflow.dispatch = triggers(rootToken.find("on")).includes("workflow_dispatch");
+  const jobs = rootToken.find("jobs");
+  if (jobs === undefined || !isMapping(jobs)) return workflow;
+  for (const { key, value } of jobs) {
+    if (!isString(key) || !isMapping(value)) continue;
+    const id = key.value;
+    const needs = field(value, "needs");
+    const job: WorkflowJob = {
+      key: `${name}/${id}`,
+      id,
+      workflow,
+      needs: needs === undefined ? [] : isSequence(needs) ? strings(needs) : [literal(needs) ?? ""].filter(Boolean),
+      token: value,
+      blockers: [],
+      notes: [],
+    };
+    const jobTitle = literal(value.find("name"));
+    if (jobTitle !== undefined) job.title = jobTitle;
+    const condition = ifOf(value.find("if"));
+    if (condition !== undefined) job.if = condition;
+    inspect(job, { ...ACTIONS, ...actions });
+    workflow.jobs.push(job);
+  }
+  return workflow;
+}
+
+/** The events of `on:`, by name. */
+function triggers(on: TemplateToken | undefined): string[] {
+  if (on === undefined) return [];
+  if (isString(on)) return [on.value];
+  if (isSequence(on)) return strings(on);
+  if (isMapping(on)) return [...on].flatMap(({ key }) => (isString(key) ? [key.value] : []));
+  return [];
+}
+
+function strings(sequence: TemplateToken): string[] {
+  if (!isSequence(sequence)) return [];
+  const out: string[] = [];
+  for (let i = 0; i < sequence.count; i++) {
+    const value = literal(sequence.get(i));
+    if (value !== undefined) out.push(value);
+  }
+  return out;
+}
+
+/** The secrets an expression in `token` (or below it) names. */
+export function secretsIn(token: TemplateToken | undefined): string[] {
+  if (token === undefined) return [];
+  if (isBasicExpression(token)) {
+    return [...token.expression.matchAll(/\bsecrets\s*(?:\.\s*([A-Za-z_][\w-]*)|\[\s*'([^']*)'\s*\])/gi)].map(
+      (m) => (m[1] ?? m[2]) as string,
+    );
+  }
+  if (isSequence(token)) {
+    const out: string[] = [];
+    for (let i = 0; i < token.count; i++) out.push(...secretsIn(token.get(i)));
+    return out;
+  }
+  if (isMapping(token)) return [...token].flatMap(({ value }) => secretsIn(value));
+  return [];
+}
+
+/**
+ * What keeps a job from running here, by name, as far as can be told before it runs: a reusable workflow, services, a
+ * container, and the actions and secrets of steps that don't opt out (an `if:` naming `TOWERLINE` decides as it runs).
+ */
+function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>): void {
+  const { token } = job;
+  const uses = literal(token.find("uses"));
+  if (uses !== undefined) job.blockers.push(`it calls the reusable workflow \`${uses}\` (not yet)`);
+  const services = token.find("services");
+  if (services !== undefined && isMapping(services)) {
+    const names = [...services].flatMap(({ key }) => (isString(key) ? [key.value] : []));
+    job.blockers.push(`services (${names.join(", ")}): Towerline runs no containers`);
+  }
+  if (token.find("container") !== undefined) job.blockers.push("a container: Towerline runs no containers");
+  const secrets = new Set(secretsIn(token.find("env")));
+  const steps = token.find("steps");
+  if (steps !== undefined && isSequence(steps)) {
+    for (let i = 0; i < steps.count; i++) {
+      const step = steps.get(i);
+      if (/TOWERLINE/.test(ifOf(field(step, "if")) ?? "")) continue;
+      const used = literal(field(step, "uses"));
+      if (used !== undefined) {
+        const why = unrunnableAction(used);
+        if (why !== undefined) job.blockers.push(why);
+        else if (actions[actionName(used)] === undefined) job.blockers.push(`the action \`${used}\``);
+      }
+      for (const secret of secretsIn(step)) secrets.add(secret);
+      const run = field(step, "run");
+      const script = literal(run) ?? (run !== undefined && isBasicExpression(run) ? run.expression : "");
+      if (/(^|[\s;&|(`])sudo\s/m.test(script)) job.notes.push(`step ${i + 1} runs \`sudo\`, which Towerline refuses`);
+    }
+  }
+  if (secrets.size > 0) {
+    job.blockers.push(`the secret${secrets.size === 1 ? "" : "s"} ${[...secrets].map((s) => `\`${s}\``).join(", ")}`);
+  }
+}
+
+/** A matrix entry: its values by key. */
+export type Entry = Record<string, Value>;
+
+/**
+ * A job's matrix entries, as GitHub makes them: every combination of its axes, less those `exclude` names, with
+ * `include`'s added to those they fit or on their own. One empty entry for a job without a matrix.
+ */
+export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
+  const matrix = valueOf(field(field(job.token, "strategy"), "matrix"), scope);
+  if (matrix === null) return [{}];
+  if (typeof matrix !== "object" || Array.isArray(matrix)) throw new Error(`${job.key}: its matrix isn't a mapping`);
+  const { include = [], exclude = [], ...axes } = matrix;
+  if (!Array.isArray(include) || !Array.isArray(exclude)) {
+    throw new Error(`${job.key}: its matrix's \`include\` and \`exclude\` are lists`);
+  }
+  let entries: Entry[] = [{}];
+  for (const [key, values] of Object.entries(axes)) {
+    if (!Array.isArray(values)) throw new Error(`${job.key}: its matrix's \`${key}\` isn't a list`);
+    entries = entries.flatMap((entry) => values.map((value) => ({ ...entry, [key]: value })));
+  }
+  if (Object.keys(axes).length === 0) entries = [];
+  const same = (a: Value, b: Value) => JSON.stringify(a) === JSON.stringify(b);
+  entries = entries.filter(
+    (entry) =>
+      !exclude.some(
+        (out) =>
+          typeof out === "object" &&
+          out !== null &&
+          Object.entries(out as Entry).every(([key, value]) => same(entry[key] as Value, value)),
+      ),
+  );
+  const original = entries.map((entry) => ({ ...entry }));
+  for (const added of include) {
+    if (typeof added !== "object" || added === null || Array.isArray(added)) continue;
+    let fitted = false;
+    // Added to the axes' combinations only: one `include` made on its own is its own entry.
+    original.forEach((combination, i) => {
+      const fits = Object.entries(added).every(
+        ([key, value]) => !(key in axes) || same(combination[key] as Value, value),
+      );
+      if (fits) {
+        Object.assign(entries[i] as Entry, added);
+        fitted = true;
+      }
+    });
+    if (!fitted) entries.push({ ...(added as Entry) });
+  }
+  return entries.length === 0 ? [{}] : entries;
+}
+
+/** A matrix entry as GitHub names it: its values, in order (`test (macos-latest, 20)`). */
+export function entryName(entry: Entry): string {
+  const values = Object.values(entry).map((value) => text(value));
+  return values.length === 0 ? "" : ` (${values.join(", ")})`;
+}
+
+/** Whether a `runs-on` names this machine's system: macOS here for `macos-*`, Linux for `ubuntu-*` or `linux`. */
+export function runsHere(runsOn: Value, platform: string): boolean {
+  const labels = (Array.isArray(runsOn) ? runsOn : [runsOn]).map((label) => text(label).toLowerCase());
+  const mine = platform === "darwin" ? /mac/ : platform === "linux" ? /ubuntu|linux/ : /^$/;
+  return labels.some((label) => mine.test(label));
+}
+
+/**
+ * The entries to run here: when `runs-on` changes with the matrix, those for this machine's system, or those of its
+ * first `runs-on` when none is; all of them otherwise. `runs-on` never leaves a job out.
+ */
+export function entriesHere(entries: Entry[], runsOn: (entry: Entry) => Value, platform: string): Entry[] {
+  const said = entries.map((entry) => JSON.stringify(runsOn(entry)));
+  if (new Set(said).size <= 1) return entries;
+  const here = entries.filter((entry) => runsHere(runsOn(entry), platform));
+  return here.length > 0 ? here : entries.filter((_, i) => said[i] === said[0]);
+}
+
+/**
+ * The jobs to run for `key`, in order: those it needs (and theirs) first. Or why not: no such job, or a `needs` that
+ * names none or goes round.
+ */
+export function plan(workflows: readonly Workflow[], key: string): WorkflowJob[] | string {
+  const [name, id] = [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+  const workflow = workflows.find((w) => w.name === name);
+  if (!key.includes("/") || workflow === undefined) {
+    return `no workflow \`${name}\` in ${WORKFLOWS_DIR} (\`towerline jobs\` lists the jobs)`;
+  }
+  if (workflow.errors.length > 0) return `${workflow.file}: ${workflow.errors[0]}`;
+  const order: WorkflowJob[] = [];
+  const visiting = new Set<string>();
+  const visit = (jobId: string, from: string | undefined): string | undefined => {
+    const job = workflow.jobs.find((j) => j.id === jobId);
+    if (job === undefined) {
+      return from === undefined
+        ? `no job \`${jobId}\` in ${workflow.file} (\`towerline jobs\` lists the jobs)`
+        : `${workflow.name}/${from} needs \`${jobId}\`, which ${workflow.file} doesn't have`;
+    }
+    if (order.includes(job)) return undefined;
+    if (visiting.has(jobId)) return `${workflow.file}: its jobs' \`needs\` go round (${jobId})`;
+    visiting.add(jobId);
+    for (const need of job.needs) {
+      const why = visit(need, jobId);
+      if (why !== undefined) return why;
+    }
+    visiting.delete(jobId);
+    order.push(job);
+    return undefined;
+  };
+  return visit(id, undefined) ?? order;
+}

@@ -1,0 +1,266 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, startAgent } from "../src/agent.ts";
+import type { Event } from "../src/api.ts";
+import { cli } from "../src/cli.ts";
+import { AgentClient, events } from "../src/client.ts";
+import { paths } from "../src/paths.ts";
+import { MIN_FREE_BYTES, parseRun } from "../src/run.ts";
+import { realSystem, type StopSignal, type System } from "../src/system.ts";
+import { WORKFLOWS_DIR } from "../src/workflows.ts";
+
+const main = join(import.meta.dir, "..", "src", "main.ts");
+let home: string;
+let repo: string;
+let agent: Agent | undefined;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "tl-home-"));
+  repo = mkdtempSync(join(tmpdir(), "tl-repo-"));
+  mkdirSync(join(repo, ".git"));
+  mkdirSync(join(repo, WORKFLOWS_DIR), { recursive: true });
+  mkdirSync(join(repo, "sub"));
+});
+afterEach(async () => {
+  await agent?.stop();
+  agent = undefined;
+  rmSync(home, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true });
+});
+
+function machine(change: Partial<System> = {}) {
+  const handlers = new Set<(signal: StopSignal) => void>();
+  const sys: System = {
+    ...realSystem(),
+    env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
+    cwd: join(repo, "sub"),
+    self: [process.execPath, main],
+    freeBytes: () => MIN_FREE_BYTES * 10,
+    onSignal(handler) {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+    ...change,
+  };
+  return { sys, signal: (s: StopSignal) => [...handlers].forEach((h) => h(s)) };
+}
+
+async function towerline(sys: System, ...args: string[]) {
+  const said = { out: "", err: "" };
+  const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+  return { code, ...said };
+}
+
+const workflow = (text: string, name = "ci.yml") => writeFileSync(join(repo, WORKFLOWS_DIR, name), text);
+
+const CI = `name: CI
+on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: \${{ steps.p.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: echo "code=yes" >> "$GITHUB_OUTPUT"
+  test:
+    needs: changes
+    if: \${{ !cancelled() && needs.changes.outputs.code == 'yes' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        n: [1, 2]
+    steps:
+      - run: echo "\${{ github.event_name }} \${{ needs.changes.outputs.code }} \${{ strategy.job-index }}/\${{ strategy.job-total }}" > "ran-\${{ matrix.n }}"
+  broken:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 4
+  after:
+    needs: broken
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo never > never
+  cleanup:
+    needs: broken
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "\${{ needs.broken.result }}" > cleanup
+  flaky:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        n: [1, 2]
+    steps:
+      - run: exit 5
+  pr-only:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo never > never
+  services:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres
+    steps:
+      - run: echo
+`;
+
+describe("towerline jobs", () => {
+  it("lists each job of the project's workflows, whether it runs here and why not", async () => {
+    workflow(CI);
+    const { sys } = machine();
+    const text = await towerline(sys, "jobs");
+    expect(text.code).toBe(0);
+    expect(text.out).toContain("ci/changes   runs here\n");
+    expect(text.out).toContain("ci/test      runs here · needs changes\n");
+    expect(text.out).toContain("ci/services  can't run here: services (db): Towerline runs no containers\n");
+    const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+    expect(json).toMatchObject({ schema: 1, root: repo, problems: [] });
+    expect(json.jobs[1]).toEqual({
+      key: "ci/test",
+      file: join(WORKFLOWS_DIR, "ci.yml"),
+      needs: ["changes"],
+      blockers: [],
+      notes: [],
+      runsHere: true,
+    });
+  });
+
+  it("says what is wrong, and when there are none", async () => {
+    const { sys } = machine();
+    expect((await towerline(sys, "jobs")).err).toContain("no jobs: a project's are the jobs of its workflows");
+    expect((await towerline(sys, "jobs", "--all")).code).toBe(2);
+    workflow("on: push\njobs: 3\n", "bad.yml");
+    const bad = await towerline(sys, "jobs");
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain("bad.yml");
+    writeFileSync(join(repo, ".towerline", "towerline.yml"), "nope: 1\n");
+    expect((await towerline(sys, "jobs", "--json")).out).toContain("unknown key `nope`");
+    const outside = machine({ cwd: tmpdir() }).sys;
+    expect(await towerline(outside, "jobs")).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("not in a git repository"),
+    });
+  });
+});
+
+describe("towerline run --job", () => {
+  it("is parsed: a workflow's job, no command, no name", () => {
+    expect(parseRun(["--job", "ci/test", "--log"])).toEqual({ job: "ci/test", log: true, command: [] });
+    expect(parseRun(["--job", "ci"])).toContain("`--job` is `<workflow>/<job>`");
+    expect(parseRun(["--job", "ci/test", "--", "x"])).toContain("give it no command");
+    expect(parseRun(["--job", "ci/test", "--name", "x"])).toContain("names its jobs");
+  });
+
+  it("runs the job and those it needs, each matrix entry a job of the queue, with outputs and the github context", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    const { sys } = machine();
+    const ran = await towerline(sys, "run", "--job", "ci/test");
+    expect(ran.code).toBe(0);
+    expect(readFileSync(join(repo, "ran-1"), "utf8")).toBe("workflow_dispatch yes 0/2\n");
+    expect(readFileSync(join(repo, "ran-2"), "utf8")).toBe("workflow_dispatch yes 1/2\n");
+    const project = repo.split("/").at(-1) as string;
+    expect(agent.queue.list().map((j) => [j.name, j.state, j.project])).toEqual([
+      ["ci/changes", "passed", project],
+      ["ci/test (1)", "passed", project],
+      ["ci/test (2)", "passed", project],
+    ]);
+  });
+
+  it("gives a dispatch's inputs their defaults", async () => {
+    agent = startAgent({ dir: home });
+    workflow(
+      'on:\n  workflow_dispatch:\n    inputs:\n      suite:\n        default: all\n      bare:\n        description: x\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: echo "${{ inputs.suite }}-${{ inputs.bare }}" > inputs\n',
+      "d.yml",
+    );
+    const { sys } = machine();
+    expect((await towerline(sys, "run", "--job", "d/j")).code).toBe(0);
+    expect(readFileSync(join(repo, "inputs"), "utf8")).toBe("all-\n");
+  });
+
+  it("skips a job whose needs failed unless its if says always, and exits with the failure's code", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    const { sys } = machine();
+    const after = await towerline(sys, "run", "--job", "ci/after");
+    expect(after.code).toBe(4);
+    expect(after.err).toContain("ci/after: skipped (a job it needs didn't pass)");
+    expect(existsSync(join(repo, "never"))).toBe(false);
+    expect((await towerline(sys, "run", "--job", "ci/cleanup")).code).toBe(4);
+    expect(readFileSync(join(repo, "cleanup"), "utf8")).toBe("failure\n");
+  });
+
+  it("stops a matrix at its first failure (fail-fast), and says a job its if skipped", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    const { sys } = machine();
+    const flaky = await towerline(sys, "run", "--job", "ci/flaky");
+    expect(flaky.code).toBe(5);
+    expect(flaky.err).toContain("ci/flaky (2): not run (fail-fast: an entry before it failed)");
+    const skipped = await towerline(sys, "run", "--job", "ci/pr-only");
+    expect(skipped.code).toBe(0);
+    expect(skipped.err).toContain("ci/pr-only: skipped (its if: github.event_name == 'pull_request')");
+    expect(skipped.err).toContain("ci/pr-only was skipped: nothing ran");
+  });
+
+  it("says what keeps it from running: no repository, its settings, no such job, what it needs, --detach", async () => {
+    workflow(CI);
+    const { sys } = machine();
+    expect(await towerline(sys, "run", "--job", "ci/services")).toMatchObject({
+      code: 125,
+      err: expect.stringContaining("ci/services can't run here: services (db)"),
+    });
+    expect(await towerline(sys, "run", "--job", "ci/nope")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("no job `nope`"),
+    });
+    expect(await towerline(sys, "run", "--job", "ci/test", "--detach")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("comes next"),
+    });
+    expect((await towerline(machine({ cwd: tmpdir() }).sys, "run", "--job", "ci/test")).err).toContain(
+      "run it in a git repository",
+    );
+    writeFileSync(join(repo, ".towerline", "towerline.yml"), "nope: 1\n");
+    expect(await towerline(sys, "run", "--job", "ci/test")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("unknown key"),
+    });
+  });
+
+  it("stops when it leaves the queue: nothing after it runs", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    // The only slot, held: the first job waits, and is asked to leave.
+    const abort = new AbortController();
+    const res = await fetch("http://towerline/v1/jobs", {
+      unix: paths(home).socket,
+      method: "POST",
+      body: JSON.stringify({ project: "x", name: "hold", command: ["x"] }),
+      signal: abort.signal,
+    });
+    const stream = events(res);
+    const queued = (await stream.next()).value as Extract<Event, { event: "queued" }>;
+    await stream.next();
+    const { sys, signal } = machine();
+    const running = towerline(sys, "run", "--job", "ci/test");
+    for (let i = 0; i < 400 && agent.queue.list("queued").length === 0; i++) await Bun.sleep(5);
+    signal("SIGINT");
+    const ended = await running;
+    expect(ended.code).toBe(130);
+    expect(existsSync(join(repo, "ran-1"))).toBe(false);
+    await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${queued.job.id}/end`, {
+      exitCode: 0,
+      token: queued.token,
+    });
+  });
+});
