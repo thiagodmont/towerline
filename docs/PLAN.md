@@ -428,9 +428,9 @@ no job language of its own. Towerline is the only one that starts them, and rout
   these: a job moved here needs no workflow disabled on GitHub to keep it from running there too. `.github/workflows`
   stays GitHub's (releases, deploys), and Towerline never runs one from there. A project copies its CI there once
   (`towerline import`).
-- **Its settings are `.towerline/towerline.yml`**, beside them, committed: today `actions:` (an action's name, then
-  `skip` or `tool <program>`); where each job may run, its weight and named sets come with the routing. Never steps,
-  `needs`, a matrix or expressions. A key it doesn't know is an error. The machine's settings stay in `config.json`.
+- **Its settings are `.towerline/towerline.yml`**, beside them, committed: `actions:` (an action's name, then
+  `skip` or `tool <program>`), and where each job may run and how (› Routing). Never steps, `needs`, a matrix or
+  expressions. A key it doesn't know is an error. The machine's settings stay in `config.json`.
 - **Read with GitHub's own parser and evaluator** (`@actions/workflow-parser`, `@actions/expressions`, the first
   runtime dependencies): a workflow GitHub would refuse is refused, and `${{ }}` means what it means there.
   `success()`, `failure()`, `cancelled()`, `always()` and `hashFiles` are Towerline's to give (`hashFiles` to steps
@@ -477,11 +477,50 @@ no job language of its own. Towerline is the only one that starts them, and rout
   then lists its jobs as `towerline jobs` does. It copies none GitHub's parser refuses, never overwrites a workflow
   (nor one of the same stem: `ci.yaml` beside `ci.yml` would be a second `ci`), and leaves the original, saying to
   remove it: GitHub goes on starting what is in `.github/workflows`.
-- **`towerline jobs [--json]`**: each job of the project's workflows, what it needs, and whether it runs here (and
-  why not). A job source is one interface: the workflows are the first; one-command jobs from the settings next.
+- **`towerline jobs [--json]`**: each job of the project, what it needs, where it may run, and whether it runs here
+  (and why not). A job source is one interface: the workflows are the first, the settings' one-command jobs the
+  second.
 
 Rehearse (rehearse.sh) runs workflow steps on the host too, with shims for actions and a pre-push hook; Towerline's
 difference is the queue across projects, the history, and the cloud targets.
+
+## Routing
+
+Towerline starts a project's jobs and decides where each runs (decided 2026-12-16). The project says where a job may
+run, in `.towerline/towerline.yml`; the queue gives it the first of those with room (the scheduler: › Words).
+
+```yaml
+defaults: { targets: [local] }            # every job's, under its own
+jobs:
+  ci/check:    { targets: [local, github], weight: 2 }  # the first with room
+  ci/e2e:      { env: { DATABASE_URL: postgres://localhost/e2e }, skip: [upload-report] }
+  ci/database: { sudo: true }             # its steps may run `sudo`
+  checks/lint: { run: pnpm lint }         # a job of the settings: one command, no workflow
+```
+
+- **Per job, not per step**: a job's steps share files and tools. To run one step elsewhere, make it a job of its own,
+  with `needs`.
+- **What a job may say**: `targets` (the targets it may run on, in the order it prefers them; `local` by default),
+  `weight` (how much of a target it takes; `--weight` says it this once), `env` (over the workflow's, the job's and
+  the step's: what this machine needs), `skip` (steps left out, by `id` or `name`: a step a job can't run here, such as
+  an upload, without changing the workflow), `sudo` (its steps may run `sudo`, refused otherwise). `defaults:` gives
+  `targets`, `weight`, `env` and `sudo` to every job.
+- **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own (`sh -c` the command, in
+  the repository's root, with its `env` and `TOWERLINE=1`): a check that has no workflow job. Named
+  `<group>/<name>` as workflow jobs are, it can't take a workflow job's name.
+- **Checked against the workflows**: a name that names no job (and has no `run:`), or a step to skip that its job
+  doesn't have, is an error that names it. So renaming a job or a step can't silently drop its settings.
+- **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings.
+- **`targets` says which provider, `runs-on` which system the job needs**: a `macos-latest` job never goes to a Linux
+  cloud. On `local`, `runs-on` stays a notice (› Workflow jobs).
+- **Credentials and limits** of a provider are the machine's (`config.json`), never in the repository. A cloud target
+  needs a pushed commit: only a local job can run on the working tree.
+- **The choice doesn't assume it runs on this machine**: the same program is to run later as a cloud router with no
+  local slots, where a computer is one more target, connected or not. Choosing a target takes the job, the settings
+  and what each target says of its room, and nothing else (`schedule`, tested with no local target).
+- **Until the first cloud target**, `local` is the only one: a job whose targets don't have it doesn't run here
+  (`towerline jobs` says so; `towerline run` says why, and `--on local` runs it here once), and a target the agent
+  doesn't have is refused by name when the job is queued.
 
 ## Cloud targets (later)
 
@@ -519,6 +558,7 @@ The workflow is the job's recipe, wherever it runs (› Workflow jobs).
 | `towerline stats [--project P] [--since 7d] [--json]`      | each job's runs, share passed, p50, p90 and trend    |
 | `towerline signals [--project P] [--since 7d] [--json]`    | the patterns that cost time, and the runs of each    |
 | `towerline run --job <workflow>/<job> …`                   | a workflow's job, after those it needs, through it   |
+| `towerline run --on TARGET …`                              | on that target, this once, over the settings         |
 | `towerline jobs [--json]`                                  | the project's workflow jobs, and whether each runs   |
 | `towerline import <workflow file>`                         | copy a workflow into `.towerline/workflows`          |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |

@@ -66,6 +66,23 @@ actions:
   acme/notify: skip
 ```
 
+The same file says where each job may run and how (`towerline jobs` shows it):
+
+```yaml
+defaults: { targets: [local] }   # every job's, under its own
+jobs:
+  ci/test: { weight: 2 }         # takes two slots
+  ci/e2e:                        # its env here, and a step it can't run here left out (by id or name)
+    env: { DATABASE_URL: postgres://localhost/e2e }
+    skip: [upload-report]
+  ci/system: { sudo: true }      # its steps may run sudo
+  checks/lint: { run: pnpm lint } # a job of one command, with no workflow
+```
+
+A job's `targets` are where the queue may give it a slot, the first with room. `local` is the only target for now, and
+`towerline run --on local --job ci/x` runs a job here once whatever its settings say. A name in `jobs:` that names no
+job, or a step to skip that isn't there, is an error.
+
 ### Slots and locks
 
 How many jobs run at once is this machine's: `{"slots": 2}` in `config.json`, in Towerline's folder, then `towerline
