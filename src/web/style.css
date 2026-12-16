@@ -276,5 +276,14 @@ svg.spark circle {
 
 code {
   font-size: 12px;
-  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* A signal's runs, each leading to its page: shown when asked. */
+details.runs summary {
+  cursor: pointer;
+  white-space: nowrap;
+}
+details.runs[open] {
+  max-width: 24em;
 }

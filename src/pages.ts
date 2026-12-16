@@ -373,9 +373,12 @@ export function queuePage(
         html`<line class="tick" x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="0" y2="${top}"></line><text class="tick" x="${x(t).toFixed(1)}" y="${top + 15}">${label(t)}</text>`,
     );
   const shown = (job: Job) => filter.project === undefined || job.project === filter.project;
-  const lanes = targets.map((target) => {
-    const height = target.lanes * (LANE + GAP);
-    return html`<h3>${target.target}: ${target.lanes} lane${target.lanes === 1 ? "" : "s"}</h3>
+  // A target none of whose jobs are shown (another project's) isn't drawn.
+  const lanes = targets
+    .filter((target) => target.placed.some((p) => shown(p.job)))
+    .map((target) => {
+      const height = target.lanes * (LANE + GAP);
+      return html`<h3>${target.target}: ${target.lanes} lane${target.lanes === 1 ? "" : "s"}</h3>
 <svg class="lanes" viewBox="0 0 ${WIDTH} ${height + AXIS}" role="img" aria-label="the jobs that ran on ${target.target}">
 ${axis(height)}
 ${target.placed
@@ -390,7 +393,7 @@ ${target.placed
     )}</a>`;
   })}
 </svg>`;
-  });
+    });
   const most = Math.max(1, ...steps.map((s) => s.waiting));
   const height = 60;
   const y = (n: number) => (height - (n / most) * height).toFixed(1);
@@ -403,7 +406,7 @@ ${target.placed
   const peak = Math.max(0, ...steps.map((s) => s.waiting));
   return html`${stretchForm("/queue", filter, projects, QUEUE_CHOICES)}
 <p class="legend">${projects.map((p) => html`<span class="swatch ${colour(projects, p)}"></span> ${p} `)}</p>
-${targets.length === 0 ? html`<p>No job ran then.</p>` : lanes}
+${lanes.length === 0 ? html`<p>No job ran then.</p>` : lanes}
 <h3>Waiting</h3>
 <p class="quiet">${peak === 0 ? "No job waited then." : `At most ${peak} waiting at once.`}</p>
 <svg class="waiting" viewBox="0 0 ${WIDTH} ${height + AXIS}" role="img" aria-label="how many jobs waited">
@@ -496,9 +499,11 @@ ${
 ${s.kind === "slot-wait" ? html`<p>${loadText(s.load)}</p>` : ""}
 <table><tbody>${s.rows.map(
           (row) =>
-            html`<tr><td>${signalTime(row.ms)}</td><td><a href="${runsOf(s, row)}">${title(row)}</a></td><td>${row.runs} run${
-              row.runs === 1 ? "" : "s"
-            }</td><td><code>${row.history.map(shellWord).join(" ")}</code></td></tr>`,
+            html`<tr><td>${signalTime(row.ms)}</td><td><a href="${runsOf(s, row)}">${title(row)}</a></td><td><details class="runs"><summary>${
+              row.runs
+            } run${row.runs === 1 ? "" : "s"}</summary>${row.ids.map(
+              (id) => html`<a href="${route(`/runs/${encodeURIComponent(id)}`)}"><code>${id}</code></a> `,
+            )}</details></td><td><code>${row.history.map(shellWord).join(" ")}</code></td></tr>`,
         )}</tbody></table>`,
       )
 }

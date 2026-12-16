@@ -46,7 +46,11 @@ async function show(force = false) {
   const page = PAGES[path] ?? "runs";
   const api = run === null ? `/api/${page}?${query}` : `/api/runs/${run[1]}`;
   for (const link of document.querySelectorAll("nav a")) {
-    link.classList.toggle("here", run === null && link.dataset.page === page);
+    const here = run === null && link.dataset.page === page;
+    link.classList.toggle("here", here);
+    // Said to a screen reader too.
+    if (here) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
   // A newer route may be asked meanwhile: then this answer is old, and that one shows.
   const asked = location.hash;

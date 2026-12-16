@@ -225,6 +225,10 @@ describe("the queue page", () => {
     const web = queuePage(targets, steps, 0, 4 * H, { since: "6h", project: "web" }, [HOSTILE, "web"], at).text;
     expect(web).toContain("#/runs/j1");
     expect(web).not.toContain("#/runs/j2");
+    // A project none of whose jobs ran: no lanes, and it says so.
+    const none = queuePage(targets, steps, 0, 4 * H, { since: "6h", project: "api" }, [HOSTILE, "web"], at).text;
+    expect(none).toContain("No job ran then.");
+    expect(none).not.toContain("<h3>local");
   });
 
   it("says when nothing ran or waited", () => {
@@ -306,6 +310,11 @@ describe("the signals page", () => {
     expect(page).toContain("<h3>waiting for a lock: 12 min over 1 run</h3>");
     expect(page).toContain('<a href="#/?project=cli&amp;name=test&amp;since=7d">cli › test</a>');
     expect(page).toContain("<code>towerline history --project cli --name test --since 7d</code>");
+    // Each row's runs, each leading to its page: however many runs the job has after them.
+    const [slot] = view.signals as [Signal];
+    expect(page).toContain('<details class="runs"><summary>6 runs</summary>');
+    for (const id of (slot.rows[0] as Signal["rows"][0]).ids)
+      expect(page).toContain(`<a href="#/runs/${id}"><code>${id}</code></a>`);
     expect(page).toContain("<h3>No sign of</h3>");
     expect(page).toContain("<li>the same commit passed again: 1 run, 8 min</li>");
     expect(page).toContain("<li>canceled after half the usual time or more</li>");

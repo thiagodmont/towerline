@@ -512,8 +512,8 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **Performance**: `stats` as a table (runs, share passed, p50, p90, median wait, slowest, CPU p95, peak memory and
   trend, each job leading to its runs), with a line of each job's run times over the stretch (the median of its passed
   runs in each twelfth of it), then each project's minutes.
-- **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, and the
-  `towerline history` command), then those that didn't.
+- **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, with the
+  runs it counts, each leading to its page, and the `towerline history` command), then those that didn't.
 - **Later**, with cloud targets: what they cost, by target and project, and what a job would cost there.
 
 ## The menu bar

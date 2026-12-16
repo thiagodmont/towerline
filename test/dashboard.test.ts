@@ -186,6 +186,8 @@ describe("the dashboard's server", () => {
     expect(ended).toContain('<option value="passed,failed" selected>passed or failed</option>');
     expect(ended).toContain('<span class="badge failed">failed (exit 1)</span>');
     expect(ended).toContain('<span class="badge passed">passed</span>');
+    expect(all).toContain('<span class="badge canceled">replaced</span>');
+    expect(ended).not.toContain('<span class="badge canceled">replaced</span>');
   });
 
   it("gives a run's page: what it is, its estimate, its lock wait, and what ran meanwhile", async () => {
