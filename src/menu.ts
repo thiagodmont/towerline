@@ -135,7 +135,7 @@ export async function menu(
     if (drawing?.version !== VERSION) {
       io.err(
         `towerline menu: the icon didn't come to the menu bar${
-          running === undefined ? "" : ` (the icon of Towerline ${running.version} draws until it does)`
+          running === undefined ? "" : ` (if it didn't start, the icon of Towerline ${running.version} still draws)`
         }: see \`${p.menubarLog}\`\n`,
       );
       return 1;

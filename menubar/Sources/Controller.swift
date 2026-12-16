@@ -38,9 +38,10 @@ final class Controller: NSObject, NSMenuDelegate {
       exit(1)
     }
     if let old = replacing {
-      // It runs: the icon it replaces can go, and this one takes the lock once it has (10 s at most).
-      kill(old, SIGTERM)
+      // It runs: the icon it replaces can go, if it hasn't (that pid still a menu bar helper's, not another process's
+      // since), and this one takes the lock once it has (10 s at most).
       var held = flock(lock, LOCK_EX | LOCK_NB) == 0
+      if !held && isMenuBarHelper(old) { kill(old, SIGTERM) }
       for _ in 0..<100 where !held {
         usleep(100_000)
         held = flock(lock, LOCK_EX | LOCK_NB) == 0
@@ -62,7 +63,8 @@ final class Controller: NSObject, NSMenuDelegate {
         to: URL(fileURLWithPath: "\(folder)/menubar.json"), options: .atomic)
     } catch {
       say("can't write \(folder)/menubar.json: \(error.localizedDescription)")
-      exit(1)
+      // The icon it replaced is gone: this one draws all the same (its menu quits it), rather than none at all.
+      if replacing == nil { exit(1) }
     }
     say("drawing for \(folder) (pid \(getpid()))")
     menu.delegate = self
@@ -299,6 +301,14 @@ final class Box<T>: NSObject {
 
 func say(_ text: String) {
   FileHandle.standardError.write(Data("towerline-menubar: \(text)\n".utf8))
+}
+
+/// Whether a process is a menu bar helper: its program's name is this one's.
+func isMenuBarHelper(_ pid: Int32) -> Bool {
+  var path = [CChar](repeating: 0, count: 4096)
+  guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+  let own = Bundle.main.executablePath ?? CommandLine.arguments[0]
+  return URL(fileURLWithPath: String(cString: path)).lastPathComponent == URL(fileURLWithPath: own).lastPathComponent
 }
 
 /// Runs a program to its end, its output to this one's log (never a pipe: it outlives this one when it stops it), and

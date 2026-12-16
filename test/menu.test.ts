@@ -113,7 +113,7 @@ describe("towerline menu", () => {
     expect(await towerline(mac(), [], started, [], { stays: false })).toMatchObject({
       code: 1,
       err: expect.stringContaining(
-        "the icon didn't come to the menu bar (the icon of Towerline 0.0.1 draws until it does): see",
+        "the icon didn't come to the menu bar (if it didn't start, the icon of Towerline 0.0.1 still draws): see",
       ),
     });
     expect(started).toHaveLength(1);
