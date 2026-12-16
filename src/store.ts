@@ -253,7 +253,7 @@ export class Store {
     const rows = this.#db
       .query(
         `with asked as (
-           select json_extract(value, '$[0]') as project, json_extract(value, '$[1]') as name from json_each($names)
+           select distinct json_extract(value, '$[0]') as project, json_extract(value, '$[1]') as name from json_each($names)
          ), runs as (
            select j.project, j.name, j.ended_at - j.started_at as ran,
                   row_number() over (partition by j.project, j.name order by j.ended_at - j.started_at) as rank,

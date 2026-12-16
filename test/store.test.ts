@@ -194,6 +194,8 @@ describe("the store", () => {
     // Since 2000: 700 and 900, the 1st of 2 by nearest rank.
     expect(store.usualTimes(names, 2000, 2)).toEqual(new Map([[JSON.stringify(["web", "e2e"]), 700]]));
     expect(store.usualTimes([], 0, 1)).toEqual(new Map());
+    // A name asked twice counts its runs once: web › unit's one run is still too few for 2.
+    expect(store.usualTimes([names[1], names[1]] as typeof names, 0, 2)).toEqual(new Map());
     expect(store.recent(3).map((j) => j.id)).toEqual([e.id, d.id, c.id]);
     expect(store.recent(0)).toEqual([]);
     expect(a.state).toBe("passed");

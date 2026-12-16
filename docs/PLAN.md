@@ -347,8 +347,8 @@ while it waited. Above them, the p50, p90 and slowest of the passed runs among t
 and the `--json` of both say the usual time itself (`usualMs`, `endsAt`, `startsAt`). When a waiting job starts is the
 scheduler run forward from now, each job taking its usual time, its slots and locks as the queue gives them, and a
 running job already past its usual time taken to end now. A waiting job that would start only after one with no usual time ends gets no estimate. `ls` asks the agent for
-the usual times of the jobs it lists (`GET /v1/jobs?usual=1`: from the same 30 days, each name's median in one SQLite
-query), not for the history: the menu bar
+the usual times of the jobs it lists (`GET /v1/jobs?usual=1`: from the same 30 days, the median of each project and name in
+one SQLite query), not for the history: the menu bar
 asks it each time the queue changes. It asks for the last 5 jobs that ended too (`recent=5`), which the menu lists with
 how they ended and their logs. An agent from before them says neither, and nothing is estimated.
 
