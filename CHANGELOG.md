@@ -24,16 +24,16 @@ queue and the history.
   and `sudo` are refused: `towerline jobs` says what keeps each job from running, and a run that reaches one exits
   125. `github.event_name` is `workflow_dispatch` where the workflow has it. Steps see `TOWERLINE=1`.
 - `towerline jobs [--json]`: the project's jobs, where each may run, and whether it runs here.
-- Routing in `.towerline/towerline.yml`: `defaults:` and `jobs:` say each job's `targets` (the queue gives it the
-  first with room), `weight`, `env`, the steps to `skip` (by id or name), its `locks` (with the defaults' and
-  `--lock`'s), and whether its steps may run `sudo`. A name with `run:` is a one-command job (no `skip` or `sudo`: it has
-  no steps). A name that names no job and has no `run:`, or a step that isn't there, is an error.
-  `towerline run --on TARGET` runs a job on that target this once, in place of its settings' targets (`local`, the
-  only one until the first cloud target); its weight and its other settings still apply.
+- Routing in `.towerline/towerline.yml`: `defaults:` and `jobs:` say each job's `targets` (the queue gives it the first
+  with room), `weight`, `env`, the steps to `skip` (by id or name), its `locks` (with the defaults' and `--lock`'s), and
+  whether its steps may run `sudo`. A name with `run:` is a one-command job (no `skip` or `sudo`: it has no steps). A
+  name that names no job and has no `run:`, or a step that isn't there, is an error. `towerline run --on TARGET` runs a
+  job on that target this once, in place of its settings' targets (`local`, the only one until the first cloud target);
+  its weight and its other settings still apply.
 - `sets:` in `.towerline/towerline.yml` names jobs run together: `towerline run --set pre-push` checks them all, then
   runs each in turn (the rest after a failure, a job several need once) and exits with the first failure's code; a
-  canceled job, or the run stopped (Ctrl-C, SIGTERM, SIGHUP), stops it. An unknown set, or one naming no job, is refused. With
-  `--detach`, for the commit.
+  canceled job, or the run stopped (Ctrl-C, SIGTERM, SIGHUP), stops it. An unknown set, or one naming no job, is
+  refused. With `--detach`, for the commit.
 - `towerline import <workflow file>` copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows`, lists
   its jobs and what keeps each from running here, and, for one in `.github/workflows`, says to remove the original
   once its jobs run here. It never overwrites a workflow, and copies none GitHub's parser refuses.
