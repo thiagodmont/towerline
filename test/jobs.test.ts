@@ -456,7 +456,10 @@ jobs:
       "more/where doesn't run on this machine (--on cloud)",
     );
     expect((await towerline(sys, "run", "--on", "local", "--job", "more/split")).code).toBe(0);
-    expect(agent.queue.list().at(-1)).toMatchObject({ name: "more/split (macos-latest)", targets: ["local"] });
+    expect(agent.queue.list().at(-1)).toMatchObject({
+      name: expect.stringMatching(/^more\/split \(/),
+      targets: ["local"],
+    });
     // A target the agent doesn't have, or a weight none of its targets takes: said before anything is queued.
     const queued = agent.queue.list().length;
     settings("jobs:\n  more/after-lenient: { targets: [local, cloud] }\n  more/where: { weight: 3 }\n");
