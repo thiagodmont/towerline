@@ -1,7 +1,10 @@
 # Towerline
 
-One queue for every project's CI jobs. Towerline runs each job on this machine or on a cloud provider, reports the
-result to the pull request, and shows what is running and waiting from the command line and the menu bar.
+One queue for every project's CI jobs. Towerline runs each job on this machine, reports the result to the pull
+request, and shows what is running and waiting from the command line and the menu bar.
+
+> **Status: early.** The local queue works: heavy jobs from many projects take turns on one machine. Cloud targets
+> come next.
 
 ## Install
 

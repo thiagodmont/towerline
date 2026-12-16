@@ -112,7 +112,11 @@ describe("on npm", () => {
           const proc = run(mode);
           const reader = proc.stdout.getReader();
           let text = "";
-          while (!text.includes(`[${mode}]\n`)) text += new TextDecoder().decode((await reader.read()).value);
+          while (!text.includes(`[${mode}]\n`)) {
+            const next = await reader.read();
+            if (next.done) throw new Error(`it ended before it said its arguments: ${JSON.stringify(text)}`);
+            text += new TextDecoder().decode(next.value);
+          }
           proc.kill("SIGTERM");
           for (let next = await reader.read(); !next.done; next = await reader.read())
             text += new TextDecoder().decode(next.value);
