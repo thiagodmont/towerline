@@ -4,6 +4,8 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- npm: `towerline` and one package per platform's binary (`@towerline/darwin-arm64`, …), built by each release and
+  tested on a machine without Bun; published once npm's trusted publishing is set up for them.
 - Workflow jobs: `towerline run --job <workflow>/<job>` runs a job of the project's `.towerline/workflows` (GitHub
   Actions' syntax, read with GitHub's own parser and expression evaluator), after the jobs it `needs`. Each matrix
   entry is a job of the queue (`ci/test (macos-latest, 20)`), which waits for a slot and runs its steps here, in the
