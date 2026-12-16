@@ -235,6 +235,9 @@ describe("the queue page", () => {
     expect(ticks(0, 24 * H)).toEqual([0, 3, 6, 9, 12, 15, 18, 21].map((h) => h * H));
     expect(ticks(0, 3 * 24 * H)).toHaveLength(6);
     expect(ticks(0, 7 * 24 * H)).toHaveLength(7);
+    // On the round times of the zone: 5 h 30 ahead, its hours fall at :30 of UTC's; 5 h behind, its midnight at 05:00.
+    expect(ticks(0, 6 * H, 5.5 * H)).toEqual([0.5, 1.5, 2.5, 3.5, 4.5, 5.5].map((h) => h * H));
+    expect(ticks(0, 7 * 24 * H, -5 * H)[0]).toBe(5 * H);
   });
 });
 

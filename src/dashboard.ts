@@ -251,7 +251,25 @@ function queue(query: URLSearchParams, source: DashboardSource, now: number): st
     filter,
     projectsOf(jobs),
     (t) => format.format(t),
+    zoneOffset(from, source.timeZone),
   ).text;
+}
+
+/** How far ahead of UTC a time zone (the agent's own by default) is at `at`, in ms: its ticks fall on its round times. */
+export function zoneOffset(at: number, timeZone?: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    ...(timeZone === undefined ? {} : { timeZone }),
+  }).formatToParts(at);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const local = Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"));
+  return local - Math.floor(at / 1000) * 1000;
 }
 
 /** How many parts a stretch's run times are cut into, for the line of each job's. */

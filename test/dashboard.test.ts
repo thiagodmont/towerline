@@ -11,6 +11,7 @@ import {
   serve,
   startDashboard,
   TICKET_MS,
+  zoneOffset,
 } from "../src/dashboard.ts";
 import type { Job, JobState } from "../src/model.ts";
 import { lsView } from "../src/views.ts";
@@ -246,6 +247,18 @@ describe("the other pages", () => {
     expect(page).toContain('<option value="30d" selected>30d</option>');
     expect(page).toContain("<h3>No sign of</h3>");
     expect(await at("/api/signals?project=nothing")).toContain("No job ended then.");
+  });
+});
+
+describe("a time zone", () => {
+  it("is said as how far ahead of UTC it is, at a time", () => {
+    const winter = Date.UTC(2026, 0, 15, 12);
+    const summer = Date.UTC(2026, 6, 15, 12);
+    expect(zoneOffset(winter, "UTC")).toBe(0);
+    expect(zoneOffset(winter, "Asia/Kolkata")).toBe(5.5 * 3600_000);
+    expect(zoneOffset(winter, "America/New_York")).toBe(-5 * 3600_000);
+    expect(zoneOffset(summer, "America/New_York")).toBe(-4 * 3600_000);
+    expect(Number.isInteger(zoneOffset(winter))).toBe(true);
   });
 });
 

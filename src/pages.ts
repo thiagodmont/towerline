@@ -304,8 +304,11 @@ function stretchForm(
 </form>`;
 }
 
-/** The ticks of a time axis over [from, to): 15 minutes apart up to 2 hours, then 1, 3, 12 and 24 hours. */
-export function ticks(from: number, to: number): number[] {
+/**
+ * The ticks of a time axis over [from, to): 15 minutes apart up to 2 hours, then 1, 3, 12 and 24 hours; on round
+ * times of the time zone `offset` ms ahead of UTC (local midnight, not UTC's).
+ */
+export function ticks(from: number, to: number, offset = 0): number[] {
   const span = to - from;
   const hour = 3600_000;
   const every =
@@ -319,7 +322,7 @@ export function ticks(from: number, to: number): number[] {
             ? 12 * hour
             : 24 * hour;
   const out: number[] = [];
-  for (let t = Math.ceil(from / every) * every; t < to; t += every) out.push(t);
+  for (let t = Math.ceil((from + offset) / every) * every - offset; t < to; t += every) out.push(t);
   return out;
 }
 
@@ -340,10 +343,11 @@ export function queuePage(
   filter: { project?: string; since: string },
   projects: readonly string[],
   label: (ms: number) => string,
+  offset = 0,
 ): Html {
   const x = (ms: number) => ((Math.min(Math.max(ms, from), to) - from) / (to - from)) * WIDTH;
   const axis = (top: number) =>
-    ticks(from, to).map(
+    ticks(from, to, offset).map(
       (t) =>
         html`<line class="tick" x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="0" y2="${top}"></line><text class="tick" x="${x(t).toFixed(1)}" y="${top + 15}">${label(t)}</text>`,
     );
