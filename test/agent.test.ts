@@ -208,6 +208,35 @@ describe("the agent", () => {
     expect(await history(0)).toEqual([old, recent, running.id]);
   });
 
+  it("says each listed job's usual time, once its name has 3 passed runs, and the last jobs that ended", async () => {
+    agent = startAgent({ dir });
+    const runs: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const run = await submit();
+      const { job: queued, token } = (await run.next()) as { job: { id: string }; token: string };
+      await run.next();
+      await client.request("POST", `/v1/jobs/${queued.id}/end`, { exitCode: 0, token });
+      runs.push(queued.id);
+    }
+    const now = await submit();
+    const { job: running } = (await now.next()) as { job: { id: string } };
+    await now.next();
+    const other = await submit({ ...job, name: "unit" });
+    const { job: unit } = (await other.next()) as { job: { id: string } };
+    const body = (await (await client.request("GET", "/v1/jobs?state=queued,running&usual=1&recent=2")).json()) as {
+      jobs: { id: string }[];
+      usual: Record<string, number>;
+      recent: { id: string }[];
+    };
+    expect(body.jobs.map((j) => j.id)).toEqual([running.id, unit.id]);
+    expect(Object.keys(body.usual)).toEqual([running.id]);
+    expect(body.usual[running.id]).toBeGreaterThanOrEqual(0);
+    expect(body.recent.map((j) => j.id)).toEqual(runs.slice(1).reverse());
+    // Asked for neither, it says neither, as an agent from before them.
+    const plain = (await (await client.request("GET", "/v1/jobs?state=running")).json()) as object;
+    expect(Object.keys(plain)).toEqual(["jobs"]);
+  });
+
   it("cancels a waiting job at once and a running one through its run, and lists jobs by state", async () => {
     agent = startAgent({ dir });
     const first = await submit();
@@ -319,6 +348,8 @@ describe("the agent", () => {
     await expectError(res("GET", "/v1/history"), 400, "`since` is a time");
     await expectError(res("GET", "/v1/history?since=soon"), 400, "`since` is a time");
     await expectError(res("GET", "/v1/history?since="), 400, "`since` is a time");
+    await expectError(res("GET", "/v1/jobs?recent=x"), 400, "`recent` is a whole number, 100 at most");
+    await expectError(res("GET", "/v1/jobs?recent=101"), 400, "`recent` is a whole number, 100 at most");
     await expectError(res("GET", "/v1/history?since=-1"), 400, "`since` is a time");
     await expectError(res("POST", "/v1/history?since=0"), 405, "use GET");
     const run = await submit();

@@ -3,14 +3,31 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job } from "../src/model.ts";
 import { lsText, lsView, statusText, statusView } from "../src/views.ts";
-import { info, jobs, passed, running } from "./fixtures/jobs.ts";
+import { info, jobs, lsAt, lsExtra, passed, running } from "./fixtures/jobs.ts";
 
 const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", name), "utf8"));
 
 describe("ls", () => {
+  it("says about when a running job ends and a waiting one starts, from their usual times", () => {
+    const view = lsView(info, jobs, lsExtra, lsAt);
+    const text = lsText(view, lsAt);
+    expect(text).toContain("running  web › e2e   jmxm8fcg7613925b0  for 1 min 59 s, about 4 min left");
+    expect(text).toContain("waiting  api › unit  jmxm8fcot0cce706e  for 1 min 0 s, starts in about 4 min, 1st in line");
+    expect(text).toContain("waiting  cli › test  jmxm8fd1a2b3c4d5e  for 50 s, starts in about 6 min, 2nd in line");
+    // Later: the running one is past its usual time, and the first waiting one about to start.
+    const late = lsText(view, 1_800_000_500_000);
+    expect(late).toContain(", longer than usual (6 min 0 s)");
+    expect(late).toContain(", starts about now, 1st in line");
+    // No usual times (an agent from before them): no estimate.
+    expect(lsText(lsView(info, jobs, {}, lsAt), lsAt)).not.toContain("about");
+    expect(lsView(undefined, jobs, lsExtra, lsAt).targets[0]?.queued[0]?.startsAt).toBeNull();
+    // A recent job that never ended isn't one.
+    expect(lsView(info, [], { recent: [{ ...running }] }, lsAt).recent).toEqual([]);
+  });
+
   it("is what docs/samples shows: the menu bar and scripts read these", () => {
-    expect(lsView(info, jobs)).toEqual(sample("ls.json") as ReturnType<typeof lsView>);
+    expect(lsView(info, jobs, lsExtra, lsAt)).toEqual(sample("ls.json") as ReturnType<typeof lsView>);
     expect(lsView({ ...info, running: 0, queued: 0 }, [])).toEqual(sample("ls-idle.json") as ReturnType<typeof lsView>);
     expect(lsView(undefined, [])).toEqual(sample("ls-no-agent.json") as ReturnType<typeof lsView>);
   });

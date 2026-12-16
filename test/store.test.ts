@@ -163,6 +163,27 @@ describe("the store", () => {
     expect(store.history(0).map((j) => j.id)).toEqual([recent.id, waiting.id]);
   });
 
+  it("gives a job's passed run times since a time, and the last jobs that ended, newest first", () => {
+    const clock = fixedClock();
+    const store = new Store(":memory:", clock);
+    const run = (startAt: number, endAt: number, state: "passed" | "failed", name = "e2e") => {
+      clock.at = startAt;
+      const job = store.add({ ...request, name });
+      store.start(job.id, "local");
+      clock.at = endAt;
+      return store.end(job.id, state, state === "passed" ? 0 : 1);
+    };
+    const a = run(1000, 1500, "passed");
+    const b = run(2000, 2700, "passed");
+    const c = run(3000, 3100, "failed");
+    const d = run(4000, 4200, "passed", "unit");
+    expect(store.passedTimes("web", "e2e", 0)).toEqual([500, 700]);
+    expect(store.passedTimes("web", "e2e", 2000)).toEqual([700]);
+    expect(store.recent(3).map((j) => j.id)).toEqual([d.id, c.id, b.id]);
+    expect(store.recent(0)).toEqual([]);
+    expect(a.state).toBe("passed");
+  });
+
   it("keeps the locks a job names, sorted and each once, and none when it names none", () => {
     const store = new Store(":memory:", fixedClock());
     const job = store.add({ ...request, locks: ["port:8787", "db", "db"] });

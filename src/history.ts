@@ -72,8 +72,16 @@ export function usualTimes(jobs: readonly Job[], now: number): Map<string, numbe
     else times.push(ran);
   }
   const usual = new Map<string, number>();
-  for (const [k, times] of runs) if (times.length >= MIN_USUAL) usual.set(k, percentile(times, 0.5) as number);
+  for (const [k, times] of runs) {
+    const ms = usualTime(times);
+    if (ms !== null) usual.set(k, ms);
+  }
   return usual;
+}
+
+/** The usual time of some passed runs' times: their median, once there are `MIN_USUAL`. */
+export function usualTime(times: readonly number[]): number | null {
+  return times.length >= MIN_USUAL ? percentile(times, 0.5) : null;
 }
 
 /** Whether a run that ran `ran` is slow against its usual time. */

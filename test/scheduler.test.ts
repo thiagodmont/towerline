@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { type Job, type JobState, LocalTarget } from "../src/model.ts";
-import { lockWaits, schedule } from "../src/scheduler.ts";
+import { estimateStarts, lockWaits, schedule } from "../src/scheduler.ts";
 
 let next = 0;
 function job(targets: string[], weight = 1, state: JobState = "queued", target: string | null = null): Job {
@@ -165,5 +165,69 @@ describe("locks", () => {
       const waits = locked(["db"]);
       expect(ids(schedule([ended, waits], [new LocalTarget()]))).toEqual([waits.id]);
     }
+  });
+});
+
+describe("estimates", () => {
+  const MIN = 60_000;
+  const at = (j: Job, fields: Partial<Job>): Job => ({ ...j, ...fields });
+
+  it("start each queued job when the jobs before it end, each taking its usual time", () => {
+    const running = at(job(["local"], 1, "running", "local"), { startedAt: 0 });
+    const [a, b] = [job(["local"]), job(["local"])];
+    const usual = new Map([
+      [running.id, 5 * MIN],
+      [a.id, 2 * MIN],
+      [b.id, 3 * MIN],
+    ]);
+    // One slot: `a` when the running one ends (5 min after it started), `b` 2 min after.
+    expect(estimateStarts([running, a, b], [new LocalTarget()], usual, MIN)).toEqual(
+      new Map([
+        [a.id, 5 * MIN],
+        [b.id, 7 * MIN],
+      ]),
+    );
+    // Two slots: `a` at once, `b` when the first of the two ends.
+    expect(estimateStarts([running, a, b], [new LocalTarget({ slots: 2 })], usual, MIN)).toEqual(
+      new Map([
+        [a.id, MIN],
+        [b.id, 3 * MIN],
+      ]),
+    );
+  });
+
+  it("end a running job past its usual time now, and give none after a job with no usual time", () => {
+    const overdue = at(job(["local"], 1, "running", "local"), { startedAt: 0 });
+    const next = job(["local"]);
+    const unknown = job(["local"]);
+    const last = job(["local"]);
+    const usual = new Map([
+      [overdue.id, MIN],
+      [next.id, MIN],
+      [last.id, MIN],
+    ]);
+    expect(estimateStarts([overdue, next, unknown, last], [new LocalTarget()], usual, 10 * MIN)).toEqual(
+      new Map([
+        [next.id, 10 * MIN],
+        [unknown.id, 11 * MIN],
+      ]),
+    );
+    // A running job with no usual time: nothing after it.
+    const busy = job(["local"], 1, "running", "local");
+    expect(estimateStarts([busy, next], [new LocalTarget()], usual, 0)).toEqual(new Map());
+    // Nothing waits: nothing to say.
+    expect(estimateStarts([busy], [new LocalTarget()], usual, 0)).toEqual(new Map());
+  });
+
+  it("follow locks: a job that names a running job's lock starts when it ends, though a slot is free", () => {
+    const holder = { ...job(["local"], 1, "running", "local"), startedAt: 0, locks: ["db"] };
+    const waits = { ...job(["local"]), locks: ["db"] };
+    const usual = new Map([
+      [holder.id, 4 * MIN],
+      [waits.id, MIN],
+    ]);
+    expect(estimateStarts([holder, waits], [new LocalTarget({ slots: 2 })], usual, 0)).toEqual(
+      new Map([[waits.id, 4 * MIN]]),
+    );
   });
 });

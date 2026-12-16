@@ -160,6 +160,34 @@ describe("towerline status", () => {
     expect((await towerline("ls")).out).toContain(", for the lock web:db, held by web › database");
   });
 
+  it("says a running job's usual time and about when it ends, and about when a waiting one starts", async () => {
+    agent = startAgent({ dir });
+    for (let i = 0; i < 3; i++) {
+      const run = await submit();
+      await run.next();
+      await run.end(0);
+    }
+    const running = await submit();
+    await running.next();
+    const waiting = await submit();
+    await agent.queue.idle();
+    const text = (await towerline("status", running.job.id)).out;
+    expect(text).toMatch(
+      /\nstate {6}running, for \d+ s, (about \d+ s left|longer than usual \(\d+ s\))\nusually {4}\d+ s\n/,
+    );
+    const json = JSON.parse((await towerline("status", running.job.id, "--json")).out).job;
+    expect(json.usualMs).toBeGreaterThanOrEqual(0);
+    expect(json.endsAt).toBe(json.startedAt + json.usualMs);
+    const queued = JSON.parse((await towerline("status", waiting.job.id, "--json")).out).job;
+    expect(queued.startsAt).toBeGreaterThan(0);
+    expect((await towerline("status", waiting.job.id)).out).toMatch(
+      /\nstate {6}waiting, for \d+ s, starts (in about \d+ s|about now)\n/,
+    );
+    const ls = JSON.parse((await towerline("ls", "--json")).out);
+    expect(ls.recent).toHaveLength(3);
+    expect(ls.targets[0].running[0].usualMs).toBe(json.usualMs);
+  });
+
   it("says when no job, or several, are named so", async () => {
     expect(await towerline("status", "nope")).toEqual({
       code: 1,

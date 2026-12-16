@@ -267,6 +267,16 @@ export class Queue {
     return this.#store.history(since);
   }
 
+  /** The run times of a project's job (its name) that passed and ended at or after `since`. */
+  passedTimes(project: string, name: string, since: number): number[] {
+    return this.#store.passedTimes(project, name, since);
+  }
+
+  /** The last `n` jobs that ended, newest first. */
+  recent(n: number): Job[] {
+    return this.#store.recent(n);
+  }
+
   /** Deletes the jobs that ended before `before`. Says how many. */
   prune(before: number): number {
     return this.#store.prune(before);

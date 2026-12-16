@@ -19,17 +19,28 @@ icon: "1·2" · Towerline: 1 running, 2 waiting
   ---
   local: 1 of 2 slots in use
   web › e2e
-      running for 1 min 59 s on local · fix/login #12
+      running for 1 min 59 s on local, about 4 min left · fix/login #12
       Open its log → open -t /Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log
       Cancel… (asks first) → towerline cancel jmxm8fcg7613925b0
   api › unit
-      waiting for 1 min 0 s, 1st in line
+      waiting for 1 min 0 s, starts in about 4 min, 1st in line
       (no log)
       Cancel → towerline cancel jmxm8fcot0cce706e
   cli › test
-      waiting for 50 s, 2nd in line, for the lock port:8787, held by web › e2e
+      waiting for 50 s, starts in about 6 min, 2nd in line, for the lock port:8787, held by web › e2e
       (no log)
       Cancel → towerline cancel jmxm8fd1a2b3c4d5e
+  ---
+  Lately
+  web › e2e
+      failed (exit 1) 1 h ago, ran 5 min 0 s
+      Open its log → open -t /Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log
+  api › unit
+      replaced 1 h ago
+      (no log)
+  web › e2e
+      passed 2 h ago, ran 2 min 20 s
+      (no log)
   ---
   Quit Towerline's menu bar icon
 

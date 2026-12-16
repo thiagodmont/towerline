@@ -244,6 +244,25 @@ export class Store {
     return rows.map(toJob);
   }
 
+  /** The run times of a project's job (its name) that passed and ended at or after `since`. */
+  passedTimes(project: string, name: string, since: number): number[] {
+    const rows = this.#db
+      .query(
+        `select ended_at - started_at as ran from jobs
+          where project = $project and name = $name and state = 'passed' and ended_at >= $since and started_at is not null`,
+      )
+      .all({ project, name, since }) as { ran: number }[];
+    return rows.map((r) => r.ran);
+  }
+
+  /** The last `n` jobs that ended, newest first. */
+  recent(n: number): Job[] {
+    const rows = this.#db
+      .query(`select ${COLUMNS} from jobs where ended_at is not null order by ended_at desc, seq desc limit $n`)
+      .all({ n }) as Row[];
+    return rows.map(toJob);
+  }
+
   /** Deletes the jobs that ended before `before` (ms since the epoch). Says how many. */
   prune(before: number): number {
     return this.#db.query("delete from jobs where ended_at < $before").run({ before }).changes;

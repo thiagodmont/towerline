@@ -117,3 +117,12 @@ export const history: Job[] = [
   }),
   ...jobs,
 ];
+
+/** When the `ls` sample was taken: two minutes after the running job started (the menu bar's tests draw it then). */
+export const lsAt = 1_800_000_180_000;
+
+/** What the agent said beyond the jobs then: each one's usual time, and the jobs that ended lately, newest first. */
+export const lsExtra = {
+  usual: { jmxm8fcg7613925b0: 360_000, jmxm8fcot0cce706e: 120_000, jmxm8fd1a2b3c4d5e: 60_000 },
+  recent: [history[3], history[4], history[2]] as Job[],
+};
