@@ -97,9 +97,10 @@ describe("towerline import", () => {
     }
     // A name the listing doesn't take for a workflow (`.YML`), but a Mac's file system takes for `ci.yml`: refused.
     writeFileSync(join(workflows, "ci.YML"), "not a workflow");
+    // Whether this file system takes `ci.yml` for `ci.YML` (a Mac's, by default), asked before the import makes one.
+    const caseless = existsSync(join(workflows, "ci.yml"));
     const clash = await towerline(sys(), "import", ".github/workflows/ci.yml");
-    // Whether this file system takes `ci.yml` for `ci.YML` (a Mac's, by default).
-    if (existsSync(join(workflows, "ci.yml"))) {
+    if (caseless) {
       expect(clash.code).toBe(1);
       expect(clash.err).toContain(".towerline/workflows/ci.yml is there already");
       expect(readFileSync(join(workflows, "ci.YML"), "utf8")).toBe("not a workflow");
