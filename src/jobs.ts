@@ -108,6 +108,12 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
 /** Each job's result and outputs, for the `needs` of those after it. */
 type Needs = StepsSpec["needs"];
 
+/** A job's `strategy`, read. */
+interface Strategy {
+  failFast: boolean;
+  maxParallel: number;
+}
+
 /**
  * `towerline run --job <workflow>/<job>`: the job, and those it needs before it, each matrix entry a job of the queue
  * that runs the steps here (`towerline steps`), in the repository's root. Exits with the first failing one's code.
@@ -155,23 +161,36 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
             : "success";
       const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
       const scope: Scope = { contexts, status, workspace: root };
-      // A needed job that didn't pass skips this one, as GitHub's default `if: success()` does.
-      const go = truthy(evaluate(condition(job.if), scope));
-      if (!go) {
-        say(
-          `${job.key}: skipped (${job.if === undefined ? "a job it needs didn't pass" : `its if: ${job.if.trim()}`})`,
+      let entries: Entry[];
+      let strategy: Strategy;
+      try {
+        // A needed job that didn't pass skips this one, as GitHub's default `if: success()` does.
+        if (!truthy(evaluate(condition(job.if), scope))) {
+          say(
+            `${job.key}: skipped (${job.if === undefined ? "a job it needs didn't pass" : `its if: ${job.if.trim()}`})`,
+          );
+          results[job.id] = { result: "skipped", outputs: {} };
+          continue;
+        }
+        const runsOn = field(job.token, "runs-on");
+        entries = entriesHere(
+          matrixOf(job, scope),
+          (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
+          sys.platform,
         );
-        results[job.id] = { result: "skipped", outputs: {} };
+        const given = field(job.token, "strategy");
+        strategy = {
+          failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),
+          maxParallel: Number(valueOf(field(given, "max-parallel"), scope) ?? entries.length) || entries.length,
+        };
+      } catch (error) {
+        // Its if, matrix or strategy can't be read (a needed job's output that isn't there): it fails, saying why.
+        say(`${job.key}: can't run: ${(error as Error).message}`);
+        results[job.id] = { result: "failure", outputs: {} };
+        failed ??= 1;
         continue;
       }
-      const runsOn = field(job.token, "runs-on");
-      const entries = entriesHere(
-        matrixOf(job, scope),
-        (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
-        sys.platform,
-      );
-      const strategy = field(job.token, "strategy");
-      const failFast = truthy(valueOf(field(strategy, "fail-fast"), scope) ?? true);
+      const failFast = strategy.failFast;
       let result: JobResult = "success";
       let outputs: Record<string, string> = {};
       for (const [index, entry] of entries.entries()) {
@@ -185,6 +204,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           entry,
           index,
           entries.length,
+          strategy,
           needs,
           github,
           inputs,
@@ -217,6 +237,7 @@ async function runEntry(
   entry: Entry,
   index: number,
   total: number,
+  strategy: Strategy,
   needs: Needs,
   github: Record<string, Value>,
   inputs: Record<string, Value>,
@@ -227,10 +248,6 @@ async function runEntry(
   dir: string,
   background: Background | undefined,
 ): Promise<{ result: JobResult; outputs: Record<string, string>; code: number }> {
-  const strategy = field(job.token, "strategy");
-  const scope: Scope = { contexts: { github, inputs, vars: {}, needs }, status: "success", workspace: sys.cwd };
-  const failFast = truthy(valueOf(field(strategy, "fail-fast"), scope) ?? true);
-  const maxParallel = Number(valueOf(field(strategy, "max-parallel"), scope) ?? total) || total;
   const result = join(temp, `${job.id}-${index}.result.json`);
   const spec: StepsSpec = {
     file: job.workflow.file,
@@ -239,7 +256,12 @@ async function runEntry(
     needs,
     github: { ...github, job: job.id },
     inputs,
-    strategy: { "fail-fast": failFast, "job-index": index, "job-total": total, "max-parallel": maxParallel },
+    strategy: {
+      "fail-fast": strategy.failFast,
+      "job-index": index,
+      "job-total": total,
+      "max-parallel": strategy.maxParallel,
+    },
     result,
   };
   const specFile = join(temp, `${job.id}-${index}.json`);

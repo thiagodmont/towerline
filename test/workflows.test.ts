@@ -105,6 +105,11 @@ describe("the workflows", () => {
     expect(repoRoot("/")).toBeUndefined();
   });
 
+  it("count the workflow's env as each job's: a secret there blocks them", () => {
+    write("s.yml", "on: push\nenv:\n  T: ${{ secrets.T }}\njobs:\n  x:\n    runs-on: y\n    steps: [{run: echo}]\n");
+    expect(readWorkflows(dir)[0]?.jobs[0]?.blockers).toEqual(["the secret `T`"]);
+  });
+
   it("take a project's actions as known", () => {
     write("x.yml", "on: push\njobs:\n  x:\n    runs-on: y\n    steps:\n      - uses: acme/thing@v1\n");
     expect(readWorkflows(dir)[0]?.jobs[0]?.blockers).toEqual(["the action `acme/thing@v1`"]);

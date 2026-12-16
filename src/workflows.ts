@@ -177,7 +177,8 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>)
     job.blockers.push(`services (${names.join(", ")}): Towerline runs no containers`);
   }
   if (token.find("container") !== undefined) job.blockers.push("a container: Towerline runs no containers");
-  const secrets = new Set(secretsIn(token.find("env")));
+  // The workflow's env is every job's: a secret there is the job's too.
+  const secrets = new Set([...secretsIn(field(job.workflow.root, "env")), ...secretsIn(token.find("env"))]);
   const steps = token.find("steps");
   if (steps !== undefined && isSequence(steps)) {
     for (let i = 0; i < steps.count; i++) {

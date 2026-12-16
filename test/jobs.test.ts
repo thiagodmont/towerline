@@ -104,6 +104,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: echo never > never
+  bad-matrix:
+    needs: changes
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: \${{ fromJSON(needs.changes.outputs.missing) }}
+    steps:
+      - run: echo never > never
   services:
     runs-on: ubuntu-latest
     services:
@@ -119,9 +127,9 @@ describe("towerline jobs", () => {
     const { sys } = machine();
     const text = await towerline(sys, "jobs");
     expect(text.code).toBe(0);
-    expect(text.out).toContain("ci/changes   runs here\n");
-    expect(text.out).toContain("ci/test      runs here · needs changes\n");
-    expect(text.out).toContain("ci/services  can't run here: services (db): Towerline runs no containers\n");
+    expect(text.out).toMatch(/^ci\/changes +runs here\n/m);
+    expect(text.out).toMatch(/^ci\/test +runs here · needs changes\n/m);
+    expect(text.out).toMatch(/^ci\/services +can't run here: services \(db\): Towerline runs no containers\n/m);
     const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
     expect(json).toMatchObject({ schema: 1, root: repo, problems: [] });
     expect(json.jobs[1]).toEqual({
@@ -210,6 +218,16 @@ describe("towerline run --job", () => {
     expect(skipped.code).toBe(0);
     expect(skipped.err).toContain("ci/pr-only: skipped (its if: github.event_name == 'pull_request')");
     expect(skipped.err).toContain("ci/pr-only was skipped: nothing ran");
+  });
+
+  it("fails a job whose matrix can't be read, saying why, rather than stopping in the middle", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    const { sys } = machine();
+    const ended = await towerline(sys, "run", "--job", "ci/bad-matrix");
+    expect(ended.code).toBe(1);
+    expect(ended.err).toContain("towerline run: ci/bad-matrix: can't run:");
+    expect(existsSync(join(repo, "never"))).toBe(false);
   });
 
   it("says what keeps it from running: no repository, its settings, no such job, what it needs, --detach", async () => {
