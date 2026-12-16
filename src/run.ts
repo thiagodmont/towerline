@@ -231,6 +231,9 @@ export class Background {
   #lastSaid = "it ended";
   /** Its job, once queued. */
   #job: Job | undefined;
+  /** A `--job` run's: its entries come one by one, and the one that failed first is the one said. */
+  #units = false;
+  #failed: Job | undefined;
   readonly io: Io;
 
   constructor(ready: string, dir: string) {
@@ -263,16 +266,24 @@ export class Background {
 
   /** The next job of a `--job` run comes: its queueing is its own, not the last one's queued again. */
   next(): void {
+    this.#units = true;
     this.#job = undefined;
+  }
+
+  /** The entry queued last failed: a `--job` run's exit code is its, so the notice names it. */
+  failed(): void {
+    this.#failed ??= this.#job;
   }
 
   /** Says on the desktop that its job, which was queued, didn't pass: it ended with `code`. */
   async notify(code: number, sys: System, dir: string): Promise<void> {
-    if (this.#job === undefined || code === 0) return;
+    // A `--job` run that failed before an entry did (one it couldn't read) has none to name: its log says why.
+    const job = this.#units ? this.#failed : this.#job;
+    if (job === undefined || code === 0) return;
     // Canceled (by its user, or replaced by a newer run) is no failure: how it ended is the agent's to say. A command
     // that a SIGTERM no one sent through Towerline stopped failed, and is said.
-    if ((await endOf(dir, this.#job.id)) === "canceled") return;
-    await sys.notify("Towerline", `${title(this.#job)} failed (exit ${code}): towerline logs ${this.#job.id}`);
+    if ((await endOf(dir, job.id)) === "canceled") return;
+    await sys.notify("Towerline", `${title(job)} failed (exit ${code}): towerline logs ${job.id}`);
   }
 
   /** It ended, with `code`: when its job was never queued, why, to the run that started it. */

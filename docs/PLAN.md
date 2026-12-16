@@ -433,7 +433,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   `needs`, a matrix or expressions. A key it doesn't know is an error. The machine's settings stay in `config.json`.
 - **Read with GitHub's own parser and evaluator** (`@actions/workflow-parser`, `@actions/expressions`, the first
   runtime dependencies): a workflow GitHub would refuse is refused, and `${{ }}` means what it means there.
-  `success()`, `failure()`, `cancelled()`, `always()` and `hashFiles` are Towerline's to give.
+  `success()`, `failure()`, `cancelled()`, `always()` and `hashFiles` are Towerline's to give (`hashFiles` to steps
+  only, as GitHub: a job's `if:` or matrix that uses it fails, saying so).
 - **`towerline run --job <workflow>/<job>`**: the job, after those it `needs` (and theirs), in order. Each matrix
   entry is a job of the queue, named `<workflow>/<job>` and its values (`ci/test (macos-latest, 20)`), which waits for
   a slot like any run, then runs `towerline steps` (its steps, here, in the repository's root) as its command: its

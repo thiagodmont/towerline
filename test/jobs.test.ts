@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -146,6 +146,15 @@ jobs:
           - n: 1
     steps:
       - run: echo "\${{ vars.REGION }}" > never
+  where:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "\${{ github.workspace }}" > where
+  hashy:
+    if: hashFiles('*.md') != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo never > never
   split:
     runs-on: \${{ matrix.os }}
     strategy:
@@ -278,6 +287,18 @@ describe("towerline run --job", () => {
     expect(none.code).toBe(0);
     expect(none.err).toContain("more/none: skipped (its matrix's `exclude` leaves no entry)");
     expect(none.err).toContain("more/none: note: it reads the repository variable `REGION`, empty here");
+  });
+
+  it("gives its steps their workspace, and a job's if no hashFiles, as GitHub does", async () => {
+    agent = startAgent({ dir: home });
+    workflow(MORE, "more.yml");
+    const { sys } = machine();
+    expect((await towerline(sys, "run", "--job", "more/where")).code).toBe(0);
+    expect(readFileSync(join(repo, "where"), "utf8")).toBe(`${realpathSync(repo)}\n`);
+    const hashy = await towerline(sys, "run", "--job", "more/hashy");
+    expect(hashy.code).toBe(1);
+    expect(hashy.err).toContain("more/hashy: can't run:");
+    expect(hashy.err).toContain("`hashFiles` is a step's");
   });
 
   it("numbers the entries it runs here among all the job's, as GitHub does", async () => {
