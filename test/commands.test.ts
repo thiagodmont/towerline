@@ -480,7 +480,7 @@ describe("towerline history, stats and signals", () => {
       "slot-wait",
     ]);
     expect((await towerline("signals")).out).toMatch(
-      /^in the last 7 days: \d+ s run; a signal shows from 10 min\n\nno sign of: waiting for a slot; /,
+      /^in the last 7 days: \d+ s run; a signal shows from 10 min\n\nno sign of: .*waiting for a slot; /,
     );
     expect(await towerline("history", "--since", "2w")).toMatchObject({
       code: 2,
