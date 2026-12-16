@@ -5,7 +5,7 @@ icon: - · Towerline: nothing runs or waits
   local: 0 of 2 slots in use
   Nothing runs or waits
   ---
-  Open dashboard → towerline dashboard
+  Open dashboard → towerline dashboard --no-start
   ---
   Quit Towerline's menu bar icon
 
@@ -44,7 +44,7 @@ icon: "1·2" · Towerline: 1 running, 2 waiting
       passed 2 h ago, ran 2 min 20 s
       (no log)
   ---
-  Open dashboard → towerline dashboard
+  Open dashboard → towerline dashboard --no-start
   ---
   Quit Towerline's menu bar icon
 
@@ -80,6 +80,6 @@ icon: "2·1" · Towerline: 2 running, 1 waiting
       (no log)
       Cancel → towerline cancel j3
   ---
-  Open dashboard → towerline dashboard
+  Open dashboard → towerline dashboard --no-start
   ---
   Quit Towerline's menu bar icon

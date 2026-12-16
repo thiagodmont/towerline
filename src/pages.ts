@@ -1,4 +1,4 @@
-import { ago, bytes, type HistoryJob, type HistoryView, percent, title } from "./history.ts";
+import { ago, bytes, type HistoryJob, type HistoryView, percent, title, trendText } from "./history.ts";
 import type { Job } from "./model.ts";
 import { duration } from "./run.ts";
 import type { LsJob, LsView, StatusJob } from "./views.ts";
@@ -153,12 +153,6 @@ function liveRow(job: LsJob, now: number): Html {
   return html`<tr><td>${badge({ state: job.state, exitCode: null })}</td><td>${jobLink(job)}</td><td>${madeFor(job)}</td><td>${since}</td><td class="quiet">${estimate}${
     job.waitsFor === null ? "" : ` · ${lockText(job.waitsFor)}`
   }</td></tr>`;
-}
-
-/** How the p50 changed, in words: "25% slower than", "as fast as". */
-function trendText(change: number): string {
-  const pct = Math.round(Math.abs(change) * 100);
-  return pct === 0 ? "as fast as" : `${pct}% ${change > 0 ? "slower" : "faster"} than`;
 }
 
 /** The lock a job waits for, and who holds it or is ahead for it: "for the lock port:8787, held by web › e2e". */

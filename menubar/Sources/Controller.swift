@@ -181,7 +181,8 @@ final class Controller: NSObject, NSMenuDelegate {
   /// The dashboard in the browser: `towerline dashboard` asks the agent for it and opens it. When it can't (it failed,
   /// or it said something: it couldn't start the browser), it says why, with the address to open by hand.
   @objc func openDashboard() {
-    let command = towerline + ["dashboard"]
+    // Never starting an agent: the menu starts none, and what it shows may be older than the agent's leaving.
+    let command = towerline + ["dashboard", "--no-start"]
     DispatchQueue.global(qos: .userInitiated).async {
       let answer = run(command)
       if answer.code == 0 && answer.err.isEmpty { return }

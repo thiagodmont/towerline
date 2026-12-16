@@ -530,7 +530,7 @@ describe("towerline dashboard", () => {
     expect(opened[0]?.[0]).toBe("open");
     expect(opened[0]?.[1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#ticket=[0-9a-f]{64}$/);
     // Only printed; and the same address while the agent runs.
-    expect(await towerline("dashboard", "--no-open")).toEqual({ code: 0, out: first.out, err: "" });
+    expect(await towerline("dashboard", "--no-open", "--no-start")).toEqual({ code: 0, out: first.out, err: "" });
     expect(opened).toHaveLength(1);
     // Elsewhere with xdg-open, and it says when that fails.
     sys = { ...sys, platform: "linux" };
@@ -552,7 +552,13 @@ describe("towerline dashboard", () => {
   it("refuses an option it doesn't know, and says an older agent must restart", async () => {
     expect(await towerline("dashboard", "--port", "1")).toMatchObject({
       code: 2,
-      err: "towerline dashboard: unknown option `--port`; usage: towerline dashboard [--no-open]\n",
+      err: "towerline dashboard: unknown option `--port`; usage: towerline dashboard [--no-open] [--no-start]\n",
+    });
+    // The menu bar's: no agent, none started.
+    expect(await towerline("dashboard", "--no-start")).toEqual({
+      code: 1,
+      out: "",
+      err: "towerline dashboard: no agent runs: the dashboard is the agent's (`towerline agent` starts one)\n",
     });
     let status = 404;
     const server = Bun.serve({

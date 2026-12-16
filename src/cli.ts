@@ -39,7 +39,7 @@ Usage:
   towerline signals [--project P] [--since 7d] [--json] the patterns that cost time: waiting for a slot or a
                                                         lock, flaky runs, the same commit passed again, runs
                                                         canceled (or replaced) after half their usual time
-  towerline dashboard [--no-open]                       the dashboard in the browser: runs, a run's log and
+  towerline dashboard [--no-open] [--no-start]          the dashboard in the browser: runs, a run's log and
                                                         timeline (its address, with its key, on stdout)
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)

@@ -370,19 +370,24 @@ export function parseReport(name: ReportName, args: readonly string[]): ReportOp
 }
 
 /**
- * `towerline dashboard [--no-open]`: the dashboard's address, from the agent (which starts it when first asked, and
- * is started itself when none runs), opened in the browser. Its key is in the address, after `#`.
+ * `towerline dashboard [--no-open] [--no-start]`: the dashboard's address, from the agent (which starts it when first
+ * asked, and is started itself when none runs, but with `--no-start`: the menu bar's, which starts no agent), opened
+ * in the browser. Its key is in the address, after `#`.
  */
 export async function dashboard(args: readonly string[], io: Io, sys: System): Promise<number> {
-  const unknown = args.find((arg) => arg !== "--no-open");
+  const unknown = args.find((arg) => arg !== "--no-open" && arg !== "--no-start");
   if (unknown !== undefined) {
-    io.err(`towerline dashboard: unknown option \`${unknown}\`; usage: towerline dashboard [--no-open]\n`);
+    io.err(`towerline dashboard: unknown option \`${unknown}\`; usage: towerline dashboard [--no-open] [--no-start]\n`);
     return EXIT.usage;
   }
   const dir = folder(sys.env, sys.platform, sys.home);
   try {
-    await ensureAgent(dir, { self: sys.self, start: starter(sys) });
     const client = new AgentClient(paths(dir).socket);
+    if (!args.includes("--no-start")) await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    else if ((await client.info()) === undefined) {
+      io.err("towerline dashboard: no agent runs: the dashboard is the agent's (`towerline agent` starts one)\n");
+      return EXIT.error;
+    }
     const res = await client.request("POST", "/v1/dashboard", undefined, AbortSignal.timeout(10_000));
     if (res.status === 404) {
       const version = (await client.info())?.version ?? "an older one";

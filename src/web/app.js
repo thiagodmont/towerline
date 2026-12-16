@@ -86,7 +86,7 @@ function follow(id) {
   logNote.textContent = "";
   logPart.hidden = id === null;
   if (id === null) return;
-  const state = { id, next: null, decoder: new TextDecoder(), timer: undefined };
+  const state = { id, next: null, decoder: new TextDecoder(), timer: undefined, note: "" };
   following = state;
   const step = async () => {
     if (following !== state) return;
@@ -104,10 +104,11 @@ function follow(id) {
         if (res.status !== 404) state.timer = setTimeout(step, LOG_MS * 5);
         return;
       }
-      logNote.textContent = "";
+      // Its first answer was its last part: said for as long as the log is shown, an error's message gone.
       if (state.next === null && res.headers.get("x-log-from") !== "0") {
-        logNote.textContent = "Its last part: towerline logs shows all of it.";
+        state.note = "Its last part: towerline logs shows all of it.";
       }
+      logNote.textContent = state.note;
       const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
       log.append(state.decoder.decode(new Uint8Array(await res.arrayBuffer()), { stream: true }));
       if (atEnd) log.scrollTop = log.scrollHeight;

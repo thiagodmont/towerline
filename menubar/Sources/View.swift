@@ -276,7 +276,7 @@ func describe(_ shown: Shown, now: Double) -> String {
     switch entry {
     case .info(let text): out.append("  \(text)")
     case .separator: out.append("  ---")
-    case .dashboard: out.append("  Open dashboard → towerline dashboard")
+    case .dashboard: out.append("  Open dashboard → towerline dashboard --no-start")
     case .quit: out.append("  Quit Towerline's menu bar icon")
     case .job(let job):
       out.append("  \(job.title)")

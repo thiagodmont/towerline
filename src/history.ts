@@ -314,7 +314,8 @@ export function stretchText(ms: number): string {
   return duration(ms);
 }
 
-function trendText(change: number): string {
+/** How a p50 changed, in words: "25% slower than", "as fast as". */
+export function trendText(change: number): string {
   const pct = Math.round(Math.abs(change) * 100);
   return pct === 0 ? "as fast as" : `${pct}% ${change > 0 ? "slower" : "faster"} than`;
 }

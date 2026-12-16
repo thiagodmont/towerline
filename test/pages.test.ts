@@ -61,8 +61,10 @@ describe("the runs page", () => {
       historyAt,
     );
     const estimated = runsPage(waiting, empty, { since: "7d" }, [], historyAt).text;
-    expect(estimated).toMatch(/about \d+ min \d+ s left/);
-    expect(estimated).toMatch(/starts in about \d+ min \d+ s/);
+    // e2e started 59 min ago and usually takes 150 min; unit starts when it ends, then test (after unit's minute).
+    expect(estimated).toContain(">about 91 min 1 s left<");
+    expect(estimated).toContain(">starts in about 91 min 1 s<");
+    expect(estimated).toContain(">starts in about 92 min 1 s · for the lock port:8787, held by web › e2e<");
     expect(runsPage(lsView(info, jobs, {}, historyAt), empty, { since: "7d" }, [], historyAt).text).toContain(
       "#2 in line",
     );
