@@ -2,10 +2,15 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.7.0
 
-Upgrading from 0.6.0: the agent's state moves to a newer schema (`dirty`), so going back to 0.6.0 means starting with an
-empty queue and no job history (`state.db` moved away).
+Signals and a dashboard: the patterns in the queue's history that cost time, and pages of what the agent keeps (runs, a
+run's log, the queue over a stretch, performance and the signals) in the browser.
+
+Upgrading from 0.6.0: the agent restarts into the new version on its own once nothing runs or waits (if it says it is
+another version than the CLI, `towerline agent restart`). Its state moves to a newer schema (`dirty`), so going back to
+0.6.0 means starting with an empty queue and no job history (`state.db` moved away). The menu bar shows Open dashboard
+once its helper is started again (`towerline menu --stop`, then `towerline menu`).
 
 - `towerline signals [--project P] [--since 7d] [--json]`: the patterns in the jobs the agent keeps that cost time, most
   time first. Waiting for a slot (and, for waits an agent of 0.6.0 or later read the machine's load in, how busy it was
@@ -22,12 +27,12 @@ empty queue and no job history (`state.db` moved away).
   waits, then the jobs that ended, by project, job, state and stretch) and a run (its fields, its wait and run as a
   timeline, what ran while it waited, its log followed while it runs). The queue over a stretch (each target's slots as
   lanes, its jobs on the first lanes free when they started, since jobs don't say which slot they had; more lanes when
-  more ran at once than the slots now; times in the agent's time zone; and how many waited), performance (each job's `stats`, and a line of its run times) and the
-  signals (for a wait for a slot, how busy the machine was is unknown unless an agent of 0.6.0 or later read it). The agent serves them on 127.0.0.1 only, from the first time it is asked, behind a key that is new each time
-  it starts and that the browser sends in a header, never in an address (the browser is opened with a ticket for it,
-  good once for a minute); it only reads. `--no-start` starts no agent. The menu bar has Open dashboard while an agent
-  runs (`--no-start`) (a menu bar icon that runs keeps the old helper: `towerline menu --stop`, then `towerline menu`,
-  has it).
+  more ran at once than the slots now; times in the agent's time zone; and how many waited), performance (each job's
+  `stats`, and a line of its run times) and the signals (each with the runs it counts; for a wait for a slot, how busy
+  the machine was is unknown unless an agent of 0.6.0 or later read it). The agent serves them on 127.0.0.1 only, from
+  the first time it is asked, behind a key that is new each time it starts and that the browser sends in a header, never
+  in an address (the browser is opened with a ticket for it, good once for a minute); it only reads. `--no-start`
+  starts no agent. The menu bar has Open dashboard while an agent runs (`--no-start`).
 - API v1: `POST /v1/dashboard` (its address, with its key, and one with a ticket), and `GET /v1/jobs/{id}/log` (its end,
   or from a byte).
 
