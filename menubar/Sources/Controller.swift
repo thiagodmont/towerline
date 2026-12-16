@@ -8,6 +8,8 @@ final class Controller: NSObject, NSMenuDelegate {
   let folder: String
   /** The version of the Towerline that started it, for `menubar.json`. */
   let version: String
+  /// The icon it is started in place of (its pid): stopped once this one runs.
+  let replacing: Int32?
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   let menu = NSMenu()
   var shown: Shown = .problem("Asking Towerline…")
@@ -20,10 +22,11 @@ final class Controller: NSObject, NSMenuDelegate {
   var couldntFor: String?
   var lock: Int32 = -1
 
-  init(towerline: [String], folder: String, version: String) {
+  init(towerline: [String], folder: String, version: String, replacing: Int32? = nil) {
     self.towerline = towerline
     self.folder = folder
     self.version = version
+    self.replacing = replacing
   }
 
   /// Shows the icon, unless another already does for this folder: then this one quits. The one that draws says so
@@ -34,7 +37,19 @@ final class Controller: NSObject, NSMenuDelegate {
       say("can't open \(folder)/menubar.lock: \(String(cString: strerror(errno)))")
       exit(1)
     }
-    if flock(lock, LOCK_EX | LOCK_NB) != 0 {
+    if let old = replacing {
+      // It runs: the icon it replaces can go, and this one takes the lock once it has (10 s at most).
+      kill(old, SIGTERM)
+      var held = flock(lock, LOCK_EX | LOCK_NB) == 0
+      for _ in 0..<100 where !held {
+        usleep(100_000)
+        held = flock(lock, LOCK_EX | LOCK_NB) == 0
+      }
+      if !held {
+        say("the icon it replaces (pid \(old)) didn't go: leaving")
+        exit(1)
+      }
+    } else if flock(lock, LOCK_EX | LOCK_NB) != 0 {
       say("another icon is drawn for \(folder): leaving")
       exit(0)
     }

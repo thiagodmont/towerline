@@ -21,7 +21,7 @@ let procs: Map<number, string>;
 
 /**
  * A Mac on Towerline's folder `dir`, whose `ps` says pid 7 is `comm` (the helper `menubar.json` may name). A started
- * helper is pid 4242, and stays unless `stays` is false; a killed one goes unless `goes` is false.
+ * helper is pid 4242, and stays unless `stays` is false; a killed one goes.
  */
 function mac(comm = HELPER, change: Partial<System> = {}): System {
   procs = new Map(comm === "" ? [] : [[7, comm]]);
@@ -43,7 +43,7 @@ async function towerline(
   args: string[],
   started: unknown[][] = [],
   killed: number[] = [],
-  { stays = true, goes = true } = {},
+  { stays = true } = {},
 ) {
   const said = { out: "", err: "" };
   const code = await menu(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys, {
@@ -58,7 +58,7 @@ async function towerline(
     },
     kill: (pid) => {
       killed.push(pid);
-      if (goes) procs.delete(pid);
+      procs.delete(pid);
     },
     waitMs: 100,
   });
@@ -89,21 +89,34 @@ describe("towerline menu", () => {
     expect((await towerline(mac(), [], started)).err).toBe("towerline menu: the icon is in the menu bar already\n");
     expect(started).toEqual([]);
     writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 7, version: "0.0.1" }));
+    // Not stopped here: the new one stops it once it runs, so one that doesn't start leaves it drawing.
     const killed: number[] = [];
     const { err } = await towerline(mac(`/x/${HELPER}`), [], started, killed);
     expect(err).toStartWith("towerline menu: replacing the icon of Towerline 0.0.1\n");
-    expect(killed).toEqual([7]);
+    expect(killed).toEqual([]);
     expect(started).toHaveLength(1);
+    expect((started[0] as [string, string[]])[1]).toEqual([
+      "--folder",
+      dir,
+      "--version",
+      VERSION,
+      "--replacing",
+      "7",
+      "--",
+      "/usr/local/bin/towerline",
+    ]);
   });
 
-  it("says when the one it replaces doesn't go, or the new one doesn't stay", async () => {
+  it("says when the new one doesn't come, and that the one it replaces draws meanwhile", async () => {
     writeFileSync(paths(dir).menubar, JSON.stringify({ pid: 7, version: "0.0.1" }));
     const started: unknown[][] = [];
-    expect(await towerline(mac(), [], started, [], { goes: false })).toMatchObject({
+    expect(await towerline(mac(), [], started, [], { stays: false })).toMatchObject({
       code: 1,
-      err: expect.stringContaining("the icon of Towerline 0.0.1 didn't go (pid 7)"),
+      err: expect.stringContaining(
+        "the icon didn't come to the menu bar (the icon of Towerline 0.0.1 draws until it does): see",
+      ),
     });
-    expect(started).toEqual([]);
+    expect(started).toHaveLength(1);
     expect(await towerline(mac(""), [], started, [], { stays: false })).toMatchObject({
       code: 1,
       err: expect.stringContaining("the icon didn't come to the menu bar: see"),

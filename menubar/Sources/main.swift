@@ -1,9 +1,10 @@
 // towerline-menubar: the icon `towerline menu` puts in the macOS menu bar (docs/PLAN.md › The menu bar). It only
 // draws: what it shows is what `towerline ls --json` says, and what its items do is a towerline command.
 //
-//   towerline-menubar --folder DIR --version V -- TOWERLINE…
+//   towerline-menubar --folder DIR --version V [--replacing PID] -- TOWERLINE…
 //                                                  the icon for Towerline's folder DIR, started by Towerline V,
-//                                                  calling towerline as TOWERLINE…
+//                                                  calling towerline as TOWERLINE…; in place of the icon PID, which
+//                                                  it stops once it runs
 //   towerline-menubar --describe NOW FILE…         the menus of the `ls --json` answers in the files, as text, at NOW
 import AppKit
 
@@ -19,9 +20,18 @@ if arguments.count >= 3, arguments[0] == "--describe", let now = Double(argument
   }
 }
 
-guard arguments.count >= 6, arguments[0] == "--folder", arguments[2] == "--version", arguments[4] == "--" else {
+var rest = arguments.count >= 4 ? Array(arguments.dropFirst(4)) : []
+var replacing: Int32?
+if rest.count >= 2, rest[0] == "--replacing", let pid = Int32(rest[1]), pid > 1 {
+  replacing = pid
+  rest = Array(rest.dropFirst(2))
+}
+guard arguments.count >= 4, arguments[0] == "--folder", arguments[2] == "--version", rest.count >= 2, rest[0] == "--"
+else {
   FileHandle.standardError.write(
-    Data("usage: towerline-menubar --folder DIR --version V -- TOWERLINE… (towerline menu starts it)\n".utf8))
+    Data(
+      "usage: towerline-menubar --folder DIR --version V [--replacing PID] -- TOWERLINE… (towerline menu starts it)\n"
+        .utf8))
   exit(2)
 }
 
@@ -31,6 +41,7 @@ guard CGSessionCopyCurrentDictionary() != nil else { exit(0) }
 let app = NSApplication.shared
 // No Dock icon and no menu of its own: only the status item.
 app.setActivationPolicy(.accessory)
-let controller = Controller(towerline: Array(arguments.dropFirst(5)), folder: arguments[1], version: arguments[3])
+let controller = Controller(
+  towerline: Array(rest.dropFirst()), folder: arguments[1], version: arguments[3], replacing: replacing)
 controller.start()
 app.run()
