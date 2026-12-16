@@ -19,9 +19,9 @@ ended lately.
   ran against its usual time (the median of its passed runs in the last 30 days), whether it was slow, and what ran
   while it waited. Above them: the p50, p90 and slowest of the passed runs, and the trend against the stretch before.
 - `towerline stats` gives one row for each project's job: runs, the share passed, the p50 and p90 of the passed runs,
-  the median wait (from queued to started) of those that started, the slowest passed run and the trend (or how many passed runs there were, in
-  the stretch or the one before, when too few for one). Then each project's minutes run and waited. Both have
-  `--json` (docs/samples), and start the agent when none runs.
+  the median wait (from queued to started) of those that started, the slowest passed run and the trend (or how many
+  passed runs there were, in the stretch or the one before, when too few for one). Then each project's minutes run
+  and waited. Both have `--json` (docs/samples), and start the agent when none runs.
 - `towerline ls`, `status` and the menu bar say about when a running job ends, and about when a waiting job starts
   (the queue run forward with the usual times, slots and locks); `status` says the usual time too. The menu lists the
   last 5 jobs that ended, with how they ended and their logs. `--json`: `usualMs`, `endsAt`, `startsAt`, and `recent`
