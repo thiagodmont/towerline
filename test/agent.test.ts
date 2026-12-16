@@ -718,6 +718,54 @@ describe("an agent leaving", () => {
     expect(seen.left).toBeUndefined();
   });
 
+  it("asks a new program that didn't run again, and restarts into it once it does", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    // Still being installed, or checked by macOS on its first start: it doesn't run the first two times.
+    let asked = 0;
+    const version = async () => (++asked <= 2 ? undefined : "9.9.9");
+    agent = startAgent({ dir: join(dir, "home"), checkMs: 5, watch: { program, everyMs: 5, version } });
+    const seen = watchLeft(agent);
+    writeFileSync(program, "upgraded");
+    await until(() => seen.left !== undefined);
+    expect(seen.left).toEqual({ restart: true });
+    expect(asked).toBe(3);
+  });
+
+  it("leaves a new program that doesn't run alone after asking it a few times, and says what to run", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    let asked = 0;
+    let says: string | undefined;
+    const version = async () => {
+      asked++;
+      return says;
+    };
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => void said.push(args.join(" "));
+    try {
+      agent = startAgent({ dir: join(dir, "home"), checkMs: 5, watch: { program, everyMs: 5, version, tries: 3 } });
+      client = new AgentClient(paths(join(dir, "home")).socket);
+      const seen = watchLeft(agent);
+      writeFileSync(program, "not for this machine");
+      await until(() => said.some((line) => line.includes("didn't run")));
+      await Bun.sleep(40);
+      expect(asked).toBe(3);
+      expect(said.filter((line) => line.includes("didn't run"))).toEqual([
+        `towerline agent: \`${program}\` changed, but didn't run when asked 3 times: staying as I am (once it runs, \`towerline agent restart\` starts it)`,
+      ]);
+      expect((await client.info())?.leaving).toBeNull();
+      // Changed again: asked again.
+      says = "9.9.9";
+      writeFileSync(program, "upgraded");
+      await until(() => seen.left !== undefined);
+      expect(asked).toBe(4);
+    } finally {
+      console.error = error;
+    }
+  });
+
   it("stays when its program goes away, or says its own version again", async () => {
     const program = join(dir, "towerline");
     writeFileSync(program, "old");

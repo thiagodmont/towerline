@@ -62,7 +62,15 @@ export interface Watch {
   everyMs?: number;
   /** The version the program there says, or nothing when it doesn't run (`programVersion`). */
   version?: (program: string) => Promise<string | undefined>;
+  /** How many looks a changed program that doesn't run is asked again on, before it is left alone (`UPGRADE_TRIES`). */
+  tries?: number;
 }
+
+/**
+ * How many looks (30 s apart: 5 minutes) a changed program that doesn't run is asked its version on: one still being
+ * installed, or that macOS is still checking on its first start, runs a moment later.
+ */
+export const UPGRADE_TRIES = 10;
 
 /** How a leaving agent leaves: to be started again (an upgrade, `agent restart`) or not (`agent install`). */
 export interface Left {
@@ -363,12 +371,15 @@ export function startAgent({
 
 /**
  * Looks at `watch.program` every `everyMs`: once it changed on disk and says a version other than this one, the agent
- * is to restart into it. A program that changed but doesn't run (half copied, or not for this machine) is left alone
- * until it changes again.
+ * is to restart into it. A program that changed but doesn't run (still being installed, or checked by macOS on its
+ * first start) is asked again on the next looks; after `tries` of them (half copied, or not for this machine) it is
+ * left alone until it changes again.
  */
 function watchProgram(watch: Watch, upgrade: (version: string | undefined, seen?: string) => void): { stop(): void } {
-  const { program, everyMs = 30_000, version = programVersion } = watch;
+  const { program, everyMs = 30_000, version = programVersion, tries = UPGRADE_TRIES } = watch;
   let seen = identity(program);
+  // The changed program that didn't run, and how many times it was asked.
+  let failing: { id: string; times: number } | undefined;
   let looking = false;
   const timer = setInterval(async () => {
     if (looking) return;
@@ -376,12 +387,29 @@ function watchProgram(watch: Watch, upgrade: (version: string | undefined, seen?
     try {
       const now = identity(program);
       if (now === seen) return;
-      seen = now;
-      const next = now === undefined ? undefined : await version(program);
-      if (next === undefined) {
-        console.error(`towerline agent: \`${program}\` changed, but doesn't run: staying as I am`);
+      if (now === undefined) {
+        // Gone: nothing to ask; one put there again is a change.
+        seen = now;
+        failing = undefined;
         upgrade(undefined);
-      } else if (next === VERSION) {
+        return;
+      }
+      const next = await version(program);
+      if (next === undefined) {
+        // Not into it, for now: the agent stays (an upgrade seen before is called off).
+        upgrade(undefined);
+        failing = failing?.id === now ? { id: now, times: failing.times + 1 } : { id: now, times: 1 };
+        if (failing.times < tries) return;
+        seen = now;
+        failing = undefined;
+        console.error(
+          `towerline agent: \`${program}\` changed, but didn't run when asked ${tries} times: staying as I am (once it runs, \`towerline agent restart\` starts it)`,
+        );
+        return;
+      }
+      seen = now;
+      failing = undefined;
+      if (next === VERSION) {
         upgrade(undefined);
       } else {
         console.error(`towerline agent: upgraded to ${next}: restarting into it once nothing runs or waits`);
