@@ -89,7 +89,8 @@ mkdirSync(join(main, "bin"), { recursive: true });
 copyFileSync(join(root, "npm", "towerline.js"), join(main, "bin", "towerline.js"));
 chmodSync(join(main, "bin", "towerline.js"), 0o755);
 copyFileSync(join(root, "LICENSE"), join(main, "LICENSE"));
-copyFileSync(join(root, "README.md"), join(main, "README.md"));
+// Its page on npm: how to install it from there, and where the rest is.
+copyFileSync(join(root, "npm", "README.md"), join(main, "README.md"));
 writeFileSync(join(main, "package.json"), `${JSON.stringify(npmMain(version, pkg.description), null, 2)}\n`);
 writeFileSync(join(dist, "release", "checksums.txt"), checksums(version, sums));
 writeFileSync(join(dist, "release", "towerline.rb"), formula(version, sums));

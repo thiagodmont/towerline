@@ -101,19 +101,27 @@ describe("on npm", () => {
         mkdirSync(pkg, { recursive: true });
         writeFileSync(
           join(pkg, "towerline"),
-          '#!/bin/sh\ntrap \'echo "got TERM"; exit 7\' TERM\necho "args: $*"\nif [ "$1" = wait ]; then while :; do sleep 0.05; done; fi\nexit "$1"\n',
+          '#!/bin/sh\ntrap \'echo "got TERM"; exit 7\' TERM\n[ "$1" = die ] && trap - TERM\necho "$# args"\nfor a in "$@"; do echo "[$a]"; done\nif [ "$1" = wait ] || [ "$1" = die ]; then while :; do sleep 0.05; done; fi\nexit "$1"\n',
         );
         chmodSync(join(pkg, "towerline"), 0o755);
         const ran = run("3", "two words");
         expect(await ran.exited).toBe(3);
-        expect(await new Response(ran.stdout).text()).toBe("args: 3 two words\n");
+        expect(await new Response(ran.stdout).text()).toBe("2 args\n[3]\n[two words]\n");
+        // Stopped once it has said its arguments (its loop runs): all it wrote, when it ended.
+        const stopped = async (mode: string) => {
+          const proc = run(mode);
+          const reader = proc.stdout.getReader();
+          let text = "";
+          while (!text.includes(`[${mode}]\n`)) text += new TextDecoder().decode((await reader.read()).value);
+          proc.kill("SIGTERM");
+          for (let next = await reader.read(); !next.done; next = await reader.read())
+            text += new TextDecoder().decode(next.value);
+          return { code: await proc.exited, signal: proc.signalCode, text };
+        };
         // SIGTERM passed on: the binary hears it and says how it ended.
-        const waiting = run("wait");
-        const out = waiting.stdout.getReader();
-        await out.read();
-        waiting.kill("SIGTERM");
-        expect(await waiting.exited).toBe(7);
-        expect(new TextDecoder().decode((await out.read()).value)).toBe("got TERM\n");
+        expect(await stopped("wait")).toMatchObject({ code: 7, text: "1 args\n[wait]\ngot TERM\n" });
+        // A binary that SIGTERM stops: the launcher ends by it too, as the binary did.
+        expect((await stopped("die")).signal).toBe("SIGTERM");
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
