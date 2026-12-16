@@ -1,0 +1,28 @@
+npm/README.md
+  s_e3e3edcd6b45d4::t_15fb88d505bc52 1-26
+scripts/build.ts
+  s_e3e3edcd6b45d4::t_15fb88d505bc52 92-93
+.github/workflows/release.yml
+  s_e3e3edcd6b45d4::t_15fb88d505bc52 27
+test/release.test.ts
+  s_e3e3edcd6b45d4::t_15fb88d505bc52 104,109,123
+  s_e3e3edcd6b45d4::t_b51b970a425e2b 110-120,122,124
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_15fb88d505bc52 7-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1640d59827cb7ce6aed62cbf3bb644f83bf7699c",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
