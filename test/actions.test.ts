@@ -63,6 +63,11 @@ describe("a tool's version", () => {
     expect(versionMatches("18", "20.11.0")).toBe(false);
     expect(versionMatches("lts/*", "20.11.0")).toBe(true);
     expect(versionMatches(">=18", "16.0.0")).toBe(true);
+    // Java 8 says 1.8.0; a 1.x asked for is still compared as written.
+    expect(versionMatches("8", "1.8.0")).toBe(true);
+    expect(versionMatches("11", "1.8.0")).toBe(false);
+    expect(versionMatches("1", "1.4.2")).toBe(true);
+    expect(versionMatches("1.8", "1.8.0")).toBe(true);
   });
 
   it("is read from the file a step names: package.json, go.mod, or the first line", () => {

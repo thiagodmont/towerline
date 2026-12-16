@@ -10,8 +10,9 @@ Each release's notes are its section here; the release workflow publishes them.
   repository's root: `run:` steps with their shell, folder, env, `if:`, `continue-on-error` and `timeout-minutes`;
   `GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH` and `GITHUB_STEP_SUMMARY`; `needs` and outputs; `hashFiles`. Actions
   come from a table: checkout, caches and artifacts are skipped, `setup-*` use the installed tool; `actions:` in
-  `.towerline/towerline.yml` adds a project's own. Services, containers, other actions, secrets and `sudo` aren't run,
-  by name. `github.event_name` is `workflow_dispatch` where the workflow has it. Steps see `TOWERLINE=1`.
+  `.towerline/towerline.yml` adds a project's own. Services, containers, reusable workflows, other actions, secrets
+  and `sudo` are refused: `towerline jobs` says what keeps each job from running, and a run that reaches one exits
+  125. `github.event_name` is `workflow_dispatch` where the workflow has it. Steps see `TOWERLINE=1`.
 - `towerline jobs [--json]`: the project's workflow jobs, and whether each runs here.
 
 - The menu bar icon gives way to the new version's after an upgrade: `towerline ls --json` says the version that

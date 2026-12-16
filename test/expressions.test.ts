@@ -82,6 +82,9 @@ describe("an expression", () => {
     expect(condition("${{ matrix.os == 'x' }}")).toBe("success() && ( matrix.os == 'x' )");
     expect(condition("always() && x")).toBe("always() && x");
     expect(condition("!cancelled()")).toBe("!cancelled()");
+    // Named in a string, it isn't called.
+    expect(condition("github.ref == 'always()'")).toBe("success() && (github.ref == 'always()')");
+    expect(condition("'it''s' && failure()")).toBe("'it''s' && failure()");
   });
 });
 

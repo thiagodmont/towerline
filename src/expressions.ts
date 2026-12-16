@@ -104,7 +104,8 @@ const STATUS = /\b(success|failure|cancelled|always)\s*\(/i;
 export function condition(given: string | undefined): string {
   if (given === undefined || given.trim() === "") return "success()";
   const bare = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(given)?.[1] ?? given;
-  return STATUS.test(bare) ? bare : `success() && (${bare})`;
+  // A status function called, not one named in a string ('always()' is text).
+  return STATUS.test(bare.replace(/'(?:[^']|'')*'/g, "''")) ? bare : `success() && (${bare})`;
 }
 
 /** A template token's value: its expressions evaluated, its mappings and sequences as JSON. */

@@ -51,9 +51,10 @@ A project's jobs can be the jobs of its workflows in `.towerline/workflows`, wri
 `test` of `ci.yml`, after the jobs it `needs`, each matrix entry a job of the queue that waits for a slot, then runs
 its steps here, in the repository's root, with `${{ }}` read by GitHub's own evaluator, `GITHUB_ENV`, `GITHUB_OUTPUT`,
 `GITHUB_PATH` and `GITHUB_STEP_SUMMARY`, `needs` and its outputs, and `if:`. It runs on this machine, never in a
-container: `actions/checkout`, the caches and artifacts are skipped, a `setup-*` action uses the installed tool (and
-says when its version isn't the one asked for), and a job with services, a container, another action or a secret
-doesn't run, saying which. A step sees `TOWERLINE=1`: `if: ${{ !env.TOWERLINE }}` leaves it out here. Map an action
+container: `actions/checkout`, the caches and artifacts are skipped, the known setup actions (`actions/setup-node`,
+`pnpm/action-setup`, `actions/setup-python`, …) use the installed tool (and say when its version isn't the one asked
+for), and a job with services, a container, a reusable workflow, another action or a secret doesn't run, saying which;
+a step that runs `sudo` fails. A step sees `TOWERLINE=1`: `if: ${{ !env.TOWERLINE }}` leaves it out here. Map an action
 of your own in `.towerline/towerline.yml`:
 
 ```yaml

@@ -425,7 +425,7 @@ A project's jobs are the jobs of its workflows, written in GitHub Actions' synta
 no job language of its own. Towerline is the only one that starts them, and routes each (decided 2026-12-16):
 
 - **Its workflows are in `.towerline/workflows`.** GitHub runs only those in `.github/workflows`, so it never starts
-  these: no workflow disabled on GitHub that runs all the same somewhere else. `.github/workflows` stays GitHub's
+  these: a job moved here needs no workflow disabled on GitHub to keep it from running there too. `.github/workflows` stays GitHub's
   (releases, deploys), and Towerline never runs one from there. A project copies its CI there once (`towerline
   import`, next).
 - **Its settings are `.towerline/towerline.yml`**, beside them, committed: today `actions:` (an action's name, then
@@ -440,15 +440,19 @@ no job language of its own. Towerline is the only one that starts them, and rout
   log, signals, cancel and exit code are a run's. A job a needed one didn't pass is skipped, unless its `if:` says
   otherwise (`always()`, `!cancelled()`); a matrix stops at its first failure unless `fail-fast: false`. It exits with
   the first failing entry's code, 0 when its job was skipped. One at a time: the queue decides what runs together.
-- **Steps**: `run:` steps in order, with their shell (`bash -e` unless said, `bash … -o pipefail` for `bash`, `sh`,
-  `python`, `pwsh`, or a command with `{0}`), `working-directory`, `defaults.run`, `env` (the workflow's, the job's,
-  the step's), `if:`, `continue-on-error` and `timeout-minutes` (the step's and the job's). `GITHUB_ENV`,
+- **Steps**: `run:` steps in order, with their shell as GitHub runs it: none said is `bash -e` (`sh -e` without bash);
+  `bash` is `bash --noprofile --norc -eo pipefail`; `sh` is `sh -e`; `python` runs the script with `python` (or
+  `python3`); `pwsh` and `powershell` dot-source it; a command with `{0}` gets the script's file there; another shell
+  isn't run. With them, `working-directory`, `defaults.run`, `env` (the workflow's, the job's, the step's), `if:`,
+  `continue-on-error` and `timeout-minutes` (the step's and the job's: a job that continues on error passes when an
+  entry fails, and so does the run). `GITHUB_ENV`,
   `GITHUB_OUTPUT`, `GITHUB_PATH` and `GITHUB_STEP_SUMMARY` are files read back after each step (the summary is printed
   at the end); `GITHUB_WORKSPACE`, `GITHUB_SHA`, `GITHUB_REF`, `RUNNER_OS` and the like are set, `GITHUB_ACTIONS` and
   `CI` aren't. `TOWERLINE=1` is: `if: ${{ !env.TOWERLINE }}` leaves a step out here.
 - **Contexts**: `github` (the commit, branch and repository the run is for; `event_name` is `workflow_dispatch` where
   the workflow has it, else `push`), `inputs` (a dispatch's defaults), `matrix`, `strategy`, `needs` (results and
-  outputs), `steps`, `env`, `runner` (this machine's system and architecture), `job`. No `secrets` or `vars`.
+  outputs), `steps`, `env`, `runner` (this machine's system and architecture), `job`. No `secrets`; `vars` is empty, as GitHub's are when not
+  set, and `towerline jobs` notes the variables a job reads.
 - **Actions from a table**, never run: `actions/checkout` (it runs in this working tree, at this commit), the caches
   and the artifacts are skipped; `setup-node`, `pnpm/action-setup`, `setup-python`, `setup-go`, `setup-java`,
   `setup-bun`, `setup-deno`, `setup-ruby`, `setup-uv` and the Rust toolchains use the tool installed here, and say
@@ -458,7 +462,9 @@ no job language of its own. Towerline is the only one that starts them, and rout
   reaches says it and the job fails (125). Never pretended: what was skipped or mapped is said, so a pass here isn't
   taken for GitHub's.
 - **`runs-on`** removes nothing: the job runs here, and says what it asked for. When it changes with the matrix, the
-  entries for this machine's system run (`macos-*` on a Mac, `ubuntu-*` on Linux), or the first's when none is.
+  entries for this machine's system run (`macos-*` on a Mac, `ubuntu-*` on Linux; every label that names a system
+  must name this one), or the first's when none is. `strategy.job-index` and `job-total` count all the entries, as
+  GitHub's do. A matrix whose `exclude` leaves nothing skips the job.
 - **Not in this version**: composite actions and reusable workflows, services and containers, secrets, artifacts
   between jobs, `concurrency`, `--detach` with `--job`, `towerline import`.
 - **`towerline jobs [--json]`**: each job of the project's workflows, what it needs, and whether it runs here (and

@@ -2,7 +2,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Io } from "./cli.ts";
-import { condition, evaluate, type Scope, type Status, truthy, type Value, valueOf } from "./expressions.ts";
+import {
+  condition,
+  ExpressionFailure,
+  evaluate,
+  type Scope,
+  type Status,
+  truthy,
+  type Value,
+  valueOf,
+} from "./expressions.ts";
 import { type Background, madeFor, type Options, RUN_EXIT, runHere } from "./run.ts";
 import { commitFiles, readSettings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
@@ -12,6 +21,7 @@ import {
   entriesHere,
   entryName,
   field,
+  MatrixFailure,
   matrixOf,
   plan,
   readWorkflows,
@@ -108,6 +118,12 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
 /** Each job's result and outputs, for the `needs` of those after it. */
 type Needs = StepsSpec["needs"];
 
+/** A job's `strategy`, read. */
+interface Strategy {
+  failFast: boolean;
+  maxParallel: number;
+}
+
 /**
  * `towerline run --job <workflow>/<job>`: the job, and those it needs before it, each matrix entry a job of the queue
  * that runs the steps here (`towerline steps`), in the repository's root. Exits with the first failing one's code.
@@ -147,6 +163,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
     return found.code;
   }
   const { root, jobs: planned } = found;
+  for (const job of planned) for (const note of job.notes) say(`${job.key}: note: ${note}`);
   const at = { ...sys, cwd: root };
   const workflow = (planned[0] as WorkflowJob).workflow;
   const github = await githubContext(workflow, options, at);
@@ -167,26 +184,47 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
             : "success";
       const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
       const scope: Scope = { contexts, status, workspace: root };
-      // A needed job that didn't pass skips this one, as GitHub's default `if: success()` does.
-      const go = truthy(evaluate(condition(job.if), scope));
-      if (!go) {
-        say(
-          `${job.key}: skipped (${job.if === undefined ? "a job it needs didn't pass" : `its if: ${job.if.trim()}`})`,
+      let all: Entry[];
+      let entries: Entry[];
+      let strategy: Strategy;
+      try {
+        // A needed job that didn't pass skips this one, as GitHub's default `if: success()` does.
+        if (!truthy(evaluate(condition(job.if), scope))) {
+          say(
+            `${job.key}: skipped (${job.if === undefined ? "a job it needs didn't pass" : `its if: ${job.if.trim()}`})`,
+          );
+          results[job.id] = { result: "skipped", outputs: {} };
+          continue;
+        }
+        const runsOn = field(job.token, "runs-on");
+        all = matrixOf(job, scope);
+        entries = entriesHere(
+          all,
+          (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
+          sys.platform,
         );
+        const given = field(job.token, "strategy");
+        strategy = {
+          failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),
+          maxParallel: Number(valueOf(field(given, "max-parallel"), scope) ?? entries.length) || entries.length,
+        };
+      } catch (error) {
+        if (!(error instanceof ExpressionFailure || error instanceof MatrixFailure)) throw error;
+        // Its if, matrix or strategy can't be read (a needed job's output that isn't there): it fails, saying why.
+        say(`${job.key}: can't run: ${(error as Error).message}`);
+        results[job.id] = { result: "failure", outputs: {} };
+        failed ??= 1;
+        continue;
+      }
+      if (entries.length === 0) {
+        say(`${job.key}: skipped (its matrix's \`exclude\` leaves no entry)`);
         results[job.id] = { result: "skipped", outputs: {} };
         continue;
       }
-      const runsOn = field(job.token, "runs-on");
-      const entries = entriesHere(
-        matrixOf(job, scope),
-        (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
-        sys.platform,
-      );
-      const strategy = field(job.token, "strategy");
-      const failFast = truthy(valueOf(field(strategy, "fail-fast"), scope) ?? true);
+      const failFast = strategy.failFast;
       let result: JobResult = "success";
       let outputs: Record<string, string> = {};
-      for (const [index, entry] of entries.entries()) {
+      for (const entry of entries) {
         const name = `${job.key}${entryName(entry)}`;
         if (result !== "success" && failFast) {
           say(`${name}: not run (fail-fast: an entry before it failed)`);
@@ -195,8 +233,10 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         const ended = await runEntry(
           job,
           entry,
-          index,
-          entries.length,
+          // As GitHub numbers them: among all the job's entries, those for other systems too.
+          all.indexOf(entry),
+          all.length,
+          strategy,
           needs,
           github,
           inputs,
@@ -207,11 +247,16 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           dir,
           background,
         );
-        failed ??= ended.code === 0 ? undefined : ended.code;
-        if (ended.result !== "success") result = ended.result === "cancelled" ? "cancelled" : "failure";
-        outputs = { ...outputs, ...ended.outputs };
         // Canceled, or left the queue: nothing after it runs.
         if (ended.result === "cancelled") return ended.code;
+        outputs = { ...outputs, ...ended.outputs };
+        if (ended.code === 0 && ended.result === "success") continue;
+        if (continuesOnError(job, scope, entry)) {
+          say(`${name} failed; the job goes on (continue-on-error)`);
+          continue;
+        }
+        failed ??= ended.code === 0 ? undefined : ended.code;
+        result = "failure";
       }
       results[job.id] = { result, outputs };
     }
@@ -223,12 +268,23 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
   }
 }
 
+/** Whether a job's `continue-on-error` holds for an entry: its failure then fails neither the job nor the run. */
+function continuesOnError(job: WorkflowJob, scope: Scope, entry: Entry): boolean {
+  try {
+    const given = field(job.token, "continue-on-error");
+    return truthy(valueOf(given, { ...scope, contexts: { ...scope.contexts, matrix: entry } }));
+  } catch {
+    return false;
+  }
+}
+
 /** One matrix entry of a job, run through the queue: how it ended, from what its step runner wrote. */
 async function runEntry(
   job: WorkflowJob,
   entry: Entry,
   index: number,
   total: number,
+  strategy: Strategy,
   needs: Needs,
   github: Record<string, Value>,
   inputs: Record<string, Value>,
@@ -239,10 +295,6 @@ async function runEntry(
   dir: string,
   background: Background | undefined,
 ): Promise<{ result: JobResult; outputs: Record<string, string>; code: number }> {
-  const strategy = field(job.token, "strategy");
-  const scope: Scope = { contexts: { github, inputs, vars: {}, needs }, status: "success", workspace: sys.cwd };
-  const failFast = truthy(valueOf(field(strategy, "fail-fast"), scope) ?? true);
-  const maxParallel = Number(valueOf(field(strategy, "max-parallel"), scope) ?? total) || total;
   const result = join(temp, `${job.id}-${index}.result.json`);
   const spec: StepsSpec = {
     file: job.workflow.file,
@@ -251,7 +303,12 @@ async function runEntry(
     needs,
     github: { ...github, job: job.id },
     inputs,
-    strategy: { "fail-fast": failFast, "job-index": index, "job-total": total, "max-parallel": maxParallel },
+    strategy: {
+      "fail-fast": strategy.failFast,
+      "job-index": index,
+      "job-total": total,
+      "max-parallel": strategy.maxParallel,
+    },
     result,
   };
   const specFile = join(temp, `${job.id}-${index}.json`);

@@ -105,6 +105,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: echo never > never
+  bad-matrix:
+    needs: changes
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: \${{ fromJSON(needs.changes.outputs.missing) }}
+    steps:
+      - run: echo never > never
   services:
     runs-on: ubuntu-latest
     services:
@@ -114,15 +122,49 @@ jobs:
       - run: echo
 `;
 
+const MORE = `on: push
+jobs:
+  lenient:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      matrix:
+        n: [1, 2]
+    steps:
+      - run: exit 3
+  after-lenient:
+    needs: lenient
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "\${{ needs.lenient.result }}" > after-lenient
+  none:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        n: [1]
+        exclude:
+          - n: 1
+    steps:
+      - run: echo "\${{ vars.REGION }}" > never
+  split:
+    runs-on: \${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - run: echo "\${{ strategy.job-index }}/\${{ strategy.job-total }}" > "index-\${{ matrix.os }}"
+`;
+
 describe("towerline jobs", () => {
   it("lists each job of the project's workflows, whether it runs here and why not", async () => {
     workflow(CI);
     const { sys } = machine();
     const text = await towerline(sys, "jobs");
     expect(text.code).toBe(0);
-    expect(text.out).toContain("ci/changes   runs here\n");
-    expect(text.out).toContain("ci/test      runs here · needs changes\n");
-    expect(text.out).toContain("ci/services  can't run here: services (db): Towerline runs no containers\n");
+    // Keys padded to the longest (`ci/bad-matrix`, 13) and two spaces.
+    expect(text.out).toContain("ci/changes     runs here\n");
+    expect(text.out).toContain("ci/test        runs here · needs changes\n");
+    expect(text.out).toContain("ci/services    can't run here: services (db): Towerline runs no containers\n");
     const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
     expect(json).toMatchObject({ schema: 1, root: repo, problems: [] });
     expect(json.jobs[1]).toEqual({
@@ -213,6 +255,39 @@ describe("towerline run --job", () => {
     expect(skipped.err).toContain("ci/pr-only was skipped: nothing ran");
   });
 
+  it("fails a job whose matrix can't be read, saying why, rather than stopping in the middle", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    const { sys } = machine();
+    const ended = await towerline(sys, "run", "--job", "ci/bad-matrix");
+    expect(ended.code).toBe(1);
+    expect(ended.err).toContain("towerline run: ci/bad-matrix: can't run:");
+    expect(existsSync(join(repo, "never"))).toBe(false);
+  });
+
+  it("lets a job that continues on error fail, skips one whose matrix is all excluded, and says its notes", async () => {
+    agent = startAgent({ dir: home });
+    workflow(MORE, "more.yml");
+    const { sys } = machine({ platform: "darwin" });
+    const lenient = await towerline(sys, "run", "--job", "more/after-lenient");
+    expect(lenient.code).toBe(0);
+    expect(lenient.err).toContain("more/lenient (1) failed; the job goes on (continue-on-error)");
+    expect(lenient.err).toContain("more/lenient (2) failed; the job goes on (continue-on-error)");
+    expect(readFileSync(join(repo, "after-lenient"), "utf8")).toBe("success\n");
+    const none = await towerline(sys, "run", "--job", "more/none");
+    expect(none.code).toBe(0);
+    expect(none.err).toContain("more/none: skipped (its matrix's `exclude` leaves no entry)");
+    expect(none.err).toContain("more/none: note: it reads the repository variable `REGION`, empty here");
+  });
+
+  it("numbers the entries it runs here among all the job's, as GitHub does", async () => {
+    agent = startAgent({ dir: home });
+    workflow(MORE, "more.yml");
+    expect((await towerline(machine({ platform: "darwin" }).sys, "run", "--job", "more/split")).code).toBe(0);
+    expect(readFileSync(join(repo, "index-macos-latest"), "utf8")).toBe("1/2\n");
+    expect(existsSync(join(repo, "index-ubuntu-latest"))).toBe(false);
+  });
+
   it("says what keeps it from running: no repository, its settings, no such job, what it needs, --detach without a commit", async () => {
     workflow(CI);
     const { sys } = machine();
@@ -255,6 +330,7 @@ describe("towerline run --job", () => {
     const { sys, signal } = machine();
     const running = towerline(sys, "run", "--job", "ci/test");
     for (let i = 0; i < 400 && agent.queue.list("queued").length === 0; i++) await Bun.sleep(5);
+    expect(agent.queue.list("queued").length).toBeGreaterThan(0);
     signal("SIGINT");
     const ended = await running;
     expect(ended.code).toBe(130);
