@@ -286,7 +286,8 @@ export class Background {
     const job = this.#units ? this.#failed : this.#job;
     if (job === undefined) {
       // A `--job` run that failed before an entry did (one it couldn't read, or the queue refused): said by its name.
-      if (this.#units && what !== undefined) {
+      // One canceled or replaced (an entry stopped by SIGTERM, or left the queue on SIGINT) is no failure.
+      if (this.#units && what !== undefined && code !== 128 + signo("SIGTERM") && code !== 128 + signo("SIGINT")) {
         await sys.notify("Towerline", `${what} failed (exit ${code}): ${paths(dir).detachedLog} says why`);
       }
       return;

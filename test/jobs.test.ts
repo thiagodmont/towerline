@@ -407,6 +407,10 @@ jobs:
       runsHere: false,
     });
     expect(json.jobs.at(-1)).toMatchObject({ key: "checks/lint", file: ".towerline/towerline.yml", runsHere: true });
+    // This machine's config.json unreadable: its slots unknown, any weight may do.
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "config.json"), "{ not json");
+    expect((await towerline(sys, "jobs")).out).toContain(line("more/where", "runs here · weight 2"));
     // A name that names no job is an error, so renaming one can't drop its settings silently.
     settings(`${ROUTED}  more/gone: { weight: 2 }\n`);
     const wrong = await towerline(sys, "jobs");

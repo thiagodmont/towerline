@@ -414,7 +414,12 @@ async function knownTargets(sys: System): Promise<KnownTarget[]> {
   const dir = folder(sys.env, sys.platform, sys.home);
   const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
   if (info !== undefined) return info.targets ?? [{ name: LOCAL, slots: info.slots }];
-  return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }];
+  try {
+    return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }];
+  } catch {
+    // A config.json that can't be read: the slots are the agent's to say when it starts.
+    return [{ name: LOCAL }];
+  }
 }
 
 /**
