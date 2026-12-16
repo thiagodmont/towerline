@@ -1,0 +1,23 @@
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_75a4043affdcbe 493,495-498
+README.md
+  s_e3e3edcd6b45d4::t_75a4043affdcbe 72,74-75,78
+src/cli.ts
+  s_e3e3edcd6b45d4::t_9e4ea3a57580ad 34,36-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2739a751c186148cf3ec72ea0c6d8533207fefe6",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
