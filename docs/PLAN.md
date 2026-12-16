@@ -532,6 +532,10 @@ job, its log and a cancel. What it shows and what its items do are the CLI's.
 - It calls towerline as the CLI was called (Homebrew's `opt` link, which outlasts an upgrade), with the agent's
   environment. It asks `towerline ls --json` when Towerline's state changes (it watches `state.db` and its WAL), when
   its menu opens, and every 15 s; `ls` starts no agent, so with none it says so and waits.
+- After an upgrade it gives way on its own: `ls --json` says the version of the Towerline that answered (`towerline`),
+  whatever its schema, and when that isn't the helper's, it runs that Towerline's `towerline menu`, which replaces it
+  with its own. When that fails, it goes on drawing, says so in `menubar.log` (with what to run), and doesn't try that
+  version again. A helper from before 0.7.1 doesn't: `towerline menu --stop`, then `towerline menu`, once.
 - The icon: a stack, and beside it how many run, then how many wait (`2·3`); a warning sign when `ls` fails or speaks
   a schema it doesn't know ("run `towerline menu` again"). VoiceOver reads it.
 - The menu, by target: each job (project › name; running for how long and where, or waiting and its place in line).

@@ -105,6 +105,16 @@ func shownOf(_ data: Data) -> Shown {
   }
 }
 
+/// The version of the Towerline that answered (`towerline` in `ls --json`), whatever its schema: an icon of another
+/// version gives way to that one's. Nil from a Towerline before it said it (0.7.1).
+func answeredBy(_ data: Data) -> String? {
+  struct Said: Decodable {
+    struct Towerline: Decodable { let version: String }
+    let towerline: Towerline?
+  }
+  return (try? JSONDecoder().decode(Said.self, from: data))?.towerline?.version
+}
+
 /// Where a job's log can be opened: a file, opened in a text editor, or an https page. Anything else isn't opened.
 enum LogPlace: Equatable {
   case file(String)
@@ -296,6 +306,10 @@ func describe(_ shown: Shown, now: Double) -> String {
 func describeFiles(_ paths: [String], now: Double) throws -> String {
   try paths.map { path in
     let name = URL(fileURLWithPath: path).lastPathComponent
-    return "## \(name)\n\(describe(shownOf(try Data(contentsOf: URL(fileURLWithPath: path))), now: now))\n"
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    let upgrade = answeredBy(data).map {
+      "\n  (answered by Towerline \(printable($0)): an icon of another version gives way → towerline menu)"
+    }
+    return "## \(name)\n\(describe(shownOf(data), now: now))\(upgrade ?? "")\n"
   }.joined(separator: "\n")
 }

@@ -12,6 +12,7 @@ import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { realSystem, type System } from "../src/system.ts";
+import { VERSION } from "../src/version.ts";
 
 let dir: string;
 let agent: Agent | undefined;
@@ -90,7 +91,13 @@ describe("towerline ls", () => {
   it("says nothing runs when no agent does, without starting one", async () => {
     expect(await towerline("ls")).toEqual({ code: 0, out: "no agent runs: nothing runs or waits\n", err: "" });
     const json = await towerline("ls", "--json");
-    expect(JSON.parse(json.out)).toMatchObject({ schema: 1, agent: null, targets: [] });
+    // With its own version, for the menu bar's icon to see an upgrade, even with no agent.
+    expect(JSON.parse(json.out)).toMatchObject({
+      schema: 1,
+      agent: null,
+      targets: [],
+      towerline: { version: VERSION },
+    });
     expect((await towerline("ls")).out).toContain("no agent runs");
   });
 

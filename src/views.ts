@@ -75,6 +75,8 @@ export interface RecentJob {
 export interface LsExtra {
   usual?: Readonly<Record<string, number>>;
   recent?: readonly Job[];
+  /** The version of the Towerline that answers (the CLI). */
+  towerline?: string;
 }
 
 /** A target, with what runs on it and what waits for it. */
@@ -98,6 +100,11 @@ export interface LsView {
   targets: LsTarget[];
   /** The last jobs that ended, newest first (5 at most); none from an agent from before they were said. */
   recent: RecentJob[];
+  /**
+   * The Towerline that answered (the CLI, not the agent): an icon in the menu bar of another version gives way to its
+   * own. None from a Towerline before 0.7.1.
+   */
+  towerline?: { version: string };
 }
 
 /**
@@ -157,6 +164,7 @@ export function lsView(
             },
           ],
     ),
+    ...(extra.towerline === undefined ? {} : { towerline: { version: extra.towerline } }),
   };
 }
 

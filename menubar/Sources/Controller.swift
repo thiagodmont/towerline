@@ -15,6 +15,9 @@ final class Controller: NSObject, NSMenuDelegate {
   var stamp = ""
   var asking = false
   var askAgain = false
+  /// Whether it is giving way to another version's icon, and the version it couldn't (not tried again for that one).
+  var givingWay = false
+  var couldntFor: String?
   var lock: Int32 = -1
 
   init(towerline: [String], folder: String, version: String) {
@@ -82,7 +85,9 @@ final class Controller: NSObject, NSMenuDelegate {
         answer.code == 0
         ? shownOf(answer.out)
         : .problem("towerline ls failed: \(printable(answer.err.isEmpty ? "exit \(answer.code)" : answer.err))")
+      let other = answer.code == 0 ? answeredBy(answer.out).flatMap { $0 == self.version ? nil : $0 } : nil
       DispatchQueue.main.async {
+        if let other { self.giveWay(to: other) }
         self.shown = next
         self.asking = false
         self.draw()
@@ -90,6 +95,27 @@ final class Controller: NSObject, NSMenuDelegate {
           self.askAgain = false
           self.ask()
         }
+      }
+    }
+  }
+
+  /// Another version of Towerline answers (it was upgraded): its `towerline menu` puts its own icon in this one's place,
+  /// stopping this one. When it can't, this one goes on drawing and says so in its log; it tries again only once
+  /// another version answers.
+  func giveWay(to other: String) {
+    if givingWay || couldntFor == other { return }
+    givingWay = true
+    say("Towerline \(printable(other)) answers, not \(version): giving way to its icon (towerline menu)")
+    let command = towerline + ["menu"]
+    DispatchQueue.global(qos: .utility).async {
+      let code = runToLog(command)
+      DispatchQueue.main.async {
+        // Still here: it didn't stop this one.
+        say(
+          "still drawing: towerline menu ended with \(code) (above); `towerline menu --stop`, then `towerline menu`, "
+            + "puts Towerline \(printable(other))'s icon in")
+        self.couldntFor = other
+        self.givingWay = false
       }
     }
   }
@@ -258,6 +284,25 @@ final class Box<T>: NSObject {
 
 func say(_ text: String) {
   FileHandle.standardError.write(Data("towerline-menubar: \(text)\n".utf8))
+}
+
+/// Runs a program to its end, its output to this one's log (never a pipe: it outlives this one when it stops it), and
+/// says its exit code.
+func runToLog(_ command: [String]) -> Int32 {
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath: command[0])
+  process.arguments = Array(command.dropFirst())
+  process.standardInput = FileHandle.nullDevice
+  process.standardOutput = FileHandle.standardError
+  process.standardError = FileHandle.standardError
+  do {
+    try process.run()
+  } catch {
+    say("can't run \(command[0]): \(error.localizedDescription)")
+    return 127
+  }
+  process.waitUntilExit()
+  return process.terminationStatus
 }
 
 /// Runs a program to its end: its exit code and output. Never through a shell: `command` is its words.
