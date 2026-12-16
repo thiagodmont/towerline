@@ -187,7 +187,8 @@ export class Sampler {
         this.#peak,
         tree.reduce((sum, p) => sum + p.rssBytes, 0),
       );
-      this.#last = new Map(tree.map((p) => [p.pid, p.cpuMs]));
+      // A process a reading missed (its /proc read failed) keeps its last time: back in the next, only its gain counts.
+      this.#last = new Map([...(this.#last ?? []), ...tree.map((p): [number, number] => [p.pid, p.cpuMs])]);
       this.#lastAt = at;
     } catch {
       // A reading that fails is let go: measuring never fails the run.

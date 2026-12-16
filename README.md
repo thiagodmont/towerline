@@ -49,8 +49,9 @@ machine's (its agent's), whatever the project: put the project in it for a proje
 port (`port:8787`). `towerline ls` says which lock a waiting job waits for, and which job holds it, or reserved it before.
 
 Whether to give the machine another slot: `towerline run` reads its command's processes every 2 s, and `history` shows
-each run's CPU (its p95, as a share of the machine), its peak memory and how busy the machine was while it waited;
-`stats` shows each job's median CPU p95 and highest peak. Jobs that wait for a slot on a busy machine need no more
+each run's CPU (its p95, as a share of the machine, for a run of 6 s or more) and peak memory, and how busy the machine
+was while it waited (for a wait of 1 s or more); `stats` shows each job's median CPU p95 and highest peak, of the runs
+measured. Jobs that wait for a slot on a busy machine need no more
 slots; jobs that wait for a slot on an idle one may. A job that waits for a lock waits however many slots there are.
 
 ### Push first, check after

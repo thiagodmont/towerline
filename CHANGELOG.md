@@ -10,7 +10,8 @@ Each release's notes are its section here; the release workflow publishes them.
   wait. `towerline status` shows them, `history` each run's CPU p95, peak memory and the machine's load while it
   waited, `stats` each job's median CPU p95 and highest peak; `--json` too (`cpuP95`, `cpuAvg`, `peakRss`,
   `waitLoad`). A run too short for 3 readings (6 s) has no CPU p95, and `history` says the machine's load only for a
-  wait of 1 s or more. Jobs measured by an older run, or kept by an older agent, have none.
+  wait of 1 s or more. A job an older run ran has no CPU or memory (the agent still keeps its wait's load); one an
+  older agent kept has neither.
 - API v1: a run's end report takes an optional `usage` (`cpuP95`, `cpuAvg`, `peakRss`); jobs carry `cpuP95`, `cpuAvg`,
   `peakRss` and `waitLoad` when known.
 
