@@ -19,8 +19,8 @@ Each release's notes are its section here; the release workflow publishes them.
   with `run:` is a one-command job. A name that names no job, or a step that isn't there, is an error.
   `towerline run --on TARGET` runs a job on a target this once.
 - `towerline import <workflow file>` copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows`, lists
-  its jobs and what keeps each from running here, and says to remove the original. It never overwrites a workflow,
-  and copies none GitHub's parser refuses.
+  its jobs and what keeps each from running here, and, for one in `.github/workflows`, says to remove the original
+  once its jobs run here. It never overwrites a workflow, and copies none GitHub's parser refuses.
 - `towerline run --detach --job <workflow>/<job>` queues a workflow job for a commit and returns: the commit's own
   workflows say what it is, and each matrix entry chosen for this machine runs in a checkout of the commit, in the
   background.

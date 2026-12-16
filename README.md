@@ -49,8 +49,8 @@ Put `towerline run --` in front of a git hook's or an agent's heavy commands, an
 ### Workflow jobs
 
 A project's jobs can be the jobs of its workflows in `.towerline/workflows`, written as GitHub Actions workflows
-(`towerline import .github/workflows/ci.yml` copies one there, then remove the original: GitHub never starts the ones
-in `.towerline`, but goes on starting its own). `towerline run --job ci/test` runs
+(`towerline import .github/workflows/ci.yml` copies one there; for one from `.github/workflows`, remove the original
+once its jobs run here: GitHub never starts the ones in `.towerline`, but goes on starting its own). `towerline run --job ci/test` runs
 `test` of `ci.yml`, after the jobs it `needs`, each matrix entry a job of the queue that waits for a slot, then runs
 its steps here, in the repository's root, with `${{ }}` read by GitHub's own evaluator, `GITHUB_ENV`, `GITHUB_OUTPUT`,
 `GITHUB_PATH` and `GITHUB_STEP_SUMMARY`, `needs` and its outputs, and `if:`. It runs on this machine, never in a
