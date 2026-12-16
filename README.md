@@ -59,7 +59,8 @@ its steps here, in the repository's root, with `${{ }}` read by GitHub's own eva
 container: `actions/checkout`, the caches and artifacts are skipped, the known setup actions (`actions/setup-node`,
 `pnpm/action-setup`, `actions/setup-python`, …) use the installed tool (and say when its version isn't the one asked
 for), and a job with services, a container, a reusable workflow, another action or a secret doesn't run, saying which;
-a step that runs `sudo` fails, unless the settings allow it (`sudo: true`, below). A step sees `TOWERLINE=1`: `if: ${{ !env.TOWERLINE }}` leaves it out here. Map an action
+a step that runs `sudo` fails, unless the settings allow it (`sudo: true`, below). A step sees `TOWERLINE=1`: `if: ${{ !env.TOWERLINE }}` leaves it out here. It sees `TOWERLINE_TARGET` too, the
+target that runs it (`local`). Map an action
 of your own in `.towerline/towerline.yml`:
 
 ```yaml
@@ -79,6 +80,10 @@ jobs:
     skip: [upload-report]
   ci/system: { sudo: true } # its steps may run sudo
   ci/database: { locks: ["web:db", "port:5432"] } # what it needs alone, as --lock says (› Slots and locks)
+  ci/build:
+    on: # what applies on one target only, over the above: here, and on GitHub's machines
+      local: { skip: [install-tools], env: { CACHE_DIR: /tmp/cache } }
+      github: { env: { CACHE_DIR: /home/runner/cache } }
   checks/lint: { run: pnpm lint } # a job of one command, with no workflow
 sets:
   pre-push: [ci/test, checks/lint] # towerline run --set pre-push: each in turn, the rest after a failure

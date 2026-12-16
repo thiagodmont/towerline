@@ -24,6 +24,10 @@ on:
       spec:
         description: "What `towerline steps` runs: the job, its matrix entry, what it needs (JSON)"
         required: true
+      tools:
+        description: 'The tools its setup steps ask for, each with its inputs (JSON: {"node": {"node-version": "24"}})'
+        required: false
+        default: "{}"
 
 permissions:
   contents: read
@@ -48,6 +52,50 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
+      # The tools the job's setup steps ask for, installed by GitHub's own actions with the job's inputs: on this
+      # machine its steps then find them, as they find this machine's own when it runs on a local slot.
+      - if: fromJSON(inputs.tools).pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ fromJSON(inputs.tools).pnpm.version }}
+      - if: fromJSON(inputs.tools).node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ fromJSON(inputs.tools).node['node-version'] }}
+          node-version-file: ${{ fromJSON(inputs.tools).node['node-version-file'] }}
+      - if: fromJSON(inputs.tools).python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ fromJSON(inputs.tools).python['python-version'] }}
+          python-version-file: ${{ fromJSON(inputs.tools).python['python-version-file'] }}
+      - if: fromJSON(inputs.tools).go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ fromJSON(inputs.tools).go['go-version'] }}
+          go-version-file: ${{ fromJSON(inputs.tools).go['go-version-file'] }}
+      - if: fromJSON(inputs.tools).java
+        uses: actions/setup-java@v4
+        with:
+          distribution: ${{ fromJSON(inputs.tools).java.distribution }}
+          java-version: ${{ fromJSON(inputs.tools).java['java-version'] }}
+          java-version-file: ${{ fromJSON(inputs.tools).java['java-version-file'] }}
+      - if: fromJSON(inputs.tools).bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ fromJSON(inputs.tools).bun['bun-version'] }}
+          bun-version-file: ${{ fromJSON(inputs.tools).bun['bun-version-file'] }}
+      - if: fromJSON(inputs.tools).deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ fromJSON(inputs.tools).deno['deno-version'] }}
+      - if: fromJSON(inputs.tools).ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ fromJSON(inputs.tools).ruby['ruby-version'] }}
+      - if: fromJSON(inputs.tools).uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ fromJSON(inputs.tools).uv.version }}
       # The inputs reach the scripts as variables, never written into them.
       - name: Towerline ${{ inputs.towerline }}
         env:
@@ -72,6 +120,8 @@ jobs:
       - name: Its steps
         env:
           SPEC: ${{ inputs.spec }}
+          # Its settings on GitHub's machines (towerline.yml's `on: { github: … }`), and what its steps see.
+          TOWERLINE_TARGET: github
         run: |
           printf '%s' "$SPEC" | jq --arg result "$RUNNER_TEMP/result.json" '.result = $result' > "$RUNNER_TEMP/spec.json"
           towerline steps "$RUNNER_TEMP/spec.json"

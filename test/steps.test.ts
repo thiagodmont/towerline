@@ -313,6 +313,42 @@ describe("towerline steps", () => {
     expect(out.err).toContain("w/j: runs here");
   });
 
+  it("runs it with its settings on the target that runs it (TOWERLINE_TARGET), and says that target to its steps", async () => {
+    writeFileSync(
+      join(dir, WORKFLOWS_DIR, "w.yml"),
+      `on: push
+jobs:
+  t:
+    runs-on: x
+    steps:
+      - name: Here only
+        run: echo here >> ran
+      - name: Root
+        run: sudo true
+      - run: echo "$TOWERLINE_TARGET \${{ env.TOWERLINE_TARGET }} $WHERE" >> ran
+`,
+    );
+    writeFileSync(
+      join(dir, ".towerline", "towerline.yml"),
+      "jobs:\n  w/t:\n    env: { WHERE: all }\n    on:\n      local: { skip: [Root] }\n      github: { skip: [Here only], env: { WHERE: github } }\n",
+    );
+    // A sudo of the test's own first on PATH: never the machine's.
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "sudo"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const file = join(dir, "spec.json");
+    writeFileSync(file, JSON.stringify(spec("t")));
+    const { io } = said();
+    // Here: its local settings (no sudo step), and `local` when no one says.
+    expect(await steps([file], io, sys({ env: { ...env, TOWERLINE_TARGET: "" } }))).toBe(0);
+    expect(readFileSync(join(dir, "ran"), "utf8")).toBe("here\nlocal local all\n");
+    // On GitHub's machines: its settings there, and sudo allowed.
+    rmSync(join(dir, "ran"));
+    expect(await steps([file], io, sys({ env: { ...env, TOWERLINE_TARGET: "github" } }))).toBe(0);
+    expect(readFileSync(join(dir, "ran"), "utf8")).toBe("github github github\n");
+  });
+
   it("says what is wrong: its arguments, its spec, the settings, the job", async () => {
     const { out, io } = said();
     expect(await steps([], io, sys())).toBe(2);

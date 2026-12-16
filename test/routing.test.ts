@@ -46,6 +46,18 @@ describe("a project's routing", () => {
     expect(wrong({ env: { A: { b: 1 } } })).toContain("`A` is a string, a number or true/false");
     expect(wrong({ sudo: "yes" })).toContain("`defaults: sudo` is true or false");
     expect(wrong({ locks: "db" })).toContain("`defaults: locks` is a list of locks");
+    expect(wrong({ on: [1] })).toContain("`defaults: on` maps a target's name");
+    expect(wrong({ on: { local: { skip: ["a"] } } })).toContain(
+      "`defaults: on: local: skip`: unknown key (`env`, `sudo`)",
+    );
+    expect(wrong({}, { "ci/x": { on: { local: { locks: ["db"] } } } })).toContain(
+      "`jobs: ci/x: on: local: locks`: unknown key (`env`, `skip`, `sudo`)",
+    );
+    expect(wrong({}, { "ci/x": { on: { local: { on: {} } } } })).toContain("`jobs: ci/x: on: local: on`: unknown key");
+    expect(wrong({}, { "ci/x": { on: { github: { sudo: "yes" } } } })).toContain(
+      "`jobs: ci/x: on: github: sudo` is true or false",
+    );
+    expect(wrong({}, { "ci/x": { run: "x", on: { local: { skip: ["a"] } } } })).toContain("a `run:` job has none");
     expect(wrong({ locks: Array.from({ length: 17 }, (_, i) => `l${i}`) })).toContain("names at most 16 locks");
     const ten = (p: string) => Array.from({ length: 10 }, (_, i) => `${p}${i}`);
     expect(wrong({ locks: ten("a") }, { "ci/x": { locks: ten("b") } })).toContain(
@@ -64,6 +76,40 @@ describe("a project's routing", () => {
     expect(set({ p: [] })).toContain("`sets: p` is a list of jobs");
     expect(set({ p: ["check"] })).toContain("`check` isn't a job's name");
     expect(set({ p: ["ci/x", "ci/x"] })).toContain("`sets: p` lists a job twice");
+  });
+
+  it("gives a job what applies on its target over what applies on all", () => {
+    const r = routing(
+      { env: { A: "d" }, on: { github: { env: { A: "dg", G: "1" } }, local: { sudo: true } } },
+      {
+        "ci/a": {
+          env: { B: "a" },
+          skip: ["s"],
+          on: { local: { skip: ["db"], env: { B: "al" } }, github: { sudo: false } },
+        },
+        "ci/b": { sudo: false, on: { local: { sudo: true } } },
+      },
+    );
+    expect(r.jobs["ci/a"]?.on?.local).toEqual({ skip: ["db"], env: { B: "al" } });
+    expect(jobRouting(r, "ci/a")).toMatchObject({
+      target: "local",
+      env: { A: "d", B: "al" },
+      skip: ["s", "db"],
+      sudo: true,
+    });
+    expect(jobRouting(r, "ci/a", "github")).toMatchObject({
+      target: "github",
+      env: { A: "dg", G: "1", B: "a" },
+      skip: ["s"],
+      sudo: false,
+    });
+    // The job's own `on` over its own top level, over the defaults'.
+    expect(jobRouting(r, "ci/b").sudo).toBe(true);
+    expect(jobRouting(r, "ci/b", "github").sudo).toBe(false);
+    // `sudo` by default: on GitHub's fresh machines only.
+    expect(jobRouting(routing({}, {}), "ci/z", "github").sudo).toBe(true);
+    expect(jobRouting(routing({}, {}), "ci/z", "elsewhere").sudo).toBe(false);
+    expect(jobRouting(routing({}, {}), "ci/z").sudo).toBe(false);
   });
 
   it("gives a job the defaults' locks and its own, each once", () => {
@@ -85,6 +131,7 @@ describe("a project's routing", () => {
       { "ci/a": { weight: 2, env: { B: "a" }, skip: ["s"] }, "ci/b": { targets: ["cloud"], sudo: false } },
     );
     expect(jobRouting(r, "ci/a")).toEqual({
+      target: "local",
       targets: ["local", "cloud"],
       weight: 2,
       env: { A: "d", B: "a" },
@@ -94,6 +141,7 @@ describe("a project's routing", () => {
     });
     expect(jobRouting(r, "ci/b")).toMatchObject({ targets: ["cloud"], weight: 1, sudo: false });
     expect(jobRouting(routing({}, {}), "ci/z")).toEqual({
+      target: "local",
       targets: ["local"],
       weight: 1,
       env: {},
@@ -109,7 +157,7 @@ describe("a project's routing", () => {
     const r = routing(
       {},
       {
-        "ci/check": { skip: ["lint", "Test", "gone"] },
+        "ci/check": { skip: ["lint", "Test", "gone"], on: { local: { skip: ["Test", "away"] } } },
         "ci/gone": { weight: 2 },
         "ci/lint": { run: "pnpm lint" },
         "x/check": { run: "x" },
@@ -120,6 +168,7 @@ describe("a project's routing", () => {
     expect(routingProblems(r, known, ["broken"])).toEqual([
       "`sets: p`: `ci/nope` names no job (`towerline jobs` lists them)",
       "`jobs: ci/check: skip`: .towerline/workflows/ci.yml's `ci/check` has no step `gone`",
+      "`jobs: ci/check: on: local: skip`: .towerline/workflows/ci.yml's `ci/check` has no step `away`",
       "`jobs: ci/gone` names no job of .towerline/workflows (`towerline jobs` lists them)",
     ]);
     expect(routingProblems(routing({}, { "ci/check": { run: "x" } }), known)).toEqual([

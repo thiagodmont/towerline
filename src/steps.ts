@@ -26,7 +26,7 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { type JobRouting, jobRouting, skipped } from "./routing.ts";
+import { type JobRouting, jobRouting, LOCAL, skipped, TARGET_VAR } from "./routing.ts";
 import { NO_SETTINGS, readSettings } from "./settings.ts";
 import type { System } from "./system.ts";
 import { type Entry, field, literal, readWorkflow, secretsIn, type WorkflowJob } from "./workflows.ts";
@@ -90,7 +90,8 @@ export async function steps(args: readonly string[], io: Io, sys: System): Promi
     { ...ACTIONS, ...settings.actions },
     io,
     sys,
-    jobRouting(settings.routing, job.key),
+    // The target it runs on, as whoever started it says (GitHub's dispatcher, a slot here): its settings there.
+    jobRouting(settings.routing, job.key, sys.env[TARGET_VAR] || LOCAL),
   );
   try {
     writeFileSync(spec.result, JSON.stringify({ result: ended.result, outputs: ended.outputs }), { mode: 0o600 });
@@ -185,7 +186,7 @@ export async function runSteps(
         job: { status },
         // The settings' env last, as in the step's own environment: `${{ env.X }}` is what `$X` is. `TOWERLINE` is
         // Towerline's, over all of them.
-        env: { ...env, ...added, ...routing.env, TOWERLINE: "1" },
+        env: { ...env, ...added, ...routing.env, TOWERLINE: "1", [TARGET_VAR]: routing.target },
         steps: stepsContext as unknown as Value,
       });
       const uses = literal(field(step, "uses"));
@@ -242,7 +243,13 @@ export async function runSteps(
               field(step, "with"),
               scopeWith({
                 ...contexts(),
-                env: { ...(contexts().env as Record<string, Value>), ...stepEnv, ...routing.env, TOWERLINE: "1" },
+                env: {
+                  ...(contexts().env as Record<string, Value>),
+                  ...stepEnv,
+                  ...routing.env,
+                  TOWERLINE: "1",
+                  [TARGET_VAR]: routing.target,
+                },
               }),
             ),
           );
@@ -251,7 +258,7 @@ export async function runSteps(
           const script = textOf(run, scope);
           if (!routing.sudo && /(^|[\s;&|(`])sudo\s/m.test(script)) {
             throw new CantRun(
-              "it runs `sudo`, which Towerline doesn't unless towerline.yml allows it (`sudo: true`); `if: ${{ !env.TOWERLINE }}` skips it here",
+              "it runs `sudo`, which Towerline doesn't here unless towerline.yml allows it (`sudo: true`, or `on: { local: { sudo: true } }`); `if: ${{ !env.TOWERLINE }}` skips it here",
             );
           }
           say(where);
@@ -273,6 +280,7 @@ export async function runSteps(
             ...files,
             ...githubEnv(spec.github, runner, workspace, job.id),
             TOWERLINE: "1",
+            [TARGET_VAR]: routing.target,
             PATH: [...paths, sys.env.PATH ?? ""].filter(Boolean).join(":"),
           };
           code = await spawnStep(

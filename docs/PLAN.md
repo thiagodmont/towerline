@@ -449,7 +449,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   entry fails, and so does the run). `GITHUB_ENV`,
   `GITHUB_OUTPUT`, `GITHUB_PATH` and `GITHUB_STEP_SUMMARY` are files read back after each step (the summary is printed
   at the end); `GITHUB_WORKSPACE`, `GITHUB_SHA`, `GITHUB_REF`, `RUNNER_OS` and the like are set, `GITHUB_ACTIONS` and
-  `CI` aren't. `TOWERLINE=1` is: `if: ${{ !env.TOWERLINE }}` leaves a step out here.
+  `CI` aren't. `TOWERLINE=1` is: `if: ${{ !env.TOWERLINE }}` leaves a step out here. So is `TOWERLINE_TARGET`, the
+  target that runs it (`local`, `github`: › Routing › Per target).
 - **Contexts**: `github` (the commit, branch and repository the run is for; `event_name` is `workflow_dispatch` where
   the workflow has it, else `push`), `inputs` (a dispatch's defaults), `matrix`, `strategy`, `needs` (results and
   outputs), `steps`, `env`, `runner` (this machine's system and architecture), `job`. No `secrets`; `vars` is empty, as GitHub's are when not
@@ -493,7 +494,12 @@ run, in `.towerline/towerline.yml`; the queue gives it the first of those with r
 defaults: { targets: [local] } # every job's, under its own
 jobs:
   ci/check: { targets: [local, github], weight: 2 } # the first with room (github: the first cloud target, to come)
-  ci/e2e: { env: { DATABASE_URL: postgres://localhost/e2e }, skip: [upload-report] }
+  ci/e2e:
+    targets: [github, local]
+    env: { E2E_API_PORT: "18787" } # on every target
+    on: # on one target only, over the above (› Per target)
+      local: { skip: [Start the database], env: { DATABASE_URL: postgres://localhost/e2e } }
+      github: { skip: [upload-report] }
   ci/database: { sudo: true, locks: ["web:db", "port:5432"] } # its steps may run `sudo`; it has the database and port alone
   checks/lint: { run: pnpm lint } # a job of the settings: one command, no workflow
 sets:
@@ -508,6 +514,15 @@ sets:
   an upload, without changing the workflow), `sudo` (its steps may run `sudo`, refused otherwise), `locks` (what it needs alone, as `--lock`
   names it: the defaults', its own and the run's together). `defaults:` gives `targets`, `weight`, `env`, `sudo` and
   `locks` to every job.
+- **Per target** (decided 2026-12-16, TOW-10): what is said at a job's top level applies on every target it runs on.
+  `on:`, a map of target names, says what applies on one only: `env` and `skip` there add to the top level's (its
+  `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env` and `sudo`. The settings are
+  resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`; `local`
+  when nothing says), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine
+  from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on GitHub's machines (a fresh
+  one for each job, thrown away after it) and refused by default elsewhere. `targets`, `weight` and `locks` say where
+  a job is queued, before its target is known: they stay at the top level (per-target `locks` come with the
+  scheduler's next step, TOW-10).
 - **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own (`sh -c` the command, in
   the repository's root, with its `env` and `TOWERLINE=1`): a check that has no workflow job. Named
   `<group>/<name>` as workflow jobs are, it can't take a workflow job's name.
