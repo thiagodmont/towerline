@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Agent, AlreadyRunning, identity, programVersion, startAgent } from "../src/agent.ts";
+import { type Agent, AlreadyRunning, identity, KEEP_MS, programVersion, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
@@ -181,6 +181,33 @@ describe("the agent", () => {
     await until(() => agent?.queue.get(id)?.state === "canceled");
   });
 
+  it("gives the jobs that ended since a time and those that run, and deletes those that ended 60 days ago", async () => {
+    const now = Date.now();
+    const clock = { at: now - KEEP_MS - 1000, now: () => clock.at, id: () => crypto.randomUUID() };
+    const store = new Store(paths(dir).state, clock);
+    const ended = (at: number) => {
+      clock.at = at;
+      const added = store.add({ ...job, command: ["x"], weight: 1, targets: ["local"] });
+      store.start(added.id, "local");
+      return store.end(added.id, "passed", 0).id;
+    };
+    const tooOld = ended(now - KEEP_MS - 1000);
+    const old = ended(now - 10 * 24 * 3600_000);
+    const recent = ended(now - 1000);
+    store.close();
+    agent = startAgent({ dir });
+    expect(agent.queue.get(tooOld)).toBeUndefined();
+    const first = await submit();
+    const { job: running } = (await first.next()) as { job: { id: string } };
+    await first.next();
+    const history = async (since: number) =>
+      (
+        (await (await client.request("GET", `/v1/history?since=${since}`)).json()) as { jobs: { id: string }[] }
+      ).jobs.map((j) => j.id);
+    expect(await history(now - 5000)).toEqual([recent, running.id]);
+    expect(await history(0)).toEqual([old, recent, running.id]);
+  });
+
   it("cancels a waiting job at once and a running one through its run, and lists jobs by state", async () => {
     agent = startAgent({ dir });
     const first = await submit();
@@ -289,6 +316,11 @@ describe("the agent", () => {
     await expectError(res("GET", "/v1/jobs/x/cancel"), 405, "use POST");
     await expectError(res("POST", "/v1/jobs/nope/cancel"), 404, "no such job");
     await expectError(res("GET", "/v1/jobs?state=running,done"), 400, "no state is called `done`");
+    await expectError(res("GET", "/v1/history"), 400, "`since` is a time");
+    await expectError(res("GET", "/v1/history?since=soon"), 400, "`since` is a time");
+    await expectError(res("GET", "/v1/history?since="), 400, "`since` is a time");
+    await expectError(res("GET", "/v1/history?since=-1"), 400, "`since` is a time");
+    await expectError(res("POST", "/v1/history?since=0"), 405, "use GET");
     const run = await submit();
     const {
       job: { id },

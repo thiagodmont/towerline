@@ -28,6 +28,8 @@ towerline run --detach --report --name test -- pnpm test  # the same, its status
 towerline run --replace -- pnpm test  # cancel this job's older run on this branch that still waits
 towerline run --lock web:db -- pnpm test:db  # run only while no other job holds the lock web:db
 towerline ls                   # what runs and waits
+towerline history              # the jobs that ended, newest first: their wait and run time, against the usual one
+towerline stats                # each job's runs, share passed, p50, p90 and trend over 7 days (--since 24h, 30d)
 towerline cancel <job>         # stop a job, waiting or running
 towerline menu                 # what runs and waits, in the menu bar (macOS 13 or later)
 towerline agent install        # keep the agent running as a launchd service (macOS); it starts on demand otherwise

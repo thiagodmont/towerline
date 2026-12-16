@@ -66,3 +66,54 @@ export const jobs: Job[] = [
 
 /** The running job, once it passed. */
 export const passed: Job = { ...running, state: "passed", endedAt: 1_800_000_300_000, exitCode: 0 };
+
+/** When the samples of `history` and `stats` were taken: an hour after the agent above started. */
+export const historyAt = 1_800_003_600_000;
+
+/** The jobs `GET /v1/history` gave then: three passed runs of web › e2e, a failed one, a replaced one, and those above. */
+export const history: Job[] = [
+  ...[0, 1, 2].map((i) =>
+    job({
+      id: `jmxm7a${i}00000000000`,
+      project: "web",
+      name: "e2e",
+      command: ["pnpm", "e2e"],
+      commit: "1a2b3c4d5e6f",
+      branch: "main",
+      state: "passed",
+      target: "local",
+      createdAt: 1_799_990_000_000 + i * 600_000,
+      startedAt: 1_799_990_000_000 + i * 600_000 + 5_000,
+      endedAt: 1_799_990_000_000 + i * 600_000 + 5_000 + (120 + i * 10) * 1000,
+      exitCode: 0,
+    }),
+  ),
+  job({
+    id: "jmxm7f00000000000",
+    project: "web",
+    name: "e2e",
+    command: ["pnpm", "e2e"],
+    commit: "9f8e7d6c5b4a",
+    branch: "fix/login",
+    pr: { number: 12, url: "https://github.com/acme/web/pull/12" },
+    state: "failed",
+    target: "local",
+    createdAt: 1_799_995_000_000,
+    startedAt: 1_799_995_030_000,
+    endedAt: 1_799_995_330_000,
+    exitCode: 1,
+    log: "/Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log",
+  }),
+  job({
+    id: "jmxm7r00000000000",
+    project: "api",
+    name: "unit",
+    command: ["pytest"],
+    branch: "fix/login",
+    state: "canceled",
+    replacedBy: "jmxm8fcot0cce706e",
+    createdAt: 1_799_995_100_000,
+    endedAt: 1_799_995_200_000,
+  }),
+  ...jobs,
+];

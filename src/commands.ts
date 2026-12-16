@@ -1,6 +1,8 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { EXIT, type Io } from "./cli.ts";
-import { AgentClient } from "./client.ts";
+import { AgentClient, ensureAgent } from "./client.ts";
+import { HISTORY_STATES, historyText, historyView, parseStretch, readSince, statsText, statsView } from "./history.ts";
+import { starter } from "./launchd.ts";
 import { FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { lockWaits } from "./scheduler.ts";
@@ -209,4 +211,117 @@ async function answer<T>(client: AgentClient, method: string, path: string, ms =
   const body = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(body.error ?? `the agent answered ${res.status}`);
   return body;
+}
+
+/** `history`'s and `stats`'s flags, and what each takes. */
+const REPORT_FLAGS = {
+  history: ["--project", "--name", "--state", "--since", "-n", "--json"],
+  stats: ["--project", "--since", "--json"],
+} as const;
+
+const REPORT_USAGE = {
+  history: "history [--project P] [--name N] [--state S[,S…]] [--since 7d] [-n 20] [--json]",
+  stats: "stats [--project P] [--since 7d] [--json]",
+};
+
+/**
+ * `towerline history` and `stats`: what the jobs the agent keeps say (docs/PLAN.md › History and stats). Asks the
+ * agent, starting it when none runs.
+ */
+export async function report(
+  name: "history" | "stats",
+  args: readonly string[],
+  io: Io,
+  sys: System,
+  now: () => number = Date.now,
+): Promise<number> {
+  const options = parseReport(name, args);
+  if (typeof options === "string") {
+    io.err(`towerline ${name}: ${options}; usage: towerline ${REPORT_USAGE[name]}\n`);
+    return EXIT.usage;
+  }
+  const dir = folder(sys.env, sys.platform, sys.home);
+  try {
+    await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    const asked = now();
+    const client = new AgentClient(paths(dir).socket);
+    const res = await client.request(
+      "GET",
+      `/v1/history?since=${readSince(asked, options.stretch)}`,
+      undefined,
+      AbortSignal.timeout(10_000),
+    );
+    if (res.status === 404) {
+      const version = (await client.info())?.version ?? "an older one";
+      io.err(
+        `towerline ${name}: the agent (Towerline ${version}) is from before history: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
+      );
+      return EXIT.error;
+    }
+    const body = (await res.json()) as { jobs: Job[]; error?: string };
+    if (!res.ok) throw new Error(body.error ?? `the agent answered ${res.status}`);
+    // Now, once read: a job that ended while the agent answered is in the stretch, its numbers too.
+    const at = now();
+    if (name === "history") {
+      const view = historyView(body.jobs, at, {
+        stretch: options.stretch,
+        limit: options.limit,
+        ...(options.project === undefined ? {} : { project: options.project }),
+        ...(options.name === undefined ? {} : { name: options.name }),
+        ...(options.states === undefined ? {} : { states: options.states }),
+      });
+      io.out(options.json ? `${JSON.stringify(view)}\n` : historyText(view));
+    } else {
+      const view = statsView(body.jobs, at, {
+        stretch: options.stretch,
+        ...(options.project === undefined ? {} : { project: options.project }),
+      });
+      io.out(options.json ? `${JSON.stringify(view)}\n` : statsText(view));
+    }
+    return EXIT.ok;
+  } catch (error) {
+    io.err(`towerline ${name}: ${(error as Error).message}\n`);
+    return EXIT.error;
+  }
+}
+
+interface ReportOptions {
+  stretch: number;
+  limit: number;
+  project?: string;
+  name?: string;
+  states?: string[];
+  json: boolean;
+}
+
+/** `history`'s or `stats`' arguments, or why they aren't right. */
+export function parseReport(name: "history" | "stats", args: readonly string[]): ReportOptions | string {
+  const options: ReportOptions = { stretch: 7 * 24 * 3600_000, limit: 20, json: false };
+  const allowed: readonly string[] = REPORT_FLAGS[name];
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i] as string;
+    if (!allowed.includes(flag)) return `unknown option \`${flag}\``;
+    if (flag === "--json") {
+      options.json = true;
+      continue;
+    }
+    const value = args[++i];
+    if (value === undefined) return `\`${flag}\` needs a value`;
+    if (flag === "--since") {
+      const stretch = parseStretch(value);
+      if (typeof stretch === "string") return stretch;
+      options.stretch = stretch;
+    } else if (flag === "-n") {
+      const n = Number(value);
+      if (!Number.isInteger(n) || n < 1) return "`-n` is a whole number, at least 1";
+      options.limit = n;
+    } else if (flag === "--state") {
+      const states = value.split(",");
+      const unknown = states.find((s) => !(HISTORY_STATES as readonly string[]).includes(s));
+      if (unknown !== undefined) return `\`--state\` is one of ${HISTORY_STATES.join(", ")}: not \`${unknown}\``;
+      options.states = states;
+    } else if (flag === "--project") options.project = value;
+    else options.name = value;
+  }
+  return options;
 }
