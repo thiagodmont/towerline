@@ -349,7 +349,8 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       return found.code;
     }
     const first = found.jobs[0] as WorkflowJob;
-    more = queuesMore(found.jobs, sys.platform, await githubContext(first.workflow, options, sys));
+    // The commit, branch and repository already found: asked of git once.
+    more = queuesMore(found.jobs, sys.platform, await githubContext(first.workflow, { ...options, ...made }, sys));
   }
   const p = paths(dir);
   try {

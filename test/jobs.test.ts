@@ -7,6 +7,7 @@ import type { Event } from "../src/api.ts";
 import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
+import { PullRequests } from "../src/codehost.ts";
 import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
 import { MIN_FREE_BYTES, parseRun } from "../src/run.ts";
@@ -443,6 +444,39 @@ describe("towerline run --detach --job", () => {
     );
     expect(queuesMore(planned("branchy/b"), "darwin")).toBe(false);
     expect(queuesMore(planned("branchy/b"), "darwin", { ref_name: "main" })).toBe(true);
+  });
+
+  it("passes --report, --replace and the run's branch and repository to each entry it queues", async () => {
+    const posted: string[] = [];
+    agent = startAgent({
+      dir: home,
+      pullRequests: new PullRequests({ hostOf: () => undefined }),
+      hostOf: () => ({
+        pullUrl: (n) => `u/${n}`,
+        pullRequest: async () => undefined,
+        postStatus: async (_commit, status) => {
+          posted.push(`${status.context} ${status.state}`);
+          return "posted";
+        },
+      }),
+    });
+    committed(CI);
+    const { sys } = machine();
+    const repoUrl = "https://github.com/o/r.git";
+    const said = await towerline(
+      sys,
+      ...["run", "--report", "--replace", "--branch", "topic", "--repo", repoUrl, "--job", "ci/test"],
+    );
+    expect(said.code).toBe(0);
+    expect(agent.queue.list().map((j) => [j.name, j.state, j.branch, j.repo, j.report])).toEqual([
+      ["ci/changes", "passed", "topic", repoUrl, true],
+      ["ci/test (1)", "passed", "topic", repoUrl, true],
+      ["ci/test (2)", "passed", "topic", repoUrl, true],
+    ]);
+    for (let i = 0; i < 400 && !posted.includes("towerline/ci/test (2) success"); i++) await Bun.sleep(5);
+    expect(posted).toContain("towerline/ci/changes success");
+    expect(posted).toContain("towerline/ci/test (1) success");
+    expect(posted).toContain("towerline/ci/test (2) success");
   });
 
   it("checks the commit's job before queueing anything", async () => {
