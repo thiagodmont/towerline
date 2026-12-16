@@ -109,8 +109,7 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown): 
   }
   // The defaults' blocks: for a target some job runs on.
   const anywhere = new Set([
-    LOCAL,
-    ...(read.targets ?? []),
+    ...(read.targets ?? [LOCAL]),
     ...Object.values(routing.jobs).flatMap((j) => j.targets ?? []),
   ]);
   const stray = Object.keys(read.on ?? {}).find((target) => !anywhere.has(target));

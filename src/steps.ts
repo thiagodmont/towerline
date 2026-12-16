@@ -258,7 +258,7 @@ export async function runSteps(
           const script = textOf(run, scope);
           if (!routing.sudo && /(^|[\s;&|(`])sudo\s/m.test(script)) {
             throw new CantRun(
-              "it runs `sudo`, which Towerline doesn't here unless towerline.yml allows it (`sudo: true`, or `on: { local: { sudo: true } }`); `if: ${{ !env.TOWERLINE }}` skips it here",
+              `it runs \`sudo\`, which Towerline doesn't on \`${routing.target}\` unless towerline.yml allows it (\`sudo: true\`, or \`on: { ${routing.target}: { sudo: true } }\`); \`if: \${{ !env.TOWERLINE }}\` skips it here`,
             );
           }
           say(where);

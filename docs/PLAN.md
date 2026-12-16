@@ -516,8 +516,9 @@ sets:
   names it: the defaults', its own and the run's together). `defaults:` gives `targets`, `weight`, `env`, `sudo` and
   `locks` to every job.
 - **Per target** (decided 2026-12-16, TOW-10): what is said at a job's top level applies on every target it runs on.
-  `on:`, a map of target names (each one of the job's targets: a block for one it never runs on is an error, not a
-  typo that silently applies nowhere), says what applies on one only: `env` and `skip` there add to the top level's (its
+  `on:`, a map of target names (each one of the job's targets, and under `defaults:` one that some job runs on: a
+  block for a target nothing runs on is an error, not a typo that silently applies nowhere), says what applies on
+  one only: `env` and `skip` there add to the top level's (its
   `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env` and `sudo`. The settings are
   resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`: a run
   sets it to the target that gave it its slot, never one it inherited, and GitHub's dispatcher to `github`), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine

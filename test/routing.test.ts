@@ -65,6 +65,10 @@ describe("a project's routing", () => {
     expect(wrong({ on: { github: {} } }, { "ci/x": {} })).toContain(
       "`defaults: on: github`: no job runs there (their targets: local)",
     );
+    // `local` counts only when it is the default target, or a job's.
+    expect(wrong({ targets: ["github"], on: { local: {} } }, { "ci/x": {} })).toContain(
+      "`defaults: on: local`: no job runs there (their targets: github)",
+    );
     expect(routing({ on: { github: { sudo: false } } }, { "ci/x": { targets: ["github"] } }).defaults.on).toEqual({
       github: { sudo: false },
     });
