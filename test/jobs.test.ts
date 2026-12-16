@@ -661,6 +661,22 @@ describe("towerline run --detach --job", () => {
     expect(posted).toContain("towerline/ci/test (2) success");
   });
 
+  it("queues a one-command job of the commit's settings, and runs it in a checkout", async () => {
+    agent = startAgent({ dir: home });
+    mkdirSync(join(repo, ".towerline"), { recursive: true });
+    writeFileSync(join(repo, ".towerline", "towerline.yml"), "jobs:\n  checks/lint: { run: 'pwd > linted' }\n");
+    const { sha } = committed(CI);
+    const { sys } = machine();
+    const { code, out, err } = await towerline(sys, "run", "--detach", "--job", "checks/lint");
+    expect(code).toBe(0);
+    expect(err).toContain(`checks/lint at ${sha.slice(0, 12)}: it runs in the background`);
+    expect(err).not.toContain("the rest of");
+    const id = out.trim();
+    for (let i = 0; i < 1500 && agent.queue.list()[0]?.state !== "passed"; i++) await Bun.sleep(10);
+    expect(agent.queue.list()).toMatchObject([{ id, name: "checks/lint", state: "passed", commit: sha }]);
+    expect(existsSync(join(repo, "linted"))).toBe(false);
+  });
+
   it("checks the commit's job before queueing anything", async () => {
     agent = startAgent({ dir: home });
     committed(CI);
