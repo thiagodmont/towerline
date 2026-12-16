@@ -7,6 +7,7 @@ import type { Event } from "../src/api.ts";
 import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
+import { PullRequests } from "../src/codehost.ts";
 import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
 import { MIN_FREE_BYTES, parseRun } from "../src/run.ts";
@@ -436,6 +437,89 @@ describe("towerline run --detach --job", () => {
     expect(queuesMore(planned("more/where"), "darwin")).toBe(false);
     expect(queuesMore(planned("more/split"), "darwin")).toBe(false);
     expect(queuesMore(planned("late/l"), "darwin")).toBe(true);
+    // With the github context the run has: a matrix made from it is worked out as the run will.
+    writeFileSync(
+      join(repo, WORKFLOWS_DIR, "branchy.yml"),
+      "on: push\njobs:\n  b:\n    runs-on: x\n    strategy:\n      matrix:\n        n: ${{ github.ref_name == 'main' && fromJSON('[1, 2]') || fromJSON('[1]') }}\n    steps: [{run: echo}]\n",
+    );
+    expect(queuesMore(planned("branchy/b"), "darwin")).toBe(false);
+    expect(queuesMore(planned("branchy/b"), "darwin", { ref_name: "main" })).toBe(true);
+  });
+
+  it("passes --report, --replace and the run's branch and repository to each entry it queues", async () => {
+    const posted: string[] = [];
+    agent = startAgent({
+      dir: home,
+      pullRequests: new PullRequests({ hostOf: () => undefined }),
+      hostOf: () => ({
+        pullUrl: (n) => `u/${n}`,
+        pullRequest: async () => undefined,
+        postStatus: async (_commit, status) => {
+          posted.push(`${status.context} ${status.state}`);
+          return "posted";
+        },
+      }),
+    });
+    committed(CI);
+    const { sys } = machine();
+    const repoUrl = "https://github.com/o/r.git";
+    const said = await towerline(
+      sys,
+      ...["run", "--report", "--replace", "--branch", "topic", "--repo", repoUrl, "--job", "ci/test"],
+    );
+    expect(said.code).toBe(0);
+    expect(agent.queue.list().map((j) => [j.name, j.state, j.branch, j.repo, j.report])).toEqual([
+      ["ci/changes", "passed", "topic", repoUrl, true],
+      ["ci/test (1)", "passed", "topic", repoUrl, true],
+      ["ci/test (2)", "passed", "topic", repoUrl, true],
+    ]);
+    for (let i = 0; i < 400 && !posted.includes("towerline/ci/test (2) success"); i++) await Bun.sleep(5);
+    expect(posted).toContain("towerline/ci/changes success");
+    expect(posted).toContain("towerline/ci/test (1) success");
+    expect(posted).toContain("towerline/ci/test (2) success");
+    // Detached: the background run queues each entry with them too, each run in a checkout. The only slot is held,
+    // and an older run of the first entry waits: the new one replaces it.
+    posted.length = 0;
+    const project = agent.queue.list()[0]?.project as string;
+    const post = async (body: Record<string, unknown>) => {
+      const stream = events(
+        await fetch("http://towerline/v1/jobs", {
+          unix: paths(home).socket,
+          method: "POST",
+          body: JSON.stringify({ command: ["x"], ...body }),
+        }),
+      );
+      return (await stream.next()).value as Extract<Event, { event: "queued" }>;
+    };
+    const hold = await post({ project: "x", name: "hold" });
+    const older = await post({ project, name: "ci/changes", branch: "topic", repo: repoUrl });
+    const detached = await towerline(
+      sys,
+      ...["run", "--detach", "--report", "--replace", "--branch", "topic", "--repo", repoUrl, "--job", "ci/test"],
+    );
+    expect(detached.code).toBe(0);
+    const id = detached.out.trim();
+    const olderNow = () => agent?.queue.list().find((j) => j.id === older.job.id);
+    for (let i = 0; i < 400 && olderNow()?.state !== "canceled"; i++) await Bun.sleep(5);
+    expect(olderNow()).toMatchObject({ state: "canceled", replacedBy: id });
+    await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${hold.job.id}/end`, {
+      exitCode: 0,
+      token: hold.token,
+    });
+    const later = () =>
+      agent?.queue
+        .list()
+        .filter((j) => j.project === project && j.state !== "canceled")
+        .slice(3) ?? [];
+    for (let i = 0; i < 1500 && later().filter((j) => j.state === "passed").length < 3; i++) await Bun.sleep(10);
+    expect(later().map((j) => [j.name, j.state, j.branch, j.repo, j.report])).toEqual([
+      ["ci/changes", "passed", "topic", repoUrl, true],
+      ["ci/test (1)", "passed", "topic", repoUrl, true],
+      ["ci/test (2)", "passed", "topic", repoUrl, true],
+    ]);
+    expect(later()[0]?.id).toBe(id);
+    for (let i = 0; i < 400 && !posted.includes("towerline/ci/test (2) success"); i++) await Bun.sleep(5);
+    expect(posted).toContain("towerline/ci/test (2) success");
   });
 
   it("checks the commit's job before queueing anything", async () => {

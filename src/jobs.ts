@@ -122,12 +122,17 @@ export function listJobs(found: readonly ProjectJob[], io: Io): void {
 
 /**
  * Whether running `planned` queues more than one entry here: several jobs, or a matrix with several entries for this
- * machine. Yes when that can't be told before they run (a matrix made from a needed job's outputs).
+ * machine, with the `github` context the run will have. Yes when that can't be told before they run (a matrix made
+ * from a needed job's outputs).
  */
-export function queuesMore(planned: readonly WorkflowJob[], platform: string): boolean {
+export function queuesMore(
+  planned: readonly WorkflowJob[],
+  platform: string,
+  github: Record<string, Value> = {},
+): boolean {
   if (planned.length !== 1) return planned.length > 1;
   const job = planned[0] as WorkflowJob;
-  const contexts = { github: {}, inputs: dispatchInputs(job.workflow), vars: {}, secrets: {}, needs: {} };
+  const contexts = { github, inputs: dispatchInputs(job.workflow), vars: {}, secrets: {}, needs: {} };
   const scope: Scope = { contexts, status: "success" };
   try {
     const runsOn = field(job.token, "runs-on");
@@ -363,7 +368,7 @@ async function runEntry(
 }
 
 /** The `github` context of a run here: its commit, branch and repository, and the event (a dispatch when it can be). */
-async function githubContext(workflow: Workflow, options: Options, sys: System): Promise<Record<string, Value>> {
+export async function githubContext(workflow: Workflow, options: Options, sys: System): Promise<Record<string, Value>> {
   const made = await madeFor(options, sys);
   const repository = made.repo === undefined ? "" : (/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/.exec(made.repo)?.[1] ?? "");
   return {
