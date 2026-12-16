@@ -71,6 +71,13 @@ const VALUED = {
   "--set": "set",
 } as const;
 
+/** How a set's jobs say it stops (`Options.stopped`). */
+export interface Stopped {
+  yes: boolean;
+  /** The stop signal the run heard. */
+  signal?: StopSignal;
+}
+
 export interface Options {
   name?: string;
   weight?: number;
@@ -98,8 +105,11 @@ export interface Options {
   on?: string;
   /** Where it may run, in the order it prefers them: a job of the project's, as its settings say. */
   targets?: string[];
-  /** Told when its job is canceled or leaves the queue, however its command then exits: a set stops there. */
-  stopped?: { yes: boolean };
+  /**
+   * A set's: told when its job is canceled or leaves the queue, however its command then exits, and so the set stops
+   * there. Stopped already (the set heard a stop signal, `signal`), a job isn't queued.
+   */
+  stopped?: Stopped;
   command: string[];
 }
 
@@ -538,6 +548,8 @@ export async function runHere(
     io.err(`towerline run: ${unreported}\n`);
     return 2;
   }
+  // Its set stopped while it was being planned: not queued, as if it had left the queue.
+  if (options.stopped?.signal !== undefined) return 128 + signo(options.stopped.signal);
   const queued = background === undefined ? undefined : (job: Job) => background.queued(job);
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
   let held = await hold(dir, request, io, sys, queued);
@@ -749,7 +761,7 @@ async function runHeld(
   sys: System,
   io: Io,
   keepLog: boolean,
-  stopped: { yes: boolean } | undefined,
+  stopped: Stopped | undefined,
   where?: (job: Job) => Promise<Where>,
 ): Promise<number> {
   const log = keepLog ? openJobLog(held.job, dir, io) : undefined;

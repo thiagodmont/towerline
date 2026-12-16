@@ -10,7 +10,7 @@ import { AgentClient, events } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
-import { MIN_FREE_BYTES, parseRun } from "../src/run.ts";
+import { MIN_FREE_BYTES, parseRun, runHere } from "../src/run.ts";
 import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
@@ -599,6 +599,20 @@ sets:
       ["ci/test (1)", "passed"],
       ["ci/test (2)", "passed"],
     ]);
+    // A command's 143 is its failure, not a stop: the rest still run.
+    settings(
+      `${SETS}  odd: [checks/odd, checks/lint]\n`.replace("jobs:\n", "jobs:\n  checks/odd: { run: 'exit 143' }\n"),
+    );
+    expect((await towerline(sys, "run", "--set", "odd")).code).toBe(143);
+    expect(
+      agent.queue
+        .list()
+        .slice(-2)
+        .map((j) => [j.name, j.state]),
+    ).toEqual([
+      ["checks/odd", "failed"],
+      ["checks/lint", "passed"],
+    ]);
   });
 
   it("stops at a job canceled while it runs, however its command exits", async () => {
@@ -607,14 +621,14 @@ sets:
     settings(
       `${SETS}  stop: [checks/trap, checks/lint]\n`.replace(
         "jobs:\n",
-        "jobs:\n  checks/trap: { run: \"trap 'exit 1' TERM; while :; do sleep 0.05; done\" }\n",
+        "jobs:\n  checks/trap: { run: \"trap 'exit 1' TERM; touch trapped; while :; do sleep 0.05; done\" }\n",
       ),
     );
     const { sys } = machine();
     const running = towerline(sys, "run", "--set", "stop");
-    const trap = () => agent?.queue.list("running").find((j) => j.name === "checks/trap");
-    for (let i = 0; i < 400 && trap() === undefined; i++) await Bun.sleep(5);
-    const id = trap()?.id as string;
+    // Canceled once its trap is set (it says so with a file).
+    for (let i = 0; i < 400 && !existsSync(join(repo, "trapped")); i++) await Bun.sleep(5);
+    const id = agent.queue.list("running").find((j) => j.name === "checks/trap")?.id as string;
     expect(id).toBeDefined();
     await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${id}/cancel`);
     expect((await running).code).toBe(1);
@@ -647,6 +661,15 @@ sets:
     await started();
     signal("SIGTERM");
     expect((await alone).code).toBe(0);
+  });
+
+  it("queues no job once it is stopped, as if it had left the queue", async () => {
+    agent = startAgent({ dir: home });
+    const { sys } = machine();
+    const io = { out: () => {}, err: () => {} };
+    const stopped = { yes: true, signal: "SIGTERM" as const };
+    expect(await runHere({ command: ["true"], stopped }, io, sys, home)).toBe(143);
+    expect(agent.queue.list()).toEqual([]);
   });
 
   it("says what is wrong: no repository, no such set, a set naming no job", async () => {
