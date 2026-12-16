@@ -1,0 +1,256 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  Access,
+  type DashboardSource,
+  LOG_TAIL,
+  logPart,
+  newKey,
+  serve,
+  startDashboard,
+  TICKET_MS,
+} from "../src/dashboard.ts";
+import type { Job, JobState } from "../src/model.ts";
+import { lsView } from "../src/views.ts";
+import { history, historyAt, info, passed } from "./fixtures/jobs.ts";
+
+const KEY = "ab".repeat(32);
+const PORT = 4321;
+const ACCESS = new Access(KEY);
+let dir: string;
+let logs: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-dash-"));
+  logs = join(dir, "logs");
+  mkdirSync(logs);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** A source of these jobs, as the agent gives them. */
+function source(jobs: readonly Job[] = history): DashboardSource {
+  const live = (...states: JobState[]) => jobs.filter((job) => states.includes(job.state));
+  return {
+    queue: {
+      get: (id) => jobs.find((job) => job.id === id),
+      list: live,
+      history: (since) => jobs.filter((job) => job.endedAt === null || job.endedAt >= since),
+    },
+    ls: (now) => lsView(info, live("queued", "running"), {}, now),
+    logs,
+    now: () => historyAt,
+  };
+}
+
+/** A request to the dashboard, as the browser sends it: to its address, with its key. */
+function ask(path: string, init: RequestInit & { host?: string; key?: string | null } = {}) {
+  const { host = `127.0.0.1:${PORT}`, key = KEY, ...rest } = init;
+  const headers = new Headers(rest.headers);
+  headers.set("host", host);
+  if (key !== null) headers.set("authorization", `Bearer ${key}`);
+  return new Request(`http://127.0.0.1:${PORT}${path}`, { ...rest, headers });
+}
+
+describe("the dashboard's server", () => {
+  it("listens on 127.0.0.1 only, and gives its address with its key after #", async () => {
+    const dashboard = startDashboard(source(), { access: ACCESS });
+    try {
+      expect(dashboard.url).toBe(`http://127.0.0.1:${dashboard.port}/#key=${KEY}`);
+      expect(dashboard.open()).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${dashboard.port}/#ticket=[0-9a-f]{64}$`));
+      const res = await fetch(`http://127.0.0.1:${dashboard.port}/api/runs`, {
+        headers: { authorization: `Bearer ${KEY}` },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("<h2>Now</h2>");
+      // Not on another address of this machine.
+      await expect(fetch(`http://[::1]:${dashboard.port}/`)).rejects.toThrow();
+    } finally {
+      await dashboard.stop();
+    }
+    expect(newKey()).toMatch(/^[0-9a-f]{64}$/);
+    expect(newKey()).not.toBe(newKey());
+  });
+
+  it("says it failed when a page can't be made", async () => {
+    const broken: DashboardSource = {
+      ...source(),
+      ls: () => {
+        throw new Error("no");
+      },
+    };
+    const dashboard = startDashboard(broken, { access: ACCESS });
+    try {
+      const res = await fetch(`http://127.0.0.1:${dashboard.port}/api/runs`, {
+        headers: { authorization: `Bearer ${KEY}` },
+      });
+      expect([res.status, await res.text()]).toEqual([500, "the dashboard failed"]);
+    } finally {
+      await dashboard.stop();
+    }
+  });
+
+  it("gives its key for a ticket, once, for a minute", async () => {
+    let now = 0;
+    const access = new Access(KEY, () => now);
+    const claim = (ticket: string) =>
+      serve(ask("/api/key", { key: null, headers: { authorization: `Ticket ${ticket}` } }), source(), access, PORT);
+    const ticket = access.ticket();
+    const first = await claim(ticket);
+    expect([first.status, await first.text()]).toEqual([200, KEY]);
+    const again = await claim(ticket);
+    expect(again.status).toBe(401);
+    expect(await again.text()).toContain("towerline dashboard");
+    // An old one is good no more, and is forgotten when the next is made.
+    const old = access.ticket();
+    now = TICKET_MS + 1;
+    expect((await claim(old)).status).toBe(401);
+    access.ticket();
+    expect((await claim("ab")).status).toBe(401);
+    expect((await serve(ask("/api/key", { key: null }), source(), access, PORT)).status).toBe(401);
+    // The key itself gives no key.
+    expect((await serve(ask("/api/key"), source(), access, PORT)).status).toBe(401);
+  });
+
+  it("answers only for its own address: another name for it is refused", async () => {
+    expect((await serve(ask("/", { host: "evil.example" }), source(), ACCESS, PORT)).status).toBe(403);
+    expect((await serve(ask("/", { host: `127.0.0.1:${PORT + 1}` }), source(), ACCESS, PORT)).status).toBe(403);
+    expect((await serve(ask("/", { host: `localhost:${PORT}` }), source(), ACCESS, PORT)).status).toBe(200);
+  });
+
+  it("only reads", async () => {
+    const res = await serve(ask("/api/runs", { method: "POST" }), source(), ACCESS, PORT);
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("GET");
+  });
+
+  it("serves its page, script and style to anyone at its address, with a strict policy", async () => {
+    for (const [path, type] of [
+      ["/", "text/html"],
+      ["/app.js", "text/javascript"],
+      ["/style.css", "text/css"],
+    ] as const) {
+      const res = await serve(ask(path, { key: null }), source(), ACCESS, PORT);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toStartWith(type);
+      expect(res.headers.get("content-security-policy")).toContain("script-src 'self'");
+      expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+    expect(await (await serve(ask("/", { key: null }), source(), ACCESS, PORT)).text()).toContain('src="/app.js"');
+    expect((await serve(ask("/nothing"), source(), ACCESS, PORT)).status).toBe(404);
+    expect((await serve(ask("/api/nothing"), source(), ACCESS, PORT)).status).toBe(404);
+  });
+
+  it("gives what the agent keeps only with its key", async () => {
+    for (const key of [null, "", "ab".repeat(31), "cd".repeat(32), "not hex"]) {
+      const res = await serve(ask("/api/runs", { key }), source(), ACCESS, PORT);
+      expect(res.status).toBe(401);
+      expect(await res.text()).toContain("towerline dashboard");
+    }
+  });
+
+  it("gives the runs page, with the filters asked for", async () => {
+    const all = await (await serve(ask("/api/runs"), source(), ACCESS, PORT)).text();
+    expect(all).toContain("web › e2e");
+    expect(all).toContain("api › unit");
+    const some = await (
+      await serve(ask("/api/runs?project=web&state=failed&since=24h&name=e2e"), source(), ACCESS, PORT)
+    ).text();
+    expect(some).toContain('<option value="web" selected>web</option>');
+    expect(some).toContain('<option value="failed" selected>failed</option>');
+    expect(some).toContain('<option value="24h" selected>24h</option>');
+    expect(some).not.toContain('<span class="badge passed">');
+    // A stretch or state it doesn't know is the default.
+    const odd = await (await serve(ask("/api/runs?since=2w&state=done"), source(), ACCESS, PORT)).text();
+    expect(odd).toContain('<option value="7d" selected>7d</option>');
+    expect(odd).toContain('<select name="state"><option value="" selected>any</option>');
+  });
+
+  it("gives a run's page: what it is, its estimate, its lock wait, and what ran meanwhile", async () => {
+    const page = await (await serve(ask("/api/runs/jmxm7f00000000000"), source(), ACCESS, PORT)).text();
+    expect(page).toContain("<h2>web › e2e</h2>");
+    expect(page).toContain('<span class="badge failed">failed (exit 1)</span>');
+    const waiting = await (await serve(ask("/api/runs/jmxm8fd1a2b3c4d5e"), source(), ACCESS, PORT)).text();
+    expect(waiting).toContain('<a href="#/runs/jmxm8fcg7613925b0">web › e2e</a>');
+    const missing = await serve(ask("/api/runs/jnothere"), source(), ACCESS, PORT);
+    expect(await missing.text()).toContain("No such run");
+  });
+
+  it("gives a run's page with its usual time and start, when the queue says them", async () => {
+    const queued = history.find((job) => job.id === "jmxm8fcot0cce706e") as Job;
+    const withUsual: DashboardSource = {
+      ...source(),
+      ls: (now) =>
+        lsView(
+          info,
+          history.filter((j) => j.state === "queued" || j.state === "running"),
+          {
+            usual: { jmxm8fcg7613925b0: 130_000, [queued.id]: 60_000 },
+          },
+          now,
+        ),
+    };
+    const page = await (await serve(ask(`/api/runs/${queued.id}`), withUsual, ACCESS, PORT)).text();
+    expect(page).toContain("<tr><th>usual time</th><td>1 min 0 s</td></tr>");
+  });
+});
+
+describe("a run's log", () => {
+  const ended = (fields: Partial<Job> = {}): Job => ({ ...passed, id: "jlog", log: join(logs, "jlog.log"), ...fields });
+  const part = async (job: Job, from: string | null = null) => {
+    const res = logPart({ queue: source([job]).queue, logs }, job.id, from);
+    return { res, text: await res.text() };
+  };
+
+  it("gives its end first, then from a byte, and says when all of it is given", async () => {
+    const job = ended();
+    writeFileSync(job.log as string, `${"x".repeat(LOG_TAIL)}tail\n`);
+    const first = await part(job);
+    expect(first.res.headers.get("x-log-from")).toBe("5");
+    expect(first.res.headers.get("x-log-next")).toBe(String(LOG_TAIL + 5));
+    expect(first.res.headers.get("x-log-done")).toBe("1");
+    expect(first.text.endsWith("tail\n")).toBe(true);
+    const from = await part(job, "0");
+    expect(from.text).toHaveLength(LOG_TAIL + 5);
+    // Past its end: nothing, from its end.
+    expect((await part(job, "999999999")).res.headers.get("x-log-from")).toBe(String(LOG_TAIL + 5));
+  });
+
+  it("isn't done while its job runs", async () => {
+    const job = ended({ state: "running", endedAt: null });
+    writeFileSync(job.log as string, "so far\n");
+    const { res, text } = await part(job);
+    expect(text).toBe("so far\n");
+    expect(res.headers.get("x-log-done")).toBeNull();
+    // Not made yet by a run that just started: nothing so far.
+    rmSync(job.log as string);
+    const none = await part(job);
+    expect([none.res.status, none.text, none.res.headers.get("x-log-next")]).toEqual([200, "", "0"]);
+  });
+
+  it("says why there is none, and reads nothing outside the logs folder", async () => {
+    expect((await part(ended({ log: null }))).text).toContain("it keeps no log");
+    expect((await part(ended())).res.status).toBe(404);
+    writeFileSync(join(dir, "secret"), "no");
+    for (const log of [join(dir, "secret"), join(logs, "..", "secret"), "https://ci.example/1"]) {
+      const { res, text } = await part(ended({ log }));
+      expect(res.status).toBe(404);
+      expect(text).not.toContain("no\n");
+    }
+    expect((await part(ended(), "-1")).res.status).toBe(400);
+    expect((await part(ended(), "1e3")).res.status).toBe(400);
+    expect(logPart({ queue: source([]).queue, logs }, "jnothere", null).status).toBe(404);
+    expect(logPart({ queue: source([ended()]).queue, logs: undefined }, "jlog", null).status).toBe(404);
+  });
+
+  it("is served at its run's address, with the key", async () => {
+    const job = ended();
+    writeFileSync(job.log as string, "hello\n");
+    const res = await serve(ask("/api/runs/jlog/log?from=0"), source([job]), ACCESS, PORT);
+    expect(await res.text()).toBe("hello\n");
+    expect(res.headers.get("content-type")).toBe("application/octet-stream");
+  });
+});

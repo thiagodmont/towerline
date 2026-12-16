@@ -5,6 +5,8 @@ icon: - · Towerline: nothing runs or waits
   local: 0 of 2 slots in use
   Nothing runs or waits
   ---
+  Open dashboard → towerline dashboard
+  ---
   Quit Towerline's menu bar icon
 
 ## ls-no-agent.json
@@ -42,6 +44,8 @@ icon: "1·2" · Towerline: 1 running, 2 waiting
       passed 2 h ago, ran 2 min 20 s
       (no log)
   ---
+  Open dashboard → towerline dashboard
+  ---
   Quit Towerline's menu bar icon
 
 ## newer-schema.json
@@ -75,5 +79,7 @@ icon: "2·1" · Towerline: 2 running, 1 waiting
       waiting for 10 s, 1st in line
       (no log)
       Cancel → towerline cancel j3
+  ---
+  Open dashboard → towerline dashboard
   ---
   Quit Towerline's menu bar icon

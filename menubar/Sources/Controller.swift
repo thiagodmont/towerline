@@ -121,6 +121,8 @@ final class Controller: NSObject, NSMenuDelegate {
         menu.addItem(line)
       case .separator:
         menu.addItem(.separator())
+      case .dashboard:
+        menu.addItem(withTitle: "Open dashboard", action: #selector(openDashboard), keyEquivalent: "d").target = self
       case .quit:
         menu.addItem(withTitle: "Quit Towerline's menu bar icon", action: #selector(quit), keyEquivalent: "q").target =
           self
@@ -173,6 +175,22 @@ final class Controller: NSObject, NSMenuDelegate {
     // In a text editor, never by what the file's name says it is (an app, a script).
     case .file(let path): DispatchQueue.global().async { _ = run(["/usr/bin/open", "-t", path]) }
     case .page(let url): NSWorkspace.shared.open(url)
+    }
+  }
+
+  /// The dashboard in the browser: `towerline dashboard` asks the agent for it and opens it. When it can't, it says why.
+  @objc func openDashboard() {
+    let command = towerline + ["dashboard"]
+    DispatchQueue.global(qos: .userInitiated).async {
+      let answer = run(command)
+      if answer.code == 0 { return }
+      DispatchQueue.main.async {
+        let alert = NSAlert()
+        alert.messageText = "The dashboard didn't open"
+        alert.informativeText = printable(answer.err.isEmpty ? "towerline dashboard ended with \(answer.code)" : answer.err, max: 300)
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+      }
     }
   }
 

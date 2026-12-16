@@ -368,3 +368,42 @@ export function parseReport(name: ReportName, args: readonly string[]): ReportOp
   }
   return options;
 }
+
+/**
+ * `towerline dashboard [--no-open]`: the dashboard's address, from the agent (which starts it when first asked, and
+ * is started itself when none runs), opened in the browser. Its key is in the address, after `#`.
+ */
+export async function dashboard(args: readonly string[], io: Io, sys: System): Promise<number> {
+  const unknown = args.find((arg) => arg !== "--no-open");
+  if (unknown !== undefined) {
+    io.err(`towerline dashboard: unknown option \`${unknown}\`; usage: towerline dashboard [--no-open]\n`);
+    return EXIT.usage;
+  }
+  const dir = folder(sys.env, sys.platform, sys.home);
+  try {
+    await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    const client = new AgentClient(paths(dir).socket);
+    const res = await client.request("POST", "/v1/dashboard", undefined, AbortSignal.timeout(10_000));
+    if (res.status === 404) {
+      const version = (await client.info())?.version ?? "an older one";
+      io.err(
+        `towerline dashboard: the agent (Towerline ${version}) is from before the dashboard: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
+      );
+      return EXIT.error;
+    }
+    const body = (await res.json()) as { url?: string; open?: string; error?: string };
+    if (!res.ok || body.url === undefined) throw new Error(body.error ?? `the agent answered ${res.status}`);
+    io.out(`${body.url}\n`);
+    if (args.includes("--no-open")) return EXIT.ok;
+    const opener = sys.platform === "darwin" ? "open" : "xdg-open";
+    // Opened with a ticket, good once for a minute, not the key: another user can read a command line while it runs.
+    const opened = await sys.exec([opener, body.open ?? body.url]);
+    if (opened.code !== 0) {
+      io.err(`towerline dashboard: couldn't open it in the browser (\`${opener}\`): open the address above\n`);
+    }
+    return EXIT.ok;
+  } catch (error) {
+    io.err(`towerline dashboard: ${(error as Error).message}\n`);
+    return EXIT.error;
+  }
+}

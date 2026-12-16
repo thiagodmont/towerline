@@ -511,3 +511,61 @@ describe("towerline history, stats and signals", () => {
     }
   });
 });
+
+describe("towerline dashboard", () => {
+  it("prints its address, with its key, and opens it in the browser", async () => {
+    agent = startAgent({ dir });
+    const opened: string[][] = [];
+    let code = 0;
+    sys = {
+      ...sys,
+      platform: "darwin",
+      exec: async (command) => (opened.push([...command]), { code, out: "", err: "" }),
+    };
+    const first = await towerline("dashboard");
+    expect(first.code).toBe(0);
+    expect(first.out).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#key=[0-9a-f]{64}\n$/);
+    // Opened with a ticket, not with the key.
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.[0]).toBe("open");
+    expect(opened[0]?.[1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#ticket=[0-9a-f]{64}$/);
+    // Only printed; and the same address while the agent runs.
+    expect(await towerline("dashboard", "--no-open")).toEqual({ code: 0, out: first.out, err: "" });
+    expect(opened).toHaveLength(1);
+    // Elsewhere with xdg-open, and it says when that fails.
+    sys = { ...sys, platform: "linux" };
+    code = 3;
+    const failed = await towerline("dashboard");
+    expect(opened[1]?.[0]).toBe("xdg-open");
+    expect(failed).toMatchObject({
+      code: 0,
+      err: expect.stringContaining("couldn't open it in the browser (`xdg-open`)"),
+    });
+  });
+
+  it("refuses an option it doesn't know, and says an older agent must restart", async () => {
+    expect(await towerline("dashboard", "--port", "1")).toMatchObject({
+      code: 2,
+      err: "towerline dashboard: unknown option `--port`; usage: towerline dashboard [--no-open]\n",
+    });
+    let status = 404;
+    const server = Bun.serve({
+      unix: paths(dir).socket,
+      fetch: (req) =>
+        new URL(req.url).pathname === "/v1/agent"
+          ? Response.json({ api: 1, version: "0.6.0", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 })
+          : Response.json({ error: "no" }, { status }),
+    });
+    try {
+      expect(await towerline("dashboard", "--no-open")).toEqual({
+        code: 1,
+        out: "",
+        err: "towerline dashboard: the agent (Towerline 0.6.0) is from before the dashboard: restart it into this version once nothing runs or waits (`towerline agent restart`)\n",
+      });
+      status = 500;
+      expect(await towerline("dashboard", "--no-open")).toEqual({ code: 1, out: "", err: "towerline dashboard: no\n" });
+    } finally {
+      await server.stop(true);
+    }
+  });
+});

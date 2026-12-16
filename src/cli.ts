@@ -1,7 +1,7 @@
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
-import { command, report } from "./commands.ts";
+import { command, dashboard, report } from "./commands.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { menu } from "./menu.ts";
 import { folder, paths } from "./paths.ts";
@@ -39,6 +39,8 @@ Usage:
   towerline signals [--project P] [--since 7d] [--json] the patterns that cost time: waiting for a slot or a
                                                         lock, flaky runs, the same commit passed again, runs
                                                         canceled (or replaced) after half their usual time
+  towerline dashboard [--no-open]                       the dashboard in the browser: runs, a run's log and
+                                                        timeline (its address, with its key, on stdout)
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
@@ -67,6 +69,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
     return command(first, args.slice(1), io, sys);
   }
   if (first === "history" || first === "stats" || first === "signals") return report(first, args.slice(1), io, sys);
+  if (first === "dashboard") return dashboard(args.slice(1), io, sys);
   if (first === "agent") return agent(args.slice(1), io, sys);
   if (first === "menu") return menu(args.slice(1), io, sys);
   io.err(`towerline: unknown command \`${first}\`: see \`towerline --help\`\n`);
