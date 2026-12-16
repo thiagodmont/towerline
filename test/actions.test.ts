@@ -109,7 +109,7 @@ describe("a project's settings", () => {
     write("actions:\n  acme/x: skip\n");
     expect(readSettings(dir)).toEqual({
       actions: { "acme/x": { kind: "skip", why: "`.towerline/towerline.yml` says to skip it" } },
-      routing: { defaults: {}, jobs: {} },
+      routing: { defaults: {}, jobs: {}, sets: {} },
     });
   });
 

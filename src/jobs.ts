@@ -136,10 +136,11 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const sources = [workflowSource, settingsSource].map((source) => source.read(root));
   const found = sources.flatMap((s) => s.jobs);
   const problems = sources.flatMap((s) => s.problems);
+  const settings = readSettings(root);
+  const sets = typeof settings === "string" ? {} : settings.routing.sets;
   if (json) {
-    io.out(
-      `${JSON.stringify({ schema: 1, root, jobs: found.map((j) => ({ ...j, runsHere: runsHereNow(j) })), problems })}\n`,
-    );
+    const listed = found.map((j) => ({ ...j, runsHere: runsHereNow(j) }));
+    io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, problems })}\n`);
   } else {
     for (const problem of problems) io.err(`towerline jobs: ${problem}\n`);
     if (found.length === 0 && problems.length === 0) {
@@ -148,6 +149,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
       );
     }
     listJobs(found, io);
+    for (const [name, keys] of Object.entries(sets)) io.out(`set ${name}: ${keys.join(", ")}\n`);
   }
   return problems.length > 0 ? 1 : 0;
 }
@@ -262,7 +264,57 @@ export async function jobPlan(
   return { root, settings, jobs: planned };
 }
 
-export async function runJob(options: Options, io: Io, sys: System, dir: string, background?: Background) {
+/** How a job of a set ended, by its key: one that several of the set's jobs need runs once. */
+export type Done = Map<string, Needs[string]>;
+
+/**
+ * The jobs a run runs, by key: `--job`'s, or those of the set `--set` names in the settings (the working tree's, or
+ * the commit's). Or why not, with the exit code that says so.
+ */
+export async function jobsOf(
+  options: Options,
+  sys: System,
+  commit?: string,
+): Promise<string[] | { why: string; code: number }> {
+  if (options.set === undefined) return [options.job as string];
+  const root = repoRoot(sys.cwd);
+  if (root === undefined)
+    return { why: "`--set` runs a set of the project's jobs: run it in a git repository", code: 2 };
+  const files = commit === undefined ? treeFiles(root) : await commitFiles(root, commit, sys.env);
+  if (typeof files === "string") return { why: files, code: RUN_EXIT.failed };
+  const settings = readSettings(root, files);
+  if (typeof settings === "string") return { why: settings, code: 2 };
+  const keys = settings.routing.sets[options.set];
+  if (keys !== undefined) return keys;
+  const names = Object.keys(settings.routing.sets);
+  return {
+    why: `no set \`${options.set}\` in ${SETTINGS_FILE} (${names.length === 0 ? "it has no `sets:`" : `its sets: ${names.join(", ")}`})`,
+    code: 2,
+  };
+}
+
+/**
+ * `towerline run --job J` or `--set S`: each job in order (`runJob`), all of them, a job that several need run once.
+ * Exits with the first failing one's code; a run that left the queue or was canceled stops there.
+ */
+export async function runJobs(options: Options, io: Io, sys: System, dir: string, background?: Background) {
+  const keys = await jobsOf(options, sys, background === undefined ? undefined : options.commit);
+  if (!Array.isArray(keys)) {
+    io.err(`towerline run: ${keys.why}\n`);
+    return keys.code;
+  }
+  const done: Done = new Map();
+  let failed: number | undefined;
+  for (const key of keys) {
+    const { set: _, ...rest } = options;
+    const code = await runJob({ ...rest, job: key }, io, sys, dir, background, done);
+    if (code === 130 || code === 143) return code;
+    if (code !== 0) failed ??= code;
+  }
+  return failed ?? 0;
+}
+
+export async function runJob(options: Options, io: Io, sys: System, dir: string, background?: Background, done?: Done) {
   const say = (line: string) => io.err(`towerline run: ${line}\n`);
   // In the background (`--detach`), each job runs in a checkout of its commit: the commit's workflows say what it is.
   const found = await jobPlan(options, sys, background === undefined ? undefined : options.commit);
@@ -292,6 +344,12 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
   let failed: number | undefined;
   try {
     for (const job of planned) {
+      // Run already, for a job of the set before this one: its result counts, it isn't run again.
+      const before = done?.get(job.key);
+      if (before !== undefined) {
+        results[job.id] = before;
+        continue;
+      }
       const needs: Needs = Object.fromEntries(job.needs.map((id) => [id, results[id] as Needs[string]]));
       const ended = Object.values(needs).map((n) => n.result);
       const status: Status = ended.includes("cancelled")
@@ -385,6 +443,10 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         result = "failure";
       }
       results[job.id] = { result, outputs };
+    }
+    for (const job of planned) {
+      const ended = results[job.id];
+      if (ended !== undefined) done?.set(job.key, ended);
     }
     const last = planned.at(-1) as WorkflowJob;
     if (results[last.id]?.result === "skipped" && failed === undefined) say(`${last.key} was skipped: nothing ran`);

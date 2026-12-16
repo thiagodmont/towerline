@@ -29,7 +29,8 @@ towerline run --replace -- pnpm test  # cancel this job's older run on this bran
 towerline run --lock web:db -- pnpm test:db  # run only while no other job holds the lock web:db
 towerline run --job ci/test    # a job of .towerline/workflows/ci.yml (GitHub Actions' syntax), and those it needs
 towerline run --detach --job ci/test  # the same for HEAD, in the background, in a checkout of HEAD
-towerline jobs                 # the project's workflow jobs, and whether each runs here
+towerline run --set pre-push   # the jobs of a set in .towerline/towerline.yml, each in turn
+towerline jobs                 # the project's jobs, where each may run, and whether it runs here
 towerline import .github/workflows/ci.yml  # copy it into .towerline/workflows, and list what can't run here
 towerline ls                   # what runs and waits
 towerline history              # the jobs that ended, newest first: their wait and run time, their CPU and memory
@@ -77,6 +78,8 @@ jobs:
     skip: [upload-report]
   ci/system: { sudo: true } # its steps may run sudo
   checks/lint: { run: pnpm lint } # a job of one command, with no workflow
+sets:
+  pre-push: [ci/test, checks/lint] # towerline run --set pre-push: each in turn, all of them
 ```
 
 A job's `targets` are where the queue may give it a slot, the first with room. `local` is the only target for now, and

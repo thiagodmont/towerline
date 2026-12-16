@@ -35,6 +35,8 @@ Usage:
                                                         Actions' syntax), and those it needs: each matrix entry
                                                         waits for a slot, then its steps run here; towerline.yml
                                                         says its targets, weight and env (--on: this once)
+  towerline run --set <name> [--detach] […]             the jobs of a set in .towerline/towerline.yml, each in
+                                                        turn: all of them, exiting with the first failure's code
   towerline jobs [--json]                               the project's jobs, where each may run, and whether it
                                                         runs here
   towerline import <workflow file>                      copy a workflow (.github/workflows/ci.yml) into

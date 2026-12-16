@@ -18,6 +18,8 @@ Each release's notes are its section here; the release workflow publishes them.
   first with room), `weight`, `env`, the steps to `skip` (by id or name), and whether its steps may run `sudo`. A name
   with `run:` is a one-command job. A name that names no job, or a step that isn't there, is an error.
   `towerline run --on TARGET` runs a job on a target this once.
+- `sets:` in `.towerline/towerline.yml` names jobs run together: `towerline run --set pre-push` runs each in turn (all
+  of them, a job several need once) and exits with the first failure's code; with `--detach`, for the commit.
 - `towerline import <workflow file>` copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows`, lists
   its jobs and what keeps each from running here, and says to remove the original. It never overwrites a workflow,
   and copies none GitHub's parser refuses.
