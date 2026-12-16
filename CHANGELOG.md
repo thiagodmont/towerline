@@ -4,9 +4,9 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## 0.5.0
 
-History and stats: what the jobs the agent keeps say. Which runs failed, how long a job usually takes, how long jobs
-wait, and whether that is getting better; and, where the queue is seen, about when a running job ends and a waiting
-one starts.
+History and stats: what the jobs the agent keeps say. Which runs failed, how long a job usually takes and whether its
+run time is getting better, and how long jobs wait to start (for a slot or a lock); and, where the queue is seen,
+about when a running job ends and a waiting one starts.
 
 Upgrading from 0.4.0: the agent restarts into the new version on its own once nothing runs or waits (if it says it is
 another version than the CLI, `towerline agent restart`). Its jobs are kept; from now on those that ended more than 60
@@ -19,7 +19,7 @@ ended lately.
   ran against its usual time (the median of its passed runs in the last 30 days), whether it was slow, and what ran
   while it waited. Above them: the p50, p90 and slowest of the passed runs, and the trend against the stretch before.
 - `towerline stats` gives one row for each project's job: runs, the share passed, the p50 and p90 of the passed runs,
-  the median wait of those that started, the slowest passed run and the trend (or how many passed runs there were, in
+  the median wait (from queued to started) of those that started, the slowest passed run and the trend (or how many passed runs there were, in
   the stretch or the one before, when too few for one). Then each project's minutes run and waited. Both have
   `--json` (docs/samples), and start the agent when none runs.
 - `towerline ls`, `status` and the menu bar say about when a running job ends, and about when a waiting job starts
