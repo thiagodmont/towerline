@@ -318,19 +318,20 @@ read them too, through `--json`.
   restart it. The menu bar never starts an agent, so it gets what it shows through `ls`.
 - **A stretch.** `--since` is how far back: minutes, hours or days (`90m`, `24h`, `7d`), 7 days by default, at most
   30, so the stretch before it is still kept. The CLI reads the stretch, the one before it, and at least the last 30
-  days for usual times. `--project`, `--name`, `--state` and `-n` choose the rows shown, never the jobs the numbers
-  come from.
+  days for usual times. `--project` and `--name` choose the jobs shown and summed up (the p50, p90, slowest and trend
+  above them); `--state` and `-n` only the rows shown. None of them changes the jobs usual times and what ran
+  meanwhile come from: every job read.
 
 What the numbers mean:
 
-- **Waited**: from when it was queued until it started. One canceled while it waited waited until then, and ran for no
-  time. **Ran**: from when it started until it ended. A lost job's end is when its run went away, or when the agent
+- **Waited**: from when it was queued until it started, for a slot or a lock. One canceled while it waited waited until
+  then, and ran for no time. **Ran**: from when it started until it ended. A lost job's end is when its run went away, or when the agent
   noticed, so its time counts in no run time.
 - **Usual time** of a project's job (its name): the median run time of its passed runs in the last 30 days, once it has
   3 at least. A run is **slow** when it ran at least 1.5 times its usual time, and 30 s more.
 - **Percentiles** are nearest-rank: the p50 of 4 runs is the 2nd fastest, the p90 the 4th.
 - **Trend**: how the p50 of the passed runs changed against the stretch before, once both have 5 passed runs at least.
-  With fewer, there is no trend, and `stats` says "only N runs".
+  With fewer, there is no trend, and `stats` says how many there were ("only N passed runs", or "only N before").
 - **Share passed**: passed against passed and failed. Canceled jobs, those a newer run replaced among them, and lost
   ones count in neither: they said nothing of the code. `history` tells a replaced job from a canceled one.
 - **What ran meanwhile**: the jobs that ran on its target while it waited. Those it waited behind are among them (the
@@ -341,8 +342,8 @@ stretch, newest first, each with how it ended, when, how long it waited and ran 
 while it waited. Above them, the p50, p90 and slowest of the passed runs among them, and the trend.
 
 `towerline stats [--project P] [--since 7d] [--json]`: one row for each project's job (its name): runs, the share
-passed, the p50 and p90 run time of the passed runs, the median wait, the slowest run and the trend. Then each
-project's minutes run and waited.
+passed, the p50, p90 and slowest run time of the passed runs, the median wait of the jobs that started, and the trend.
+Then each project's minutes run and waited (a job canceled while it waited counts its wait there).
 
 ## Cloud targets (later)
 

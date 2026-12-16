@@ -32,7 +32,7 @@ Usage:
   towerline status <job> [--json]                       one job (its id, or the start of it)
   towerline logs <job> [--follow]                       a job's log, when its target keeps one
   towerline cancel <job>                                cancel a waiting job, or stop a running one
-  towerline history [--project P] [--name N] [--state S] [--since 7d] [-n 20] [--json]
+  towerline history [--project P] [--name N] [--state S[,S…]] [--since 7d] [-n 20] [--json]
                                                         the jobs that ended, newest first: how long they waited
                                                         and ran, against their usual time
   towerline stats [--project P] [--since 7d] [--json]   each job's runs, share passed, p50, p90 and trend

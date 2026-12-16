@@ -318,6 +318,7 @@ describe("the agent", () => {
     await expectError(res("GET", "/v1/jobs?state=running,done"), 400, "no state is called `done`");
     await expectError(res("GET", "/v1/history"), 400, "`since` is a time");
     await expectError(res("GET", "/v1/history?since=soon"), 400, "`since` is a time");
+    await expectError(res("GET", "/v1/history?since="), 400, "`since` is a time");
     await expectError(res("GET", "/v1/history?since=-1"), 400, "`since` is a time");
     await expectError(res("POST", "/v1/history?since=0"), 405, "use GET");
     const run = await submit();

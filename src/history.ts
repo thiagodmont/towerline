@@ -67,7 +67,9 @@ export function usualTimes(jobs: readonly Job[], now: number): Map<string, numbe
     const ran = ranMs(job);
     if (job.state !== "passed" || ran === null || (job.endedAt as number) < now - USUAL_MS) continue;
     const k = key(job);
-    runs.set(k, [...(runs.get(k) ?? []), ran]);
+    const times = runs.get(k);
+    if (times === undefined) runs.set(k, [ran]);
+    else times.push(ran);
   }
   const usual = new Map<string, number>();
   for (const [k, times] of runs) if (times.length >= MIN_USUAL) usual.set(k, percentile(times, 0.5) as number);
@@ -82,6 +84,8 @@ export function isSlow(ran: number | null, usual: number | undefined): boolean {
 /** The jobs that ran on `job`'s target while it waited, in the order they came. */
 export function meanwhile(job: Job, jobs: readonly Job[], now: number): Job[] {
   const until = job.startedAt ?? job.endedAt ?? now;
+  // It didn't wait: nothing ran meanwhile.
+  if (until <= job.createdAt) return [];
   const targets = job.target === null ? job.targets : [job.target];
   return jobs.filter(
     (other) =>
@@ -335,10 +339,12 @@ export interface StatsRow {
   slowestMs: number | null;
   /** The median wait of its jobs that started. */
   waitP50Ms: number | null;
-  /** How its p50 changed against the stretch before; nothing with too few runs (`tooFew`). */
+  /** How its p50 changed against the stretch before; nothing with too few runs, in either. */
   trend: number | null;
   /** Fewer than 5 passed runs: too few to trust its numbers. */
   tooFew: boolean;
+  /** Its passed runs in the stretch before: a trend needs 5. */
+  passedBefore: number;
 }
 
 /** A project's minutes, in `towerline stats --json`: what its jobs ran and waited in the stretch. */
@@ -363,7 +369,11 @@ export function statsView(jobs: readonly Job[], now: number, filter: { stretch: 
   const since = now - filter.stretch;
   const asked = jobs.filter((job) => ended(job) && (filter.project === undefined || job.project === filter.project));
   const groups = new Map<string, Job[]>();
-  for (const job of asked) groups.set(key(job), [...(groups.get(key(job)) ?? []), job]);
+  for (const job of asked) {
+    const group = groups.get(key(job));
+    if (group === undefined) groups.set(key(job), [job]);
+    else group.push(job);
+  }
   const rows: StatsRow[] = [];
   const projects = new Map<string, StatsProject>();
   for (const all of groups.values()) {
@@ -375,6 +385,7 @@ export function statsView(jobs: readonly Job[], now: number, filter: { stretch: 
     const times = passedTimes(all, since, now + 1);
     const waits = inStretch.flatMap((job) => (job.startedAt === null ? [] : [waitedMs(job) as number]));
     const spreadNow = spread(times);
+    const before = passedTimes(all, since - filter.stretch, since);
     rows.push({
       project,
       name,
@@ -389,8 +400,9 @@ export function statsView(jobs: readonly Job[], now: number, filter: { stretch: 
       p90Ms: spreadNow?.p90Ms ?? null,
       slowestMs: spreadNow?.slowestMs ?? null,
       waitP50Ms: percentile(waits, 0.5),
-      trend: trend(times, passedTimes(all, since - filter.stretch, since)),
+      trend: trend(times, before),
       tooFew: times.length < MIN_TREND,
+      passedBefore: before.length,
     });
     const minutes = projects.get(project) ?? { project, ranMs: 0, waitedMs: 0 };
     for (const job of inStretch) {
@@ -427,7 +439,9 @@ export function statsText(view: StatsView): string {
       r.tooFew
         ? `only ${r.passed} passed run${r.passed === 1 ? "" : "s"}`
         : r.trend === null
-          ? "-"
+          ? r.passedBefore < MIN_TREND
+            ? `only ${r.passedBefore} before`
+            : "-"
           : trendText(r.trend)
               .replace(/ than$/, "")
               .replace("as fast as", "as fast"),

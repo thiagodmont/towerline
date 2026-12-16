@@ -111,6 +111,9 @@ describe("a job's times", () => {
     // One that never started waited on the targets it listed.
     const canceled = { ...waiting, startedAt: null, target: null, state: "canceled" as const };
     expect(meanwhile(canceled, [before], NOW)).toEqual([before]);
+    // One that started as it was queued waited for nothing, whatever ran then.
+    const atOnce = job({ ago: 10 * MIN });
+    expect(meanwhile(atOnce, [atOnce, before], NOW)).toEqual([]);
   });
 
   it("a trend needs 5 passed runs now and before", () => {
@@ -229,6 +232,7 @@ describe("towerline stats' view", () => {
         waitP50Ms: 0,
         trend: null,
         tooFew: true,
+        passedBefore: 0,
       },
       {
         project: "web",
@@ -246,6 +250,7 @@ describe("towerline stats' view", () => {
         waitP50Ms: 0,
         trend: expect.closeTo(0.25) as unknown as number,
         tooFew: false,
+        passedBefore: 5,
       },
     ]);
     // web ran 5 × 2 min 30 s, 9 min and nothing for the lost one (it counts in no run time); waited 2 + 1 min.
@@ -282,6 +287,9 @@ describe("towerline stats' view", () => {
     // As fast as before, and no trend at all.
     const same = [...Array(10)].map((_, i) => job({ ago: (i < 5 ? DAY : 8 * DAY) + i * MIN, ran: 2 * MIN }));
     expect(statsText(statsView(same, NOW, { stretch: 7 * DAY }))).toMatch(/ as fast\n/);
+    // Enough now, too few before: no trend, and why.
+    const newer = [...Array(7)].map((_, i) => job({ ago: (i < 5 ? DAY : 8 * DAY) + i * MIN, ran: 2 * MIN }));
+    expect(statsText(statsView(newer, NOW, { stretch: 7 * DAY }))).toMatch(/ only 2 before\n/);
     const failedOnly = statsView([job({ ago: DAY, state: "failed", exitCode: 1 })], NOW, { stretch: 7 * DAY });
     expect(failedOnly.rows[0]).toMatchObject({ sharePassed: 0, p50Ms: null });
     const neither = statsView([job({ ago: DAY, state: "lost" })], NOW, { stretch: 7 * DAY });

@@ -67,7 +67,7 @@ export const jobs: Job[] = [
 /** The running job, once it passed. */
 export const passed: Job = { ...running, state: "passed", endedAt: 1_800_000_300_000, exitCode: 0 };
 
-/** When the samples of `history` and `stats` were taken: an hour after the running job above started. */
+/** When the samples of `history` and `stats` were taken: an hour after the agent above started. */
 export const historyAt = 1_800_003_600_000;
 
 /** The jobs `GET /v1/history` gave then: three passed runs of web › e2e, a failed one, a replaced one, and those above. */

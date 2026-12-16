@@ -9,7 +9,8 @@ Each release's notes are its section here; the release workflow publishes them.
   ran against its usual time (the median of its passed runs in the last 30 days), whether it was slow, and what ran
   while it waited. Above them: the p50, p90 and slowest of the passed runs, and the trend against the stretch before.
 - `towerline stats` gives one row for each project's job: runs, the share passed, the p50 and p90 of the passed runs,
-  the median wait, the slowest run and the trend ("only N runs" when there are too few). Then each project's minutes
+  the median wait of those that started, the slowest passed run and the trend (or how many passed runs there were, in
+  the stretch or the one before, when too few for one). Then each project's minutes
   run and waited. Both have `--json` (docs/samples), and start the agent when none runs.
 - The agent keeps ended jobs 60 days, and deletes older ones when it starts and once a day.
 - API v1: `GET /v1/history?since=<ms>`.

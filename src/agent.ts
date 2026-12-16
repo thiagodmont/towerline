@@ -183,8 +183,7 @@ export function startAgent({
       }
     };
     prune();
-    const pruning = setInterval(prune, PRUNE_EVERY_MS);
-    pruning.unref?.();
+    let pruning: ReturnType<typeof setInterval> | undefined;
     // No job runs now, but the run of one found running may: its command may write its log still.
     if (logs !== undefined) pruneLogs(logs, new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log]))));
     const startedAt = Date.now();
@@ -281,6 +280,9 @@ export function startAgent({
     });
     chmodSync(p.socket, 0o600);
     const opened = store;
+    // Once a day from here, once nothing can fail its start any more (a failed start leaves no timer behind).
+    pruning = setInterval(prune, PRUNE_EVERY_MS);
+    pruning.unref?.();
     return {
       socket: p.socket,
       queue,
@@ -394,7 +396,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/history") {
     if (method !== "GET") return notAllowed("GET");
     const since = Number(url.searchParams.get("since"));
-    if (!url.searchParams.has("since") || !Number.isSafeInteger(since) || since < 0) {
+    if (!/^[0-9]+$/.test(url.searchParams.get("since") ?? "") || !Number.isSafeInteger(since)) {
       return json(400, { error: "`since` is a time, in ms since the epoch" });
     }
     return json(200, { jobs: ctx.queue.history(since) });

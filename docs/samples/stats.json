@@ -18,7 +18,8 @@
       "slowestMs": null,
       "waitP50Ms": null,
       "trend": null,
-      "tooFew": true
+      "tooFew": true,
+      "passedBefore": 0
     },
     {
       "project": "web",
@@ -35,7 +36,8 @@
       "slowestMs": 140000,
       "waitP50Ms": 5000,
       "trend": null,
-      "tooFew": true
+      "tooFew": true,
+      "passedBefore": 0
     }
   ],
   "projects": [

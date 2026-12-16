@@ -243,11 +243,11 @@ export async function report(
   const dir = folder(sys.env, sys.platform, sys.home);
   try {
     await ensureAgent(dir, { self: sys.self, start: starter(sys) });
-    const at = now();
+    const asked = now();
     const client = new AgentClient(paths(dir).socket);
     const res = await client.request(
       "GET",
-      `/v1/history?since=${readSince(at, options.stretch)}`,
+      `/v1/history?since=${readSince(asked, options.stretch)}`,
       undefined,
       AbortSignal.timeout(10_000),
     );
@@ -260,6 +260,8 @@ export async function report(
     }
     const body = (await res.json()) as { jobs: Job[]; error?: string };
     if (!res.ok) throw new Error(body.error ?? `the agent answered ${res.status}`);
+    // Now, once read: a job that ended while the agent answered is in the stretch, its numbers too.
+    const at = now();
     if (name === "history") {
       const view = historyView(body.jobs, at, {
         stretch: options.stretch,
