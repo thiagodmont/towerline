@@ -475,8 +475,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   `--report` and `--replace` apply to each entry, by its name.
 - **`towerline import <file>`**: copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows` as it is,
   then lists its jobs as `towerline jobs` does. It copies none GitHub's parser refuses, never overwrites a workflow
-  (nor one of the same stem: `ci.yaml` beside `ci.yml` would be a second `ci`), and leaves the original, saying to
-  remove it: GitHub goes on starting what is in `.github/workflows`.
+  (nor one of the same stem: `ci.yaml` beside `ci.yml` would be a second `ci`), and leaves the original; for one in
+  `.github/workflows` it says to remove it once its jobs run here, as GitHub goes on starting what is there.
 - **`towerline jobs [--json]`**: each job of the project's workflows, what it needs, and whether it runs here (and
   why not). A job source is one interface: the workflows are the first; one-command jobs from the settings next.
 

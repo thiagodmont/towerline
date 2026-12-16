@@ -1,5 +1,5 @@
 import { constants, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import type { Io } from "./cli.ts";
 import { listJobs, projectJob } from "./jobs.ts";
 import { readSettings, treeFiles } from "./settings.ts";
@@ -57,8 +57,8 @@ export async function importWorkflow(args: readonly string[], io: Io, sys: Syste
   const taken = readWorkflows(root).find((w) => w.name.toLowerCase() === read.name.toLowerCase());
   if (taken !== undefined) return there(taken.file);
   const destination = join(workflows, name);
-  mkdirSync(workflows, { recursive: true });
   try {
+    mkdirSync(workflows, { recursive: true });
     copyFileSync(source, destination, constants.COPYFILE_EXCL);
   } catch (error) {
     // Made meanwhile, or a name the file system takes for another: never overwritten.
@@ -76,11 +76,13 @@ export async function importWorkflow(args: readonly string[], io: Io, sys: Syste
   const blocked = found.filter((job) => job.blockers.length > 0).length;
   if (blocked > 0) {
     say(
-      `${blocked} of ${found.length} job${found.length === 1 ? "" : "s"} can't run here yet: map an action in ` +
-        ".towerline/towerline.yml (`actions:`), or leave a step out here with `if: ${{ !env.TOWERLINE }}`",
+      `${blocked} of ${found.length} job${found.length === 1 ? "" : "s"} can't run here yet, for the reasons above: ` +
+        "an action is mapped in .towerline/towerline.yml (`actions:`), and a step is left out here with " +
+        "`if: ${{ !env.TOWERLINE }}`; services, containers and reusable workflows don't run here",
     );
   }
-  if (relative(root, source).split(sep).slice(0, 2).join("/") === ".github/workflows") {
+  // GitHub starts the workflows right in `.github/workflows`, not those in a folder of it.
+  if (dirname(source) === join(root, ".github", "workflows")) {
     say(
       `GitHub still starts ${relative(root, source)}: remove it (\`git rm ${relative(root, source)}\`) once its jobs ` +
         "run here, or they run in both places",
