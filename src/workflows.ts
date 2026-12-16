@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import {
   isBasicExpression,
@@ -12,7 +12,7 @@ import type { MappingToken } from "@actions/workflow-parser/templates/tokens/map
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
 import { ACTIONS, type ActionUse, actionName, unrunnableAction } from "./actions.ts";
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
-import { TOWERLINE_DIR } from "./settings.ts";
+import { type Files, TOWERLINE_DIR, treeFiles } from "./settings.ts";
 
 /** Where a project's workflows are: Towerline's own, never `.github/workflows` (GitHub starts those itself). */
 export const WORKFLOWS_DIR = join(TOWERLINE_DIR, "workflows");
@@ -71,24 +71,30 @@ export function literal(token: TemplateToken | undefined): string | undefined {
 }
 
 /** The workflows in `.towerline/workflows` of the project at `root`, by name. */
-export function readWorkflows(root: string, actions: Readonly<Record<string, ActionUse>> = {}): Workflow[] {
-  const dir = join(root, WORKFLOWS_DIR);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
+export function readWorkflows(
+  root: string,
+  actions: Readonly<Record<string, ActionUse>> = {},
+  files: Files = treeFiles(root),
+): Workflow[] {
+  return files
+    .list(WORKFLOWS_DIR)
     .filter((name) => [".yml", ".yaml"].includes(extname(name)))
     .sort()
-    .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), actions));
+    .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), actions, files));
 }
 
 /** One workflow file (`file` from the repository's root), read. */
-export function readWorkflow(root: string, file: string, actions: Readonly<Record<string, ActionUse>> = {}): Workflow {
+export function readWorkflow(
+  root: string,
+  file: string,
+  actions: Readonly<Record<string, ActionUse>> = {},
+  files: Files = treeFiles(root),
+): Workflow {
   const name = basename(file, extname(file));
   const workflow: Workflow = { name, file, errors: [], dispatch: false, jobs: [] };
-  let content: string;
-  try {
-    content = readFileSync(join(root, file), "utf8");
-  } catch (error) {
-    workflow.errors.push((error as Error).message);
+  const content = files.read(file);
+  if (content === undefined) {
+    workflow.errors.push(`no such file: ${file}`);
     return workflow;
   }
   const parsed = parseWorkflow({ name: file, content }, new NoOperationTraceWriter());

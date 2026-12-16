@@ -1,12 +1,61 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { type ActionUse, parseActions } from "./actions.ts";
+import { gitWith } from "./checkout.ts";
 
 /** The project's Towerline folder, beside its workflows and settings. */
 export const TOWERLINE_DIR = ".towerline";
 /** The project's settings for its jobs (docs/PLAN.md › Workflow jobs), committed with it. */
 export const SETTINGS_FILE = join(TOWERLINE_DIR, "towerline.yml");
+
+/** Where a project's `.towerline` files are read: its working tree (`treeFiles`), or a commit (`commitFiles`). */
+export interface Files {
+  /** The files in a folder (from the repository's root), by name. */
+  list(dir: string): string[];
+  /** A file's content (from the repository's root), or nothing when there is none. */
+  read(file: string): string | undefined;
+}
+
+/** The working tree's files, under `root`. */
+export function treeFiles(root: string): Files {
+  return {
+    list: (dir) => {
+      const full = join(root, dir);
+      return existsSync(full) && statSync(full).isDirectory() ? readdirSync(full) : [];
+    },
+    read: (file) => {
+      const full = join(root, file);
+      return existsSync(full) && statSync(full).isFile() ? readFileSync(full, "utf8") : undefined;
+    },
+  };
+}
+
+/**
+ * The `.towerline` files of a commit of the repository at `root`, read once: what a job run for that commit (in its
+ * checkout) reads, whatever the working tree has now. Or why they can't be read.
+ */
+export async function commitFiles(
+  root: string,
+  commit: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Files | string> {
+  const git = gitWith(env);
+  const listed = await git(["ls-tree", "-r", "--name-only", "-z", commit, "--", TOWERLINE_DIR], root);
+  if (listed.code !== 0) return `can't read ${TOWERLINE_DIR} at ${commit.slice(0, 12)}: ${listed.err}`;
+  const contents = new Map<string, string>();
+  for (const file of listed.out.split("\0").filter(Boolean)) {
+    const shown = await git(["show", `${commit}:${file}`], root);
+    if (shown.code === 0) contents.set(file, shown.out);
+  }
+  return {
+    list: (dir) =>
+      [...contents.keys()]
+        .filter((file) => file.startsWith(`${dir}/`) && !file.slice(dir.length + 1).includes("/"))
+        .map((file) => file.slice(dir.length + 1)),
+    read: (file) => contents.get(file),
+  };
+}
 
 /** What `.towerline/towerline.yml` says. */
 export interface Settings {
@@ -15,12 +64,12 @@ export interface Settings {
 }
 
 /** The settings of the project at `root`: none when it has no file; what is wrong with them, by key. */
-export function readSettings(root: string): Settings | string {
-  const path = join(root, SETTINGS_FILE);
-  if (!existsSync(path)) return { actions: {} };
+export function readSettings(root: string, files: Files = treeFiles(root)): Settings | string {
+  const content = files.read(SETTINGS_FILE);
+  if (content === undefined) return { actions: {} };
   let said: unknown;
   try {
-    said = parse(readFileSync(path, "utf8"));
+    said = parse(content);
   } catch (error) {
     return `${SETTINGS_FILE}: ${(error as Error).message.split("\n")[0]}`;
   }

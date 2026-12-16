@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
+import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
@@ -212,7 +213,7 @@ describe("towerline run --job", () => {
     expect(skipped.err).toContain("ci/pr-only was skipped: nothing ran");
   });
 
-  it("says what keeps it from running: no repository, its settings, no such job, what it needs, --detach", async () => {
+  it("says what keeps it from running: no repository, its settings, no such job, what it needs, --detach without a commit", async () => {
     workflow(CI);
     const { sys } = machine();
     expect(await towerline(sys, "run", "--job", "ci/services")).toMatchObject({
@@ -225,7 +226,7 @@ describe("towerline run --job", () => {
     });
     expect(await towerline(sys, "run", "--job", "ci/test", "--detach")).toMatchObject({
       code: 2,
-      err: expect.stringContaining("comes next"),
+      err: expect.stringContaining("`--detach` runs a commit"),
     });
     expect((await towerline(machine({ cwd: tmpdir() }).sys, "run", "--job", "ci/test")).err).toContain(
       "run it in a git repository",
@@ -262,5 +263,66 @@ describe("towerline run --job", () => {
       exitCode: 0,
       token: queued.token,
     });
+  });
+});
+
+describe("towerline run --detach --job", () => {
+  /** The repository as a git repository, its workflow committed. */
+  function committed(text: string) {
+    const git = (...args: string[]) => {
+      const done = Bun.spawnSync(["git", "-C", repo, ...args], { env: withoutGitEnv(process.env) });
+      if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+      return done.stdout.toString().trim();
+    };
+    rmSync(join(repo, ".git"), { recursive: true });
+    git("init", "-q", "-b", "main");
+    workflow(text);
+    writeFileSync(join(repo, "sub", ".keep"), "");
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "one");
+    return { git, sha: git("rev-parse", "HEAD") };
+  }
+
+  it("queues the commit's first job and returns; the background run queues the rest, each in a checkout", async () => {
+    agent = startAgent({ dir: home });
+    const { sha } = committed(CI);
+    // Changed since, not committed: the commit's workflow is the one run.
+    workflow(CI.replace('echo "code=yes"', 'echo "code=no"'));
+    const { sys } = machine();
+    const { code, out, err } = await towerline(sys, "run", "--detach", "--job", "ci/test");
+    expect(code).toBe(0);
+    const id = out.trim();
+    expect(err).toContain(`queued ${repo.split("/").at(-1)} › ci/changes at ${sha.slice(0, 12)}`);
+    expect(err).toContain("the rest of ci/test is queued after it, as its turn comes");
+    for (let i = 0; i < 1500 && agent.queue.list().filter((j) => j.state === "passed").length < 3; i++)
+      await Bun.sleep(10);
+    expect(agent.queue.list().map((j) => [j.name, j.state, j.commit])).toEqual([
+      ["ci/changes", "passed", sha],
+      ["ci/test (1)", "passed", sha],
+      ["ci/test (2)", "passed", sha],
+    ]);
+    expect(agent.queue.list()[0]?.id).toBe(id);
+    // In checkouts, not here.
+    expect(existsSync(join(repo, "ran-1"))).toBe(false);
+    const detached = readFileSync(paths(home).detachedLog, "utf8");
+    expect(detached).toContain("queued");
+    expect(detached).not.toContain("queued again");
+  });
+
+  it("checks the commit's job before queueing anything", async () => {
+    agent = startAgent({ dir: home });
+    committed(CI);
+    workflow(`${CI}  later:\n    runs-on: x\n    steps: [{run: echo}]\n`);
+    const { sys } = machine();
+    expect(await towerline(sys, "run", "--detach", "--job", "ci/later")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("no job `later`"),
+    });
+    expect(await towerline(sys, "run", "--detach", "--job", "ci/services")).toMatchObject({ code: 125 });
+    expect(await towerline(sys, "run", "--detach", "--report", "--job", "ci/test")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("`--report` needs the commit and its repository"),
+    });
+    expect(agent.queue.list()).toEqual([]);
   });
 });

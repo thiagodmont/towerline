@@ -18,7 +18,7 @@ import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
-import { runJob } from "./jobs.ts";
+import { jobPlan, runJob } from "./jobs.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
@@ -197,14 +197,8 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
       given.err(`towerline run: ${options}\n`);
       return 2;
     }
-    if (options.job !== undefined) {
-      if (options.detach) {
-        given.err("towerline run: `--job` with `--detach` comes next: run it without `--detach` for now\n");
-        return 2;
-      }
-      return runJob(options, given, sys, dir);
-    }
-    return options.detach ? detach(args, options, given, sys, dir) : runHere(options, given, sys, dir);
+    if (options.detach) return detach(args, options, given, sys, dir);
+    return options.job === undefined ? runHere(options, given, sys, dir) : runJob(options, given, sys, dir);
   }
   const background = new Background(ready, dir);
   try {
@@ -213,7 +207,10 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
       background.ended(2);
       return 2;
     }
-    const result = await runHere(options, background.io, sys, dir, background);
+    const result =
+      options.job === undefined
+        ? await runHere(options, background.io, sys, dir, background)
+        : await runJob(options, background.io, sys, dir, background);
     background.ended(result);
     // No one watches its terminal: a job that didn't pass is said on the desktop.
     await background.notify(result, sys, dir);
@@ -264,6 +261,11 @@ export class Background {
     this.#tell({ id: job.id, title: title(job) });
   }
 
+  /** The next job of a `--job` run comes: its queueing is its own, not the last one's queued again. */
+  next(): void {
+    this.#job = undefined;
+  }
+
   /** Says on the desktop that its job, which was queued, didn't pass: it ended with `code`. */
   async notify(code: number, sys: System, dir: string): Promise<void> {
     if (this.#job === undefined || code === 0) return;
@@ -302,12 +304,15 @@ export class Background {
  * A git hook's push goes on while its jobs wait and run.
  */
 async function detach(args: readonly string[], options: Options, io: Io, sys: System, dir: string): Promise<number> {
+  // Whether `--job` queues more jobs than the first: then they are queued by the background run as it goes.
+  let more = false;
   const made = await madeFor(options, sys);
   if (made.commit === undefined) {
     io.err("towerline run: `--detach` runs a commit: run it in a git repository, or say `--commit`\n");
     return 2;
   }
-  const unreported = options.report ? unreportable(made, options.name) : undefined;
+  // A workflow's job is named after itself: its status is too.
+  const unreported = options.report ? unreportable(made, options.name ?? options.job) : undefined;
   if (unreported !== undefined) {
     io.err(`towerline run: ${unreported}\n`);
     return 2;
@@ -316,12 +321,22 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     io.err(`towerline run: no commit ${made.commit} in this repository\n`);
     return 2;
   }
-  // A program on PATH is looked for here; one by its path is the commit's, looked for in its checkout when it runs.
-  const program = options.command[0] as string;
-  const why = program.includes("/") ? undefined : unrunnable(program, sys.env, sys.cwd);
-  if (why !== undefined) {
-    io.err(`towerline run: ${why[0]}\n`);
-    return why[1];
+  if (options.job === undefined) {
+    // A program on PATH is looked for here; one by its path is the commit's, looked for in its checkout when it runs.
+    const program = options.command[0] as string;
+    const why = program.includes("/") ? undefined : unrunnable(program, sys.env, sys.cwd);
+    if (why !== undefined) {
+      io.err(`towerline run: ${why[0]}\n`);
+      return why[1];
+    }
+  } else {
+    // The commit's workflows say what the job is: checked before anything is queued.
+    const found = await jobPlan(options, sys, made.commit);
+    if ("why" in found) {
+      io.err(`towerline run: ${found.why}\n`);
+      return found.code;
+    }
+    more = found.jobs.length > 1 || found.jobs.some((job) => job.token.find("strategy") !== undefined);
   }
   const p = paths(dir);
   try {
@@ -332,7 +347,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
   }
   // What it runs for, as found here: the background run starts a moment later, and the user may have moved on.
   const split = args.indexOf("--");
-  const flags = args.slice(0, split).filter((a) => a !== "--detach");
+  const flags = (split < 0 ? args : args.slice(0, split)).filter((a) => a !== "--detach");
   const said = [
     ...(options.commit === undefined ? ["--commit", made.commit] : []),
     ...(options.branch === undefined && made.branch !== undefined ? ["--branch", made.branch] : []),
@@ -344,7 +359,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
   let ended: string | undefined;
   let child: ReturnType<typeof spawn> | undefined;
   try {
-    child = spawn(self, [...selfArgs, "run", ...flags, ...said, ...args.slice(split)], {
+    child = spawn(self, [...selfArgs, "run", ...flags, ...said, ...(split < 0 ? [] : args.slice(split))], {
       detached: true,
       stdio: "ignore",
       cwd: sys.cwd,
@@ -386,7 +401,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
   }
   io.out(`${answer.id}\n`);
   io.err(
-    `towerline run: queued ${answer.title} at ${made.commit.slice(0, 12)}: it runs in the background (\`towerline status ${answer.id}\`, \`towerline logs ${answer.id}\`)\n`,
+    `towerline run: queued ${answer.title} at ${made.commit.slice(0, 12)}: it runs in the background (\`towerline status ${answer.id}\`, \`towerline logs ${answer.id}\`)${more ? `; the rest of ${options.job} is queued after it, as its turn comes` : ""}\n`,
   );
   return 0;
 }

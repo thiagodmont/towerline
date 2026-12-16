@@ -82,7 +82,7 @@ describe("the workflows", () => {
     expect(bad?.errors.length).toBeGreaterThan(0);
     expect(bad?.jobs).toEqual([]);
     expect(empty?.errors.length).toBeGreaterThan(0);
-    expect(readWorkflow(dir, join(WORKFLOWS_DIR, "missing.yml")).errors[0]).toContain("ENOENT");
+    expect(readWorkflow(dir, join(WORKFLOWS_DIR, "missing.yml")).errors[0]).toContain("no such file");
     rmSync(join(dir, ".towerline"), { recursive: true });
     expect(readWorkflows(dir)).toEqual([]);
   });
