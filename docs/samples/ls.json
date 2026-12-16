@@ -34,7 +34,10 @@
           "position": null,
           "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
           "locks": ["port:8787"],
-          "waitsFor": null
+          "waitsFor": null,
+          "usualMs": 130000,
+          "endsAt": 1800000191000,
+          "startsAt": null
         }
       ],
       "queued": [
@@ -56,7 +59,10 @@
           "position": 1,
           "log": null,
           "locks": [],
-          "waitsFor": null
+          "waitsFor": null,
+          "usualMs": 120000,
+          "endsAt": null,
+          "startsAt": 1800000191000
         },
         {
           "id": "jmxm8fd1a2b3c4d5e",
@@ -84,9 +90,47 @@
               "name": "e2e",
               "state": "running"
             }
-          }
+          },
+          "usualMs": 60000,
+          "endsAt": null,
+          "startsAt": 1800000311000
         }
       ]
+    }
+  ],
+  "recent": [
+    {
+      "id": "jmxm7f00000000000",
+      "project": "web",
+      "name": "e2e",
+      "state": "failed",
+      "exitCode": 1,
+      "replacedBy": null,
+      "endedAt": 1799995330000,
+      "ranMs": 300000,
+      "log": "/Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log"
+    },
+    {
+      "id": "jmxm7r00000000000",
+      "project": "api",
+      "name": "unit",
+      "state": "canceled",
+      "exitCode": null,
+      "replacedBy": "jmxm8fcot0cce706e",
+      "endedAt": 1799995200000,
+      "ranMs": null,
+      "log": null
+    },
+    {
+      "id": "jmxm7a200000000000",
+      "project": "web",
+      "name": "e2e",
+      "state": "passed",
+      "exitCode": 0,
+      "replacedBy": null,
+      "endedAt": 1799991345000,
+      "ranMs": 140000,
+      "log": null
     }
   ]
 }

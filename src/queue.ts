@@ -267,6 +267,16 @@ export class Queue {
     return this.#store.history(since);
   }
 
+  /** The usual time of each of these projects' jobs (by name), by `JSON.stringify([project, name])` (`Store`). */
+  usualTimes(names: readonly Pick<Job, "project" | "name">[], since: number, least: number): Map<string, number> {
+    return this.#store.usualTimes(names, since, least);
+  }
+
+  /** The last `n` jobs that ended, newest first. */
+  recent(n: number): Job[] {
+    return this.#store.recent(n);
+  }
+
   /** Deletes the jobs that ended before `before`. Says how many. */
   prune(before: number): number {
     return this.#store.prune(before);

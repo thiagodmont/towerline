@@ -12,6 +12,8 @@ struct LsView: Decodable {
   let running: Int
   let queued: Int
   let targets: [Target]
+  /// The jobs that ended lately, newest first; nil from a Towerline before they were said.
+  let recent: [Recent]?
 
   struct Agent: Decodable {
     let pid: Int
@@ -44,6 +46,23 @@ struct LsView: Decodable {
     let pr: PullRequest?
     /// The lock a queued job waits for, and who has it; nil when it waits for a slot (and from a Towerline before locks).
     let waitsFor: WaitsFor?
+    /// Its usual time, and about when it ends (running) or starts (waiting), in ms; nil without one.
+    let usualMs: Double?
+    let endsAt: Double?
+    let startsAt: Double?
+  }
+
+  /// A job that ended lately.
+  struct Recent: Decodable {
+    let id: String
+    let project: String
+    let name: String
+    let state: String
+    let exitCode: Int?
+    let replacedBy: String?
+    let endedAt: Double
+    let ranMs: Double?
+    let log: String?
   }
 
   struct PullRequest: Decodable {
@@ -114,6 +133,8 @@ struct JobRow {
   let detail: String
   let running: Bool
   let log: LogPlace?
+  /// A job that ended: its log only, nothing to cancel.
+  var ended = false
 }
 
 /// What is beside the icon: how many run, then how many wait ("2", "2·3"); nothing when nothing runs or waits.
@@ -152,6 +173,11 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
       if target.running.isEmpty && target.queued.isEmpty { list.append(.info("Nothing runs or waits")) }
       for job in target.running + target.queued { list.append(.job(row(job, now: now))) }
     }
+    if let recent = view.recent, !recent.isEmpty {
+      list.append(.separator)
+      list.append(.info("Lately"))
+      for job in recent { list.append(.job(endedRow(job, now: now))) }
+    }
   }
   list.append(.separator)
   list.append(.quit)
@@ -163,13 +189,46 @@ func row(_ job: LsView.Job, now: Double) -> JobRow {
   let time = duration(now - job.since)
   let detail =
     running
-    ? "running for \(time)\(job.target.map { " on \(printable($0))" } ?? "")"
-    : "waiting for \(time)\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.waitsFor.map(lockWait) ?? "")"
+    ? "running for \(time)\(job.target.map { " on \(printable($0))" } ?? "")\(estimate(job, now: now))"
+    : "waiting for \(time)\(estimate(job, now: now))\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.waitsFor.map(lockWait) ?? "")"
   let madeFor = [job.branch.map { printable($0, max: 40) }, job.pr.map { "#\($0.number)" }].compactMap { $0 }
   return JobRow(
     id: job.id, title: "\(printable(job.project)) › \(printable(job.name))",
     detail: madeFor.isEmpty ? detail : "\(detail) · \(madeFor.joined(separator: " "))", running: running,
     log: logPlace(job.log))
+}
+
+/// What a job's usual time says now, as the CLI says it: ", about 4 min left", ", starts in about 3 min", or nothing.
+func estimate(_ job: LsView.Job, now: Double) -> String {
+  if job.state == "running" {
+    guard let ends = job.endsAt, let usual = job.usualMs else { return "" }
+    return ends > now ? ", about \(about(ends - now)) left" : ", longer than usual (\(duration(usual)))"
+  }
+  guard let starts = job.startsAt else { return "" }
+  return starts > now ? ", starts in about \(about(starts - now))" : ", starts about now"
+}
+
+/// A job that ended lately: how, how long ago, and how long it ran.
+func endedRow(_ job: LsView.Recent, now: Double) -> JobRow {
+  let how: String
+  switch job.state {
+  case "failed": how = job.exitCode.map { "failed (exit \($0))" } ?? "failed"
+  case "canceled": how = job.replacedBy == nil ? "canceled" : "replaced"
+  default: how = printable(job.state, max: 20)
+  }
+  let ran = job.ranMs.map { ", ran \(duration($0))" } ?? ""
+  return JobRow(
+    id: job.id, title: "\(printable(job.project)) › \(printable(job.name))",
+    detail: "\(how) \(about(now - job.endedAt)) ago\(ran)", running: false, log: logPlace(job.log), ended: true)
+}
+
+/// A while, in a few words, as the CLI says it: "40 s", "12 min", "5 h", "3 d".
+func about(_ ms: Double) -> String {
+  let s = Int((max(0, ms) / 1000).rounded())
+  if s < 60 { return "\(s) s" }
+  if s < 3600 { return "\(s / 60) min" }
+  if s < 48 * 3600 { return "\(s / 3600) h" }
+  return "\(s / 86400) d"
 }
 
 /// The lock a waiting job waits for, in words: ", for the lock port:8787, held by web › e2e".
@@ -222,7 +281,7 @@ func describe(_ shown: Shown, now: Double) -> String {
       case .page(let url): out.append("      Open its log → \(url.absoluteString)")
       case nil: out.append("      (no log)")
       }
-      out.append("      Cancel\(job.running ? "… (asks first)" : "") → towerline cancel \(job.id)")
+      if !job.ended { out.append("      Cancel\(job.running ? "… (asks first)" : "") → towerline cancel \(job.id)") }
     }
   }
   return out.joined(separator: "\n")

@@ -1,8 +1,10 @@
 import type { AgentInfo, Ahead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
+import { ago } from "./history.ts";
 import type { Job } from "./model.ts";
+import { LocalTarget } from "./model.ts";
 import { duration, printable } from "./run.ts";
-import { type LockWait, lockWaits } from "./scheduler.ts";
+import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
 
 /**
  * The version of the `--json` shapes below. They are stable: a field is added, never changed or removed, within one
@@ -46,6 +48,33 @@ export interface LsJob {
   locks: string[];
   /** For a queued job, the lock it waits for, when it waits for one; nothing when it waits for a slot, or runs. */
   waitsFor: WaitsFor | null;
+  /** Its usual time: the median of its project and name's passed runs lately; nothing until it has one. */
+  usualMs: number | null;
+  /** A running job: about when it ends, from its usual time (ms since the epoch); nothing without one. */
+  endsAt: number | null;
+  /** A queued job: about when it starts, from the usual times of those ahead; nothing when one has none. */
+  startsAt: number | null;
+}
+
+/** A job that ended lately, as `towerline ls --json` shows it (`recent`): for the menu bar. */
+export interface RecentJob {
+  id: string;
+  project: string;
+  name: string;
+  state: Job["state"];
+  exitCode: number | null;
+  /** The newer job that replaced it (it ended `canceled`). */
+  replacedBy: string | null;
+  endedAt: number;
+  /** How long it ran; nothing when it never started, or was lost. */
+  ranMs: number | null;
+  log: string | null;
+}
+
+/** What the agent says beyond the jobs, for `ls`: each one's usual time (by id) and the jobs that ended lately. */
+export interface LsExtra {
+  usual?: Readonly<Record<string, number>>;
+  recent?: readonly Job[];
 }
 
 /** A target, with what runs on it and what waits for it. */
@@ -67,13 +96,22 @@ export interface LsView {
   running: number;
   queued: number;
   targets: LsTarget[];
+  /** The last jobs that ended, newest first (5 at most); none from an agent from before they were said. */
+  recent: RecentJob[];
 }
 
 /**
  * What runs and waits, by target, from the agent's jobs (those running and queued, in the order they came). A queued
  * job is shown under the first target it lists: the one it waits for first.
  */
-export function lsView(info: AgentInfo | undefined, jobs: readonly Job[]): LsView {
+export function lsView(
+  info: AgentInfo | undefined,
+  jobs: readonly Job[],
+  extra: LsExtra = {},
+  now: number = Date.now(),
+): LsView {
+  const usual = new Map(Object.entries(extra.usual ?? {}));
+  const starts = estimates(info, jobs, usual, now);
   const targets = new Map<string, LsTarget>();
   const target = (name: string): LsTarget => {
     let found = targets.get(name);
@@ -89,10 +127,10 @@ export function lsView(info: AgentInfo | undefined, jobs: readonly Job[]): LsVie
     if (job.state === "running") {
       const on = target(job.target ?? "local");
       on.used += job.weight;
-      on.running.push(lsJob(job, null, undefined));
+      on.running.push(lsJob(job, null, undefined, usual.get(job.id), undefined));
     } else if (job.state === "queued") {
       const on = target(job.targets[0] ?? "local");
-      on.queued.push(lsJob(job, on.queued.length + 1, waits.get(job.id)));
+      on.queued.push(lsJob(job, on.queued.length + 1, waits.get(job.id), usual.get(job.id), starts.get(job.id)));
     }
   }
   const all = [...targets.values()];
@@ -102,7 +140,35 @@ export function lsView(info: AgentInfo | undefined, jobs: readonly Job[]): LsVie
     running: all.reduce((n, t) => n + t.running.length, 0),
     queued: all.reduce((n, t) => n + t.queued.length, 0),
     targets: all,
+    recent: (extra.recent ?? []).flatMap((job) =>
+      job.endedAt === null
+        ? []
+        : [
+            {
+              id: job.id,
+              project: job.project,
+              name: job.name,
+              state: job.state,
+              exitCode: job.exitCode,
+              replacedBy: job.replacedBy ?? null,
+              endedAt: job.endedAt,
+              ranMs: job.startedAt === null || job.state === "lost" ? null : job.endedAt - job.startedAt,
+              log: job.log,
+            },
+          ],
+    ),
   };
+}
+
+/** About when each queued local job starts, from the usual times (`estimateStarts`); none without an agent. */
+export function estimates(
+  info: AgentInfo | undefined,
+  jobs: readonly Job[],
+  usual: ReadonlyMap<string, number>,
+  now: number,
+): Map<string, number> {
+  if (info === undefined || usual.size === 0) return new Map();
+  return estimateStarts(jobs, [new LocalTarget({ slots: info.slots })], usual, now);
 }
 
 /** What a lock wait says of the job it waits behind. */
@@ -118,7 +184,13 @@ function waitText(wait: WaitsFor): string {
   return `for the lock ${printable(wait.lock)}, ${by} ${title(wait.job)}`;
 }
 
-function lsJob(job: Job, position: number | null, wait: LockWait | undefined): LsJob {
+function lsJob(
+  job: Job,
+  position: number | null,
+  wait: LockWait | undefined,
+  usual: number | undefined,
+  startsAt: number | undefined,
+): LsJob {
   const running = job.state === "running";
   return {
     id: job.id,
@@ -139,7 +211,22 @@ function lsJob(job: Job, position: number | null, wait: LockWait | undefined): L
     log: job.log,
     locks: [...(job.locks ?? [])],
     waitsFor: waitsFor(wait),
+    usualMs: usual ?? null,
+    endsAt: running && usual !== undefined ? (job.startedAt ?? job.createdAt) + usual : null,
+    startsAt: running ? null : (startsAt ?? null),
   };
+}
+
+/** What the usual time says of a job now, in words: ", about 2 min left", ", starts in about 3 min", or nothing. */
+export function estimateText(job: Pick<LsJob, "state" | "usualMs" | "endsAt" | "startsAt">, now: number): string {
+  if (job.state === "running") {
+    if (job.endsAt === null || job.usualMs === null) return "";
+    return job.endsAt > now
+      ? `, about ${ago(job.endsAt - now)} left`
+      : `, longer than usual (${duration(job.usualMs)})`;
+  }
+  if (job.startsAt === null) return "";
+  return job.startsAt > now ? `, starts in about ${ago(job.startsAt - now)}` : ", starts about now";
 }
 
 /** `towerline ls`, in words: each target, with its running jobs, then those waiting, in line. */
@@ -155,6 +242,7 @@ export function lsText(view: LsView, now: number): string {
     for (const j of rows) {
       const state = j.state === "running" ? "running" : "waiting";
       const line =
+        estimateText(j, now) +
         (j.position === null ? "" : `, ${ordinal(j.position)} in line`) +
         (j.waitsFor === null ? "" : `, ${waitText(j.waitsFor)}`);
       const what = madeFor(j);
@@ -195,6 +283,12 @@ export type StatusJob = Omit<
   locks: string[];
   /** For a queued job, the lock it waits for, when it waits for one; nothing otherwise. */
   waitsFor: WaitsFor | null;
+  /** Its usual time, while it runs or waits; nothing until it has one. */
+  usualMs: number | null;
+  /** A running job: about when it ends (ms since the epoch). */
+  endsAt: number | null;
+  /** A queued job: about when it starts. */
+  startsAt: number | null;
   /** The newer job that replaced it (`run --replace`); nothing when none did. */
   replacedBy: string | null;
   /** Whether its status is posted on its commit at the code host (`run --report`). */
@@ -205,13 +299,19 @@ export type StatusJob = Omit<
   pr: PullRequest | null;
 };
 
+/** What `status` knows of a running or queued job's times: its usual time, and when a queued one starts, about. */
+export interface StatusEstimate {
+  usualMs?: number;
+  startsAt?: number;
+}
+
 /** `towerline status <job> --json`. */
 export interface StatusView {
   schema: typeof SCHEMA;
   job: StatusJob;
 }
 
-export function statusView(job: Job, wait?: LockWait): StatusView {
+export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate = {}): StatusView {
   return {
     schema: SCHEMA,
     job: {
@@ -226,6 +326,12 @@ export function statusView(job: Job, wait?: LockWait): StatusView {
       replacedBy: job.replacedBy ?? null,
       locks: [...(job.locks ?? [])],
       waitsFor: waitsFor(wait),
+      usualMs: estimate.usualMs ?? null,
+      endsAt:
+        job.state === "running" && estimate.usualMs !== undefined
+          ? (job.startedAt ?? job.createdAt) + estimate.usualMs
+          : null,
+      startsAt: job.state === "queued" ? (estimate.startsAt ?? null) : null,
       command: [...job.command],
       weight: job.weight,
       targets: [...job.targets],
@@ -244,9 +350,17 @@ export function statusView(job: Job, wait?: LockWait): StatusView {
 export const NO_LOG = "its output went only where it was going (`towerline run --log` keeps it)";
 
 /** `towerline status <job>`, in words. */
-export function statusText(job: Job, now: number, wait?: LockWait): string {
+export function statusText(job: Job, now: number, wait?: LockWait, estimate: StatusEstimate = {}): string {
   const ago = (t: number) => `${duration(now - t)} ago`;
-  const rows: [string, string][] = [["state", stateLine(job, now)]];
+  const { usualMs, endsAt, startsAt } = statusView(job, wait, estimate).job;
+  const rows: [string, string][] = [
+    [
+      "state",
+      stateLine(job, now) +
+        estimateText({ state: job.state === "running" ? "running" : "queued", usualMs, endsAt, startsAt }, now),
+    ],
+  ];
+  if (usualMs !== null) rows.push(["usually", duration(usualMs)]);
   const waiting = waitsFor(wait);
   if (waiting !== null) rows.push(["waits", `${waitText(waiting)} (${waiting.job.id})`]);
   rows.push(["command", printable(job.command.join(" "))]);

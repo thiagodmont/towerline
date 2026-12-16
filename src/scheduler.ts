@@ -102,3 +102,41 @@ export function lockWaits(jobs: readonly Job[]): Map<string, LockWait> {
   }
   return waits;
 }
+
+/**
+ * About when each queued job starts (ms since the epoch): the scheduler run forward from `now`, each job taking its
+ * usual time (`usual`, by id), a running one past it ending now. A job that would start only after one with no usual
+ * time ends gets no estimate, nor does one that no target can run.
+ */
+export function estimateStarts(
+  jobs: readonly Job[],
+  targets: readonly Target[],
+  usual: ReadonlyMap<string, number>,
+  now: number,
+): Map<string, number> {
+  const ends = new Map<string, number>();
+  let left = jobs.filter((job) => job.state === "running" || job.state === "queued").map((job) => ({ ...job }));
+  for (const job of left) {
+    if (job.state !== "running") continue;
+    const ms = usual.get(job.id);
+    ends.set(job.id, ms === undefined ? Number.POSITIVE_INFINITY : Math.max(now, (job.startedAt ?? now) + ms));
+  }
+  const starts = new Map<string, number>();
+  let at = now;
+  // Each pass ends a job at least, so there are no more passes than jobs.
+  for (let pass = 0; pass <= jobs.length; pass++) {
+    for (const start of schedule(left, targets)) {
+      const job = left.find((j) => j.id === start.job) as Job;
+      Object.assign(job, { state: "running", target: start.target, startedAt: at });
+      starts.set(job.id, at);
+      const ms = usual.get(job.id);
+      ends.set(job.id, ms === undefined ? Number.POSITIVE_INFINITY : at + ms);
+    }
+    if (!left.some((job) => job.state === "queued")) break;
+    const next = Math.min(...left.filter((job) => job.state === "running").map((job) => ends.get(job.id) as number));
+    if (!Number.isFinite(next)) break;
+    at = next;
+    left = left.filter((job) => job.state !== "running" || (ends.get(job.id) as number) > at);
+  }
+  return starts;
+}

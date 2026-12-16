@@ -95,6 +95,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `GET /v1/agent`              | the agent: API version, Towerline version, pid, slots, how many jobs run and wait               |
 | `POST /v1/agent/stop`        | leave once its jobs end, taking no new one; `{"restart": true}` to be started again             |
 | `GET /v1/jobs`               | every job, in the order they came; `?state=queued,running` for those in some states only        |
+|                              | (`usual=1`: each job's usual time, by id; `recent=N`: the last N jobs that ended, newest first) |
 | `GET /v1/jobs/{id}`          | one job                                                                                         |
 | `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
 |                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
@@ -340,6 +341,16 @@ What the numbers mean:
 `towerline history [--project P] [--name N] [--state S] [--since 7d] [-n 20] [--json]`: the jobs that ended in the
 stretch, newest first, each with how it ended, when, how long it waited and ran against its usual time, and what ran
 while it waited. Above them, the p50, p90 and slowest of the passed runs among them, and the trend.
+
+**Estimates where the queue is seen.** `towerline ls`, `status` and the menu bar say about when a running job ends
+("about 2 min left", or "longer than usual (6 min 0 s)" once past it), and about when a waiting job starts; `status`
+and the `--json` of both say the usual time itself (`usualMs`, `endsAt`, `startsAt`). When a waiting job starts is the
+scheduler run forward from now, each job taking its usual time, its slots and locks as the queue gives them, and a
+running job already past its usual time taken to end now. A waiting job that would start only after one with no usual time ends gets no estimate. `ls` asks the agent for
+the usual times of the jobs it lists (`GET /v1/jobs?usual=1`: from the same 30 days, the median of each project and name in
+one SQLite query), not for the history: the menu bar
+asks it each time the queue changes. It asks for the last 5 jobs that ended too (`recent=5`), which the menu lists with
+how they ended and their logs. An agent from before them says neither, and nothing is estimated.
 
 `towerline stats [--project P] [--since 7d] [--json]`: one row for each project's job (its name): runs, the share
 passed, the p50, p90 and slowest run time of the passed runs, the median wait of the jobs that started, and the trend.

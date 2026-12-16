@@ -163,6 +163,44 @@ describe("the store", () => {
     expect(store.history(0).map((j) => j.id)).toEqual([recent.id, waiting.id]);
   });
 
+  it("gives each job's usual time since a time in one query, and the last jobs that ended, newest first", () => {
+    const clock = fixedClock();
+    const store = new Store(":memory:", clock);
+    const run = (startAt: number, endAt: number, state: "passed" | "failed", name = "e2e") => {
+      clock.at = startAt;
+      const job = store.add({ ...request, name });
+      store.start(job.id, "local");
+      clock.at = endAt;
+      return store.end(job.id, state, state === "passed" ? 0 : 1);
+    };
+    const a = run(1000, 1500, "passed");
+    const b = run(2000, 2700, "passed");
+    const c = run(3000, 3100, "failed");
+    const d = run(4000, 4200, "passed", "unit");
+    const e = run(5000, 5900, "passed");
+    const names = [
+      { project: "web", name: "e2e" },
+      { project: "web", name: "unit" },
+      { project: "api", name: "e2e" },
+    ];
+    // web › e2e passed in 500, 700 and 900 ms: its nearest-rank median is 700. web › unit has one run, too few.
+    expect(store.usualTimes(names, 0, 3)).toEqual(new Map([[JSON.stringify(["web", "e2e"]), 700]]));
+    expect(store.usualTimes(names, 0, 1)).toEqual(
+      new Map([
+        [JSON.stringify(["web", "e2e"]), 700],
+        [JSON.stringify(["web", "unit"]), 200],
+      ]),
+    );
+    // Since 2000: 700 and 900, the 1st of 2 by nearest rank.
+    expect(store.usualTimes(names, 2000, 2)).toEqual(new Map([[JSON.stringify(["web", "e2e"]), 700]]));
+    expect(store.usualTimes([], 0, 1)).toEqual(new Map());
+    // A name asked twice counts its runs once: web › unit's one run is still too few for 2.
+    expect(store.usualTimes([names[1], names[1]] as typeof names, 0, 2)).toEqual(new Map());
+    expect(store.recent(3).map((j) => j.id)).toEqual([e.id, d.id, c.id]);
+    expect(store.recent(0)).toEqual([]);
+    expect(a.state).toBe("passed");
+  });
+
   it("keeps the locks a job names, sorted and each once, and none when it names none", () => {
     const store = new Store(":memory:", fixedClock());
     const job = store.add({ ...request, locks: ["port:8787", "db", "db"] });

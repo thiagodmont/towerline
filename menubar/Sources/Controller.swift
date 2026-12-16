@@ -154,6 +154,7 @@ final class Controller: NSObject, NSMenuDelegate {
       log.action = nil
     }
     submenu.addItem(log)
+    if job.ended { return submenu }
     let cancel = NSMenuItem(title: job.running ? "Cancel…" : "Cancel", action: #selector(cancel(_:)), keyEquivalent: "")
     cancel.target = self
     cancel.representedObject = job

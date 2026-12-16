@@ -3,6 +3,7 @@ import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
 import { readConfig } from "./config.ts";
+import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
 import { type Job, type JobState, STATES } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
@@ -407,7 +408,18 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       const states = url.searchParams.get("state")?.split(",") ?? [];
       const unknown = states.find((s) => !(STATES as readonly string[]).includes(s));
       if (unknown !== undefined) return json(400, { error: `no state is called \`${unknown}\`` });
-      return json(200, { jobs: ctx.queue.list(...(states as JobState[])) });
+      const jobs = ctx.queue.list(...(states as JobState[]));
+      // `usual=1`: each job's usual time, by its id (those with one); `recent=N`: the last N jobs that ended. An agent
+      // from before them gives neither, and `ls` shows no estimate.
+      const extra: { usual?: Record<string, number>; recent?: Job[] } = {};
+      if (url.searchParams.get("usual") === "1") extra.usual = usualOf(ctx.queue, jobs, Date.now());
+      const recent = url.searchParams.get("recent");
+      if (recent !== null) {
+        const n = Number(recent);
+        if (!/^[0-9]+$/.test(recent) || n > 100) return json(400, { error: "`recent` is a whole number, 100 at most" });
+        extra.recent = ctx.queue.recent(n);
+      }
+      return json(200, { jobs, ...extra });
     }
     if (method === "POST") return submit(req, ctx);
     return notAllowed("GET, POST");
@@ -446,6 +458,18 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     }
   }
   return json(404, { error: `no such endpoint: ${method} ${path} (this agent serves API v${API})` });
+}
+
+/** The usual time of each of `jobs` that has one, by id: the median of its project and name's passed runs lately. */
+function usualOf(queue: Queue, jobs: readonly Job[], now: number): Record<string, number> {
+  const names = new Map(jobs.map((job) => [JSON.stringify([job.project, job.name]), job]));
+  const byName = queue.usualTimes([...names.values()], now - USUAL_MS, MIN_USUAL);
+  const usual: Record<string, number> = {};
+  for (const job of jobs) {
+    const ms = byName.get(JSON.stringify([job.project, job.name]));
+    if (ms !== undefined) usual[job.id] = ms;
+  }
+  return usual;
 }
 
 /** `POST /v1/jobs`: queues the job and streams its events while the connection holds it (`Event`). */
