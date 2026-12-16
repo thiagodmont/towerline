@@ -33,9 +33,16 @@ jobs:
     name: ${{ inputs.name }}
     runs-on: ${{ inputs.runs-on }}
     steps:
+      # A commit, by its full id: never a branch that may move. Its steps get no token from the checkout.
+      - name: The commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "the commit is a full id (40 hex digits): not $COMMIT" >&2; exit 1; }
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit }}
+          persist-credentials: false
       # The inputs reach the scripts as variables, never written into them.
       - name: Towerline ${{ inputs.towerline }}
         env:
