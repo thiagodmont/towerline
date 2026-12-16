@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   Access,
@@ -64,8 +64,14 @@ describe("the dashboard's server", () => {
       });
       expect(res.status).toBe(200);
       expect(await res.text()).toContain("<h2>Now</h2>");
-      // Not on another address of this machine.
+      // Not on another address of this machine: its IPv6 loopback, nor any address of its network.
       await expect(fetch(`http://[::1]:${dashboard.port}/`)).rejects.toThrow();
+      const others = Object.values(networkInterfaces())
+        .flat()
+        .filter((a) => a !== undefined && a.family === "IPv4" && !a.internal);
+      for (const other of others) {
+        await expect(fetch(`http://${other?.address}:${dashboard.port}/`)).rejects.toThrow();
+      }
     } finally {
       await dashboard.stop();
     }
@@ -181,8 +187,13 @@ describe("the dashboard's server", () => {
     expect(page).toContain('<span class="badge failed">failed (exit 1)</span>');
     const waiting = await (await serve(ask("/api/runs/jmxm8fd1a2b3c4d5e"), source(), ACCESS, PORT)).text();
     expect(waiting).toContain('<a href="#/runs/jmxm8fcg7613925b0">web › e2e</a>');
+    expect(waiting).toContain("<tr><th>waits</th><td>for the lock port:8787, held by web › e2e</td></tr>");
     const missing = await serve(ask("/api/runs/jnothere"), source(), ACCESS, PORT);
     expect(await missing.text()).toContain("No such run");
+    // An escape that isn't one names no run.
+    const odd = await serve(ask("/api/runs/j%E0%A4%A"), source(), ACCESS, PORT);
+    expect([odd.status, await odd.text()]).toEqual([200, expect.stringContaining("No such run")]);
+    expect((await serve(ask("/api/runs/j%E0%A4%A/log"), source(), ACCESS, PORT)).status).toBe(404);
   });
 
   it("gives a run's page with its usual time and start, when the queue says them", async () => {
@@ -245,11 +256,13 @@ describe("a run's log", () => {
   it("says why there is none, and reads nothing outside the logs folder", async () => {
     expect((await part(ended({ log: null }))).text).toContain("it keeps no log");
     expect((await part(ended())).res.status).toBe(404);
-    writeFileSync(join(dir, "secret"), "no");
-    for (const log of [join(dir, "secret"), join(logs, "..", "secret"), "https://ci.example/1"]) {
+    writeFileSync(join(dir, "secret"), "SECRET-OUTSIDE-LOGS");
+    // A link in the logs folder to a file outside it is followed, and refused there.
+    symlinkSync(join(dir, "secret"), join(logs, "link.log"));
+    for (const log of [join(dir, "secret"), `${logs}/../secret`, join(logs, "link.log"), "https://ci.example/1"]) {
       const { res, text } = await part(ended({ log }));
       expect(res.status).toBe(404);
-      expect(text).not.toContain("no\n");
+      expect(text).not.toContain("SECRET-OUTSIDE-LOGS");
     }
     expect((await part(ended(), "-1")).res.status).toBe(400);
     expect((await part(ended(), "1e3")).res.status).toBe(400);

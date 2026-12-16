@@ -36,7 +36,7 @@ describe("the runs page", () => {
     expect(page).toContain('<span class="badge running">running</span>');
     expect(page).toContain('<span class="badge queued">waiting</span>');
     expect(page).toContain("longer than usual");
-    expect(page).toContain(" · for the lock port:8787");
+    expect(page).toContain(" · for the lock port:8787, held by web › e2e");
     expect(page).toContain('<option value="web" selected>web</option>');
     expect(page).toContain('<option value="7d" selected>7d</option>');
     expect(page).toContain("3 passed: p50 2 min 10 s, p90 2 min 20 s, slowest 2 min 20 s");
@@ -78,6 +78,9 @@ describe("the runs page", () => {
     expect(page).toContain("; p50 25% faster than before");
     expect(page).toContain('10 min 0 s <span class="badge failed">slow</span>');
     expect(runsPage(ls, { ...view, trend: 0.1 }, { since: "7d" }, [], historyAt).text).toContain("10% slower");
+    expect(runsPage(ls, { ...view, trend: 0.004 }, { since: "7d" }, [], historyAt).text).toContain(
+      "; p50 as fast as before",
+    );
   });
 
   it("escapes every name: a project's, a job's, a branch's", () => {
@@ -101,6 +104,7 @@ describe("a run's page", () => {
     const page = runPage(job, [{ id: "jo", project: "api", name: "unit", state: "passed" }], historyAt).text;
     expect(page).toContain("<h2>web › e2e</h2>");
     expect(page).toContain("<tr><th>command</th><td>pnpm e2e</td></tr>");
+    expect(page).toContain("<tr><th>exit code</th><td>0</td></tr>");
     expect(page).toContain("4e3f386b6521138b8ff3e3fc20ebdf1810c007f7, with changes to tracked files");
     expect(page).toContain('<a href="https://x.test/12" rel="noreferrer">#12</a>');
     expect(page).toContain("<tr><th>weight</th><td>2</td></tr>");
@@ -137,7 +141,10 @@ describe("a run's page", () => {
 
   it("escapes its command and names", () => {
     const job = statusView({ ...passed, command: [HOSTILE], name: HOSTILE }).job;
-    expect(runPage(job, [], historyAt).text).not.toContain("<script>");
+    const page = runPage(job, [], historyAt).text;
+    expect(page).not.toContain("<script>");
+    expect(page).toContain("<h2>web › &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;</h2>");
+    expect(page).toContain("<td>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;</td>");
   });
 
   it("draws its wait, then its run, on one scale", () => {

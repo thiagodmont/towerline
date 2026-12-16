@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { historyView, meanwhile, parseStretch, readSince } from "./history.ts";
 import { FINAL, type Job } from "./model.ts";
@@ -164,14 +164,23 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   const now = (source.now ?? Date.now)();
   if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now));
   const log = LOG.exec(url.pathname);
-  if (log !== null) return logPart(source, decodeURIComponent(log[1] as string), url.searchParams.get("from"));
+  if (log !== null) return logPart(source, decoded(log[1] as string), url.searchParams.get("from"));
   const run = RUN.exec(url.pathname);
   if (run !== null) {
-    const id = decodeURIComponent(run[1] as string);
+    const id = decoded(run[1] as string);
     const job = source.queue.get(id);
     return page(job === undefined ? noRunPage(id).text : runOf(job, source, now));
   }
   return text(404, "no such page");
+}
+
+/** A part of a path, decoded; as it is when it isn't a whole escape (then it names no job). */
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
 }
 
 function page(body: string): Response {
@@ -249,6 +258,8 @@ export function logPart(source: Pick<DashboardSource, "queue" | "logs">, id: str
   if (from !== null && !/^[0-9]+$/.test(from)) return text(400, "`from` is a byte, from 0");
   let fd: number;
   try {
+    // Where it really is, links followed: in the logs folder still, or not read.
+    if (!realpathSync(path).startsWith(realpathSync(source.logs) + sep)) return text(404, `its log is ${job.log}`);
     fd = openSync(path, "r");
   } catch {
     // A job that just started may not have made its log yet.

@@ -90,13 +90,21 @@ function follow(id) {
   following = state;
   const step = async () => {
     if (following !== state) return;
+    // A tab not seen asks nothing: it looks again later.
+    if (document.visibilityState === "hidden") {
+      state.timer = setTimeout(step, LOG_MS);
+      return;
+    }
     try {
       const res = await ask(`/api/runs/${id}/log${state.next === null ? "" : `?from=${state.next}`}`);
       if (following !== state) return;
       if (!res.ok) {
         logNote.textContent = await res.text();
+        // No such run, or no log to read: that won't change. Anything else may: ask again, more slowly.
+        if (res.status !== 404) state.timer = setTimeout(step, LOG_MS * 5);
         return;
       }
+      logNote.textContent = "";
       if (state.next === null && res.headers.get("x-log-from") !== "0") {
         logNote.textContent = "Its last part: towerline logs shows all of it.";
       }
@@ -104,7 +112,11 @@ function follow(id) {
       log.append(state.decoder.decode(new Uint8Array(await res.arrayBuffer()), { stream: true }));
       if (atEnd) log.scrollTop = log.scrollHeight;
       state.next = Number(res.headers.get("x-log-next") ?? state.next ?? 0);
-      if (res.headers.get("x-log-done") === "1") return;
+      if (res.headers.get("x-log-done") === "1") {
+        // What the decoder kept of a character the log ended in the middle of.
+        log.append(state.decoder.decode());
+        return;
+      }
     } catch {
       // The agent didn't answer: try again.
     }
@@ -137,6 +149,11 @@ window.addEventListener("hashchange", () => show(true));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") show();
 });
-arrive().then((ok) => {
-  if (ok) show(true);
-});
+arrive().then(
+  (ok) => {
+    if (ok) show(true);
+  },
+  () => {
+    note.textContent = "the agent doesn't answer: is it running?";
+  },
+);

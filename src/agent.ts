@@ -240,7 +240,8 @@ export function startAgent({
     };
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
     const info = (): AgentInfo => {
-      const jobs = queue.list();
+      // Only those that run and wait: not every job kept (60 days of them).
+      const jobs = queue.list("queued", "running");
       return {
         api: API,
         version: VERSION,

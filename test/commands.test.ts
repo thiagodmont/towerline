@@ -536,11 +536,17 @@ describe("towerline dashboard", () => {
     sys = { ...sys, platform: "linux" };
     code = 3;
     const failed = await towerline("dashboard");
-    expect(opened[1]?.[0]).toBe("xdg-open");
+    // In the background, its outputs elsewhere: a browser it runs holds nothing up.
+    expect(opened[1]?.slice(0, 2)).toEqual(["sh", "-c"]);
+    expect(opened[1]?.[2]).toContain('xdg-open "$1" >/dev/null 2>&1 </dev/null &');
+    expect(opened[1]?.[4]).toMatch(/#ticket=[0-9a-f]{64}$/);
     expect(failed).toMatchObject({
       code: 0,
       err: expect.stringContaining("couldn't open it in the browser (`xdg-open`)"),
     });
+    // One that can't even start says so too.
+    sys = { ...sys, exec: async () => Promise.reject(new Error("no such file")) };
+    expect(await towerline("dashboard")).toMatchObject({ code: 0, err: expect.stringContaining("couldn't open it") });
   });
 
   it("refuses an option it doesn't know, and says an older agent must restart", async () => {

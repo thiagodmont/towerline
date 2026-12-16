@@ -166,5 +166,5 @@ pre#log {
   background: var(--code);
   border-radius: 6px;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }

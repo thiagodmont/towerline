@@ -178,16 +178,19 @@ final class Controller: NSObject, NSMenuDelegate {
     }
   }
 
-  /// The dashboard in the browser: `towerline dashboard` asks the agent for it and opens it. When it can't, it says why.
+  /// The dashboard in the browser: `towerline dashboard` asks the agent for it and opens it. When it can't (it failed,
+  /// or it said something: it couldn't start the browser), it says why, with the address to open by hand.
   @objc func openDashboard() {
     let command = towerline + ["dashboard"]
     DispatchQueue.global(qos: .userInitiated).async {
       let answer = run(command)
-      if answer.code == 0 { return }
+      if answer.code == 0 && answer.err.isEmpty { return }
+      let address = String(decoding: answer.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
       DispatchQueue.main.async {
+        let why = answer.err.isEmpty ? "towerline dashboard ended with \(answer.code)" : answer.err
         let alert = NSAlert()
         alert.messageText = "The dashboard didn't open"
-        alert.informativeText = printable(answer.err.isEmpty ? "towerline dashboard ended with \(answer.code)" : answer.err, max: 300)
+        alert.informativeText = printable(why, max: 300) + (address.isEmpty ? "" : "\n\n\(printable(address, max: 300))")
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
       }

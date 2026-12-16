@@ -125,9 +125,7 @@ ${
     p === null
       ? "no passed run then"
       : `${p.runs} passed: p50 ${duration(p.p50Ms)}, p90 ${duration(p.p90Ms)}, slowest ${duration(p.slowestMs)}${
-          history.trend === null
-            ? ""
-            : `; p50 ${Math.round(Math.abs(history.trend) * 100)}% ${history.trend > 0 ? "slower" : "faster"} than before`
+          history.trend === null ? "" : `; p50 ${trendText(history.trend)} before`
         }`
   }</p>
 ${
@@ -153,8 +151,19 @@ function liveRow(job: LsJob, now: number): Html {
         ? `${job.position === null ? "" : `#${job.position} in line`}`
         : `starts in about ${duration(Math.max(0, job.startsAt - now))}`;
   return html`<tr><td>${badge({ state: job.state, exitCode: null })}</td><td>${jobLink(job)}</td><td>${madeFor(job)}</td><td>${since}</td><td class="quiet">${estimate}${
-    job.waitsFor === null ? "" : ` · for the lock ${job.waitsFor.lock}`
+    job.waitsFor === null ? "" : ` · ${lockText(job.waitsFor)}`
   }</td></tr>`;
+}
+
+/** How the p50 changed, in words: "25% slower than", "as fast as". */
+function trendText(change: number): string {
+  const pct = Math.round(Math.abs(change) * 100);
+  return pct === 0 ? "as fast as" : `${pct}% ${change > 0 ? "slower" : "faster"} than`;
+}
+
+/** The lock a job waits for, and who holds it or is ahead for it: "for the lock port:8787, held by web › e2e". */
+function lockText(wait: { lock: string; job: { project: string; name: string; state: string } }): string {
+  return `for the lock ${wait.lock}, ${wait.job.state === "running" ? "held by" : "after"} ${title(wait.job)}`;
 }
 
 function endedRow(job: HistoryJob, now: number): Html {
@@ -185,6 +194,8 @@ export function runPage(
     ["queued", `${ago(now - job.createdAt)} ago`],
     ["started", job.startedAt === null ? null : `${ago(now - job.startedAt)} ago, on ${job.target ?? "?"}`],
     ["ended", job.endedAt === null ? null : `${ago(now - job.endedAt)} ago`],
+    ["exit code", job.exitCode === null ? null : String(job.exitCode)],
+    ["waits", job.waitsFor === null ? null : lockText(job.waitsFor)],
     ["usual time", job.usualMs === null ? null : duration(job.usualMs)],
     ["cpu", cpuText(job)],
     ["memory", job.peakRss === null ? null : `peak ${bytes(job.peakRss)}`],

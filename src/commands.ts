@@ -402,7 +402,18 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
     }
     const opener = sys.platform === "darwin" ? "open" : "xdg-open";
     // Opened with a ticket, good once for a minute, not the key: another user can read a command line while it runs.
-    const opened = await sys.exec([opener, body.open]);
+    // `xdg-open` may run the browser itself: in the background, its outputs elsewhere, so it holds nothing up.
+    const command =
+      opener === "open"
+        ? [opener, body.open]
+        : [
+            "sh",
+            "-c",
+            'command -v xdg-open >/dev/null || exit 127; xdg-open "$1" >/dev/null 2>&1 </dev/null &',
+            "sh",
+            body.open,
+          ];
+    const opened = await sys.exec(command).catch(() => ({ code: 127 }));
     if (opened.code !== 0) {
       io.err(`towerline dashboard: couldn't open it in the browser (\`${opener}\`): open the address above\n`);
     }

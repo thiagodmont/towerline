@@ -23,7 +23,8 @@ empty queue and no job history (`state.db` moved away).
   while it waited, its log followed while it runs). The agent serves them on 127.0.0.1 only, from the first time it is
   asked, behind a key that is new each time it starts and that the browser sends in a header, never in an address (the
   browser is opened with a ticket for it, good once for a minute); it only reads. The menu bar has Open dashboard while
-  an agent runs.
+  an agent runs (a menu bar icon that runs keeps the old helper: `towerline menu --stop`, then `towerline menu`, has
+  it).
 - API v1: `POST /v1/dashboard` (its address, with its key, and one with a ticket), and `GET /v1/jobs/{id}/log` (its end, or from a byte).
 
 ## 0.6.0
