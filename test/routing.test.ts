@@ -45,6 +45,9 @@ describe("a project's routing", () => {
     expect(wrong({ env: { "1A": "x" } })).toContain("`1A` isn't a variable's name");
     expect(wrong({ env: { A: { b: 1 } } })).toContain("`A` is a string, a number or true/false");
     expect(wrong({ sudo: "yes" })).toContain("`defaults: sudo` is true or false");
+    expect(wrong({ locks: "db" })).toContain("`defaults: locks` is a list of locks");
+    expect(wrong({ locks: Array.from({ length: 17 }, (_, i) => `l${i}`) })).toContain("names at most 16 locks");
+    expect(wrong({ locks: ["no space"] })).toContain("`defaults: locks`: a lock's name is 1 to 64");
     expect(wrong({}, [1])).toContain("`jobs:` maps a job");
     expect(wrong({}, { check: {} })).toContain("`jobs: check`: a job is named `<workflow>/<job>`");
     expect(wrong({}, { "ci/x": { skip: "a" } })).toContain("`jobs: ci/x: skip` is a list of steps");
@@ -57,6 +60,13 @@ describe("a project's routing", () => {
     expect(set({ p: [] })).toContain("`sets: p` is a list of jobs");
     expect(set({ p: ["check"] })).toContain("`check` isn't a job's name");
     expect(set({ p: ["ci/x", "ci/x"] })).toContain("`sets: p` lists a job twice");
+  });
+
+  it("gives a job the defaults' locks and its own, each once", () => {
+    const r = routing({ locks: ["port:3100", "db"] }, { "ci/a": { locks: ["db", "cache"] } });
+    expect(r.defaults.locks).toEqual(["db", "port:3100"]);
+    expect(jobRouting(r, "ci/a").locks).toEqual(["cache", "db", "port:3100"]);
+    expect(jobRouting(r, "ci/b").locks).toEqual(["db", "port:3100"]);
   });
 
   it("takes any variable's name, `__proto__` too", () => {
@@ -76,6 +86,7 @@ describe("a project's routing", () => {
       env: { A: "d", B: "a" },
       skip: ["s"],
       sudo: true,
+      locks: [],
     });
     expect(jobRouting(r, "ci/b")).toMatchObject({ targets: ["cloud"], weight: 1, sudo: false });
     expect(jobRouting(routing({}, {}), "ci/z")).toEqual({
@@ -84,6 +95,7 @@ describe("a project's routing", () => {
       env: {},
       skip: [],
       sudo: false,
+      locks: [],
     });
     expect(jobRouting(routing({}, { "x/y": { run: "make" } }), "x/y").run).toBe("make");
   });

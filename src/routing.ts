@@ -4,6 +4,8 @@
  * workflows there are (`routingProblems`), and resolved for one job (`jobRouting`): nothing here asks the machine.
  */
 
+import { badLock, lockList, MAX_LOCKS } from "./model.ts";
+
 /** What the settings may say of a job. */
 export interface JobSettings {
   /** The targets it may run on, in the order it prefers them: the queue gives it the first with room. */
@@ -16,6 +18,8 @@ export interface JobSettings {
   skip?: string[];
   /** Whether its steps may run `sudo`. */
   sudo?: boolean;
+  /** What it needs alone, as `--lock` names it: it starts only when no running job holds any of these. */
+  locks?: string[];
   /** A one-command job's command: a job of the settings, not of a workflow. */
   run?: string;
 }
@@ -38,6 +42,8 @@ export interface JobRouting {
   env: Record<string, string>;
   skip: string[];
   sudo: boolean;
+  /** The defaults' and its own, each once. */
+  locks: string[];
   run?: string;
 }
 
@@ -47,7 +53,7 @@ export const LOCAL = "local";
 /** How `towerline run --job` names a job: `<workflow>/<job>`, or a one-command job's `<group>/<name>`. */
 export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;
 
-const DEFAULT_KEYS = ["targets", "weight", "env", "sudo"];
+const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks"];
 const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run"];
 
 /** `defaults:`, `jobs:` and `sets:` as the settings give them, checked: the routing, or what is wrong, by key. */
@@ -111,6 +117,12 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
     } else if (key === "skip") {
       if (!isNames(value)) return `${at} is a list of steps, by their \`id\` or \`name\``;
       job.skip = value;
+    } else if (key === "locks") {
+      if (!isNames(value)) return `${at} is a list of locks (\`db\`, \`port:5432\`)`;
+      if (new Set(value).size > MAX_LOCKS) return `${at} names at most ${MAX_LOCKS} locks`;
+      const bad = value.map(badLock).find((why) => why !== undefined);
+      if (bad !== undefined) return `${at}: ${bad}`;
+      job.locks = lockList(value);
     } else if (key === "sudo") {
       if (typeof value !== "boolean") return `${at} is true or false`;
       job.sudo = value;
@@ -132,6 +144,7 @@ export function jobRouting(routing: Routing, key: string): JobRouting {
     env: { ...defaults.env, ...own.env },
     skip: own.skip ?? [],
     sudo: own.sudo ?? defaults.sudo ?? false,
+    locks: lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]),
     ...(own.run === undefined ? {} : { run: own.run }),
   };
 }

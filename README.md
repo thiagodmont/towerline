@@ -67,7 +67,7 @@ actions:
   acme/notify: skip
 ```
 
-The same file says where each job may run and how (`towerline jobs` shows each job's targets and weight):
+The same file says where each job may run and how (`towerline jobs` shows each job's targets, weight and locks):
 
 ```yaml
 defaults: { targets: [local] } # every job's, under its own
@@ -77,6 +77,7 @@ jobs:
     env: { DATABASE_URL: postgres://localhost/e2e }
     skip: [upload-report]
   ci/system: { sudo: true } # its steps may run sudo
+  ci/database: { locks: [db, "port:5432"] } # what it needs alone, as --lock says (› Slots and locks)
   checks/lint: { run: pnpm lint } # a job of one command, with no workflow
 sets:
   pre-push: [ci/test, checks/lint] # towerline run --set pre-push: each in turn, all of them

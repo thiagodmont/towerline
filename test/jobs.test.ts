@@ -203,6 +203,7 @@ describe("towerline jobs", () => {
       notes: [],
       targets: ["local"],
       weight: 1,
+      locks: [],
       runsHere: true,
     });
   });
@@ -436,6 +437,35 @@ jobs:
       code: 2,
       err: expect.stringContaining("`jobs: more/gone` names no job"),
     });
+  });
+
+  it("queues each job with its locks: the defaults', its own and the run's", async () => {
+    agent = startAgent({ dir: home, slots: 2 });
+    workflow(MORE, "more.yml");
+    settings(`defaults:
+  locks: [db]
+jobs:
+  more/where: { locks: ["port:3100"] }
+  checks/lint: { run: "true", locks: [db, cache] }
+`);
+    const { sys } = machine();
+    const listed = await towerline(sys, "jobs");
+    expect(listed.out).toContain("runs here · locks db, port:3100\n");
+    expect(listed.out).toContain("runs here · locks cache, db · runs `true`\n");
+    const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+    expect(json.jobs.find((j: { key: string }) => j.key === "checks/lint").locks).toEqual(["cache", "db"]);
+    expect((await towerline(sys, "run", "--job", "more/where")).code).toBe(0);
+    expect((await towerline(sys, "run", "--lock", "gpu", "--job", "checks/lint")).code).toBe(0);
+    expect(agent.queue.list().map((j) => [j.name, j.locks])).toEqual([
+      ["more/where", ["db", "port:3100"]],
+      ["checks/lint", ["cache", "db", "gpu"]],
+    ]);
+    // Too many with the run's, before anything is queued.
+    const many = Array.from({ length: 15 }, (_, i) => ["--lock", `l${i}`]).flat();
+    const refused = await towerline(sys, "run", ...many, "--job", "more/where");
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain("`more/where` names more than 16 locks, with the run's");
+    expect(agent.queue.list()).toHaveLength(2);
   });
 
   it("queues each job with its weight and targets, its env over the workflow's; --on this once", async () => {
