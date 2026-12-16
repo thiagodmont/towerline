@@ -10,7 +10,7 @@ import { AgentClient, events } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
-import { MIN_FREE_BYTES, parseRun } from "../src/run.ts";
+import { MIN_FREE_BYTES, parseRun, runHere } from "../src/run.ts";
 import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
@@ -631,6 +631,79 @@ sets:
       ["ci/test (1)", "passed"],
       ["ci/test (2)", "passed"],
     ]);
+    // A command's 143 is its failure, not a stop: the rest still run.
+    settings(
+      `${SETS}  odd: [checks/odd, checks/lint]\n`.replace("jobs:\n", "jobs:\n  checks/odd: { run: 'exit 143' }\n"),
+    );
+    expect((await towerline(sys, "run", "--set", "odd")).code).toBe(143);
+    expect(
+      agent.queue
+        .list()
+        .slice(-2)
+        .map((j) => [j.name, j.state]),
+    ).toEqual([
+      ["checks/odd", "failed"],
+      ["checks/lint", "passed"],
+    ]);
+  });
+
+  it("stops at a job canceled while it runs, however its command exits", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    settings(
+      `${SETS}  stop: [checks/trap, checks/lint]\n`.replace(
+        "jobs:\n",
+        "jobs:\n  checks/trap: { run: \"trap 'exit 1' TERM; touch trapped; while :; do sleep 0.05; done\" }\n",
+      ),
+    );
+    const { sys } = machine();
+    const running = towerline(sys, "run", "--set", "stop");
+    // Canceled once its trap is set (it says so with a file).
+    for (let i = 0; i < 400 && !existsSync(join(repo, "trapped")); i++) await Bun.sleep(5);
+    const id = agent.queue.list("running").find((j) => j.name === "checks/trap")?.id as string;
+    expect(id).toBeDefined();
+    await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${id}/cancel`);
+    expect((await running).code).toBe(1);
+    expect(agent.queue.list().map((j) => [j.name, j.state])).toEqual([["checks/trap", "canceled"]]);
+  });
+
+  it("stops when it is stopped itself, however the job's command exits", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    settings(
+      `${SETS}  stop: [checks/calm, checks/lint]\n`.replace(
+        "jobs:\n",
+        "jobs:\n  checks/calm: { run: \"trap 'exit 0' TERM; touch calm; while :; do sleep 0.05; done\" }\n",
+      ),
+    );
+    const { sys, signal } = machine();
+    const running = towerline(sys, "run", "--set", "stop");
+    // Signalled once its command runs (it says so with a file).
+    const started = async () => {
+      for (let i = 0; i < 400 && !existsSync(join(repo, "calm")); i++) await Bun.sleep(5);
+      expect(existsSync(join(repo, "calm"))).toBe(true);
+      rmSync(join(repo, "calm"));
+    };
+    await started();
+    signal("SIGTERM");
+    expect((await running).code).toBe(143);
+    expect(agent.queue.list().map((j) => j.name)).toEqual(["checks/calm"]);
+    // One job, not a set: its command's own code, as a run's.
+    const alone = towerline(sys, "run", "--job", "checks/calm");
+    await started();
+    signal("SIGTERM");
+    expect((await alone).code).toBe(0);
+  });
+
+  it("queues no job once it is stopped, as if it had left the queue", async () => {
+    agent = startAgent({ dir: home });
+    const { sys } = machine();
+    let err = "";
+    const io = { out: () => {}, err: (t: string) => (err += t) };
+    const stopped = { yes: true, signal: "SIGTERM" as const };
+    expect(await runHere({ command: ["true"], stopped }, io, sys, home)).toBe(143);
+    expect(err).toBe("towerline run: stopped (SIGTERM): not queued\n");
+    expect(agent.queue.list()).toEqual([]);
   });
 
   it("says what is wrong: no repository, no such set, a set naming no job", async () => {
@@ -642,6 +715,11 @@ sets:
     });
     settings(SETS);
     expect((await towerline(sys, "run", "--set", "nope")).err).toContain("its sets: pre-push, mixed");
+    // Only its own: a name every object has is no set.
+    expect(await towerline(sys, "run", "--set", "toString")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("no set `toString`"),
+    });
     expect((await towerline(machine({ cwd: tmpdir() }).sys, "run", "--set", "p")).err).toContain(
       "run it in a git repository",
     );

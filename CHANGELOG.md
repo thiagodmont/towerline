@@ -4,6 +4,8 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- npm: `towerline` and one package per platform's binary (`@towerline/darwin-arm64`, …), built by each release and
+  tested on a machine without Bun; published once npm's trusted publishing is set up for them.
 - Workflow jobs: `towerline run --job <workflow>/<job>` runs a job of the project's `.towerline/workflows` (GitHub
   Actions' syntax, read with GitHub's own parser and expression evaluator), after the jobs it `needs`. Each matrix
   entry is a job of the queue (`ci/test (macos-latest, 20)`), which waits for a slot and runs its steps here, in the
@@ -19,8 +21,10 @@ Each release's notes are its section here; the release workflow publishes them.
   `--lock`'s), and whether its steps may run `sudo`. A name with `run:` is a one-command job. A name that names no job and has no `run:`, or a step that isn't there, is an error.
   `towerline run --on TARGET` runs a job on a target this once, over its settings' targets (`local`, the only one until
   the first cloud target).
-- `sets:` in `.towerline/towerline.yml` names jobs run together: `towerline run --set pre-push` runs each in turn (all
-  of them, a job several need once) and exits with the first failure's code; with `--detach`, for the commit.
+- `sets:` in `.towerline/towerline.yml` names jobs run together: `towerline run --set pre-push` checks them all, then
+  runs each in turn (the rest after a failure, a job several need once) and exits with the first failure's code; a
+  canceled job, or leaving the queue, stops it. An unknown set, or one naming no job, is refused. With `--detach`, for
+  the commit.
 - `towerline import <workflow file>` copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows`, lists
   its jobs and what keeps each from running here, and, for one in `.github/workflows`, says to remove the original
   once its jobs run here. It never overwrites a workflow, and copies none GitHub's parser refuses.

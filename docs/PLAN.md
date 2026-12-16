@@ -519,9 +519,13 @@ sets:
   A job that needs one that doesn't run here is refused whole too. `towerline jobs` says the same, against this
   machine's slots when no agent runs.
 - **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings.
-- **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`): each in order, through the queue, all of
-  them when one fails (it exits with the first failure's code), a job that several of them need run once. A set that
-  names no job is an error. `--detach --set` queues them for the commit, as `--job` does. `towerline jobs` lists them.
+- **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`): each in order, through the queue, a job
+  that several of them need run once. Every job is checked before the first is queued. The rest still run after one
+  fails (a command's own 130 or 143 too), and the run exits with the first failure's code; a job canceled, or the run
+  stopped (Ctrl-C, SIGTERM: no job is queued after), stops it there. A set's name is a word (letters, digits, `.`,
+  `_`, `-`, starting with a letter or a digit), and its list names jobs as `jobs:` does (`<workflow>/<job>`), each
+  once; an empty set, or one listing a name that is no job (no workflow's, no `run:`), is an error. `--detach --set`
+  queues them for the commit, as `--job` does. `towerline jobs` lists them.
 - **`targets` says which provider, `runs-on` which system the job needs**: a `macos-latest` job never goes to a Linux
   cloud. On `local`, `runs-on` stays a notice (› Workflow jobs).
 - **Credentials and limits** of a provider are the machine's (`config.json`), never in the repository. A cloud target
@@ -672,7 +676,11 @@ job, its log and a cancel. What it shows and what its items do are the CLI's.
 
 TypeScript on Bun, compiled to a standalone binary for each platform (`bun build --compile`). Bun has SQLite and a
 Unix-socket HTTP server built in, so the binary has no dependencies. Released to GitHub Releases and a Homebrew tap
-by a tag (`.github/workflows/release.yml`); npm later, which needs a package for each platform's binary.
+by a tag (`.github/workflows/release.yml`), and to npm: `towerline`, whose launcher (`npm/towerline.js`, run by node)
+runs the binary of one package per platform (`@towerline/darwin-arm64`…), each an optional dependency npm installs
+only where it runs, as esbuild and Biome ship theirs. The launcher keeps `towerline run`'s behaviour: the binary's
+exit code, SIGTERM and SIGHUP passed on, Ctrl-C left to the terminal; the agent starts from the binary's own path,
+which an upgrade keeps. Published with npm's trusted publishing once the owner has set it up (`NPM_PUBLISH`).
 
 Homebrew runs the binary from its version's folder, which the next upgrade deletes: the agent and its launchd service
 are started from Homebrew's lasting link to it (`…/opt/towerline/bin/towerline`) instead, and an agent restarts into

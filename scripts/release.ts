@@ -89,3 +89,51 @@ export function notes(changelog: string, version: string): string {
   if (body === "") throw new Error(`CHANGELOG.md's section for ${version} is empty`);
   return `${body}\n\nInstall: \`brew install thiagodmont/tap/towerline\`, or download a binary below (\`checksums.txt\` has their SHA-256s).\n`;
 }
+
+/**
+ * npm: `towerline`, the package users install, runs the binary of one package per target, each an optional dependency
+ * that npm installs only on its platform (its `os` and `cpu`), as esbuild and Biome ship theirs. Towerline needs Bun's
+ * runtime, so it ships the standalone binaries, never its sources. The scope is the owner's to set up on npm.
+ */
+export const NPM_SCOPE = "@towerline";
+
+/** The npm package of one target's binary (`@towerline/darwin-arm64`). */
+export function npmPackage(target: Target): string {
+  return `${NPM_SCOPE}/${target}`;
+}
+
+const NPM_COMMON = {
+  license: "MIT",
+  repository: { type: "git", url: `git+https://github.com/${REPO}.git` },
+  homepage: `https://github.com/${REPO}`,
+};
+
+/** The package.json of `towerline` on npm: its launcher (`bin/towerline.js`), and each target's package. */
+export function npmMain(version: string, description: string): Record<string, unknown> {
+  return {
+    name: "towerline",
+    version,
+    description,
+    ...NPM_COMMON,
+    bin: { towerline: "bin/towerline.js" },
+    files: ["bin", "LICENSE", "README.md"],
+    engines: { node: ">=18" },
+    optionalDependencies: Object.fromEntries(TARGETS.map((t) => [npmPackage(t), version])),
+  };
+}
+
+/** The package.json of one target's binary on npm: installed only where it runs (`os`, `cpu`). */
+export function npmPlatform(version: string, target: Target): Record<string, unknown> {
+  const [os, cpu] = target.split("-") as [string, string];
+  return {
+    name: npmPackage(target),
+    version,
+    description: `Towerline's binary for ${os} ${cpu} (installed by the \`towerline\` package)`,
+    ...NPM_COMMON,
+    os: [os],
+    cpu: [cpu],
+    files: target.startsWith("darwin") ? ["towerline", "towerline-menubar", "LICENSE"] : ["towerline", "LICENSE"],
+    // Run from where it is installed, never from an archive: `towerline` starts its agent from its own path.
+    preferUnplugged: true,
+  };
+}

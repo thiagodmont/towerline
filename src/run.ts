@@ -71,6 +71,13 @@ const VALUED = {
   "--set": "set",
 } as const;
 
+/** How a set's jobs say it stops (`Options.stopped`). */
+export interface Stopped {
+  yes: boolean;
+  /** The stop signal the run heard. */
+  signal?: StopSignal;
+}
+
 export interface Options {
   name?: string;
   weight?: number;
@@ -98,6 +105,11 @@ export interface Options {
   on?: string;
   /** Where it may run, in the order it prefers them: a job of the project's, as its settings say. */
   targets?: string[];
+  /**
+   * A set's: told when its job is canceled or leaves the queue, however its command then exits, and so the set stops
+   * there. Stopped already (the set heard a stop signal, `signal`), a job isn't queued.
+   */
+  stopped?: Stopped;
   command: string[];
 }
 
@@ -536,6 +548,11 @@ export async function runHere(
     io.err(`towerline run: ${unreported}\n`);
     return 2;
   }
+  // Its set stopped while it was being planned: not queued, as if it had left the queue.
+  if (options.stopped?.signal !== undefined) {
+    io.err(`towerline run: stopped (${options.stopped.signal}): not queued\n`);
+    return 128 + signo(options.stopped.signal);
+  }
   const queued = background === undefined ? undefined : (job: Job) => background.queued(job);
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
   let held = await hold(dir, request, io, sys, queued);
@@ -556,10 +573,12 @@ export async function runHere(
       );
       return RUN_EXIT.failed;
     case "left":
+      if (options.stopped) options.stopped.yes = true;
       io.err("towerline run: left the queue\n");
       return 128 + signo(held.signal);
     case "canceled":
       // As a command stopped by SIGTERM would: it was asked to stop before it started.
+      if (options.stopped) options.stopped.yes = true;
       io.err(
         held.replacedBy === undefined
           ? "towerline run: canceled while it waited (`towerline cancel`)\n"
@@ -568,8 +587,8 @@ export async function runHere(
       return 128 + signo("SIGTERM");
     case "started":
       // The command run is the one given here and checked above: the agent only gives the slot.
-      if (background === undefined) return runHeld(held, command, dir, sys, io, options.log === true);
-      return runHeld(held, command, dir, sys, io, true, (job) => checkoutFor(job, sys, dir));
+      if (background === undefined) return runHeld(held, command, dir, sys, io, options.log === true, options.stopped);
+      return runHeld(held, command, dir, sys, io, true, options.stopped, (job) => checkoutFor(job, sys, dir));
   }
 }
 
@@ -745,6 +764,7 @@ async function runHeld(
   sys: System,
   io: Io,
   keepLog: boolean,
+  stopped: Stopped | undefined,
   where?: (job: Job) => Promise<Where>,
 ): Promise<number> {
   const log = keepLog ? openJobLog(held.job, dir, io) : undefined;
@@ -756,6 +776,7 @@ async function runHeld(
       for (let next = await held.rest.next(); !next.done; next = await held.rest.next()) {
         if (next.value.event === "cancel" && !cancel.asked) {
           cancel.asked = true;
+          if (stopped) stopped.yes = true;
           const { replacedBy } = next.value;
           io.err(
             replacedBy === undefined

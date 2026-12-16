@@ -30,6 +30,7 @@ towerline run --lock web:db -- pnpm test:db  # run only while no other job holds
 towerline run --job ci/test    # a job of .towerline/workflows/ci.yml (GitHub Actions' syntax), and those it needs
 towerline run --detach --job ci/test  # the same for HEAD, in the background, in a checkout of HEAD
 towerline run --set pre-push   # the jobs of a set in .towerline/towerline.yml, each in turn
+towerline run --detach --set pre-push  # the same for HEAD, in the background
 towerline jobs                 # the project's jobs, where each may run, and whether it runs here
 towerline import .github/workflows/ci.yml  # copy it into .towerline/workflows, and list what can't run here
 towerline ls                   # what runs and waits
@@ -80,13 +81,14 @@ jobs:
   ci/database: { locks: ["web:db", "port:5432"] } # what it needs alone, as --lock says (› Slots and locks)
   checks/lint: { run: pnpm lint } # a job of one command, with no workflow
 sets:
-  pre-push: [ci/test, checks/lint] # towerline run --set pre-push: each in turn, all of them
+  pre-push: [ci/test, checks/lint] # towerline run --set pre-push: each in turn, the rest after a failure
 ```
 
 A job's `targets` are where the queue may give it a slot, the first with room; its `weight` is how many slots it takes,
 so it needs a machine with that many (`{"slots": 2}`). `local` is the only target for now, and
 `towerline run --on local --job ci/x` runs a job here once whatever targets its settings say (its weight still has to
-fit). A name in `jobs:` that names no job and has no `run:`, or a step to skip that isn't there, is an error.
+fit). A name in `jobs:` that names no job and has no `run:`, or a step to skip that isn't there, is an error. A set
+exits with its first failure's code; a job of it canceled, or leaving the queue, stops it there.
 
 ### Slots and locks
 

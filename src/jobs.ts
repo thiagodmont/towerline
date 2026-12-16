@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
@@ -18,10 +18,10 @@ import { starter } from "./launchd.ts";
 import { lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { type JobRouting, jobRouting, type KnownTarget, LOCAL, placementProblem, routingProblems } from "./routing.ts";
-import { type Background, madeFor, type Options, RUN_EXIT, runHere } from "./run.ts";
+import { type Background, madeFor, type Options, RUN_EXIT, runHere, type Stopped } from "./run.ts";
 import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
-import type { System } from "./system.ts";
+import type { StopSignal, System } from "./system.ts";
 import {
   type Entry,
   entriesHere,
@@ -292,8 +292,8 @@ export async function jobsOf(
   if (typeof files === "string") return { why: files, code: RUN_EXIT.failed };
   const settings = readSettings(root, files);
   if (typeof settings === "string") return { why: settings, code: 2 };
-  const keys = settings.routing.sets[options.set];
-  if (keys !== undefined) return keys;
+  // Its own sets only: `--set toString` names none.
+  if (Object.hasOwn(settings.routing.sets, options.set)) return settings.routing.sets[options.set] as string[];
   const names = Object.keys(settings.routing.sets);
   return {
     why: `no set \`${options.set}\` in ${SETTINGS_FILE} (${names.length === 0 ? "it has no `sets:`" : `its sets: ${names.join(", ")}`})`,
@@ -323,13 +323,28 @@ export async function runJobs(options: Options, io: Io, sys: System, dir: string
       }
     }
   }
+  // One job: its run, as it ends. The rest is a set's.
+  if (options.set === undefined) return runJob(options, io, sys, dir, background);
   const done: Done = new Map();
+  // Stopped itself (Ctrl-C, SIGTERM): the job it runs stops as a run does, none is queued after, and the set stops
+  // there, however that job's command then exits. Its exit codes alone never stop it: a command may exit 143.
+  const stopped: Stopped = { yes: false };
+  const off = sys.onSignal((heard) => {
+    stopped.signal ??= heard;
+    stopped.yes = true;
+  });
   let failed: number | undefined;
-  for (const key of keys) {
-    const { set: _, ...rest } = options;
-    const code = await runJob({ ...rest, job: key }, io, sys, dir, background, done);
-    if (code === 130 || code === 143) return code;
-    if (code !== 0) failed ??= code;
+  try {
+    for (const key of keys) {
+      const { set: _, ...rest } = options;
+      const code = await runJob({ ...rest, job: key, stopped }, io, sys, dir, background, done);
+      const { signal } = stopped;
+      if (signal !== undefined) return code === 0 ? 128 + (constants.signals[signal] ?? 0) : code;
+      if (stopped.yes) return code;
+      if (code !== 0) failed ??= code;
+    }
+  } finally {
+    off();
   }
   return failed ?? 0;
 }
