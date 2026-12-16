@@ -13,7 +13,7 @@ import {
   versionIn,
   versionMatches,
 } from "../src/actions.ts";
-import { NO_SETTINGS, readSettings, SETTINGS_FILE } from "../src/settings.ts";
+import { readSettings, SETTINGS_FILE } from "../src/settings.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -101,11 +101,12 @@ describe("a tool's version", () => {
 
 describe("a project's settings", () => {
   it("are none without a file, else what .towerline/towerline.yml says", () => {
-    expect(readSettings(dir)).toEqual(NO_SETTINGS);
+    const none = { actions: {}, routing: { defaults: {}, jobs: {}, sets: {} } };
+    expect(readSettings(dir)).toEqual(none);
     mkdirSync(join(dir, ".towerline"));
     const write = (text: string) => writeFileSync(join(dir, SETTINGS_FILE), text);
     write("");
-    expect(readSettings(dir)).toEqual(NO_SETTINGS);
+    expect(readSettings(dir)).toEqual(none);
     write("actions:\n  acme/x: skip\n");
     expect(readSettings(dir)).toEqual({
       actions: { "acme/x": { kind: "skip", why: "`.towerline/towerline.yml` says to skip it" } },

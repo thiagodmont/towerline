@@ -1279,6 +1279,10 @@ describe("a run in the background", () => {
     // Failed after an entry was queued, but by none of them (one the queue refused): said by the job's name.
     await none.notify(2, sys, dir, "ci/test");
     expect(said[1]).toBe(`ci/test failed (exit 2): ${paths(dir).detachedLog} says why`);
+    // Canceled or replaced (SIGTERM), or left the queue (SIGINT): no failure, nothing said.
+    await none.notify(143, sys, dir, "ci/test");
+    await none.notify(130, sys, dir, "ci/test");
+    expect(said).toHaveLength(2);
     background.close();
     none.close();
   });

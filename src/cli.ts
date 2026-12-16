@@ -33,8 +33,10 @@ Usage:
                                                         --log keeps its output (but not a terminal's) as its log
   towerline run --job <workflow>/<job> [--on T] […]     a job of the project's .towerline/workflows (GitHub
                                                         Actions' syntax), and those it needs: each matrix entry
-                                                        waits for a slot, then its steps run here; towerline.yml
-                                                        says its targets, weight and env (--on: this once)
+                                                        waits for a slot, then its steps run here; or a job of
+                                                        .towerline/towerline.yml with \`run:\` (one command).
+                                                        towerline.yml says its targets, weight and env (--on:
+                                                        its targets, this once)
   towerline run --set <name> [--detach] […]             the jobs of a set in .towerline/towerline.yml, each in
                                                         turn: all of them, exiting with the first failure's code
   towerline jobs [--json]                               the project's jobs, where each may run, and whether it

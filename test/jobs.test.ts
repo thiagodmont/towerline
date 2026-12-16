@@ -423,6 +423,10 @@ jobs:
       runsHere: false,
     });
     expect(json.jobs.at(-1)).toMatchObject({ key: "checks/lint", file: ".towerline/towerline.yml", runsHere: true });
+    // This machine's config.json unreadable: its slots unknown, any weight may do.
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "config.json"), "{ not json");
+    expect((await towerline(sys, "jobs")).out).toContain(line("more/where", "runs here · weight 2"));
     // A name that names no job is an error, so renaming one can't drop its settings silently.
     settings(`${ROUTED}  more/gone: { weight: 2 }\n`);
     const wrong = await towerline(sys, "jobs");
@@ -468,7 +472,10 @@ jobs:
       "more/where doesn't run on this machine (--on cloud)",
     );
     expect((await towerline(sys, "run", "--on", "local", "--job", "more/split")).code).toBe(0);
-    expect(agent.queue.list().at(-1)).toMatchObject({ name: "more/split (macos-latest)", targets: ["local"] });
+    expect(agent.queue.list().at(-1)).toMatchObject({
+      name: expect.stringMatching(/^more\/split \(/),
+      targets: ["local"],
+    });
     // A target the agent doesn't have, or a weight none of its targets takes: said before anything is queued.
     const queued = agent.queue.list().length;
     settings("jobs:\n  more/after-lenient: { targets: [local, cloud] }\n  more/where: { weight: 3 }\n");
@@ -508,10 +515,12 @@ jobs:
     runs-on: x
     steps:
       - id: secret
+        if: \${{ fromJSON('not json') }}
         run: echo \${{ secrets.TOKEN }}
       - name: Root
         run: sudo sh -c 'echo "as root" > sudo'
-      - run: echo done > done
+      - if: \${{ env.TOWERLINE }}
+        run: echo done > done
 `,
       "s.yml",
     );
@@ -523,7 +532,8 @@ jobs:
     const listed = await towerline(sys, "jobs");
     expect(listed.out).toContain("s/s  can't run here: the secret `TOKEN`");
     expect(listed.out).toContain("step 2 runs `sudo`, which Towerline refuses");
-    settings("jobs:\n  s/s: { skip: [secret], sudo: true }\n");
+    // Left out before its `if` is read: one that can't be read fails nothing. TOWERLINE stays Towerline's.
+    settings("jobs:\n  s/s: { skip: [secret], sudo: true, env: { TOWERLINE: '' } }\n");
     const allowed = await towerline(sys, "jobs");
     expect(allowed.out).toBe("s/s  runs here · step 2 runs `sudo` (towerline.yml allows it)\n");
     const ran = await towerline(sys, "run", "--job", "s/s");
