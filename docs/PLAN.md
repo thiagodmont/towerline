@@ -425,9 +425,9 @@ A project's jobs are the jobs of its workflows, written in GitHub Actions' synta
 no job language of its own. Towerline is the only one that starts them, and routes each (decided 2026-12-16):
 
 - **Its workflows are in `.towerline/workflows`.** GitHub runs only those in `.github/workflows`, so it never starts
-  these: a job moved here needs no workflow disabled on GitHub to keep it from running there too. `.github/workflows` stays GitHub's
-  (releases, deploys), and Towerline never runs one from there. A project copies its CI there once (`towerline
-  import`, next).
+  these: a job moved here needs no workflow disabled on GitHub to keep it from running there too. `.github/workflows`
+  stays GitHub's (releases, deploys), and Towerline never runs one from there. A project copies its CI there once
+  (`towerline import`).
 - **Its settings are `.towerline/towerline.yml`**, beside them, committed: today `actions:` (an action's name, then
   `skip` or `tool <program>`); where each job may run, its weight and named sets come with the routing. Never steps,
   `needs`, a matrix or expressions. A key it doesn't know is an error. The machine's settings stay in `config.json`.
@@ -466,11 +466,15 @@ no job language of its own. Towerline is the only one that starts them, and rout
   must name this one), or the first's when none is. `strategy.job-index` and `job-total` count all the entries, as
   GitHub's do. A matrix whose `exclude` leaves nothing skips the job.
 - **Not in this version**: composite actions and reusable workflows, services and containers, secrets, artifacts
-  between jobs, `concurrency`, `towerline import`.
+  between jobs, `concurrency`.
 - **`--detach` with `--job`**: the plan is checked against the commit's own files (its workflows and settings, read
   with `git`, not the working tree), then a background run queues the entries one by one, each run in a checkout of
   the commit, as a `--detach` command is. It returns with the first entry's id once it is queued, and says the rest
   are queued as their turn comes. `--report` and `--replace` apply to each entry, by its name.
+- **`towerline import <file>`**: copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows` as it is,
+  then lists its jobs as `towerline jobs` does. It copies none GitHub's parser refuses, never overwrites a workflow
+  (nor one of the same stem: `ci.yaml` beside `ci.yml` would be a second `ci`), and leaves the original, saying to
+  remove it: GitHub goes on starting what is in `.github/workflows`.
 - **`towerline jobs [--json]`**: each job of the project's workflows, what it needs, and whether it runs here (and
   why not). A job source is one interface: the workflows are the first; one-command jobs from the settings next.
 
@@ -514,6 +518,7 @@ The workflow is the job's recipe, wherever it runs (› Workflow jobs).
 | `towerline signals [--project P] [--since 7d] [--json]`    | the patterns that cost time, and the runs of each    |
 | `towerline run --job <workflow>/<job> …`                   | a workflow's job, after those it needs, through it   |
 | `towerline jobs [--json]`                                  | the project's workflow jobs, and whether each runs   |
+| `towerline import <workflow file>`                         | copy a workflow into `.towerline/workflows`          |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |

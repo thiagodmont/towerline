@@ -2,6 +2,7 @@ import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, report } from "./commands.ts";
+import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { menu } from "./menu.ts";
@@ -34,6 +35,8 @@ Usage:
                                                         Actions' syntax), and those it needs: each matrix entry
                                                         waits for a slot, then its steps run here
   towerline jobs [--json]                               the project's workflow jobs, and whether each runs here
+  towerline import <workflow file>                      copy a workflow (.github/workflows/ci.yml) into
+                                                        .towerline/workflows, and list what can't run here
   towerline ls [--json]                                 what runs and waits, by target
   towerline status <job> [--json]                       one job (its id, or the start of it)
   towerline logs <job> [--follow]                       a job's log, when its target keeps one
@@ -72,6 +75,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   }
   if (first === "run") return run(args.slice(1), io, sys);
   if (first === "jobs") return jobs(args.slice(1), io, sys);
+  if (first === "import") return importWorkflow(args.slice(1), io, sys);
   // A job's steps, as `towerline run --job` runs them in its slot: not for people to run.
   if (first === "steps") return steps(args.slice(1), io, sys);
   if (first === "ls" || first === "status" || first === "logs" || first === "cancel") {
