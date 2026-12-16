@@ -63,8 +63,10 @@ final class Controller: NSObject, NSMenuDelegate {
         to: URL(fileURLWithPath: "\(folder)/menubar.json"), options: .atomic)
     } catch {
       say("can't write \(folder)/menubar.json: \(error.localizedDescription)")
-      // The icon it replaced is gone: this one draws all the same (its menu quits it), rather than none at all.
       if replacing == nil { exit(1) }
+      // The icon it replaced is gone: this one draws all the same (its menu quits it), rather than none at all. The
+      // file, which names the one gone, goes too, so `towerline menu` doesn't take it for this one.
+      unlink("\(folder)/menubar.json")
     }
     say("drawing for \(folder) (pid \(getpid()))")
     menu.delegate = self
