@@ -2,6 +2,18 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- `towerline history` lists the jobs that ended, newest first, filtered by `--project`, `--name`, `--state` (`replaced`
+  among them), `--since` (`90m`, `24h`, `7d`, up to `30d`) and `-n`. Each shows how it ended, how long it waited and
+  ran against its usual time (the median of its passed runs in the last 30 days), whether it was slow, and what ran
+  while it waited. Above them: the p50, p90 and slowest of the passed runs, and the trend against the stretch before.
+- `towerline stats` gives one row for each project's job: runs, the share passed, the p50 and p90 of the passed runs,
+  the median wait, the slowest run and the trend ("only N runs" when there are too few). Then each project's minutes
+  run and waited. Both have `--json` (docs/samples), and start the agent when none runs.
+- The agent keeps ended jobs 60 days, and deletes older ones when it starts and once a day.
+- API v1: `GET /v1/history?since=<ms>`.
+
 ## 0.4.0
 
 Locks: jobs that use one port, one database or one device take turns on it, while the jobs that share nothing with

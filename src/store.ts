@@ -35,6 +35,8 @@ const MIGRATIONS: readonly string[] = [
   `alter table jobs add column replaced_by text;`,
   // What a job needs alone (`run --lock`): a JSON list of names, or nothing.
   `alter table jobs add column locks text;`,
+  // History: the jobs that ended since a time (`history`), and those too old to keep (`prune`).
+  `create index jobs_by_end on jobs (ended_at);`,
 ];
 
 interface Row {
@@ -232,6 +234,19 @@ export class Store {
             .all({ states: JSON.stringify(states) })
     ) as Row[];
     return rows.map(toJob);
+  }
+
+  /** The jobs that ended at or after `since` (ms since the epoch), and those that run or wait now, in the order they came. */
+  history(since: number): Job[] {
+    const rows = this.#db
+      .query(`select ${COLUMNS} from jobs where ended_at >= $since or ended_at is null order by seq`)
+      .all({ since }) as Row[];
+    return rows.map(toJob);
+  }
+
+  /** Deletes the jobs that ended before `before` (ms since the epoch). Says how many. */
+  prune(before: number): number {
+    return this.#db.query("delete from jobs where ended_at < $before").run({ before }).changes;
   }
 
   /** Says the pull request a job was run for, once found: only a job that has none yet. Whether it took it. */

@@ -262,6 +262,16 @@ export class Queue {
     return this.#store.get(id);
   }
 
+  /** The jobs that ended at or after `since`, and those that run or wait now, in the order they came. */
+  history(since: number): Job[] {
+    return this.#store.history(since);
+  }
+
+  /** Deletes the jobs that ended before `before`. Says how many. */
+  prune(before: number): number {
+    return this.#store.prune(before);
+  }
+
   /**
    * Whether nothing runs or waits, nor is about to: no job queued or running, no run connected, no end left to keep.
    * Synchronous, so an agent can decide to stop on it before any other request is heard.

@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "since": 1799398800000,
+  "until": 1800003600000,
+  "rows": [
+    {
+      "project": "api",
+      "name": "unit",
+      "runs": 1,
+      "passed": 0,
+      "failed": 0,
+      "canceled": 1,
+      "replaced": 1,
+      "lost": 0,
+      "sharePassed": null,
+      "p50Ms": null,
+      "p90Ms": null,
+      "slowestMs": null,
+      "waitP50Ms": null,
+      "trend": null,
+      "tooFew": true
+    },
+    {
+      "project": "web",
+      "name": "e2e",
+      "runs": 4,
+      "passed": 3,
+      "failed": 1,
+      "canceled": 0,
+      "replaced": 0,
+      "lost": 0,
+      "sharePassed": 0.75,
+      "p50Ms": 130000,
+      "p90Ms": 140000,
+      "slowestMs": 140000,
+      "waitP50Ms": 5000,
+      "trend": null,
+      "tooFew": true
+    }
+  ],
+  "projects": [
+    {
+      "project": "api",
+      "ranMs": 0,
+      "waitedMs": 100000
+    },
+    {
+      "project": "web",
+      "ranMs": 690000,
+      "waitedMs": 45000
+    }
+  ]
+}

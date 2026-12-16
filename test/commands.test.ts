@@ -7,7 +7,7 @@ import { type Agent, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { cli } from "../src/cli.ts";
 import { events } from "../src/client.ts";
-import { command } from "../src/commands.ts";
+import { command, parseReport } from "../src/commands.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
@@ -381,6 +381,74 @@ describe("the job commands", () => {
       const said = await towerline(...args);
       expect(said.code).toBe(2);
       expect(said.err).toContain(usage);
+    }
+  });
+});
+
+describe("towerline history and stats", () => {
+  it("refuse a mistaken call, saying why", () => {
+    expect(parseReport("history", ["--since", "1w"])).toMatch(/minutes, hours or days/);
+    expect(parseReport("history", ["-n", "0"])).toBe("`-n` is a whole number, at least 1");
+    expect(parseReport("history", ["--state", "passed,done"])).toBe(
+      "`--state` is one of passed, failed, canceled, replaced, lost: not `done`",
+    );
+    expect(parseReport("stats", ["--name", "e2e"])).toBe("unknown option `--name`");
+    expect(parseReport("stats", ["--project"])).toBe("`--project` needs a value");
+    expect(
+      parseReport("history", ["--project", "web", "--name", "e2e", "--state", "failed", "-n", "3", "--json"]),
+    ).toEqual({ stretch: 7 * 24 * 3600_000, limit: 3, project: "web", name: "e2e", states: ["failed"], json: true });
+  });
+
+  it("say what the jobs the agent keeps say, in words or JSON", async () => {
+    agent = startAgent({ dir });
+    for (const name of ["e2e", "e2e", "unit"]) {
+      const run = await submit(name);
+      await run.next();
+      await run.end(name === "unit" ? 1 : 0);
+    }
+    const text = await towerline("history", "--project", "web");
+    expect(text.code).toBe(0);
+    expect(text.out).toStartWith("2 passed runs in the last 7 days: p50 ");
+    expect(text.out).toMatch(/ web › unit {2}- {2}failed \(exit 1\) {2}\d+ s ago: waited \d+ s, ran \d+ s\n/);
+    const json = JSON.parse((await towerline("history", "--json", "-n", "1")).out);
+    expect(json).toMatchObject({
+      schema: 1,
+      passed: { runs: 2 },
+      trend: null,
+      jobs: [{ name: "unit", state: "failed" }],
+    });
+    const stats = JSON.parse((await towerline("stats", "--json")).out);
+    expect(stats.rows.map((r: { name: string; passed: number }) => [r.name, r.passed])).toEqual([
+      ["e2e", 2],
+      ["unit", 0],
+    ]);
+    expect((await towerline("stats")).out).toMatch(/^job +runs +passed/);
+    expect(await towerline("history", "--since", "2w")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("usage: towerline history"),
+    });
+  });
+
+  it("say an agent from before history must restart, and why the agent couldn't answer", async () => {
+    const socket = paths(dir).socket;
+    let history = 404;
+    const server = Bun.serve({
+      unix: socket,
+      fetch: (req) =>
+        new URL(req.url).pathname === "/v1/agent"
+          ? Response.json({ api: 1, version: "0.4.0", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 })
+          : Response.json({ error: "no" }, { status: history }),
+    });
+    try {
+      expect(await towerline("history")).toEqual({
+        code: 1,
+        out: "",
+        err: "towerline history: the agent (Towerline 0.4.0) is from before history: restart it into this version once nothing runs or waits (`towerline agent restart`)\n",
+      });
+      history = 500;
+      expect(await towerline("stats")).toEqual({ code: 1, out: "", err: "towerline stats: no\n" });
+    } finally {
+      await server.stop(true);
     }
   });
 });

@@ -174,6 +174,17 @@ export function startAgent({
     store.onChange = (job) => reporter.changed(job);
     const abandoned = queue.recover();
     reporter.sweep();
+    // The jobs that ended too long ago, now and once a day: an agent of launchd's runs for weeks.
+    const prune = () => {
+      try {
+        queue.prune(Date.now() - KEEP_MS);
+      } catch (error) {
+        console.error(`towerline agent: couldn't delete the jobs that ended 60 days ago: ${(error as Error).message}`);
+      }
+    };
+    prune();
+    const pruning = setInterval(prune, PRUNE_EVERY_MS);
+    pruning.unref?.();
     // No job runs now, but the run of one found running may: its command may write its log still.
     if (logs !== undefined) pruneLogs(logs, new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log]))));
     const startedAt = Date.now();
@@ -278,6 +289,7 @@ export function startAgent({
       async stop() {
         stopping = true;
         clearInterval(check);
+        clearInterval(pruning);
         watching?.stop();
         await queue.close();
         // The runs still connected are about to lose their connection: end their jobs now, as their leaving would
@@ -359,6 +371,10 @@ interface Context {
   findPullRequest: (job: Job) => void;
 }
 
+/** How long the agent keeps a job that ended (docs/PLAN.md › History and stats), and how often it prunes older ones. */
+export const KEEP_MS = 60 * 24 * 3600_000;
+const PRUNE_EVERY_MS = 24 * 3600_000;
+
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
@@ -374,6 +390,14 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (typeof request === "string") return json(400, { error: request });
     ctx.stop(request.restart);
     return json(202, ctx.info());
+  }
+  if (path === "/v1/history") {
+    if (method !== "GET") return notAllowed("GET");
+    const since = Number(url.searchParams.get("since"));
+    if (!url.searchParams.has("since") || !Number.isSafeInteger(since) || since < 0) {
+      return json(400, { error: "`since` is a time, in ms since the epoch" });
+    }
+    return json(200, { jobs: ctx.queue.history(since) });
   }
   if (path === "/v1/jobs") {
     if (method === "GET") {

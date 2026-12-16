@@ -120,7 +120,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 5 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 6 });
     db.close();
   });
 
@@ -144,6 +144,23 @@ describe("the store", () => {
     expect(job).not.toHaveProperty("pr");
     expect(job).not.toHaveProperty("locks");
     store.close();
+  });
+
+  it("gives the jobs that ended since a time and those that run or wait, and deletes those that ended before one", () => {
+    const clock = fixedClock();
+    const store = new Store(":memory:", clock);
+    const ended = (at: number) => {
+      clock.at = at;
+      const job = store.add(request);
+      store.start(job.id, "local");
+      return store.end(job.id, "passed", 0);
+    };
+    const [old, recent] = [ended(1000), ended(5000)];
+    const waiting = store.add(request);
+    expect(store.history(2000).map((j) => j.id)).toEqual([recent.id, waiting.id]);
+    expect(store.prune(2000)).toBe(1);
+    expect(store.get(old.id)).toBeUndefined();
+    expect(store.history(0).map((j) => j.id)).toEqual([recent.id, waiting.id]);
   });
 
   it("keeps the locks a job names, sorted and each once, and none when it names none", () => {

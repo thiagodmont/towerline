@@ -1,7 +1,7 @@
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
-import { command } from "./commands.ts";
+import { command, report } from "./commands.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { menu } from "./menu.ts";
 import { folder, paths } from "./paths.ts";
@@ -32,6 +32,10 @@ Usage:
   towerline status <job> [--json]                       one job (its id, or the start of it)
   towerline logs <job> [--follow]                       a job's log, when its target keeps one
   towerline cancel <job>                                cancel a waiting job, or stop a running one
+  towerline history [--project P] [--name N] [--state S] [--since 7d] [-n 20] [--json]
+                                                        the jobs that ended, newest first: how long they waited
+                                                        and ran, against their usual time
+  towerline stats [--project P] [--since 7d] [--json]   each job's runs, share passed, p50, p90 and trend
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
@@ -59,6 +63,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "ls" || first === "status" || first === "logs" || first === "cancel") {
     return command(first, args.slice(1), io, sys);
   }
+  if (first === "history" || first === "stats") return report(first, args.slice(1), io, sys);
   if (first === "agent") return agent(args.slice(1), io, sys);
   if (first === "menu") return menu(args.slice(1), io, sys);
   io.err(`towerline: unknown command \`${first}\`: see \`towerline --help\`\n`);

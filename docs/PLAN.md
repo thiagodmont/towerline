@@ -90,17 +90,18 @@ again.
 
 Every path starts with `/v1`; a change that breaks a client gets a new version.
 
-| Request                     | Does                                                                                            |
-| --------------------------- | ----------------------------------------------------------------------------------------------- |
-| `GET /v1/agent`             | the agent: API version, Towerline version, pid, slots, how many jobs run and wait               |
-| `POST /v1/agent/stop`       | leave once its jobs end, taking no new one; `{"restart": true}` to be started again             |
-| `GET /v1/jobs`              | every job, in the order they came; `?state=queued,running` for those in some states only        |
-| `GET /v1/jobs/{id}`         | one job                                                                                         |
-| `POST /v1/jobs`             | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
-|                             | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
-|                             | (optional: `locks`, a list of names: it runs only when no running job holds one)                |
-| `POST /v1/jobs/{id}/end`    | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
-| `POST /v1/jobs/{id}/cancel` | cancel it: a queued job at once, a running one through its run (below)                          |
+| Request                      | Does                                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /v1/agent`              | the agent: API version, Towerline version, pid, slots, how many jobs run and wait               |
+| `POST /v1/agent/stop`        | leave once its jobs end, taking no new one; `{"restart": true}` to be started again             |
+| `GET /v1/jobs`               | every job, in the order they came; `?state=queued,running` for those in some states only        |
+| `GET /v1/jobs/{id}`          | one job                                                                                         |
+| `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
+|                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
+|                              | (optional: `locks`, a list of names: it runs only when no running job holds one)                |
+| `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
+| `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
+| `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                         |
 
 The stream of `POST /v1/jobs` says `queued` (with the jobs ahead, and the lock it waits for), `waiting` when those
 change, `started` when the job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
@@ -303,6 +304,46 @@ when it has its slots and no running job holds any of its locks.
 - **An older agent** doesn't know locks, and would run the job without them. The run checks that the job it was
   queued as names its locks, and leaves otherwise (125), saying to restart the agent (`towerline agent restart`).
 
+## History and stats
+
+The agent keeps every job it ran: its project, name, commit, times and how it ended. `towerline history` and
+`towerline stats` read them: which runs failed, how long a run usually takes, how long jobs wait for a slot. Agents
+read them too, through `--json`.
+
+- **Kept 60 days.** Ended jobs are deleted 60 days after they ended, when the agent starts and once a day while it
+  runs. Logs keep their own limits (› Local jobs run where they were asked for).
+- **From the agent.** `GET /v1/history?since=<ms>` gives the jobs that ended at or after `since`, and those that run or
+  wait now, in the order they came. The CLI asks the agent, starting it when none runs, as `run` does: only the agent
+  opens `state.db` and moves it to a newer version. An agent from before history answers 404, and the CLI says to
+  restart it. The menu bar never starts an agent, so it gets what it shows through `ls`.
+- **A stretch.** `--since` is how far back: minutes, hours or days (`90m`, `24h`, `7d`), 7 days by default, at most
+  30, so the stretch before it is still kept. The CLI reads the stretch, the one before it, and at least the last 30
+  days for usual times. `--project`, `--name`, `--state` and `-n` choose the rows shown, never the jobs the numbers
+  come from.
+
+What the numbers mean:
+
+- **Waited**: from when it was queued until it started. One canceled while it waited waited until then, and ran for no
+  time. **Ran**: from when it started until it ended. A lost job's end is when its run went away, or when the agent
+  noticed, so its time counts in no run time.
+- **Usual time** of a project's job (its name): the median run time of its passed runs in the last 30 days, once it has
+  3 at least. A run is **slow** when it ran at least 1.5 times its usual time, and 30 s more.
+- **Percentiles** are nearest-rank: the p50 of 4 runs is the 2nd fastest, the p90 the 4th.
+- **Trend**: how the p50 of the passed runs changed against the stretch before, once both have 5 passed runs at least.
+  With fewer, there is no trend, and `stats` says "only N runs".
+- **Share passed**: passed against passed and failed. Canceled jobs, those a newer run replaced among them, and lost
+  ones count in neither: they said nothing of the code. `history` tells a replaced job from a canceled one.
+- **What ran meanwhile**: the jobs that ran on its target while it waited. Those it waited behind are among them (the
+  holders of its locks too, for one that named locks); Towerline doesn't say which held it back.
+
+`towerline history [--project P] [--name N] [--state S] [--since 7d] [-n 20] [--json]`: the jobs that ended in the
+stretch, newest first, each with how it ended, when, how long it waited and ran against its usual time, and what ran
+while it waited. Above them, the p50, p90 and slowest of the passed runs among them, and the trend.
+
+`towerline stats [--project P] [--since 7d] [--json]`: one row for each project's job (its name): runs, the share
+passed, the p50 and p90 run time of the passed runs, the median wait, the slowest run and the trend. Then each
+project's minutes run and waited.
+
 ## Cloud targets (later)
 
 A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the
@@ -338,6 +379,8 @@ parser and expression evaluator.
 | `towerline run --report … -- <cmd>`                        | post its status on its commit as it changes (`gh`)   |
 | `towerline run --replace[=running] … -- <cmd>`             | cancel older runs of the job on its branch           |
 | `towerline run --lock NAME … -- <cmd>`                     | run only when no running job holds the lock          |
+| `towerline history [--project P] [--since 7d] [--json]`    | the jobs that ended, newest first, and their times   |
+| `towerline stats [--project P] [--since 7d] [--json]`      | each job's runs, share passed, p50, p90 and trend    |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |
