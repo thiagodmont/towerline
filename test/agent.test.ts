@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -771,6 +772,31 @@ describe("an agent leaving", () => {
       writeFileSync(program, "upgraded");
       await until(() => seen.left !== undefined);
       expect(asked).toBe(4);
+    } finally {
+      console.error = error;
+    }
+  });
+
+  it("counts the asks of each new program on its own", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    const asked = new Map<string, number>();
+    const version = async () => {
+      const there = readFileSync(program, "utf8");
+      asked.set(there, (asked.get(there) ?? 0) + 1);
+      return undefined;
+    };
+    const error = console.error;
+    console.error = () => {};
+    try {
+      agent = startAgent({ dir: join(dir, "home"), checkMs: 5, watch: { program, everyMs: 5, version, tries: 3 } });
+      writeFileSync(program, "first");
+      await until(() => (asked.get("first") ?? 0) >= 1);
+      // Changed while the first is asked again: the second has its own 3 asks.
+      writeFileSync(program, "the second");
+      await until(() => asked.get("the second") === 3);
+      await Bun.sleep(40);
+      expect(asked.get("the second")).toBe(3);
     } finally {
       console.error = error;
     }

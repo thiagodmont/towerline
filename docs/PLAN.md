@@ -77,9 +77,9 @@ again.
   runs waiting); started on demand, the next run starts the next one.
 - **Upgrades.** A compiled agent watches its program (the path it is started again with, Homebrew's `opt` link for
   one) every 30 s. Once that changed and says another version (`--version`), the agent restarts into it when nothing
-  runs or waits, taking jobs meanwhile. A program that doesn't run is asked again on the next 10 looks (5 minutes: one
-  still being installed, or that macOS checks on its first start, runs a moment later), then left until it changes
-  again (half copied, or not for this machine), and the agent's log says so, with `towerline agent restart` to run.
+  runs or waits, taking jobs meanwhile. A program that doesn't run is asked on up to 10 looks (5 minutes: one still being
+  installed, or that macOS checks on its first start, runs a moment later), then left until it changes again (half
+  copied, or not for this machine); the agent's log then says to run `towerline agent restart` once it runs.
   `towerline agent status` says when the agent is leaving, and when it is another version than the CLI.
 - **launchd's agent serves.** `towerline agent install` hands over first (the agent serving leaves once its jobs end;
   the service's file is out of the way meanwhile, so a run that comes starts an agent of its own, not the service's,
