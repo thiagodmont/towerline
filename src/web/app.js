@@ -6,6 +6,8 @@
 
 const KEY = "towerline-key";
 const REFRESH_MS = 3000;
+/** Each route's page. */
+const PAGES = { "/": "runs", "/queue": "queue", "/performance": "performance", "/signals": "signals" };
 const LOG_MS = 1000;
 
 const view = document.getElementById("view");
@@ -41,7 +43,11 @@ async function show(force = false) {
   if (document.visibilityState === "hidden") return;
   const { path, query } = where();
   const run = /^\/runs\/([^/]+)$/.exec(path);
-  const api = run === null ? `/api/runs?${query}` : `/api/runs/${run[1]}`;
+  const page = PAGES[path] ?? "runs";
+  const api = run === null ? `/api/${page}?${query}` : `/api/runs/${run[1]}`;
+  for (const link of document.querySelectorAll("nav a")) {
+    link.classList.toggle("here", run === null && link.dataset.page === page);
+  }
   try {
     const res = await ask(api);
     const body = await res.text();

@@ -215,6 +215,40 @@ describe("the dashboard's server", () => {
   });
 });
 
+describe("the other pages", () => {
+  const at = (path: string, jobs: readonly Job[] = history) =>
+    serve(ask(path), { ...source(jobs), timeZone: "UTC" }, ACCESS, PORT).then((res) => res.text());
+
+  it("give the queue over a stretch: a day by default, a project's jobs when asked", async () => {
+    const day = await at("/api/queue");
+    expect(day).toContain('<option value="24h" selected>24h</option>');
+    expect(day).toContain("<h3>local: 2 lanes</h3>");
+    expect(day).toContain('<a href="#/runs/jmxm8fcg7613925b0">');
+    expect(day).toMatch(/<text class="tick" x="[0-9.]+" y="\d+">\d\d:00<\/text>/);
+    const week = await at("/api/queue?since=7d&project=api");
+    expect(week).toMatch(/<text class="tick" x="[0-9.]+" y="\d+">[A-Z][a-z]{2} \d\d:00<\/text>/);
+    expect(week).not.toContain("#/runs/jmxm8fcg7613925b0");
+    expect(await at("/api/queue?since=nope")).toContain('<option value="24h" selected>24h</option>');
+    // A job on a target the agent doesn't list has one lane.
+    const elsewhere = { ...passed, id: "jc", target: "cloud", endedAt: historyAt - 1000 } as Job;
+    expect(await at("/api/queue", [elsewhere])).toContain("<h3>cloud: 1 lane</h3>");
+  });
+
+  it("give each job's performance, with its run times over the stretch", async () => {
+    const page = await at("/api/performance");
+    expect(page).toContain('<a href="#/?project=web&amp;name=e2e&amp;since=7d">web › e2e</a>');
+    expect(page).toMatch(/<svg class="spark"[^>]*><circle /);
+    expect(await at("/api/performance?project=api")).not.toContain("web › e2e</a>");
+  });
+
+  it("give the signals", async () => {
+    const page = await at("/api/signals?since=30d");
+    expect(page).toContain('<option value="30d" selected>30d</option>');
+    expect(page).toContain("<h3>No sign of</h3>");
+    expect(await at("/api/signals?project=nothing")).toContain("No job ended then.");
+  });
+});
+
 describe("a run's log", () => {
   const ended = (fields: Partial<Job> = {}): Job => ({ ...passed, id: "jlog", log: join(logs, "jlog.log"), ...fields });
   const part = async (job: Job, from: string | null = null) => {

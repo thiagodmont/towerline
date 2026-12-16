@@ -503,8 +503,17 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **A run**: what it is (the fields of `status`), its wait then its run on one scale, what ran on its target while it
   waited (Towerline doesn't say which held it back), and its log, followed while it runs: its last 64 KB first, then
   what it adds. Only a log in the logs folder is read (`GET /v1/jobs/{id}/log` on the socket says the same).
-- **Next**: the queue over a day (one lane per slot), each job's performance, the signals, and, with cloud targets, what
-  they cost.
+- **The queue**: each target's slots as lanes over a stretch (1 hour to 7 days, a day by default), each job that ran on
+  as many lanes as its weight takes, a link to it, coloured by project; the times along them (in the agent's time zone),
+  and below them how many jobs waited at once. Jobs don't say which slot they had: each is laid on the first lanes free
+  when it started, which is what slots are in all but name. More ran at once than the slots now (they were more then)
+  takes more lanes.
+- **Performance**: `stats` as a table (runs, share passed, p50, p90, median wait, slowest, CPU p95, peak memory and
+  trend, each job leading to its runs), with a line of each job's run times over the stretch (the median of its passed
+  runs in each twelfth of it), then each project's minutes.
+- **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, and the
+  `towerline history` command), then those that didn't.
+- **Later**, with cloud targets: what they cost, by target and project, and what a job would cost there.
 
 ## The menu bar
 

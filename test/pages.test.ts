@@ -1,9 +1,23 @@
 import { describe, expect, it } from "bun:test";
-import { historyView } from "../src/history.ts";
+import { historyView, statsView } from "../src/history.ts";
 import type { Job } from "../src/model.ts";
-import { escape, html, noRunPage, route, runPage, runsPage, timeline } from "../src/pages.ts";
+import {
+  escape,
+  html,
+  noRunPage,
+  performancePage,
+  queuePage,
+  route,
+  runPage,
+  runsPage,
+  signalsPage,
+  sparkline,
+  ticks,
+  timeline,
+} from "../src/pages.ts";
+import { signalsView } from "../src/signals.ts";
 import { lsView, statusView } from "../src/views.ts";
-import { history, historyAt, info, jobs, passed } from "./fixtures/jobs.ts";
+import { history, historyAt, info, jobs, passed, signalJobs, signalsAt } from "./fixtures/jobs.ts";
 
 const WEEK = 7 * 24 * 3600_000;
 const HOSTILE = `<script>alert("x")</script>&'`;
@@ -164,5 +178,123 @@ describe("a run's page", () => {
 
   it("says when the run isn't kept", () => {
     expect(noRunPage("j<1>").text).toContain("<code>j&lt;1&gt;</code>");
+  });
+});
+
+describe("the queue page", () => {
+  const H = 3600_000;
+  const at = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+  const jobOf = (fields: Partial<Job>): Job => ({ ...passed, ...fields }) as Job;
+
+  it("draws each target's lanes with its jobs, each a link, and how many waited", () => {
+    const run = jobOf({ id: "j1", project: "web", startedAt: 1 * H, endedAt: 2 * H });
+    const failed = jobOf({ id: "j2", project: HOSTILE, state: "failed", startedAt: 2 * H, endedAt: 3 * H });
+    const targets = [
+      {
+        target: "local",
+        lanes: 2,
+        placed: [
+          { job: run, lanes: [0], start: 1 * H, end: 2 * H },
+          { job: failed, lanes: [0, 1], start: 2 * H, end: 3 * H },
+        ],
+      },
+    ];
+    const steps = [
+      { at: 0, waiting: 0 },
+      { at: H, waiting: 2 },
+      { at: 2 * H, waiting: 0 },
+    ];
+    const page = queuePage(targets, steps, 0, 4 * H, { since: "6h" }, [HOSTILE, "web"], at).text;
+    expect(page).toContain("<h3>local: 2 lanes</h3>");
+    expect(page).toContain('<option value="6h" selected>6h</option>');
+    expect(page).toContain(
+      '<a href="#/runs/j1"><rect class="job p1 passed" x="250.0" y="0" width="250.0" height="20">',
+    );
+    expect(page).toContain('class="job p0 failed" x="500.0" y="24"');
+    expect(page).toContain("<title>web › e2e: passed, ran 60 min 0 s</title>");
+    expect(page).not.toContain("<script>");
+    expect(page).toContain('<text class="tick" x="250.0" y="63">01:00</text>');
+    expect(page).toContain("At most 2 waiting at once.");
+    expect(page).toContain('points="0.0,60.0 250.0,60.0 250.0,0.0 500.0,0.0 500.0,60.0 1000.0,60.0"');
+    // One project's jobs only.
+    const web = queuePage(targets, steps, 0, 4 * H, { since: "6h", project: "web" }, [HOSTILE, "web"], at).text;
+    expect(web).toContain("#/runs/j1");
+    expect(web).not.toContain("#/runs/j2");
+  });
+
+  it("says when nothing ran or waited", () => {
+    const page = queuePage([], [{ at: 0, waiting: 0 }], 0, H, { since: "1h" }, [], at).text;
+    expect(page).toContain("No job ran then.");
+    expect(page).toContain("No job waited then.");
+  });
+
+  it("ticks its axis by the stretch", () => {
+    const M = 60_000;
+    expect(ticks(10 * M, 70 * M)).toEqual([15 * M, 30 * M, 45 * M, 60 * M]);
+    expect(ticks(0, 6 * H)).toHaveLength(6);
+    expect(ticks(0, 24 * H)).toEqual([0, 3, 6, 9, 12, 15, 18, 21].map((h) => h * H));
+    expect(ticks(0, 3 * 24 * H)).toHaveLength(6);
+    expect(ticks(0, 7 * 24 * H)).toHaveLength(7);
+  });
+});
+
+describe("the performance page", () => {
+  it("says each job's runs, times, trend, CPU and memory, with a line of its run times", () => {
+    const stats = statsView(history, historyAt, { stretch: WEEK });
+    const sparks = new Map([[JSON.stringify(["web", "e2e"]), [null, 120_000, null, 140_000]]]);
+    const page = performancePage(stats, sparks, { since: "7d" }, ["api", "web"]).text;
+    expect(page).toContain('<a href="#/?project=web&amp;name=e2e&amp;since=7d">web › e2e</a>');
+    expect(page).toContain("<td>2 min 10 s</td>");
+    expect(page).toContain("only 3 passed runs");
+    expect(page).toContain("<td>60%</td><td>1.1 GB</td>");
+    expect(page).toContain('<polyline points="40.0,22.0 120.0,2.0"></polyline>');
+    expect(page).toContain("web: ran 12 min, waited 1 min");
+    // A job with no line, or one point of it.
+    expect(page).toContain('<span class="quiet">-</span>');
+    expect(sparkline([5000]).text).toContain('<circle cx="60.0" cy="12.0" r="2">');
+    expect(sparkline([null, null]).text).toContain("-");
+  });
+
+  it("says a trend, or why there is none", () => {
+    const stats = statsView(history, historyAt, { stretch: WEEK });
+    const row = stats.rows[0] as (typeof stats.rows)[0];
+    const page = (r: Partial<typeof row>) =>
+      performancePage({ ...stats, rows: [{ ...row, ...r }] }, new Map(), { since: "7d" }, []).text;
+    expect(page({ tooFew: false, trend: null, passedBefore: 2 })).toContain("only 2 before");
+    expect(page({ tooFew: false, trend: null, passedBefore: 9 })).toContain("<td>-</td><td>");
+    expect(page({ tooFew: false, trend: 0.2, passedBefore: 9 })).toContain("<td>20% slower</td>");
+    expect(page({ tooFew: false, trend: 0.001, passedBefore: 9 })).toContain("<td>as fast</td>");
+    expect(page({ passed: 1, tooFew: true, sharePassed: null, cpuP95: null, peakRss: null })).toContain(
+      "only 1 passed run<",
+    );
+    expect(performancePage({ ...stats, rows: [] }, new Map(), { since: "7d" }, []).text).toContain(
+      "No job ended then.",
+    );
+  });
+});
+
+describe("the signals page", () => {
+  it("shows each signal with its jobs, each leading to its runs, then those that didn't show", () => {
+    const view = signalsView(signalJobs, signalsAt, { stretch: WEEK });
+    const page = signalsPage(view, { since: "7d" }, ["api", "cli", "web"]).text;
+    expect(page).toContain("1 h 49 min run; a signal shows from 10 min.");
+    expect(page).toContain("<h3>waiting for a slot: 42 min over 6 runs</h3>");
+    expect(page).toContain("another slot, or a lower weight, may help");
+    expect(page).toContain('<a href="#/?project=web&amp;name=e2e&amp;state=failed&amp;since=7d">web › e2e</a>');
+    expect(page).toContain("<code>towerline history --project web --name e2e --state failed --since 7d</code>");
+    expect(page).toContain("<h3>No sign of</h3>");
+    expect(page).toContain("<li>the same commit passed again: 1 run, 8 min</li>");
+    expect(page).toContain("<li>canceled after half the usual time or more</li>");
+  });
+
+  it("says when nothing ended, or no signal shows", () => {
+    expect(signalsPage(signalsView([], signalsAt, { stretch: WEEK }), { since: "7d" }, []).text).toContain(
+      "No job ended then.",
+    );
+    const quiet = signalsView(signalJobs.slice(0, 2), signalsAt, { stretch: WEEK });
+    expect(signalsPage(quiet, { since: "7d" }, []).text).toContain("No signal shows.");
+    const all = signalsView(signalJobs, signalsAt, { stretch: WEEK });
+    const noneQuiet = { ...all, signals: all.signals.filter((s) => s.shown) };
+    expect(signalsPage(noneQuiet, { since: "7d" }, []).text).not.toContain("No sign of");
   });
 });

@@ -33,7 +33,7 @@ towerline stats                # each job's runs, share passed, p50, p90, CPU, m
 towerline signals              # what cost time: waiting for a slot or a lock, flaky runs, a commit run again (7 days)
 towerline cancel <job>         # stop a job, waiting or running
 towerline menu                 # what runs and waits, in the menu bar (macOS 13 or later)
-towerline dashboard            # the runs, a run's log and timeline, in the browser (served by the agent on 127.0.0.1)
+towerline dashboard            # runs, a run's log, the queue over a day, performance, signals: in the browser
 towerline agent install        # keep the agent running as a launchd service (macOS); it starts on demand otherwise
 towerline agent restart        # restart it once its jobs end (after editing config.json)
 ```

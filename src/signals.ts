@@ -24,7 +24,8 @@ export const MIN_LOAD_COVER = 0.5;
 export const SIGNALS = ["slot-wait", "lock-wait", "flaky", "rerun", "canceled-late"] as const;
 export type SignalKind = (typeof SIGNALS)[number];
 
-const TITLES: Record<SignalKind, string> = {
+/** Each signal, in words. */
+export const TITLES: Record<SignalKind, string> = {
   "slot-wait": "waiting for a slot",
   "lock-wait": "waiting for a lock",
   flaky: "flaky runs (failed on a commit that also passed)",
@@ -33,7 +34,7 @@ const TITLES: Record<SignalKind, string> = {
 };
 
 /** The states each signal's runs are in, as `history --state` names them: nothing for any. */
-const STATES: Record<SignalKind, readonly string[] | undefined> = {
+export const STATES: Record<SignalKind, readonly string[] | undefined> = {
   "slot-wait": undefined,
   "lock-wait": undefined,
   flaky: ["failed"],
@@ -247,8 +248,15 @@ export function shellWord(word: string): string {
   return /^[A-Za-z0-9_./:@%+=,-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
+/** How busy the machine was while jobs waited for a slot, and what that says. */
+export function loadText(load: number): string {
+  return load < IDLE_LOAD
+    ? `the machine was ${Math.round(load * 100)}% busy while they waited: another slot, or a lower weight, may help`
+    : `the machine was ${Math.round(load * 100)}% busy while they waited: it had little to spare for another slot`;
+}
+
 /** Time in words: "45 s" under a minute, else "42 min", "3 h 5 min". */
-function time(ms: number): string {
+export function time(ms: number): string {
   return ms < 60_000 ? duration(ms) : minutes(ms);
 }
 
@@ -259,13 +267,7 @@ export function signalsText(view: SignalsView): string {
   const lines = [`in the last ${stretch}: ${time(view.ranMs)} run; a signal shows from ${time(view.minMs)}`];
   for (const signal of view.signals.filter((s) => s.shown)) {
     lines.push("", `${TITLES[signal.kind]}: ${time(signal.ms)} over ${signal.runs} run${signal.runs === 1 ? "" : "s"}`);
-    if (signal.load !== null) {
-      lines.push(
-        signal.load < IDLE_LOAD
-          ? `  the machine was ${Math.round(signal.load * 100)}% busy while they waited: another slot, or a lower weight, may help`
-          : `  the machine was ${Math.round(signal.load * 100)}% busy while they waited: it had little to spare for another slot`,
-      );
-    }
+    if (signal.load !== null) lines.push(`  ${loadText(signal.load)}`);
     const cells = signal.rows.map((row) => [
       time(row.ms),
       title(row),
