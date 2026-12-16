@@ -157,6 +157,17 @@ describe("a command's sampler", () => {
     expect(s.stop(6000).cpuAvg).toBeCloseTo(3000 / 6000 / 4);
   });
 
+  it("takes a process missed twice for ended: one with its pid later is new, all its time counted", async () => {
+    const { sampler: s, after } = sampler([
+      [proc(10, 1, 0), proc(11, 10, 5000)],
+      [proc(10, 1, 0)],
+      [proc(10, 1, 0)],
+      [proc(10, 1, 0), proc(11, 10, 200)],
+    ]);
+    for (let i = 0; i < 4; i++) await after(2000);
+    expect(s.stop(8000).cpuAvg).toBeCloseTo(5200 / 8000 / 4);
+  });
+
   it("takes what the readings saw when the system says less: a process the command killed, not waited for", async () => {
     const { sampler: s, after } = sampler([
       [proc(10, 1, 0), proc(11, 10, 1000)],
