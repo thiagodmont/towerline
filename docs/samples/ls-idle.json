@@ -16,5 +16,8 @@
       "queued": []
     }
   ],
-  "recent": []
+  "recent": [],
+  "towerline": {
+    "version": "0.1.0"
+  }
 }

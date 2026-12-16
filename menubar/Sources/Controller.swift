@@ -17,9 +17,9 @@ final class Controller: NSObject, NSMenuDelegate {
   var stamp = ""
   var asking = false
   var askAgain = false
-  /// Whether it is giving way to another version's icon, and the version it couldn't (not tried again for that one).
+  /// Whether it is giving way to another version's icon, and the versions it couldn't (not tried again).
   var givingWay = false
-  var couldntFor: String?
+  var couldntFor = Set<String>()
   var lock: Int32 = -1
 
   init(towerline: [String], folder: String, version: String, replacing: Int32? = nil) {
@@ -118,7 +118,7 @@ final class Controller: NSObject, NSMenuDelegate {
   /// stopping this one. When it can't, this one goes on drawing and says so in its log; it tries again only once
   /// another version answers.
   func giveWay(to other: String) {
-    if givingWay || couldntFor == other { return }
+    if givingWay || couldntFor.contains(other) { return }
     givingWay = true
     say("Towerline \(printable(other)) answers, not \(version): giving way to its icon (towerline menu)")
     let command = towerline + ["menu"]
@@ -129,7 +129,7 @@ final class Controller: NSObject, NSMenuDelegate {
         say(
           "still drawing: towerline menu ended with \(code) (above); `towerline menu --stop`, then `towerline menu`, "
             + "puts Towerline \(printable(other))'s icon in")
-        self.couldntFor = other
+        self.couldntFor.insert(other)
         self.givingWay = false
       }
     }

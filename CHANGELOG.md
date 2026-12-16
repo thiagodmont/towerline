@@ -6,7 +6,7 @@ Each release's notes are its section here; the release workflow publishes them.
 
 - The menu bar icon gives way to the new version's after an upgrade: `towerline ls --json` says the version that
   answered (`towerline`), and an icon of another version runs that one's `towerline menu`. When it can't, it goes on
-  drawing and says why in `menubar.log`. An icon from before this one needs `towerline menu --stop`, then
+  drawing, says so in `menubar.log` with what to run, and doesn't try that version again. An icon from before this one needs `towerline menu --stop`, then
   `towerline menu`, once.
 - The agent asks an upgraded program that didn't run again (10 times, 30 s apart) instead of only once: one still being
   installed, or that macOS checks on its first start, kept the agent on its old version until `towerline agent restart`.

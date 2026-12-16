@@ -79,7 +79,7 @@ describe("towerline menu", () => {
     const [helper, args, env] = started[0] as [string, string[], Record<string, string>];
     expect(helper).toBe("/opt/helper");
     expect(args).toEqual(["--folder", dir, "--version", VERSION, "--", "/usr/local/bin/towerline"]);
-    expect(env).toEqual({ TOWERLINE_HOME: dir, PATH: "/bin" });
+    expect(env).toEqual({ TOWERLINE_HOME: dir, PATH: "/bin", TOWERLINE_MENUBAR: "/opt/helper" });
     expect(shown()).toEqual({ pid: 4242, version: VERSION, path: `/opt/${HELPER}` });
   });
 

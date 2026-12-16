@@ -118,7 +118,11 @@ export async function menu(
         "--",
         ...sys.self,
       ],
-      agentEnv(dir, sys.env),
+      // With the helper chosen by hand, if one was: its `towerline menu`, after an upgrade, starts that one.
+      {
+        ...agentEnv(dir, sys.env),
+        ...(sys.env.TOWERLINE_MENUBAR ? { TOWERLINE_MENUBAR: sys.env.TOWERLINE_MENUBAR } : {}),
+      },
       p,
     );
     // The helper that gets the folder's lock says so in `menubar.json`: this one, or one another `towerline menu`

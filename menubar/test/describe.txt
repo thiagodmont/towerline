@@ -8,12 +8,14 @@ icon: - · Towerline: nothing runs or waits
   Open dashboard → towerline dashboard --no-start
   ---
   Quit Towerline's menu bar icon
+  (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
 
 ## ls-no-agent.json
 icon: - · Towerline: no agent runs
   No agent runs: nothing runs or waits
   ---
   Quit Towerline's menu bar icon
+  (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
 
 ## ls.json
 icon: "1·2" · Towerline: 1 running, 2 waiting

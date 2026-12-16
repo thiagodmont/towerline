@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "agent": { "pid": 1, "version": "9.0.0", "api": 2 },
+  "agent": { "pid": 1, "version": "8.5.0", "api": 2 },
   "running": 0,
   "queued": 0,
   "targets": [],
