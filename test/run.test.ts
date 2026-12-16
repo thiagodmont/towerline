@@ -234,13 +234,15 @@ describe("towerline run", () => {
     expect([job?.cpuP95, job?.peakRss]).toEqual([undefined, undefined]);
   });
 
-  it("gives the command the job it runs in, and runs a nested run without waiting on itself", async () => {
+  it("gives the command the job it runs in and its target, and runs a nested run without waiting on itself", async () => {
     agent = startAgent({ dir });
     const { sys } = machine();
     const out = join(dir, "job");
-    const nested = `printf %s "$TOWERLINE_JOB" > ${out} && ${process.execPath} ${main} run -- true`;
-    expect((await towerline(sys, "--", "sh", "-c", nested)).code).toBe(0);
-    expect(await Bun.file(out).text()).toBe(agent.queue.list()[0]?.id as string);
+    const nested = `printf %s "$TOWERLINE_JOB $TOWERLINE_TARGET" > ${out} && ${process.execPath} ${main} run -- true`;
+    // The target the agent gave it, never one the run inherited (a job of GitHub's running Towerline's own tests).
+    const inherited = { ...sys, env: { ...sys.env, TOWERLINE_TARGET: "github" } };
+    expect((await towerline(inherited, "--", "sh", "-c", nested)).code).toBe(0);
+    expect(await Bun.file(out).text()).toBe(`${agent.queue.list()[0]?.id} local`);
     expect(agent.queue.list()).toHaveLength(1);
   });
 

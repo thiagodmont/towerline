@@ -2,6 +2,15 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- Settings per target: `on:` in a job's settings (`on: { local: { skip: [...] }, github: { env: {...} } }`) says what
+  applies on one target only, over what applies on all: its `env` and steps to `skip` add, its `sudo` replaces.
+  `defaults:` may say it too (`env`, `sudo`). Steps see `TOWERLINE_TARGET` (`local`) beside `TOWERLINE=1`. `sudo` is
+  allowed by default on GitHub's machines, refused by default elsewhere.
+- `.github/workflows/towerline.yml`: the workflow that runs a job of Towerline's on GitHub's machines, started with
+  its spec and the tools its setup steps ask for (TOW-10).
+
 ## 0.8.0
 
 Workflow jobs: a project's GitHub Actions jobs, copied into `.towerline/workflows` (`towerline import`), run through

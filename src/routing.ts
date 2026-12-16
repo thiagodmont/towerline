@@ -22,7 +22,12 @@ export interface JobSettings {
   locks?: string[];
   /** A one-command job's command: a job of the settings, not of a workflow. */
   run?: string;
+  /** What applies on one target only, by its name (`on: { local: { skip: [...] } }`): over what applies on all. */
+  on?: Record<string, TargetSettings>;
 }
+
+/** What the settings may say of a job on one target: its env and skipped steps add, its `sudo` replaces. */
+export type TargetSettings = Pick<JobSettings, "env" | "skip" | "sudo">;
 
 /** A project's routing: its defaults, each job's own, and its named sets of jobs. */
 export interface Routing {
@@ -37,6 +42,8 @@ export const SET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** A job's routing, resolved: its own settings over the defaults, over Towerline's. */
 export interface JobRouting {
+  /** The target it was resolved for: steps see it as `TOWERLINE_TARGET`. */
+  target: string;
   targets: string[];
   weight: number;
   env: Record<string, string>;
@@ -50,10 +57,16 @@ export interface JobRouting {
 /** The target a job runs on when nothing says otherwise: this machine. */
 export const LOCAL = "local";
 
+/** GitHub's machines (TOW-10): each job gets a fresh one, thrown away after it, so its steps may run `sudo`. */
+export const GITHUB = "github";
+
+/** The variable that tells a job's steps which target runs them (`local`, `github`), beside `TOWERLINE=1`. */
+export const TARGET_VAR = "TOWERLINE_TARGET";
+
 /** How `towerline run --job` names a job: `<workflow>/<job>`, or a one-command job's `<group>/<name>`. */
 export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;
 
-const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks"];
+const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks", "on"];
 const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run"];
 
 /** `defaults:`, `jobs:` and `sets:` as the settings give them, checked: the routing, or what is wrong, by key. */
@@ -74,20 +87,34 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown): 
       routing.sets[name] = keys;
     }
   }
-  if (jobs === undefined || jobs === null) return routing;
+  if (jobs === undefined || jobs === null) jobs = {};
   if (!isMapping(jobs)) return "`jobs:` maps a job (`ci/check`) to its settings";
   for (const [key, given] of Object.entries(jobs)) {
     if (!JOB_KEY.test(key)) return `\`jobs: ${key}\`: a job is named \`<workflow>/<job>\` (\`ci/check\`)`;
     const job = readJob(`jobs: ${key}`, given, JOB_KEYS);
     if (typeof job === "string") return job;
-    if (job.run !== undefined && (job.skip !== undefined || job.sudo !== undefined)) {
+    const steps = [job, ...Object.values(job.on ?? {})];
+    if (job.run !== undefined && steps.some((s) => s.skip !== undefined || s.sudo !== undefined)) {
       return `\`jobs: ${key}\`: \`skip\` and \`sudo\` are for a workflow job's steps, and a \`run:\` job has none`;
     }
     // The defaults' and its own together, as it is queued with them.
     if (lockList([...(read.locks ?? []), ...(job.locks ?? [])]).length > MAX_LOCKS)
       return `\`jobs: ${key}: locks\`: with the defaults', it names more than ${MAX_LOCKS} locks`;
+    // A block for a target the job never runs on is a typo (`locl`), not settings that never apply.
+    const targets = job.targets ?? read.targets ?? [LOCAL];
+    const stray = Object.keys(job.on ?? {}).find((target) => !targets.includes(target));
+    if (stray !== undefined)
+      return `\`jobs: ${key}: on: ${stray}\`: the job doesn't run there (its targets: ${targets.join(", ")})`;
     routing.jobs[key] = job;
   }
+  // The defaults' blocks: for a target some job runs on.
+  const anywhere = new Set([
+    ...(read.targets ?? [LOCAL]),
+    ...Object.values(routing.jobs).flatMap((j) => j.targets ?? []),
+  ]);
+  const stray = Object.keys(read.on ?? {}).find((target) => !anywhere.has(target));
+  if (stray !== undefined)
+    return `\`defaults: on: ${stray}\`: no job runs there (their targets: ${[...anywhere].join(", ")})`;
   return routing;
 }
 
@@ -129,6 +156,17 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
     } else if (key === "sudo") {
       if (typeof value !== "boolean") return `${at} is true or false`;
       job.sudo = value;
+    } else if (key === "on") {
+      // On one target: the keys that apply as its steps run (env, skip, sudo), each as above; never another `on`.
+      const onKeys = ["env", ...(keys.includes("skip") ? ["skip"] : []), "sudo"];
+      if (!isMapping(value)) return `${at} maps a target's name (\`local\`, \`github\`) to what applies there only`;
+      const on: [string, TargetSettings][] = [];
+      for (const [target, given] of Object.entries(value)) {
+        const read = readJob(`${where}: on: ${target}`, given, onKeys);
+        if (typeof read === "string") return read;
+        on.push([target, read]);
+      }
+      job.on = Object.fromEntries(on);
     } else {
       if (typeof value !== "string" || value.trim() === "") return `${at} is a command`;
       job.run = value;
@@ -137,16 +175,23 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
   return job;
 }
 
-/** A job's routing: its own settings over the defaults, over Towerline's (`local`, weight 1). */
-export function jobRouting(routing: Routing, key: string): JobRouting {
+/**
+ * A job's routing on a target (this machine's unless said): its own settings over the defaults, over Towerline's
+ * (`local`, weight 1). What `on:` says for that target goes over what applies on all: the env and the steps to skip
+ * add, `sudo` replaces. `sudo` is allowed by default on GitHub's machines only.
+ */
+export function jobRouting(routing: Routing, key: string, target: string = LOCAL): JobRouting {
   const own = routing.jobs[key] ?? {};
   const { defaults } = routing;
+  const ownThere = own.on?.[target] ?? {};
+  const defaultsThere = defaults.on?.[target] ?? {};
   return {
+    target,
     targets: own.targets ?? defaults.targets ?? [LOCAL],
     weight: own.weight ?? defaults.weight ?? 1,
-    env: { ...defaults.env, ...own.env },
-    skip: own.skip ?? [],
-    sudo: own.sudo ?? defaults.sudo ?? false,
+    env: { ...defaults.env, ...defaultsThere.env, ...own.env, ...ownThere.env },
+    skip: [...(own.skip ?? []), ...(ownThere.skip ?? [])],
+    sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? target === GITHUB,
     locks: lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]),
     ...(own.run === undefined ? {} : { run: own.run }),
   };
@@ -219,6 +264,12 @@ export function routingProblems(
     for (const step of job.skip ?? []) {
       if (!found.steps.includes(step))
         problems.push(`\`jobs: ${key}: skip\`: ${found.file}'s \`${key}\` has no step \`${step}\``);
+    }
+    for (const [target, there] of Object.entries(job.on ?? {})) {
+      for (const step of there.skip ?? []) {
+        if (!found.steps.includes(step))
+          problems.push(`\`jobs: ${key}: on: ${target}: skip\`: ${found.file}'s \`${key}\` has no step \`${step}\``);
+      }
     }
   }
   return problems;
