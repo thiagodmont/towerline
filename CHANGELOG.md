@@ -4,6 +4,17 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- Workflow jobs: `towerline run --job <workflow>/<job>` runs a job of the project's `.towerline/workflows` (GitHub
+  Actions' syntax, read with GitHub's own parser and expression evaluator), after the jobs it `needs`. Each matrix
+  entry is a job of the queue (`ci/test (macos-latest, 20)`), which waits for a slot and runs its steps here, in the
+  repository's root: `run:` steps with their shell, folder, env, `if:`, `continue-on-error` and `timeout-minutes`;
+  `GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH` and `GITHUB_STEP_SUMMARY`; `needs` and outputs; `hashFiles`. Actions
+  come from a table: checkout, caches and artifacts are skipped, `setup-*` use the installed tool; `actions:` in
+  `.towerline/towerline.yml` adds a project's own. Services, containers, reusable workflows, other actions, secrets
+  and `sudo` are refused: `towerline jobs` says what keeps each job from running, and a run that reaches one exits
+  125. `github.event_name` is `workflow_dispatch` where the workflow has it. Steps see `TOWERLINE=1`.
+- `towerline jobs [--json]`: the project's workflow jobs, and whether each runs here.
+
 - The menu bar icon gives way to the new version's after an upgrade: `towerline ls --json` says the version that
   answered (`towerline`), and an icon of another version runs that one's `towerline menu`. When it can't, it goes on
   drawing, says so in `menubar.log` with what to run, and doesn't try that version again. An icon from before this one needs `towerline menu --stop`, then

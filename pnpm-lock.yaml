@@ -7,6 +7,16 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@actions/expressions':
+        specifier: 0.3.62
+        version: 0.3.62
+      '@actions/workflow-parser':
+        specifier: 0.3.62
+        version: 0.3.62
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.9
@@ -22,6 +32,14 @@ importers:
         version: 7.0.2
 
 packages:
+
+  '@actions/expressions@0.3.62':
+    resolution: {integrity: sha512-z3cIOc3phey4kAUZeVQaAlphewdR3UGp68wyC9KKypMGS4RYTi+jr/qxTzKGV+CI5HIb7WwJn/8yuORNyOuV2w==}
+    engines: {node: '>= 20'}
+
+  '@actions/workflow-parser@0.3.62':
+    resolution: {integrity: sha512-Y+vzxXYDcx3KqoyA8WDxmwWC9kH2e6SLpdSNG7CxDh5qfPDrOIkuqhRdYPwm/aolmXts0/h5tIVQbBoC8vjPkA==}
+    engines: {node: '>= 20'}
 
   '@biomejs/biome@2.6.9':
     resolution: {integrity: sha512-RelCBDzTXu4DBU8c35P4iMrDO80SUjW0OgjDA7CT1z3UcCU5IclWTZ2XnMelI4frQL//xg2K2BQxAhcOKxdPQA==}
@@ -291,6 +309,10 @@ packages:
     os: [darwin, linux, android, freebsd, win32]
     hasBin: true
 
+  cronstrue@2.59.0:
+    resolution: {integrity: sha512-YKGmAy84hKH+hHIIER07VCAHf9u0Ldelx1uU6EBxsRPDXIA1m5fsKmJfyC3xBhw6cVC/1i83VdbL4PvepTrt8A==}
+    hasBin: true
+
   typescript@7.0.2:
     resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
     engines: {node: '>=16.20.0'}
@@ -302,7 +324,20 @@ packages:
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
 snapshots:
+
+  '@actions/expressions@0.3.62': {}
+
+  '@actions/workflow-parser@0.3.62':
+    dependencies:
+      '@actions/expressions': 0.3.62
+      cronstrue: 2.59.0
+      yaml: 2.9.1
 
   '@biomejs/biome@2.6.9':
     optionalDependencies:
@@ -471,6 +506,8 @@ snapshots:
       '@oven/bun-windows-aarch64': 1.4.2
       '@oven/bun-windows-x64': 1.4.2
 
+  cronstrue@2.59.0: {}
+
   typescript@7.0.2:
     optionalDependencies:
       '@typescript/typescript-aix-ppc64': 7.0.2
@@ -497,3 +534,5 @@ snapshots:
   undici-types@8.14.1: {}
 
   undici-types@8.9.0: {}
+
+  yaml@2.9.1: {}

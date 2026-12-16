@@ -18,6 +18,7 @@ import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
+import { runJob } from "./jobs.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
@@ -43,7 +44,7 @@ export const RUN_EXIT = {
 export const MIN_FREE_BYTES = 1024 ** 3;
 
 const USAGE =
-  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] -- <command>";
+  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] (-- <command> | --job <workflow>/<job>)";
 
 /**
  * Set for the background run of `towerline run --detach`: the file it says there that its job was queued (or why it
@@ -64,9 +65,10 @@ const VALUED = {
   "--repo": "repo",
   "--pr": "pr",
   "--lock": "lock",
+  "--job": "job",
 } as const;
 
-interface Options {
+export interface Options {
   name?: string;
   weight?: number;
   project?: string;
@@ -85,17 +87,18 @@ interface Options {
   replace?: "queued" | "running";
   /** What it needs alone: it starts only when no running job holds any of these (`--lock`, more than once). */
   locks?: string[];
+  /** A job of the project's workflows to run, `<workflow>/<job>` (then no command): `towerline run --job`. */
+  job?: string;
   command: string[];
 }
 
 /** `towerline run`'s arguments: everything after `--` is the command, word for word. Or why they aren't right. */
 export function parseRun(args: readonly string[]): Options | string {
   const split = args.indexOf("--");
-  if (split < 0) return `put the command after \`--\`: ${USAGE}`;
-  const command = args.slice(split + 1);
-  if (command.length === 0) return `no command after \`--\`: ${USAGE}`;
+  if (split < 0 && !args.includes("--job")) return `put the command after \`--\`: ${USAGE}`;
+  const command = split < 0 ? [] : args.slice(split + 1);
   const options: Options = { command };
-  const flags = args.slice(0, split);
+  const flags = split < 0 ? args : args.slice(0, split);
   for (let i = 0; i < flags.length; i += 2) {
     const [flag, value] = [flags[i] as string, flags[i + 1]];
     if (flag === "--replace" || flag.startsWith("--replace=")) {
@@ -136,8 +139,17 @@ export function parseRun(args: readonly string[]): Options | string {
       if (why !== undefined) return `\`--lock\`: ${why}`;
       options.locks = lockList([...(options.locks ?? []), value]);
       if (options.locks.length > MAX_LOCKS) return `a run names at most ${MAX_LOCKS} locks`;
+    } else if (option === "job") {
+      if (!/^[^/\s]+\/[^/\s]+$/.test(value)) return "`--job` is `<workflow>/<job>` (`towerline jobs` lists them)";
+      options.job = value;
     } else options[option] = value;
   }
+  if (options.job !== undefined) {
+    if (split >= 0) return "`--job` runs a workflow's job: give it no command";
+    if (options.name !== undefined) return "`--job` names its jobs: `<workflow>/<job>`, and each matrix entry's values";
+    return options;
+  }
+  if (command.length === 0) return `no command after \`--\`: ${USAGE}`;
   return options;
 }
 
@@ -185,6 +197,13 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
       given.err(`towerline run: ${options}\n`);
       return 2;
     }
+    if (options.job !== undefined) {
+      if (options.detach) {
+        given.err("towerline run: `--job` with `--detach` comes next: run it without `--detach` for now\n");
+        return 2;
+      }
+      return runJob(options, given, sys, dir);
+    }
     return options.detach ? detach(args, options, given, sys, dir) : runHere(options, given, sys, dir);
   }
   const background = new Background(ready, dir);
@@ -208,7 +227,7 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
  * The background run of `towerline run --detach`. It says what happens in its own log (`detached.log`), and tells the
  * run that started it, once, how its job is: queued, or why not (the last thing it said).
  */
-class Background {
+export class Background {
   readonly #ready: string;
   readonly #fd: number | undefined;
   #told = false;
@@ -373,7 +392,13 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
 }
 
 /** Waits for a slot and runs the command: here, or (the background run of `--detach`, `ready`) in a checkout. */
-async function runHere(options: Options, io: Io, sys: System, dir: string, background?: Background): Promise<number> {
+export async function runHere(
+  options: Options,
+  io: Io,
+  sys: System,
+  dir: string,
+  background?: Background,
+): Promise<number> {
   const { command } = options;
   const program = command[0] as string;
   // A background run's program by its path is its commit's: looked for in the checkout, once it has its slot.

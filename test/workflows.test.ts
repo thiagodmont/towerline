@@ -1,0 +1,263 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Scope } from "../src/expressions.ts";
+import {
+  entriesHere,
+  entryName,
+  matrixOf,
+  plan,
+  readWorkflow,
+  readWorkflows,
+  repoRoot,
+  runsHere,
+  WORKFLOWS_DIR,
+  type WorkflowJob,
+} from "../src/workflows.ts";
+
+const FIXTURES = join(import.meta.dir, "fixtures", "workflows");
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-wf-"));
+  mkdirSync(join(dir, ".git"));
+  mkdirSync(join(dir, WORKFLOWS_DIR), { recursive: true });
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const write = (name: string, text: string) => writeFileSync(join(dir, WORKFLOWS_DIR, name), text);
+const scope = (contexts: Scope["contexts"] = {}): Scope => ({ contexts, status: "success", workspace: dir });
+const jobOf = (key: string): WorkflowJob => {
+  const found = readWorkflows(dir)
+    .flatMap((w) => w.jobs)
+    .find((j) => j.key === key);
+  if (found === undefined) throw new Error(`no ${key}`);
+  return found;
+};
+
+describe("the workflows", () => {
+  it("are those of .towerline/workflows, each job named <workflow>/<job>", () => {
+    copyFileSync(join(FIXTURES, "towerline-ci.yml"), join(dir, WORKFLOWS_DIR, "ci.yml"));
+    copyFileSync(join(FIXTURES, "greeg-ci.yml"), join(dir, WORKFLOWS_DIR, "greeg.yaml"));
+    copyFileSync(join(FIXTURES, "sample.yml"), join(dir, WORKFLOWS_DIR, "sample.yml"));
+    writeFileSync(join(dir, WORKFLOWS_DIR, "notes.txt"), "not a workflow");
+    const workflows = readWorkflows(dir);
+    expect(workflows.map((w) => [w.name, w.file, w.errors])).toEqual([
+      ["ci", join(WORKFLOWS_DIR, "ci.yml"), []],
+      ["greeg", join(WORKFLOWS_DIR, "greeg.yaml"), []],
+      ["sample", join(WORKFLOWS_DIR, "sample.yml"), []],
+    ]);
+    expect(workflows[0]?.jobs.map((j) => j.key)).toEqual(["ci/check"]);
+    expect(workflows[1]?.jobs.map((j) => j.key)).toContain("greeg/e2e");
+    const sample = workflows[2];
+    expect(sample?.title).toBe("Sample");
+    expect(sample?.dispatch).toBe(true);
+    expect(sample?.jobs.map((j) => [j.key, j.needs, j.blockers, j.notes])).toEqual([
+      ["sample/changes", [], [], []],
+      ["sample/check", ["changes"], [], ["step 4 runs `sudo`, which Towerline refuses"]],
+      ["sample/e2e", ["changes"], [], []],
+      ["sample/database", ["changes", "check"], ["services (postgres): Towerline runs no containers"], []],
+      [
+        "sample/deploy",
+        [],
+        [
+          "a container: Towerline runs no containers",
+          "the Docker action `docker://alpine:3` (Towerline runs no containers)",
+          "the action `./.github/actions/local` in the repository (not yet)",
+          "the action `acme/unknown@v1`",
+          "the secrets `TOKEN`, `KEY`",
+        ],
+        [],
+      ],
+      ["sample/reuse", [], ["it calls the reusable workflow `acme/flows/.github/workflows/x.yml@v1` (not yet)"], []],
+    ]);
+    expect(sample?.jobs[1]?.title).toBe("check");
+    expect(sample?.jobs[2]?.if).toContain("workflow_dispatch");
+  });
+
+  it("say what is wrong in a file, and none when there is no folder", () => {
+    write("bad.yml", "on: push\njobs:\n  x:\n    runs-on: y\n    stepz: []\n");
+    write("empty.yml", "");
+    const [bad, empty] = readWorkflows(dir);
+    expect(bad?.errors.length).toBeGreaterThan(0);
+    expect(bad?.jobs).toEqual([]);
+    expect(empty?.errors.length).toBeGreaterThan(0);
+    expect(readWorkflow(dir, join(WORKFLOWS_DIR, "missing.yml")).errors[0]).toContain("ENOENT");
+    rmSync(join(dir, ".towerline"), { recursive: true });
+    expect(readWorkflows(dir)).toEqual([]);
+  });
+
+  it("read the ways `on:` and `needs:` are written", () => {
+    write(
+      "a.yml",
+      "on: workflow_dispatch\njobs:\n  x:\n    runs-on: y\n    steps: [{run: echo}]\n  z:\n    needs: x\n    runs-on: y\n    steps: [{run: echo}]\n",
+    );
+    write("b.yml", "on: [push, workflow_dispatch]\njobs:\n  x:\n    runs-on: y\n    steps: [{run: echo}]\n");
+    const [a, b] = readWorkflows(dir);
+    expect(a?.dispatch).toBe(true);
+    expect(a?.jobs[1]?.needs).toEqual(["x"]);
+    expect(b?.dispatch).toBe(true);
+  });
+
+  it("know their repository's root", () => {
+    mkdirSync(join(dir, "a", "b"), { recursive: true });
+    expect(repoRoot(join(dir, "a", "b"))).toBe(dir);
+    expect(repoRoot("/")).toBeUndefined();
+  });
+
+  it("count the workflow's env as each job's: a secret there blocks them", () => {
+    write("s.yml", "on: push\nenv:\n  T: ${{ secrets.T }}\njobs:\n  x:\n    runs-on: y\n    steps: [{run: echo}]\n");
+    expect(readWorkflows(dir)[0]?.jobs[0]?.blockers).toEqual(["the secret `T`"]);
+  });
+
+  it("count a secret read by a name worked out as it runs, and note the repository variables, empty here", () => {
+    write(
+      "s.yml",
+      "on: push\nenv:\n  R: ${{ vars.REGION }}\njobs:\n  x:\n    runs-on: y\n    steps:\n" +
+        "      - run: echo ${{ secrets[matrix.key] }} ${{ toJSON(secrets) }} ${{ inputs.secrets }} ${{ vars['A'] }}\n" +
+        "      - run: echo ${{ 'vars.TEXT' == 'secrets.TEXT' }} ${{ secrets[ 'B' ] }}\n",
+    );
+    const job = readWorkflows(dir)[0]?.jobs[0];
+    expect(job?.blockers).toEqual(["the secrets `<dynamic>`, `B`"]);
+    expect(job?.notes).toEqual(["it reads the repository variables `REGION`, `A`, empty here"]);
+  });
+
+  it("take a project's actions as known", () => {
+    write("x.yml", "on: push\njobs:\n  x:\n    runs-on: y\n    steps:\n      - uses: acme/thing@v1\n");
+    expect(readWorkflows(dir)[0]?.jobs[0]?.blockers).toEqual(["the action `acme/thing@v1`"]);
+    expect(readWorkflows(dir, { "acme/thing": { kind: "skip", why: "x" } })[0]?.jobs[0]?.blockers).toEqual([]);
+  });
+});
+
+describe("a matrix", () => {
+  it("is every combination, less those excluded, with those included added where they fit", () => {
+    write(
+      "m.yml",
+      `on: push
+jobs:
+  t:
+    runs-on: \${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [mac, linux]
+        node: [20, 22]
+        exclude:
+          - os: linux
+            node: 20
+        include:
+          - os: mac
+            extra: yes
+          - os: windows
+            node: 18
+    steps: [{run: echo}]
+  none:
+    runs-on: x
+    steps: [{run: echo}]
+  only:
+    runs-on: x
+    strategy:
+      matrix:
+        include: [{a: 1}, {a: 2}]
+    steps: [{run: echo}]
+  empty:
+    runs-on: x
+    strategy:
+      matrix: {}
+    steps: [{run: echo}]
+  excluded:
+    runs-on: x
+    strategy:
+      matrix:
+        n: [1]
+        exclude: [{n: 1}]
+    steps: [{run: echo}]
+  fromjson:
+    runs-on: x
+    strategy:
+      matrix: \${{ fromJSON(needs.a.outputs.m) }}
+    steps: [{run: echo}]
+`,
+    );
+    expect(matrixOf(jobOf("m/t"), scope())).toEqual([
+      { os: "mac", node: 20, extra: "yes" },
+      { os: "mac", node: 22, extra: "yes" },
+      { os: "linux", node: 22 },
+      { os: "windows", node: 18 },
+    ]);
+    expect(matrixOf(jobOf("m/none"), scope())).toEqual([{}]);
+    expect(matrixOf(jobOf("m/only"), scope())).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(matrixOf(jobOf("m/empty"), scope())).toEqual([{}]);
+    expect(matrixOf(jobOf("m/excluded"), scope())).toEqual([]);
+    expect(matrixOf(jobOf("m/fromjson"), scope({ needs: { a: { outputs: { m: '{"x":[1,2]}' } } } }))).toEqual([
+      { x: 1 },
+      { x: 2 },
+    ]);
+    expect(entryName({ os: "mac", node: 20 })).toBe(" (mac, 20)");
+    expect(entryName({})).toBe("");
+  });
+
+  it("says when it isn't one", () => {
+    write(
+      "m.yml",
+      `on: push
+jobs:
+  a:
+    runs-on: x
+    strategy:
+      matrix: \${{ fromJSON('[1]') }}
+    steps: [{run: echo}]
+  b:
+    runs-on: x
+    strategy:
+      matrix: \${{ fromJSON('{"os":"mac"}') }}
+    steps: [{run: echo}]
+  c:
+    runs-on: x
+    strategy:
+      matrix: \${{ fromJSON('{"include":"x"}') }}
+    steps: [{run: echo}]
+`,
+    );
+    expect(() => matrixOf(jobOf("m/a"), scope())).toThrow("isn't a mapping");
+    expect(() => matrixOf(jobOf("m/b"), scope())).toThrow("`os` isn't a list");
+    expect(() => matrixOf(jobOf("m/c"), scope())).toThrow("are lists");
+  });
+
+  it("keeps this machine's entries when runs-on changes with it, or the first's", () => {
+    const entries = [{ os: "ubuntu-latest" }, { os: "macos-14" }, { os: "windows-latest" }];
+    const by = (e: Record<string, unknown>) => e.os as string;
+    expect(entriesHere(entries, by, "darwin")).toEqual([{ os: "macos-14" }]);
+    expect(entriesHere(entries, by, "linux")).toEqual([{ os: "ubuntu-latest" }]);
+    expect(entriesHere(entries, by, "sunos")).toEqual([{ os: "ubuntu-latest" }]);
+    expect(entriesHere([{ n: 1 }, { n: 2 }], () => "ubuntu-latest", "darwin")).toHaveLength(2);
+    expect(runsHere(["self-hosted", "macOS"], "darwin")).toBe(true);
+    expect(runsHere("ubuntu-24.04", "darwin")).toBe(false);
+    // A runner has every label asked for: each that names a system names this one.
+    expect(runsHere(["macos-latest", "ubuntu-latest"], "darwin")).toBe(false);
+    expect(runsHere(["self-hosted", "linux", "x64"], "linux")).toBe(true);
+    expect(runsHere("self-hosted", "darwin")).toBe(false);
+  });
+});
+
+describe("a job's plan", () => {
+  it("runs those it needs first, each once", () => {
+    copyFileSync(join(FIXTURES, "sample.yml"), join(dir, WORKFLOWS_DIR, "sample.yml"));
+    const planned = plan(readWorkflows(dir), "sample/database");
+    expect(typeof planned === "string" ? planned : planned.map((j) => j.id)).toEqual(["changes", "check", "database"]);
+  });
+
+  it("says what is wrong: no workflow, no job, a need that isn't there, needs that go round, a broken file", () => {
+    write(
+      "a.yml",
+      "on: push\njobs:\n  x:\n    needs: y\n    runs-on: z\n    steps: [{run: echo}]\n  y:\n    needs: x\n    runs-on: z\n    steps: [{run: echo}]\n  w:\n    needs: nope\n    runs-on: z\n    steps: [{run: echo}]\n",
+    );
+    write("bad.yml", "on: push\njobs: 3\n");
+    const workflows = readWorkflows(dir);
+    expect(plan(workflows, "nope/x")).toContain("no workflow `nope`");
+    expect(plan(workflows, "x")).toContain("no workflow");
+    expect(plan(workflows, "a/q")).toContain("no job `q`");
+    expect(plan(workflows, "a/w")).toContain("a/w needs `nope`");
+    expect(plan(workflows, "a/x")).toContain("go round");
+    expect(plan(workflows, "bad/x")).toContain("bad.yml");
+  });
+});

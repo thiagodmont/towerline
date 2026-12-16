@@ -1,0 +1,337 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ACTIONS } from "../src/actions.ts";
+import { keyValues, runSteps, type StepsSpec, shellCommand, steps } from "../src/steps.ts";
+import { realSystem, type StopSignal, type System } from "../src/system.ts";
+import { readWorkflows, WORKFLOWS_DIR } from "../src/workflows.ts";
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-steps-"));
+  mkdirSync(join(dir, ".git"));
+  mkdirSync(join(dir, WORKFLOWS_DIR), { recursive: true });
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function said() {
+  const out = { out: "", err: "" };
+  return { out, io: { out: (t: string) => (out.out += t), err: (t: string) => (out.err += t) } };
+}
+
+const sys = (change: Partial<System> = {}): System => ({ ...realSystem(), cwd: dir, ...change });
+
+function spec(job: string, more: Partial<StepsSpec> = {}): StepsSpec {
+  return {
+    file: join(WORKFLOWS_DIR, "w.yml"),
+    job,
+    entry: {},
+    needs: {},
+    github: { event_name: "push", sha: "abc", ref: "refs/heads/main", ref_name: "main", repository: "me/x" },
+    inputs: {},
+    strategy: { "fail-fast": true, "job-index": 0, "job-total": 1, "max-parallel": 1 },
+    result: join(dir, "result.json"),
+    ...more,
+  };
+}
+
+async function runJob(yaml: string, job: string, more: Partial<StepsSpec> = {}, system = sys()) {
+  writeFileSync(join(dir, WORKFLOWS_DIR, "w.yml"), yaml);
+  const found = readWorkflows(dir)[0]?.jobs.find((j) => j.id === job);
+  if (found === undefined) throw new Error(`no job ${job}: ${readWorkflows(dir)[0]?.errors}`);
+  const { out, io } = said();
+  const ended = await runSteps(found, spec(job, more), ACTIONS, io, system);
+  return { ...ended, ...out };
+}
+
+describe("a job's steps", () => {
+  it("run in order, with the env of the workflow, the job, the step and GITHUB_ENV, and GitHub's variables", async () => {
+    const ended = await runJob(
+      `on: push
+env:
+  W: workflow
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    env:
+      J: \${{ matrix.n }}-job
+    outputs:
+      out: \${{ steps.a.outputs.value }}
+      many: \${{ steps.a.outputs.lines }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: a
+        run: |
+          echo "value=one" >> "$GITHUB_OUTPUT"
+          printf 'lines<<END\\nx\\ny\\nEND\\n' >> "$GITHUB_OUTPUT"
+          echo "ADDED=yes" >> "$GITHUB_ENV"
+          mkdir -p "$GITHUB_WORKSPACE/bin" && echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+          printf '#!/bin/sh\\necho on-path\\n' > bin/tool && chmod +x bin/tool
+      - name: Show \${{ env.W }}
+        env:
+          S: step
+        run: echo "$W $J $S $ADDED $TOWERLINE $GITHUB_SHA $GITHUB_EVENT_NAME $RUNNER_OS $(tool) \${{ steps.a.outputs.value }}" > seen
+      - run: echo "## Done" >> "$GITHUB_STEP_SUMMARY"
+`,
+      "j",
+      { entry: { n: 7 } },
+    );
+    expect(ended).toMatchObject({ result: "success", code: 0, outputs: { out: "one", many: "x\ny" } });
+    const os = process.platform === "darwin" ? "macOS" : "Linux";
+    expect(readFileSync(join(dir, "seen"), "utf8")).toBe(`workflow 7-job step yes 1 abc push ${os} on-path one\n`);
+    expect(ended.err).toContain("towerline: w/j (7): runs here");
+    expect(ended.err).toContain("step 1 of 4, actions/checkout@v4: skipped: the job runs in this folder");
+    expect(ended.err).toContain("step 3 of 4, Show workflow");
+    expect(ended.err).toContain("## Done");
+  });
+
+  it("go on after a failure only where their if says so, and fail with the first failing step's code", async () => {
+    const ended = await runJob(
+      `on: push
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - id: soft
+        continue-on-error: true
+        run: exit 4
+      - run: echo "\${{ steps.soft.outcome }} \${{ steps.soft.conclusion }}" > soft
+      - run: exit 3
+      - run: echo never > never
+      - if: failure()
+        run: echo failed > failed
+      - if: always()
+        run: exit 9
+`,
+      "j",
+    );
+    expect(ended).toMatchObject({ result: "failure", code: 3 });
+    expect(readFileSync(join(dir, "soft"), "utf8")).toBe("failure success\n");
+    expect(existsSync(join(dir, "never"))).toBe(false);
+    expect(existsSync(join(dir, "failed"))).toBe(true);
+    expect(ended.err).toContain("failed (exit 4), and goes on (continue-on-error)");
+    expect(ended.err).toContain("step 3 of 6, Run exit 3: failed (exit 3)");
+  });
+
+  it("run with the shell and in the folder they say, and defaults.run", async () => {
+    mkdirSync(join(dir, "sub"));
+    const ended = await runJob(
+      `on: push
+defaults:
+  run:
+    working-directory: sub
+jobs:
+  j:
+    runs-on: x
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - run: pwd > where
+      - shell: sh -e {0}
+        run: echo custom > custom
+      - shell: bash
+        working-directory: .
+        run: false | true; echo piped > piped
+`,
+      "j",
+    );
+    expect(readFileSync(join(dir, "sub", "where"), "utf8").trim()).toEndWith("sub");
+    expect(existsSync(join(dir, "sub", "custom"))).toBe(true);
+    // bash with pipefail: the pipe failed, and the step with it.
+    expect(existsSync(join(dir, "piped"))).toBe(false);
+    expect(ended).toMatchObject({ result: "failure", code: 1 });
+  });
+
+  it("stop a step at its timeout-minutes, and run none after the job's", async () => {
+    const ended = await runJob(
+      `on: push
+jobs:
+  j:
+    runs-on: x
+    timeout-minutes: 0.002
+    steps:
+      - timeout-minutes: 0.001
+        run: sleep 5
+      - if: always()
+        run: sleep 1
+      - if: always()
+        run: echo late > late
+`,
+      "j",
+    );
+    expect(ended.result).toBe("failure");
+    expect(ended.err).toContain("stopped: its timeout-minutes passed");
+    expect(ended.err).toContain("not run: the job's timeout-minutes passed");
+    expect(existsSync(join(dir, "late"))).toBe(false);
+  });
+
+  it("refuse what can't run here, by name: an action, a secret, sudo, a shell, a missing tool", async () => {
+    const job = (step: string) =>
+      `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n${step}\n      - if: always()\n        run: echo after > after\n`;
+    const cases: [string, string][] = [
+      ["      - uses: acme/unknown@v1", "Towerline doesn't run the action `acme/unknown@v1`"],
+      ["      - uses: docker://alpine", "the Docker action"],
+      ["      - run: echo ${{ secrets.TOKEN }}", "it uses the secret `TOKEN`"],
+      ["      - run: sudo true", "it runs `sudo`"],
+      ["      - shell: cmd\n        run: echo", "the shell `cmd`"],
+    ];
+    for (const [step, why] of cases) {
+      const ended = await runJob(job(step), "j");
+      expect(ended).toMatchObject({ result: "failure", code: 125 });
+      expect(ended.err).toContain(why);
+      expect(existsSync(join(dir, "after"))).toBe(true);
+      rmSync(join(dir, "after"));
+    }
+    const missing = await runJob(job("      - uses: actions/setup-go@v5"), "j", {}, sys({ env: { PATH: "/nowhere" } }));
+    expect(missing.err).toContain("it sets up `go`, which isn't installed here");
+  });
+
+  it("use the installed tool a setup action asks for, and say when its version isn't the one asked", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "node"), "#!/bin/sh\necho v20.11.0\n", { mode: 0o755 });
+    const system = sys({ env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    const yaml = (version: string) =>
+      `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: ${version}\n`;
+    expect((await runJob(yaml("20"), "j", {}, system)).err).toContain("uses the installed node 20.11.0\n");
+    expect((await runJob(yaml("18"), "j", {}, system)).err).toContain(
+      "uses the installed node 20.11.0, not 18 as asked",
+    );
+  });
+
+  it("say an if or an expression that can't be read, and skip what its if leaves out", async () => {
+    const ended = await runJob(
+      `on: push
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - if: \${{ github.event_name == 'pull_request' }}
+        run: echo no > no
+      - if: nope.x
+        run: echo
+      - if: always()
+        run: echo \${{ fromJSON('{') }}
+`,
+      "j",
+    );
+    expect(existsSync(join(dir, "no"))).toBe(false);
+    expect(ended.err).toContain("its `if` can't be read");
+    expect(ended.err).toContain("can't run here: `format(");
+    expect(ended.code).toBe(1);
+  });
+
+  it("stop when canceled: the step running is signaled, none starts after it", async () => {
+    let handler: ((signal: StopSignal) => void) | undefined;
+    const system = sys({
+      onSignal: (h) => {
+        handler = h;
+        return () => {};
+      },
+    });
+    const running = runJob(
+      `on: push
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - run: echo started > started; sleep 5
+      - if: always()
+        run: echo after > after
+`,
+      "j",
+      {},
+      system,
+    );
+    for (let i = 0; i < 200 && !existsSync(join(dir, "started")); i++) await Bun.sleep(10);
+    handler?.("SIGTERM");
+    const ended = await running;
+    expect(ended).toMatchObject({ result: "cancelled", code: 143 });
+    expect(existsSync(join(dir, "after"))).toBe(false);
+    expect(ended.err).toContain("w/j: canceled (SIGTERM)");
+  });
+
+  it("say outputs that can't be read, and a job's env that can't", async () => {
+    const outputs = await runJob(
+      "on: push\njobs:\n  j:\n    runs-on: x\n    outputs:\n      o: ${{ fromJSON('{') }}\n    steps:\n      - run: echo\n",
+      "j",
+    );
+    expect(outputs.err).toContain("its outputs can't be read");
+    const env = await runJob(
+      "on: push\njobs:\n  j:\n    runs-on: x\n    env:\n      A: ${{ fromJSON('{') }}\n    steps:\n      - run: echo\n",
+      "j",
+    );
+    expect(env).toMatchObject({ result: "failure", code: 1 });
+  });
+});
+
+describe("a step's files and shells", () => {
+  it("reads NAME=value and NAME<<END … END", () => {
+    expect(keyValues("a=1\nb=x=y\r\nc<<EOF\nl1\nl2\nEOF\nignored\nd=\n")).toEqual({
+      a: "1",
+      b: "x=y",
+      c: "l1\nl2",
+      d: "",
+    });
+  });
+
+  it("runs a script as GitHub's shells do", () => {
+    const file = join(dir, "s");
+    expect(shellCommand(undefined, file, "echo", process.env.PATH)).toEqual(["bash", "-e", `${file}.sh`]);
+    expect(shellCommand(undefined, file, "echo", "/nowhere")).toEqual(["sh", "-e", `${file}.sh`]);
+    expect(shellCommand("bash", file, "x", undefined)).toEqual([
+      "bash",
+      "--noprofile",
+      "--norc",
+      "-eo",
+      "pipefail",
+      `${file}.sh`,
+    ]);
+    expect(shellCommand("python", file, "x", "/nowhere")).toEqual(["python3", `${file}.py`]);
+    expect(shellCommand("pwsh", file, "x", undefined)).toEqual(["pwsh", "-command", `. '${file}.ps1'`]);
+    expect(shellCommand("node {0}", file, "x", undefined)).toEqual(["node", `${file}.sh`]);
+    expect(readFileSync(`${file}.sh`, "utf8")).toBe("x");
+  });
+});
+
+describe("towerline steps", () => {
+  it("runs the job its spec names, and writes how it ended", async () => {
+    writeFileSync(
+      join(dir, WORKFLOWS_DIR, "w.yml"),
+      'on: push\njobs:\n  j:\n    runs-on: x\n    outputs:\n      o: ${{ steps.a.outputs.v }}\n    steps:\n      - id: a\n        run: echo v=1 >> "$GITHUB_OUTPUT"\n',
+    );
+    const file = join(dir, "spec.json");
+    writeFileSync(file, JSON.stringify(spec("j")));
+    const { out, io } = said();
+    expect(await steps([file], io, sys())).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "result.json"), "utf8"))).toEqual({
+      result: "success",
+      outputs: { o: "1" },
+    });
+    expect(out.err).toContain("w/j: runs here");
+  });
+
+  it("says what is wrong: its arguments, its spec, the settings, the job", async () => {
+    const { out, io } = said();
+    expect(await steps([], io, sys())).toBe(2);
+    expect(await steps([join(dir, "missing.json")], io, sys())).toBe(2);
+    writeFileSync(
+      join(dir, WORKFLOWS_DIR, "w.yml"),
+      "on: push\njobs:\n  j:\n    runs-on: x\n    steps: [{run: echo}]\n",
+    );
+    const file = join(dir, "spec.json");
+    writeFileSync(file, JSON.stringify(spec("nope")));
+    expect(await steps([file], io, sys())).toBe(2);
+    writeFileSync(join(dir, ".towerline", "towerline.yml"), "nope: 1\n");
+    expect(await steps([file], io, sys())).toBe(2);
+    rmSync(join(dir, ".towerline", "towerline.yml"));
+    writeFileSync(file, JSON.stringify(spec("j", { result: join(dir, "no", "such", "folder.json") })));
+    expect(await steps([file], io, sys())).toBe(0);
+    expect(out.err).toContain("usage: towerline steps");
+    expect(out.err).toContain("no job `nope`");
+    expect(out.err).toContain("unknown key `nope`");
+    expect(out.err).toContain("can't say how it ended");
+  });
+});
