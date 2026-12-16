@@ -322,6 +322,14 @@ describe("towerline run", () => {
     expect(detached).not.toHaveProperty("branch");
     expect(detached?.pr).toEqual({ number: 3, url: "https://github.com/acme/web/pull/3" });
     expect(asked).toEqual(["fix/login"]);
+    // A clean tree isn't dirty, nor one with a file git doesn't track; a change to a tracked file (staged too) is.
+    expect(agent.queue.list()[0]).not.toHaveProperty("dirty");
+    writeFileSync(join(repo, "a.txt"), "one");
+    expect((await towerline(sys, "--", "true")).code).toBe(0);
+    expect(agent.queue.list()[3]).not.toHaveProperty("dirty");
+    git("add", "a.txt");
+    expect((await towerline(sys, "--", "true")).code).toBe(0);
+    expect(agent.queue.list()[4]).toMatchObject({ dirty: true });
   });
 
   it("says nothing of what it runs for outside a git repository, but what the run says", async () => {
@@ -1020,6 +1028,8 @@ describe("towerline run --detach", () => {
     );
     const job = await ended(id);
     expect(job).toMatchObject({ state: "passed", commit: sha, branch: "main", name: "check" });
+    // It ran the commit, not the change in the tree.
+    expect(job).not.toHaveProperty("dirty");
     const log = readFileSync(job.log as string, "utf8");
     expect(log).toContain(`it runs in ${paths(dir).checkouts}/web-`);
     expect(log).toMatch(/in \S+\/checkouts\/web-[0-9a-f]+\/1 foo=bar git=none job=set detached=none\n/);

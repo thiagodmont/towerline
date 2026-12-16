@@ -43,6 +43,8 @@ const MIGRATIONS: readonly string[] = [
    alter table jobs add column cpu_avg real;
    alter table jobs add column peak_rss integer;
    alter table jobs add column wait_load real;`,
+  // Whether its working tree had changes to tracked files: it ran them, not its commit alone.
+  `alter table jobs add column dirty integer not null default 0;`,
 ];
 
 interface Row {
@@ -50,6 +52,7 @@ interface Row {
   project: string;
   name: string;
   commit_sha: string | null;
+  dirty: number;
   branch: string | null;
   repo: string | null;
   pr_number: number | null;
@@ -75,7 +78,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -87,6 +90,7 @@ function toJob(row: Row): Job {
     project: row.project,
     name: row.name,
     ...(row.commit_sha === null ? {} : { commit: row.commit_sha }),
+    ...(row.dirty === 1 ? { dirty: true } : {}),
     ...(row.branch === null ? {} : { branch: row.branch }),
     ...(row.repo === null ? {} : { repo: row.repo }),
     ...(row.pr_number === null ? {} : { pr: { number: row.pr_number, url: row.pr_url } }),
@@ -162,16 +166,17 @@ export class Store {
     const id = this.#clock.id();
     this.#db
       .query(
-        `insert into jobs (id, project, name, commit_sha, branch, repo, pr_number, pr_url, report, background, locks,
-                           command, weight, targets, state, created_at)
-         values ($id, $project, $name, $commit, $branch, $repo, $pr_number, $pr_url, $report, $background, $locks,
-                 $command, $weight, $targets, 'queued', $now)`,
+        `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
+                           locks, command, weight, targets, state, created_at)
+         values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
+                 $locks, $command, $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
         project: request.project,
         name: request.name,
         commit: request.commit ?? null,
+        dirty: request.dirty === true ? 1 : 0,
         branch: request.branch ?? null,
         repo: request.repo ?? null,
         pr_number: request.pr?.number ?? null,

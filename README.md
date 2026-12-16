@@ -30,6 +30,7 @@ towerline run --lock web:db -- pnpm test:db  # run only while no other job holds
 towerline ls                   # what runs and waits
 towerline history              # the jobs that ended, newest first: their wait and run time, their CPU and memory
 towerline stats                # each job's runs, share passed, p50, p90, CPU, memory and trend over 7 days (--since 30d)
+towerline signals              # what cost time: waiting for a slot or a lock, flaky runs, a commit run again (7 days)
 towerline cancel <job>         # stop a job, waiting or running
 towerline menu                 # what runs and waits, in the menu bar (macOS 13 or later)
 towerline agent install        # keep the agent running as a launchd service (macOS); it starts on demand otherwise
@@ -53,6 +54,15 @@ each run's CPU (its p95, as a share of the machine, for a run of 6 s or more) an
 was while it waited (for a wait of 1 s or more); `stats` shows each job's median CPU p95 and highest peak, of the runs
 measured. Jobs that wait for a slot on a busy machine need no more
 slots; jobs that wait for a slot on an idle one may. A job that waits for a lock waits however many slots there are.
+`towerline signals` sums those waits up, by job, and says how busy the machine was while they waited for a slot.
+
+### Signals
+
+`towerline signals` looks over the jobs that ended (7 days by default, `--since 30d`) for what cost time: waiting for a
+slot, waiting for a lock, flaky runs (failed on a commit the job also passed on), the same commit passing again, and
+runs canceled after half their usual time or more. A signal shows once it covers 10 minutes and 1% of the time run; each
+row gives the `towerline history` command that lists its runs. A run in a working tree with changes to tracked files
+is marked `dirty`, and counts for neither commit signal: it ran more than its commit.
 
 ### Push first, check after
 

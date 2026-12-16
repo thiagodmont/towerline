@@ -415,7 +415,7 @@ describe("the job commands", () => {
   });
 });
 
-describe("towerline history and stats", () => {
+describe("towerline history, stats and signals", () => {
   it("refuse a mistaken call, saying why", () => {
     expect(parseReport("history", ["--since", "1w"])).toMatch(/minutes, hours or days/);
     expect(parseReport("history", ["-n", "0"])).toBe("`-n` is a whole number, at least 1");
@@ -424,6 +424,11 @@ describe("towerline history and stats", () => {
     );
     expect(parseReport("stats", ["--name", "e2e"])).toBe("unknown option `--name`");
     expect(parseReport("stats", ["--project"])).toBe("`--project` needs a value");
+    expect(parseReport("signals", ["-n", "3"])).toBe("unknown option `-n`");
+    expect(parseReport("signals", ["--project", "web", "--since", "24h"])).toMatchObject({
+      project: "web",
+      stretch: 24 * 3600_000,
+    });
     expect(
       parseReport("history", ["--project", "web", "--name", "e2e", "--state", "failed", "-n", "3", "--json"]),
     ).toEqual({ stretch: 7 * 24 * 3600_000, limit: 3, project: "web", name: "e2e", states: ["failed"], json: true });
@@ -453,6 +458,18 @@ describe("towerline history and stats", () => {
       ["unit", 0],
     ]);
     expect((await towerline("stats")).out).toMatch(/^job +runs +passed/);
+    const signals = JSON.parse((await towerline("signals", "--json", "--project", "web")).out);
+    expect(signals).toMatchObject({ schema: 1, minMs: 600_000 });
+    expect(signals.signals.map((s: { kind: string }) => s.kind).sort()).toEqual([
+      "canceled-late",
+      "flaky",
+      "lock-wait",
+      "rerun",
+      "slot-wait",
+    ]);
+    expect((await towerline("signals")).out).toMatch(
+      /^in the last 7 days: \d+ s run; a signal shows from 10 min\n\nno sign of: waiting for a slot; /,
+    );
     expect(await towerline("history", "--since", "2w")).toMatchObject({
       code: 2,
       err: expect.stringContaining("usage: towerline history"),

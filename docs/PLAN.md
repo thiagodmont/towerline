@@ -100,6 +100,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
 |                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
 |                              | (optional: `locks`, a list of names: it runs only when no running job holds one)                |
+|                              | (optional: `dirty`, true when its working tree has changes to tracked files)                    |
 | `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
 | `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
 | `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                         |
@@ -377,11 +378,40 @@ can run together, and whether a machine whose jobs wait a lot could take one mor
   When a job starts, it keeps the mean of the readings over its wait (or, for a wait shorter than a reading, the
   last one before it started). A job that waited for a slot on a busy machine says the slots were right; one that
   waited for a slot on an idle machine says another slot may help. A job that waited for a lock says neither: no
-  slot helps it (which of the two a job waited for is TOW-17's signal).
+  slot helps it (`signals` tells the two apart).
 - **Shown** in `status` (each), `history` (each run's CPU p95 and peak memory, and how busy the machine was while it
   waited, for a wait of 1 s or more) and `stats` (per project's job: the median of its runs' CPU p95 and the highest
   peak memory, of every run measured, however it ended: how heavy a run is doesn't depend on its passing), with
   `--json`.
+
+## Signals
+
+The history says what happened, run by run. Some patterns only show over many runs, and each costs time that could be
+saved. `towerline signals [--project P] [--since 7d] [--json]` finds them in the jobs the agent keeps, as `history` and
+`stats` read them (no change to the agent).
+
+- **Waiting for a slot**: the time jobs waited while something ran on their target, by project and job. With the
+  machine's load read for most of that time (agents from 0.6.0), it says how busy the machine was meanwhile, by the time
+  each job waited: under 50%, another slot or a lower weight may help; from 50%, the machine had little to spare.
+- **Waiting for a lock**: the same, for a job that names a lock while a job holding one of them ran. Its wait counts
+  here, not for a slot, though slots may have been full too: no slot helps it.
+- A wait counts for a job that started (one canceled while it waited cost no run), from 1 s. One with nothing running on
+  its target meanwhile counts for neither: the agent wasn't there, or was starting.
+- **Flaky runs**: the failed runs of a commit the same job passed on, before or after. Their time is what they ran. Not
+  a run whose command couldn't run at all (exit 125, 126, 127).
+- **The same commit passed again**: each passed run of a job's commit after its first, which may be before the stretch.
+  A push again with no new commit, for instance.
+- **Canceled after half the usual time or more**: runs canceled, or replaced by a newer run, after at least half their
+  job's usual time. A job with no usual time yet has none.
+- **A commit's runs** are those that ran it alone: a run marks its job `dirty` when its working tree has changes to
+  tracked files (`git status`, untracked files aside), and a dirty run counts for neither commit signal, since it ran
+  something else. A background run (`--detach`) runs a checkout of its commit, never dirty. Runs from before 0.7.0
+  didn't look, and count as clean. A run without a commit (outside git) counts for neither.
+- **What shows**: a signal shows once it covers 10 minutes and 1% of the time the jobs ran in the stretch (those of
+  `--project` with it), most time first. The others are listed after them ("no sign of"), with their runs and time when
+  they have some, so it's clear what was looked for.
+- **Each row leads to its runs**: the `towerline history` command that lists them, among the job's other runs in those
+  states (`-n` large enough for all of them). `--json` gives the runs' ids too, and the command as its words.
 
 ## Cloud targets (later)
 
@@ -420,6 +450,7 @@ parser and expression evaluator.
 | `towerline run --lock NAME … -- <cmd>`                     | run only when no running job holds the lock          |
 | `towerline history [--project P] [--since 7d] [--json]`    | the jobs that ended, newest first, and their times   |
 | `towerline stats [--project P] [--since 7d] [--json]`      | each job's runs, share passed, p50, p90 and trend    |
+| `towerline signals [--project P] [--since 7d] [--json]`    | the patterns that cost time, and the runs of each    |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |

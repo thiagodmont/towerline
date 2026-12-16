@@ -278,6 +278,7 @@ function ordinal(n: number): string {
 export type StatusJob = Omit<
   Job,
   | "commit"
+  | "dirty"
   | "branch"
   | "repo"
   | "pr"
@@ -313,6 +314,8 @@ export type StatusJob = Omit<
   /** Whether its status is posted on its commit at the code host (`run --report`). */
   report: boolean;
   commit: string | null;
+  /** Its working tree had changes to tracked files: it runs them, not its commit alone. */
+  dirty: boolean;
   branch: string | null;
   repo: string | null;
   pr: PullRequest | null;
@@ -338,6 +341,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       project: job.project,
       name: job.name,
       commit: job.commit ?? null,
+      dirty: job.dirty === true,
       branch: job.branch ?? null,
       repo: job.repo ?? null,
       pr: job.pr ?? null,
@@ -384,7 +388,9 @@ export function statusText(job: Job, now: number, wait?: LockWait, estimate: Sta
   const waiting = waitsFor(wait);
   if (waiting !== null) rows.push(["waits", `${waitText(waiting)} (${waiting.job.id})`]);
   rows.push(["command", printable(job.command.join(" "))]);
-  if (job.commit !== undefined) rows.push(["commit", printable(job.commit)]);
+  if (job.commit !== undefined) {
+    rows.push(["commit", `${printable(job.commit)}${job.dirty === true ? ", with changes to tracked files" : ""}`]);
+  }
   if (job.branch !== undefined) rows.push(["branch", printable(job.branch)]);
   if (job.pr !== undefined) {
     rows.push(["pr", `#${job.pr.number}${job.pr.url === null ? "" : ` ${printable(job.pr.url)}`}`]);

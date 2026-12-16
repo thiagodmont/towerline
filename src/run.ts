@@ -411,13 +411,16 @@ async function runHere(options: Options, io: Io, sys: System, dir: string, backg
     }
     return exitOf(await runChild(command, sys.env, sys, io));
   }
+  // A background run runs a checkout of its commit: nothing in it changed.
+  const [made, dirty] = await Promise.all([madeFor(options, sys), background === undefined && hasChanges(sys)]);
   const request: JobRequest = {
     project: options.project ?? projectOf(sys.cwd),
     name: options.name ?? command.join(" ").slice(0, 80),
     command,
     weight: options.weight ?? 1,
     targets: ["local"],
-    ...(await madeFor(options, sys)),
+    ...made,
+    ...(made.commit !== undefined && dirty ? { dirty: true } : {}),
     ...(options.log || background !== undefined ? { keepLog: true } : {}),
     ...(options.report ? { report: true } : {}),
     ...(background === undefined ? {} : { background: true }),
@@ -992,6 +995,18 @@ export async function madeFor(
     ...(repo === undefined ? {} : { repo }),
     ...(pr === undefined ? {} : { pr }),
   };
+}
+
+/**
+ * Whether the git working tree the command runs in has changes to tracked files (files git doesn't track aren't
+ * changes): what it runs isn't its commit alone. Not when it isn't in a git repository, or git can't say.
+ */
+export async function hasChanges(sys: Pick<System, "env" | "cwd">): Promise<boolean> {
+  const { code, out } = await gitWith(sys.env)(
+    ["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"],
+    sys.cwd,
+  );
+  return code === 0 && out !== "";
 }
 
 /** Who a job waits behind, in a few words: "web › e2e (running), api › unit (waiting) and 2 more". */

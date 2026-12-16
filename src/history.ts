@@ -56,7 +56,8 @@ export function percentile(values: readonly number[], p: number): number | null 
   return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] as number;
 }
 
-function key(job: Pick<Job, "project" | "name">): string {
+/** A project's job (its name), as one key. */
+export function key(job: Pick<Job, "project" | "name">): string {
   return JSON.stringify([job.project, job.name]);
 }
 
@@ -141,7 +142,8 @@ function passedTimes(jobs: readonly Job[], from: number, to: number): number[] {
   });
 }
 
-function ended(job: Job): boolean {
+/** Whether a job ended, and when. */
+export function ended(job: Job): boolean {
   return FINAL.has(job.state) && job.endedAt !== null;
 }
 
@@ -155,6 +157,8 @@ export interface HistoryJob {
   /** The newer job that replaced it (`run --replace`): it ended `canceled`. */
   replacedBy: string | null;
   commit: string | null;
+  /** Its working tree had changes to tracked files: it ran them, not its commit alone. */
+  dirty: boolean;
   branch: string | null;
   pr: PullRequest | null;
   createdAt: number;
@@ -238,6 +242,7 @@ export function historyView(jobs: readonly Job[], now: number, filter: HistoryFi
         exitCode: job.exitCode,
         replacedBy: job.replacedBy ?? null,
         commit: job.commit ?? null,
+        dirty: job.dirty === true,
         branch: job.branch ?? null,
         pr: job.pr ?? null,
         createdAt: job.createdAt,
@@ -283,7 +288,7 @@ export function bytes(n: number): string {
 }
 
 /** A job's state as `--state` names it: a replaced job is `replaced`, not `canceled`. */
-function stateOf(job: Pick<Job, "state" | "replacedBy">): string {
+export function stateOf(job: Pick<Job, "state" | "replacedBy">): string {
   return job.state === "canceled" && job.replacedBy !== undefined ? "replaced" : job.state;
 }
 
@@ -297,7 +302,7 @@ export function ago(ms: number): string {
 }
 
 /** A stretch in words: "7 days", "24 hours", "90 minutes". */
-function stretchText(ms: number): string {
+export function stretchText(ms: number): string {
   for (const [unit, size] of [
     ["day", UNITS.d],
     ["hour", UNITS.h],
@@ -314,7 +319,8 @@ function trendText(change: number): string {
   return pct === 0 ? "as fast as" : `${pct}% ${change > 0 ? "slower" : "faster"} than`;
 }
 
-function title(job: { project: string; name: string }): string {
+/** A project's job in words: "web › e2e". */
+export function title(job: { project: string; name: string }): string {
   return `${printable(job.project)} › ${printable(job.name)}`;
 }
 
@@ -539,7 +545,7 @@ export function statsText(view: StatsView): string {
 }
 
 /** Minutes in words: "42 min", "3 h 5 min". */
-function minutes(ms: number): string {
+export function minutes(ms: number): string {
   const m = Math.round(ms / 60_000);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
