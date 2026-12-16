@@ -25,7 +25,7 @@ on:
         description: "What `towerline steps` runs: the job, its matrix entry, what it needs (JSON)"
         required: true
       tools:
-        description: "The tools its setup steps ask for, each with its inputs (JSON: {\"node\": {\"node-version\": \"24\"}})"
+        description: 'The tools its setup steps ask for, each with its inputs (JSON: {"node": {"node-version": "24"}})'
         required: false
         default: "{}"
 
