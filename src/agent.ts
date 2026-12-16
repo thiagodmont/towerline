@@ -3,6 +3,7 @@ import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
 import { readConfig } from "./config.ts";
+import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
 import { type Job, type JobState, STATES } from "./model.ts";
@@ -12,6 +13,7 @@ import { Reporter } from "./report.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
+import { lsView } from "./views.ts";
 
 /** How long a stopping agent waits for the pull request lookups still going. */
 const LOOKUP_GRACE_MS = 2000;
@@ -45,6 +47,8 @@ export interface AgentOptions {
   pullRequests?: PullRequests;
   /** The code host of a repository, for the jobs that report their status (`hostOf`, by default). */
   hostOf?: (repo: string) => CodeHost | undefined;
+  /** The dashboard's port, once asked for: any free one by default. */
+  dashboardPort?: number;
 }
 
 /**
@@ -140,6 +144,7 @@ export function startAgent({
   checkMs = 250,
   pullRequests = new PullRequests(),
   hostOf,
+  dashboardPort = 0,
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -235,7 +240,8 @@ export function startAgent({
     };
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
     const info = (): AgentInfo => {
-      const jobs = queue.list();
+      // Only those that run and wait: not every job kept (60 days of them).
+      const jobs = queue.list("queued", "running");
       return {
         api: API,
         version: VERSION,
@@ -269,6 +275,22 @@ export function startAgent({
         .finally(() => looking.delete(lookup));
       looking.add(lookup);
     };
+    // The dashboard, started when first asked for: an agent nobody opens it for listens on no port.
+    let dashboard: Dashboard | undefined;
+    const openDashboard = (): { url: string; open: string } => {
+      dashboard ??= startDashboard(
+        {
+          queue,
+          logs,
+          ls: (now) => {
+            const live = queue.list("queued", "running");
+            return lsView(info(), live, { usual: usualOf(queue, live, now) }, now);
+          },
+        },
+        { port: dashboardPort },
+      );
+      return { url: dashboard.url(), open: dashboard.open() };
+    };
     const server = Bun.serve({
       unix: p.socket,
       // A run holds its stream open, silent, for as long as its job waits and runs: no idle timeout (10 s by
@@ -283,6 +305,8 @@ export function startAgent({
           refusing: () => stopping || leaving?.why === "asked",
           findPullRequest,
           stop: (restart) => leaveWhenEmpty({ why: "asked", restart }),
+          dashboard: openDashboard,
+          logs,
         }),
       error: (error) => json(500, { error: error.message }),
     });
@@ -316,6 +340,7 @@ export function startAgent({
         for (const end of streams) end();
         await Promise.race([server.stop(), Bun.sleep(1000)]);
         await server.stop(true);
+        await dashboard?.stop();
         await Promise.race([Promise.all(looking), Bun.sleep(LOOKUP_GRACE_MS)]);
         // The statuses of the jobs just ended, posted if they can be in time; the next start posts the rest.
         try {
@@ -381,6 +406,10 @@ interface Context {
   stop: (restart: boolean) => void;
   /** Looks for the pull request of a job just queued, when its run didn't say one. */
   findPullRequest: (job: Job) => void;
+  /** The dashboard's address, with its key, and one with a new ticket to open it at: started on the first call. */
+  dashboard: () => { url: string; open: string };
+  /** The logs folder, when it has one. */
+  logs: string | undefined;
 }
 
 /** How long the agent keeps a job that ended (docs/PLAN.md › History and stats), and how often it prunes older ones. */
@@ -390,6 +419,7 @@ const PRUNE_EVERY_MS = 24 * 3600_000;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
+const LOG = /^\/v1\/jobs\/([^/]+)\/log$/;
 
 async function route(req: Request, ctx: Context): Promise<Response> {
   const url = new URL(req.url);
@@ -402,6 +432,14 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (typeof request === "string") return json(400, { error: request });
     ctx.stop(request.restart);
     return json(202, ctx.info());
+  }
+  if (path === "/v1/dashboard") {
+    if (method !== "POST") return notAllowed("POST");
+    try {
+      return json(200, ctx.dashboard());
+    } catch (error) {
+      return json(500, { error: `couldn't start the dashboard: ${(error as Error).message}` });
+    }
   }
   if (path === "/v1/history") {
     if (method !== "GET") return notAllowed("GET");
@@ -438,6 +476,11 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (method !== "GET") return notAllowed("GET");
     const found = ctx.queue.get(decodeURIComponent(job[1] as string));
     return found === undefined ? json(404, { error: "no such job" }) : json(200, { job: found });
+  }
+  const log = LOG.exec(path);
+  if (log !== null) {
+    if (method !== "GET") return notAllowed("GET");
+    return logPart(ctx, decodeURIComponent(log[1] as string), url.searchParams.get("from"));
   }
   const end = END.exec(path);
   if (end !== null) {

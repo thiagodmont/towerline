@@ -104,6 +104,8 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
 | `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
 | `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                         |
+| `GET /v1/jobs/{id}/log`      | its log's end, or from byte `?from=N`; headers `x-log-from`, `x-log-next`, `x-log-done`         |
+| `POST /v1/dashboard`         | start the dashboard (once); its address with its key (`url`), and with a new ticket (`open`)    |
 
 The stream of `POST /v1/jobs` says `queued` (with the jobs ahead, and the lock it waits for), `waiting` when those
 change, `started` when the job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
@@ -456,6 +458,7 @@ parser and expression evaluator.
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |
 | `towerline menu [--stop]`                                  | Towerline's icon in the macOS menu bar               |
+| `towerline dashboard [--no-open] [--no-start]`             | the dashboard, in the browser                        |
 
 Results go to stdout, messages to stderr. `--json` is stable: the menu bar draws it. Its shapes carry a `schema`
 number; within one, fields are only added. `docs/samples` holds examples, which the tests check the CLI still gives.
@@ -467,6 +470,41 @@ number; within one, fields are only added. `docs/samples` holds examples, which 
   local job keeps one when its run was asked to (`--log`); otherwise its output went only where it was going.
 - `cancel` waits up to 10 s in all for a running job to stop, and says how it ended: `canceled`, or (exit 1) `lost`
   when its run went away first, or that it is still stopping.
+
+## The dashboard
+
+Pages of what the agent keeps, easier to read and compare than a terminal's tables: `towerline dashboard` opens them in
+the browser. A web app the agent serves (decided 2026-12-14), not a Mac app: it works on Linux too, the same design can
+be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboard).
+
+- **Served by the agent, when asked.** `towerline dashboard` asks the agent (`POST /v1/dashboard`, on its socket,
+  starting it as `run` does), prints the address and opens it (`open`, `xdg-open`; `--no-open` only prints it). The
+  agent starts it on the first ask, on a free port, and keeps it until it stops: an agent nobody opens it for listens on
+  no port. With `--no-start` it starts no agent: with none, it says so (exit 1); the menu bar's Open dashboard uses it.
+  An agent from before it answers 404, and the CLI says to restart it.
+- **On 127.0.0.1 only, behind a key.** The key is 32 random bytes, new each time the agent starts, kept in its memory
+  only, and given only on its socket (only its user can reach it). The address `towerline dashboard` prints carries it
+  after `#`, which a browser never sends: the page keeps it (for that address only) and sends it in a header
+  (`Authorization`), never in an address, so it isn't in a referrer, a history or a server's log, and another site's
+  page can't send it. The browser is opened with a ticket instead (`#ticket=`), good once and for a minute, which the
+  page trades for the key (`GET /api/key`): a command line is seen by the machine's other users while it runs, and a
+  ticket read there is soon used or old. A used ticket given again means someone else had it too: the key is replaced
+  then, and the pages that had it must be opened again. `towerline dashboard` never opens the browser with the key. The
+  page itself, its script and style need no key; what the agent keeps does. The agent answers only requests for its own
+  address (the `Host` 127.0.0.1 or localhost and its port: no other site's name that resolves here), and only reads
+  (GET): it starts, ends and cancels nothing, and has no route of the socket's. Its answers allow no script but its own,
+  no frame, no referrer, nothing kept.
+- **Pages made by the agent.** Each page is HTML the agent makes from the same views as the CLI's `--json` (history,
+  `ls`, `status`): every value escaped there (a project, a branch, a command are anyone's text), put in place by the
+  page's script, which asks again every 3 s while the tab is seen. The page, its script and style are built into the
+  binary; the agent reads its own state for the pages, and no file but a job's log.
+- **Runs**: what runs and waits (with when it ends or starts), then the jobs that ended, newest first (200 at most), by
+  project, job, state and stretch (24 hours, 7 or 30 days), with the passed runs' p50, p90 and slowest.
+- **A run**: what it is (the fields of `status`), its wait then its run on one scale, what ran on its target while it
+  waited (Towerline doesn't say which held it back), and its log, followed while it runs: its last 64 KB first, then
+  what it adds. Only a log in the logs folder is read (`GET /v1/jobs/{id}/log` on the socket says the same).
+- **Next**: the queue over a day (one lane per slot), each job's performance, the signals, and, with cloud targets, what
+  they cost.
 
 ## The menu bar
 
@@ -489,6 +527,8 @@ job, its log and a cancel. What it shows and what its items do are the CLI's.
   Cancel runs `towerline cancel`; for a running job it asks first, Don't cancel the default. Job names are shown as
   text, control characters as `?`.
 - A job that ended is gone from the menu, as from `ls`: its log with it (`towerline logs <job>` still has it).
+- Open dashboard runs `towerline dashboard --no-start`, while an agent runs (the menu starts none, and with
+  `--no-start` neither does the command, should the agent have left since); when it fails, it says why.
 - Found beside the binary (an archive), in its Homebrew keg's `libexec`, or `TOWERLINE_MENUBAR`. The release builds it
   universal (Apple silicon and Intel), signed ad hoc as the CLI is, in both macOS archives. Its test: it draws
   `docs/samples/ls*.json` and its own samples as `menubar/test/describe.txt` says (`menubar/build.sh --check`: CI on

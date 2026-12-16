@@ -1,0 +1,286 @@
+import { timingSafeEqual } from "node:crypto";
+import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { resolve, sep } from "node:path";
+import { historyView, meanwhile, parseStretch, readSince } from "./history.ts";
+import { FINAL, type Job } from "./model.ts";
+import { noRunPage, runPage, runsPage, STATE_CHOICES } from "./pages.ts";
+import type { Queue } from "./queue.ts";
+import { lockWaits } from "./scheduler.ts";
+import { type LsView, NO_LOG, statusView } from "./views.ts";
+import app from "./web/app.js" with { type: "text" };
+import indexPage from "./web/index.html" with { type: "text" };
+import style from "./web/style.css" with { type: "text" };
+
+/*
+ * The dashboard: pages of what the agent keeps, served on 127.0.0.1 only, behind a key (docs/PLAN.md › The
+ * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
+ * opens it for listens on no port. It only reads: it starts, ends and cancels nothing.
+ */
+
+/** What the dashboard reads: the agent's queue, what runs and waits as `ls` says it, and where logs are. */
+export interface DashboardSource {
+  queue: Pick<Queue, "get" | "list" | "history">;
+  /** What runs and waits now, with each job's usual time and when a waiting one starts (`ls --json`). */
+  ls(now: number): LsView;
+  /** The logs folder: a job's log is served only from there. */
+  logs: string | undefined;
+  now?: () => number;
+}
+
+export interface Dashboard {
+  port: number;
+  /** Its address, with its key after `#`: the browser keeps the key, and never sends it in an address. */
+  url(): string;
+  /**
+   * An address to open it at, with a ticket after `#` instead of the key: good once, for `TICKET_MS`, for the page to
+   * get the key with (`GET /api/key`). The browser is started with it: the command line of a process can be read by
+   * the machine's other users while it runs, and a ticket read there is soon used or old.
+   */
+  open(): string;
+  stop(): Promise<void>;
+}
+
+/** A new key, or ticket: 32 random bytes, in hex. */
+export function newKey(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+}
+
+/** How long a ticket is good for. */
+export const TICKET_MS = 60_000;
+
+/**
+ * The dashboard's key, and the tickets for it: each good once, for `TICKET_MS`. A used ticket given again means
+ * someone else had it too: the key is replaced then, and the pages that have the old one must be opened again.
+ */
+export class Access {
+  #key: string;
+  readonly #tickets = new Map<string, { until: number; used: boolean }>();
+  constructor(
+    key: string = newKey(),
+    readonly now: () => number = Date.now,
+  ) {
+    this.#key = key;
+  }
+
+  get key(): string {
+    return this.#key;
+  }
+
+  /** A new ticket. */
+  ticket(): string {
+    const now = this.now();
+    for (const [ticket, { until }] of this.#tickets) if (until < now) this.#tickets.delete(ticket);
+    const ticket = newKey();
+    this.#tickets.set(ticket, { until: now + TICKET_MS, used: false });
+    return ticket;
+  }
+
+  /** Whether `ticket` is good: then it is used, and good no more. */
+  claim(ticket: string): boolean {
+    const found = this.#tickets.get(ticket);
+    if (found === undefined || found.until < this.now()) return false;
+    if (found.used) {
+      this.#key = newKey();
+      return false;
+    }
+    found.used = true;
+    return true;
+  }
+
+  /** Whether a request carries the key (`Authorization: Bearer <key>`), compared in constant time. */
+  keyed(req: Request): boolean {
+    const given = /^Bearer ([0-9a-f]+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
+    const [a, b] = [Buffer.from(given), Buffer.from(this.key)];
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+}
+
+/** Starts the dashboard on 127.0.0.1, on `port` (any free one by default). */
+export function startDashboard(source: DashboardSource, { port = 0, access = new Access() } = {}): Dashboard {
+  // The port it got, once listening: a request comes only then.
+  let at = port;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port,
+    fetch: (req): Promise<Response> => serve(req, source, access, at),
+    error: () => text(500, "the dashboard failed"),
+  });
+  at = server.port as number;
+  return {
+    port: at,
+    url: () => `http://127.0.0.1:${at}/#key=${access.key}`,
+    open: () => `http://127.0.0.1:${at}/#ticket=${access.ticket()}`,
+    stop: () => server.stop(true),
+  };
+}
+
+/** The headers of every answer: nothing from elsewhere, no script but its own, never in a frame, nothing kept. */
+const HEADERS = {
+  "content-security-policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "cross-origin-resource-policy": "same-origin",
+  "cache-control": "no-store",
+};
+
+function text(status: number, body: string, type = "text/plain; charset=utf-8", extra: Record<string, string> = {}) {
+  return new Response(body, { status, headers: { ...HEADERS, "content-type": type, ...extra } });
+}
+
+/** The page, as text: Bun's types take an HTML import for a bundle, but `type: "text"` gives its text. */
+const index = indexPage as unknown as string;
+
+const FILES: Record<string, [string, string]> = {
+  "/": [index, "text/html; charset=utf-8"],
+  "/app.js": [app, "text/javascript; charset=utf-8"],
+  "/style.css": [style, "text/css; charset=utf-8"],
+};
+
+const RUN = /^\/api\/runs\/([^/]+)$/;
+const LOG = /^\/api\/runs\/([^/]+)\/log$/;
+
+/** One request to the dashboard. Exported for its tests. */
+export async function serve(req: Request, source: DashboardSource, access: Access, port: number): Promise<Response> {
+  // Only for this address: a page of another site's name that resolves here (DNS rebinding) is refused.
+  const host = req.headers.get("host");
+  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return text(403, "not this address");
+  if (req.method !== "GET" && req.method !== "HEAD")
+    return text(405, "the dashboard only reads", undefined, { allow: "GET" });
+  const url = new URL(req.url);
+  const file = FILES[url.pathname];
+  if (file !== undefined) return text(200, file[0], file[1]);
+  if (!url.pathname.startsWith("/api/")) return text(404, "no such page");
+  // A ticket, for the key: once.
+  if (url.pathname === "/api/key") {
+    const ticket = /^Ticket ([0-9a-f]+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+    return ticket !== undefined && access.claim(ticket)
+      ? text(200, access.key)
+      : text(401, "this address was used already, or is older than a minute: open it again with `towerline dashboard`");
+  }
+  if (!access.keyed(req))
+    return text(401, "this page's key is not the agent's: open it again with `towerline dashboard`");
+  const now = (source.now ?? Date.now)();
+  if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now));
+  const log = LOG.exec(url.pathname);
+  if (log !== null) return logPart(source, decoded(log[1] as string), url.searchParams.get("from"));
+  const run = RUN.exec(url.pathname);
+  if (run !== null) {
+    const id = decoded(run[1] as string);
+    const job = source.queue.get(id);
+    return page(job === undefined ? noRunPage(id).text : runOf(job, source, now));
+  }
+  return text(404, "no such page");
+}
+
+/** A part of a path, decoded; as it is when it isn't a whole escape (then it names no job). */
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+function page(body: string): Response {
+  return text(200, body, "text/html; charset=utf-8");
+}
+
+function runs(query: URLSearchParams, source: DashboardSource, now: number): string {
+  const since = query.get("since") ?? "7d";
+  const stretch = parseStretch(since);
+  const filter = {
+    since: typeof stretch === "number" ? since : "7d",
+    ...(query.get("project") ? { project: query.get("project") as string } : {}),
+    ...(query.get("name") ? { name: query.get("name") as string } : {}),
+    ...((STATE_CHOICES as readonly string[]).includes(query.get("state") ?? "")
+      ? { state: query.get("state") as string }
+      : {}),
+  };
+  const ms = typeof stretch === "number" ? stretch : 7 * 24 * 3600_000;
+  const jobs = source.queue.history(readSince(now, ms));
+  const view = historyView(jobs, now, {
+    stretch: ms,
+    limit: 200,
+    ...(filter.project === undefined ? {} : { project: filter.project }),
+    ...(filter.name === undefined ? {} : { name: filter.name }),
+    ...(filter.state === undefined ? {} : { states: [filter.state] }),
+  });
+  const projects = [...new Set(jobs.map((job) => job.project))].sort();
+  return runsPage(source.ls(now), view, filter, projects, now).text;
+}
+
+function runOf(job: Job, source: DashboardSource, now: number): string {
+  const live = source.queue.list("queued", "running");
+  const shown = source
+    .ls(now)
+    .targets.flatMap((t) => [...t.running, ...t.queued])
+    .find((j) => j.id === job.id);
+  const wait = job.state === "queued" ? lockWaits(live).get(job.id) : undefined;
+  const status = statusView(job, wait, {
+    ...(shown?.usualMs === null || shown === undefined ? {} : { usualMs: shown.usualMs }),
+    ...(shown?.startsAt === null || shown === undefined ? {} : { startsAt: shown.startsAt }),
+  });
+  // What ran on its target while it waited: of the jobs that ended since it was queued, and those still going.
+  const around = meanwhile(job, source.queue.history(job.createdAt), now);
+  return runPage(
+    status.job,
+    around.map(({ id, project, name, state }) => ({ id, project, name, state })),
+    now,
+  ).text;
+}
+
+/** No log so far: from 0, again later. */
+function nothingYet(): Response {
+  return text(200, "", "application/octet-stream", { "x-log-from": "0", "x-log-next": "0" });
+}
+
+/** The most of a log one answer carries, and how much of its end the first answer shows. */
+export const LOG_CHUNK = 256 * 1024;
+export const LOG_TAIL = 64 * 1024;
+
+/**
+ * A part of a job's log: from byte `from`, or its last `LOG_TAIL` bytes. Its headers say where it started
+ * (`x-log-from`), where the next part starts (`x-log-next`), and, once the job ended and nothing is left, that it is
+ * done (`x-log-done`).
+ */
+export function logPart(source: Pick<DashboardSource, "queue" | "logs">, id: string, from: string | null): Response {
+  const job = source.queue.get(id);
+  if (job === undefined) return text(404, "no such run");
+  // A waiting job has no log yet: nothing so far, until it starts.
+  if (job.state === "queued") return nothingYet();
+  if (job.log === null) return text(404, `it keeps no log: ${NO_LOG}`);
+  const path = resolve(job.log);
+  // Only a file in the logs folder: whatever a job's record says, nothing else is read.
+  if (source.logs === undefined || !path.startsWith(resolve(source.logs) + sep))
+    return text(404, `its log is ${job.log}`);
+  if (from !== null && !/^[0-9]+$/.test(from)) return text(400, "`from` is a byte, from 0");
+  let fd: number;
+  try {
+    // Where it really is, links followed: in the logs folder still, or not read.
+    if (!realpathSync(path).startsWith(realpathSync(source.logs) + sep)) return text(404, `its log is ${job.log}`);
+    fd = openSync(path, "r");
+  } catch {
+    // A job that just started may not have made its log yet.
+    return FINAL.has(job.state) ? text(404, "its log isn't there") : nothingYet();
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const start = from === null ? Math.max(0, size - LOG_TAIL) : Math.min(Number(from), size);
+    const bytes = Buffer.alloc(Math.min(LOG_CHUNK, size - start));
+    const read = bytes.length === 0 ? 0 : readSync(fd, bytes, 0, bytes.length, start);
+    const next = start + read;
+    return new Response(bytes.subarray(0, read), {
+      headers: {
+        ...HEADERS,
+        "content-type": "application/octet-stream",
+        "x-log-from": String(start),
+        "x-log-next": String(next),
+        ...(FINAL.has(job.state) && next >= size ? { "x-log-done": "1" } : {}),
+      },
+    });
+  } finally {
+    closeSync(fd);
+  }
+}

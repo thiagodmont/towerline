@@ -368,3 +368,63 @@ export function parseReport(name: ReportName, args: readonly string[]): ReportOp
   }
   return options;
 }
+
+/**
+ * `towerline dashboard [--no-open] [--no-start]`: the dashboard's address, from the agent (which starts it when first
+ * asked, and is started itself when none runs, but with `--no-start`: the menu bar's, which starts no agent), opened
+ * in the browser. Its key is in the address, after `#`.
+ */
+export async function dashboard(args: readonly string[], io: Io, sys: System): Promise<number> {
+  const unknown = args.find((arg) => arg !== "--no-open" && arg !== "--no-start");
+  if (unknown !== undefined) {
+    io.err(`towerline dashboard: unknown option \`${unknown}\`; usage: towerline dashboard [--no-open] [--no-start]\n`);
+    return EXIT.usage;
+  }
+  const dir = folder(sys.env, sys.platform, sys.home);
+  try {
+    const client = new AgentClient(paths(dir).socket);
+    if (!args.includes("--no-start")) await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    else if ((await client.info()) === undefined) {
+      io.err("towerline dashboard: no agent runs: the dashboard is the agent's (`towerline agent` starts one)\n");
+      return EXIT.error;
+    }
+    const res = await client.request("POST", "/v1/dashboard", undefined, AbortSignal.timeout(10_000));
+    if (res.status === 404) {
+      const version = (await client.info())?.version ?? "an older one";
+      io.err(
+        `towerline dashboard: the agent (Towerline ${version}) is from before the dashboard: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
+      );
+      return EXIT.error;
+    }
+    const body = (await res.json()) as { url?: string; open?: string; error?: string };
+    if (!res.ok || body.url === undefined) throw new Error(body.error ?? `the agent answered ${res.status}`);
+    io.out(`${body.url}\n`);
+    if (args.includes("--no-open")) return EXIT.ok;
+    // Never opened with the key: an agent that gives no ticket isn't opened.
+    if (body.open === undefined) {
+      io.err("towerline dashboard: the agent gave no address to open it at: open the address above\n");
+      return EXIT.ok;
+    }
+    const opener = sys.platform === "darwin" ? "open" : "xdg-open";
+    // Opened with a ticket, good once for a minute, not the key: another user can read a command line while it runs.
+    // `xdg-open` may run the browser itself: in the background, its outputs elsewhere, so it holds nothing up.
+    const command =
+      opener === "open"
+        ? [opener, body.open]
+        : [
+            "sh",
+            "-c",
+            'command -v xdg-open >/dev/null || exit 127; xdg-open "$1" >/dev/null 2>&1 </dev/null &',
+            "sh",
+            body.open,
+          ];
+    const opened = await sys.exec(command).catch(() => ({ code: 127 }));
+    if (opened.code !== 0) {
+      io.err(`towerline dashboard: couldn't open it in the browser (\`${opener}\`): open the address above\n`);
+    }
+    return EXIT.ok;
+  } catch (error) {
+    io.err(`towerline dashboard: ${(error as Error).message}\n`);
+    return EXIT.error;
+  }
+}

@@ -124,6 +124,8 @@ enum Entry {
   case info(String)
   case job(JobRow)
   case separator
+  /// Opens the dashboard in the browser (`towerline dashboard`): only while an agent runs, as the menu starts none.
+  case dashboard
   case quit
 }
 
@@ -154,7 +156,7 @@ func iconLabel(_ shown: Shown) -> String {
   }
 }
 
-/// The menu for what is shown, at `now` (ms since the epoch): each target with its jobs, then Quit.
+/// The menu for what is shown, at `now` (ms since the epoch): each target with its jobs, the dashboard, then Quit.
 func entries(of shown: Shown, now: Double) -> [Entry] {
   var list: [Entry] = []
   switch shown {
@@ -178,6 +180,8 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
       list.append(.info("Lately"))
       for job in recent { list.append(.job(endedRow(job, now: now))) }
     }
+    list.append(.separator)
+    list.append(.dashboard)
   }
   list.append(.separator)
   list.append(.quit)
@@ -272,6 +276,7 @@ func describe(_ shown: Shown, now: Double) -> String {
     switch entry {
     case .info(let text): out.append("  \(text)")
     case .separator: out.append("  ---")
+    case .dashboard: out.append("  Open dashboard → towerline dashboard --no-start")
     case .quit: out.append("  Quit Towerline's menu bar icon")
     case .job(let job):
       out.append("  \(job.title)")

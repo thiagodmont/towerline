@@ -77,6 +77,48 @@ async function until(check: () => boolean, ms = 2000): Promise<void> {
 }
 
 describe("the agent", () => {
+  it("starts its dashboard when first asked, on 127.0.0.1, serves logs on its socket too, and stops both", async () => {
+    agent = startAgent({ dir });
+    const open = async () =>
+      (await (await client.request("POST", "/v1/dashboard")).json()) as { url: string; open: string };
+    const { url, open: first } = await open();
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#key=[0-9a-f]{64}$/);
+    expect(first).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#ticket=[0-9a-f]{64}$/);
+    // The same address while it runs; a new ticket each time.
+    const second = await open();
+    expect(second.url).toBe(url);
+    expect(second.open).not.toBe(first);
+    const [base, key] = url.split("/#key=") as [string, string];
+    const run = await submit({ ...job, keepLog: true });
+    const { job: queued } = (await run.next()) as Extract<Event, { event: "queued" }>;
+    const started = (await run.next()) as Extract<Event, { event: "started" }>;
+    writeFileSync(started.job.log as string, "hello\n");
+    const page = await fetch(`${base}/api/runs/${queued.id}`, { headers: { authorization: `Bearer ${key}` } });
+    expect(await page.text()).toContain("<h2>web › e2e</h2>");
+    const runs = await fetch(`${base}/api/runs`, { headers: { authorization: `Bearer ${key}` } });
+    expect(await runs.text()).toContain('<span class="badge running">running</span>');
+    const log = await client.request("GET", `/v1/jobs/${queued.id}/log?from=0`);
+    expect([log.status, await log.text(), log.headers.get("x-log-next")]).toEqual([200, "hello\n", "6"]);
+    expect((await client.request("POST", `/v1/jobs/${queued.id}/log`)).status).toBe(405);
+    expect((await client.request("GET", "/v1/dashboard")).status).toBe(405);
+    run.hangUp();
+    await agent.stop();
+    agent = undefined;
+    await expect(fetch(`${base}/`)).rejects.toThrow();
+  });
+
+  it("says why it couldn't start its dashboard", async () => {
+    const taken = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+    try {
+      agent = startAgent({ dir, dashboardPort: taken.port as number });
+      const res = await client.request("POST", "/v1/dashboard");
+      expect(res.status).toBe(500);
+      expect(((await res.json()) as { error: string }).error).toStartWith("couldn't start the dashboard: ");
+    } finally {
+      await taken.stop(true);
+    }
+  });
+
   it("keeps the pull request a lookup finds while the agent stops", async () => {
     const pullRequests = new PullRequests({
       hostOf: () => ({

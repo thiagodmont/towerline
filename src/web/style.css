@@ -1,0 +1,170 @@
+:root {
+  color-scheme: light dark;
+  --fg: #1d1f23;
+  --quiet: #6a6f78;
+  --line: #e3e5e8;
+  --bg: #ffffff;
+  --code: #f5f6f7;
+  --passed: #1a7f37;
+  --failed: #cf222e;
+  --running: #0969da;
+  --waiting: #9a6700;
+  --other: #6a6f78;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e6e8eb;
+    --quiet: #9198a1;
+    --line: #30363d;
+    --bg: #0d1117;
+    --code: #161b22;
+    --passed: #3fb950;
+    --failed: #f85149;
+    --running: #58a6ff;
+    --waiting: #d29922;
+    --other: #9198a1;
+  }
+}
+
+body {
+  margin: 0 auto;
+  max-width: 1200px;
+  padding: 0 24px 48px;
+  font:
+    14px / 1.5 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+h1 {
+  font-size: 18px;
+}
+
+h1 a,
+nav a {
+  color: inherit;
+  text-decoration: none;
+}
+
+nav a {
+  margin-right: 16px;
+}
+
+#status {
+  margin-left: auto;
+}
+
+a {
+  color: var(--running);
+}
+
+.quiet {
+  color: var(--quiet);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+thead th {
+  font-weight: 600;
+  color: var(--quiet);
+}
+
+table.fields th {
+  width: 140px;
+  color: var(--quiet);
+  font-weight: normal;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid currentColor;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.badge.passed {
+  color: var(--passed);
+}
+
+.badge.failed,
+.badge.lost {
+  color: var(--failed);
+}
+
+.badge.running {
+  color: var(--running);
+}
+
+.badge.queued {
+  color: var(--waiting);
+}
+
+.badge.canceled {
+  color: var(--other);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+svg.timeline {
+  width: 100%;
+  height: 40px;
+}
+
+svg .waited,
+.key.waited {
+  fill: var(--waiting);
+  background: var(--waiting);
+}
+
+svg .ran,
+.key.ran {
+  fill: var(--running);
+  background: var(--running);
+}
+
+.key {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+pre#log {
+  max-height: 70vh;
+  overflow: auto;
+  padding: 12px;
+  background: var(--code);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
