@@ -8,6 +8,8 @@ final class Controller: NSObject, NSMenuDelegate {
   let folder: String
   /** The version of the Towerline that started it, for `menubar.json`. */
   let version: String
+  /// The icon it is started in place of (its pid): stopped once this one runs.
+  let replacing: Int32?
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   let menu = NSMenu()
   var shown: Shown = .problem("Asking Towerline…")
@@ -15,12 +17,16 @@ final class Controller: NSObject, NSMenuDelegate {
   var stamp = ""
   var asking = false
   var askAgain = false
+  /// Whether it is giving way to another version's icon, and the versions it couldn't (not tried again).
+  var givingWay = false
+  var couldntFor = Set<String>()
   var lock: Int32 = -1
 
-  init(towerline: [String], folder: String, version: String) {
+  init(towerline: [String], folder: String, version: String, replacing: Int32? = nil) {
     self.towerline = towerline
     self.folder = folder
     self.version = version
+    self.replacing = replacing
   }
 
   /// Shows the icon, unless another already does for this folder: then this one quits. The one that draws says so
@@ -31,7 +37,20 @@ final class Controller: NSObject, NSMenuDelegate {
       say("can't open \(folder)/menubar.lock: \(String(cString: strerror(errno)))")
       exit(1)
     }
-    if flock(lock, LOCK_EX | LOCK_NB) != 0 {
+    if let old = replacing {
+      // It runs: the icon it replaces can go, if it hasn't (that pid still a menu bar helper's, not another process's
+      // since), and this one takes the lock once it has (10 s at most).
+      var held = flock(lock, LOCK_EX | LOCK_NB) == 0
+      if !held && isMenuBarHelper(old) { kill(old, SIGTERM) }
+      for _ in 0..<100 where !held {
+        usleep(100_000)
+        held = flock(lock, LOCK_EX | LOCK_NB) == 0
+      }
+      if !held {
+        say("the icon it replaces (pid \(old)) didn't go: leaving")
+        exit(1)
+      }
+    } else if flock(lock, LOCK_EX | LOCK_NB) != 0 {
       say("another icon is drawn for \(folder): leaving")
       exit(0)
     }
@@ -44,7 +63,10 @@ final class Controller: NSObject, NSMenuDelegate {
         to: URL(fileURLWithPath: "\(folder)/menubar.json"), options: .atomic)
     } catch {
       say("can't write \(folder)/menubar.json: \(error.localizedDescription)")
-      exit(1)
+      if replacing == nil { exit(1) }
+      // The icon it replaced is gone: this one draws all the same (its menu quits it), rather than none at all. The
+      // file, which names the one gone, goes too, so `towerline menu` doesn't take it for this one.
+      unlink("\(folder)/menubar.json")
     }
     say("drawing for \(folder) (pid \(getpid()))")
     menu.delegate = self
@@ -82,7 +104,9 @@ final class Controller: NSObject, NSMenuDelegate {
         answer.code == 0
         ? shownOf(answer.out)
         : .problem("towerline ls failed: \(printable(answer.err.isEmpty ? "exit \(answer.code)" : answer.err))")
+      let other = answer.code == 0 ? answeredBy(answer.out).flatMap { $0 == self.version ? nil : $0 } : nil
       DispatchQueue.main.async {
+        if let other { self.giveWay(to: other) }
         self.shown = next
         self.asking = false
         self.draw()
@@ -90,6 +114,27 @@ final class Controller: NSObject, NSMenuDelegate {
           self.askAgain = false
           self.ask()
         }
+      }
+    }
+  }
+
+  /// Another version of Towerline answers (it was upgraded): its `towerline menu` puts its own icon in this one's place,
+  /// stopping this one. When it can't, this one goes on drawing and says so in its log; it tries again only once
+  /// another version answers.
+  func giveWay(to other: String) {
+    if givingWay || couldntFor.contains(other) { return }
+    givingWay = true
+    say("Towerline \(printable(other)) answers, not \(version): giving way to its icon (towerline menu)")
+    let command = towerline + ["menu"]
+    DispatchQueue.global(qos: .utility).async {
+      let code = runToLog(command)
+      DispatchQueue.main.async {
+        // Still here: it didn't stop this one.
+        say(
+          "still drawing: towerline menu ended with \(code) (above); `towerline menu --stop`, then `towerline menu`, "
+            + "puts Towerline \(printable(other))'s icon in")
+        self.couldntFor.insert(other)
+        self.givingWay = false
       }
     }
   }
@@ -258,6 +303,33 @@ final class Box<T>: NSObject {
 
 func say(_ text: String) {
   FileHandle.standardError.write(Data("towerline-menubar: \(text)\n".utf8))
+}
+
+/// Whether a process is a menu bar helper: its program's name is this one's.
+func isMenuBarHelper(_ pid: Int32) -> Bool {
+  var path = [CChar](repeating: 0, count: 4096)
+  guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+  let own = Bundle.main.executablePath ?? CommandLine.arguments[0]
+  return URL(fileURLWithPath: String(cString: path)).lastPathComponent == URL(fileURLWithPath: own).lastPathComponent
+}
+
+/// Runs a program to its end, its output to this one's log (never a pipe: it outlives this one when it stops it), and
+/// says its exit code.
+func runToLog(_ command: [String]) -> Int32 {
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath: command[0])
+  process.arguments = Array(command.dropFirst())
+  process.standardInput = FileHandle.nullDevice
+  process.standardOutput = FileHandle.standardError
+  process.standardError = FileHandle.standardError
+  do {
+    try process.run()
+  } catch {
+    say("can't run \(command[0]): \(error.localizedDescription)")
+    return 127
+  }
+  process.waitUntilExit()
+  return process.terminationStatus
 }
 
 /// Runs a program to its end: its exit code and output. Never through a shell: `command` is its words.

@@ -132,5 +132,8 @@
       "ranMs": 140000,
       "log": null
     }
-  ]
+  ],
+  "towerline": {
+    "version": "0.1.0"
+  }
 }

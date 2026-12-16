@@ -57,7 +57,7 @@ export type StartHelper = (
 export interface MenuOptions {
   start: StartHelper;
   kill: (pid: number) => void;
-  /** How long a replaced helper has to go, and a new one to say it draws. */
+  /** How long a new helper has to say it draws (one macOS checks on its first start takes a few seconds). */
   waitMs: number;
 }
 
@@ -69,7 +69,7 @@ export async function menu(
   args: readonly string[],
   io: Io,
   sys: System,
-  { start = spawnHelper, kill = stopProcess, waitMs = 3000 }: Partial<MenuOptions> = {},
+  { start = spawnHelper, kill = stopProcess, waitMs = 10_000 }: Partial<MenuOptions> = {},
 ): Promise<number> {
   const stop = args[0] === "--stop";
   if (args.length > (stop ? 1 : 0)) {
@@ -104,19 +104,25 @@ export async function menu(
       io.err(`towerline menu: this towerline has no menu bar helper (\`${HELPER}\` beside it, or TOWERLINE_MENUBAR)\n`);
       return 1;
     }
-    if (running !== undefined) {
-      io.err(`towerline menu: replacing the icon of Towerline ${running.version}\n`);
-      kill(running.pid);
-      // Gone first: while it holds the folder's lock, the new one would leave at once.
-      if (!(await until(async () => !(await isHelper(running, sys)), waitMs))) {
-        io.err(`towerline menu: the icon of Towerline ${running.version} didn't go (pid ${running.pid})\n`);
-        return 1;
-      }
-    }
+    if (running !== undefined) io.err(`towerline menu: replacing the icon of Towerline ${running.version}\n`);
+    // The new one stops the one it replaces once it runs (`--replacing`), then takes the folder's lock: one that
+    // doesn't start, or not yet, leaves the old one drawing.
     const pid = await start(
       helper,
-      ["--folder", dir, "--version", VERSION, "--", ...sys.self],
-      agentEnv(dir, sys.env),
+      [
+        "--folder",
+        dir,
+        "--version",
+        VERSION,
+        ...(running === undefined ? [] : ["--replacing", String(running.pid)]),
+        "--",
+        ...sys.self,
+      ],
+      // With the helper chosen by hand, if one was: its `towerline menu`, after an upgrade, starts that one.
+      {
+        ...agentEnv(dir, sys.env),
+        ...(sys.env.TOWERLINE_MENUBAR ? { TOWERLINE_MENUBAR: sys.env.TOWERLINE_MENUBAR } : {}),
+      },
       p,
     );
     // The helper that gets the folder's lock says so in `menubar.json`: this one, or one another `towerline menu`
@@ -127,7 +133,11 @@ export async function menu(
       return drawing?.version === VERSION;
     }, waitMs);
     if (drawing?.version !== VERSION) {
-      io.err(`towerline menu: the icon didn't come to the menu bar: see \`${p.menubarLog}\`\n`);
+      io.err(
+        `towerline menu: the icon didn't come to the menu bar${
+          running === undefined ? "" : ` (if it didn't start, the icon of Towerline ${running.version} still draws)`
+        }: see \`${p.menubarLog}\`\n`,
+      );
       return 1;
     }
     io.err(

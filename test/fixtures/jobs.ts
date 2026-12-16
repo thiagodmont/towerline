@@ -139,6 +139,7 @@ export const lsExtra = {
   // web › e2e's as `history` says it (docs/samples/history.json): 2 min 10 s.
   usual: { jmxm8fcg7613925b0: 130_000, jmxm8fcot0cce706e: 120_000, jmxm8fd1a2b3c4d5e: 60_000 },
   recent: [history[3], history[4], history[2]] as Job[],
+  towerline: "0.1.0",
 };
 
 /** When the `signals` sample was taken. */

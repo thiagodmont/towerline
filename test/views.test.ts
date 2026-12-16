@@ -28,8 +28,14 @@ describe("ls", () => {
 
   it("is what docs/samples shows: the menu bar and scripts read these", () => {
     expect(lsView(info, jobs, lsExtra, lsAt)).toEqual(sample("ls.json") as ReturnType<typeof lsView>);
-    expect(lsView({ ...info, running: 0, queued: 0 }, [])).toEqual(sample("ls-idle.json") as ReturnType<typeof lsView>);
-    expect(lsView(undefined, [])).toEqual(sample("ls-no-agent.json") as ReturnType<typeof lsView>);
+    expect(lsView({ ...info, running: 0, queued: 0 }, [], { towerline: "0.1.0" })).toEqual(
+      sample("ls-idle.json") as ReturnType<typeof lsView>,
+    );
+    expect(lsView(undefined, [], { towerline: "0.1.0" })).toEqual(
+      sample("ls-no-agent.json") as ReturnType<typeof lsView>,
+    );
+    // A Towerline from before it said its version.
+    expect(lsView(undefined, [])).not.toHaveProperty("towerline");
   });
 
   it("groups what runs and waits by target, each waiting job under the target it wants first", () => {
