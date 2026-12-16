@@ -2,6 +2,12 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- The agent asks an upgraded program that didn't run again (10 times, 30 s apart) instead of only once: one still being
+  installed, or that macOS checks on its first start, kept the agent on its old version until `towerline agent restart`.
+  If it gives up, its log says so, and what to run.
+
 ## 0.7.0
 
 Signals and a dashboard: the patterns in the queue's history that cost time, and pages of what the agent keeps (runs, a

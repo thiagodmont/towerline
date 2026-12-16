@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, AlreadyRunning, identity, KEEP_MS, programVersion, startAgent } from "../src/agent.ts";
@@ -716,6 +727,119 @@ describe("an agent leaving", () => {
     for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
     expect((await client.info())?.leaving).toBeNull();
     expect(seen.left).toBeUndefined();
+  });
+
+  it("asks a new program that didn't run again, and restarts into it once it does", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    // Still being installed, or checked by macOS on its first start: it doesn't run the first two times.
+    let asked = 0;
+    const version = async () => (++asked <= 2 ? undefined : "9.9.9");
+    agent = startAgent({ dir: join(dir, "home"), checkMs: 5, watch: { program, everyMs: 5, version } });
+    const seen = watchLeft(agent);
+    writeFileSync(program, "upgraded");
+    await until(() => seen.left !== undefined);
+    expect(seen.left).toEqual({ restart: true });
+    expect(asked).toBe(3);
+  });
+
+  it("leaves a new program that doesn't run alone after asking it a few times, and says what to run", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    let asked = 0;
+    let says: string | undefined;
+    const version = async () => {
+      asked++;
+      return says;
+    };
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => void said.push(args.join(" "));
+    try {
+      agent = startAgent({ dir: join(dir, "home"), checkMs: 5, watch: { program, everyMs: 5, version, tries: 3 } });
+      client = new AgentClient(paths(join(dir, "home")).socket);
+      const seen = watchLeft(agent);
+      writeFileSync(program, "not for this machine");
+      await until(() => said.some((line) => line.includes("didn't run")));
+      await Bun.sleep(40);
+      expect(asked).toBe(3);
+      expect(said.filter((line) => line.includes("didn't run"))).toEqual([
+        `towerline agent: \`${program}\` changed, but didn't run when asked 3 times: staying as I am (once it runs, \`towerline agent restart\` starts it)`,
+      ]);
+      expect((await client.info())?.leaving).toBeNull();
+      // Changed again: asked again.
+      says = "9.9.9";
+      writeFileSync(program, "upgraded");
+      await until(() => seen.left !== undefined);
+      expect(asked).toBe(4);
+    } finally {
+      console.error = error;
+    }
+  });
+
+  it("counts the asks of each new program on its own", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "old");
+    const asked = new Map<string, number>();
+    const version = async () => {
+      const there = readFileSync(program, "utf8");
+      asked.set(there, (asked.get(there) ?? 0) + 1);
+      return undefined;
+    };
+    const error = console.error;
+    console.error = () => {};
+    try {
+      agent = startAgent({ dir: join(dir, "home"), checkMs: 5, watch: { program, everyMs: 5, version, tries: 3 } });
+      writeFileSync(program, "first");
+      await until(() => (asked.get("first") ?? 0) >= 1);
+      // Changed while the first is asked again: the second has its own 3 asks.
+      writeFileSync(program, "the second");
+      await until(() => asked.get("the second") === 3);
+      await Bun.sleep(40);
+      expect(asked.get("the second")).toBe(3);
+    } finally {
+      console.error = error;
+    }
+  });
+
+  it("goes back to an upgrade once its program is put back, after one that didn't run replaced it", async () => {
+    // The program is a link: to the upgrade, then to one that doesn't run, then to the upgrade again, as it was.
+    const [old, upgraded, broken] = ["old", "upgraded", "broken"].map((name) => join(dir, name)) as [
+      string,
+      string,
+      string,
+    ];
+    for (const file of [old, upgraded, broken]) writeFileSync(file, file);
+    const program = join(dir, "towerline");
+    symlinkSync(old, program);
+    const relink = (to: string) => {
+      rmSync(program);
+      symlinkSync(to, program);
+    };
+    const version = async (): Promise<string | undefined> =>
+      realpathSync(program) === realpathSync(broken) ? undefined : "9.9.9";
+    const home = join(dir, "home");
+    agent = startAgent({ dir: home, checkMs: 5, watch: { program, everyMs: 5, version, tries: 1000 } });
+    client = new AgentClient(paths(home).socket);
+    const seen = watchLeft(agent);
+    const res = await fetch("http://towerline/v1/jobs", {
+      unix: paths(home).socket,
+      method: "POST",
+      body: JSON.stringify(job),
+    });
+    const { job: held, token } = await started(new Run(res, new AbortController()));
+    relink(upgraded);
+    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
+    relink(broken);
+    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toBeNull();
+    relink(upgraded);
+    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
+    await client.request("POST", `/v1/jobs/${held.id}/end`, { exitCode: 0, token });
+    await until(() => seen.left !== undefined);
+    expect(seen.left).toEqual({ restart: true });
   });
 
   it("stays when its program goes away, or says its own version again", async () => {
