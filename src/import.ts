@@ -77,8 +77,8 @@ export async function importWorkflow(args: readonly string[], io: Io, sys: Syste
   if (blocked > 0) {
     say(
       `${blocked} of ${found.length} job${found.length === 1 ? "" : "s"} can't run here yet, for the reasons above: ` +
-        "an action is mapped in .towerline/towerline.yml (`actions:`), and a step is left out here with " +
-        "`if: ${{ !env.TOWERLINE }}`; services, containers and reusable workflows don't run here",
+        "in .towerline/towerline.yml, an action is mapped (`actions:`), a step is left out (`skip:`) and `sudo` is " +
+        "allowed (`sudo: true`); services, containers and reusable workflows don't run here",
     );
   }
   // GitHub starts the workflows right in `.github/workflows`, not those in a folder of it.

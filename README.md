@@ -79,7 +79,8 @@ jobs:
   checks/lint: { run: pnpm lint } # a job of one command, with no workflow
 ```
 
-A job's `targets` are where the queue may give it a slot, the first with room. `local` is the only target for now, and
+A job's `targets` are where the queue may give it a slot, the first with room; its `weight` is how many slots it takes,
+so it needs a machine with that many (`{"slots": 2}`). `local` is the only target for now, and
 `towerline run --on local --job ci/x` runs a job here once whatever its settings say. A name in `jobs:` that names no
 job, or a step to skip that isn't there, is an error.
 

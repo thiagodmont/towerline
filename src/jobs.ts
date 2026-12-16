@@ -2,6 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Io } from "./cli.ts";
+import { AgentClient, ensureAgent } from "./client.ts";
+import { readConfig } from "./config.ts";
 import {
   condition,
   ExpressionFailure,
@@ -12,7 +14,9 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { type JobRouting, jobRouting, LOCAL, routingProblems } from "./routing.ts";
+import { starter } from "./launchd.ts";
+import { folder, paths } from "./paths.ts";
+import { type JobRouting, jobRouting, type KnownTarget, LOCAL, placementProblem, routingProblems } from "./routing.ts";
 import { type Background, madeFor, type Options, RUN_EXIT, runHere } from "./run.ts";
 import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
@@ -135,6 +139,12 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   }
   const sources = [workflowSource, settingsSource].map((source) => source.read(root));
   const found = sources.flatMap((s) => s.jobs);
+  // Where each may go, against the agent's targets (this machine's slots when none runs): what `run` checks first.
+  const known = await knownTargets(sys);
+  for (const job of found) {
+    const problem = job.targets.includes(LOCAL) ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
+    if (problem !== undefined) job.blockers.push(problem.slice(job.key.length + 2));
+  }
   const problems = sources.flatMap((s) => s.problems);
   if (json) {
     io.out(
@@ -271,6 +281,11 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
     return found.code;
   }
   const { root, settings, jobs: planned } = found;
+  const misplaced = await misplacement(found, options, dir, sys);
+  if (misplaced !== undefined) {
+    say(misplaced);
+    return 2;
+  }
   if (found.command !== undefined) {
     return runCommandJob(
       found.command,
@@ -392,6 +407,42 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+}
+
+/** The targets the agent has, without starting one: with none running, this machine's `local` and its slots. */
+async function knownTargets(sys: System): Promise<KnownTarget[]> {
+  const dir = folder(sys.env, sys.platform, sys.home);
+  const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
+  if (info !== undefined) return info.targets ?? [{ name: LOCAL, slots: info.slots }];
+  return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }];
+}
+
+/**
+ * Why the jobs of a plan can't be queued where they go (`placementProblem`), against the targets the agent has: asked
+ * before the first is queued, so a run never stops halfway for it. Nothing when they can, or when no agent answers
+ * (queueing says why then).
+ */
+export async function misplacement(
+  found: { settings: Settings; jobs: readonly WorkflowJob[]; command?: string },
+  options: Options,
+  dir: string,
+  sys: System,
+): Promise<string | undefined> {
+  let known: KnownTarget[];
+  try {
+    const info = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    known = info.targets ?? [{ name: LOCAL, slots: info.slots }];
+  } catch {
+    return undefined;
+  }
+  const keys = found.command === undefined ? found.jobs.map((job) => job.key) : [found.command];
+  for (const key of keys) {
+    const routing = jobRouting(found.settings.routing, key);
+    const targets = options.on === undefined ? routing.targets : [options.on];
+    const problem = placementProblem(key, targets, options.weight ?? routing.weight, known);
+    if (problem !== undefined) return problem;
+  }
+  return undefined;
 }
 
 /** A queue job's options for a job of the project: the run's, with the job's weight and targets unless it says them. */

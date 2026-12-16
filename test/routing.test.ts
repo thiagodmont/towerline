@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { jobRouting, parseRouting, type Routing, routingProblems, skipped } from "../src/routing.ts";
+import { jobRouting, parseRouting, placementProblem, type Routing, routingProblems, skipped } from "../src/routing.ts";
 
 const routing = (defaults: unknown, jobs: unknown): Routing => {
   const read = parseRouting(defaults, jobs);
@@ -91,6 +91,18 @@ describe("a project's routing", () => {
     expect(routingProblems(routing({}, { "ci/check": { run: "x" } }), known)).toEqual([
       "`jobs: ci/check` has `run:`, but .towerline/workflows/ci.yml has a job `ci/check`",
     ]);
+  });
+
+  it("places a job only on targets there are, with room for its weight", () => {
+    const known = [{ name: "local", slots: 2 }, { name: "cloud" }];
+    expect(placementProblem("ci/a", ["local"], 2, known)).toBeUndefined();
+    expect(placementProblem("ci/a", ["local", "cloud"], 5, known)).toBeUndefined();
+    expect(placementProblem("ci/a", ["local", "gpu"], 1, known)).toBe(
+      "ci/a: no target is called `gpu` (there are: local, cloud)",
+    );
+    expect(placementProblem("ci/a", ["local"], 3, known)).toBe(
+      "ci/a: its weight, 3, is more than any of its targets takes (local: 2 slots)",
+    );
   });
 
   it("skips a step by its id or its name", () => {

@@ -509,7 +509,12 @@ jobs:
   the repository's root, with its `env` and `TOWERLINE=1`): a check that has no workflow job. Named
   `<group>/<name>` as workflow jobs are, it can't take a workflow job's name.
 - **Checked against the workflows**: a name that names no job (and has no `run:`), or a step to skip that its job
-  doesn't have, is an error that names it. So renaming a job or a step can't silently drop its settings.
+  doesn't have, is an error that names it, and every `run --job` refuses until it is fixed (as an unknown key does).
+  So renaming a job or a step can't silently drop its settings.
+- **Checked before anything is queued**: each job of a run (those it needs too) against the targets the agent has: a
+  target none is called, or a weight more than its targets take, refuses the run whole, so it never stops halfway.
+  A job that needs one that doesn't run here is refused whole too. `towerline jobs` says the same, against this
+  machine's slots when no agent runs.
 - **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings.
 - **`targets` says which provider, `runs-on` which system the job needs**: a `macos-latest` job never goes to a Linux
   cloud. On `local`, `runs-on` stays a notice (› Workflow jobs).
