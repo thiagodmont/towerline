@@ -10,6 +10,11 @@ name: Release
 # The secret HOMEBREW_TAP_TOKEN is a fine-grained token that can only write the contents of thiagodmont/homebrew-tap
 # (the formula's commit). The release on this repository is made with the workflow's own token.
 #
+# npm: `towerline` and one package per target's binary (scripts/release.ts), published with npm's trusted publishing
+# (no token): only once the owner has set the repository variable NPM_PUBLISH to `true`, after making the `@towerline`
+# scope on npm and naming this workflow (release.yml) the trusted publisher of each package. A version already on npm
+# is left as it is, so a run again publishes only what is missing.
+#
 # macOS binaries are signed ad hoc (Apple silicon runs nothing unsigned), not with a Developer ID: Towerline keeps
 # nothing in the Keychain, and Homebrew doesn't need one.
 #
@@ -19,7 +24,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml", "scripts/**", "package.json", "CHANGELOG.md", "menubar/**"]
+    paths: [".github/workflows/release.yml", "scripts/**", "package.json", "CHANGELOG.md", "menubar/**", "npm/**"]
   workflow_dispatch:
 
 concurrency:
@@ -86,6 +91,13 @@ jobs:
             kill "$("$bin" agent status --json | node -p 'JSON.parse(require("fs").readFileSync(0)).agent.pid')"
           done
 
+      # The npm packages, packed as npm publishes them: tested on Linux below, published by the npm job.
+      - name: Pack the npm packages
+        run: |
+          mkdir -p dist/release/npm
+          for pkg in dist/npm/*/; do (cd "$pkg" && npm pack --silent --pack-destination ../../release/npm); done
+          ls dist/release/npm
+
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -123,6 +135,26 @@ jobs:
           out=$(bin/towerline ls --json); grep -q '"schema":1' <<<"$out"
           kill "$(bin/towerline agent status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["agent"]["pid"])')"
           cat towerline.rb
+
+      # As a user installs it from npm, on a machine without Bun: `towerline` and this platform's package, the packed
+      # tarballs (the others are optional, for other platforms, and not published yet: left out). Run through the
+      # launcher with node: its version, `ls`, and a run that starts an agent from the installed binary.
+      - name: Smoke test the npm packages
+        working-directory: ${{ runner.temp }}/release/release/npm
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if command -v bun > /dev/null; then echo "::error::bun is on this runner: the test would prove less"; exit 1; fi
+          prefix="$RUNNER_TEMP/npm"
+          npm install --prefix "$prefix" --omit=optional --no-audit --no-fund \
+            "./towerline-$VERSION.tgz" "./towerline-${{ matrix.target }}-$VERSION.tgz"
+          bin="$prefix/node_modules/.bin/towerline"
+          test "$("$bin" --version)" = "$VERSION"
+          export TOWERLINE_HOME="$RUNNER_TEMP/tl-npm"
+          out=$("$bin" ls); grep -q "no agent runs" <<<"$out"
+          set +e; "$bin" run -- sh -c 'exit 4'; code=$?; set -e
+          test "$code" = 4
+          kill "$("$bin" agent status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["agent"]["pid"])')"
 
   publish:
     needs: [build, linux]
@@ -215,3 +247,32 @@ jobs:
           git -C "$tap" -c user.name="towerline release" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "towerline $VERSION"
           git -C "$tap" push --quiet origin HEAD:main
+
+  npm:
+    needs: [build, linux, publish]
+    if: github.event_name == 'push' && vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm's trusted publishing, and the packages' provenance
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      # Trusted publishing needs npm 11.5 or later: Node 24's.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Each target's package first, then `towerline`, which names them: it never points at one that isn't there.
+      - name: Publish the npm packages
+        working-directory: ${{ runner.temp }}/release/release/npm
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          for tgz in towerline-*-"$VERSION".tgz "towerline-$VERSION.tgz"; do
+            name=$(tar -xOzf "$tgz" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
+            if npm view "$name@$VERSION" version > /dev/null 2>&1; then echo "$name@$VERSION is on npm already"; continue; fi
+            npm publish "$tgz" --access public --provenance
+          done
