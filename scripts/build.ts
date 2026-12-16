@@ -3,11 +3,30 @@
  * formula and the release notes. `pnpm build:release`; the release workflow runs it.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { $ } from "bun";
 import pkg from "../package.json" with { type: "json" };
-import { archive, checksums, formula, notes, TARGETS, type Target } from "./release.ts";
+import {
+  archive,
+  checksums,
+  formula,
+  notes,
+  npmMain,
+  npmPackage,
+  npmPlatform,
+  TARGETS,
+  type Target,
+} from "./release.ts";
 
 const root = join(import.meta.dir, "..");
 const dist = join(root, "dist");
@@ -54,11 +73,24 @@ for (const target of TARGETS) {
     files.push("towerline-menubar");
   }
   for (const name of files) utimesSync(join(dir, name), epoch, epoch);
+  // Its npm package: the same files, and its package.json (the release workflow packs and publishes it).
+  const npm = join(dist, "npm", npmPackage(target).replace("/", "-").replace(/^@/, ""));
+  mkdirSync(npm, { recursive: true });
+  for (const name of files) copyFileSync(join(dir, name), join(npm, name));
+  writeFileSync(join(npm, "package.json"), `${JSON.stringify(npmPlatform(version, target), null, 2)}\n`);
   const file = join(dist, "release", archive(version, target));
   await $`tar --format ustar ${owner} -cf - -C ${dir} ${files} | gzip -n -9 > ${file}`;
   sums[target] = new Bun.CryptoHasher("sha256").update(readFileSync(file)).digest("hex");
   console.log(`${archive(version, target)}  ${sums[target]}`);
 }
+// `towerline` on npm: the launcher, which runs the binary of the target's package npm installed beside it.
+const main = join(dist, "npm", "towerline");
+mkdirSync(join(main, "bin"), { recursive: true });
+copyFileSync(join(root, "npm", "towerline.js"), join(main, "bin", "towerline.js"));
+chmodSync(join(main, "bin", "towerline.js"), 0o755);
+copyFileSync(join(root, "LICENSE"), join(main, "LICENSE"));
+copyFileSync(join(root, "README.md"), join(main, "README.md"));
+writeFileSync(join(main, "package.json"), `${JSON.stringify(npmMain(version, pkg.description), null, 2)}\n`);
 writeFileSync(join(dist, "release", "checksums.txt"), checksums(version, sums));
 writeFileSync(join(dist, "release", "towerline.rb"), formula(version, sums));
 writeFileSync(join(dist, "notes.md"), releaseNotes);

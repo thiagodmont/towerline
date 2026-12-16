@@ -1,8 +1,20 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
-import { archive, checksums, download, formula, notes, TARGETS, type Target } from "../scripts/release.ts";
+import {
+  archive,
+  checksums,
+  download,
+  formula,
+  notes,
+  npmMain,
+  npmPackage,
+  npmPlatform,
+  TARGETS,
+  type Target,
+} from "../scripts/release.ts";
 
 const sums = Object.fromEntries(TARGETS.map((t, i) => [t, String(i).repeat(64)])) as Record<Target, string>;
 
@@ -43,4 +55,68 @@ describe("a release", () => {
     // Written for people: they name a command, not only the install line every release gets.
     expect(notes(changelog, pkg.version).split("\n\nInstall:")[0]).toMatch(/`towerline [a-z]+/);
   });
+});
+
+describe("on npm", () => {
+  it("is `towerline`, whose launcher runs the binary of one optional package per target", () => {
+    const main = npmMain("0.8.0", "One queue");
+    expect(main).toMatchObject({ name: "towerline", version: "0.8.0", bin: { towerline: "bin/towerline.js" } });
+    expect(main.optionalDependencies).toEqual({
+      "@towerline/darwin-arm64": "0.8.0",
+      "@towerline/darwin-x64": "0.8.0",
+      "@towerline/linux-arm64": "0.8.0",
+      "@towerline/linux-x64": "0.8.0",
+    });
+    expect(npmPlatform("0.8.0", "darwin-arm64")).toMatchObject({
+      name: npmPackage("darwin-arm64"),
+      os: ["darwin"],
+      cpu: ["arm64"],
+      files: ["towerline", "towerline-menubar", "LICENSE"],
+    });
+    expect(npmPlatform("0.8.0", "linux-x64")).toMatchObject({
+      os: ["linux"],
+      cpu: ["x64"],
+      files: ["towerline", "LICENSE"],
+    });
+  });
+
+  const node = Bun.which("node");
+  it.skipIf(node === null)(
+    "runs the binary as itself: its arguments, exit code and signals; says when there is none",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "tl-npm-"));
+      try {
+        const bin = join(dir, "node_modules", "towerline", "bin");
+        mkdirSync(bin, { recursive: true });
+        cpSync(join(import.meta.dir, "..", "npm", "towerline.js"), join(bin, "towerline.js"));
+        const launcher = join(bin, "towerline.js");
+        const run = (...args: string[]) =>
+          Bun.spawn([node as string, launcher, ...args], { stdout: "pipe", stderr: "pipe" });
+        // No package for this platform: said, and 125 (Towerline failed).
+        const none = run("--version");
+        expect(await none.exited).toBe(125);
+        expect(await new Response(none.stderr).text()).toContain(`no binary for ${process.platform}-${process.arch}`);
+        // A binary that says its arguments, exits with the code it is given, and says the signal it got.
+        const pkg = join(dir, "node_modules", "@towerline", `${process.platform}-${process.arch}`);
+        mkdirSync(pkg, { recursive: true });
+        writeFileSync(
+          join(pkg, "towerline"),
+          '#!/bin/sh\ntrap \'echo "got TERM"; exit 7\' TERM\necho "args: $*"\nif [ "$1" = wait ]; then while :; do sleep 0.05; done; fi\nexit "$1"\n',
+        );
+        chmodSync(join(pkg, "towerline"), 0o755);
+        const ran = run("3", "two words");
+        expect(await ran.exited).toBe(3);
+        expect(await new Response(ran.stdout).text()).toBe("args: 3 two words\n");
+        // SIGTERM passed on: the binary hears it and says how it ended.
+        const waiting = run("wait");
+        const out = waiting.stdout.getReader();
+        await out.read();
+        waiting.kill("SIGTERM");
+        expect(await waiting.exited).toBe(7);
+        expect(new TextDecoder().decode((await out.read()).value)).toBe("got TERM\n");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

@@ -620,7 +620,11 @@ job, its log and a cancel. What it shows and what its items do are the CLI's.
 
 TypeScript on Bun, compiled to a standalone binary for each platform (`bun build --compile`). Bun has SQLite and a
 Unix-socket HTTP server built in, so the binary has no dependencies. Released to GitHub Releases and a Homebrew tap
-by a tag (`.github/workflows/release.yml`); npm later, which needs a package for each platform's binary.
+by a tag (`.github/workflows/release.yml`), and to npm: `towerline`, whose launcher (`npm/towerline.js`, run by node)
+runs the binary of one package per platform (`@towerline/darwin-arm64`…), each an optional dependency npm installs
+only where it runs, as esbuild and Biome ship theirs. The launcher keeps `towerline run`'s behaviour: the binary's
+exit code, SIGTERM and SIGHUP passed on, Ctrl-C left to the terminal; the agent starts from the binary's own path,
+which an upgrade keeps. Published with npm's trusted publishing once the owner has set it up (`NPM_PUBLISH`).
 
 Homebrew runs the binary from its version's folder, which the next upgrade deletes: the agent and its launchd service
 are started from Homebrew's lasting link to it (`…/opt/towerline/bin/towerline`) instead, and an agent restarts into
