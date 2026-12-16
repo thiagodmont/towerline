@@ -15,7 +15,7 @@ import {
   ticks,
   timeline,
 } from "../src/pages.ts";
-import { signalsView } from "../src/signals.ts";
+import { type Signal, signalsView } from "../src/signals.ts";
 import { lsView, statusView } from "../src/views.ts";
 import { history, historyAt, info, jobs, passed, signalJobs, signalsAt } from "./fixtures/jobs.ts";
 
@@ -210,6 +210,11 @@ describe("the queue page", () => {
     expect(page).toContain(
       '<a href="#/runs/j1"><rect class="job p1 passed" x="250.0" y="0" width="250.0" height="20">',
     );
+    // A job of two lanes: a box in each, both in its link.
+    expect(page).toContain(
+      '<a href="#/runs/j2"><rect class="job p0 failed" x="500.0" y="0" width="250.0" height="20">',
+    );
+    expect(page).toMatch(/<a href="#\/runs\/j2">(<rect [^>]*><title>[^<]*<\/title><\/rect>){2}<\/a>/);
     expect(page).toContain('class="job p0 failed" x="500.0" y="24"');
     expect(page).toContain("<title>web › e2e: passed, ran 60 min 0 s</title>");
     expect(page).not.toContain("<script>");
@@ -236,8 +241,21 @@ describe("the queue page", () => {
     expect(ticks(0, 3 * 24 * H)).toHaveLength(6);
     expect(ticks(0, 7 * 24 * H)).toHaveLength(7);
     // On the round times of the zone: 5 h 30 ahead, its hours fall at :30 of UTC's; 5 h behind, its midnight at 05:00.
-    expect(ticks(0, 6 * H, 5.5 * H)).toEqual([0.5, 1.5, 2.5, 3.5, 4.5, 5.5].map((h) => h * H));
-    expect(ticks(0, 7 * 24 * H, -5 * H)[0]).toBe(5 * H);
+    expect(ticks(0, 6 * H, () => 5.5 * H)).toEqual([0.5, 1.5, 2.5, 3.5, 4.5, 5.5].map((h) => h * H));
+    expect(ticks(0, 7 * 24 * H, () => -5 * H)[0]).toBe(5 * H);
+  });
+
+  it("keeps its ticks on local round times when the clock changes in between", () => {
+    // 4 h behind UTC until day 3 at 06:00 UTC (02:00 there), 5 h behind after: every midnight there.
+    const change = 3 * 24 * H + 6 * H;
+    const offset = (at: number) => (at < change ? -4 * H : -5 * H);
+    expect(ticks(0, 7 * 24 * H, offset)).toEqual([4, 28, 52, 76, 101, 125, 149].map((h) => h * H));
+    // Back the other way: 5 h behind, then 4 h; 3 hours apart, each tick on a local hour that is a multiple of 3.
+    const spring = (at: number) => (at < 7 * H ? -5 * H : -4 * H);
+    expect(ticks(0, 24 * H, spring)).toEqual([2, 5, 7, 10, 13, 16, 19, 22].map((h) => h * H));
+    // The hour the clock goes back over has its ticks both times: 15 minutes apart, with no gap.
+    const back = (at: number) => (at < 6 * H ? -4 * H : -5 * H);
+    expect(ticks(5.25 * H, 7.25 * H, back)).toEqual([5.25, 5.5, 5.75, 6, 6.25, 6.5, 6.75, 7].map((h) => h * H));
   });
 });
 
@@ -285,9 +303,32 @@ describe("the signals page", () => {
     expect(page).toContain("another slot, or a lower weight, may help");
     expect(page).toContain('<a href="#/?project=web&amp;name=e2e&amp;state=failed&amp;since=7d">web › e2e</a>');
     expect(page).toContain("<code>towerline history --project web --name e2e --state failed --since 7d</code>");
+    expect(page).toContain("<h3>waiting for a lock: 12 min over 1 run</h3>");
+    expect(page).toContain('<a href="#/?project=cli&amp;name=test&amp;since=7d">cli › test</a>');
+    expect(page).toContain("<code>towerline history --project cli --name test --since 7d</code>");
     expect(page).toContain("<h3>No sign of</h3>");
     expect(page).toContain("<li>the same commit passed again: 1 run, 8 min</li>");
     expect(page).toContain("<li>canceled after half the usual time or more</li>");
+  });
+
+  it("leads a signal of several states to their runs, and says when the machine's load wasn't read", () => {
+    const view = signalsView(signalJobs, signalsAt, { stretch: WEEK });
+    const [slot, , flaky] = view.signals as [Signal, Signal, Signal];
+    const page = signalsPage(
+      {
+        ...view,
+        signals: [
+          { ...slot, load: null },
+          { ...flaky, kind: "canceled-late" },
+        ],
+      },
+      { since: "7d" },
+      [],
+    ).text;
+    expect(page).toContain("how busy the machine was while they waited isn&#39;t known");
+    expect(page).toContain(
+      '<a href="#/?project=web&amp;name=e2e&amp;state=canceled%2Creplaced&amp;since=7d">web › e2e</a>',
+    );
   });
 
   it("says when nothing ended, or no signal shows", () => {

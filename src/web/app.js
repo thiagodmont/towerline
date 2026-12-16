@@ -48,9 +48,12 @@ async function show(force = false) {
   for (const link of document.querySelectorAll("nav a")) {
     link.classList.toggle("here", run === null && link.dataset.page === page);
   }
+  // A newer route may be asked meanwhile: then this answer is old, and that one shows.
+  const asked = location.hash;
   try {
     const res = await ask(api);
     const body = await res.text();
+    if (location.hash !== asked) return;
     if (res.status === 401) {
       note.textContent = "";
       view.textContent = body;
@@ -64,6 +67,7 @@ async function show(force = false) {
       wire();
     }
   } catch {
+    if (location.hash !== asked) return;
     note.textContent = "the agent doesn't answer: is it running?";
   }
   follow(run === null ? null : run[1]);

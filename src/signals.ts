@@ -248,8 +248,10 @@ export function shellWord(word: string): string {
   return /^[A-Za-z0-9_./:@%+=,-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
-/** How busy the machine was while jobs waited for a slot, and what that says. */
-export function loadText(load: number): string {
+/** How busy the machine was while jobs waited for a slot, and what that says; or that it isn't known. */
+export function loadText(load: number | null): string {
+  if (load === null)
+    return "how busy the machine was while they waited isn't known: agents read it from 0.6.0, and it wasn't read for most of that time";
   return load < IDLE_LOAD
     ? `the machine was ${Math.round(load * 100)}% busy while they waited: another slot, or a lower weight, may help`
     : `the machine was ${Math.round(load * 100)}% busy while they waited: it had little to spare for another slot`;
@@ -267,7 +269,7 @@ export function signalsText(view: SignalsView): string {
   const lines = [`in the last ${stretch}: ${time(view.ranMs)} run; a signal shows from ${time(view.minMs)}`];
   for (const signal of view.signals.filter((s) => s.shown)) {
     lines.push("", `${TITLES[signal.kind]}: ${time(signal.ms)} over ${signal.runs} run${signal.runs === 1 ? "" : "s"}`);
-    if (signal.load !== null) lines.push(`  ${loadText(signal.load)}`);
+    if (signal.kind === "slot-wait") lines.push(`  ${loadText(signal.load)}`);
     const cells = signal.rows.map((row) => [
       time(row.ms),
       title(row),

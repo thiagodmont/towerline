@@ -257,6 +257,16 @@ describe("in words", () => {
     );
   });
 
+  it("says when how busy the machine was isn't known", () => {
+    const holder = job({ project: "api", name: "unit", ago: 60 * MIN, ran: 59 * MIN });
+    const text = signalsText(
+      signalsView([holder, job({ ago: 30 * MIN, waited: 11 * MIN })], NOW, { stretch: 90 * MIN }),
+    );
+    expect(text).toContain(
+      "waiting for a slot: 11 min over 1 run\n  how busy the machine was while they waited isn't known: agents read it from 0.6.0",
+    );
+  });
+
   it("says when nothing ran", () => {
     expect(signalsText(signalsView([], NOW, { stretch: DAY }))).toBe("no job ended in the last 1 day\n");
   });

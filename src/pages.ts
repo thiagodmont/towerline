@@ -101,6 +101,7 @@ function madeFor(job: { branch: string | null; pr: { number: number } | null; co
 export interface RunsFilter {
   project?: string;
   name?: string;
+  /** A state, or several with commas (`canceled,replaced`). */
   state?: string;
   /** `--since`'s words: `24h`, `7d`, `30d`. */
   since: string;
@@ -142,7 +143,9 @@ ${
 <form class="filters" data-route="/">
 <label>project <select name="project">${option("", filter.project, "any")}${projects.map((name) => option(name, filter.project))}</select></label>
 <label>job <input name="name" value="${filter.name ?? ""}" placeholder="any"></label>
-<label>state <select name="state">${option("", filter.state, "any")}${STATE_CHOICES.map((s) => option(s, filter.state))}</select></label>
+<label>state <select name="state">${option("", filter.state, "any")}${STATE_CHOICES.map((s) => option(s, filter.state))}${
+    filter.state?.includes(",") ? option(filter.state, filter.state, filter.state.split(",").join(" or ")) : ""
+  }</select></label>
 <label>since <select name="since">${SINCE_CHOICES.map((s) => option(s, filter.since))}</select></label>
 <button>Show</button>
 </form>
@@ -304,11 +307,15 @@ function stretchForm(
 </form>`;
 }
 
+/** How far ahead of UTC a time zone is at a time, in ms. */
+export type Offset = (at: number) => number;
+
 /**
  * The ticks of a time axis over [from, to): 15 minutes apart up to 2 hours, then 1, 3, 12 and 24 hours; on round
- * times of the time zone `offset` ms ahead of UTC (local midnight, not UTC's).
+ * times of the time zone `offset` says (local midnight, not UTC's), each at its own offset (a summer time starting
+ * or ending in between moves the ticks after it).
  */
-export function ticks(from: number, to: number, offset = 0): number[] {
+export function ticks(from: number, to: number, offset: Offset = () => 0): number[] {
   const span = to - from;
   const hour = 3600_000;
   const every =
@@ -321,8 +328,22 @@ export function ticks(from: number, to: number, offset = 0): number[] {
           : span <= 3 * 24 * hour
             ? 12 * hour
             : 24 * hour;
+  // The first round time from `after`, at the offset of then; if the clock changes before it, the first from the
+  // change (found to the ms), at its new offset.
+  const next = (after: number): number => {
+    const before = offset(after);
+    const t = Math.ceil((after + before) / every) * every - before;
+    if (offset(t) === before) return t;
+    let [lo, hi] = [after, t];
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (offset(mid) === before) lo = mid;
+      else hi = mid;
+    }
+    return next(hi);
+  };
   const out: number[] = [];
-  for (let t = Math.ceil((from + offset) / every) * every - offset; t < to; t += every) out.push(t);
+  for (let t = next(from); t < to; t = next(t + 1)) out.push(t);
   return out;
 }
 
@@ -343,7 +364,7 @@ export function queuePage(
   filter: { project?: string; since: string },
   projects: readonly string[],
   label: (ms: number) => string,
-  offset = 0,
+  offset: Offset = () => 0,
 ): Html {
   const x = (ms: number) => ((Math.min(Math.max(ms, from), to) - from) / (to - from)) * WIDTH;
   const axis = (top: number) =>
@@ -458,7 +479,7 @@ export function signalsPage(
     return route("/", {
       project: row.project,
       name: row.name,
-      state: states?.length === 1 ? states[0] : undefined,
+      state: states?.join(","),
       since: filter.since,
     });
   };
@@ -472,7 +493,7 @@ ${
     ? html`<p>No signal shows.</p>`
     : shown.map(
         (s) => html`<h3>${TITLES[s.kind]}: ${signalTime(s.ms)} over ${s.runs} run${s.runs === 1 ? "" : "s"}</h3>
-${s.load === null ? "" : html`<p>${loadText(s.load)}</p>`}
+${s.kind === "slot-wait" ? html`<p>${loadText(s.load)}</p>` : ""}
 <table><tbody>${s.rows.map(
           (row) =>
             html`<tr><td>${signalTime(row.ms)}</td><td><a href="${runsOf(s, row)}">${title(row)}</a></td><td>${row.runs} run${

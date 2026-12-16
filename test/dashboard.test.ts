@@ -14,6 +14,7 @@ import {
   zoneOffset,
 } from "../src/dashboard.ts";
 import type { Job, JobState } from "../src/model.ts";
+import { ticks } from "../src/pages.ts";
 import { lsView } from "../src/views.ts";
 import { history, historyAt, info, passed } from "./fixtures/jobs.ts";
 
@@ -180,6 +181,11 @@ describe("the dashboard's server", () => {
     const odd = await (await serve(ask("/api/runs?since=2w&state=done"), source(), ACCESS, PORT)).text();
     expect(odd).toContain('<option value="7d" selected>7d</option>');
     expect(odd).toContain('<select name="state"><option value="" selected>any</option>');
+    // Several states, with commas: those it knows, each once.
+    const ended = await (await serve(ask("/api/runs?state=passed,failed,done,passed"), source(), ACCESS, PORT)).text();
+    expect(ended).toContain('<option value="passed,failed" selected>passed or failed</option>');
+    expect(ended).toContain('<span class="badge failed">failed (exit 1)</span>');
+    expect(ended).toContain('<span class="badge passed">passed</span>');
   });
 
   it("gives a run's page: what it is, its estimate, its lock wait, and what ran meanwhile", async () => {
@@ -259,6 +265,27 @@ describe("a time zone", () => {
     expect(zoneOffset(winter, "America/New_York")).toBe(-5 * 3600_000);
     expect(zoneOffset(summer, "America/New_York")).toBe(-4 * 3600_000);
     expect(Number.isInteger(zoneOffset(winter))).toBe(true);
+  });
+
+  it("puts the queue's ticks on its midnights over a week its clock goes back in", () => {
+    const from = Date.UTC(2026, 9, 29, 12);
+    const at = ticks(from, from + 7 * 24 * 3600_000, (ms) => zoneOffset(ms, "America/New_York"));
+    const local = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      hourCycle: "h23",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    expect(at.map((ms) => local.format(ms))).toEqual([
+      "30, 00:00",
+      "31, 00:00",
+      "1, 00:00",
+      "2, 00:00",
+      "3, 00:00",
+      "4, 00:00",
+      "5, 00:00",
+    ]);
   });
 });
 

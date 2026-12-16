@@ -395,6 +395,7 @@ saved. `towerline signals [--project P] [--since 7d] [--json]` finds them in the
 - **Waiting for a slot**: the time jobs waited while something ran on their target, by project and job. With the
   machine's load read for most of that time (agents from 0.6.0), it says how busy the machine was meanwhile, by the time
   each job waited: under 50%, another slot or a lower weight may help; from 50%, the machine had little to spare.
+  Otherwise it says that isn't known.
 - **Waiting for a lock**: the same, for a job that names a lock while a job holding one of them ran. Its wait counts
   here, not for a slot, though slots may have been full too: no slot helps it.
 - A wait counts for a job that started (one canceled while it waited cost no run), from 1 s. One with nothing running on
@@ -499,13 +500,13 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   page's script, which asks again every 3 s while the tab is seen. The page, its script and style are built into the
   binary; the agent reads its own state for the pages, and no file but a job's log.
 - **Runs**: what runs and waits (with when it ends or starts), then the jobs that ended, newest first (200 at most), by
-  project, job, state and stretch (24 hours, 7 or 30 days), with the passed runs' p50, p90 and slowest.
+  project, job, state (or several, as a signal's link asks: `canceled,replaced`) and stretch (24 hours, 7 or 30 days), with the passed runs' p50, p90 and slowest.
 - **A run**: what it is (the fields of `status`), its wait then its run on one scale, what ran on its target while it
   waited (Towerline doesn't say which held it back), and its log, followed while it runs: its last 64 KB first, then
   what it adds. Only a log in the logs folder is read (`GET /v1/jobs/{id}/log` on the socket says the same).
 - **The queue**: each target's slots as lanes over a stretch (1 hour to 7 days, a day by default), each job that ran on
-  as many lanes as its weight takes, a link to it, coloured by project; the times along them (in the agent's time zone),
-  and below them how many jobs waited at once. Jobs don't say which slot they had: each is laid on the first lanes free
+  as many lanes as its weight takes, a link to it, coloured by project; the times along them (on the round times of the
+  agent's time zone, a change of its clock in between included), and below them how many jobs waited at once. Jobs don't say which slot they had: each is laid on the first lanes free
   when it started, which is what slots are in all but name. More ran at once than the slots now (they were more then)
   takes more lanes.
 - **Performance**: `stats` as a table (runs, share passed, p50, p90, median wait, slowest, CPU p95, peak memory and

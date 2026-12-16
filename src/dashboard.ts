@@ -212,12 +212,14 @@ function projectsOf(jobs: readonly Job[]): string[] {
 
 function runs(query: URLSearchParams, source: DashboardSource, now: number): string {
   const { ms, ...stretch } = stretchOf(query, "7d");
+  // One state, or several with commas (`canceled,replaced`); any that isn't one is left out.
+  const states = [
+    ...new Set((query.get("state") ?? "").split(",").filter((s) => (STATE_CHOICES as readonly string[]).includes(s))),
+  ];
   const filter = {
     ...stretch,
     ...(query.get("name") ? { name: query.get("name") as string } : {}),
-    ...((STATE_CHOICES as readonly string[]).includes(query.get("state") ?? "")
-      ? { state: query.get("state") as string }
-      : {}),
+    ...(states.length === 0 ? {} : { state: states.join(",") }),
   };
   const jobs = source.queue.history(readSince(now, ms));
   const view = historyView(jobs, now, {
@@ -225,7 +227,7 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number): str
     limit: 200,
     ...(filter.project === undefined ? {} : { project: filter.project }),
     ...(filter.name === undefined ? {} : { name: filter.name }),
-    ...(filter.state === undefined ? {} : { states: [filter.state] }),
+    ...(states.length === 0 ? {} : { states }),
   });
   return runsPage(source.ls(now), view, filter, projectsOf(jobs), now).text;
 }
@@ -251,7 +253,7 @@ function queue(query: URLSearchParams, source: DashboardSource, now: number): st
     filter,
     projectsOf(jobs),
     (t) => format.format(t),
-    zoneOffset(from, source.timeZone),
+    (at) => zoneOffset(at, source.timeZone),
   ).text;
 }
 
