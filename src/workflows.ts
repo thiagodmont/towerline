@@ -53,7 +53,7 @@ export interface WorkflowJob {
   notes: string[];
 }
 
-/** A job's steps, by what names them: each one's `id`, else its `name` (what `skip:` takes). */
+/** A job's steps, by what names them: each one's `id` and its `name`, those it has (either is what `skip:` takes). */
 export function stepNames(job: WorkflowJob): string[] {
   const steps = job.token.find("steps");
   if (steps === undefined || !isSequence(steps)) return [];

@@ -492,7 +492,7 @@ run, in `.towerline/towerline.yml`; the queue gives it the first of those with r
 ```yaml
 defaults: { targets: [local] } # every job's, under its own
 jobs:
-  ci/check: { targets: [local, github], weight: 2 } # the first with room
+  ci/check: { targets: [local, github], weight: 2 } # the first with room (github: the first cloud target, to come)
   ci/e2e: { env: { DATABASE_URL: postgres://localhost/e2e }, skip: [upload-report] }
   ci/database: { sudo: true } # its steps may run `sudo`
   checks/lint: { run: pnpm lint } # a job of the settings: one command, no workflow

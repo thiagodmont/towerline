@@ -14,7 +14,12 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
-const sys = (cwd = repo): System => ({ ...realSystem(), cwd });
+// Its own Towerline folder (no agent, no config): never this machine's.
+const sys = (cwd = repo): System => ({
+  ...realSystem(),
+  cwd,
+  env: { ...process.env, TOWERLINE_HOME: join(repo, ".tl") },
+});
 
 async function towerline(at: System, ...args: string[]) {
   const said = { out: "", err: "" };
@@ -140,6 +145,19 @@ describe("towerline import", () => {
     expect(broken.code).toBe(0);
     expect(broken.err).toContain("unknown key");
     expect(broken.out).toBe("other/o  runs here\n");
+  });
+
+  it("says, as towerline jobs does, where its jobs can't go and what the settings say wrong of them", async () => {
+    github("ci.yml", CI);
+    mkdirSync(join(repo, ".towerline"), { recursive: true });
+    writeFileSync(
+      join(repo, ".towerline", "towerline.yml"),
+      "jobs:\n  ci/check: { weight: 4 }\n  ci/deploy: { skip: [nope] }\n",
+    );
+    const said = await towerline(sys(), "import", ".github/workflows/ci.yml");
+    expect(said.code).toBe(0);
+    expect(said.out).toContain("ci/check   can't run here: its weight, 4, is more than any of its targets takes");
+    expect(said.err).toContain("`jobs: ci/deploy: skip`: .towerline/workflows/ci.yml's `ci/deploy` has no step `nope`");
   });
 
   it("says what is wrong: usage, no repository, no file, not a workflow, one that is there already", async () => {

@@ -183,8 +183,9 @@ export async function runSteps(
       const contexts = (): Record<string, Value> => ({
         ...jobScope,
         job: { status },
-        // The settings' env last, as in the step's own environment: `${{ env.X }}` is what `$X` is.
-        env: { TOWERLINE: "1", ...env, ...added, ...routing.env },
+        // The settings' env last, as in the step's own environment: `${{ env.X }}` is what `$X` is. `TOWERLINE` is
+        // Towerline's, over all of them.
+        env: { ...env, ...added, ...routing.env, TOWERLINE: "1" },
         steps: stepsContext as unknown as Value,
       });
       const uses = literal(field(step, "uses"));
@@ -205,6 +206,11 @@ export async function runSteps(
       const where = `step ${i + 1} of ${all.length}, ${label}`;
       const ended: StepEnded = { outcome: "skipped", conclusion: "skipped", outputs: {} };
       stepsContext[id] = ended;
+      // Left out by the settings before anything of it is read: its `if` too.
+      if (skipped(routing.skip, { id: literal(field(step, "id")), name: literal(field(step, "name")) })) {
+        say(`${where}: skipped: towerline.yml says to (\`skip\`)`);
+        continue;
+      }
       let go: boolean;
       try {
         go = stopped === undefined && truthy(evaluate(condition(ifOf(field(step, "if"))), scopeWith(contexts())));
@@ -217,10 +223,6 @@ export async function runSteps(
         continue;
       }
       if (!go) continue;
-      if (skipped(routing.skip, { id: literal(field(step, "id")), name: literal(field(step, "name")) })) {
-        say(`${where}: skipped: towerline.yml says to (\`skip\`)`);
-        continue;
-      }
       if (deadline !== undefined && Date.now() >= deadline) {
         say(`${where}: not run: the job's timeout-minutes passed`);
         ended.outcome = ended.conclusion = "failure";
@@ -240,7 +242,7 @@ export async function runSteps(
               field(step, "with"),
               scopeWith({
                 ...contexts(),
-                env: { ...(contexts().env as Record<string, Value>), ...stepEnv, ...routing.env },
+                env: { ...(contexts().env as Record<string, Value>), ...stepEnv, ...routing.env, TOWERLINE: "1" },
               }),
             ),
           );

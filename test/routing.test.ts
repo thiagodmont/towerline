@@ -49,6 +49,12 @@ describe("a project's routing", () => {
     expect(wrong({}, { "ci/x": { targets: ["local"], bogus: 1 } })).toContain("`jobs: ci/x: bogus`: unknown key");
   });
 
+  it("takes any variable's name, `__proto__` too", () => {
+    const r = routing({ env: JSON.parse('{"__proto__": "x", "A": 1}') }, {});
+    expect(Object.keys(r.defaults.env ?? {})).toEqual(["__proto__", "A"]);
+    expect(Object.hasOwn(jobRouting(r, "ci/a").env, "__proto__")).toBe(true);
+  });
+
   it("gives a job its own settings over the defaults, over Towerline's", () => {
     const r = routing(
       { targets: ["local", "cloud"], env: { A: "d", B: "d" }, sudo: true },

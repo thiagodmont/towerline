@@ -57,7 +57,7 @@ export function parseRouting(defaults: unknown, jobs: unknown): Routing | string
     const job = readJob(`jobs: ${key}`, given, JOB_KEYS);
     if (typeof job === "string") return job;
     if (job.run !== undefined && (job.skip !== undefined || job.sudo !== undefined)) {
-      return `\`jobs: ${key}\`: \`skip\` and \`sudo\` are a workflow job's steps': a \`run:\` job has none`;
+      return `\`jobs: ${key}\`: \`skip\` and \`sudo\` are for a workflow job's steps, and a \`run:\` job has none`;
     }
     routing.jobs[key] = job;
   }
@@ -81,14 +81,15 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
       job.weight = value;
     } else if (key === "env") {
       if (!isMapping(value)) return `${at} maps a variable's name to its value`;
-      const env: Record<string, string> = {};
+      const env: [string, string][] = [];
       for (const [name, said] of Object.entries(value)) {
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return `${at}: \`${name}\` isn't a variable's name`;
         if (!["string", "number", "boolean"].includes(typeof said))
           return `${at}: \`${name}\` is a string, a number or true/false`;
-        env[name] = String(said);
+        env.push([name, String(said)]);
       }
-      job.env = env;
+      // Made at once, each its own property: `__proto__` is a variable like any other.
+      job.env = Object.fromEntries(env);
     } else if (key === "skip") {
       if (!isNames(value)) return `${at} is a list of steps, by their \`id\` or \`name\``;
       job.skip = value;

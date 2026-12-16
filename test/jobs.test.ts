@@ -499,10 +499,12 @@ jobs:
     runs-on: x
     steps:
       - id: secret
+        if: \${{ fromJSON('not json') }}
         run: echo \${{ secrets.TOKEN }}
       - name: Root
         run: sudo sh -c 'echo "as root" > sudo'
-      - run: echo done > done
+      - if: \${{ env.TOWERLINE }}
+        run: echo done > done
 `,
       "s.yml",
     );
@@ -514,7 +516,8 @@ jobs:
     const listed = await towerline(sys, "jobs");
     expect(listed.out).toContain("s/s  can't run here: the secret `TOKEN`");
     expect(listed.out).toContain("step 2 runs `sudo`, which Towerline refuses");
-    settings("jobs:\n  s/s: { skip: [secret], sudo: true }\n");
+    // Left out before its `if` is read: one that can't be read fails nothing. TOWERLINE stays Towerline's.
+    settings("jobs:\n  s/s: { skip: [secret], sudo: true, env: { TOWERLINE: '' } }\n");
     const allowed = await towerline(sys, "jobs");
     expect(allowed.out).toBe("s/s  runs here · step 2 runs `sudo` (towerline.yml allows it)\n");
     const ran = await towerline(sys, "run", "--job", "s/s");

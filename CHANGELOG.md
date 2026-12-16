@@ -16,8 +16,9 @@ Each release's notes are its section here; the release workflow publishes them.
 - `towerline jobs [--json]`: the project's jobs, where each may run, and whether it runs here.
 - Routing in `.towerline/towerline.yml`: `defaults:` and `jobs:` say each job's `targets` (the queue gives it the
   first with room), `weight`, `env`, the steps to `skip` (by id or name), and whether its steps may run `sudo`. A name
-  with `run:` is a one-command job. A name that names no job, or a step that isn't there, is an error.
-  `towerline run --on TARGET` runs a job on a target this once.
+  with `run:` is a one-command job. A name that names no job and has no `run:`, or a step that isn't there, is an error.
+  `towerline run --on TARGET` runs a job on a target this once, over its settings' targets (`local`, the only one until
+  the first cloud target).
 - `towerline import <workflow file>` copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows`, lists
   its jobs and what keeps each from running here, and, for one in `.github/workflows`, says to remove the original
   once its jobs run here. It never overwrites a workflow, and copies none GitHub's parser refuses.

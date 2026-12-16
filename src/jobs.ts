@@ -97,7 +97,7 @@ export const settingsSource: JobSource = {
 };
 
 /** What is wrong in the settings' `jobs:`, given the workflows there are (`routingProblems`), each said with the file. */
-function settingsProblems(settings: Settings, workflows: readonly Workflow[]): string[] {
+export function settingsProblems(settings: Settings, workflows: readonly Workflow[]): string[] {
   const known = workflows.flatMap((w) => w.jobs.map((job) => ({ key: job.key, file: w.file, steps: stepNames(job) })));
   const broken = workflows.filter((w) => w.errors.length > 0).map((w) => w.name);
   return routingProblems(settings.routing, known, broken).map((problem) => `${SETTINGS_FILE}: ${problem}`);
@@ -139,12 +139,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   }
   const sources = [workflowSource, settingsSource].map((source) => source.read(root));
   const found = sources.flatMap((s) => s.jobs);
-  // Where each may go, against the agent's targets (this machine's slots when none runs): what `run` checks first.
-  const known = await knownTargets(sys);
-  for (const job of found) {
-    const problem = job.targets.includes(LOCAL) ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
-    if (problem !== undefined) job.blockers.push(problem.slice(job.key.length + 2));
-  }
+  await placeJobs(found, sys);
   const problems = sources.flatMap((s) => s.problems);
   if (json) {
     io.out(
@@ -406,6 +401,18 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
     return failed ?? 0;
   } finally {
     rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Says, as a blocker, where a job can't go against the agent's targets (this machine's slots when none runs): what
+ * `run` checks before it queues anything, so a listing never says "runs here" of a job a run refuses.
+ */
+export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<void> {
+  const known = await knownTargets(sys);
+  for (const job of found) {
+    const problem = job.targets.includes(LOCAL) ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
+    if (problem !== undefined) job.blockers.push(problem.slice(job.key.length + 2));
   }
 }
 

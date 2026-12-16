@@ -1,7 +1,7 @@
 import { constants, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import type { Io } from "./cli.ts";
-import { listJobs, projectJob } from "./jobs.ts";
+import { listJobs, placeJobs, projectJob, settingsProblems } from "./jobs.ts";
 import { NO_SETTINGS, readSettings, treeFiles } from "./settings.ts";
 import type { System } from "./system.ts";
 import { readWorkflow, readWorkflows, repoRoot, WORKFLOWS_DIR } from "./workflows.ts";
@@ -70,15 +70,20 @@ export async function importWorkflow(args: readonly string[], io: Io, sys: Syste
   say(`copied ${relative(root, source)} to ${shown}`);
   const settings = readSettings(root);
   if (typeof settings === "string") say(settings);
-  const copied = readWorkflow(root, shown, typeof settings === "string" ? NO_SETTINGS : settings);
-  const found = copied.jobs.map((job) => projectJob(job, typeof settings === "string" ? NO_SETTINGS : settings));
+  const using = typeof settings === "string" ? NO_SETTINGS : settings;
+  const copied = readWorkflow(root, shown, using);
+  const found = copied.jobs.map((job) => projectJob(job, using));
+  // As `towerline jobs` says them: where each can go, and what the settings say wrong of the workflows there are.
+  await placeJobs(found, sys);
   listJobs(found, io);
+  for (const problem of settingsProblems(using, readWorkflows(root, using))) say(problem);
   const blocked = found.filter((job) => job.blockers.length > 0).length;
   if (blocked > 0) {
     say(
-      `${blocked} of ${found.length} job${found.length === 1 ? "" : "s"} can't run here yet, for the reasons above: ` +
-        "in .towerline/towerline.yml, an action is mapped (`actions:`), a step is left out (`skip:`) and `sudo` is " +
-        "allowed (`sudo: true`); services, containers and reusable workflows don't run here",
+      `${blocked} of ${found.length} job${found.length === 1 ? "" : "s"} can't run here yet, for the reasons above. ` +
+        "An action Towerline doesn't know can be mapped (`actions:` in .towerline/towerline.yml), and a step that " +
+        "can't run here left out (`skip:` there, or `if: ${{ !env.TOWERLINE }}`); services, containers and reusable " +
+        "workflows don't run here",
     );
   }
   // GitHub starts the workflows right in `.github/workflows`, not those in a folder of it.
