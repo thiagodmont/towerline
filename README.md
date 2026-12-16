@@ -57,7 +57,7 @@ its steps here, in the repository's root, with `${{ }}` read by GitHub's own eva
 container: `actions/checkout`, the caches and artifacts are skipped, the known setup actions (`actions/setup-node`,
 `pnpm/action-setup`, `actions/setup-python`, …) use the installed tool (and say when its version isn't the one asked
 for), and a job with services, a container, a reusable workflow, another action or a secret doesn't run, saying which;
-a step that runs `sudo` fails. A step sees `TOWERLINE=1`: `if: ${{ !env.TOWERLINE }}` leaves it out here. Map an action
+a step that runs `sudo` fails, unless the settings allow it (`sudo: true`, below). A step sees `TOWERLINE=1`: `if: ${{ !env.TOWERLINE }}` leaves it out here. Map an action
 of your own in `.towerline/towerline.yml`:
 
 ```yaml
@@ -65,6 +65,24 @@ actions:
   acme/setup-thing: tool thing # use the installed `thing`
   acme/notify: skip
 ```
+
+The same file says where each job may run and how (`towerline jobs` shows each job's targets and weight):
+
+```yaml
+defaults: { targets: [local] } # every job's, under its own
+jobs:
+  ci/test: { weight: 2 } # takes two slots
+  ci/e2e: # its env here, and a step it can't run here left out (by id or name)
+    env: { DATABASE_URL: postgres://localhost/e2e }
+    skip: [upload-report]
+  ci/system: { sudo: true } # its steps may run sudo
+  checks/lint: { run: pnpm lint } # a job of one command, with no workflow
+```
+
+A job's `targets` are where the queue may give it a slot, the first with room; its `weight` is how many slots it takes,
+so it needs a machine with that many (`{"slots": 2}`). `local` is the only target for now, and
+`towerline run --on local --job ci/x` runs a job here once whatever targets its settings say (its weight still has to
+fit). A name in `jobs:` that names no job and has no `run:`, or a step to skip that isn't there, is an error.
 
 ### Slots and locks
 

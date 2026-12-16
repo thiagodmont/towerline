@@ -1,0 +1,120 @@
+import { describe, expect, it } from "bun:test";
+import { jobRouting, parseRouting, placementProblem, type Routing, routingProblems, skipped } from "../src/routing.ts";
+
+const routing = (defaults: unknown, jobs: unknown): Routing => {
+  const read = parseRouting(defaults, jobs);
+  if (typeof read === "string") throw new Error(read);
+  return read;
+};
+
+describe("a project's routing", () => {
+  it("is none without defaults or jobs, else what they say", () => {
+    expect(parseRouting(undefined, undefined)).toEqual({ defaults: {}, jobs: {} });
+    expect(parseRouting(null, null)).toEqual({ defaults: {}, jobs: {} });
+    expect(
+      routing(
+        { targets: ["local"], weight: 2, env: { A: "1", N: 3, B: true }, sudo: false },
+        {
+          "ci/check": { targets: ["local", "github"], skip: ["lint"], sudo: true },
+          "checks/lint": { run: "pnpm lint", weight: 1 },
+          "ci/none": null,
+        },
+      ),
+    ).toEqual({
+      defaults: { targets: ["local"], weight: 2, env: { A: "1", N: "3", B: "true" }, sudo: false },
+      jobs: {
+        "ci/check": { targets: ["local", "github"], skip: ["lint"], sudo: true },
+        "checks/lint": { run: "pnpm lint", weight: 1 },
+        "ci/none": {},
+      },
+    });
+  });
+
+  it("says what is wrong in it, by key", () => {
+    const wrong = (defaults: unknown, jobs: unknown = undefined) => parseRouting(defaults, jobs) as string;
+    expect(wrong([1])).toContain("`defaults` maps `targets`, `weight`, `env`, `sudo`");
+    expect(wrong({ run: "x" })).toContain("`defaults: run`: unknown key");
+    expect(wrong({ targets: [] })).toContain("`defaults: targets` is a list of target names, at least one");
+    expect(wrong({ targets: ["a", "a"] })).toContain("lists a target twice");
+    expect(wrong({ weight: 1.5 })).toContain("`defaults: weight` is a whole number, at least 1");
+    expect(wrong({ env: [] })).toContain("`defaults: env` maps a variable's name");
+    expect(wrong({ env: { "1A": "x" } })).toContain("`1A` isn't a variable's name");
+    expect(wrong({ env: { A: { b: 1 } } })).toContain("`A` is a string, a number or true/false");
+    expect(wrong({ sudo: "yes" })).toContain("`defaults: sudo` is true or false");
+    expect(wrong({}, [1])).toContain("`jobs:` maps a job");
+    expect(wrong({}, { check: {} })).toContain("`jobs: check`: a job is named `<workflow>/<job>`");
+    expect(wrong({}, { "ci/x": { skip: "a" } })).toContain("`jobs: ci/x: skip` is a list of steps");
+    expect(wrong({}, { "ci/x": { run: " " } })).toContain("`jobs: ci/x: run` is a command");
+    expect(wrong({}, { "ci/x": { run: "x", skip: ["a"] } })).toContain("a `run:` job has none");
+    expect(wrong({}, { "ci/x": { targets: ["local"], bogus: 1 } })).toContain("`jobs: ci/x: bogus`: unknown key");
+  });
+
+  it("takes any variable's name, `__proto__` too", () => {
+    const r = routing({ env: JSON.parse('{"__proto__": "x", "A": 1}') }, {});
+    expect(Object.keys(r.defaults.env ?? {})).toEqual(["__proto__", "A"]);
+    expect(Object.hasOwn(jobRouting(r, "ci/a").env, "__proto__")).toBe(true);
+  });
+
+  it("gives a job its own settings over the defaults, over Towerline's", () => {
+    const r = routing(
+      { targets: ["local", "cloud"], env: { A: "d", B: "d" }, sudo: true },
+      { "ci/a": { weight: 2, env: { B: "a" }, skip: ["s"] }, "ci/b": { targets: ["cloud"], sudo: false } },
+    );
+    expect(jobRouting(r, "ci/a")).toEqual({
+      targets: ["local", "cloud"],
+      weight: 2,
+      env: { A: "d", B: "a" },
+      skip: ["s"],
+      sudo: true,
+    });
+    expect(jobRouting(r, "ci/b")).toMatchObject({ targets: ["cloud"], weight: 1, sudo: false });
+    expect(jobRouting(routing({}, {}), "ci/z")).toEqual({
+      targets: ["local"],
+      weight: 1,
+      env: {},
+      skip: [],
+      sudo: false,
+    });
+    expect(jobRouting(routing({}, { "x/y": { run: "make" } }), "x/y").run).toBe("make");
+  });
+
+  it("is checked against the jobs there are: a name that names none, a run: job named as one, a step not there", () => {
+    const known = [{ key: "ci/check", file: ".towerline/workflows/ci.yml", steps: ["lint", "Test"] }];
+    const r = routing(
+      {},
+      {
+        "ci/check": { skip: ["lint", "Test", "gone"] },
+        "ci/gone": { weight: 2 },
+        "ci/lint": { run: "pnpm lint" },
+        "x/check": { run: "x" },
+        "broken/job": {},
+      },
+    );
+    expect(routingProblems(r, known, ["broken"])).toEqual([
+      "`jobs: ci/check: skip`: .towerline/workflows/ci.yml's `ci/check` has no step `gone`",
+      "`jobs: ci/gone` names no job of .towerline/workflows (`towerline jobs` lists them)",
+    ]);
+    expect(routingProblems(routing({}, { "ci/check": { run: "x" } }), known)).toEqual([
+      "`jobs: ci/check` has `run:`, but .towerline/workflows/ci.yml has a job `ci/check`",
+    ]);
+  });
+
+  it("places a job only on targets there are, with room for its weight", () => {
+    const known = [{ name: "local", slots: 2 }, { name: "cloud" }];
+    expect(placementProblem("ci/a", ["local"], 2, known)).toBeUndefined();
+    expect(placementProblem("ci/a", ["local", "cloud"], 5, known)).toBeUndefined();
+    expect(placementProblem("ci/a", ["local", "gpu"], 1, known)).toBe(
+      "ci/a: no target is called `gpu` (there are: local, cloud)",
+    );
+    expect(placementProblem("ci/a", ["local"], 3, known)).toBe(
+      "ci/a: its weight, 3, is more than any of its targets takes (local: 2 slots)",
+    );
+  });
+
+  it("skips a step by its id or its name", () => {
+    expect(skipped(["lint"], { id: "lint" })).toBe(true);
+    expect(skipped(["Run tests"], { id: "t", name: "Run tests" })).toBe(true);
+    expect(skipped(["x"], { id: "t", name: "Run tests" })).toBe(false);
+    expect(skipped(["x"], {})).toBe(false);
+  });
+});

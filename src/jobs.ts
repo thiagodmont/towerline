@@ -2,6 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Io } from "./cli.ts";
+import { AgentClient, ensureAgent } from "./client.ts";
+import { readConfig } from "./config.ts";
 import {
   condition,
   ExpressionFailure,
@@ -12,8 +14,11 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
+import { starter } from "./launchd.ts";
+import { folder, paths } from "./paths.ts";
+import { type JobRouting, jobRouting, type KnownTarget, LOCAL, placementProblem, routingProblems } from "./routing.ts";
 import { type Background, madeFor, type Options, RUN_EXIT, runHere } from "./run.ts";
-import { commitFiles, readSettings, treeFiles } from "./settings.ts";
+import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
 import type { System } from "./system.ts";
 import {
@@ -26,6 +31,7 @@ import {
   plan,
   readWorkflows,
   repoRoot,
+  stepNames,
   WORKFLOWS_DIR,
   type Workflow,
   type WorkflowJob,
@@ -51,6 +57,11 @@ export interface ProjectJob {
   blockers: string[];
   /** What it does here that GitHub wouldn't. */
   notes: string[];
+  /** Where it may run, in the order it prefers them (towerline.yml), and how much of a target it takes. */
+  targets: string[];
+  weight: number;
+  /** A one-command job's command. */
+  run?: string;
 }
 
 /** The first source: the workflows in `.towerline/workflows`, read with GitHub's own parser. */
@@ -58,15 +69,45 @@ export const workflowSource: JobSource = {
   read(root) {
     const settings = readSettings(root);
     if (typeof settings === "string") return { jobs: [], problems: [settings] };
-    const workflows = readWorkflows(root, settings.actions);
+    const workflows = readWorkflows(root, settings);
     return {
-      jobs: workflows.flatMap((w) => w.jobs.map(projectJob)),
-      problems: workflows.flatMap((w) => w.errors.map((e) => `${w.file}: ${e}`)),
+      jobs: workflows.flatMap((w) => w.jobs.map((job) => projectJob(job, settings))),
+      problems: [
+        ...workflows.flatMap((w) => w.errors.map((e) => `${w.file}: ${e}`)),
+        ...settingsProblems(settings, workflows),
+      ],
     };
   },
 };
 
-export function projectJob(job: WorkflowJob): ProjectJob {
+/** The second source: one-command jobs, which `.towerline/towerline.yml` names with a `run:`. */
+export const settingsSource: JobSource = {
+  read(root) {
+    const settings = readSettings(root);
+    if (typeof settings === "string") return { jobs: [], problems: [] };
+    return {
+      jobs: Object.entries(settings.routing.jobs).flatMap(([key, job]) => {
+        if (job.run === undefined) return [];
+        const routing = jobRouting(settings.routing, key);
+        return [{ key, file: SETTINGS_FILE, needs: [], blockers: [], notes: [], ...placement(routing), run: job.run }];
+      }),
+      problems: [],
+    };
+  },
+};
+
+/** What is wrong in the settings' `jobs:`, given the workflows there are (`routingProblems`), each said with the file. */
+export function settingsProblems(settings: Settings, workflows: readonly Workflow[]): string[] {
+  const known = workflows.flatMap((w) => w.jobs.map((job) => ({ key: job.key, file: w.file, steps: stepNames(job) })));
+  const broken = workflows.filter((w) => w.errors.length > 0).map((w) => w.name);
+  return routingProblems(settings.routing, known, broken).map((problem) => `${SETTINGS_FILE}: ${problem}`);
+}
+
+function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight"> {
+  return { targets: routing.targets, weight: routing.weight };
+}
+
+export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): ProjectJob {
   return {
     key: job.key,
     file: job.workflow.file,
@@ -74,7 +115,13 @@ export function projectJob(job: WorkflowJob): ProjectJob {
     needs: job.needs,
     blockers: job.blockers,
     notes: job.notes,
+    ...placement(jobRouting(settings.routing, job.key)),
   };
+}
+
+/** Whether a job runs on this machine: nothing keeps it from it, and its targets have `local`. */
+export function runsHereNow(job: ProjectJob): boolean {
+  return job.blockers.length === 0 && job.targets.includes(LOCAL);
 }
 
 /** `towerline jobs [--json]`: the project's jobs, whether each runs here, and why not. */
@@ -90,10 +137,13 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
     io.err(`towerline jobs: not in a git repository: a project's jobs are in its ${WORKFLOWS_DIR}\n`);
     return 1;
   }
-  const { jobs: found, problems } = workflowSource.read(root);
+  const sources = [workflowSource, settingsSource].map((source) => source.read(root));
+  const found = sources.flatMap((s) => s.jobs);
+  await placeJobs(found, sys);
+  const problems = sources.flatMap((s) => s.problems);
   if (json) {
     io.out(
-      `${JSON.stringify({ schema: 1, root, jobs: found.map((j) => ({ ...j, runsHere: j.blockers.length === 0 })), problems })}\n`,
+      `${JSON.stringify({ schema: 1, root, jobs: found.map((j) => ({ ...j, runsHere: runsHereNow(j) })), problems })}\n`,
     );
   } else {
     for (const problem of problems) io.err(`towerline jobs: ${problem}\n`);
@@ -111,8 +161,16 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
 export function listJobs(found: readonly ProjectJob[], io: Io): void {
   const width = Math.max(0, ...found.map((j) => j.key.length));
   for (const job of found) {
+    const local = job.targets.includes(LOCAL);
     const said = [
-      job.blockers.length === 0 ? "runs here" : `can't run here: ${job.blockers.join("; ")}`,
+      job.blockers.length > 0
+        ? `can't run here: ${job.blockers.join("; ")}`
+        : local
+          ? "runs here"
+          : "doesn't run here (its targets don't have `local`)",
+      ...(job.targets.length === 1 && local ? [] : [`on ${job.targets.join(", ")}`]),
+      ...(job.weight === 1 ? [] : [`weight ${job.weight}`]),
+      ...(job.run === undefined ? [] : [`runs \`${job.run}\``]),
       ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
       ...job.notes,
     ];
@@ -168,7 +226,9 @@ export async function jobPlan(
   options: Options,
   sys: System,
   commit?: string,
-): Promise<{ root: string; jobs: WorkflowJob[] } | { why: string; code: number }> {
+): Promise<
+  { root: string; settings: Settings; jobs: WorkflowJob[]; command?: string } | { why: string; code: number }
+> {
   const root = repoRoot(sys.cwd);
   if (root === undefined) {
     return { why: `\`--job\` runs a job of the project's ${WORKFLOWS_DIR}: run it in a git repository`, code: 2 };
@@ -177,13 +237,34 @@ export async function jobPlan(
   if (typeof files === "string") return { why: files, code: RUN_EXIT.failed };
   const settings = readSettings(root, files);
   if (typeof settings === "string") return { why: settings, code: 2 };
-  const planned = plan(readWorkflows(root, settings.actions, files), options.job as string);
+  const key = options.job as string;
+  const workflows = readWorkflows(root, settings, files);
+  const problems = settingsProblems(settings, workflows);
+  if (problems.length > 0) return { why: problems[0] as string, code: 2 };
+  // Where each job goes: `--on` this once, else its targets. A run runs its jobs on this machine.
+  const elsewhere = (job: string) => {
+    const targets = options.on === undefined ? jobRouting(settings.routing, job).targets : [options.on];
+    if (targets.includes(LOCAL)) return undefined;
+    const said =
+      options.on === undefined ? `its targets in ${SETTINGS_FILE} are ${targets.join(", ")}` : `--on ${options.on}`;
+    return {
+      why: `${job} doesn't run on this machine (${said}): \`towerline run\` runs a job here, on \`${LOCAL}\` (\`--on ${LOCAL}\` runs it here this once)`,
+      code: 2,
+    };
+  };
+  if (settings.routing.jobs[key]?.run !== undefined)
+    return elsewhere(key) ?? { root, settings, jobs: [], command: key };
+  const planned = plan(workflows, key);
   if (typeof planned === "string") return { why: planned, code: 2 };
   const blocked = planned.find((job) => job.blockers.length > 0);
   if (blocked !== undefined) {
     return { why: `${blocked.key} can't run here: ${blocked.blockers.join("; ")}`, code: RUN_EXIT.failed };
   }
-  return { root, jobs: planned };
+  for (const job of planned) {
+    const away = elsewhere(job.key);
+    if (away !== undefined) return away;
+  }
+  return { root, settings, jobs: planned };
 }
 
 export async function runJob(options: Options, io: Io, sys: System, dir: string, background?: Background) {
@@ -194,7 +275,23 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
     say(found.why);
     return found.code;
   }
-  const { root, jobs: planned } = found;
+  const { root, settings, jobs: planned } = found;
+  const misplaced = await misplacement(found, options, dir, sys);
+  if (misplaced !== undefined) {
+    say(misplaced);
+    return 2;
+  }
+  if (found.command !== undefined) {
+    return runCommandJob(
+      found.command,
+      jobRouting(settings.routing, found.command),
+      options,
+      io,
+      { ...sys, cwd: root },
+      dir,
+      background,
+    );
+  }
   for (const job of planned) for (const note of job.notes) say(`${job.key}: note: ${note}`);
   const at = { ...sys, cwd: root };
   const workflow = (planned[0] as WorkflowJob).workflow;
@@ -265,6 +362,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         }
         const ended = await runEntry(
           job,
+          jobRouting(settings.routing, job.key),
           entry,
           // As GitHub numbers them: among all the job's entries, those for other systems too.
           all.indexOf(entry),
@@ -284,7 +382,8 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         if (ended.result === "cancelled") return ended.code;
         outputs = { ...outputs, ...ended.outputs };
         if (ended.code === 0 && ended.result === "success") continue;
-        if (continuesOnError(job, scope, entry)) {
+        // The job's failure, not Towerline's: an entry the queue refused never ran, and fails the run all the same.
+        if (ended.unrun === undefined && continuesOnError(job, scope, entry)) {
           say(`${name} failed; the job goes on (continue-on-error)`);
           continue;
         }
@@ -305,6 +404,92 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
   }
 }
 
+/**
+ * Says, as a blocker, where a job can't go against the agent's targets (this machine's slots when none runs): what
+ * `run` checks before it queues anything, so a listing never says "runs here" of a job a run refuses.
+ */
+export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<void> {
+  const known = await knownTargets(sys);
+  for (const job of found) {
+    const problem = job.targets.includes(LOCAL) ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
+    if (problem !== undefined) job.blockers.push(problem.slice(job.key.length + 2));
+  }
+}
+
+/** The targets the agent has, without starting one: with none running, this machine's `local` and its slots. */
+async function knownTargets(sys: System): Promise<KnownTarget[]> {
+  const dir = folder(sys.env, sys.platform, sys.home);
+  const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
+  if (info !== undefined) return info.targets ?? [{ name: LOCAL, slots: info.slots }];
+  try {
+    return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }];
+  } catch {
+    // A config.json that can't be read: the slots are the agent's to say when it starts.
+    return [{ name: LOCAL }];
+  }
+}
+
+/**
+ * Why the jobs of a plan can't be queued where they go (`placementProblem`), against the targets the agent has: asked
+ * before the first is queued, so a run never stops halfway for it. Nothing when they can, or when no agent answers
+ * (queueing says why then).
+ */
+export async function misplacement(
+  found: { settings: Settings; jobs: readonly WorkflowJob[]; command?: string },
+  options: Options,
+  dir: string,
+  sys: System,
+): Promise<string | undefined> {
+  let known: KnownTarget[];
+  try {
+    const info = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    known = info.targets ?? [{ name: LOCAL, slots: info.slots }];
+  } catch {
+    return undefined;
+  }
+  const keys = found.command === undefined ? found.jobs.map((job) => job.key) : [found.command];
+  for (const key of keys) {
+    const routing = jobRouting(found.settings.routing, key);
+    const targets = options.on === undefined ? routing.targets : [options.on];
+    const problem = placementProblem(key, targets, options.weight ?? routing.weight, known);
+    if (problem !== undefined) return problem;
+  }
+  return undefined;
+}
+
+/** A queue job's options for a job of the project: the run's, with the job's weight and targets unless it says them. */
+function placed(options: Options, routing: JobRouting): Options {
+  const { job: _, on, ...rest } = options;
+  return {
+    ...rest,
+    weight: options.weight ?? routing.weight,
+    targets: on === undefined ? routing.targets : [on],
+  };
+}
+
+/** A one-command job (`run:` in towerline.yml): its command, through the queue, with its env and `TOWERLINE=1`. */
+async function runCommandJob(
+  key: string,
+  routing: JobRouting,
+  options: Options,
+  io: Io,
+  sys: System,
+  dir: string,
+  background: Background | undefined,
+): Promise<number> {
+  background?.next();
+  const env = { ...sys.env, ...routing.env, TOWERLINE: "1" };
+  const code = await runHere(
+    { ...placed(options, routing), name: key, command: ["sh", "-c", routing.run as string] },
+    io,
+    { ...sys, env },
+    dir,
+    background,
+  );
+  if (code !== 0) background?.failed();
+  return code;
+}
+
 /** Whether a job's `continue-on-error` holds for an entry: its failure then fails neither the job nor the run. */
 function continuesOnError(job: WorkflowJob, scope: Scope, entry: Entry): boolean {
   try {
@@ -318,6 +503,7 @@ function continuesOnError(job: WorkflowJob, scope: Scope, entry: Entry): boolean
 /** One matrix entry of a job, run through the queue: how it ended, from what its step runner wrote. */
 async function runEntry(
   job: WorkflowJob,
+  routing: JobRouting,
   entry: Entry,
   index: number,
   total: number,
@@ -331,7 +517,7 @@ async function runEntry(
   sys: System,
   dir: string,
   background: Background | undefined,
-): Promise<{ result: JobResult; outputs: Record<string, string>; code: number }> {
+): Promise<{ result: JobResult; outputs: Record<string, string>; code: number; unrun?: true }> {
   const result = join(temp, `${job.id}-${index}.result.json`);
   const spec: StepsSpec = {
     file: job.workflow.file,
@@ -350,10 +536,9 @@ async function runEntry(
   };
   const specFile = join(temp, `${job.id}-${index}.json`);
   writeFileSync(specFile, JSON.stringify(spec), { mode: 0o600 });
-  const { job: _, ...rest } = options;
   background?.next();
   const code = await runHere(
-    { ...rest, name: `${job.key}${entryName(entry)}`, command: [...sys.self, "steps", specFile] },
+    { ...placed(options, routing), name: `${job.key}${entryName(entry)}`, command: [...sys.self, "steps", specFile] },
     io,
     sys,
     dir,
@@ -364,7 +549,12 @@ async function runEntry(
     return { ...ended, code };
   }
   // It never ran its steps: it left the queue, was canceled while it waited, or Towerline couldn't run it.
-  return { result: code === 130 || code === 143 ? "cancelled" : "failure", outputs: {}, code: code === 0 ? 1 : code };
+  return {
+    result: code === 130 || code === 143 ? "cancelled" : "failure",
+    outputs: {},
+    code: code === 0 ? 1 : code,
+    unrun: true,
+  };
 }
 
 /** The `github` context of a run here: its commit, branch and repository, and the event (a dispatch when it can be). */

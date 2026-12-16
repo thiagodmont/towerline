@@ -101,14 +101,16 @@ describe("a tool's version", () => {
 
 describe("a project's settings", () => {
   it("are none without a file, else what .towerline/towerline.yml says", () => {
-    expect(readSettings(dir)).toEqual({ actions: {} });
+    const none = { actions: {}, routing: { defaults: {}, jobs: {} } };
+    expect(readSettings(dir)).toEqual(none);
     mkdirSync(join(dir, ".towerline"));
     const write = (text: string) => writeFileSync(join(dir, SETTINGS_FILE), text);
     write("");
-    expect(readSettings(dir)).toEqual({ actions: {} });
+    expect(readSettings(dir)).toEqual(none);
     write("actions:\n  acme/x: skip\n");
     expect(readSettings(dir)).toEqual({
       actions: { "acme/x": { kind: "skip", why: "`.towerline/towerline.yml` says to skip it" } },
+      routing: { defaults: {}, jobs: {} },
     });
   });
 
@@ -121,6 +123,8 @@ describe("a project's settings", () => {
     expect(readSettings(dir)).toContain("unknown key `jobz`");
     write("actions: [1]");
     expect(readSettings(dir)).toContain("`actions:` maps");
+    write("jobs: {ci/x: {weight: 0}}");
+    expect(readSettings(dir)).toContain("`jobs: ci/x: weight` is a whole number");
     write("a: [\n");
     expect(readSettings(dir)).toContain(`${SETTINGS_FILE}:`);
   });

@@ -31,10 +31,14 @@ Usage:
                                                         wait for a slot, run the command here, exit with its
                                                         code (125: Towerline failed; 127: no such command);
                                                         --log keeps its output (but not a terminal's) as its log
-  towerline run --job <workflow>/<job> [--log] […]      a job of the project's .towerline/workflows (GitHub
+  towerline run --job <workflow>/<job> [--on T] […]     a job of the project's .towerline/workflows (GitHub
                                                         Actions' syntax), and those it needs: each matrix entry
-                                                        waits for a slot, then its steps run here
-  towerline jobs [--json]                               the project's workflow jobs, and whether each runs here
+                                                        waits for a slot, then its steps run here; or a job of
+                                                        .towerline/towerline.yml with \`run:\` (one command).
+                                                        towerline.yml says its targets, weight and env (--on:
+                                                        its targets, this once)
+  towerline jobs [--json]                               the project's jobs, where each may run, and whether it
+                                                        runs here
   towerline import <workflow file>                      copy a workflow (.github/workflows/ci.yml) into
                                                         .towerline/workflows, and list what can't run here
   towerline ls [--json]                                 what runs and waits, by target

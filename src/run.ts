@@ -18,7 +18,7 @@ import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
-import { githubContext, jobPlan, queuesMore, runJob } from "./jobs.ts";
+import { githubContext, jobPlan, misplacement, queuesMore, runJob } from "./jobs.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
@@ -26,7 +26,6 @@ import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
-import type { WorkflowJob } from "./workflows.ts";
 
 /**
  * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
@@ -45,7 +44,7 @@ export const RUN_EXIT = {
 export const MIN_FREE_BYTES = 1024 ** 3;
 
 const USAGE =
-  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] (-- <command> | --job <workflow>/<job>)";
+  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] [--on TARGET] (-- <command> | --job <workflow>/<job>)";
 
 /**
  * Set for the background run of `towerline run --detach`: the file it says there that its job was queued (or why it
@@ -67,6 +66,7 @@ const VALUED = {
   "--pr": "pr",
   "--lock": "lock",
   "--job": "job",
+  "--on": "on",
 } as const;
 
 export interface Options {
@@ -90,6 +90,10 @@ export interface Options {
   locks?: string[];
   /** A job of the project's workflows to run, `<workflow>/<job>` (then no command): `towerline run --job`. */
   job?: string;
+  /** The target it runs on this once, over what the project's settings say (`--on`). */
+  on?: string;
+  /** Where it may run, in the order it prefers them: a job of the project's, as its settings say. */
+  targets?: string[];
   command: string[];
 }
 
@@ -214,7 +218,7 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
         : await runJob(options, background.io, sys, dir, background);
     background.ended(result);
     // No one watches its terminal: a job that didn't pass is said on the desktop.
-    await background.notify(result, sys, dir);
+    await background.notify(result, sys, dir, options.job);
     return result;
   } finally {
     background.close();
@@ -277,10 +281,17 @@ export class Background {
   }
 
   /** Says on the desktop that its job, which was queued, didn't pass: it ended with `code`. */
-  async notify(code: number, sys: System, dir: string): Promise<void> {
-    // A `--job` run that failed before an entry did (one it couldn't read) has none to name: its log says why.
+  async notify(code: number, sys: System, dir: string, what?: string): Promise<void> {
+    if (code === 0) return;
     const job = this.#units ? this.#failed : this.#job;
-    if (job === undefined || code === 0) return;
+    if (job === undefined) {
+      // A `--job` run that failed before an entry did (one it couldn't read, or the queue refused): said by its name.
+      // One canceled or replaced (an entry stopped by SIGTERM, or left the queue on SIGINT) is no failure.
+      if (this.#units && what !== undefined && code !== 128 + signo("SIGTERM") && code !== 128 + signo("SIGINT")) {
+        await sys.notify("Towerline", `${what} failed (exit ${code}): ${paths(dir).detachedLog} says why`);
+      }
+      return;
+    }
     // Canceled (by its user, or replaced by a newer run) is no failure: how it ended is the agent's to say. A command
     // that a SIGTERM no one sent through Towerline stopped failed, and is said.
     if ((await endOf(dir, job.id)) === "canceled") return;
@@ -348,9 +359,16 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       io.err(`towerline run: ${found.why}\n`);
       return found.code;
     }
-    const first = found.jobs[0] as WorkflowJob;
-    // The commit, branch and repository already found: asked of git once.
-    more = queuesMore(found.jobs, sys.platform, await githubContext(first.workflow, { ...options, ...made }, sys));
+    const misplaced = await misplacement(found, options, dir, sys);
+    if (misplaced !== undefined) {
+      io.err(`towerline run: ${misplaced}\n`);
+      return 2;
+    }
+    const first = found.jobs[0];
+    // The commit, branch and repository already found: asked of git once. A one-command job is one entry.
+    more =
+      first !== undefined &&
+      queuesMore(found.jobs, sys.platform, await githubContext(first.workflow, { ...options, ...made }, sys));
   }
   const p = paths(dir);
   try {
@@ -472,7 +490,7 @@ export async function runHere(
     name: options.name ?? command.join(" ").slice(0, 80),
     command,
     weight: options.weight ?? 1,
-    targets: ["local"],
+    targets: options.targets ?? [options.on ?? "local"],
     ...made,
     ...(made.commit !== undefined && dirty ? { dirty: true } : {}),
     ...(options.log || background !== undefined ? { keepLog: true } : {}),

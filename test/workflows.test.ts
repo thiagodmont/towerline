@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Scope } from "../src/expressions.ts";
+import { NO_SETTINGS } from "../src/settings.ts";
 import {
   entriesHere,
   entryName,
@@ -106,7 +107,9 @@ describe("the workflows", () => {
         throw new Error("EACCES: permission denied");
       },
     };
-    expect(readWorkflow(dir, "ci.yml", {}, files).errors).toEqual(["can't be read: EACCES: permission denied"]);
+    expect(readWorkflow(dir, "ci.yml", NO_SETTINGS, files).errors).toEqual([
+      "can't be read: EACCES: permission denied",
+    ]);
   });
 
   it("know their repository's root", () => {
@@ -135,7 +138,10 @@ describe("the workflows", () => {
   it("take a project's actions as known", () => {
     write("x.yml", "on: push\njobs:\n  x:\n    runs-on: y\n    steps:\n      - uses: acme/thing@v1\n");
     expect(readWorkflows(dir)[0]?.jobs[0]?.blockers).toEqual(["the action `acme/thing@v1`"]);
-    expect(readWorkflows(dir, { "acme/thing": { kind: "skip", why: "x" } })[0]?.jobs[0]?.blockers).toEqual([]);
+    expect(
+      readWorkflows(dir, { ...NO_SETTINGS, actions: { "acme/thing": { kind: "skip", why: "x" } } })[0]?.jobs[0]
+        ?.blockers,
+    ).toEqual([]);
   });
 });
 

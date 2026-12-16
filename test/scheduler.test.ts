@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { type Job, type JobState, LocalTarget } from "../src/model.ts";
+import { type Job, type JobState, LocalTarget, type Target } from "../src/model.ts";
 import { estimateStarts, lockWaits, schedule } from "../src/scheduler.ts";
 
 let next = 0;
@@ -51,6 +51,24 @@ describe("the scheduler", () => {
       { job: a.id, target: "local" },
       { job: b.id, target: "cloud" },
       { job: c.id, target: "cloud" },
+    ]);
+  });
+
+  it("routes with no local target at all: a cloud router's, where this machine is one target or none", () => {
+    // A target that is no LocalTarget: room for two weight-1 jobs, and none heavier than 2.
+    const cloud: Target = {
+      name: "cloud",
+      fits: (j) => j.weight <= 2,
+      hasRoom: (j, running) => running.reduce((n, r) => n + r.weight, 0) + j.weight <= 2,
+      start: async () => ({ log: null }),
+      status: async () => ({ state: "running" }),
+      logs: async () => null,
+      cancel: async () => {},
+    };
+    const [here, either, heavy, later] = [job(["local"]), job(["local", "cloud"]), job(["cloud"], 3), job(["cloud"])];
+    expect(schedule([here, either, heavy, later], [cloud])).toEqual([
+      { job: either.id, target: "cloud" },
+      { job: later.id, target: "cloud" },
     ]);
   });
 
