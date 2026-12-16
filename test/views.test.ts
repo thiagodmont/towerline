@@ -12,12 +12,12 @@ describe("ls", () => {
   it("says about when a running job ends and a waiting one starts, from their usual times", () => {
     const view = lsView(info, jobs, lsExtra, lsAt);
     const text = lsText(view, lsAt);
-    expect(text).toContain("running  web › e2e   jmxm8fcg7613925b0  for 1 min 59 s, about 4 min left");
-    expect(text).toContain("waiting  api › unit  jmxm8fcot0cce706e  for 1 min 0 s, starts in about 4 min, 1st in line");
-    expect(text).toContain("waiting  cli › test  jmxm8fd1a2b3c4d5e  for 50 s, starts in about 6 min, 2nd in line");
+    expect(text).toContain("running  web › e2e   jmxm8fcg7613925b0  for 1 min 59 s, about 11 s left");
+    expect(text).toContain("waiting  api › unit  jmxm8fcot0cce706e  for 1 min 0 s, starts in about 11 s, 1st in line");
+    expect(text).toContain("waiting  cli › test  jmxm8fd1a2b3c4d5e  for 50 s, starts in about 2 min, 2nd in line");
     // Later: the running one is past its usual time, and the first waiting one about to start.
     const late = lsText(view, 1_800_000_500_000);
-    expect(late).toContain(", longer than usual (6 min 0 s)");
+    expect(late).toContain(", longer than usual (2 min 10 s)");
     expect(late).toContain(", starts about now, 1st in line");
     // No usual times (an agent from before them): no estimate.
     expect(lsText(lsView(info, jobs, {}, lsAt), lsAt)).not.toContain("about");

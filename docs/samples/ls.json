@@ -35,8 +35,8 @@
           "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
           "locks": ["port:8787"],
           "waitsFor": null,
-          "usualMs": 360000,
-          "endsAt": 1800000421000,
+          "usualMs": 130000,
+          "endsAt": 1800000191000,
           "startsAt": null
         }
       ],
@@ -62,7 +62,7 @@
           "waitsFor": null,
           "usualMs": 120000,
           "endsAt": null,
-          "startsAt": 1800000421000
+          "startsAt": 1800000191000
         },
         {
           "id": "jmxm8fd1a2b3c4d5e",
@@ -93,7 +93,7 @@
           },
           "usualMs": 60000,
           "endsAt": null,
-          "startsAt": 1800000541000
+          "startsAt": 1800000311000
         }
       ]
     }

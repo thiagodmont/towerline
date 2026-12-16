@@ -179,7 +179,9 @@ describe("towerline status", () => {
     expect(json.usualMs).toBeGreaterThanOrEqual(0);
     expect(json.endsAt).toBe(json.startedAt + json.usualMs);
     const queued = JSON.parse((await towerline("status", waiting.job.id, "--json")).out).job;
-    expect(queued.startsAt).toBeGreaterThan(0);
+    // It starts when the running one ends: one slot.
+    expect(queued.startsAt).toBeGreaterThanOrEqual(Math.min(json.endsAt, Date.now() - 60_000));
+    expect(queued.startsAt).toBeLessThanOrEqual(Math.max(json.endsAt, Date.now()));
     expect((await towerline("status", waiting.job.id)).out).toMatch(
       /\nstate {6}waiting, for \d+ s, starts (in about \d+ s|about now)\n/,
     );

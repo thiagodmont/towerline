@@ -3,7 +3,7 @@ import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
 import { readConfig } from "./config.ts";
-import { USUAL_MS, usualTime } from "./history.ts";
+import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
 import { type Job, type JobState, STATES } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
@@ -462,13 +462,12 @@ async function route(req: Request, ctx: Context): Promise<Response> {
 
 /** The usual time of each of `jobs` that has one, by id: the median of its project and name's passed runs lately. */
 function usualOf(queue: Queue, jobs: readonly Job[], now: number): Record<string, number> {
-  const byName = new Map<string, number | null>();
+  const names = new Map(jobs.map((job) => [JSON.stringify([job.project, job.name]), job]));
+  const byName = queue.usualTimes([...names.values()], now - USUAL_MS, MIN_USUAL);
   const usual: Record<string, number> = {};
   for (const job of jobs) {
-    const k = JSON.stringify([job.project, job.name]);
-    if (!byName.has(k)) byName.set(k, usualTime(queue.passedTimes(job.project, job.name, now - USUAL_MS)));
-    const ms = byName.get(k);
-    if (ms !== null && ms !== undefined) usual[job.id] = ms;
+    const ms = byName.get(JSON.stringify([job.project, job.name]));
+    if (ms !== undefined) usual[job.id] = ms;
   }
   return usual;
 }

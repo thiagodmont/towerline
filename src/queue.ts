@@ -267,9 +267,9 @@ export class Queue {
     return this.#store.history(since);
   }
 
-  /** The run times of a project's job (its name) that passed and ended at or after `since`. */
-  passedTimes(project: string, name: string, since: number): number[] {
-    return this.#store.passedTimes(project, name, since);
+  /** The usual time of each of these projects' jobs (by name), by `JSON.stringify([project, name])` (`Store`). */
+  usualTimes(names: readonly Pick<Job, "project" | "name">[], since: number, least: number): Map<string, number> {
+    return this.#store.usualTimes(names, since, least);
   }
 
   /** The last `n` jobs that ended, newest first. */

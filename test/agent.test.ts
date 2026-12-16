@@ -230,7 +230,12 @@ describe("the agent", () => {
     };
     expect(body.jobs.map((j) => j.id)).toEqual([running.id, unit.id]);
     expect(Object.keys(body.usual)).toEqual([running.id]);
-    expect(body.usual[running.id]).toBeGreaterThanOrEqual(0);
+    // The median of the three runs, as they were kept.
+    const times = runs.map((id) => {
+      const ran = agent?.queue.get(id) as { startedAt: number; endedAt: number };
+      return ran.endedAt - ran.startedAt;
+    });
+    expect(body.usual[running.id]).toBe([...times].sort((a, b) => a - b)[1] as number);
     expect(body.recent.map((j) => j.id)).toEqual(runs.slice(1).reverse());
     // Asked for neither, it says neither, as an agent from before them.
     const plain = (await (await client.request("GET", "/v1/jobs?state=running")).json()) as object;

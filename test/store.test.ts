@@ -163,7 +163,7 @@ describe("the store", () => {
     expect(store.history(0).map((j) => j.id)).toEqual([recent.id, waiting.id]);
   });
 
-  it("gives a job's passed run times since a time, and the last jobs that ended, newest first", () => {
+  it("gives each job's usual time since a time in one query, and the last jobs that ended, newest first", () => {
     const clock = fixedClock();
     const store = new Store(":memory:", clock);
     const run = (startAt: number, endAt: number, state: "passed" | "failed", name = "e2e") => {
@@ -177,9 +177,24 @@ describe("the store", () => {
     const b = run(2000, 2700, "passed");
     const c = run(3000, 3100, "failed");
     const d = run(4000, 4200, "passed", "unit");
-    expect(store.passedTimes("web", "e2e", 0)).toEqual([500, 700]);
-    expect(store.passedTimes("web", "e2e", 2000)).toEqual([700]);
-    expect(store.recent(3).map((j) => j.id)).toEqual([d.id, c.id, b.id]);
+    const e = run(5000, 5900, "passed");
+    const names = [
+      { project: "web", name: "e2e" },
+      { project: "web", name: "unit" },
+      { project: "api", name: "e2e" },
+    ];
+    // web › e2e passed in 500, 700 and 900 ms: its nearest-rank median is 700. web › unit has one run, too few.
+    expect(store.usualTimes(names, 0, 3)).toEqual(new Map([[JSON.stringify(["web", "e2e"]), 700]]));
+    expect(store.usualTimes(names, 0, 1)).toEqual(
+      new Map([
+        [JSON.stringify(["web", "e2e"]), 700],
+        [JSON.stringify(["web", "unit"]), 200],
+      ]),
+    );
+    // Since 2000: 700 and 900, the 1st of 2 by nearest rank.
+    expect(store.usualTimes(names, 2000, 2)).toEqual(new Map([[JSON.stringify(["web", "e2e"]), 700]]));
+    expect(store.usualTimes([], 0, 1)).toEqual(new Map());
+    expect(store.recent(3).map((j) => j.id)).toEqual([e.id, d.id, c.id]);
     expect(store.recent(0)).toEqual([]);
     expect(a.state).toBe("passed");
   });

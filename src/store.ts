@@ -244,15 +244,31 @@ export class Store {
     return rows.map(toJob);
   }
 
-  /** The run times of a project's job (its name) that passed and ended at or after `since`. */
-  passedTimes(project: string, name: string, since: number): number[] {
+  /**
+   * The usual time of each of these projects' jobs (by name): the nearest-rank median of its runs that passed and ended
+   * at or after `since`, once it has `least`. In one query, by `JSON.stringify([project, name])`.
+   */
+  usualTimes(names: readonly Pick<Job, "project" | "name">[], since: number, least: number): Map<string, number> {
+    if (names.length === 0) return new Map();
     const rows = this.#db
       .query(
-        `select ended_at - started_at as ran from jobs
-          where project = $project and name = $name and state = 'passed' and ended_at >= $since and started_at is not null`,
+        `with asked as (
+           select json_extract(value, '$[0]') as project, json_extract(value, '$[1]') as name from json_each($names)
+         ), runs as (
+           select j.project, j.name, j.ended_at - j.started_at as ran,
+                  row_number() over (partition by j.project, j.name order by j.ended_at - j.started_at) as rank,
+                  count(*) over (partition by j.project, j.name) as runs
+             from jobs j join asked a on a.project = j.project and a.name = j.name
+            where j.state = 'passed' and j.ended_at >= $since and j.started_at is not null
+         )
+         select project, name, ran from runs where runs >= $least and rank = (runs + 1) / 2`,
       )
-      .all({ project, name, since }) as { ran: number }[];
-    return rows.map((r) => r.ran);
+      .all({ names: JSON.stringify(names.map((n) => [n.project, n.name])), since, least }) as {
+      project: string;
+      name: string;
+      ran: number;
+    }[];
+    return new Map(rows.map((r) => [JSON.stringify([r.project, r.name]), r.ran]));
   }
 
   /** The last `n` jobs that ended, newest first. */
