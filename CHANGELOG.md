@@ -2,7 +2,15 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.6.0
+
+CPU and memory per job: how heavy each job is, to tell whether two of them can run together, and whether a machine
+whose jobs wait was busy or idle meanwhile.
+
+Upgrading from 0.5.0: the agent restarts into the new version on its own once nothing runs or waits (if it says it is
+another version than the CLI, `towerline agent restart`). Its jobs are kept, without CPU or memory. Its state then has
+a newer schema, so going back to 0.5.0 means starting with an empty queue (`state.db` moved away). A run of 0.6.0 can
+report to an agent of 0.5.0, which ignores the usage.
 
 - CPU and memory per job: `towerline run` reads its command's processes every 2 s (`ps` on macOS, `/proc` on Linux)
   and says, when it ends, its CPU as a share of the machine (the p95 of the readings, and the average over the whole
