@@ -518,9 +518,11 @@ sets:
   A job that needs one that doesn't run here is refused whole too. `towerline jobs` says the same, against this
   machine's slots when no agent runs.
 - **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings.
-- **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`): each in order, through the queue, all of
-  them when one fails (it exits with the first failure's code), a job that several of them need run once. A set that
-  names no job is an error. `--detach --set` queues them for the commit, as `--job` does. `towerline jobs` lists them.
+- **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`): each in order, through the queue, a job
+  that several of them need run once. Every job is checked before the first is queued. The rest still run after one
+  fails, and the run exits with the first failure's code; a job canceled, or a run that leaves the queue (130, 143),
+  stops it there. An empty set, or one listing a name that is no job (no workflow's, no `run:`), is an error.
+  `--detach --set` queues them for the commit, as `--job` does. `towerline jobs` lists them.
 - **`targets` says which provider, `runs-on` which system the job needs**: a `macos-latest` job never goes to a Linux
   cloud. On `local`, `runs-on` stays a notice (› Workflow jobs).
 - **Credentials and limits** of a provider are the machine's (`config.json`), never in the repository. A cloud target

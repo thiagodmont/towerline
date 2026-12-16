@@ -601,6 +601,26 @@ sets:
     ]);
   });
 
+  it("stops at a job canceled while it runs, however its command exits", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    settings(
+      `${SETS}  stop: [checks/trap, checks/lint]\n`.replace(
+        "jobs:\n",
+        "jobs:\n  checks/trap: { run: \"trap 'exit 1' TERM; while :; do sleep 0.05; done\" }\n",
+      ),
+    );
+    const { sys } = machine();
+    const running = towerline(sys, "run", "--set", "stop");
+    const trap = () => agent?.queue.list("running").find((j) => j.name === "checks/trap");
+    for (let i = 0; i < 400 && trap() === undefined; i++) await Bun.sleep(5);
+    const id = trap()?.id as string;
+    expect(id).toBeDefined();
+    await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${id}/cancel`);
+    expect((await running).code).toBe(1);
+    expect(agent.queue.list().map((j) => [j.name, j.state])).toEqual([["checks/trap", "canceled"]]);
+  });
+
   it("says what is wrong: no repository, no such set, a set naming no job", async () => {
     workflow(CI);
     const { sys } = machine();
@@ -610,6 +630,11 @@ sets:
     });
     settings(SETS);
     expect((await towerline(sys, "run", "--set", "nope")).err).toContain("its sets: pre-push, mixed");
+    // Only its own: a name every object has is no set.
+    expect(await towerline(sys, "run", "--set", "toString")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("no set `toString`"),
+    });
     expect((await towerline(machine({ cwd: tmpdir() }).sys, "run", "--set", "p")).err).toContain(
       "run it in a git repository",
     );

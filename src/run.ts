@@ -98,6 +98,8 @@ export interface Options {
   on?: string;
   /** Where it may run, in the order it prefers them: a job of the project's, as its settings say. */
   targets?: string[];
+  /** Told when its job is canceled or leaves the queue, however its command then exits: a set stops there. */
+  stopped?: { yes: boolean };
   command: string[];
 }
 
@@ -556,10 +558,12 @@ export async function runHere(
       );
       return RUN_EXIT.failed;
     case "left":
+      if (options.stopped) options.stopped.yes = true;
       io.err("towerline run: left the queue\n");
       return 128 + signo(held.signal);
     case "canceled":
       // As a command stopped by SIGTERM would: it was asked to stop before it started.
+      if (options.stopped) options.stopped.yes = true;
       io.err(
         held.replacedBy === undefined
           ? "towerline run: canceled while it waited (`towerline cancel`)\n"
@@ -568,8 +572,8 @@ export async function runHere(
       return 128 + signo("SIGTERM");
     case "started":
       // The command run is the one given here and checked above: the agent only gives the slot.
-      if (background === undefined) return runHeld(held, command, dir, sys, io, options.log === true);
-      return runHeld(held, command, dir, sys, io, true, (job) => checkoutFor(job, sys, dir));
+      if (background === undefined) return runHeld(held, command, dir, sys, io, options.log === true, options.stopped);
+      return runHeld(held, command, dir, sys, io, true, options.stopped, (job) => checkoutFor(job, sys, dir));
   }
 }
 
@@ -745,6 +749,7 @@ async function runHeld(
   sys: System,
   io: Io,
   keepLog: boolean,
+  stopped: { yes: boolean } | undefined,
   where?: (job: Job) => Promise<Where>,
 ): Promise<number> {
   const log = keepLog ? openJobLog(held.job, dir, io) : undefined;
@@ -756,6 +761,7 @@ async function runHeld(
       for (let next = await held.rest.next(); !next.done; next = await held.rest.next()) {
         if (next.value.event === "cancel" && !cancel.asked) {
           cancel.asked = true;
+          if (stopped) stopped.yes = true;
           const { replacedBy } = next.value;
           io.err(
             replacedBy === undefined

@@ -289,8 +289,8 @@ export async function jobsOf(
   if (typeof files === "string") return { why: files, code: RUN_EXIT.failed };
   const settings = readSettings(root, files);
   if (typeof settings === "string") return { why: settings, code: 2 };
-  const keys = settings.routing.sets[options.set];
-  if (keys !== undefined) return keys;
+  // Its own sets only: `--set toString` names none.
+  if (Object.hasOwn(settings.routing.sets, options.set)) return settings.routing.sets[options.set] as string[];
   const names = Object.keys(settings.routing.sets);
   return {
     why: `no set \`${options.set}\` in ${SETTINGS_FILE} (${names.length === 0 ? "it has no `sets:`" : `its sets: ${names.join(", ")}`})`,
@@ -321,11 +321,12 @@ export async function runJobs(options: Options, io: Io, sys: System, dir: string
     }
   }
   const done: Done = new Map();
+  const stopped = { yes: false };
   let failed: number | undefined;
   for (const key of keys) {
     const { set: _, ...rest } = options;
-    const code = await runJob({ ...rest, job: key }, io, sys, dir, background, done);
-    if (code === 130 || code === 143) return code;
+    const code = await runJob({ ...rest, job: key, stopped }, io, sys, dir, background, done);
+    if (stopped.yes || code === 130 || code === 143) return code;
     if (code !== 0) failed ??= code;
   }
   return failed ?? 0;
