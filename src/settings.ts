@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { type ActionUse, parseActions } from "./actions.ts";
-import { gitWith } from "./checkout.ts";
+import { gitWith, withoutGitEnv } from "./checkout.ts";
 
 /** The project's Towerline folder, beside its workflows and settings. */
 export const TOWERLINE_DIR = ".towerline";
@@ -45,8 +45,10 @@ export async function commitFiles(
   if (listed.code !== 0) return `can't read ${TOWERLINE_DIR} at ${commit.slice(0, 12)}: ${listed.err}`;
   const contents = new Map<string, string>();
   for (const file of listed.out.split("\0").filter(Boolean)) {
-    const shown = await git(["show", `${commit}:${file}`], root);
-    if (shown.code === 0) contents.set(file, shown.out);
+    // As the checkout has it, byte for byte: not trimmed, as git's other answers are.
+    const shown = await blob(root, `${commit}:${file}`, env);
+    if (typeof shown !== "string") return `can't read ${file} at ${commit.slice(0, 12)}: ${shown.err}`;
+    contents.set(file, shown);
   }
   return {
     list: (dir) =>
@@ -55,6 +57,27 @@ export async function commitFiles(
         .map((file) => file.slice(dir.length + 1)),
     read: (file) => contents.get(file),
   };
+}
+
+/** A file of a commit (`<commit>:<path>`), as it is; or git's word when it can't be read. */
+async function blob(
+  root: string,
+  spec: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<string | { err: string }> {
+  const proc = Bun.spawn(["git", "cat-file", "blob", spec], {
+    cwd: root,
+    env: withoutGitEnv(env),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return code === 0 ? out : { err: err.trim() || `git exited ${code}` };
 }
 
 /** What `.towerline/towerline.yml` says. */

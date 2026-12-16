@@ -18,7 +18,7 @@ import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
-import { jobPlan, runJob } from "./jobs.ts";
+import { jobPlan, queuesMore, runJob } from "./jobs.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
@@ -347,7 +347,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       io.err(`towerline run: ${found.why}\n`);
       return found.code;
     }
-    more = found.jobs.length > 1 || found.jobs.some((job) => job.token.find("strategy") !== undefined);
+    more = queuesMore(found.jobs, sys.platform);
   }
   const p = paths(dir);
   try {

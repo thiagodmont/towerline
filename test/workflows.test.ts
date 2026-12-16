@@ -99,6 +99,16 @@ describe("the workflows", () => {
     expect(b?.dispatch).toBe(true);
   });
 
+  it("say when a file can't be read, rather than stopping", () => {
+    const files = {
+      list: () => ["ci.yml"],
+      read: () => {
+        throw new Error("EACCES: permission denied");
+      },
+    };
+    expect(readWorkflow(dir, "ci.yml", {}, files).errors).toEqual(["can't be read: EACCES: permission denied"]);
+  });
+
   it("know their repository's root", () => {
     mkdirSync(join(dir, "a", "b"), { recursive: true });
     expect(repoRoot(join(dir, "a", "b"))).toBe(dir);

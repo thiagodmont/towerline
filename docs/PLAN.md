@@ -471,7 +471,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
 - **`--detach` with `--job`**: the plan is checked against the commit's own files (its workflows and settings, read
   with `git`, not the working tree), then a background run queues the entries one by one, each run in a checkout of
   the commit, as a `--detach` command is. It returns with the first entry's id once it is queued, and says the rest
-  are queued as their turn comes. `--report` and `--replace` apply to each entry, by its name.
+  are queued as their turn comes; when it runs nothing (every job skipped), it says why and returns 0 with no id.
+  `--report` and `--replace` apply to each entry, by its name.
 - **`towerline jobs [--json]`**: each job of the project's workflows, what it needs, and whether it runs here (and
   why not). A job source is one interface: the workflows are the first; one-command jobs from the settings next.
 

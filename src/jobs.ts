@@ -115,6 +115,28 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   return problems.length > 0 ? 1 : 0;
 }
 
+/**
+ * Whether running `planned` queues more than one entry here: several jobs, or a matrix with several entries for this
+ * machine. Yes when that can't be told before they run (a matrix made from a needed job's outputs).
+ */
+export function queuesMore(planned: readonly WorkflowJob[], platform: string): boolean {
+  if (planned.length !== 1) return planned.length > 1;
+  const job = planned[0] as WorkflowJob;
+  const contexts = { github: {}, inputs: dispatchInputs(job.workflow), vars: {}, secrets: {}, needs: {} };
+  const scope: Scope = { contexts, status: "success" };
+  try {
+    const runsOn = field(job.token, "runs-on");
+    const here = entriesHere(
+      matrixOf(job, scope),
+      (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
+      platform,
+    );
+    return here.length > 1;
+  } catch {
+    return true;
+  }
+}
+
 /** Each job's result and outputs, for the `needs` of those after it. */
 type Needs = StepsSpec["needs"];
 

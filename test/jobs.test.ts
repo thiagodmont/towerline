@@ -7,10 +7,12 @@ import type { Event } from "../src/api.ts";
 import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
+import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
 import { MIN_FREE_BYTES, parseRun } from "../src/run.ts";
+import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
-import { WORKFLOWS_DIR } from "../src/workflows.ts";
+import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 let home: string;
@@ -404,6 +406,36 @@ describe("towerline run --detach --job", () => {
     const detached = readFileSync(paths(home).detachedLog, "utf8");
     expect(detached).toContain("queued");
     expect(detached).not.toContain("queued again");
+  });
+
+  it("reads the commit's files as they are, and says when one can't be read", async () => {
+    const { git, sha } = committed(`${CI}# ends with blank lines\n\n\n`);
+    const files = await commitFiles(repo, sha, process.env);
+    if (typeof files === "string") throw new Error(files);
+    expect(files.list(WORKFLOWS_DIR)).toEqual(["ci.yml"]);
+    expect(files.read(join(WORKFLOWS_DIR, "ci.yml"))).toBe(`${CI}# ends with blank lines\n\n\n`);
+    expect(await commitFiles(repo, "0".repeat(40), process.env)).toContain("can't read .towerline at 000000000000");
+    // A listed file git can't show (its object gone): an error, not a file left out.
+    const blob = git("rev-parse", `${sha}:${WORKFLOWS_DIR}/ci.yml`);
+    rmSync(join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    expect(await commitFiles(repo, sha, process.env)).toContain(
+      `can't read ${WORKFLOWS_DIR}/ci.yml at ${sha.slice(0, 12)}`,
+    );
+  });
+
+  it("says the rest is queued after the first only when more entries come here", () => {
+    workflow(CI);
+    workflow(MORE, "more.yml");
+    writeFileSync(
+      join(repo, WORKFLOWS_DIR, "late.yml"),
+      "on: push\njobs:\n  l:\n    runs-on: x\n    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n    steps: [{run: echo}]\n",
+    );
+    const planned = (key: string) => plan(readWorkflows(repo), key) as WorkflowJob[];
+    expect(queuesMore(planned("ci/test"), "darwin")).toBe(true);
+    expect(queuesMore(planned("more/lenient"), "darwin")).toBe(true);
+    expect(queuesMore(planned("more/where"), "darwin")).toBe(false);
+    expect(queuesMore(planned("more/split"), "darwin")).toBe(false);
+    expect(queuesMore(planned("late/l"), "darwin")).toBe(true);
   });
 
   it("checks the commit's job before queueing anything", async () => {
