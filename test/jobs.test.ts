@@ -477,6 +477,23 @@ describe("towerline run --detach --job", () => {
     expect(posted).toContain("towerline/ci/changes success");
     expect(posted).toContain("towerline/ci/test (1) success");
     expect(posted).toContain("towerline/ci/test (2) success");
+    // Detached: the background run queues each entry with them too, each run in a checkout.
+    posted.length = 0;
+    const detached = await towerline(
+      sys,
+      ...["run", "--detach", "--report", "--replace", "--branch", "topic", "--repo", repoUrl, "--job", "ci/test"],
+    );
+    expect(detached.code).toBe(0);
+    const later = () => agent?.queue.list().slice(3) ?? [];
+    for (let i = 0; i < 1500 && later().filter((j) => j.state === "passed").length < 3; i++) await Bun.sleep(10);
+    expect(later().map((j) => [j.name, j.state, j.branch, j.repo, j.report])).toEqual([
+      ["ci/changes", "passed", "topic", repoUrl, true],
+      ["ci/test (1)", "passed", "topic", repoUrl, true],
+      ["ci/test (2)", "passed", "topic", repoUrl, true],
+    ]);
+    expect(later()[0]?.id).toBe(detached.out.trim());
+    for (let i = 0; i < 400 && !posted.includes("towerline/ci/test (2) success"); i++) await Bun.sleep(5);
+    expect(posted).toContain("towerline/ci/test (2) success");
   });
 
   it("checks the commit's job before queueing anything", async () => {
