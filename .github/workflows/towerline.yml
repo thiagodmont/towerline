@@ -32,6 +32,11 @@ jobs:
   job:
     name: ${{ inputs.name }}
     runs-on: ${{ inputs.runs-on }}
+    # Its steps' own timeouts are `towerline steps`'s; this stops a run that hangs past them all.
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
     steps:
       # A commit, by its full id: never a branch that may move. Its steps get no token from the checkout.
       - name: The commit
@@ -56,10 +61,14 @@ jobs:
             Darwin-arm64) target=darwin-arm64 ;;
             *) echo "no Towerline for $(uname -sm)" >&2; exit 1 ;;
           esac
-          dir="$RUNNER_TEMP/towerline"
-          mkdir -p "$dir"
-          gh release download "v$VERSION" -R thiagodmont/towerline -p "towerline-$VERSION-$target.tar.gz" -O - | tar -xzf - -C "$dir"
-          echo "$dir" >> "$GITHUB_PATH"
+          # The archive, checked against the release's checksums before it runs.
+          archive="towerline-$VERSION-$target.tar.gz"
+          cd "$RUNNER_TEMP"
+          gh release download "v$VERSION" -R thiagodmont/towerline -p "$archive" -p checksums.txt
+          grep -F "  $archive" checksums.txt | shasum -a 256 -c -
+          mkdir -p towerline
+          tar -xzf "$archive" -C towerline
+          echo "$RUNNER_TEMP/towerline" >> "$GITHUB_PATH"
       - name: Its steps
         env:
           SPEC: ${{ inputs.spec }}
