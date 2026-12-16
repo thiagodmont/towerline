@@ -120,6 +120,28 @@ export function listJobs(found: readonly ProjectJob[], io: Io): void {
   }
 }
 
+/**
+ * Whether running `planned` queues more than one entry here: several jobs, or a matrix with several entries for this
+ * machine. Yes when that can't be told before they run (a matrix made from a needed job's outputs).
+ */
+export function queuesMore(planned: readonly WorkflowJob[], platform: string): boolean {
+  if (planned.length !== 1) return planned.length > 1;
+  const job = planned[0] as WorkflowJob;
+  const contexts = { github: {}, inputs: dispatchInputs(job.workflow), vars: {}, secrets: {}, needs: {} };
+  const scope: Scope = { contexts, status: "success" };
+  try {
+    const runsOn = field(job.token, "runs-on");
+    const here = entriesHere(
+      matrixOf(job, scope),
+      (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
+      platform,
+    );
+    return here.length > 1;
+  } catch {
+    return true;
+  }
+}
+
 /** Each job's result and outputs, for the `needs` of those after it. */
 type Needs = StepsSpec["needs"];
 
@@ -188,7 +210,8 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
             ? "skipped"
             : "success";
       const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
-      const scope: Scope = { contexts, status, workspace: root };
+      // No workspace: GitHub gives a job's if, matrix and strategy no `hashFiles` (and a detached run's isn't here).
+      const scope: Scope = { contexts, status };
       let all: Entry[];
       let entries: Entry[];
       let strategy: Strategy;
@@ -260,7 +283,11 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           say(`${name} failed; the job goes on (continue-on-error)`);
           continue;
         }
-        failed ??= ended.code === 0 ? undefined : ended.code;
+        if (failed === undefined && ended.code !== 0) {
+          // The run's exit code is this entry's: a background run's notice names it.
+          failed = ended.code;
+          background?.failed();
+        }
         result = "failure";
       }
       results[job.id] = { result, outputs };
@@ -365,7 +392,7 @@ async function githubContext(workflow: Workflow, options: Options, sys: System):
 /** A dispatch's inputs, each its default: what `inputs` says when the job is started by hand with none given. */
 function dispatchInputs(workflow: Workflow): Record<string, Value> {
   const inputs = field(field(field(workflow.root, "on"), "workflow_dispatch"), "inputs");
-  const none: Scope = { contexts: {}, status: "success", workspace: "" };
+  const none: Scope = { contexts: {}, status: "success" };
   const said = valueOf(inputs, none);
   if (said === null || typeof said !== "object" || Array.isArray(said)) return {};
   return Object.fromEntries(

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -7,10 +7,12 @@ import type { Event } from "../src/api.ts";
 import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
+import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
 import { MIN_FREE_BYTES, parseRun } from "../src/run.ts";
+import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
-import { WORKFLOWS_DIR } from "../src/workflows.ts";
+import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 let home: string;
@@ -146,6 +148,15 @@ jobs:
           - n: 1
     steps:
       - run: echo "\${{ vars.REGION }}" > never
+  where:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "\${{ github.workspace }}" > where
+  hashy:
+    if: hashFiles('*.md') != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo never > never
   split:
     runs-on: \${{ matrix.os }}
     strategy:
@@ -280,6 +291,18 @@ describe("towerline run --job", () => {
     expect(none.err).toContain("more/none: note: it reads the repository variable `REGION`, empty here");
   });
 
+  it("gives its steps their workspace, and a job's if no hashFiles, as GitHub does", async () => {
+    agent = startAgent({ dir: home });
+    workflow(MORE, "more.yml");
+    const { sys } = machine();
+    expect((await towerline(sys, "run", "--job", "more/where")).code).toBe(0);
+    expect(readFileSync(join(repo, "where"), "utf8")).toBe(`${realpathSync(repo)}\n`);
+    const hashy = await towerline(sys, "run", "--job", "more/hashy");
+    expect(hashy.code).toBe(1);
+    expect(hashy.err).toContain("more/hashy: can't run:");
+    expect(hashy.err).toContain("`hashFiles` is a step's");
+  });
+
   it("numbers the entries it runs here among all the job's, as GitHub does", async () => {
     agent = startAgent({ dir: home });
     workflow(MORE, "more.yml");
@@ -383,6 +406,36 @@ describe("towerline run --detach --job", () => {
     const detached = readFileSync(paths(home).detachedLog, "utf8");
     expect(detached).toContain("queued");
     expect(detached).not.toContain("queued again");
+  });
+
+  it("reads the commit's files as they are, and says when one can't be read", async () => {
+    const { git, sha } = committed(`${CI}# ends with blank lines\n\n\n`);
+    const files = await commitFiles(repo, sha, process.env);
+    if (typeof files === "string") throw new Error(files);
+    expect(files.list(WORKFLOWS_DIR)).toEqual(["ci.yml"]);
+    expect(files.read(join(WORKFLOWS_DIR, "ci.yml"))).toBe(`${CI}# ends with blank lines\n\n\n`);
+    expect(await commitFiles(repo, "0".repeat(40), process.env)).toContain("can't read .towerline at 000000000000");
+    // A listed file git can't show (its object gone): an error, not a file left out.
+    const blob = git("rev-parse", `${sha}:${WORKFLOWS_DIR}/ci.yml`);
+    rmSync(join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    expect(await commitFiles(repo, sha, process.env)).toContain(
+      `can't read ${WORKFLOWS_DIR}/ci.yml at ${sha.slice(0, 12)}`,
+    );
+  });
+
+  it("says the rest is queued after the first only when more entries come here", () => {
+    workflow(CI);
+    workflow(MORE, "more.yml");
+    writeFileSync(
+      join(repo, WORKFLOWS_DIR, "late.yml"),
+      "on: push\njobs:\n  l:\n    runs-on: x\n    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n    steps: [{run: echo}]\n",
+    );
+    const planned = (key: string) => plan(readWorkflows(repo), key) as WorkflowJob[];
+    expect(queuesMore(planned("ci/test"), "darwin")).toBe(true);
+    expect(queuesMore(planned("more/lenient"), "darwin")).toBe(true);
+    expect(queuesMore(planned("more/where"), "darwin")).toBe(false);
+    expect(queuesMore(planned("more/split"), "darwin")).toBe(false);
+    expect(queuesMore(planned("late/l"), "darwin")).toBe(true);
   });
 
   it("checks the commit's job before queueing anything", async () => {

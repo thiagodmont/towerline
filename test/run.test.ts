@@ -1257,6 +1257,28 @@ describe("a run in the background", () => {
     expect(said).toContain("towerline run: queued web › ci/test (2) as b1\n");
     expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({ id: "a1", title: "web › ci/test (1)" });
   });
+
+  it("names, in a --job run's notice, the entry that failed first, and none when no entry failed", async () => {
+    const said: string[] = [];
+    const sys = { ...realSystem(), notify: async (_: string, text: string) => void said.push(text) } as System;
+    const job = (id: string, name: string) => ({ id, project: "web", name }) as Job;
+    const background = new Background(join(dir, "ready"), dir);
+    background.next();
+    background.queued(job("a1", "ci/test (1)"));
+    background.failed();
+    background.next();
+    background.queued(job("b1", "ci/test (2)"));
+    background.failed();
+    await background.notify(3, sys, dir);
+    expect(said).toEqual(["web › ci/test (1) failed (exit 3): towerline logs a1"]);
+    const none = new Background(join(dir, "ready2"), dir);
+    none.next();
+    none.queued(job("c1", "ci/test (1)"));
+    await none.notify(1, sys, dir);
+    background.close();
+    none.close();
+    expect(said).toHaveLength(1);
+  });
 });
 
 describe("towerline run, as a process", () => {

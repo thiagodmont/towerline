@@ -18,7 +18,7 @@ import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
-import { jobPlan, runJob } from "./jobs.ts";
+import { jobPlan, queuesMore, runJob } from "./jobs.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
@@ -231,6 +231,9 @@ export class Background {
   #lastSaid = "it ended";
   /** Its job, once queued. */
   #job: Job | undefined;
+  /** A `--job` run's: its entries come one by one, and the one that failed first is the one said. */
+  #units = false;
+  #failed: Job | undefined;
   readonly io: Io;
 
   constructor(ready: string, dir: string) {
@@ -263,16 +266,24 @@ export class Background {
 
   /** The next job of a `--job` run comes: its queueing is its own, not the last one's queued again. */
   next(): void {
+    this.#units = true;
     this.#job = undefined;
+  }
+
+  /** The entry queued last failed: a `--job` run's exit code is its, so the notice names it. */
+  failed(): void {
+    this.#failed ??= this.#job;
   }
 
   /** Says on the desktop that its job, which was queued, didn't pass: it ended with `code`. */
   async notify(code: number, sys: System, dir: string): Promise<void> {
-    if (this.#job === undefined || code === 0) return;
+    // A `--job` run that failed before an entry did (one it couldn't read) has none to name: its log says why.
+    const job = this.#units ? this.#failed : this.#job;
+    if (job === undefined || code === 0) return;
     // Canceled (by its user, or replaced by a newer run) is no failure: how it ended is the agent's to say. A command
     // that a SIGTERM no one sent through Towerline stopped failed, and is said.
-    if ((await endOf(dir, this.#job.id)) === "canceled") return;
-    await sys.notify("Towerline", `${title(this.#job)} failed (exit ${code}): towerline logs ${this.#job.id}`);
+    if ((await endOf(dir, job.id)) === "canceled") return;
+    await sys.notify("Towerline", `${title(job)} failed (exit ${code}): towerline logs ${job.id}`);
   }
 
   /** It ended, with `code`: when its job was never queued, why, to the run that started it. */
@@ -336,7 +347,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       io.err(`towerline run: ${found.why}\n`);
       return found.code;
     }
-    more = found.jobs.length > 1 || found.jobs.some((job) => job.token.find("strategy") !== undefined);
+    more = queuesMore(found.jobs, sys.platform);
   }
   const p = paths(dir);
   try {

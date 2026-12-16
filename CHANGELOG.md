@@ -18,7 +18,8 @@ Each release's notes are its section here; the release workflow publishes them.
   its jobs and what keeps each from running here, and says to remove the original. It never overwrites a workflow,
   and copies none GitHub's parser refuses.
 - `towerline run --detach --job <workflow>/<job>` queues a workflow job for a commit and returns: the commit's own
-  workflows say what it is, and each matrix entry runs in a checkout of the commit, in the background.
+  workflows say what it is, and each matrix entry chosen for this machine runs in a checkout of the commit, in the
+  background.
 
 - The menu bar icon gives way to the new version's after an upgrade: `towerline ls --json` says the version that
   answered (`towerline`), and an icon of another version runs that one's `towerline menu`. When it can't, it goes on

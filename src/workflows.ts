@@ -92,7 +92,13 @@ export function readWorkflow(
 ): Workflow {
   const name = basename(file, extname(file));
   const workflow: Workflow = { name, file, errors: [], dispatch: false, jobs: [] };
-  const content = files.read(file);
+  let content: string | undefined;
+  try {
+    content = files.read(file);
+  } catch (error) {
+    workflow.errors.push(`can't be read: ${(error as Error).message}`);
+    return workflow;
+  }
   if (content === undefined) {
     workflow.errors.push(`no such file: ${file}`);
     return workflow;

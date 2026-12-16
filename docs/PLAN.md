@@ -433,7 +433,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   `needs`, a matrix or expressions. A key it doesn't know is an error. The machine's settings stay in `config.json`.
 - **Read with GitHub's own parser and evaluator** (`@actions/workflow-parser`, `@actions/expressions`, the first
   runtime dependencies): a workflow GitHub would refuse is refused, and `${{ }}` means what it means there.
-  `success()`, `failure()`, `cancelled()`, `always()` and `hashFiles` are Towerline's to give.
+  `success()`, `failure()`, `cancelled()`, `always()` and `hashFiles` are Towerline's to give (`hashFiles` to steps
+  only, as GitHub: a job's `if:` or matrix that uses it fails, saying so).
 - **`towerline run --job <workflow>/<job>`**: the job, after those it `needs` (and theirs), in order. Each matrix
   entry is a job of the queue, named `<workflow>/<job>` and its values (`ci/test (macos-latest, 20)`), which waits for
   a slot like any run, then runs `towerline steps` (its steps, here, in the repository's root) as its command: its
@@ -470,7 +471,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
 - **`--detach` with `--job`**: the plan is checked against the commit's own files (its workflows and settings, read
   with `git`, not the working tree), then a background run queues the entries one by one, each run in a checkout of
   the commit, as a `--detach` command is. It returns with the first entry's id once it is queued, and says the rest
-  are queued as their turn comes. `--report` and `--replace` apply to each entry, by its name.
+  are queued as their turn comes; when it runs nothing (every job skipped), it says why and returns 0 with no id.
+  `--report` and `--replace` apply to each entry, by its name.
 - **`towerline import <file>`**: copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows` as it is,
   then lists its jobs as `towerline jobs` does. It copies none GitHub's parser refuses, never overwrites a workflow
   (nor one of the same stem: `ci.yaml` beside `ci.yml` would be a second `ci`), and leaves the original, saying to
