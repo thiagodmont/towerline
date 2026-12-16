@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
+import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
+import { PullRequests } from "../src/codehost.ts";
+import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
 import { MIN_FREE_BYTES, parseRun } from "../src/run.ts";
+import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
-import { WORKFLOWS_DIR } from "../src/workflows.ts";
+import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 let home: string;
@@ -145,6 +149,15 @@ jobs:
           - n: 1
     steps:
       - run: echo "\${{ vars.REGION }}" > never
+  where:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "\${{ github.workspace }}" > where
+  hashy:
+    if: hashFiles('*.md') != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo never > never
   split:
     runs-on: \${{ matrix.os }}
     strategy:
@@ -279,6 +292,18 @@ describe("towerline run --job", () => {
     expect(none.err).toContain("more/none: note: it reads the repository variable `REGION`, empty here");
   });
 
+  it("gives its steps their workspace, and a job's if no hashFiles, as GitHub does", async () => {
+    agent = startAgent({ dir: home });
+    workflow(MORE, "more.yml");
+    const { sys } = machine();
+    expect((await towerline(sys, "run", "--job", "more/where")).code).toBe(0);
+    expect(readFileSync(join(repo, "where"), "utf8")).toBe(`${realpathSync(repo)}\n`);
+    const hashy = await towerline(sys, "run", "--job", "more/hashy");
+    expect(hashy.code).toBe(1);
+    expect(hashy.err).toContain("more/hashy: can't run:");
+    expect(hashy.err).toContain("`hashFiles` is a step's");
+  });
+
   it("numbers the entries it runs here among all the job's, as GitHub does", async () => {
     agent = startAgent({ dir: home });
     workflow(MORE, "more.yml");
@@ -287,7 +312,7 @@ describe("towerline run --job", () => {
     expect(existsSync(join(repo, "index-ubuntu-latest"))).toBe(false);
   });
 
-  it("says what keeps it from running: no repository, its settings, no such job, what it needs, --detach", async () => {
+  it("says what keeps it from running: no repository, its settings, no such job, what it needs, --detach without a commit", async () => {
     workflow(CI);
     const { sys } = machine();
     expect(await towerline(sys, "run", "--job", "ci/services")).toMatchObject({
@@ -300,7 +325,7 @@ describe("towerline run --job", () => {
     });
     expect(await towerline(sys, "run", "--job", "ci/test", "--detach")).toMatchObject({
       code: 2,
-      err: expect.stringContaining("comes next"),
+      err: expect.stringContaining("`--detach` runs a commit"),
     });
     expect((await towerline(machine({ cwd: tmpdir() }).sys, "run", "--job", "ci/test")).err).toContain(
       "run it in a git repository",
@@ -338,5 +363,179 @@ describe("towerline run --job", () => {
       exitCode: 0,
       token: queued.token,
     });
+  });
+});
+
+describe("towerline run --detach --job", () => {
+  /** The repository as a git repository, its workflow committed. */
+  function committed(text: string) {
+    const git = (...args: string[]) => {
+      const done = Bun.spawnSync(["git", "-C", repo, ...args], { env: withoutGitEnv(process.env) });
+      if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+      return done.stdout.toString().trim();
+    };
+    rmSync(join(repo, ".git"), { recursive: true });
+    git("init", "-q", "-b", "main");
+    workflow(text);
+    writeFileSync(join(repo, "sub", ".keep"), "");
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "one");
+    return { git, sha: git("rev-parse", "HEAD") };
+  }
+
+  it("queues the commit's first job and returns; the background run queues the rest, each in a checkout", async () => {
+    agent = startAgent({ dir: home });
+    const { sha } = committed(CI);
+    // Changed since, not committed: the commit's workflow is the one run.
+    workflow(CI.replace('echo "code=yes"', 'echo "code=no"'));
+    const { sys } = machine();
+    const { code, out, err } = await towerline(sys, "run", "--detach", "--job", "ci/test");
+    expect(code).toBe(0);
+    const id = out.trim();
+    expect(err).toContain(`queued ${repo.split("/").at(-1)} › ci/changes at ${sha.slice(0, 12)}`);
+    expect(err).toContain("the rest of ci/test is queued after it, as its turn comes");
+    for (let i = 0; i < 1500 && agent.queue.list().filter((j) => j.state === "passed").length < 3; i++)
+      await Bun.sleep(10);
+    expect(agent.queue.list().map((j) => [j.name, j.state, j.commit])).toEqual([
+      ["ci/changes", "passed", sha],
+      ["ci/test (1)", "passed", sha],
+      ["ci/test (2)", "passed", sha],
+    ]);
+    expect(agent.queue.list()[0]?.id).toBe(id);
+    // In checkouts, not here.
+    expect(existsSync(join(repo, "ran-1"))).toBe(false);
+    const detached = readFileSync(paths(home).detachedLog, "utf8");
+    expect(detached).toContain("queued");
+    expect(detached).not.toContain("queued again");
+  });
+
+  it("reads the commit's files as they are, and says when one can't be read", async () => {
+    const { git, sha } = committed(`${CI}# ends with blank lines\n\n\n`);
+    const files = await commitFiles(repo, sha, process.env);
+    if (typeof files === "string") throw new Error(files);
+    expect(files.list(WORKFLOWS_DIR)).toEqual(["ci.yml"]);
+    expect(files.read(join(WORKFLOWS_DIR, "ci.yml"))).toBe(`${CI}# ends with blank lines\n\n\n`);
+    expect(await commitFiles(repo, "0".repeat(40), process.env)).toContain("can't read .towerline at 000000000000");
+    // A listed file git can't show (its object gone): an error, not a file left out.
+    const blob = git("rev-parse", `${sha}:${WORKFLOWS_DIR}/ci.yml`);
+    rmSync(join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    expect(await commitFiles(repo, sha, process.env)).toContain(
+      `can't read ${WORKFLOWS_DIR}/ci.yml at ${sha.slice(0, 12)}`,
+    );
+  });
+
+  it("says the rest is queued after the first only when more entries come here", () => {
+    workflow(CI);
+    workflow(MORE, "more.yml");
+    writeFileSync(
+      join(repo, WORKFLOWS_DIR, "late.yml"),
+      "on: push\njobs:\n  l:\n    runs-on: x\n    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n    steps: [{run: echo}]\n",
+    );
+    const planned = (key: string) => plan(readWorkflows(repo), key) as WorkflowJob[];
+    expect(queuesMore(planned("ci/test"), "darwin")).toBe(true);
+    expect(queuesMore(planned("more/lenient"), "darwin")).toBe(true);
+    expect(queuesMore(planned("more/where"), "darwin")).toBe(false);
+    expect(queuesMore(planned("more/split"), "darwin")).toBe(false);
+    expect(queuesMore(planned("late/l"), "darwin")).toBe(true);
+    // With the github context the run has: a matrix made from it is worked out as the run will.
+    writeFileSync(
+      join(repo, WORKFLOWS_DIR, "branchy.yml"),
+      "on: push\njobs:\n  b:\n    runs-on: x\n    strategy:\n      matrix:\n        n: ${{ github.ref_name == 'main' && fromJSON('[1, 2]') || fromJSON('[1]') }}\n    steps: [{run: echo}]\n",
+    );
+    expect(queuesMore(planned("branchy/b"), "darwin")).toBe(false);
+    expect(queuesMore(planned("branchy/b"), "darwin", { ref_name: "main" })).toBe(true);
+  });
+
+  it("passes --report, --replace and the run's branch and repository to each entry it queues", async () => {
+    const posted: string[] = [];
+    agent = startAgent({
+      dir: home,
+      pullRequests: new PullRequests({ hostOf: () => undefined }),
+      hostOf: () => ({
+        pullUrl: (n) => `u/${n}`,
+        pullRequest: async () => undefined,
+        postStatus: async (_commit, status) => {
+          posted.push(`${status.context} ${status.state}`);
+          return "posted";
+        },
+      }),
+    });
+    committed(CI);
+    const { sys } = machine();
+    const repoUrl = "https://github.com/o/r.git";
+    const said = await towerline(
+      sys,
+      ...["run", "--report", "--replace", "--branch", "topic", "--repo", repoUrl, "--job", "ci/test"],
+    );
+    expect(said.code).toBe(0);
+    expect(agent.queue.list().map((j) => [j.name, j.state, j.branch, j.repo, j.report])).toEqual([
+      ["ci/changes", "passed", "topic", repoUrl, true],
+      ["ci/test (1)", "passed", "topic", repoUrl, true],
+      ["ci/test (2)", "passed", "topic", repoUrl, true],
+    ]);
+    for (let i = 0; i < 400 && !posted.includes("towerline/ci/test (2) success"); i++) await Bun.sleep(5);
+    expect(posted).toContain("towerline/ci/changes success");
+    expect(posted).toContain("towerline/ci/test (1) success");
+    expect(posted).toContain("towerline/ci/test (2) success");
+    // Detached: the background run queues each entry with them too, each run in a checkout. The only slot is held,
+    // and an older run of the first entry waits: the new one replaces it.
+    posted.length = 0;
+    const project = agent.queue.list()[0]?.project as string;
+    const post = async (body: Record<string, unknown>) => {
+      const stream = events(
+        await fetch("http://towerline/v1/jobs", {
+          unix: paths(home).socket,
+          method: "POST",
+          body: JSON.stringify({ command: ["x"], ...body }),
+        }),
+      );
+      return (await stream.next()).value as Extract<Event, { event: "queued" }>;
+    };
+    const hold = await post({ project: "x", name: "hold" });
+    const older = await post({ project, name: "ci/changes", branch: "topic", repo: repoUrl });
+    const detached = await towerline(
+      sys,
+      ...["run", "--detach", "--report", "--replace", "--branch", "topic", "--repo", repoUrl, "--job", "ci/test"],
+    );
+    expect(detached.code).toBe(0);
+    const id = detached.out.trim();
+    const olderNow = () => agent?.queue.list().find((j) => j.id === older.job.id);
+    for (let i = 0; i < 400 && olderNow()?.state !== "canceled"; i++) await Bun.sleep(5);
+    expect(olderNow()).toMatchObject({ state: "canceled", replacedBy: id });
+    await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${hold.job.id}/end`, {
+      exitCode: 0,
+      token: hold.token,
+    });
+    const later = () =>
+      agent?.queue
+        .list()
+        .filter((j) => j.project === project && j.state !== "canceled")
+        .slice(3) ?? [];
+    for (let i = 0; i < 1500 && later().filter((j) => j.state === "passed").length < 3; i++) await Bun.sleep(10);
+    expect(later().map((j) => [j.name, j.state, j.branch, j.repo, j.report])).toEqual([
+      ["ci/changes", "passed", "topic", repoUrl, true],
+      ["ci/test (1)", "passed", "topic", repoUrl, true],
+      ["ci/test (2)", "passed", "topic", repoUrl, true],
+    ]);
+    expect(later()[0]?.id).toBe(id);
+    for (let i = 0; i < 400 && !posted.includes("towerline/ci/test (2) success"); i++) await Bun.sleep(5);
+    expect(posted).toContain("towerline/ci/test (2) success");
+  });
+
+  it("checks the commit's job before queueing anything", async () => {
+    agent = startAgent({ dir: home });
+    committed(CI);
+    workflow(`${CI}  later:\n    runs-on: x\n    steps: [{run: echo}]\n`);
+    const { sys } = machine();
+    expect(await towerline(sys, "run", "--detach", "--job", "ci/later")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("no job `later`"),
+    });
+    expect(await towerline(sys, "run", "--detach", "--job", "ci/services")).toMatchObject({ code: 125 });
+    expect(await towerline(sys, "run", "--detach", "--report", "--job", "ci/test")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("`--report` needs the commit and its repository"),
+    });
+    expect(agent.queue.list()).toEqual([]);
   });
 });

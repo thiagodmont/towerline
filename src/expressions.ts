@@ -19,8 +19,8 @@ export type Status = "success" | "failure" | "cancelled" | "skipped";
 export interface Scope {
   contexts: Record<string, Value>;
   status: Status;
-  /** The workspace, for `hashFiles`. */
-  workspace: string;
+  /** The workspace, for `hashFiles`: none outside a job's steps, where GitHub doesn't give it either. */
+  workspace?: string;
 }
 
 /** The contexts a workflow's expressions may name (GitHub's). */
@@ -59,13 +59,16 @@ function functions(scope: Scope): Map<string, FunctionDefinition> {
         name: "hashFiles",
         minArgs: 1,
         maxArgs: 255,
-        call: (...patterns) =>
-          new data.StringData(
+        call: (...patterns) => {
+          if (scope.workspace === undefined)
+            throw new Error("`hashFiles` is a step's: a job's if, matrix or strategy can't use it");
+          return new data.StringData(
             hashFiles(
               scope.workspace,
               patterns.map((p) => p.coerceString()),
             ),
-          ),
+          );
+        },
       },
     ],
   ]);

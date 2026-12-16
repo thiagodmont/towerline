@@ -28,6 +28,7 @@ towerline run --detach --report --name test -- pnpm test  # the same, its status
 towerline run --replace -- pnpm test  # cancel this job's older run on this branch that still waits
 towerline run --lock web:db -- pnpm test:db  # run only while no other job holds the lock web:db
 towerline run --job ci/test    # a job of .towerline/workflows/ci.yml (GitHub Actions' syntax), and those it needs
+towerline run --detach --job ci/test  # the same for HEAD, in the background, in a checkout of HEAD
 towerline jobs                 # the project's workflow jobs, and whether each runs here
 towerline ls                   # what runs and waits
 towerline history              # the jobs that ended, newest first: their wait and run time, their CPU and memory

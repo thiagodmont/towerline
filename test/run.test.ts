@@ -21,6 +21,7 @@ import { PullRequests } from "../src/codehost.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import {
+  Background,
   describe as behind,
   DETACHED_ENV,
   duration,
@@ -1237,6 +1238,46 @@ describe("towerline run --detach", () => {
     const job = await ended(out.trim());
     expect(job.state).toBe("failed");
     expect(readFileSync(job.log as string, "utf8")).toContain("couldn't make a checkout of its commit");
+  });
+});
+
+describe("a run in the background", () => {
+  it("tells the run that started it of its first job only, and takes a --job run's next one as its own", () => {
+    const ready = join(dir, "ready");
+    const background = new Background(ready, dir);
+    const job = (id: string, name: string) => ({ id, project: "web", name }) as Job;
+    background.queued(job("a1", "ci/test (1)"));
+    background.queued(job("a2", "ci/test (1)"));
+    background.next();
+    background.queued(job("b1", "ci/test (2)"));
+    background.close();
+    const said = readFileSync(paths(dir).detachedLog, "utf8");
+    expect(said).toContain("towerline run: queued web › ci/test (1) as a1\n");
+    expect(said).toContain("towerline run: queued again as a2, after the agent restarted (it was a1)\n");
+    expect(said).toContain("towerline run: queued web › ci/test (2) as b1\n");
+    expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({ id: "a1", title: "web › ci/test (1)" });
+  });
+
+  it("names, in a --job run's notice, the entry that failed first, and none when no entry failed", async () => {
+    const said: string[] = [];
+    const sys = { ...realSystem(), notify: async (_: string, text: string) => void said.push(text) } as System;
+    const job = (id: string, name: string) => ({ id, project: "web", name }) as Job;
+    const background = new Background(join(dir, "ready"), dir);
+    background.next();
+    background.queued(job("a1", "ci/test (1)"));
+    background.failed();
+    background.next();
+    background.queued(job("b1", "ci/test (2)"));
+    background.failed();
+    await background.notify(3, sys, dir);
+    expect(said).toEqual(["web › ci/test (1) failed (exit 3): towerline logs a1"]);
+    const none = new Background(join(dir, "ready2"), dir);
+    none.next();
+    none.queued(job("c1", "ci/test (1)"));
+    await none.notify(1, sys, dir);
+    background.close();
+    none.close();
+    expect(said).toHaveLength(1);
   });
 });
 

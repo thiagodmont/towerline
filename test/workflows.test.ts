@@ -82,7 +82,7 @@ describe("the workflows", () => {
     expect(bad?.errors.length).toBeGreaterThan(0);
     expect(bad?.jobs).toEqual([]);
     expect(empty?.errors.length).toBeGreaterThan(0);
-    expect(readWorkflow(dir, join(WORKFLOWS_DIR, "missing.yml")).errors[0]).toContain("ENOENT");
+    expect(readWorkflow(dir, join(WORKFLOWS_DIR, "missing.yml")).errors[0]).toContain("no such file");
     rmSync(join(dir, ".towerline"), { recursive: true });
     expect(readWorkflows(dir)).toEqual([]);
   });
@@ -97,6 +97,16 @@ describe("the workflows", () => {
     expect(a?.dispatch).toBe(true);
     expect(a?.jobs[1]?.needs).toEqual(["x"]);
     expect(b?.dispatch).toBe(true);
+  });
+
+  it("say when a file can't be read, rather than stopping", () => {
+    const files = {
+      list: () => ["ci.yml"],
+      read: () => {
+        throw new Error("EACCES: permission denied");
+      },
+    };
+    expect(readWorkflow(dir, "ci.yml", {}, files).errors).toEqual(["can't be read: EACCES: permission denied"]);
   });
 
   it("know their repository's root", () => {

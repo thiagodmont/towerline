@@ -139,7 +139,15 @@ export async function runSteps(
     status = "cancelled";
     if (signal !== "SIGINT") current?.kill(signal);
   });
-  const base = { github: spec.github, inputs: spec.inputs, vars: {}, secrets: {}, needs: spec.needs, runner };
+  // Its workspace is where its steps run: in the background, a checkout of the commit, not the working tree.
+  const base = {
+    github: { ...spec.github, workspace },
+    inputs: spec.inputs,
+    vars: {},
+    secrets: {},
+    needs: spec.needs,
+    runner,
+  };
   const scopeWith = (contexts: Record<string, Value>): Scope => ({ contexts, status, workspace });
   try {
     // The workflow's env, then the job's: each read with what is known at its level.

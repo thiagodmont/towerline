@@ -13,7 +13,7 @@ import {
   valueOf,
 } from "./expressions.ts";
 import { type Background, madeFor, type Options, RUN_EXIT, runHere } from "./run.ts";
-import { readSettings } from "./settings.ts";
+import { commitFiles, readSettings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
 import type { System } from "./system.ts";
 import {
@@ -115,6 +115,33 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   return problems.length > 0 ? 1 : 0;
 }
 
+/**
+ * Whether running `planned` queues more than one entry here: several jobs, or a matrix with several entries for this
+ * machine, with the `github` context the run will have. Yes when that can't be told before they run (a matrix made
+ * from a needed job's outputs).
+ */
+export function queuesMore(
+  planned: readonly WorkflowJob[],
+  platform: string,
+  github: Record<string, Value> = {},
+): boolean {
+  if (planned.length !== 1) return planned.length > 1;
+  const job = planned[0] as WorkflowJob;
+  const contexts = { github, inputs: dispatchInputs(job.workflow), vars: {}, secrets: {}, needs: {} };
+  const scope: Scope = { contexts, status: "success" };
+  try {
+    const runsOn = field(job.token, "runs-on");
+    const here = entriesHere(
+      matrixOf(job, scope),
+      (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
+      platform,
+    );
+    return here.length > 1;
+  } catch {
+    return true;
+  }
+}
+
 /** Each job's result and outputs, for the `needs` of those after it. */
 type Needs = StepsSpec["needs"];
 
@@ -128,29 +155,41 @@ interface Strategy {
  * `towerline run --job <workflow>/<job>`: the job, and those it needs before it, each matrix entry a job of the queue
  * that runs the steps here (`towerline steps`), in the repository's root. Exits with the first failing one's code.
  */
-export async function runJob(options: Options, io: Io, sys: System, dir: string, background?: Background) {
-  const say = (line: string) => io.err(`towerline run: ${line}\n`);
+/**
+ * The jobs `towerline run --job` runs, in order, as the project's `.towerline` files say them: the working tree's, or a
+ * commit's (one run in a checkout of it). Or why not, with the exit code that says so.
+ */
+export async function jobPlan(
+  options: Options,
+  sys: System,
+  commit?: string,
+): Promise<{ root: string; jobs: WorkflowJob[] } | { why: string; code: number }> {
   const root = repoRoot(sys.cwd);
   if (root === undefined) {
-    say(`\`--job\` runs a job of the project's ${WORKFLOWS_DIR}: run it in a git repository`);
-    return 2;
+    return { why: `\`--job\` runs a job of the project's ${WORKFLOWS_DIR}: run it in a git repository`, code: 2 };
   }
-  const settings = readSettings(root);
-  if (typeof settings === "string") {
-    say(settings);
-    return 2;
-  }
-  const workflows = readWorkflows(root, settings.actions);
-  const planned = plan(workflows, options.job as string);
-  if (typeof planned === "string") {
-    say(planned);
-    return 2;
-  }
+  const files = commit === undefined ? treeFiles(root) : await commitFiles(root, commit, sys.env);
+  if (typeof files === "string") return { why: files, code: RUN_EXIT.failed };
+  const settings = readSettings(root, files);
+  if (typeof settings === "string") return { why: settings, code: 2 };
+  const planned = plan(readWorkflows(root, settings.actions, files), options.job as string);
+  if (typeof planned === "string") return { why: planned, code: 2 };
   const blocked = planned.find((job) => job.blockers.length > 0);
   if (blocked !== undefined) {
-    say(`${blocked.key} can't run here: ${blocked.blockers.join("; ")}`);
-    return RUN_EXIT.failed;
+    return { why: `${blocked.key} can't run here: ${blocked.blockers.join("; ")}`, code: RUN_EXIT.failed };
   }
+  return { root, jobs: planned };
+}
+
+export async function runJob(options: Options, io: Io, sys: System, dir: string, background?: Background) {
+  const say = (line: string) => io.err(`towerline run: ${line}\n`);
+  // In the background (`--detach`), each job runs in a checkout of its commit: the commit's workflows say what it is.
+  const found = await jobPlan(options, sys, background === undefined ? undefined : options.commit);
+  if ("why" in found) {
+    say(found.why);
+    return found.code;
+  }
+  const { root, jobs: planned } = found;
   for (const job of planned) for (const note of job.notes) say(`${job.key}: note: ${note}`);
   const at = { ...sys, cwd: root };
   const workflow = (planned[0] as WorkflowJob).workflow;
@@ -171,7 +210,8 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
             ? "skipped"
             : "success";
       const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
-      const scope: Scope = { contexts, status, workspace: root };
+      // No workspace: GitHub gives a job's if, matrix and strategy no `hashFiles` (and a detached run's isn't here).
+      const scope: Scope = { contexts, status };
       let all: Entry[];
       let entries: Entry[];
       let strategy: Strategy;
@@ -243,7 +283,11 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           say(`${name} failed; the job goes on (continue-on-error)`);
           continue;
         }
-        failed ??= ended.code === 0 ? undefined : ended.code;
+        if (failed === undefined && ended.code !== 0) {
+          // The run's exit code is this entry's: a background run's notice names it.
+          failed = ended.code;
+          background?.failed();
+        }
         result = "failure";
       }
       results[job.id] = { result, outputs };
@@ -302,6 +346,7 @@ async function runEntry(
   const specFile = join(temp, `${job.id}-${index}.json`);
   writeFileSync(specFile, JSON.stringify(spec), { mode: 0o600 });
   const { job: _, ...rest } = options;
+  background?.next();
   const code = await runHere(
     { ...rest, name: `${job.key}${entryName(entry)}`, command: [...sys.self, "steps", specFile] },
     io,
@@ -318,7 +363,7 @@ async function runEntry(
 }
 
 /** The `github` context of a run here: its commit, branch and repository, and the event (a dispatch when it can be). */
-async function githubContext(workflow: Workflow, options: Options, sys: System): Promise<Record<string, Value>> {
+export async function githubContext(workflow: Workflow, options: Options, sys: System): Promise<Record<string, Value>> {
   const made = await madeFor(options, sys);
   const repository = made.repo === undefined ? "" : (/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/.exec(made.repo)?.[1] ?? "");
   return {
@@ -347,7 +392,7 @@ async function githubContext(workflow: Workflow, options: Options, sys: System):
 /** A dispatch's inputs, each its default: what `inputs` says when the job is started by hand with none given. */
 function dispatchInputs(workflow: Workflow): Record<string, Value> {
   const inputs = field(field(field(workflow.root, "on"), "workflow_dispatch"), "inputs");
-  const none: Scope = { contexts: {}, status: "success", workspace: "" };
+  const none: Scope = { contexts: {}, status: "success" };
   const said = valueOf(inputs, none);
   if (said === null || typeof said !== "object" || Array.isArray(said)) return {};
   return Object.fromEntries(

@@ -14,6 +14,9 @@ Each release's notes are its section here; the release workflow publishes them.
   and `sudo` are refused: `towerline jobs` says what keeps each job from running, and a run that reaches one exits
   125. `github.event_name` is `workflow_dispatch` where the workflow has it. Steps see `TOWERLINE=1`.
 - `towerline jobs [--json]`: the project's workflow jobs, and whether each runs here.
+- `towerline run --detach --job <workflow>/<job>` queues a workflow job for a commit and returns: the commit's own
+  workflows say what it is, and each matrix entry chosen for this machine runs in a checkout of the commit, in the
+  background.
 
 - The menu bar icon gives way to the new version's after an upgrade: `towerline ls --json` says the version that
   answered (`towerline`), and an icon of another version runs that one's `towerline menu`. When it can't, it goes on
