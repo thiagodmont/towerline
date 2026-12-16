@@ -162,6 +162,7 @@ describe("the API's bodies", () => {
     for (const usage of [
       null,
       3,
+      [],
       { cpuP95: 1.5 },
       { cpuAvg: -0.1 },
       { cpuP95: "0.5" },

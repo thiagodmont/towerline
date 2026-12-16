@@ -147,21 +147,25 @@ function fortnight(): Job[] {
 }
 
 describe("CPU and memory", () => {
+  const GB = 1024 ** 3;
   const heavy = () => [
-    job({ ago: 3 * MIN, waited: 30_000, cpuP95: 0.8, cpuAvg: 0.5, peakRss: 2_000_000_000, waitLoad: 0.9 }),
-    job({ ago: 2 * MIN, cpuP95: 0.4, peakRss: 500_000_000 }),
-    job({ ago: MIN, cpuP95: 0.6, peakRss: 900_000_000 }),
-    // An older run, or one whose run measured nothing: it counts for neither.
+    job({ ago: 3 * MIN, waited: 30_000, cpuP95: 0.8, cpuAvg: 0.5, peakRss: 2 * GB, waitLoad: 0.9 }),
+    job({ ago: 2 * MIN, cpuP95: 0.4, peakRss: 0.5 * GB }),
+    job({ ago: MIN, cpuP95: 0.6, peakRss: 0.9 * GB }),
+    // A run whose run measured nothing (one from before, or too short): it counts for neither.
     job({ ago: MIN, state: "failed", exitCode: 1 }),
+    // A failed run that was measured counts: how heavy a run is doesn't depend on its passing.
+    job({ ago: 5 * MIN, state: "failed", exitCode: 1, cpuP95: 0.95, peakRss: 3 * GB }),
   ];
 
   it("shows each run's, and how busy the machine was while it waited, in history", () => {
     const view = historyView(heavy(), NOW, { stretch: DAY, limit: 20 });
     expect(view.jobs.map((j) => [j.cpuP95, j.cpuAvg, j.peakRss, j.waitLoad])).toEqual([
       [null, null, null, null],
-      [0.6, null, 900_000_000, null],
-      [0.4, null, 500_000_000, null],
-      [0.8, 0.5, 2_000_000_000, 0.9],
+      [0.6, null, 0.9 * GB, null],
+      [0.4, null, 0.5 * GB, null],
+      [0.8, 0.5, 2 * GB, 0.9],
+      [0.95, null, 3 * GB, null],
     ]);
     const lines = historyText(view).split("\n");
     expect(lines.find((line) => line.includes("cpu p95 80%"))).toMatch(
@@ -175,24 +179,19 @@ describe("CPU and memory", () => {
 
   it("gives each job's median CPU p95 and its highest peak in stats", () => {
     const [row] = statsView(heavy(), NOW, { stretch: DAY }).rows;
-    expect([row?.cpuP95, row?.peakRss]).toEqual([0.6, 2_000_000_000]);
+    // The median of 0.4, 0.6, 0.8 and 0.95 (nearest rank), and the failed run's peak.
+    expect([row?.cpuP95, row?.peakRss]).toEqual([0.6, 3 * GB]);
     expect(statsText(statsView(heavy(), NOW, { stretch: DAY }))).toMatch(
-      /\nweb › e2e .* 60% +2 GB +only 3 passed runs\n/,
+      /\nweb › e2e .* 60% +3 GB +only 3 passed runs\n/,
     );
   });
 
   it("are said in a few words", () => {
     expect([0, 0.004, 0.5, 1].map(percent)).toEqual(["0%", "0%", "50%", "100%"]);
-    expect([512, 1000, 640_000, 9_940_000, 9_960_000, 340_000_000, 1_250_000_000, 12e9].map(bytes)).toEqual([
-      "512 B",
-      "1 KB",
-      "640 KB",
-      "9.9 MB",
-      "10 MB",
-      "340 MB",
-      "1.3 GB",
-      "12 GB",
-    ]);
+    const [KB, MB, GB] = [1024, 1024 ** 2, 1024 ** 3];
+    expect(
+      [512, 999, 1000, KB, 640 * KB, 999.6 * KB, 9.94 * MB, 9.96 * MB, 340 * MB, 1.25 * GB, 12 * GB].map(bytes),
+    ).toEqual(["512 B", "999 B", "1 KB", "1 KB", "640 KB", "1 MB", "9.9 MB", "10 MB", "340 MB", "1.3 GB", "12 GB"]);
   });
 });
 

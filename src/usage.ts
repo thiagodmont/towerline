@@ -64,12 +64,14 @@ export function parseProc(pid: number, stat: string, status: string): Proc | und
 export interface ProcSource {
   proc?: string;
   ps?: readonly string[];
+  /** How long `ps` may take before it is stopped and read as none: a hung one would hold up every later reading. */
+  timeoutMs?: number;
 }
 
 /** Every process now, as `platform` says them; none when it can't (another system, `ps` missing). */
 export async function readProcs(
   platform: NodeJS.Platform = process.platform,
-  { proc = "/proc", ps: paths = ["/bin/ps", "/usr/bin/ps"] }: ProcSource = {},
+  { proc = "/proc", ps: paths = ["/bin/ps", "/usr/bin/ps"], timeoutMs = 5000 }: ProcSource = {},
 ): Promise<Proc[]> {
   try {
     if (platform === "linux") return await readProc(proc);
@@ -82,8 +84,13 @@ export async function readProcs(
       stderr: "ignore",
       stdin: "ignore",
     });
-    const [text, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-    return code === 0 ? parsePs(text) : [];
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    try {
+      const [text, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+      return code === 0 ? parsePs(text) : [];
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     return [];
   }
@@ -134,6 +141,8 @@ export class Sampler {
   readonly #shares: number[] = [];
   /** The CPU time the readings saw the tree gain: all of it, but what lived and ended between two. */
   #seenMs = 0;
+  /** Whether a reading found the tree: then what it saw is known, though it be no CPU at all. */
+  #found = false;
   #peak = 0;
   #last: Map<number, number> | undefined;
   #lastAt: number;
@@ -168,6 +177,7 @@ export class Sampler {
     try {
       const tree = treeOf(this.#pid, await this.#read());
       if (tree.length === 0) return;
+      this.#found = true;
       const at = this.#now();
       // A process not in the last reading started since: all its CPU time is new.
       const gained = tree.reduce((sum, p) => sum + Math.max(0, p.cpuMs - (this.#last?.get(p.pid) ?? 0)), 0);
@@ -194,7 +204,7 @@ export class Sampler {
   stop(ranMs: number, cpuMs?: number): Usage {
     clearInterval(this.#timer);
     const shares = this.#shares;
-    const known = cpuMs !== undefined || this.#seenMs > 0;
+    const known = cpuMs !== undefined || this.#found;
     const average = known && ranMs > 0 ? share(Math.max(cpuMs ?? 0, this.#seenMs) / ranMs / this.#cores) : null;
     return {
       cpuP95: shares.length >= MIN_SAMPLES ? percentile(shares, 0.95) : null,
@@ -235,6 +245,7 @@ export class MachineLoad {
   readonly #readings: { at: number; busy: number }[] = [];
   #last: { busy: number; total: number };
   #timer: ReturnType<typeof setInterval> | undefined;
+  #everyMs = LOAD_EVERY_MS;
 
   constructor({
     read = () => coreTimes(),
@@ -246,6 +257,9 @@ export class MachineLoad {
   }
 
   start(everyMs = LOAD_EVERY_MS): void {
+    // From now: the first reading is of its first stretch, not of the time since it was made.
+    this.#last = this.#read();
+    this.#everyMs = everyMs;
     this.#timer = setInterval(() => this.sample(), everyMs);
     this.#timer.unref?.();
   }
@@ -266,9 +280,14 @@ export class MachineLoad {
     this.#last = times;
   }
 
-  /** The mean of the readings from `from` to `to`; nothing without one. */
+  /**
+   * The mean of the readings from `from` to `to`. A stretch shorter than a reading may have none: then the last one
+   * before it, when that is of the moments just before; nothing otherwise.
+   */
   mean(from: number, to: number): number | null {
     const inside = this.#readings.filter((r) => r.at >= from && r.at <= to);
-    return inside.length === 0 ? null : inside.reduce((sum, r) => sum + r.busy, 0) / inside.length;
+    if (inside.length > 0) return inside.reduce((sum, r) => sum + r.busy, 0) / inside.length;
+    const before = this.#readings.findLast((r) => r.at < from);
+    return before !== undefined && before.at >= from - this.#everyMs ? before.busy : null;
   }
 }

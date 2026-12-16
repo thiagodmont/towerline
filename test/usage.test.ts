@@ -75,6 +75,19 @@ describe("reading processes", () => {
     expect(await readProcs("darwin", { ps: ["/usr/bin/false"] })).toEqual([]);
   });
 
+  it("stops a ps that hangs, and reads none", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tl-ps-"));
+    try {
+      const ps = join(dir, "ps");
+      writeFileSync(ps, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+      const started = Date.now();
+      expect(await readProcs("darwin", { ps: [ps], timeoutMs: 50 })).toEqual([]);
+      expect(Date.now() - started).toBeLessThan(5000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("finds a process's tree: it, its children, theirs", () => {
     const procs = [proc(1, 0), proc(10, 1), proc(11, 10), proc(12, 11), proc(13, 10), proc(20, 1)];
     expect(
@@ -151,12 +164,22 @@ describe("a command's sampler", () => {
   });
 
   it(`gives no p95 under ${MIN_SAMPLES} readings, and nothing when it read nothing`, async () => {
-    // A reading at the very start says no CPU yet; then the tree is gone, then the reading fails.
-    const { sampler: s, after } = sampler([[proc(10, 1, 500)], [], new Error("ps went away")]);
-    await after(0);
+    // The tree isn't found, then the reading fails.
+    const { sampler: s, after } = sampler([[proc(99, 1, 500, 100)], new Error("ps went away")]);
     await after(2000);
     await after(2000);
-    expect(s.stop(0)).toEqual({ cpuP95: null, cpuAvg: null, peakRss: null });
+    expect(s.stop(4000)).toEqual({ cpuP95: null, cpuAvg: null, peakRss: null });
+    // A reading at the very start finds the tree, but no time to share its CPU over.
+    const start = sampler([[proc(10, 1, 500)]]);
+    await start.after(0);
+    expect(start.sampler.stop(0)).toEqual({ cpuP95: null, cpuAvg: null, peakRss: null });
+  });
+
+  it("knows a tree it found that used no CPU: an average of none, not nothing", async () => {
+    const { sampler: s, after } = sampler([[proc(10, 1, 0, 100)], [proc(10, 1, 0, 100)]]);
+    await after(2000);
+    await after(2000);
+    expect(s.stop(4000)).toEqual({ cpuP95: null, cpuAvg: 0, peakRss: 100 });
   });
 
   it("lets a reading be while the last one isn't done", async () => {
@@ -220,7 +243,27 @@ describe("the machine's load", () => {
     later(5000, 1);
     expect(load.mean(5000, 10_000)).toBeCloseTo(0.4);
     expect(load.mean(0, 20_000)).toBeCloseTo(0.6);
-    expect(load.mean(20_000, 30_000)).toBeNull();
+    expect(load.mean(20_001, 30_000)).toBeNull();
+  });
+
+  it("takes the reading just before a wait shorter than a reading, but not an older one", () => {
+    const { load, later } = machine();
+    later(5000, 0.3);
+    // A wait from 7 s to 9 s: no reading in it; the one at 5 s is of the moments before.
+    expect(load.mean(7000, 9000)).toBeCloseTo(0.3);
+    expect(load.mean(10_001, 12_000)).toBeNull();
+  });
+
+  it("reads from when it starts, not from when it was made", () => {
+    const times = { busy: 0, total: 0 };
+    const load = new MachineLoad({ read: () => ({ ...times }), now: () => 1000 });
+    // Busy while the agent started.
+    Object.assign(times, { busy: 900, total: 1000 });
+    load.start(60_000);
+    load.stop();
+    Object.assign(times, { busy: 1000, total: 2000 });
+    load.sample();
+    expect(load.mean(0, 2000)).toBeCloseTo(0.1);
   });
 
   it("lets a reading go when no time passed, and keeps a day of them", () => {

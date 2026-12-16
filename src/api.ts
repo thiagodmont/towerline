@@ -136,7 +136,7 @@ export function parseRequest(body: unknown): JobRequest | string {
 
 /**
  * An end report (`{"exitCode": 0, "token": "…"}`; `null` for a command stopped by a signal), with the token its run
- * was given: the report, or why it isn't one.
+ * was given and, optionally, what it measured of its command (`usage`): the report, or why it isn't one.
  */
 export function parseEnd(body: unknown): { exitCode: number | null; token: string; usage?: Usage } | string {
   if (typeof body !== "object" || body === null || !("exitCode" in body)) return "an end report has an `exitCode`";
@@ -152,7 +152,7 @@ export function parseEnd(body: unknown): { exitCode: number | null; token: strin
 /** What a run measured of its command (`usage` in an end report): numbers from 0 (CPU shares up to 1), or null. */
 function parseUsage(usage: unknown): Usage | string {
   const wrong = "`usage` has `cpuP95` and `cpuAvg` (from 0 to 1) and `peakRss` (bytes), each a number or null";
-  if (typeof usage !== "object" || usage === null) return wrong;
+  if (typeof usage !== "object" || usage === null || Array.isArray(usage)) return wrong;
   const { cpuP95 = null, cpuAvg = null, peakRss = null } = usage as Record<string, unknown>;
   const share = (value: unknown) => value === null || (typeof value === "number" && value >= 0 && value <= 1);
   if (!share(cpuP95) || !share(cpuAvg)) return wrong;

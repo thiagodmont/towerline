@@ -119,7 +119,7 @@ describe("status", () => {
         "ended      1 min 0 s ago",
         "exit code  0",
         "cpu        p95 62%, average 41% of the machine",
-        "memory     peak 1.3 GB",
+        "memory     peak 1.2 GB",
         "machine    18% busy while it waited",
         "log        /Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
         "",

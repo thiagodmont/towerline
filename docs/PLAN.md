@@ -370,13 +370,17 @@ can run together, and whether a machine whose jobs wait a lot could take one mor
   CPU time each process gained since the last one. A job's **average** is its CPU time over how long the command ran:
   the more of what the system says when it ends (the processes the command waited for, not one it killed or left
   running) and what the readings saw (not a process that lived between two). A process that leaves the tree (one
-  that starts a daemon) counts in neither. With fewer than 3 readings, a job has no p95.
+  that starts a daemon) counts for what the readings saw of it before it left, and no more. With fewer than 3
+  readings, a job has no p95.
 - **Peak memory**: the most the tree held at once, in one reading.
 - **The machine while jobs wait.** The agent reads how busy the machine's cores are every 5 s and keeps the last day.
-  When a job starts, it keeps the mean over its wait: whether it waited on a busy machine, or on an idle one, which
-  the "waiting for a slot" signal (TOW-17) tells apart.
+  When a job starts, it keeps the mean of the readings over its wait (or, for a wait shorter than a reading, the
+  last one before it started). A job that waited for a slot on a busy machine says the slots were right; one that
+  waited for a slot on an idle machine says another slot may help. A job that waited for a lock says neither: no
+  slot helps it (which of the two a job waited for is TOW-17's signal).
 - **Shown** in `status` (each), `history` (each run's CPU p95 and peak memory, and how busy the machine was while it
-  waited) and `stats` (per project's job: the median of its runs' CPU p95, and the highest peak memory), with
+  waited, for a wait of 1 s or more) and `stats` (per project's job: the median of its runs' CPU p95 and the highest
+  peak memory, of every run measured, however it ended: how heavy a run is doesn't depend on its passing), with
   `--json`.
 
 ## Cloud targets (later)
