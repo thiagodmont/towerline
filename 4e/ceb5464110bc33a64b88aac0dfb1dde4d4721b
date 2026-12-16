@@ -1,0 +1,37 @@
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_85306df19de29b 452-453,497-502,517-525
+test/routing.test.ts
+  s_e3e3edcd6b45d4::t_65d3e7688a23d8 49,53-56,60,81-93,100-114,134,144
+  s_e3e3edcd6b45d4::t_cc7a2373015fb7 50-52,57-59,94-99,160,171
+README.md
+  s_e3e3edcd6b45d4::t_85306df19de29b 62-63,83-86
+src/routing.ts
+  s_e3e3edcd6b45d4::t_27a47c041a9b51 25-26,29-31,45-46,60-65,69,96-97,146-156,165-170,173-174,176,179-181,255-259
+  s_e3e3edcd6b45d4::t_e5bbe5b16e4769 260
+src/steps.ts
+  s_e3e3edcd6b45d4::t_6eafefc3665e6e 29,93-94,189,246-252,283
+  s_e3e3edcd6b45d4::t_3ab2852c3a46e3 261
+.github/workflows/towerline.yml
+  s_e3e3edcd6b45d4::t_768520e7fcabbd 27-30,55-98
+  s_e3e3edcd6b45d4::t_3ab2852c3a46e3 123-124
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_85306df19de29b 5-13
+test/steps.test.ts
+  s_e3e3edcd6b45d4::t_d0cc9a53aaaeb7 316-351
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4eceb5464110bc33a64b88aac0dfb1dde4d4721b",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
