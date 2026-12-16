@@ -466,7 +466,11 @@ no job language of its own. Towerline is the only one that starts them, and rout
   must name this one), or the first's when none is. `strategy.job-index` and `job-total` count all the entries, as
   GitHub's do. A matrix whose `exclude` leaves nothing skips the job.
 - **Not in this version**: composite actions and reusable workflows, services and containers, secrets, artifacts
-  between jobs, `concurrency`, `--detach` with `--job`, `towerline import`.
+  between jobs, `concurrency`, `towerline import`.
+- **`--detach` with `--job`**: the plan is checked against the commit's own files (its workflows and settings, read
+  with `git`, not the working tree), then a background run queues the entries one by one, each run in a checkout of
+  the commit, as a `--detach` command is. It returns with the first entry's id once it is queued, and says the rest
+  are queued as their turn comes. `--report` and `--replace` apply to each entry, by its name.
 - **`towerline jobs [--json]`**: each job of the project's workflows, what it needs, and whether it runs here (and
   why not). A job source is one interface: the workflows are the first; one-command jobs from the settings next.
 

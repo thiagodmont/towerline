@@ -21,6 +21,7 @@ import { PullRequests } from "../src/codehost.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import {
+  Background,
   describe as behind,
   DETACHED_ENV,
   duration,
@@ -1237,6 +1238,24 @@ describe("towerline run --detach", () => {
     const job = await ended(out.trim());
     expect(job.state).toBe("failed");
     expect(readFileSync(job.log as string, "utf8")).toContain("couldn't make a checkout of its commit");
+  });
+});
+
+describe("a run in the background", () => {
+  it("tells the run that started it of its first job only, and takes a --job run's next one as its own", () => {
+    const ready = join(dir, "ready");
+    const background = new Background(ready, dir);
+    const job = (id: string, name: string) => ({ id, project: "web", name }) as Job;
+    background.queued(job("a1", "ci/test (1)"));
+    background.queued(job("a2", "ci/test (1)"));
+    background.next();
+    background.queued(job("b1", "ci/test (2)"));
+    background.close();
+    const said = readFileSync(paths(dir).detachedLog, "utf8");
+    expect(said).toContain("towerline run: queued web › ci/test (1) as a1\n");
+    expect(said).toContain("towerline run: queued again as a2, after the agent restarted (it was a1)\n");
+    expect(said).toContain("towerline run: queued web › ci/test (2) as b1\n");
+    expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({ id: "a1", title: "web › ci/test (1)" });
   });
 });
 
