@@ -54,9 +54,20 @@ describe("a project's routing", () => {
       "`jobs: ci/x: on: local: locks`: unknown key (`env`, `skip`, `sudo`)",
     );
     expect(wrong({}, { "ci/x": { on: { local: { on: {} } } } })).toContain("`jobs: ci/x: on: local: on`: unknown key");
-    expect(wrong({}, { "ci/x": { on: { github: { sudo: "yes" } } } })).toContain(
+    expect(wrong({}, { "ci/x": { targets: ["github"], on: { github: { sudo: "yes" } } } })).toContain(
       "`jobs: ci/x: on: github: sudo` is true or false",
     );
+    // A block for a target the job never runs on is a typo, never settings that silently don't apply.
+    expect(wrong({}, { "ci/x": { on: { locl: { skip: ["a"] } } } })).toContain(
+      "`jobs: ci/x: on: locl`: the job doesn't run there (its targets: local)",
+    );
+    expect(wrong({}, { "ci/x": { on: { " ": {} } } })).toContain("`jobs: ci/x: on:  `: the job doesn't run there");
+    expect(wrong({ on: { github: {} } }, { "ci/x": {} })).toContain(
+      "`defaults: on: github`: no job runs there (their targets: local)",
+    );
+    expect(routing({ on: { github: { sudo: false } } }, { "ci/x": { targets: ["github"] } }).defaults.on).toEqual({
+      github: { sudo: false },
+    });
     expect(wrong({}, { "ci/x": { run: "x", on: { local: { skip: ["a"] } } } })).toContain("a `run:` job has none");
     expect(wrong({ locks: Array.from({ length: 17 }, (_, i) => `l${i}`) })).toContain("names at most 16 locks");
     const ten = (p: string) => Array.from({ length: 10 }, (_, i) => `${p}${i}`);
@@ -80,7 +91,11 @@ describe("a project's routing", () => {
 
   it("gives a job what applies on its target over what applies on all", () => {
     const r = routing(
-      { env: { A: "d" }, on: { github: { env: { A: "dg", G: "1" } }, local: { sudo: true } } },
+      {
+        targets: ["local", "github"],
+        env: { A: "d" },
+        on: { github: { env: { A: "dg", G: "1" } }, local: { sudo: true } },
+      },
       {
         "ci/a": {
           env: { B: "a" },

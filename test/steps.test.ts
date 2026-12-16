@@ -336,7 +336,7 @@ jobs:
     );
     writeFileSync(
       join(dir, ".towerline", "towerline.yml"),
-      "jobs:\n  w/t:\n    env: { WHERE: all }\n    on:\n      local: { skip: [Root] }\n      github: { skip: [Here only], env: { WHERE: github } }\n",
+      "jobs:\n  w/t:\n    targets: [local, github]\n    env: { WHERE: all }\n    on:\n      local: { skip: [Root] }\n      github: { skip: [Here only], env: { WHERE: github } }\n",
     );
     // A sudo of the test's own first on PATH: never the machine's.
     const bin = join(dir, "bin");

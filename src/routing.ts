@@ -87,7 +87,7 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown): 
       routing.sets[name] = keys;
     }
   }
-  if (jobs === undefined || jobs === null) return routing;
+  if (jobs === undefined || jobs === null) jobs = {};
   if (!isMapping(jobs)) return "`jobs:` maps a job (`ci/check`) to its settings";
   for (const [key, given] of Object.entries(jobs)) {
     if (!JOB_KEY.test(key)) return `\`jobs: ${key}\`: a job is named \`<workflow>/<job>\` (\`ci/check\`)`;
@@ -100,8 +100,22 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown): 
     // The defaults' and its own together, as it is queued with them.
     if (lockList([...(read.locks ?? []), ...(job.locks ?? [])]).length > MAX_LOCKS)
       return `\`jobs: ${key}: locks\`: with the defaults', it names more than ${MAX_LOCKS} locks`;
+    // A block for a target the job never runs on is a typo (`locl`), not settings that never apply.
+    const targets = job.targets ?? read.targets ?? [LOCAL];
+    const stray = Object.keys(job.on ?? {}).find((target) => !targets.includes(target));
+    if (stray !== undefined)
+      return `\`jobs: ${key}: on: ${stray}\`: the job doesn't run there (its targets: ${targets.join(", ")})`;
     routing.jobs[key] = job;
   }
+  // The defaults' blocks: for a target some job runs on.
+  const anywhere = new Set([
+    LOCAL,
+    ...(read.targets ?? []),
+    ...Object.values(routing.jobs).flatMap((j) => j.targets ?? []),
+  ]);
+  const stray = Object.keys(read.on ?? {}).find((target) => !anywhere.has(target));
+  if (stray !== undefined)
+    return `\`defaults: on: ${stray}\`: no job runs there (their targets: ${[...anywhere].join(", ")})`;
   return routing;
 }
 

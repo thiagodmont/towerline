@@ -460,7 +460,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   `setup-bun`, `setup-deno`, `setup-ruby`, `setup-uv` and the Rust toolchains use the tool installed here, and say
   when its version isn't the one asked for (an input, or a file it names). A project adds its own (`actions:`).
 - **What doesn't run, by name**: services, a container, a reusable workflow, a Docker action or one in the
-  repository, an action the table doesn't have, a secret, `sudo`. `towerline jobs` says it before; a step the job
+  repository, an action the table doesn't have, a secret, `sudo` (here, unless the settings allow it; on GitHub's
+  machines it runs: › Routing › Per target). `towerline jobs` says it before; a step the job
   reaches says it and the job fails (125). Never pretended: what was skipped or mapped is said, so a pass here isn't
   taken for GitHub's.
 - **`runs-on`** removes nothing: the job runs here, and says what it asked for. When it changes with the matrix, the
@@ -515,10 +516,11 @@ sets:
   names it: the defaults', its own and the run's together). `defaults:` gives `targets`, `weight`, `env`, `sudo` and
   `locks` to every job.
 - **Per target** (decided 2026-12-16, TOW-10): what is said at a job's top level applies on every target it runs on.
-  `on:`, a map of target names, says what applies on one only: `env` and `skip` there add to the top level's (its
+  `on:`, a map of target names (each one of the job's targets: a block for one it never runs on is an error, not a
+  typo that silently applies nowhere), says what applies on one only: `env` and `skip` there add to the top level's (its
   `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env` and `sudo`. The settings are
-  resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`; `local`
-  when nothing says), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine
+  resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`: a run
+  sets it to the target that gave it its slot, never one it inherited, and GitHub's dispatcher to `github`), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine
   from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on GitHub's machines (a fresh
   one for each job, thrown away after it) and refused by default elsewhere. `targets`, `weight` and `locks` say where
   a job is queued, before its target is known: they stay at the top level (per-target `locks` come with the

@@ -81,6 +81,7 @@ jobs:
   ci/system: { sudo: true } # its steps may run sudo
   ci/database: { locks: ["web:db", "port:5432"] } # what it needs alone, as --lock says (› Slots and locks)
   ci/build:
+    targets: [github, local] # GitHub first, then here
     on: # what applies on one target only, over the above: here, and on GitHub's machines
       local: { skip: [install-tools], env: { CACHE_DIR: /tmp/cache } }
       github: { env: { CACHE_DIR: /home/runner/cache } }
