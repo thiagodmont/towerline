@@ -160,9 +160,10 @@ describe("towerline jobs", () => {
     const { sys } = machine();
     const text = await towerline(sys, "jobs");
     expect(text.code).toBe(0);
-    expect(text.out).toMatch(/^ci\/changes +runs here\n/m);
-    expect(text.out).toMatch(/^ci\/test +runs here · needs changes\n/m);
-    expect(text.out).toMatch(/^ci\/services +can't run here: services \(db\): Towerline runs no containers\n/m);
+    // Keys padded to the longest (`ci/bad-matrix`, 13) and two spaces.
+    expect(text.out).toContain("ci/changes     runs here\n");
+    expect(text.out).toContain("ci/test        runs here · needs changes\n");
+    expect(text.out).toContain("ci/services    can't run here: services (db): Towerline runs no containers\n");
     const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
     expect(json).toMatchObject({ schema: 1, root: repo, problems: [] });
     expect(json.jobs[1]).toEqual({

@@ -167,7 +167,10 @@ function namesIn(token: TemplateToken | undefined, context: string): string[] {
       String.raw`(?<![.\w])${context}\b(?:\s*\.\s*([A-Za-z_][\w-]*)|\s*\[\s*'([^']*)'\s*\])?`,
       "gi",
     );
-    return [...token.expression.matchAll(reads)].map((m) => m[1] ?? m[2] ?? "<dynamic>");
+    // Read outside strings: `'vars.X'` is text.
+    return [...token.expression.replace(/(?<!\[\s*)'(?:[^']|'')*'/g, "''").matchAll(reads)].map(
+      (m) => m[1] ?? m[2] ?? "<dynamic>",
+    );
   }
   if (isSequence(token)) {
     const out: string[] = [];
@@ -221,6 +224,9 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>)
   }
 }
 
+/** A matrix that isn't one GitHub would make: the job can't run, as one whose expression fails can't. */
+export class MatrixFailure extends Error {}
+
 /** A matrix entry: its values by key. */
 export type Entry = Record<string, Value>;
 
@@ -232,15 +238,16 @@ export type Entry = Record<string, Value>;
 export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
   const matrix = valueOf(field(field(job.token, "strategy"), "matrix"), scope);
   if (matrix === null) return [{}];
-  if (typeof matrix !== "object" || Array.isArray(matrix)) throw new Error(`${job.key}: its matrix isn't a mapping`);
+  if (typeof matrix !== "object" || Array.isArray(matrix))
+    throw new MatrixFailure(`${job.key}: its matrix isn't a mapping`);
   const { include = [], exclude = [], ...axes } = matrix;
   if (!Array.isArray(include) || !Array.isArray(exclude)) {
-    throw new Error(`${job.key}: its matrix's \`include\` and \`exclude\` are lists`);
+    throw new MatrixFailure(`${job.key}: its matrix's \`include\` and \`exclude\` are lists`);
   }
   if (Object.keys(axes).length === 0 && include.length === 0) return [{}];
   let entries: Entry[] = [{}];
   for (const [key, values] of Object.entries(axes)) {
-    if (!Array.isArray(values)) throw new Error(`${job.key}: its matrix's \`${key}\` isn't a list`);
+    if (!Array.isArray(values)) throw new MatrixFailure(`${job.key}: its matrix's \`${key}\` isn't a list`);
     entries = entries.flatMap((entry) => values.map((value) => ({ ...entry, [key]: value })));
   }
   if (Object.keys(axes).length === 0) entries = [];

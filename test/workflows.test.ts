@@ -114,10 +114,11 @@ describe("the workflows", () => {
     write(
       "s.yml",
       "on: push\nenv:\n  R: ${{ vars.REGION }}\njobs:\n  x:\n    runs-on: y\n    steps:\n" +
-        "      - run: echo ${{ secrets[matrix.key] }} ${{ toJSON(secrets) }} ${{ inputs.secrets }} ${{ vars['A'] }}\n",
+        "      - run: echo ${{ secrets[matrix.key] }} ${{ toJSON(secrets) }} ${{ inputs.secrets }} ${{ vars['A'] }}\n" +
+        "      - run: echo ${{ 'vars.TEXT' == 'secrets.TEXT' }} ${{ secrets[ 'B' ] }}\n",
     );
     const job = readWorkflows(dir)[0]?.jobs[0];
-    expect(job?.blockers).toEqual(["the secret `<dynamic>`"]);
+    expect(job?.blockers).toEqual(["the secrets `<dynamic>`, `B`"]);
     expect(job?.notes).toEqual(["it reads the repository variables `REGION`, `A`, empty here"]);
   });
 

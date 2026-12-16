@@ -2,7 +2,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Io } from "./cli.ts";
-import { condition, evaluate, type Scope, type Status, truthy, type Value, valueOf } from "./expressions.ts";
+import {
+  condition,
+  ExpressionFailure,
+  evaluate,
+  type Scope,
+  type Status,
+  truthy,
+  type Value,
+  valueOf,
+} from "./expressions.ts";
 import { type Background, madeFor, type Options, RUN_EXIT, runHere } from "./run.ts";
 import { readSettings } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
@@ -12,6 +21,7 @@ import {
   entriesHere,
   entryName,
   field,
+  MatrixFailure,
   matrixOf,
   plan,
   readWorkflows,
@@ -187,6 +197,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           maxParallel: Number(valueOf(field(given, "max-parallel"), scope) ?? entries.length) || entries.length,
         };
       } catch (error) {
+        if (!(error instanceof ExpressionFailure || error instanceof MatrixFailure)) throw error;
         // Its if, matrix or strategy can't be read (a needed job's output that isn't there): it fails, saying why.
         say(`${job.key}: can't run: ${(error as Error).message}`);
         results[job.id] = { result: "failure", outputs: {} };
