@@ -480,7 +480,8 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **Served by the agent, when asked.** `towerline dashboard` asks the agent (`POST /v1/dashboard`, on its socket,
   starting it as `run` does), prints the address and opens it (`open`, `xdg-open`; `--no-open` only prints it). The
   agent starts it on the first ask, on a free port, and keeps it until it stops: an agent nobody opens it for listens on
-  no port. An agent from before it answers 404, and the CLI says to restart it.
+  no port. With `--no-start` it starts no agent: with none, it says so (exit 1); the menu bar's Open dashboard uses it.
+  An agent from before it answers 404, and the CLI says to restart it.
 - **On 127.0.0.1 only, behind a key.** The key is 32 random bytes, new each time the agent starts, kept in its memory
   only, and given only on its socket (only its user can reach it). The address `towerline dashboard` prints carries it
   after `#`, which a browser never sends: the page keeps it (for that address only) and sends it in a header
