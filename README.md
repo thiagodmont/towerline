@@ -28,8 +28,8 @@ towerline run --detach --report --name test -- pnpm test  # the same, its status
 towerline run --replace -- pnpm test  # cancel this job's older run on this branch that still waits
 towerline run --lock web:db -- pnpm test:db  # run only while no other job holds the lock web:db
 towerline ls                   # what runs and waits
-towerline history              # the jobs that ended, newest first: their wait and run time, against the usual one
-towerline stats                # each job's runs, share passed, p50, p90 and trend over 7 days (--since 24h, 30d)
+towerline history              # the jobs that ended, newest first: their wait and run time, their CPU and memory
+towerline stats                # each job's runs, share passed, p50, p90, CPU, memory and trend over 7 days (--since 30d)
 towerline cancel <job>         # stop a job, waiting or running
 towerline menu                 # what runs and waits, in the menu bar (macOS 13 or later)
 towerline agent install        # keep the agent running as a launchd service (macOS); it starts on demand otherwise
@@ -47,6 +47,12 @@ agent restart`. Jobs that can't run side by side, because they use one port or o
 (more than once for several), and take turns on it while other jobs use the free slots. A lock's name is the
 machine's (its agent's), whatever the project: put the project in it for a project's own database (`web:db`), and the port for a
 port (`port:8787`). `towerline ls` says which lock a waiting job waits for, and which job holds it, or reserved it before.
+
+Whether to give the machine another slot: `towerline run` reads its command's processes every 2 s, and `history` shows
+each run's CPU (its p95, as a share of the machine, for a run of 6 s or more) and peak memory, and how busy the machine
+was while it waited (for a wait of 1 s or more); `stats` shows each job's median CPU p95 and highest peak, of the runs
+measured. Jobs that wait for a slot on a busy machine need no more
+slots; jobs that wait for a slot on an idle one may. A job that waits for a lock waits however many slots there are.
 
 ### Push first, check after
 

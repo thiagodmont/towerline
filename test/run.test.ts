@@ -221,6 +221,18 @@ describe("towerline run", () => {
     ]);
   });
 
+  it("measures its command, and the agent keeps it: its average CPU from the system once it ended", async () => {
+    agent = startAgent({ dir });
+    // Its tree is read every 2 s: none of this short command, so no p95 and no peak.
+    const { sys } = machine({ cores: 2, processes: async () => [] });
+    const busy = "i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done";
+    expect((await towerline(sys, "--name", "busy", "--", "sh", "-c", busy)).code).toBe(0);
+    const [job] = agent.queue.list();
+    expect(job?.cpuAvg).toBeGreaterThan(0);
+    expect(job?.cpuAvg).toBeLessThanOrEqual(1);
+    expect([job?.cpuP95, job?.peakRss]).toEqual([undefined, undefined]);
+  });
+
   it("gives the command the job it runs in, and runs a nested run without waiting on itself", async () => {
     agent = startAgent({ dir });
     const { sys } = machine();

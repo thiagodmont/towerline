@@ -1,5 +1,5 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
-import { type Job, type JobRequest, type JobState, lockList } from "./model.ts";
+import { type Job, type JobRequest, type JobState, lockList, type Usage } from "./model.ts";
 
 /**
  * The agent's API version: every path starts with `/v{API}`. A change that breaks a client gets a new version, and
@@ -136,14 +136,28 @@ export function parseRequest(body: unknown): JobRequest | string {
 
 /**
  * An end report (`{"exitCode": 0, "token": "…"}`; `null` for a command stopped by a signal), with the token its run
- * was given: the report, or why it isn't one.
+ * was given and, optionally, what it measured of its command (`usage`): the report, or why it isn't one.
  */
-export function parseEnd(body: unknown): { exitCode: number | null; token: string } | string {
+export function parseEnd(body: unknown): { exitCode: number | null; token: string; usage?: Usage } | string {
   if (typeof body !== "object" || body === null || !("exitCode" in body)) return "an end report has an `exitCode`";
-  const { exitCode, token } = body as { exitCode: unknown; token: unknown };
+  const { exitCode, token, usage } = body as { exitCode: unknown; token: unknown; usage?: unknown };
   if (exitCode !== null && !Number.isInteger(exitCode)) return "`exitCode` is a whole number, or null";
   if (typeof token !== "string") return "an end report has the `token` its run was given";
-  return { exitCode: exitCode as number | null, token };
+  if (usage === undefined) return { exitCode: exitCode as number | null, token };
+  const parsed = parseUsage(usage);
+  if (typeof parsed === "string") return parsed;
+  return { exitCode: exitCode as number | null, token, usage: parsed };
+}
+
+/** What a run measured of its command (`usage` in an end report): numbers from 0 (CPU shares up to 1), or null. */
+function parseUsage(usage: unknown): Usage | string {
+  const wrong = "`usage` has `cpuP95` and `cpuAvg` (from 0 to 1) and `peakRss` (bytes), each a number or null";
+  if (typeof usage !== "object" || usage === null || Array.isArray(usage)) return wrong;
+  const { cpuP95 = null, cpuAvg = null, peakRss = null } = usage as Record<string, unknown>;
+  const share = (value: unknown) => value === null || (typeof value === "number" && value >= 0 && value <= 1);
+  if (!share(cpuP95) || !share(cpuAvg)) return wrong;
+  if (peakRss !== null && !(Number.isSafeInteger(peakRss) && (peakRss as number) >= 0)) return wrong;
+  return { cpuP95: cpuP95 as number | null, cpuAvg: cpuAvg as number | null, peakRss: peakRss as number | null };
 }
 
 function isText(value: unknown): value is string {

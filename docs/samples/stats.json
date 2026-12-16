@@ -19,7 +19,9 @@
       "waitP50Ms": null,
       "trend": null,
       "tooFew": true,
-      "passedBefore": 0
+      "passedBefore": 0,
+      "cpuP95": null,
+      "peakRss": null
     },
     {
       "project": "web",
@@ -37,7 +39,9 @@
       "waitP50Ms": 5000,
       "trend": null,
       "tooFew": true,
-      "passedBefore": 0
+      "passedBefore": 0,
+      "cpuP95": 0.6000000000000001,
+      "peakRss": 1200000000
     }
   ],
   "projects": [

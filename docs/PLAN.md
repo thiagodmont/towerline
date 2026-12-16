@@ -356,6 +356,33 @@ how they ended and their logs. An agent from before them says neither, and nothi
 passed, the p50, p90 and slowest run time of the passed runs, the median wait of the jobs that started, and the trend.
 Then each project's minutes run and waited (a job canceled while it waited counts its wait there).
 
+## CPU and memory
+
+Slots and weights say how many heavy jobs run at once, but not how heavy a job is. Its CPU and memory do: whether two
+can run together, and whether a machine whose jobs wait a lot could take one more.
+
+- **The run measures its command.** It started it, so it knows its process. Every 2 s it reads the command's process
+  tree: each process's cumulative CPU time and resident memory (only that: never a command line), from `ps` on macOS
+  and `/proc` on Linux. It reads them off the event loop, skips a reading while the last one isn't done, and a reading
+  that fails is skipped: measuring never slows or fails the run. Its end report carries what it found; an agent from
+  before it keeps none of it.
+- **CPU** is a share of the machine: CPU seconds per second, over its cores. Its **p95** is of the 2 s readings: the
+  CPU time each process gained since the last one. A job's **average** is its CPU time over how long the command ran:
+  the more of what the system says when it ends (the processes the command waited for, not one it killed or left
+  running) and what the readings saw (not a process that lived between two). A process that leaves the tree (one
+  that starts a daemon) counts for what the readings saw of it before it left, and no more. With fewer than 3
+  readings, a job has no p95.
+- **Peak memory**: the most the tree held at once, in one reading.
+- **The machine while jobs wait.** The agent reads how busy the machine's cores are every 5 s and keeps the last day.
+  When a job starts, it keeps the mean of the readings over its wait (or, for a wait shorter than a reading, the
+  last one before it started). A job that waited for a slot on a busy machine says the slots were right; one that
+  waited for a slot on an idle machine says another slot may help. A job that waited for a lock says neither: no
+  slot helps it (which of the two a job waited for is TOW-17's signal).
+- **Shown** in `status` (each), `history` (each run's CPU p95 and peak memory, and how busy the machine was while it
+  waited, for a wait of 1 s or more) and `stats` (per project's job: the median of its runs' CPU p95 and the highest
+  peak memory, of every run measured, however it ended: how heavy a run is doesn't depend on its passing), with
+  `--json`.
+
 ## Cloud targets (later)
 
 A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the

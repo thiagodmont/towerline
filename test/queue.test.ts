@@ -297,6 +297,29 @@ describe("the queue", () => {
     expect(q.end(second.id, 3, b.token())).toMatchObject({ state: "failed", exitCode: 3 });
   });
 
+  it("keeps how busy the machine was while a job waited, and what its run measured, when it ends", async () => {
+    const asked: [number, number][] = [];
+    const q = new Queue(new Store(":memory:"), {
+      load: (from, to) => {
+        asked.push([from, to]);
+        return 0.25;
+      },
+    });
+    const a = run();
+    const job = q.submit(request, a.listen);
+    await q.idle();
+    expect(asked).toEqual([[job.createdAt, expect.any(Number)]]);
+    expect((asked[0] as [number, number])[1]).toBeGreaterThanOrEqual(job.createdAt);
+    const usage = { cpuP95: 0.5, cpuAvg: 0.2, peakRss: 1000 };
+    expect(q.end(job.id, 0, a.token(), usage)).toMatchObject({ state: "passed", waitLoad: 0.25, ...usage });
+    // Without the machine's readings, nothing of it.
+    const b = run();
+    const plain = queue();
+    const other = plain.submit(request, b.listen);
+    await plain.idle();
+    expect(plain.end(other.id, 0, b.token()).waitLoad).toBeUndefined();
+  });
+
   it("tells a waiting run when who it waits behind changes", async () => {
     const q = queue();
     const [a, b, c] = [run(), run(), run()];

@@ -1,6 +1,6 @@
 import type { AgentInfo, Ahead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
-import { ago } from "./history.ts";
+import { ago, bytes, percent, usageOf } from "./history.ts";
 import type { Job } from "./model.ts";
 import { LocalTarget } from "./model.ts";
 import { duration, printable } from "./run.ts";
@@ -277,8 +277,27 @@ function ordinal(n: number): string {
  */
 export type StatusJob = Omit<
   Job,
-  "commit" | "branch" | "repo" | "pr" | "keepLog" | "report" | "background" | "replace" | "replacedBy" | "locks"
+  | "commit"
+  | "branch"
+  | "repo"
+  | "pr"
+  | "keepLog"
+  | "report"
+  | "background"
+  | "replace"
+  | "replacedBy"
+  | "locks"
+  | "cpuP95"
+  | "cpuAvg"
+  | "peakRss"
+  | "waitLoad"
 > & {
+  /** Its command's CPU as a share of the machine (0 to 1), and its peak memory in bytes, once its run measured them. */
+  cpuP95: number | null;
+  cpuAvg: number | null;
+  peakRss: number | null;
+  /** How busy the machine was (0 to 1) while it waited, once it started, when the agent read it then. */
+  waitLoad: number | null;
   /** What it needs alone (`run --lock`). */
   locks: string[];
   /** For a queued job, the lock it waits for, when it waits for one; nothing otherwise. */
@@ -341,6 +360,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       startedAt: job.startedAt,
       endedAt: job.endedAt,
       exitCode: job.exitCode,
+      ...usageOf(job),
       log: job.log,
     },
   };
@@ -377,6 +397,13 @@ export function statusText(job: Job, now: number, wait?: LockWait, estimate: Sta
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);
   if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
   if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);
+  const cpu = [
+    ...(job.cpuP95 === undefined ? [] : [`p95 ${percent(job.cpuP95)}`]),
+    ...(job.cpuAvg === undefined ? [] : [`average ${percent(job.cpuAvg)}`]),
+  ];
+  if (cpu.length > 0) rows.push(["cpu", `${cpu.join(", ")} of the machine`]);
+  if (job.peakRss !== undefined) rows.push(["memory", `peak ${bytes(job.peakRss)}`]);
+  if (job.waitLoad !== undefined) rows.push(["machine", `${percent(job.waitLoad)} busy while it waited`]);
   if (job.replacedBy !== undefined) rows.push(["replaced", `by a newer run of this job, ${job.replacedBy}`]);
   rows.push(["log", job.log ?? `none: ${NO_LOG}`]);
   return `${job.id}  ${title(job)}\n${rows.map(([k, v]) => `${k.padEnd(9)}  ${v}`).join("\n")}\n`;

@@ -83,6 +83,18 @@ describe("the store", () => {
     expect(store.end(job.id, "failed", 1)).toMatchObject({ state: "failed", endedAt: 3000, exitCode: 1 });
   });
 
+  it("keeps how busy the machine was while a job waited, and what its run measured of it, when known", () => {
+    const store = new Store(":memory:", fixedClock());
+    const [heavy, unknown] = [store.add(request), store.add(request)];
+    store.start(heavy.id, "local", null, 0.75);
+    store.start(unknown.id, "local");
+    const usage = { cpuP95: 0.9, cpuAvg: 0.4, peakRss: 3_000_000_000 };
+    expect(store.end(heavy.id, "passed", 0, null, usage)).toMatchObject({ waitLoad: 0.75, ...usage });
+    const ended = store.end(unknown.id, "passed", 0, null, { cpuP95: null, cpuAvg: 0.1, peakRss: null });
+    expect([ended.waitLoad, ended.cpuP95, ended.cpuAvg, ended.peakRss]).toEqual([undefined, undefined, 0.1, undefined]);
+    expect(store.get(heavy.id)).toMatchObject({ waitLoad: 0.75, ...usage });
+  });
+
   it("refuses a move the job can't make, and changes nothing", () => {
     const store = new Store(":memory:", fixedClock());
     const job = store.add(request);
@@ -120,7 +132,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 6 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 7 });
     db.close();
   });
 
