@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "since": 1799495200000,
+  "until": 1800100000000,
+  "ended": 13,
+  "ranMs": 6540000,
+  "minMs": 600000,
+  "signals": [
+    {
+      "kind": "slot-wait",
+      "ms": 2520000,
+      "runs": 6,
+      "shown": true,
+      "load": 0.2,
+      "rows": [
+        {
+          "project": "web",
+          "name": "e2e",
+          "ms": 2520000,
+          "runs": 6,
+          "ids": [
+            "jsig5e2e000000000",
+            "jsig4e2e000000000",
+            "jsig3e2e000000000",
+            "jsig2e2e000000000",
+            "jsig1e2e000000000",
+            "jsig0e2e000000000"
+          ],
+          "history": ["towerline", "history", "--project", "web", "--name", "e2e", "--since", "7d"]
+        }
+      ]
+    },
+    {
+      "kind": "lock-wait",
+      "ms": 720000,
+      "runs": 1,
+      "shown": true,
+      "load": null,
+      "rows": [
+        {
+          "project": "cli",
+          "name": "test",
+          "ms": 720000,
+          "runs": 1,
+          "ids": ["jsig5cli000000000"],
+          "history": ["towerline", "history", "--project", "cli", "--name", "test", "--since", "7d"]
+        }
+      ]
+    },
+    {
+      "kind": "flaky",
+      "ms": 600000,
+      "runs": 1,
+      "shown": true,
+      "load": null,
+      "rows": [
+        {
+          "project": "web",
+          "name": "e2e",
+          "ms": 600000,
+          "runs": 1,
+          "ids": ["jsig0e2e000000000"],
+          "history": ["towerline", "history", "--project", "web", "--name", "e2e", "--state", "failed", "--since", "7d"]
+        }
+      ]
+    },
+    {
+      "kind": "rerun",
+      "ms": 480000,
+      "runs": 1,
+      "shown": false,
+      "load": null,
+      "rows": [
+        {
+          "project": "api",
+          "name": "unit",
+          "ms": 480000,
+          "runs": 1,
+          "ids": ["jsig5unit00000000"],
+          "history": [
+            "towerline",
+            "history",
+            "--project",
+            "api",
+            "--name",
+            "unit",
+            "--state",
+            "passed",
+            "--since",
+            "7d"
+          ]
+        }
+      ]
+    },
+    { "kind": "canceled-late", "ms": 0, "runs": 0, "shown": false, "load": null, "rows": [] }
+  ]
+}

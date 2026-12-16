@@ -140,3 +140,65 @@ export const lsExtra = {
   usual: { jmxm8fcg7613925b0: 130_000, jmxm8fcot0cce706e: 120_000, jmxm8fd1a2b3c4d5e: 60_000 },
   recent: [history[3], history[4], history[2]] as Job[],
 };
+
+/** When the `signals` sample was taken. */
+export const signalsAt = 1_800_100_000_000;
+
+const MIN = 60_000;
+/** Six hours before `signalsAt`, where the jobs of the `signals` sample start, one round every half hour. */
+const ROUND = signalsAt - 6 * 3600_000;
+
+/**
+ * The jobs of the `signals` sample (docs/samples/signals.json): six rounds of api › unit (8 min), then web › e2e
+ * queued a minute in, which waits for a slot until unit ends (the machine 20% busy) and runs 10 min holding a lock.
+ * e2e failed, then passed, on one commit (flaky); unit passed twice on another, too little to show. cli › test,
+ * queued during the last round, waits for e2e's lock.
+ */
+export const signalJobs: Job[] = [0, 1, 2, 3, 4, 5].flatMap((i) => {
+  const at = ROUND + i * 30 * MIN;
+  return [
+    job({
+      id: `jsig${i}unit00000000`,
+      project: "api",
+      name: "unit",
+      command: ["pytest"],
+      commit: i >= 4 ? "c2c2c2c2c2c2" : `a${i}a${i}a${i}a${i}a${i}a${i}`,
+      state: "passed",
+      target: "local",
+      createdAt: at,
+      startedAt: at,
+      endedAt: at + 8 * MIN,
+      exitCode: 0,
+    }),
+    job({
+      id: `jsig${i}e2e000000000`,
+      project: "web",
+      name: "e2e",
+      command: ["pnpm", "e2e"],
+      commit: i <= 1 ? "c1c1c1c1c1c1" : `b${i}b${i}b${i}b${i}b${i}b${i}`,
+      locks: ["port:8787"],
+      state: i === 0 ? "failed" : "passed",
+      target: "local",
+      createdAt: at + MIN,
+      startedAt: at + 8 * MIN,
+      endedAt: at + 18 * MIN,
+      exitCode: i === 0 ? 1 : 0,
+      waitLoad: 0.2,
+    }),
+  ];
+});
+signalJobs.push(
+  job({
+    id: "jsig5cli000000000",
+    project: "cli",
+    name: "test",
+    command: ["bun", "test"],
+    locks: ["port:8787"],
+    state: "passed",
+    target: "local",
+    createdAt: ROUND + 5 * 30 * MIN + 6 * MIN,
+    startedAt: ROUND + 5 * 30 * MIN + 18 * MIN,
+    endedAt: ROUND + 5 * 30 * MIN + 19 * MIN,
+    exitCode: 0,
+  }),
+);

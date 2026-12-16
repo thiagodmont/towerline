@@ -36,6 +36,9 @@ Usage:
                                                         the jobs that ended, newest first: how long they waited
                                                         and ran, against their usual time
   towerline stats [--project P] [--since 7d] [--json]   each job's runs, share passed, p50, p90 and trend
+  towerline signals [--project P] [--since 7d] [--json] the patterns that cost time: waiting for a slot or a
+                                                        lock, flaky runs, the same commit passed again, runs
+                                                        canceled (or replaced) after half their usual time
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
@@ -63,7 +66,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "ls" || first === "status" || first === "logs" || first === "cancel") {
     return command(first, args.slice(1), io, sys);
   }
-  if (first === "history" || first === "stats") return report(first, args.slice(1), io, sys);
+  if (first === "history" || first === "stats" || first === "signals") return report(first, args.slice(1), io, sys);
   if (first === "agent") return agent(args.slice(1), io, sys);
   if (first === "menu") return menu(args.slice(1), io, sys);
   io.err(`towerline: unknown command \`${first}\`: see \`towerline --help\`\n`);

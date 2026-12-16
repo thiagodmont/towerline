@@ -142,6 +142,10 @@ describe("status", () => {
     expect(text).not.toContain("commit");
     expect(text).not.toContain("branch");
     expect(statusText({ ...passed, pr: { number: 7, url: null } }, now)).toContain("pr         #7\n");
+    expect(statusText({ ...passed, dirty: true }, now)).toContain(
+      "commit     4e3f386b6521138b8ff3e3fc20ebdf1810c007f7, with changes to tracked files\n",
+    );
+    expect(statusView({ ...passed, dirty: true }).job.dirty).toBe(true);
     expect(statusText({ ...passed, report: true }, now)).toContain(
       "reports    its status on its commit, as towerline/e2e\n",
     );

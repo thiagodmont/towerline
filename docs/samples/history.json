@@ -2,12 +2,7 @@
   "schema": 1,
   "since": 1799398800000,
   "until": 1800003600000,
-  "passed": {
-    "runs": 3,
-    "p50Ms": 130000,
-    "p90Ms": 140000,
-    "slowestMs": 140000
-  },
+  "passed": { "runs": 3, "p50Ms": 130000, "p90Ms": 140000, "slowestMs": 140000 },
   "trend": null,
   "jobs": [
     {
@@ -18,11 +13,9 @@
       "exitCode": 1,
       "replacedBy": null,
       "commit": "9f8e7d6c5b4a",
+      "dirty": false,
       "branch": "fix/login",
-      "pr": {
-        "number": 12,
-        "url": "https://github.com/acme/web/pull/12"
-      },
+      "pr": { "number": 12, "url": "https://github.com/acme/web/pull/12" },
       "createdAt": 1799995000000,
       "startedAt": 1799995030000,
       "endedAt": 1799995330000,
@@ -45,6 +38,7 @@
       "exitCode": null,
       "replacedBy": "jmxm8fcot0cce706e",
       "commit": null,
+      "dirty": false,
       "branch": "fix/login",
       "pr": null,
       "createdAt": 1799995100000,
@@ -54,14 +48,7 @@
       "ranMs": null,
       "usualMs": null,
       "slow": false,
-      "meanwhile": [
-        {
-          "id": "jmxm7f00000000000",
-          "project": "web",
-          "name": "e2e",
-          "state": "failed"
-        }
-      ],
+      "meanwhile": [{ "id": "jmxm7f00000000000", "project": "web", "name": "e2e", "state": "failed" }],
       "cpuP95": null,
       "cpuAvg": null,
       "peakRss": null,
@@ -76,6 +63,7 @@
       "exitCode": 0,
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
+      "dirty": false,
       "branch": "main",
       "pr": null,
       "createdAt": 1799991200000,
@@ -100,6 +88,7 @@
       "exitCode": 0,
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
+      "dirty": false,
       "branch": "main",
       "pr": null,
       "createdAt": 1799990600000,
@@ -124,6 +113,7 @@
       "exitCode": 0,
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
+      "dirty": false,
       "branch": "main",
       "pr": null,
       "createdAt": 1799990000000,

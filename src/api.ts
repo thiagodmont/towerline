@@ -98,6 +98,7 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (typeof b.project !== "string") return "`project` is a string";
   if (typeof b.name !== "string") return "`name` is a string";
   if (b.commit !== undefined && typeof b.commit !== "string") return "`commit` is a string";
+  if (b.dirty !== undefined && typeof b.dirty !== "boolean") return "`dirty` is true or false";
   if (b.branch !== undefined && !isText(b.branch)) return "`branch` is a string, not a blank one";
   if (b.repo !== undefined && !isText(b.repo)) return "`repo` is a string, not a blank one";
   if (b.pr !== undefined && !isPullRequest(b.pr))
@@ -119,6 +120,8 @@ export function parseRequest(body: unknown): JobRequest | string {
     project: b.project,
     name: b.name,
     ...(b.commit === undefined ? {} : { commit: b.commit }),
+    // A background run runs a checkout of its commit: nothing in it changed.
+    ...(b.dirty === true && b.background !== true ? { dirty: true } : {}),
     ...(b.branch === undefined ? {} : { branch: b.branch }),
     // Kept and shown: without the credentials a URL may carry, as `towerline run` says them.
     ...(b.repo === undefined ? {} : { repo: repoUrl(b.repo) }),

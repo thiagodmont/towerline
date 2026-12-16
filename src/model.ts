@@ -33,6 +33,11 @@ export interface JobRequest {
   name: string;
   /** The commit it runs on, when there is one. */
   commit?: string;
+  /**
+   * Its working tree had changes to tracked files when it was queued: it ran them, not its commit alone. Nothing when
+   * the tree was clean, in a checkout of the commit (`background`), or when its run didn't look (before 0.7.0).
+   */
+  dirty?: boolean;
   /** The branch it was run for, when there is one. */
   branch?: string;
   /** The repository it came from: its remote's URL, without credentials (`repoUrl`). */

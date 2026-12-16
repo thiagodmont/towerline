@@ -6,6 +6,7 @@ import { starter } from "./launchd.ts";
 import { FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { lockWaits } from "./scheduler.ts";
+import { signalsText, signalsView } from "./signals.ts";
 import type { System } from "./system.ts";
 import {
   estimates,
@@ -244,23 +245,28 @@ async function answer<T>(client: AgentClient, method: string, path: string, ms =
   return body;
 }
 
-/** `history`'s and `stats`'s flags, and what each takes. */
+/** `history`'s, `stats`' and `signals`' flags, and what each takes. */
 const REPORT_FLAGS = {
   history: ["--project", "--name", "--state", "--since", "-n", "--json"],
   stats: ["--project", "--since", "--json"],
+  signals: ["--project", "--since", "--json"],
 } as const;
+
+/** The commands that report on the jobs the agent keeps. */
+export type ReportName = keyof typeof REPORT_FLAGS;
 
 const REPORT_USAGE = {
   history: "history [--project P] [--name N] [--state S[,S…]] [--since 7d] [-n 20] [--json]",
   stats: "stats [--project P] [--since 7d] [--json]",
+  signals: "signals [--project P] [--since 7d] [--json]",
 };
 
 /**
- * `towerline history` and `stats`: what the jobs the agent keeps say (docs/PLAN.md › History and stats). Asks the
- * agent, starting it when none runs.
+ * `towerline history`, `stats` and `signals`: what the jobs the agent keeps say (docs/PLAN.md › History and stats,
+ * Signals). Asks the agent, starting it when none runs.
  */
 export async function report(
-  name: "history" | "stats",
+  name: ReportName,
   args: readonly string[],
   io: Io,
   sys: System,
@@ -302,6 +308,12 @@ export async function report(
         ...(options.states === undefined ? {} : { states: options.states }),
       });
       io.out(options.json ? `${JSON.stringify(view)}\n` : historyText(view));
+    } else if (name === "signals") {
+      const view = signalsView(body.jobs, at, {
+        stretch: options.stretch,
+        ...(options.project === undefined ? {} : { project: options.project }),
+      });
+      io.out(options.json ? `${JSON.stringify(view)}\n` : signalsText(view));
     } else {
       const view = statsView(body.jobs, at, {
         stretch: options.stretch,
@@ -325,8 +337,8 @@ interface ReportOptions {
   json: boolean;
 }
 
-/** `history`'s or `stats`' arguments, or why they aren't right. */
-export function parseReport(name: "history" | "stats", args: readonly string[]): ReportOptions | string {
+/** `history`'s, `stats`' or `signals`' arguments, or why they aren't right. */
+export function parseReport(name: ReportName, args: readonly string[]): ReportOptions | string {
   const options: ReportOptions = { stretch: 7 * 24 * 3600_000, limit: 20, json: false };
   const allowed: readonly string[] = REPORT_FLAGS[name];
   for (let i = 0; i < args.length; i++) {

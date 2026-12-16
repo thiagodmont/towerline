@@ -95,6 +95,14 @@ describe("the store", () => {
     expect(store.get(heavy.id)).toMatchObject({ waitLoad: 0.75, ...usage });
   });
 
+  it("keeps whether a job's tree had changes, and says nothing when it hadn't", () => {
+    const store = new Store(":memory:", fixedClock());
+    const dirty = store.add({ ...request, commit: "abc", dirty: true });
+    const clean = store.add({ ...request, commit: "abc", dirty: false });
+    expect(store.get(dirty.id)).toMatchObject({ commit: "abc", dirty: true });
+    expect(store.get(clean.id)).not.toHaveProperty("dirty");
+  });
+
   it("refuses a move the job can't make, and changes nothing", () => {
     const store = new Store(":memory:", fixedClock());
     const job = store.add(request);
@@ -132,7 +140,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 7 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 8 });
     db.close();
   });
 
