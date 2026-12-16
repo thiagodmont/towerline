@@ -1,0 +1,66 @@
+name: towerline
+
+# A job of Towerline's, on GitHub's machines (docs/PLAN.md › Cloud targets; TOW-10). It never starts by itself: the
+# agent that queued the job starts it (workflow_dispatch), with the job's spec, and follows it from outside. The job's
+# steps come from .towerline/workflows at that commit and are run by `towerline steps`, as they are on a local slot.
+run-name: ${{ inputs.name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "The job, as Towerline names it (ci/check (ubuntu-latest)), and its id"
+        required: true
+      commit:
+        description: "The commit it runs on"
+        required: true
+      runs-on:
+        description: "The machine it runs on (a runs-on label)"
+        required: true
+        default: ubuntu-latest
+      towerline:
+        description: "The Towerline version that runs its steps"
+        required: true
+      spec:
+        description: "What `towerline steps` runs: the job, its matrix entry, what it needs (JSON)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  job:
+    name: ${{ inputs.name }}
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+      # The inputs reach the scripts as variables, never written into them.
+      - name: Towerline ${{ inputs.towerline }}
+        env:
+          VERSION: ${{ inputs.towerline }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) target=linux-x64 ;;
+            Linux-aarch64) target=linux-arm64 ;;
+            Darwin-x86_64) target=darwin-x64 ;;
+            Darwin-arm64) target=darwin-arm64 ;;
+            *) echo "no Towerline for $(uname -sm)" >&2; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/towerline"
+          mkdir -p "$dir"
+          gh release download "v$VERSION" -R thiagodmont/towerline -p "towerline-$VERSION-$target.tar.gz" -O - | tar -xzf - -C "$dir"
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Its steps
+        env:
+          SPEC: ${{ inputs.spec }}
+        run: |
+          printf '%s' "$SPEC" | jq --arg result "$RUNNER_TEMP/result.json" '.result = $result' > "$RUNNER_TEMP/spec.json"
+          towerline steps "$RUNNER_TEMP/spec.json"
+      # How it ended (its result and outputs), for the agent, which reads the log.
+      - name: How it ended
+        if: always()
+        run: |
+          echo "towerline-result: $(cat "$RUNNER_TEMP/result.json" 2>/dev/null || echo '{}')"
