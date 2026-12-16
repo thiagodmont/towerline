@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, AlreadyRunning, identity, KEEP_MS, programVersion, startAgent } from "../src/agent.ts";
@@ -764,6 +774,46 @@ describe("an agent leaving", () => {
     } finally {
       console.error = error;
     }
+  });
+
+  it("goes back to an upgrade once its program is put back, after one that didn't run replaced it", async () => {
+    // The program is a link: to the upgrade, then to one that doesn't run, then to the upgrade again, as it was.
+    const [old, upgraded, broken] = ["old", "upgraded", "broken"].map((name) => join(dir, name)) as [
+      string,
+      string,
+      string,
+    ];
+    for (const file of [old, upgraded, broken]) writeFileSync(file, file);
+    const program = join(dir, "towerline");
+    symlinkSync(old, program);
+    const relink = (to: string) => {
+      rmSync(program);
+      symlinkSync(to, program);
+    };
+    const version = async (): Promise<string | undefined> =>
+      realpathSync(program) === realpathSync(broken) ? undefined : "9.9.9";
+    const home = join(dir, "home");
+    agent = startAgent({ dir: home, checkMs: 5, watch: { program, everyMs: 5, version, tries: 1000 } });
+    client = new AgentClient(paths(home).socket);
+    const seen = watchLeft(agent);
+    const res = await fetch("http://towerline/v1/jobs", {
+      unix: paths(home).socket,
+      method: "POST",
+      body: JSON.stringify(job),
+    });
+    const { job: held, token } = await started(new Run(res, new AbortController()));
+    relink(upgraded);
+    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
+    relink(broken);
+    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toBeNull();
+    relink(upgraded);
+    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
+    await client.request("POST", `/v1/jobs/${held.id}/end`, { exitCode: 0, token });
+    await until(() => seen.left !== undefined);
+    expect(seen.left).toEqual({ restart: true });
   });
 
   it("stays when its program goes away, or says its own version again", async () => {

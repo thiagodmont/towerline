@@ -386,7 +386,9 @@ function watchProgram(watch: Watch, upgrade: (version: string | undefined, seen?
     looking = true;
     try {
       const now = identity(program);
-      if (now === seen) return;
+      // While one that didn't run is asked again, the program there is asked even if it is the one seen before (put
+      // back): its failing look called off what that one had decided.
+      if (now === seen && failing === undefined) return;
       if (now === undefined) {
         // Gone: nothing to ask; one put there again is a change.
         seen = now;
