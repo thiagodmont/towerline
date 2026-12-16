@@ -6,6 +6,8 @@
 
 const KEY = "towerline-key";
 const REFRESH_MS = 3000;
+/** Each route's page. */
+const PAGES = { "/": "runs", "/queue": "queue", "/performance": "performance", "/signals": "signals" };
 const LOG_MS = 1000;
 
 const view = document.getElementById("view");
@@ -41,10 +43,21 @@ async function show(force = false) {
   if (document.visibilityState === "hidden") return;
   const { path, query } = where();
   const run = /^\/runs\/([^/]+)$/.exec(path);
-  const api = run === null ? `/api/runs?${query}` : `/api/runs/${run[1]}`;
+  const page = PAGES[path] ?? "runs";
+  const api = run === null ? `/api/${page}?${query}` : `/api/runs/${run[1]}`;
+  for (const link of document.querySelectorAll("nav a")) {
+    const here = run === null && link.dataset.page === page;
+    link.classList.toggle("here", here);
+    // Said to a screen reader too.
+    if (here) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  // A newer route may be asked meanwhile: then this answer is old, and that one shows.
+  const asked = location.hash;
   try {
     const res = await ask(api);
     const body = await res.text();
+    if (location.hash !== asked) return;
     if (res.status === 401) {
       note.textContent = "";
       view.textContent = body;
@@ -58,6 +71,7 @@ async function show(force = false) {
       wire();
     }
   } catch {
+    if (location.hash !== asked) return;
     note.textContent = "the agent doesn't answer: is it running?";
   }
   follow(run === null ? null : run[1]);

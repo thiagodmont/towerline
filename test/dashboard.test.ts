@@ -11,8 +11,10 @@ import {
   serve,
   startDashboard,
   TICKET_MS,
+  zoneOffset,
 } from "../src/dashboard.ts";
 import type { Job, JobState } from "../src/model.ts";
+import { ticks } from "../src/pages.ts";
 import { lsView } from "../src/views.ts";
 import { history, historyAt, info, passed } from "./fixtures/jobs.ts";
 
@@ -179,6 +181,13 @@ describe("the dashboard's server", () => {
     const odd = await (await serve(ask("/api/runs?since=2w&state=done"), source(), ACCESS, PORT)).text();
     expect(odd).toContain('<option value="7d" selected>7d</option>');
     expect(odd).toContain('<select name="state"><option value="" selected>any</option>');
+    // Several states, with commas: those it knows, each once.
+    const ended = await (await serve(ask("/api/runs?state=passed,failed,done,passed"), source(), ACCESS, PORT)).text();
+    expect(ended).toContain('<option value="passed,failed" selected>passed or failed</option>');
+    expect(ended).toContain('<span class="badge failed">failed (exit 1)</span>');
+    expect(ended).toContain('<span class="badge passed">passed</span>');
+    expect(all).toContain('<span class="badge canceled">replaced</span>');
+    expect(ended).not.toContain('<span class="badge canceled">replaced</span>');
   });
 
   it("gives a run's page: what it is, its estimate, its lock wait, and what ran meanwhile", async () => {
@@ -212,6 +221,73 @@ describe("the dashboard's server", () => {
     };
     const page = await (await serve(ask(`/api/runs/${queued.id}`), withUsual, ACCESS, PORT)).text();
     expect(page).toContain("<tr><th>usual time</th><td>1 min 0 s</td></tr>");
+  });
+});
+
+describe("the other pages", () => {
+  const at = (path: string, jobs: readonly Job[] = history) =>
+    serve(ask(path), { ...source(jobs), timeZone: "UTC" }, ACCESS, PORT).then((res) => res.text());
+
+  it("give the queue over a stretch: a day by default, a project's jobs when asked", async () => {
+    const day = await at("/api/queue");
+    expect(day).toContain('<option value="24h" selected>24h</option>');
+    expect(day).toContain("<h3>local: 2 lanes</h3>");
+    expect(day).toContain('<a href="#/runs/jmxm8fcg7613925b0">');
+    expect(day).toMatch(/<text class="tick" x="[0-9.]+" y="\d+">\d\d:00<\/text>/);
+    const week = await at("/api/queue?since=7d&project=api");
+    expect(week).toMatch(/<text class="tick" x="[0-9.]+" y="\d+">[A-Z][a-z]{2} \d\d:00<\/text>/);
+    expect(week).not.toContain("#/runs/jmxm8fcg7613925b0");
+    expect(await at("/api/queue?since=nope")).toContain('<option value="24h" selected>24h</option>');
+    // A job on a target the agent doesn't list has one lane.
+    const elsewhere = { ...passed, id: "jc", target: "cloud", endedAt: historyAt - 1000 } as Job;
+    expect(await at("/api/queue", [elsewhere])).toContain("<h3>cloud: 1 lane</h3>");
+  });
+
+  it("give each job's performance, with its run times over the stretch", async () => {
+    const page = await at("/api/performance");
+    expect(page).toContain('<a href="#/?project=web&amp;name=e2e&amp;since=7d">web › e2e</a>');
+    expect(page).toMatch(/<svg class="spark"[^>]*><circle /);
+    expect(await at("/api/performance?project=api")).not.toContain("web › e2e</a>");
+  });
+
+  it("give the signals", async () => {
+    const page = await at("/api/signals?since=30d");
+    expect(page).toContain('<option value="30d" selected>30d</option>');
+    expect(page).toContain("<h3>No sign of</h3>");
+    expect(await at("/api/signals?project=nothing")).toContain("No job ended then.");
+  });
+});
+
+describe("a time zone", () => {
+  it("is said as how far ahead of UTC it is, at a time", () => {
+    const winter = Date.UTC(2026, 0, 15, 12);
+    const summer = Date.UTC(2026, 6, 15, 12);
+    expect(zoneOffset(winter, "UTC")).toBe(0);
+    expect(zoneOffset(winter, "Asia/Kolkata")).toBe(5.5 * 3600_000);
+    expect(zoneOffset(winter, "America/New_York")).toBe(-5 * 3600_000);
+    expect(zoneOffset(summer, "America/New_York")).toBe(-4 * 3600_000);
+    expect(Number.isInteger(zoneOffset(winter))).toBe(true);
+  });
+
+  it("puts the queue's ticks on its midnights over a week its clock goes back in", () => {
+    const from = Date.UTC(2026, 9, 29, 12);
+    const at = ticks(from, from + 7 * 24 * 3600_000, (ms) => zoneOffset(ms, "America/New_York"));
+    const local = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      hourCycle: "h23",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    expect(at.map((ms) => local.format(ms))).toEqual([
+      "30, 00:00",
+      "31, 00:00",
+      "1, 00:00",
+      "2, 00:00",
+      "3, 00:00",
+      "4, 00:00",
+      "5, 00:00",
+    ]);
   });
 });
 

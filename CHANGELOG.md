@@ -20,11 +20,14 @@ empty queue and no job history (`state.db` moved away).
 - API v1: a job request takes an optional `dirty`; jobs carry it when true.
 - `towerline dashboard [--no-open] [--no-start]`: pages of what the agent keeps, in the browser. Runs (what runs and
   waits, then the jobs that ended, by project, job, state and stretch) and a run (its fields, its wait and run as a
-  timeline, what ran while it waited, its log followed while it runs). The agent serves them on 127.0.0.1 only, from the
-  first time it is asked, behind a key that is new each time it starts and that the browser sends in a header, never in
-  an address (the browser is opened with a ticket for it, good once for a minute); it only reads. `--no-start` starts no
-  agent. The menu bar has Open dashboard while an agent runs (`--no-start`) (a menu bar icon that runs keeps the old
-  helper: `towerline menu --stop`, then `towerline menu`, has it).
+  timeline, what ran while it waited, its log followed while it runs). The queue over a stretch (each target's slots as
+  lanes, its jobs on the first lanes free when they started, since jobs don't say which slot they had; more lanes when
+  more ran at once than the slots now; times in the agent's time zone; and how many waited), performance (each job's `stats`, and a line of its run times) and the
+  signals (for a wait for a slot, how busy the machine was is unknown unless an agent of 0.6.0 or later read it). The agent serves them on 127.0.0.1 only, from the first time it is asked, behind a key that is new each time
+  it starts and that the browser sends in a header, never in an address (the browser is opened with a ticket for it,
+  good once for a minute); it only reads. `--no-start` starts no agent. The menu bar has Open dashboard while an agent
+  runs (`--no-start`) (a menu bar icon that runs keeps the old helper: `towerline menu --stop`, then `towerline menu`,
+  has it).
 - API v1: `POST /v1/dashboard` (its address, with its key, and one with a ticket), and `GET /v1/jobs/{id}/log` (its end,
   or from a byte).
 

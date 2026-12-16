@@ -1,11 +1,13 @@
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import { historyView, meanwhile, parseStretch, readSince } from "./history.ts";
+import { historyView, meanwhile, parseStretch, percentile, ranMs, readSince, statsView } from "./history.ts";
+import { placeJobs, waitingSteps } from "./lanes.ts";
 import { FINAL, type Job } from "./model.ts";
-import { noRunPage, runPage, runsPage, STATE_CHOICES } from "./pages.ts";
+import { noRunPage, performancePage, queuePage, runPage, runsPage, STATE_CHOICES, signalsPage } from "./pages.ts";
 import type { Queue } from "./queue.ts";
 import { lockWaits } from "./scheduler.ts";
+import { signalsView } from "./signals.ts";
 import { type LsView, NO_LOG, statusView } from "./views.ts";
 import app from "./web/app.js" with { type: "text" };
 import indexPage from "./web/index.html" with { type: "text" };
@@ -25,6 +27,8 @@ export interface DashboardSource {
   /** The logs folder: a job's log is served only from there. */
   logs: string | undefined;
   now?: () => number;
+  /** The time zone times are said in: the agent's own by default. */
+  timeZone?: string;
 }
 
 export interface Dashboard {
@@ -163,6 +167,9 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
     return text(401, "this page's key is not the agent's: open it again with `towerline dashboard`");
   const now = (source.now ?? Date.now)();
   if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now));
+  if (url.pathname === "/api/queue") return page(queue(url.searchParams, source, now));
+  if (url.pathname === "/api/performance") return page(performance(url.searchParams, source, now));
+  if (url.pathname === "/api/signals") return page(signals(url.searchParams, source, now));
   const log = LOG.exec(url.pathname);
   if (log !== null) return logPart(source, decoded(log[1] as string), url.searchParams.get("from"));
   const run = RUN.exec(url.pathname);
@@ -187,28 +194,120 @@ function page(body: string): Response {
   return text(200, body, "text/html; charset=utf-8");
 }
 
-function runs(query: URLSearchParams, source: DashboardSource, now: number): string {
-  const since = query.get("since") ?? "7d";
-  const stretch = parseStretch(since);
-  const filter = {
-    since: typeof stretch === "number" ? since : "7d",
+/** A page's stretch (`since`: `24h`, `7d`…, else `fallback`) and project, as its query says them. */
+function stretchOf(query: URLSearchParams, fallback: string): { since: string; ms: number; project?: string } {
+  const asked = query.get("since") ?? fallback;
+  const stretch = parseStretch(asked);
+  const since = typeof stretch === "number" ? asked : fallback;
+  return {
+    since,
+    ms: typeof stretch === "number" ? stretch : (parseStretch(fallback) as number),
     ...(query.get("project") ? { project: query.get("project") as string } : {}),
-    ...(query.get("name") ? { name: query.get("name") as string } : {}),
-    ...((STATE_CHOICES as readonly string[]).includes(query.get("state") ?? "")
-      ? { state: query.get("state") as string }
-      : {}),
   };
-  const ms = typeof stretch === "number" ? stretch : 7 * 24 * 3600_000;
+}
+
+function projectsOf(jobs: readonly Job[]): string[] {
+  return [...new Set(jobs.map((job) => job.project))].sort();
+}
+
+function runs(query: URLSearchParams, source: DashboardSource, now: number): string {
+  const { ms, ...stretch } = stretchOf(query, "7d");
+  // One state, or several with commas (`canceled,replaced`); any that isn't one is left out.
+  const states = [
+    ...new Set((query.get("state") ?? "").split(",").filter((s) => (STATE_CHOICES as readonly string[]).includes(s))),
+  ];
+  const filter = {
+    ...stretch,
+    ...(query.get("name") ? { name: query.get("name") as string } : {}),
+    ...(states.length === 0 ? {} : { state: states.join(",") }),
+  };
   const jobs = source.queue.history(readSince(now, ms));
   const view = historyView(jobs, now, {
     stretch: ms,
     limit: 200,
     ...(filter.project === undefined ? {} : { project: filter.project }),
     ...(filter.name === undefined ? {} : { name: filter.name }),
-    ...(filter.state === undefined ? {} : { states: [filter.state] }),
+    ...(states.length === 0 ? {} : { states }),
   });
-  const projects = [...new Set(jobs.map((job) => job.project))].sort();
-  return runsPage(source.ls(now), view, filter, projects, now).text;
+  return runsPage(source.ls(now), view, filter, projectsOf(jobs), now).text;
+}
+
+/** The queue over the stretch (a day by default): each target's lanes, and how many jobs waited. */
+function queue(query: URLSearchParams, source: DashboardSource, now: number): string {
+  const { ms, ...filter } = stretchOf(query, "24h");
+  const from = now - ms;
+  const jobs = source.queue.history(from);
+  const slots = new Map(source.ls(now).targets.map((t) => [t.name, t.slots ?? 1]));
+  const asked = jobs.filter((job) => filter.project === undefined || job.project === filter.project);
+  const format = new Intl.DateTimeFormat("en-GB", {
+    ...(ms > 24 * 3600_000 ? { weekday: "short" } : {}),
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(source.timeZone === undefined ? {} : { timeZone: source.timeZone }),
+  });
+  return queuePage(
+    placeJobs(jobs, from, now, (target) => slots.get(target) ?? 1),
+    waitingSteps(asked, from, now),
+    from,
+    now,
+    filter,
+    projectsOf(jobs),
+    (t) => format.format(t),
+    (at) => zoneOffset(at, source.timeZone),
+  ).text;
+}
+
+/** How far ahead of UTC a time zone (the agent's own by default) is at `at`, in ms: its ticks fall on its round times. */
+export function zoneOffset(at: number, timeZone?: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    ...(timeZone === undefined ? {} : { timeZone }),
+  }).formatToParts(at);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const local = Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"));
+  return local - Math.floor(at / 1000) * 1000;
+}
+
+/** How many parts a stretch's run times are cut into, for the line of each job's. */
+export const SPARK_PARTS = 12;
+
+/** Each project's jobs over the stretch (a week by default), and the median of their passed runs in each part of it. */
+function performance(query: URLSearchParams, source: DashboardSource, now: number): string {
+  const { ms, ...filter } = stretchOf(query, "7d");
+  const jobs = source.queue.history(readSince(now, ms));
+  const stats = statsView(jobs, now, {
+    stretch: ms,
+    ...(filter.project === undefined ? {} : { project: filter.project }),
+  });
+  const from = now - ms;
+  const parts = new Map<string, number[][]>();
+  for (const job of jobs) {
+    const ran = ranMs(job);
+    if (job.state !== "passed" || ran === null || (job.endedAt as number) < from) continue;
+    const k = JSON.stringify([job.project, job.name]);
+    const list = parts.get(k) ?? Array.from({ length: SPARK_PARTS }, () => []);
+    list[Math.min(SPARK_PARTS - 1, Math.floor((((job.endedAt as number) - from) / ms) * SPARK_PARTS))]?.push(ran);
+    parts.set(k, list);
+  }
+  const sparks = new Map([...parts].map(([k, list]) => [k, list.map((times) => percentile(times, 0.5))]));
+  return performancePage(stats, sparks, filter, projectsOf(jobs)).text;
+}
+
+/** The signals over the stretch (a week by default). */
+function signals(query: URLSearchParams, source: DashboardSource, now: number): string {
+  const { ms, ...filter } = stretchOf(query, "7d");
+  const jobs = source.queue.history(readSince(now, ms));
+  const view = signalsView(jobs, now, {
+    stretch: ms,
+    ...(filter.project === undefined ? {} : { project: filter.project }),
+  });
+  return signalsPage(view, filter, projectsOf(jobs)).text;
 }
 
 function runOf(job: Job, source: DashboardSource, now: number): string {

@@ -168,3 +168,122 @@ pre#log {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+nav a.here {
+  font-weight: 600;
+  border-bottom: 2px solid var(--running);
+}
+
+svg.lanes,
+svg.waiting {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+line.tick {
+  stroke: var(--line);
+}
+
+text.tick {
+  fill: var(--quiet);
+  font-size: 12px;
+  text-anchor: middle;
+}
+
+rect.job {
+  stroke: var(--bg);
+  stroke-width: 1;
+}
+
+rect.job.failed,
+rect.job.lost {
+  stroke: var(--failed);
+  stroke-width: 2;
+}
+
+rect.job.canceled {
+  opacity: 0.5;
+}
+
+polyline.waiting {
+  fill: none;
+  stroke: var(--waiting);
+  stroke-width: 2;
+}
+
+svg.spark {
+  width: 120px;
+  height: 24px;
+}
+
+svg.spark polyline {
+  fill: none;
+  stroke: var(--running);
+  stroke-width: 1.5;
+}
+
+svg.spark circle {
+  fill: var(--running);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.p0 {
+  fill: #4e79a7;
+  background: #4e79a7;
+}
+.p1 {
+  fill: #f28e2b;
+  background: #f28e2b;
+}
+.p2 {
+  fill: #59a14f;
+  background: #59a14f;
+}
+.p3 {
+  fill: #b07aa1;
+  background: #b07aa1;
+}
+.p4 {
+  fill: #76b7b2;
+  background: #76b7b2;
+}
+.p5 {
+  fill: #edc948;
+  background: #edc948;
+}
+.p6 {
+  fill: #ff9da7;
+  background: #ff9da7;
+}
+.p7 {
+  fill: #9c755f;
+  background: #9c755f;
+}
+
+code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* A signal's runs, each leading to its page: shown when asked. */
+details.runs summary {
+  cursor: pointer;
+  white-space: nowrap;
+}
+details.runs[open] {
+  max-width: 24em;
+}
