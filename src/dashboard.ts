@@ -30,7 +30,7 @@ export interface DashboardSource {
 export interface Dashboard {
   port: number;
   /** Its address, with its key after `#`: the browser keeps the key, and never sends it in an address. */
-  url: string;
+  url(): string;
   /**
    * An address to open it at, with a ticket after `#` instead of the key: good once, for `TICKET_MS`, for the page to
    * get the key with (`GET /api/key`). The browser is started with it: the command line of a process can be read by
@@ -48,28 +48,43 @@ export function newKey(): string {
 /** How long a ticket is good for. */
 export const TICKET_MS = 60_000;
 
-/** The dashboard's key, and the tickets for it: each good once, for `TICKET_MS`. */
+/**
+ * The dashboard's key, and the tickets for it: each good once, for `TICKET_MS`. A used ticket given again means
+ * someone else had it too: the key is replaced then, and the pages that have the old one must be opened again.
+ */
 export class Access {
-  readonly #tickets = new Map<string, number>();
+  #key: string;
+  readonly #tickets = new Map<string, { until: number; used: boolean }>();
   constructor(
-    readonly key: string = newKey(),
+    key: string = newKey(),
     readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.#key = key;
+  }
+
+  get key(): string {
+    return this.#key;
+  }
 
   /** A new ticket. */
   ticket(): string {
     const now = this.now();
-    for (const [ticket, until] of this.#tickets) if (until < now) this.#tickets.delete(ticket);
+    for (const [ticket, { until }] of this.#tickets) if (until < now) this.#tickets.delete(ticket);
     const ticket = newKey();
-    this.#tickets.set(ticket, now + TICKET_MS);
+    this.#tickets.set(ticket, { until: now + TICKET_MS, used: false });
     return ticket;
   }
 
   /** Whether `ticket` is good: then it is used, and good no more. */
   claim(ticket: string): boolean {
-    const until = this.#tickets.get(ticket);
-    this.#tickets.delete(ticket);
-    return until !== undefined && until >= this.now();
+    const found = this.#tickets.get(ticket);
+    if (found === undefined || found.until < this.now()) return false;
+    if (found.used) {
+      this.#key = newKey();
+      return false;
+    }
+    found.used = true;
+    return true;
   }
 
   /** Whether a request carries the key (`Authorization: Bearer <key>`), compared in constant time. */
@@ -93,7 +108,7 @@ export function startDashboard(source: DashboardSource, { port = 0, access = new
   at = server.port as number;
   return {
     port: at,
-    url: `http://127.0.0.1:${at}/#key=${access.key}`,
+    url: () => `http://127.0.0.1:${at}/#key=${access.key}`,
     open: () => `http://127.0.0.1:${at}/#ticket=${access.ticket()}`,
     stop: () => server.stop(true),
   };
@@ -207,6 +222,11 @@ function runOf(job: Job, source: DashboardSource, now: number): string {
   ).text;
 }
 
+/** No log so far: from 0, again later. */
+function nothingYet(): Response {
+  return text(200, "", "application/octet-stream", { "x-log-from": "0", "x-log-next": "0" });
+}
+
 /** The most of a log one answer carries, and how much of its end the first answer shows. */
 export const LOG_CHUNK = 256 * 1024;
 export const LOG_TAIL = 64 * 1024;
@@ -219,6 +239,8 @@ export const LOG_TAIL = 64 * 1024;
 export function logPart(source: Pick<DashboardSource, "queue" | "logs">, id: string, from: string | null): Response {
   const job = source.queue.get(id);
   if (job === undefined) return text(404, "no such run");
+  // A waiting job has no log yet: nothing so far, until it starts.
+  if (job.state === "queued") return nothingYet();
   if (job.log === null) return text(404, `it keeps no log: ${NO_LOG}`);
   const path = resolve(job.log);
   // Only a file in the logs folder: whatever a job's record says, nothing else is read.
@@ -230,11 +252,7 @@ export function logPart(source: Pick<DashboardSource, "queue" | "logs">, id: str
     fd = openSync(path, "r");
   } catch {
     // A job that just started may not have made its log yet.
-    const done = FINAL.has(job.state);
-    return text(done ? 404 : 200, done ? "its log isn't there" : "", "text/plain; charset=utf-8", {
-      "x-log-from": "0",
-      "x-log-next": "0",
-    });
+    return FINAL.has(job.state) ? text(404, "its log isn't there") : nothingYet();
   }
   try {
     const size = fstatSync(fd).size;

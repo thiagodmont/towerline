@@ -57,7 +57,7 @@ describe("the dashboard's server", () => {
   it("listens on 127.0.0.1 only, and gives its address with its key after #", async () => {
     const dashboard = startDashboard(source(), { access: ACCESS });
     try {
-      expect(dashboard.url).toBe(`http://127.0.0.1:${dashboard.port}/#key=${KEY}`);
+      expect(dashboard.url()).toBe(`http://127.0.0.1:${dashboard.port}/#key=${KEY}`);
       expect(dashboard.open()).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${dashboard.port}/#ticket=[0-9a-f]{64}$`));
       const res = await fetch(`http://127.0.0.1:${dashboard.port}/api/runs`, {
         headers: { authorization: `Bearer ${KEY}` },
@@ -99,9 +99,15 @@ describe("the dashboard's server", () => {
     const ticket = access.ticket();
     const first = await claim(ticket);
     expect([first.status, await first.text()]).toEqual([200, KEY]);
+    // Given again: someone else had it too. The key is replaced, and the old one opens nothing.
     const again = await claim(ticket);
     expect(again.status).toBe(401);
     expect(await again.text()).toContain("towerline dashboard");
+    expect(access.key).toMatch(/^[0-9a-f]{64}$/);
+    expect(access.key).not.toBe(KEY);
+    expect((await serve(ask("/api/runs"), source(), access, PORT)).status).toBe(401);
+    const fresh = access.ticket();
+    expect(await (await claim(fresh)).text()).toBe(access.key);
     // An old one is good no more, and is forgotten when the next is made.
     const old = access.ticket();
     now = TICKET_MS + 1;
@@ -217,6 +223,11 @@ describe("a run's log", () => {
     expect(from.text).toHaveLength(LOG_TAIL + 5);
     // Past its end: nothing, from its end.
     expect((await part(job, "999999999")).res.headers.get("x-log-from")).toBe(String(LOG_TAIL + 5));
+  });
+
+  it("is nothing yet while its job waits", async () => {
+    const { res, text } = await part(ended({ state: "queued", startedAt: null, endedAt: null, log: null }));
+    expect([res.status, text, res.headers.get("x-log-next")]).toEqual([200, "", "0"]);
   });
 
   it("isn't done while its job runs", async () => {

@@ -554,7 +554,7 @@ describe("towerline dashboard", () => {
       fetch: (req) =>
         new URL(req.url).pathname === "/v1/agent"
           ? Response.json({ api: 1, version: "0.6.0", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 })
-          : Response.json({ error: "no" }, { status }),
+          : Response.json(status === 200 ? { url: "http://127.0.0.1:1/#key=k" } : { error: "no" }, { status }),
     });
     try {
       expect(await towerline("dashboard", "--no-open")).toEqual({
@@ -564,6 +564,16 @@ describe("towerline dashboard", () => {
       });
       status = 500;
       expect(await towerline("dashboard", "--no-open")).toEqual({ code: 1, out: "", err: "towerline dashboard: no\n" });
+      // An agent that gives no ticket: its address is printed, and not opened with its key.
+      status = 200;
+      const opened: string[][] = [];
+      sys = { ...sys, exec: async (command) => (opened.push([...command]), { code: 0, out: "", err: "" }) };
+      expect(await towerline("dashboard")).toEqual({
+        code: 0,
+        out: "http://127.0.0.1:1/#key=k\n",
+        err: "towerline dashboard: the agent gave no address to open it at: open the address above\n",
+      });
+      expect(opened).toEqual([]);
     } finally {
       await server.stop(true);
     }

@@ -487,10 +487,12 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   (`Authorization`), never in an address, so it isn't in a referrer, a history or a server's log, and another site's
   page can't send it. The browser is opened with a ticket instead (`#ticket=`), good once and for a minute, which the
   page trades for the key (`GET /api/key`): a command line is seen by the machine's other users while it runs, and a
-  ticket read there is soon used or old. The page itself, its script and style need no key; what the agent keeps does.
-  The agent answers only requests for its own address (the `Host` 127.0.0.1 or localhost and its port: no other site's
-  name that resolves here), and only reads (GET): it starts, ends and cancels nothing, and has no route of the socket's.
-  Its answers allow no script but its own, no frame, no referrer, nothing kept.
+  ticket read there is soon used or old. A used ticket given again means someone else had it too: the key is replaced
+  then, and the pages that had it must be opened again. `towerline dashboard` never opens the browser with the key. The
+  page itself, its script and style need no key; what the agent keeps does. The agent answers only requests for its own
+  address (the `Host` 127.0.0.1 or localhost and its port: no other site's name that resolves here), and only reads
+  (GET): it starts, ends and cancels nothing, and has no route of the socket's. Its answers allow no script but its own,
+  no frame, no referrer, nothing kept.
 - **Pages made by the agent.** Each page is HTML the agent makes from the same views as the CLI's `--json` (history,
   `ls`, `status`): every value escaped there (a project, a branch, a command are anyone's text), put in place by the
   page's script, which asks again every 3 s while the tab is seen. Built into the binary: no file is read but a job's

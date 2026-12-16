@@ -288,7 +288,7 @@ export function startAgent({
         },
         { port: dashboardPort },
       );
-      return { url: dashboard.url, open: dashboard.open() };
+      return { url: dashboard.url(), open: dashboard.open() };
     };
     const server = Bun.serve({
       unix: p.socket,

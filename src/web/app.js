@@ -28,7 +28,14 @@ function where() {
   return { path, query };
 }
 
-async function show() {
+/** Whether a filter is being chosen in the view: a refresh would replace the form under the hand. */
+function editing() {
+  const at = document.activeElement;
+  return view.contains(at) && ["INPUT", "SELECT", "TEXTAREA"].includes(at.tagName);
+}
+
+/** Shows the route's view: now (`force`, a new route), or on a refresh unless a filter is being chosen. */
+async function show(force = false) {
   clearTimeout(refresh);
   // A tab not seen asks nothing: it asks again once it is.
   if (document.visibilityState === "hidden") return;
@@ -44,8 +51,7 @@ async function show() {
       return;
     }
     note.textContent = "";
-    // Not while a filter is being chosen: the form would be replaced under the hand.
-    if (body !== shown && !view.contains(document.activeElement)) {
+    if (body !== shown && (force || !editing())) {
       // HTML the agent made, every value in it escaped there; and the page's policy runs no script but this one.
       view.innerHTML = body;
       shown = body;
@@ -127,13 +133,10 @@ async function arrive() {
   return true;
 }
 
-window.addEventListener("hashchange", () => {
-  shown = "";
-  show();
-});
+window.addEventListener("hashchange", () => show(true));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") show();
 });
 arrive().then((ok) => {
-  if (ok) show();
+  if (ok) show(true);
 });
