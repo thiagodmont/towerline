@@ -15,6 +15,7 @@ import {
   valueOf,
 } from "./expressions.ts";
 import { starter } from "./launchd.ts";
+import { lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { type JobRouting, jobRouting, type KnownTarget, LOCAL, placementProblem, routingProblems } from "./routing.ts";
 import { type Background, madeFor, type Options, RUN_EXIT, runHere, type Stopped } from "./run.ts";
@@ -57,9 +58,10 @@ export interface ProjectJob {
   blockers: string[];
   /** What it does here that GitHub wouldn't. */
   notes: string[];
-  /** Where it may run, in the order it prefers them (towerline.yml), and how much of a target it takes. */
+  /** Where it may run, in the order it prefers them (towerline.yml), how much of a target it takes, and its locks. */
   targets: string[];
   weight: number;
+  locks: string[];
   /** A one-command job's command. */
   run?: string;
 }
@@ -103,8 +105,8 @@ export function settingsProblems(settings: Settings, workflows: readonly Workflo
   return routingProblems(settings.routing, known, broken).map((problem) => `${SETTINGS_FILE}: ${problem}`);
 }
 
-function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight"> {
-  return { targets: routing.targets, weight: routing.weight };
+function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight" | "locks"> {
+  return { targets: routing.targets, weight: routing.weight, locks: routing.locks };
 }
 
 export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): ProjectJob {
@@ -172,6 +174,7 @@ export function listJobs(found: readonly ProjectJob[], io: Io): void {
           : "doesn't run here (its targets don't have `local`)",
       ...(job.targets.length === 1 && local ? [] : [`on ${job.targets.join(", ")}`]),
       ...(job.weight === 1 ? [] : [`weight ${job.weight}`]),
+      ...(job.locks.length === 0 ? [] : [`locks ${job.locks.join(", ")}`]),
       ...(job.run === undefined ? [] : [`runs \`${job.run}\``]),
       ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
       ...job.notes,
@@ -542,6 +545,8 @@ export async function misplacement(
     const targets = options.on === undefined ? routing.targets : [options.on];
     const problem = placementProblem(key, targets, options.weight ?? routing.weight, known);
     if (problem !== undefined) return problem;
+    if (lockList([...(options.locks ?? []), ...routing.locks]).length > MAX_LOCKS)
+      return `\`${key}\` would name more than ${MAX_LOCKS} locks: its own (${SETTINGS_FILE}) and the run's \`--lock\``;
   }
   return undefined;
 }
@@ -549,10 +554,12 @@ export async function misplacement(
 /** A queue job's options for a job of the project: the run's, with the job's weight and targets unless it says them. */
 function placed(options: Options, routing: JobRouting): Options {
   const { job: _, on, ...rest } = options;
+  const locks = lockList([...(options.locks ?? []), ...routing.locks]);
   return {
     ...rest,
     weight: options.weight ?? routing.weight,
     targets: on === undefined ? routing.targets : [on],
+    ...(locks.length === 0 ? {} : { locks }),
   };
 }
 

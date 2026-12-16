@@ -494,7 +494,7 @@ defaults: { targets: [local] } # every job's, under its own
 jobs:
   ci/check: { targets: [local, github], weight: 2 } # the first with room (github: the first cloud target, to come)
   ci/e2e: { env: { DATABASE_URL: postgres://localhost/e2e }, skip: [upload-report] }
-  ci/database: { sudo: true } # its steps may run `sudo`
+  ci/database: { sudo: true, locks: ["web:db", "port:5432"] } # its steps may run `sudo`; it has the database and port alone
   checks/lint: { run: pnpm lint } # a job of the settings: one command, no workflow
 sets:
   pre-push: [ci/check, checks/lint] # towerline run --set pre-push
@@ -505,8 +505,9 @@ sets:
 - **What a job may say**: `targets` (the targets it may run on, in the order it prefers them; `local` by default),
   `weight` (how much of a target it takes; `--weight` says it this once), `env` (over the workflow's, the job's and
   the step's: what this machine needs), `skip` (steps left out, by `id` or `name`: a step a job can't run here, such as
-  an upload, without changing the workflow), `sudo` (its steps may run `sudo`, refused otherwise). `defaults:` gives
-  `targets`, `weight`, `env` and `sudo` to every job.
+  an upload, without changing the workflow), `sudo` (its steps may run `sudo`, refused otherwise), `locks` (what it needs alone, as `--lock`
+  names it: the defaults', its own and the run's together). `defaults:` gives `targets`, `weight`, `env`, `sudo` and
+  `locks` to every job.
 - **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own (`sh -c` the command, in
   the repository's root, with its `env` and `TOWERLINE=1`): a check that has no workflow job. Named
   `<group>/<name>` as workflow jobs are, it can't take a workflow job's name.
