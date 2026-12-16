@@ -110,6 +110,17 @@ describe("the workflows", () => {
     expect(readWorkflows(dir)[0]?.jobs[0]?.blockers).toEqual(["the secret `T`"]);
   });
 
+  it("count a secret read by a name worked out as it runs, and note the repository variables, empty here", () => {
+    write(
+      "s.yml",
+      "on: push\nenv:\n  R: ${{ vars.REGION }}\njobs:\n  x:\n    runs-on: y\n    steps:\n" +
+        "      - run: echo ${{ secrets[matrix.key] }} ${{ toJSON(secrets) }} ${{ inputs.secrets }} ${{ vars['A'] }}\n",
+    );
+    const job = readWorkflows(dir)[0]?.jobs[0];
+    expect(job?.blockers).toEqual(["the secret `<dynamic>`"]);
+    expect(job?.notes).toEqual(["it reads the repository variables `REGION`, `A`, empty here"]);
+  });
+
   it("take a project's actions as known", () => {
     write("x.yml", "on: push\njobs:\n  x:\n    runs-on: y\n    steps:\n      - uses: acme/thing@v1\n");
     expect(readWorkflows(dir)[0]?.jobs[0]?.blockers).toEqual(["the action `acme/thing@v1`"]);
@@ -147,6 +158,18 @@ jobs:
       matrix:
         include: [{a: 1}, {a: 2}]
     steps: [{run: echo}]
+  empty:
+    runs-on: x
+    strategy:
+      matrix: {}
+    steps: [{run: echo}]
+  excluded:
+    runs-on: x
+    strategy:
+      matrix:
+        n: [1]
+        exclude: [{n: 1}]
+    steps: [{run: echo}]
   fromjson:
     runs-on: x
     strategy:
@@ -162,6 +185,8 @@ jobs:
     ]);
     expect(matrixOf(jobOf("m/none"), scope())).toEqual([{}]);
     expect(matrixOf(jobOf("m/only"), scope())).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(matrixOf(jobOf("m/empty"), scope())).toEqual([{}]);
+    expect(matrixOf(jobOf("m/excluded"), scope())).toEqual([]);
     expect(matrixOf(jobOf("m/fromjson"), scope({ needs: { a: { outputs: { m: '{"x":[1,2]}' } } } }))).toEqual([
       { x: 1 },
       { x: 2 },
@@ -206,6 +231,10 @@ jobs:
     expect(entriesHere([{ n: 1 }, { n: 2 }], () => "ubuntu-latest", "darwin")).toHaveLength(2);
     expect(runsHere(["self-hosted", "macOS"], "darwin")).toBe(true);
     expect(runsHere("ubuntu-24.04", "darwin")).toBe(false);
+    // A runner has every label asked for: each that names a system names this one.
+    expect(runsHere(["macos-latest", "ubuntu-latest"], "darwin")).toBe(false);
+    expect(runsHere(["self-hosted", "linux", "x64"], "linux")).toBe(true);
+    expect(runsHere("self-hosted", "darwin")).toBe(false);
   });
 });
 

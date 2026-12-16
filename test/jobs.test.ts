@@ -121,6 +121,39 @@ jobs:
       - run: echo
 `;
 
+const MORE = `on: push
+jobs:
+  lenient:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      matrix:
+        n: [1, 2]
+    steps:
+      - run: exit 3
+  after-lenient:
+    needs: lenient
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "\${{ needs.lenient.result }}" > after-lenient
+  none:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        n: [1]
+        exclude:
+          - n: 1
+    steps:
+      - run: echo "\${{ vars.REGION }}" > never
+  split:
+    runs-on: \${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - run: echo "\${{ strategy.job-index }}/\${{ strategy.job-total }}" > "index-\${{ matrix.os }}"
+`;
+
 describe("towerline jobs", () => {
   it("lists each job of the project's workflows, whether it runs here and why not", async () => {
     workflow(CI);
@@ -230,6 +263,29 @@ describe("towerline run --job", () => {
     expect(existsSync(join(repo, "never"))).toBe(false);
   });
 
+  it("lets a job that continues on error fail, skips one whose matrix is all excluded, and says its notes", async () => {
+    agent = startAgent({ dir: home });
+    workflow(MORE, "more.yml");
+    const { sys } = machine({ platform: "darwin" });
+    const lenient = await towerline(sys, "run", "--job", "more/after-lenient");
+    expect(lenient.code).toBe(0);
+    expect(lenient.err).toContain("more/lenient (1) failed; the job goes on (continue-on-error)");
+    expect(lenient.err).toContain("more/lenient (2) failed; the job goes on (continue-on-error)");
+    expect(readFileSync(join(repo, "after-lenient"), "utf8")).toBe("success\n");
+    const none = await towerline(sys, "run", "--job", "more/none");
+    expect(none.code).toBe(0);
+    expect(none.err).toContain("more/none: skipped (its matrix's `exclude` leaves no entry)");
+    expect(none.err).toContain("more/none: note: it reads the repository variable `REGION`, empty here");
+  });
+
+  it("numbers the entries it runs here among all the job's, as GitHub does", async () => {
+    agent = startAgent({ dir: home });
+    workflow(MORE, "more.yml");
+    expect((await towerline(machine({ platform: "darwin" }).sys, "run", "--job", "more/split")).code).toBe(0);
+    expect(readFileSync(join(repo, "index-macos-latest"), "utf8")).toBe("1/2\n");
+    expect(existsSync(join(repo, "index-ubuntu-latest"))).toBe(false);
+  });
+
   it("says what keeps it from running: no repository, its settings, no such job, what it needs, --detach", async () => {
     workflow(CI);
     const { sys } = machine();
@@ -272,6 +328,7 @@ describe("towerline run --job", () => {
     const { sys, signal } = machine();
     const running = towerline(sys, "run", "--job", "ci/test");
     for (let i = 0; i < 400 && agent.queue.list("queued").length === 0; i++) await Bun.sleep(5);
+    expect(agent.queue.list("queued").length).toBeGreaterThan(0);
     signal("SIGINT");
     const ended = await running;
     expect(ended.code).toBe(130);

@@ -92,13 +92,15 @@ export function versionIn(said: string): string | undefined {
 
 /**
  * Whether the version installed is the one asked for: its numbers start with those asked (`20` is `20.11.0`). One
- * asked for without numbers (`lts/*`, `latest`, `stable`) or as a range (`>=18`) is anything.
+ * asked for without numbers (`lts/*`, `latest`, `stable`) or as a range (`>=18`) is anything. Java's `1.8.0` is `8`.
  */
 export function versionMatches(asked: string, installed: string): boolean {
   const wanted = asked.trim().replace(/^v/, "");
   if (!/^\d+(\.\d+)*(\.x)?$/.test(wanted)) return true;
   const parts = wanted.replace(/\.x$/, "").split(".");
-  const have = installed.split(".");
+  // Java before 9 says `1.8.0_292` for 8: a `1.` asked for as a later major is left out.
+  const legacy = Number(parts[0]) > 1 && /^1\.\d/.test(installed);
+  const have = (legacy ? installed.slice(2) : installed).split(".");
   return parts.every((part, i) => part === have[i]);
 }
 

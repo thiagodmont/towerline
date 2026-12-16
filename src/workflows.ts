@@ -148,18 +148,33 @@ function strings(sequence: TemplateToken): string[] {
 
 /** The secrets an expression in `token` (or below it) names. */
 export function secretsIn(token: TemplateToken | undefined): string[] {
+  return namesIn(token, "secrets");
+}
+
+/** The repository variables (`vars.X`) a token reads: empty here, as GitHub's are when not set. */
+export function varsIn(token: TemplateToken | undefined): string[] {
+  return namesIn(token, "vars");
+}
+
+/**
+ * The names a token reads from a context: `ctx.NAME` and `ctx['NAME']`, and `<dynamic>` for one it reads otherwise
+ * (`ctx[matrix.name]`, `toJSON(ctx)`).
+ */
+function namesIn(token: TemplateToken | undefined, context: string): string[] {
   if (token === undefined) return [];
   if (isBasicExpression(token)) {
-    return [...token.expression.matchAll(/\bsecrets\s*(?:\.\s*([A-Za-z_][\w-]*)|\[\s*'([^']*)'\s*\])/gi)].map(
-      (m) => (m[1] ?? m[2]) as string,
+    const reads = new RegExp(
+      String.raw`(?<![.\w])${context}\b(?:\s*\.\s*([A-Za-z_][\w-]*)|\s*\[\s*'([^']*)'\s*\])?`,
+      "gi",
     );
+    return [...token.expression.matchAll(reads)].map((m) => m[1] ?? m[2] ?? "<dynamic>");
   }
   if (isSequence(token)) {
     const out: string[] = [];
-    for (let i = 0; i < token.count; i++) out.push(...secretsIn(token.get(i)));
+    for (let i = 0; i < token.count; i++) out.push(...namesIn(token.get(i), context));
     return out;
   }
-  if (isMapping(token)) return [...token].flatMap(({ value }) => secretsIn(value));
+  if (isMapping(token)) return [...token].flatMap(({ value }) => namesIn(value, context));
   return [];
 }
 
@@ -179,6 +194,7 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>)
   if (token.find("container") !== undefined) job.blockers.push("a container: Towerline runs no containers");
   // The workflow's env is every job's: a secret there is the job's too.
   const secrets = new Set([...secretsIn(field(job.workflow.root, "env")), ...secretsIn(token.find("env"))]);
+  const vars = new Set([...varsIn(field(job.workflow.root, "env")), ...varsIn(token)]);
   const steps = token.find("steps");
   if (steps !== undefined && isSequence(steps)) {
     for (let i = 0; i < steps.count; i++) {
@@ -199,6 +215,10 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>)
   if (secrets.size > 0) {
     job.blockers.push(`the secret${secrets.size === 1 ? "" : "s"} ${[...secrets].map((s) => `\`${s}\``).join(", ")}`);
   }
+  if (vars.size > 0) {
+    const names = [...vars].map((v) => `\`${v}\``).join(", ");
+    job.notes.push(`it reads the repository variable${vars.size === 1 ? "" : "s"} ${names}, empty here`);
+  }
 }
 
 /** A matrix entry: its values by key. */
@@ -206,7 +226,8 @@ export type Entry = Record<string, Value>;
 
 /**
  * A job's matrix entries, as GitHub makes them: every combination of its axes, less those `exclude` names, with
- * `include`'s added to those they fit or on their own. One empty entry for a job without a matrix.
+ * `include`'s added to those they fit or on their own. One empty entry for a job without a matrix, none when `exclude`
+ * leaves nothing.
  */
 export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
   const matrix = valueOf(field(field(job.token, "strategy"), "matrix"), scope);
@@ -216,6 +237,7 @@ export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
   if (!Array.isArray(include) || !Array.isArray(exclude)) {
     throw new Error(`${job.key}: its matrix's \`include\` and \`exclude\` are lists`);
   }
+  if (Object.keys(axes).length === 0 && include.length === 0) return [{}];
   let entries: Entry[] = [{}];
   for (const [key, values] of Object.entries(axes)) {
     if (!Array.isArray(values)) throw new Error(`${job.key}: its matrix's \`${key}\` isn't a list`);
@@ -248,7 +270,8 @@ export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
     });
     if (!fitted) entries.push({ ...(added as Entry) });
   }
-  return entries.length === 0 ? [{}] : entries;
+  // None when `exclude` takes every combination: the job has nothing to run.
+  return entries;
 }
 
 /** A matrix entry as GitHub names it: its values, in order (`test (macos-latest, 20)`). */
@@ -257,11 +280,16 @@ export function entryName(entry: Entry): string {
   return values.length === 0 ? "" : ` (${values.join(", ")})`;
 }
 
-/** Whether a `runs-on` names this machine's system: macOS here for `macos-*`, Linux for `ubuntu-*` or `linux`. */
+/**
+ * Whether a `runs-on` names this machine's system: macOS here for `macos-*`, Linux for `ubuntu-*` or `linux`. A runner
+ * has every label it asks for, so each label that names a system must name this one (`[self-hosted, macOS, ARM64]` is
+ * a Mac, `[macos-latest, ubuntu-latest]` nothing).
+ */
 export function runsHere(runsOn: Value, platform: string): boolean {
   const labels = (Array.isArray(runsOn) ? runsOn : [runsOn]).map((label) => text(label).toLowerCase());
   const mine = platform === "darwin" ? /mac/ : platform === "linux" ? /ubuntu|linux/ : /^$/;
-  return labels.some((label) => mine.test(label));
+  const systems = labels.filter((label) => /mac|ubuntu|linux|windows/.test(label));
+  return systems.length > 0 && systems.every((label) => mine.test(label));
 }
 
 /**

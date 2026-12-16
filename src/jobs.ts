@@ -141,6 +141,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
     say(`${blocked.key} can't run here: ${blocked.blockers.join("; ")}`);
     return RUN_EXIT.failed;
   }
+  for (const job of planned) for (const note of job.notes) say(`${job.key}: note: ${note}`);
   const at = { ...sys, cwd: root };
   const workflow = (planned[0] as WorkflowJob).workflow;
   const github = await githubContext(workflow, options, at);
@@ -161,6 +162,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
             : "success";
       const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
       const scope: Scope = { contexts, status, workspace: root };
+      let all: Entry[];
       let entries: Entry[];
       let strategy: Strategy;
       try {
@@ -173,8 +175,9 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           continue;
         }
         const runsOn = field(job.token, "runs-on");
+        all = matrixOf(job, scope);
         entries = entriesHere(
-          matrixOf(job, scope),
+          all,
           (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
           sys.platform,
         );
@@ -190,10 +193,15 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         failed ??= 1;
         continue;
       }
+      if (entries.length === 0) {
+        say(`${job.key}: skipped (its matrix's \`exclude\` leaves no entry)`);
+        results[job.id] = { result: "skipped", outputs: {} };
+        continue;
+      }
       const failFast = strategy.failFast;
       let result: JobResult = "success";
       let outputs: Record<string, string> = {};
-      for (const [index, entry] of entries.entries()) {
+      for (const entry of entries) {
         const name = `${job.key}${entryName(entry)}`;
         if (result !== "success" && failFast) {
           say(`${name}: not run (fail-fast: an entry before it failed)`);
@@ -202,8 +210,9 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         const ended = await runEntry(
           job,
           entry,
-          index,
-          entries.length,
+          // As GitHub numbers them: among all the job's entries, those for other systems too.
+          all.indexOf(entry),
+          all.length,
           strategy,
           needs,
           github,
@@ -215,11 +224,16 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           dir,
           background,
         );
-        failed ??= ended.code === 0 ? undefined : ended.code;
-        if (ended.result !== "success") result = ended.result === "cancelled" ? "cancelled" : "failure";
-        outputs = { ...outputs, ...ended.outputs };
         // Canceled, or left the queue: nothing after it runs.
         if (ended.result === "cancelled") return ended.code;
+        outputs = { ...outputs, ...ended.outputs };
+        if (ended.code === 0 && ended.result === "success") continue;
+        if (continuesOnError(job, scope, entry)) {
+          say(`${name} failed; the job goes on (continue-on-error)`);
+          continue;
+        }
+        failed ??= ended.code === 0 ? undefined : ended.code;
+        result = "failure";
       }
       results[job.id] = { result, outputs };
     }
@@ -228,6 +242,16 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
     return failed ?? 0;
   } finally {
     rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/** Whether a job's `continue-on-error` holds for an entry: its failure then fails neither the job nor the run. */
+function continuesOnError(job: WorkflowJob, scope: Scope, entry: Entry): boolean {
+  try {
+    const given = field(job.token, "continue-on-error");
+    return truthy(valueOf(given, { ...scope, contexts: { ...scope.contexts, matrix: entry } }));
+  } catch {
+    return false;
   }
 }
 
