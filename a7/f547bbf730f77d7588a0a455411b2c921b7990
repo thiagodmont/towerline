@@ -1,0 +1,43 @@
+menubar/test/describe.txt
+  s_e3e3edcd6b45d4::t_31db63dcc7aff0 50,57
+menubar/test/newer-schema.json
+  s_e3e3edcd6b45d4::t_ff7fd0f10d9b09 1-8
+menubar/Sources/View.swift
+  s_e3e3edcd6b45d4::t_fb7e56a9e4eba6 108-117,309-313
+docs/samples/ls.json
+  s_e3e3edcd6b45d4::t_00e96576a1c522 135-138
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_5087660dd8c565 7-10
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_5087660dd8c565 535-538
+src/commands.ts
+  s_e3e3edcd6b45d4::t_00e96576a1c522 11
+  s_e3e3edcd6b45d4::t_2254c1063adb87 79-80
+src/views.ts
+  s_e3e3edcd6b45d4::t_2254c1063adb87 167
+  s_e3e3edcd6b45d4::t_268153b4bdf83d 78-79,103-107
+test/fixtures/jobs.ts
+  s_e3e3edcd6b45d4::t_00e96576a1c522 142
+test/commands.test.ts
+  s_e3e3edcd6b45d4::t_9ad6244efeace7 15,95-100
+  s_e3e3edcd6b45d4::t_22cdec3f334033 94
+menubar/Sources/Controller.swift
+  s_e3e3edcd6b45d4::t_fb7e56a9e4eba6 18-20,88,90,102-122,289-305
+  s_e3e3edcd6b45d4::t_194b92d04e1ada 306-307
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7f547bbf730f77d7588a0a455411b2c921b7990",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
