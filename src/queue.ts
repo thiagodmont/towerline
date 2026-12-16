@@ -2,6 +2,7 @@ import type { Ahead, Event, LockAhead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import { logOf, pruneLogs } from "./logs.ts";
 import { invalid, type Job, type JobRequest, type JobState, LocalTarget, type Target, type Usage } from "./model.ts";
+import type { KnownTarget } from "./routing.ts";
 import { type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
@@ -115,6 +116,11 @@ export class Queue {
   /** Ends what no one is left for, from before the agent started (`Store.abandon`). */
   recover(): Job[] {
     return this.#store.abandon();
+  }
+
+  /** Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. */
+  targets(): KnownTarget[] {
+    return this.#targets.map((t) => (t instanceof LocalTarget ? { name: t.name, slots: t.slots } : { name: t.name }));
   }
 
   /** Why the queue won't take `request`, or nothing. */

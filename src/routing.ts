@@ -135,6 +135,32 @@ export function jobRouting(routing: Routing, key: string): JobRouting {
   };
 }
 
+/** A target as the agent says it: its name, and its slots when it has them (`local`). */
+export interface KnownTarget {
+  name: string;
+  slots?: number;
+}
+
+/**
+ * Why a job can't be queued where its routing puts it, given the targets there are: a target none is called, or a
+ * weight none of its targets can take. Nothing when it can. Asked before any job of a run is queued, so a run never
+ * stops halfway for it.
+ */
+export function placementProblem(
+  key: string,
+  targets: readonly string[],
+  weight: number,
+  known: readonly KnownTarget[],
+): string | undefined {
+  const missing = targets.find((name) => !known.some((k) => k.name === name));
+  if (missing !== undefined) {
+    return `${key}: no target is called \`${missing}\` (there are: ${known.map((k) => k.name).join(", ")})`;
+  }
+  const room = targets.map((name) => known.find((k) => k.name === name)?.slots);
+  if (room.some((slots) => slots === undefined || weight <= slots)) return undefined;
+  return `${key}: its weight, ${weight}, is more than any of its targets takes (${targets.map((t, i) => `${t}: ${room[i]} slots`).join(", ")})`;
+}
+
 /** A workflow job, as the routing is checked against it: its key, and its steps' ids and names. */
 export interface KnownJob {
   key: string;

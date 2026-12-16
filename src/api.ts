@@ -1,5 +1,6 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
 import { type Job, type JobRequest, type JobState, lockList, type Usage } from "./model.ts";
+import type { KnownTarget } from "./routing.ts";
 
 /**
  * The agent's API version: every path starts with `/v{API}`. A change that breaks a client gets a new version, and
@@ -20,6 +21,8 @@ export interface AgentInfo {
    * from before `config.json` doesn't say.
    */
   slotsFrom?: string;
+  /** Its targets, by name, with the slots of those that have them (`local`). An agent before 0.8.0 doesn't say. */
+  targets?: KnownTarget[];
   running: number;
   queued: number;
   /** Whether its launchd service started it (`towerline agent install`). An agent from before 0.2.0 doesn't say. */

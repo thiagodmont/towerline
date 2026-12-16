@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli } from "../src/cli.ts";
@@ -48,7 +48,7 @@ describe("towerline import", () => {
     expect(readFileSync(join(repo, WORKFLOWS_DIR, "ci.yml"), "utf8")).toBe(CI);
     expect(said.out).toBe("ci/check   runs here\nci/deploy  can't run here: the secret `TOKEN` · needs check\n");
     expect(said.err).toContain("towerline import: copied .github/workflows/ci.yml to .towerline/workflows/ci.yml\n");
-    expect(said.err).toContain("towerline import: 1 of 2 jobs can't run here yet:");
+    expect(said.err).toContain("towerline import: 1 of 2 jobs can't run here yet, for the reasons above");
     expect(said.err).toContain(
       "GitHub still starts .github/workflows/ci.yml: remove it (`git rm .github/workflows/ci.yml`) once its jobs run here",
     );
@@ -69,9 +69,50 @@ describe("towerline import", () => {
     expect(existsSync(join(repo, WORKFLOWS_DIR, "ci.yml"))).toBe(false);
     rmSync(join(repo, WORKFLOWS_DIR, "ci.yaml"));
     expect((await towerline(sys(), "import", ".github/workflows/ci.yml")).code).toBe(0);
-    github("ci.yml", "changed");
-    expect((await towerline(sys(), "import", ".github/workflows/ci.yml")).code).toBe(1);
+    // A valid workflow, changed: refused by the name it would take, never copied over the one there.
+    github("ci.yml", CI.replace("echo checked", "echo changed"));
+    const again = await towerline(sys(), "import", ".github/workflows/ci.yml");
+    expect(again.code).toBe(1);
+    expect(again.err).toContain(".towerline/workflows/ci.yml is there already");
     expect(readFileSync(join(repo, WORKFLOWS_DIR, "ci.yml"), "utf8")).toBe(CI);
+    // Another case of the same name is the same workflow: `CI.yml` is `ci.yml` on a Mac.
+    github("Ci.yml", CI);
+    expect((await towerline(sys(), "import", ".github/workflows/Ci.yml")).err).toContain("is there already");
+  });
+
+  it("says when it can't copy, and never overwrites what is there", async () => {
+    github("ci.yml", CI);
+    const workflows = join(repo, WORKFLOWS_DIR);
+    mkdirSync(workflows, { recursive: true });
+    // A folder it can't write to (root writes through its mode: nothing to see then).
+    if (process.getuid?.() !== 0) {
+      chmodSync(workflows, 0o500);
+      try {
+        const said = await towerline(sys(), "import", ".github/workflows/ci.yml");
+        expect(said.code).toBe(1);
+        expect(said.err).toContain("can't copy it to .towerline/workflows/ci.yml:");
+      } finally {
+        chmodSync(workflows, 0o700);
+      }
+    }
+    // A name the listing doesn't take for a workflow (`.YML`), but a Mac's file system takes for `ci.yml`: refused.
+    writeFileSync(join(workflows, "ci.YML"), "not a workflow");
+    // Whether this file system takes `ci.yml` for `ci.YML` (a Mac's, by default), asked before the import makes one.
+    const caseless = existsSync(join(workflows, "ci.yml"));
+    const clash = await towerline(sys(), "import", ".github/workflows/ci.yml");
+    if (caseless) {
+      expect(clash.code).toBe(1);
+      expect(clash.err).toContain(".towerline/workflows/ci.yml is there already");
+      expect(readFileSync(join(workflows, "ci.YML"), "utf8")).toBe("not a workflow");
+    } else expect(clash.code).toBe(0);
+  });
+
+  it("says GitHub starts only the workflows right in .github/workflows", async () => {
+    mkdirSync(join(repo, ".github", "workflows", "sub"));
+    github(join("sub", "ci.yml"), CI);
+    const said = await towerline(sys(), "import", ".github/workflows/sub/ci.yml");
+    expect(said.code).toBe(0);
+    expect(said.err).not.toContain("GitHub still starts");
   });
 
   it("copies nothing GitHub's parser refuses", async () => {

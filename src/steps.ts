@@ -183,7 +183,8 @@ export async function runSteps(
       const contexts = (): Record<string, Value> => ({
         ...jobScope,
         job: { status },
-        env: { TOWERLINE: "1", ...env, ...added },
+        // The settings' env last, as in the step's own environment: `${{ env.X }}` is what `$X` is.
+        env: { TOWERLINE: "1", ...env, ...added, ...routing.env },
         steps: stepsContext as unknown as Value,
       });
       const uses = literal(field(step, "uses"));
@@ -237,7 +238,10 @@ export async function runSteps(
           const inputs = strings(
             valueOf(
               field(step, "with"),
-              scopeWith({ ...contexts(), env: { ...(contexts().env as Record<string, Value>), ...stepEnv } }),
+              scopeWith({
+                ...contexts(),
+                env: { ...(contexts().env as Record<string, Value>), ...stepEnv, ...routing.env },
+              }),
             ),
           );
           code = await useAction(uses, inputs, actions, workspace, (line) => say(`${where}: ${line}`), sys);

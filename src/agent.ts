@@ -257,6 +257,7 @@ export function startAgent({
         startedAt,
         slots: queue.local.slots,
         slotsFrom: config.slotsFrom,
+        targets: queue.targets(),
         running: jobs.filter((j) => j.state === "running").length,
         queued: jobs.filter((j) => j.state === "queued").length,
         launchd,

@@ -404,8 +404,17 @@ jobs:
     // Keys padded to the longest, `more/after-lenient`.
     const line = (key: string, said: string) => `${key.padEnd(18)}  ${said}\n`;
     expect(text.out).toContain(line("more/split", "doesn't run here (its targets don't have `local`) · on cloud"));
-    expect(text.out).toContain(line("more/lenient", "runs here · on local, cloud"));
-    expect(text.out).toContain(line("more/where", "runs here · weight 2"));
+    // With no agent, this machine's targets: `local`, with the slots its config.json says (1).
+    expect(text.out).toContain(
+      line("more/lenient", "can't run here: no target is called `cloud` (there are: local) · on local, cloud"),
+    );
+    expect(text.out).toContain(
+      line(
+        "more/where",
+        "can't run here: its weight, 2, is more than any of its targets takes (local: 1 slots) · weight 2",
+      ),
+    );
+    expect(text.out).toContain(line("more/none", "runs here · it reads the repository variable `REGION`, empty here"));
     expect(text.out).toContain(line("checks/lint", 'runs here · runs `echo "linted $WHERE $TOWERLINE" > linted`'));
     const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
     expect(json.jobs.find((j: { key: string }) => j.key === "more/split")).toMatchObject({
@@ -432,7 +441,8 @@ jobs:
     runs-on: x
     env: { WHERE: job }
     steps:
-      - run: echo "$WHERE" > envy
+      - run: echo "WHERE=file" >> "$GITHUB_ENV"
+      - run: echo "$WHERE \${{ env.WHERE }}" > envy
         env: { WHERE: step }
 `,
       "more.yml",
@@ -441,7 +451,8 @@ jobs:
     const { sys } = machine();
     expect((await towerline(sys, "run", "--job", "more/where")).code).toBe(0);
     expect((await towerline(sys, "run", "--job", "more/envy")).code).toBe(0);
-    expect(readFileSync(join(repo, "envy"), "utf8")).toBe("defaults\n");
+    // The settings' env over the workflow's, the job's, the step's and GITHUB_ENV, in the shell and in expressions.
+    expect(readFileSync(join(repo, "envy"), "utf8")).toBe("defaults defaults\n");
     expect((await towerline(sys, "run", "--weight", "1", "--job", "more/where")).code).toBe(0);
     expect(agent.queue.list().map((j) => [j.name, j.weight, j.targets])).toEqual([
       ["more/where", 2, ["local"]],
@@ -458,13 +469,16 @@ jobs:
     );
     expect((await towerline(sys, "run", "--on", "local", "--job", "more/split")).code).toBe(0);
     expect(agent.queue.list().at(-1)).toMatchObject({ name: "more/split (macos-latest)", targets: ["local"] });
-    // Its targets go to the queue as they are: one the agent doesn't have is its error, by name.
-    // Not passed over by continue-on-error: the job never ran.
-    settings("jobs:\n  more/envy: { targets: [local, cloud] }\n  more/lenient: { targets: [local, cloud] }\n");
-    expect((await towerline(sys, "run", "--job", "more/lenient")).code).toBe(2);
-    const unknown = await towerline(sys, "run", "--job", "more/envy");
-    expect(unknown.code).toBe(2);
-    expect(unknown.err).toContain("no target is called `cloud`");
+    // A target the agent doesn't have, or a weight none of its targets takes: said before anything is queued.
+    const queued = agent.queue.list().length;
+    settings("jobs:\n  more/after-lenient: { targets: [local, cloud] }\n  more/where: { weight: 3 }\n");
+    const unknown = await towerline(sys, "run", "--job", "more/after-lenient");
+    expect(unknown).toMatchObject({ code: 2, err: expect.stringContaining("no target is called `cloud`") });
+    expect(await towerline(sys, "run", "--job", "more/where")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("more/where: its weight, 3, is more than any of its targets takes (local: 2 slots)"),
+    });
+    expect(agent.queue.list()).toHaveLength(queued);
   });
 
   it("runs a one-command job through the queue, with its env and TOWERLINE=1", async () => {
@@ -496,12 +510,16 @@ jobs:
       - id: secret
         run: echo \${{ secrets.TOKEN }}
       - name: Root
-        run: sudo -n true 2>/dev/null || true; echo "sudo tried" > sudo
+        run: sudo sh -c 'echo "as root" > sudo'
       - run: echo done > done
 `,
       "s.yml",
     );
-    const { sys } = machine();
+    // A sudo of the test's own first on PATH: never the machine's.
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "sudo"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    const { sys } = machine({ env: { ...machine().sys.env, PATH: `${bin}:${process.env.PATH}` } });
     const listed = await towerline(sys, "jobs");
     expect(listed.out).toContain("s/s  can't run here: the secret `TOKEN`");
     expect(listed.out).toContain("step 2 runs `sudo`, which Towerline refuses");
@@ -510,7 +528,7 @@ jobs:
     expect(allowed.out).toBe("s/s  runs here · step 2 runs `sudo` (towerline.yml allows it)\n");
     const ran = await towerline(sys, "run", "--job", "s/s");
     expect(ran.code).toBe(0);
-    expect(readFileSync(join(repo, "sudo"), "utf8")).toBe("sudo tried\n");
+    expect(readFileSync(join(repo, "sudo"), "utf8")).toBe("as root\n");
     expect(readFileSync(join(repo, "done"), "utf8")).toBe("done\n");
     settings("jobs:\n  s/s: { skip: [secret] }\n");
     expect((await towerline(sys, "run", "--job", "s/s")).code).toBe(125);
@@ -585,6 +603,19 @@ sets:
     expect((await towerline(machine({ cwd: tmpdir() }).sys, "run", "--set", "p")).err).toContain(
       "run it in a git repository",
     );
+    // Each of its jobs checked before the first is queued: one the agent can't take stops it whole, at once.
+    agent = startAgent({ dir: home });
+    settings(
+      `${SETS}  heavy: [ci/changes, checks/heavy]\n`.replace(
+        "jobs:\n",
+        "jobs:\n  checks/heavy: { run: 'true', weight: 9 }\n",
+      ),
+    );
+    expect(await towerline(sys, "run", "--set", "heavy")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("checks/heavy: its weight, 9, is more than any of its targets takes"),
+    });
+    expect(agent.queue.list()).toEqual([]);
     settings(`${SETS}  bad: [ci/gone]\n`);
     expect(await towerline(sys, "run", "--set", "bad")).toMatchObject({
       code: 2,

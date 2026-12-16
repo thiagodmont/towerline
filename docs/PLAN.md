@@ -475,8 +475,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   `--report` and `--replace` apply to each entry, by its name.
 - **`towerline import <file>`**: copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows` as it is,
   then lists its jobs as `towerline jobs` does. It copies none GitHub's parser refuses, never overwrites a workflow
-  (nor one of the same stem: `ci.yaml` beside `ci.yml` would be a second `ci`), and leaves the original, saying to
-  remove it: GitHub goes on starting what is in `.github/workflows`.
+  (nor one of the same stem: `ci.yaml` beside `ci.yml` would be a second `ci`), and leaves the original; for one in
+  `.github/workflows` it says to remove it once its jobs run here, as GitHub goes on starting what is there.
 - **`towerline jobs [--json]`**: each job of the project, what it needs, where it may run, and whether it runs here
   (and why not). A job source is one interface: the workflows are the first, the settings' one-command jobs the
   second.
@@ -511,7 +511,12 @@ sets:
   the repository's root, with its `env` and `TOWERLINE=1`): a check that has no workflow job. Named
   `<group>/<name>` as workflow jobs are, it can't take a workflow job's name.
 - **Checked against the workflows**: a name that names no job (and has no `run:`), or a step to skip that its job
-  doesn't have, is an error that names it. So renaming a job or a step can't silently drop its settings.
+  doesn't have, is an error that names it, and every `run --job` refuses until it is fixed (as an unknown key does).
+  So renaming a job or a step can't silently drop its settings.
+- **Checked before anything is queued**: each job of a run (those it needs too) against the targets the agent has: a
+  target none is called, or a weight more than its targets take, refuses the run whole, so it never stops halfway.
+  A job that needs one that doesn't run here is refused whole too. `towerline jobs` says the same, against this
+  machine's slots when no agent runs.
 - **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings.
 - **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`): each in order, through the queue, all of
   them when one fails (it exits with the first failure's code), a job that several of them need run once. A set that
