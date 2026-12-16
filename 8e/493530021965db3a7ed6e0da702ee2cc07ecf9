@@ -1,0 +1,43 @@
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_09548ea616c62d 26
+  s_e3e3edcd6b45d4::t_f98a27af09e0fb 27
+src/web/style.css
+  s_e3e3edcd6b45d4::t_864eec926527a8 169
+src/commands.ts
+  s_e3e3edcd6b45d4::t_961dc3aae33242 405-416
+src/web/app.js
+  s_e3e3edcd6b45d4::t_864eec926527a8 93-97,103-104,107,115-119,152-159
+src/dashboard.ts
+  s_e3e3edcd6b45d4::t_bab0d7af623ca4 2,167,170,177-185,261-262
+src/pages.ts
+  s_e3e3edcd6b45d4::t_961dc3aae33242 128
+  s_e3e3edcd6b45d4::t_f844e810821b80 154,158-168,197-198
+test/commands.test.ts
+  s_e3e3edcd6b45d4::t_7eb1ebc29ca48c 539-542,547-549
+menubar/Sources/Controller.swift
+  s_e3e3edcd6b45d4::t_6a50c743030bae 181-182,187-188,190,193
+test/dashboard.test.ts
+  s_e3e3edcd6b45d4::t_09548ea616c62d 2-3,67,69-74,193-196,259-262,265
+  s_e3e3edcd6b45d4::t_e5cf9a990da007 190
+test/pages.test.ts
+  s_e3e3edcd6b45d4::t_e5cf9a990da007 39,81-83,107
+  s_e3e3edcd6b45d4::t_09548ea616c62d 144-147
+src/agent.ts
+  s_e3e3edcd6b45d4::t_f844e810821b80 243-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8e493530021965db3a7ed6e0da702ee2cc07ecf9",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
