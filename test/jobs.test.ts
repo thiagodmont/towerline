@@ -666,9 +666,11 @@ sets:
   it("queues no job once it is stopped, as if it had left the queue", async () => {
     agent = startAgent({ dir: home });
     const { sys } = machine();
-    const io = { out: () => {}, err: () => {} };
+    let err = "";
+    const io = { out: () => {}, err: (t: string) => (err += t) };
     const stopped = { yes: true, signal: "SIGTERM" as const };
     expect(await runHere({ command: ["true"], stopped }, io, sys, home)).toBe(143);
+    expect(err).toBe("towerline run: stopped (SIGTERM): not queued\n");
     expect(agent.queue.list()).toEqual([]);
   });
 

@@ -549,7 +549,10 @@ export async function runHere(
     return 2;
   }
   // Its set stopped while it was being planned: not queued, as if it had left the queue.
-  if (options.stopped?.signal !== undefined) return 128 + signo(options.stopped.signal);
+  if (options.stopped?.signal !== undefined) {
+    io.err(`towerline run: stopped (${options.stopped.signal}): not queued\n`);
+    return 128 + signo(options.stopped.signal);
+  }
   const queued = background === undefined ? undefined : (job: Job) => background.queued(job);
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
   let held = await hold(dir, request, io, sys, queued);
