@@ -168,6 +168,9 @@ describe("CPU and memory", () => {
       /: waited 30 s \(machine 90% busy\), ran 1 min 0 s(?: \(usual [^)]*\))?; cpu p95 80%, peak 2 GB$/,
     );
     expect(lines.filter((line) => line.includes("failed"))[0]).not.toContain("cpu");
+    // A wait under a second says nothing of the machine.
+    const short = historyView([job({ ago: MIN, waited: 400, waitLoad: 0.5 })], NOW, { stretch: DAY, limit: 1 });
+    expect(historyText(short)).not.toContain("machine");
   });
 
   it("gives each job's median CPU p95 and its highest peak in stats", () => {

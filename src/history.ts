@@ -353,7 +353,7 @@ export function historyText(view: HistoryView): string {
   const widths = [1, 2, 3].map((i) => Math.max(...rows.map((r) => (r[i] as string).length)));
   view.jobs.forEach((job, i) => {
     const [id, name, commit, end, when] = rows[i] as string[];
-    const busy = job.waitLoad === null ? "" : ` (machine ${percent(job.waitLoad)} busy)`;
+    const busy = job.waitLoad === null || job.waitedMs < 1000 ? "" : ` (machine ${percent(job.waitLoad)} busy)`;
     const ran = job.ranMs === null ? "" : `, ran ${duration(job.ranMs)}`;
     const usual = job.usualMs === null ? "" : ` (usual ${duration(job.usualMs)}${job.slow ? ", slow" : ""})`;
     const heavy = [
@@ -397,9 +397,12 @@ export interface StatsRow {
   tooFew: boolean;
   /** Its passed runs in the stretch before: a trend needs 5. */
   passedBefore: number;
-  /** The median of its runs' CPU p95 (a share of the machine, 0 to 1), of those that have one. */
+  /**
+   * The median of its runs' CPU p95 (a share of the machine, 0 to 1), of those that have one, however they ended: how
+   * heavy a run is doesn't depend on it passing (a run too short for 3 readings has none).
+   */
   cpuP95: number | null;
-  /** The most memory a run of it held, in bytes. */
+  /** The most memory a run of it held, in bytes, however it ended. */
   peakRss: number | null;
 }
 

@@ -366,11 +366,11 @@ can run together, and whether a machine whose jobs wait a lot could take one mor
   and `/proc` on Linux. It reads them off the event loop, skips a reading while the last one isn't done, and a reading
   that fails is skipped: measuring never slows or fails the run. Its end report carries what it found; an agent from
   before it keeps none of it.
-- **CPU** is a share of the machine: CPU seconds per second, over its cores. A job's **average** is the command's
-  whole CPU time (its processes', and those they waited for, from the system when it ends) over how long the command
-  ran. Its **p95** is of the 2 s readings: the CPU time each process gained since the last one. A process that lives
-  less than a reading, or that leaves the tree (one that starts a daemon), counts in the average only, or not at all.
-  With fewer than 3 readings, a job has no p95.
+- **CPU** is a share of the machine: CPU seconds per second, over its cores. Its **p95** is of the 2 s readings: the
+  CPU time each process gained since the last one. A job's **average** is its CPU time over how long the command ran:
+  the more of what the system says when it ends (the processes the command waited for, not one it killed or left
+  running) and what the readings saw (not a process that lived between two). A process that leaves the tree (one
+  that starts a daemon) counts in neither. With fewer than 3 readings, a job has no p95.
 - **Peak memory**: the most the tree held at once, in one reading.
 - **The machine while jobs wait.** The agent reads how busy the machine's cores are every 5 s and keeps the last day.
   When a job starts, it keeps the mean over its wait: whether it waited on a busy machine, or on an idle one, which

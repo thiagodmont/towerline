@@ -132,6 +132,8 @@ export class Sampler {
   readonly #cores: number;
   readonly #now: () => number;
   readonly #shares: number[] = [];
+  /** The CPU time the readings saw the tree gain: all of it, but what lived and ended between two. */
+  #seenMs = 0;
   #peak = 0;
   #last: Map<number, number> | undefined;
   #lastAt: number;
@@ -169,6 +171,7 @@ export class Sampler {
       const at = this.#now();
       // A process not in the last reading started since: all its CPU time is new.
       const gained = tree.reduce((sum, p) => sum + Math.max(0, p.cpuMs - (this.#last?.get(p.pid) ?? 0)), 0);
+      this.#seenMs += gained;
       if (at > this.#lastAt) this.#shares.push(share(gained / (at - this.#lastAt) / this.#cores));
       this.#peak = Math.max(
         this.#peak,
@@ -184,18 +187,15 @@ export class Sampler {
   }
 
   /**
-   * Stops reading, and says what it found. `cpuMs` is the command's whole CPU time, from the system once it ended, over
-   * `ranMs`: the average; without it, the readings' mean.
+   * Stops reading, and says what it found. The average is the command's CPU time over `ranMs`: the more of `cpuMs`,
+   * from the system once it ended (it counts the processes the command waited for, not one it left running or
+   * killed), and what the readings saw (not a process that lived between two).
    */
   stop(ranMs: number, cpuMs?: number): Usage {
     clearInterval(this.#timer);
     const shares = this.#shares;
-    const average =
-      cpuMs !== undefined && ranMs > 0
-        ? share(cpuMs / ranMs / this.#cores)
-        : shares.length > 0
-          ? shares.reduce((a, b) => a + b, 0) / shares.length
-          : null;
+    const known = cpuMs !== undefined || this.#seenMs > 0;
+    const average = known && ranMs > 0 ? share(Math.max(cpuMs ?? 0, this.#seenMs) / ranMs / this.#cores) : null;
     return {
       cpuP95: shares.length >= MIN_SAMPLES ? percentile(shares, 0.95) : null,
       cpuAvg: average,
