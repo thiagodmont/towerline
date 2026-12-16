@@ -18,7 +18,7 @@ import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
-import { jobPlan, queuesMore, runJob } from "./jobs.ts";
+import { githubContext, jobPlan, queuesMore, runJob } from "./jobs.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
@@ -26,6 +26,7 @@ import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
+import type { WorkflowJob } from "./workflows.ts";
 
 /**
  * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
@@ -347,7 +348,8 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       io.err(`towerline run: ${found.why}\n`);
       return found.code;
     }
-    more = queuesMore(found.jobs, sys.platform);
+    const first = found.jobs[0] as WorkflowJob;
+    more = queuesMore(found.jobs, sys.platform, await githubContext(first.workflow, options, sys));
   }
   const p = paths(dir);
   try {

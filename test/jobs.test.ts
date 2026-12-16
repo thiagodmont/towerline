@@ -436,6 +436,13 @@ describe("towerline run --detach --job", () => {
     expect(queuesMore(planned("more/where"), "darwin")).toBe(false);
     expect(queuesMore(planned("more/split"), "darwin")).toBe(false);
     expect(queuesMore(planned("late/l"), "darwin")).toBe(true);
+    // With the github context the run has: a matrix made from it is worked out as the run will.
+    writeFileSync(
+      join(repo, WORKFLOWS_DIR, "branchy.yml"),
+      "on: push\njobs:\n  b:\n    runs-on: x\n    strategy:\n      matrix:\n        n: ${{ github.ref_name == 'main' && fromJSON('[1, 2]') || fromJSON('[1]') }}\n    steps: [{run: echo}]\n",
+    );
+    expect(queuesMore(planned("branchy/b"), "darwin")).toBe(false);
+    expect(queuesMore(planned("branchy/b"), "darwin", { ref_name: "main" })).toBe(true);
   });
 
   it("checks the commit's job before queueing anything", async () => {
