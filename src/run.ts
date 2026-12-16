@@ -24,7 +24,7 @@ import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
-import { SET_NAME } from "./routing.ts";
+import { LOCAL, SET_NAME, TARGET_VAR } from "./routing.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
 
@@ -809,7 +809,8 @@ async function runHeld(
     full === undefined
       ? await runChild(
           command,
-          { ...on.env, TOWERLINE_JOB: held.job.id },
+          // Its job, and the target that gave it its slot: never what the run itself inherited.
+          { ...on.env, TOWERLINE_JOB: held.job.id, [TARGET_VAR]: held.job.target ?? LOCAL },
           on,
           io,
           cancel,

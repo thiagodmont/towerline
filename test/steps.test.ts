@@ -20,7 +20,13 @@ function said() {
   return { out, io: { out: (t: string) => (out.out += t), err: (t: string) => (out.err += t) } };
 }
 
-const sys = (change: Partial<System> = {}): System => ({ ...realSystem(), cwd: dir, ...change });
+// The target that runs the tests themselves (GitHub's, through the dispatcher) is never the steps' here.
+const sys = (change: Partial<System> = {}): System => ({
+  ...realSystem(),
+  env: { ...process.env, TOWERLINE_TARGET: "" },
+  cwd: dir,
+  ...change,
+});
 
 function spec(job: string, more: Partial<StepsSpec> = {}): StepsSpec {
   return {
