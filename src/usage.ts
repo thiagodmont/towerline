@@ -144,8 +144,8 @@ export class Sampler {
   /** Whether a reading found the tree: then what it saw is known, though it be no CPU at all. */
   #found = false;
   #peak = 0;
-  /** Each process's CPU time at the last reading that found it, and which reading that was. */
-  #last = new Map<number, { cpuMs: number; reading: number }>();
+  /** Each process's CPU time at the last reading that found it, which reading that was, and when. */
+  #last = new Map<number, { cpuMs: number; reading: number; at: number }>();
   #readings = 0;
   #lastAt: number;
   #reading = false;
@@ -182,9 +182,16 @@ export class Sampler {
       this.#found = true;
       const at = this.#now();
       // A process no recent reading found started since: all its CPU time is new.
-      const gained = tree.reduce((sum, p) => sum + Math.max(0, p.cpuMs - (this.#last.get(p.pid)?.cpuMs ?? 0)), 0);
-      this.#seenMs += gained;
-      if (at > this.#lastAt) this.#shares.push(share(gained / (at - this.#lastAt) / this.#cores));
+      // Each process's gain is over the time since the reading that last found it: a missed one's spans two.
+      let rate = 0;
+      for (const p of tree) {
+        const last = this.#last.get(p.pid);
+        const gained = Math.max(0, p.cpuMs - (last?.cpuMs ?? 0));
+        const since = last?.at ?? this.#lastAt;
+        this.#seenMs += gained;
+        if (at > since) rate += gained / (at - since);
+      }
+      if (at > this.#lastAt) this.#shares.push(share(rate / this.#cores));
       this.#peak = Math.max(
         this.#peak,
         tree.reduce((sum, p) => sum + p.rssBytes, 0),
@@ -193,7 +200,7 @@ export class Sampler {
       // only its gain counts. Missed twice, it ended: its pid may be another process's later, whose time is all new.
       const reading = ++this.#readings;
       const kept = [...this.#last].filter(([, last]) => last.reading === reading - 1);
-      this.#last = new Map([...kept, ...tree.map((p) => [p.pid, { cpuMs: p.cpuMs, reading }] as const)]);
+      this.#last = new Map([...kept, ...tree.map((p) => [p.pid, { cpuMs: p.cpuMs, reading, at }] as const)]);
       this.#lastAt = at;
     } catch {
       // A reading that fails is let go: measuring never fails the run.

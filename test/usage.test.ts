@@ -154,7 +154,10 @@ describe("a command's sampler", () => {
       [proc(10, 1, 0), proc(11, 10, 3000)],
     ]);
     for (let i = 0; i < 3; i++) await after(2000);
-    expect(s.stop(6000).cpuAvg).toBeCloseTo(3000 / 6000 / 4);
+    const usage = s.stop(6000);
+    expect(usage.cpuAvg).toBeCloseTo(3000 / 6000 / 4);
+    // Its 2000 ms back are over the 4 s since it was last found: half a core, not a whole one.
+    expect(usage.cpuP95).toBeCloseTo(0.5 / 4);
   });
 
   it("takes a process missed twice for ended: one with its pid later is new, all its time counted", async () => {
