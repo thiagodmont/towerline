@@ -627,17 +627,26 @@ sets:
     settings(
       `${SETS}  stop: [checks/calm, checks/lint]\n`.replace(
         "jobs:\n",
-        "jobs:\n  checks/calm: { run: \"trap 'exit 0' TERM; while :; do sleep 0.05; done\" }\n",
+        "jobs:\n  checks/calm: { run: \"trap 'exit 0' TERM; touch calm; while :; do sleep 0.05; done\" }\n",
       ),
     );
     const { sys, signal } = machine();
     const running = towerline(sys, "run", "--set", "stop");
-    const calm = () => agent?.queue.list("running").find((j) => j.name === "checks/calm");
-    for (let i = 0; i < 400 && calm() === undefined; i++) await Bun.sleep(5);
-    expect(calm()).toBeDefined();
+    // Signalled once its command runs (it says so with a file).
+    const started = async () => {
+      for (let i = 0; i < 400 && !existsSync(join(repo, "calm")); i++) await Bun.sleep(5);
+      expect(existsSync(join(repo, "calm"))).toBe(true);
+      rmSync(join(repo, "calm"));
+    };
+    await started();
     signal("SIGTERM");
     expect((await running).code).toBe(143);
     expect(agent.queue.list().map((j) => j.name)).toEqual(["checks/calm"]);
+    // One job, not a set: its command's own code, as a run's.
+    const alone = towerline(sys, "run", "--job", "checks/calm");
+    await started();
+    signal("SIGTERM");
+    expect((await alone).code).toBe(0);
   });
 
   it("says what is wrong: no repository, no such set, a set naming no job", async () => {

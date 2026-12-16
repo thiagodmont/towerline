@@ -320,6 +320,8 @@ export async function runJobs(options: Options, io: Io, sys: System, dir: string
       }
     }
   }
+  // One job: its run, as it ends. The rest is a set's.
+  if (options.set === undefined) return runJob(options, io, sys, dir, background);
   const done: Done = new Map();
   const stopped = { yes: false };
   // Stopped itself (Ctrl-C, SIGTERM): the job it runs stops as a run does, and the set stops there, however that
