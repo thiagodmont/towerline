@@ -66,7 +66,7 @@ export const workflowSource: JobSource = {
   },
 };
 
-function projectJob(job: WorkflowJob): ProjectJob {
+export function projectJob(job: WorkflowJob): ProjectJob {
   return {
     key: job.key,
     file: job.workflow.file,
@@ -102,17 +102,22 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
         `towerline jobs: no jobs: a project's are the jobs of its workflows in ${WORKFLOWS_DIR} (GitHub Actions' syntax)\n`,
       );
     }
-    const width = Math.max(0, ...found.map((j) => j.key.length));
-    for (const job of found) {
-      const said = [
-        job.blockers.length === 0 ? "runs here" : `can't run here: ${job.blockers.join("; ")}`,
-        ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
-        ...job.notes,
-      ];
-      io.out(`${job.key.padEnd(width)}  ${said.join(" · ")}\n`);
-    }
+    listJobs(found, io);
   }
   return problems.length > 0 ? 1 : 0;
+}
+
+/** Jobs as `towerline jobs` lists them: one a line, its key padded, then whether it runs here, its needs and notes. */
+export function listJobs(found: readonly ProjectJob[], io: Io): void {
+  const width = Math.max(0, ...found.map((j) => j.key.length));
+  for (const job of found) {
+    const said = [
+      job.blockers.length === 0 ? "runs here" : `can't run here: ${job.blockers.join("; ")}`,
+      ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
+      ...job.notes,
+    ];
+    io.out(`${job.key.padEnd(width)}  ${said.join(" · ")}\n`);
+  }
 }
 
 /**
