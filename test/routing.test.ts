@@ -47,6 +47,10 @@ describe("a project's routing", () => {
     expect(wrong({ sudo: "yes" })).toContain("`defaults: sudo` is true or false");
     expect(wrong({ locks: "db" })).toContain("`defaults: locks` is a list of locks");
     expect(wrong({ locks: Array.from({ length: 17 }, (_, i) => `l${i}`) })).toContain("names at most 16 locks");
+    const ten = (p: string) => Array.from({ length: 10 }, (_, i) => `${p}${i}`);
+    expect(wrong({ locks: ten("a") }, { "ci/x": { locks: ten("b") } })).toContain(
+      "`jobs: ci/x: locks`: with the defaults', it names more than 16 locks",
+    );
     expect(wrong({ locks: ["no space"] })).toContain("`defaults: locks`: a lock's name is 1 to 64");
     expect(wrong({}, [1])).toContain("`jobs:` maps a job");
     expect(wrong({}, { check: {} })).toContain("`jobs: check`: a job is named `<workflow>/<job>`");

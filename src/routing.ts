@@ -83,6 +83,9 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown): 
     if (job.run !== undefined && (job.skip !== undefined || job.sudo !== undefined)) {
       return `\`jobs: ${key}\`: \`skip\` and \`sudo\` are for a workflow job's steps, and a \`run:\` job has none`;
     }
+    // The defaults' and its own together, as it is queued with them.
+    if (lockList([...(read.locks ?? []), ...(job.locks ?? [])]).length > MAX_LOCKS)
+      return `\`jobs: ${key}: locks\`: with the defaults', it names more than ${MAX_LOCKS} locks`;
     routing.jobs[key] = job;
   }
   return routing;

@@ -464,7 +464,9 @@ jobs:
     const many = Array.from({ length: 15 }, (_, i) => ["--lock", `l${i}`]).flat();
     const refused = await towerline(sys, "run", ...many, "--job", "more/where");
     expect(refused.code).toBe(2);
-    expect(refused.err).toContain("`more/where` names more than 16 locks, with the run's");
+    expect(refused.err).toContain(
+      "`more/where` would name more than 16 locks: its own (.towerline/towerline.yml) and the run's `--lock`",
+    );
     expect(agent.queue.list()).toHaveLength(2);
   });
 

@@ -531,7 +531,7 @@ export async function misplacement(
     const problem = placementProblem(key, targets, options.weight ?? routing.weight, known);
     if (problem !== undefined) return problem;
     if (lockList([...(options.locks ?? []), ...routing.locks]).length > MAX_LOCKS)
-      return `\`${key}\` names more than ${MAX_LOCKS} locks, with the run's`;
+      return `\`${key}\` would name more than ${MAX_LOCKS} locks: its own (${SETTINGS_FILE}) and the run's \`--lock\``;
   }
   return undefined;
 }

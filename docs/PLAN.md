@@ -494,7 +494,7 @@ defaults: { targets: [local] } # every job's, under its own
 jobs:
   ci/check: { targets: [local, github], weight: 2 } # the first with room (github: the first cloud target, to come)
   ci/e2e: { env: { DATABASE_URL: postgres://localhost/e2e }, skip: [upload-report] }
-  ci/database: { sudo: true, locks: [db, "port:5432"] } # its steps may run `sudo`; it needs the database alone
+  ci/database: { sudo: true, locks: ["web:db", "port:5432"] } # its steps may run `sudo`; it has the database and port alone
   checks/lint: { run: pnpm lint } # a job of the settings: one command, no workflow
 sets:
   pre-push: [ci/check, checks/lint] # towerline run --set pre-push

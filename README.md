@@ -77,7 +77,7 @@ jobs:
     env: { DATABASE_URL: postgres://localhost/e2e }
     skip: [upload-report]
   ci/system: { sudo: true } # its steps may run sudo
-  ci/database: { locks: [db, "port:5432"] } # what it needs alone, as --lock says (› Slots and locks)
+  ci/database: { locks: ["web:db", "port:5432"] } # what it needs alone, as --lock says (› Slots and locks)
   checks/lint: { run: pnpm lint } # a job of one command, with no workflow
 sets:
   pre-push: [ci/test, checks/lint] # towerline run --set pre-push: each in turn, all of them
