@@ -1,7 +1,8 @@
 import { existsSync, fstatSync, statfsSync, write } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { cpus, homedir, userInfo } from "node:os";
 import { isatty } from "node:tty";
 import { selfCommand } from "./client.ts";
+import { type Proc, readProcs } from "./usage.ts";
 
 /** What a command needs from the machine it runs on: real by default, made up in tests. */
 export interface System {
@@ -35,6 +36,10 @@ export interface System {
   ): Child;
   /** Whether this process's `output` is a terminal. */
   terminal(output: Output): boolean;
+  /** Every process now, for measuring a command (`Sampler`): none when the system can't say. */
+  processes(): Promise<Proc[]>;
+  /** How many cores the machine has. */
+  cores: number;
   /** Whether this process's two outputs go into one pipe. */
   sameOutputs(): boolean;
   /**
@@ -63,6 +68,8 @@ export interface Child {
   exited: Promise<{ code: number | null; signal: string | null }>;
   /** Signals it and every process it started: a shell's children would go on without their shell otherwise. */
   kill(signal: StopSignal): void;
+  /** Once it ended: its CPU time, and that of the processes it waited for; nothing when the system doesn't say. */
+  cpuMs(): number | undefined;
 }
 
 const FD: Record<Output, number> = { stdout: 1, stderr: 2 };
@@ -190,6 +197,10 @@ export function realSystem(): System {
           code: proc.exitCode,
           signal: proc.signalCode === null ? null : String(proc.signalCode),
         })),
+        cpuMs: () => {
+          const total = proc.resourceUsage()?.cpuTime?.total;
+          return total === undefined ? undefined : Number(total) / 1000;
+        },
         kill: (signal) => {
           // Ended already: its pid may be another process's now, and so may the processes below that.
           if (proc.exitCode !== null || proc.signalCode !== null) return;
@@ -207,6 +218,8 @@ export function realSystem(): System {
       };
     },
     terminal: (output) => isatty(FD[output]),
+    processes: () => readProcs(),
+    cores: cpus().length,
     sameOutputs() {
       const [out, err] = [fstatSync(FD.stdout), fstatSync(FD.stderr)];
       // One pipe (`2>&1` into it, a git hook's): a file opened twice (`1<f 2>>f`) may be two ways in, not one.

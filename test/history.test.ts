@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ago,
+  bytes,
   historyText,
   historyView,
   isSlow,
   meanwhile,
   parseStretch,
+  percent,
   percentile,
   ranMs,
   readSince,
@@ -144,6 +146,53 @@ function fortnight(): Job[] {
   return [...before, ...now, slow, replaced, lost, unit];
 }
 
+describe("CPU and memory", () => {
+  const heavy = () => [
+    job({ ago: 3 * MIN, waited: 30_000, cpuP95: 0.8, cpuAvg: 0.5, peakRss: 2_000_000_000, waitLoad: 0.9 }),
+    job({ ago: 2 * MIN, cpuP95: 0.4, peakRss: 500_000_000 }),
+    job({ ago: MIN, cpuP95: 0.6, peakRss: 900_000_000 }),
+    // An older run, or one whose run measured nothing: it counts for neither.
+    job({ ago: MIN, state: "failed", exitCode: 1 }),
+  ];
+
+  it("shows each run's, and how busy the machine was while it waited, in history", () => {
+    const view = historyView(heavy(), NOW, { stretch: DAY, limit: 20 });
+    expect(view.jobs.map((j) => [j.cpuP95, j.cpuAvg, j.peakRss, j.waitLoad])).toEqual([
+      [null, null, null, null],
+      [0.6, null, 900_000_000, null],
+      [0.4, null, 500_000_000, null],
+      [0.8, 0.5, 2_000_000_000, 0.9],
+    ]);
+    const lines = historyText(view).split("\n");
+    expect(lines.find((line) => line.includes("cpu p95 80%"))).toMatch(
+      /: waited 30 s \(machine 90% busy\), ran 1 min 0 s(?: \(usual [^)]*\))?; cpu p95 80%, peak 2 GB$/,
+    );
+    expect(lines.filter((line) => line.includes("failed"))[0]).not.toContain("cpu");
+  });
+
+  it("gives each job's median CPU p95 and its highest peak in stats", () => {
+    const [row] = statsView(heavy(), NOW, { stretch: DAY }).rows;
+    expect([row?.cpuP95, row?.peakRss]).toEqual([0.6, 2_000_000_000]);
+    expect(statsText(statsView(heavy(), NOW, { stretch: DAY }))).toMatch(
+      /\nweb › e2e .* 60% +2 GB +only 3 passed runs\n/,
+    );
+  });
+
+  it("are said in a few words", () => {
+    expect([0, 0.004, 0.5, 1].map(percent)).toEqual(["0%", "0%", "50%", "100%"]);
+    expect([512, 1000, 640_000, 9_940_000, 9_960_000, 340_000_000, 1_250_000_000, 12e9].map(bytes)).toEqual([
+      "512 B",
+      "1 KB",
+      "640 KB",
+      "9.9 MB",
+      "10 MB",
+      "340 MB",
+      "1.3 GB",
+      "12 GB",
+    ]);
+  });
+});
+
 describe("the samples", () => {
   it("are what docs/samples shows of history and stats: scripts and agents read these", () => {
     const week = 7 * DAY;
@@ -233,6 +282,8 @@ describe("towerline stats' view", () => {
         trend: null,
         tooFew: true,
         passedBefore: 0,
+        cpuP95: null,
+        peakRss: null,
       },
       {
         project: "web",
@@ -251,6 +302,8 @@ describe("towerline stats' view", () => {
         trend: expect.closeTo(0.25) as unknown as number,
         tooFew: false,
         passedBefore: 5,
+        cpuP95: null,
+        peakRss: null,
       },
     ]);
     // web ran 5 × 2 min 30 s, 9 min and nothing for the lost one (it counts in no run time); waited 2 + 1 min.
@@ -264,10 +317,10 @@ describe("towerline stats' view", () => {
   it("says it in words", () => {
     const text = statsText(statsView(fortnight(), NOW, { stretch: 7 * DAY }));
     expect(text.split("\n")[0]).toMatch(
-      /^job +runs +passed +p50 +p90 +wait +slowest +trend \(against the 7 days before\)$/,
+      /^job +runs +passed +p50 +p90 +wait +slowest +cpu +memory +trend \(against the 7 days before\)$/,
     );
-    expect(text).toMatch(/\napi › unit +1 +100% +20 s +20 s +0 s +20 s +only 1 passed run\n/);
-    expect(text).toMatch(/\nweb › e2e +8 +83% +2 min 30 s +2 min 30 s +0 s +2 min 30 s +25% slower\n/);
+    expect(text).toMatch(/\napi › unit +1 +100% +20 s +20 s +0 s +20 s +- +- +only 1 passed run\n/);
+    expect(text).toMatch(/\nweb › e2e +8 +83% +2 min 30 s +2 min 30 s +0 s +2 min 30 s +- +- +25% slower\n/);
     expect(text).toContain(
       "\napi: ran 0 min, waited 0 min in the last 7 days\nweb: ran 22 min, waited 3 min in the last 7 days\n",
     );
@@ -294,6 +347,6 @@ describe("towerline stats' view", () => {
     expect(failedOnly.rows[0]).toMatchObject({ sharePassed: 0, p50Ms: null });
     const neither = statsView([job({ ago: DAY, state: "lost" })], NOW, { stretch: 7 * DAY });
     expect(neither.rows[0]?.sharePassed).toBeNull();
-    expect(statsText(neither)).toMatch(/web › e2e +1 +- +- +- +0 s +- +only 0 passed runs/);
+    expect(statsText(neither)).toMatch(/web › e2e +1 +- +- +- +0 s +- +- +- +only 0 passed runs/);
   });
 });

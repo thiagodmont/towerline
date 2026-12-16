@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { PullRequest } from "./codehost.ts";
-import { type EndState, type Job, type JobRequest, type JobState, lockList, mayMove } from "./model.ts";
+import { type EndState, type Job, type JobRequest, type JobState, lockList, mayMove, type Usage } from "./model.ts";
 
 /** The schema, one step per version (SQLite's `user_version`). A step is never changed once released. */
 const MIGRATIONS: readonly string[] = [
@@ -37,6 +37,12 @@ const MIGRATIONS: readonly string[] = [
   `alter table jobs add column locks text;`,
   // History: the jobs that ended since a time (`history`), and those too old to keep (`prune`).
   `create index jobs_by_end on jobs (ended_at);`,
+  // How heavy a job was (docs/PLAN.md › CPU and memory): its command's CPU (shares of the machine, 0 to 1), its peak
+  // memory in bytes, and how busy the machine was while it waited.
+  `alter table jobs add column cpu_p95 real;
+   alter table jobs add column cpu_avg real;
+   alter table jobs add column peak_rss integer;
+   alter table jobs add column wait_load real;`,
 ];
 
 interface Row {
@@ -62,6 +68,10 @@ interface Row {
   ended_at: number | null;
   exit_code: number | null;
   log: string | null;
+  cpu_p95: number | null;
+  cpu_avg: number | null;
+  peak_rss: number | null;
+  wait_load: number | null;
 }
 
 const COLUMNS =
@@ -69,7 +79,7 @@ const COLUMNS =
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
-  "started_at, ended_at, exit_code, log";
+  "started_at, ended_at, exit_code, log, cpu_p95, cpu_avg, peak_rss, wait_load";
 
 function toJob(row: Row): Job {
   return {
@@ -94,6 +104,10 @@ function toJob(row: Row): Job {
     endedAt: row.ended_at,
     exitCode: row.exit_code,
     log: row.log,
+    ...(row.cpu_p95 === null ? {} : { cpuP95: row.cpu_p95 }),
+    ...(row.cpu_avg === null ? {} : { cpuAvg: row.cpu_avg }),
+    ...(row.peak_rss === null ? {} : { peakRss: row.peak_rss }),
+    ...(row.wait_load === null ? {} : { waitLoad: row.wait_load }),
   };
 }
 
@@ -293,22 +307,32 @@ export class Store {
     );
   }
 
-  /** Starts a queued job on one of the targets it lists, with where the target keeps its log. */
-  start(id: string, target: string, log: string | null = null): Job {
-    return this.#move(id, "running", { target, started_at: this.#clock.now(), log }, (job) =>
+  /**
+   * Starts a queued job on one of the targets it lists, with where the target keeps its log and how busy the machine
+   * was while it waited, when that is known.
+   */
+  start(id: string, target: string, log: string | null = null, waitLoad: number | null = null): Job {
+    return this.#move(id, "running", { target, started_at: this.#clock.now(), log, wait_load: waitLoad }, (job) =>
       job.targets.includes(target) ? undefined : `job \`${id}\` doesn't list the target \`${target}\``,
     );
   }
 
   /**
-   * Ends a running job (or cancels a queued one), with the command's exit code when there is one, and the newer job
-   * that replaced it when one did.
+   * Ends a running job (or cancels a queued one), with the command's exit code when there is one, the newer job that
+   * replaced it when one did, and what its run measured of its command.
    */
-  end(id: string, state: EndState, exitCode: number | null = null, replacedBy: string | null = null): Job {
+  end(
+    id: string,
+    state: EndState,
+    exitCode: number | null = null,
+    replacedBy: string | null = null,
+    usage?: Usage,
+  ): Job {
     return this.#move(id, state, {
       ended_at: this.#clock.now(),
       exit_code: exitCode,
       ...(replacedBy === null ? {} : { replaced_by: replacedBy }),
+      ...(usage === undefined ? {} : { cpu_p95: usage.cpuP95, cpu_avg: usage.cpuAvg, peak_rss: usage.peakRss }),
     });
   }
 

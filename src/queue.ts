@@ -1,7 +1,7 @@
 import type { Ahead, Event, LockAhead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import { logOf, pruneLogs } from "./logs.ts";
-import { invalid, type Job, type JobRequest, type JobState, LocalTarget, type Target } from "./model.ts";
+import { invalid, type Job, type JobRequest, type JobState, LocalTarget, type Target, type Usage } from "./model.ts";
 import { type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
@@ -36,6 +36,8 @@ export class Queue {
   /** The jobs that keep their log, until they end: each gets a file in `#logs` when it starts. */
   readonly #keepLog = new Set<string>();
   readonly #logs: string | undefined;
+  /** How busy the machine was over a stretch (a job's wait), when the agent reads it. */
+  readonly #load: ((from: number, to: number) => number | null) | undefined;
   /** The running jobs asked to stop (`cancel`): their end, however it comes, is `canceled`. */
   readonly #canceling = new Set<string>();
   /** The running jobs asked to stop for a newer one (`replace`): that one's id, kept with their end. */
@@ -62,9 +64,17 @@ export class Queue {
       onError = report,
       retryMs = 1000,
       logs,
-    }: { slots?: number; onError?: (error: unknown) => void; retryMs?: number; logs?: string } = {},
+      load,
+    }: {
+      slots?: number;
+      onError?: (error: unknown) => void;
+      retryMs?: number;
+      logs?: string;
+      load?: (from: number, to: number) => number | null;
+    } = {},
   ) {
     this.#store = store;
+    this.#load = load;
     this.#logs = logs;
     this.#onError = onError;
     this.#retryMs = retryMs;
@@ -174,15 +184,24 @@ export class Queue {
       );
   }
 
-  /** A run says how its command ended, with its token: passed with exit code 0, failed otherwise. */
-  end(id: string, exitCode: number | null, token: string): Job {
+  /**
+   * A run says how its command ended, with its token: passed with exit code 0, failed otherwise; and what it measured
+   * of its command, when it did.
+   */
+  end(id: string, exitCode: number | null, token: string, usage?: Usage): Job {
     const job = this.#store.get(id);
     if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
     if (job.state !== "running") throw new MoveRefused(`job \`${id}\` is ${job.state}: only a running job ends`);
     if (this.#tokens.get(id) !== token) throw new NotYours(`only the run of job \`${id}\` can report its end`);
     const state = this.#canceling.has(id) ? "canceled" : exitCode === 0 ? "passed" : "failed";
     this.local.ended(job, { state, exitCode });
-    const ended = this.#store.end(id, state, exitCode, (state === "canceled" && this.#replacing.get(id)) || null);
+    const ended = this.#store.end(
+      id,
+      state,
+      exitCode,
+      (state === "canceled" && this.#replacing.get(id)) || null,
+      usage,
+    );
     // Kept until the end is: a report retried after the store failed still ends it canceled.
     this.#canceling.delete(id);
     this.#replacing.delete(id);
@@ -380,7 +399,7 @@ export class Queue {
       }
       let running: Job;
       try {
-        running = this.#store.start(job.id, target.name, log);
+        running = this.#store.start(job.id, target.name, log, this.#load?.(job.createdAt, Date.now()) ?? null);
       } catch (error) {
         // Not kept as started (a full disk, say): the job stays queued for the next pass.
         await this.#undo(target, job);

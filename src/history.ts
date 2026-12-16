@@ -168,6 +168,12 @@ export interface HistoryJob {
   slow: boolean;
   /** The jobs that ran on its target while it waited. */
   meanwhile: Ahead[];
+  /** Its command's CPU as a share of the machine (0 to 1), and its peak memory in bytes, when its run measured them. */
+  cpuP95: number | null;
+  cpuAvg: number | null;
+  peakRss: number | null;
+  /** How busy the machine was (0 to 1) while it waited, when the agent read it then. */
+  waitLoad: number | null;
   log: string | null;
 }
 
@@ -242,10 +248,43 @@ export function historyView(jobs: readonly Job[], now: number, filter: HistoryFi
         usualMs: usualMs ?? null,
         slow: isSlow(ran, usualMs),
         meanwhile: meanwhile(job, jobs, now).map(({ id, project, name, state }) => ({ id, project, name, state })),
+        ...usageOf(job),
         log: job.log,
       };
     }),
   };
+}
+
+/** What a job's run measured of it, and how busy the machine was while it waited: each nothing when not known. */
+export function usageOf(
+  job: Pick<Job, "cpuP95" | "cpuAvg" | "peakRss" | "waitLoad">,
+): Pick<HistoryJob, "cpuP95" | "cpuAvg" | "peakRss" | "waitLoad"> {
+  return {
+    cpuP95: job.cpuP95 ?? null,
+    cpuAvg: job.cpuAvg ?? null,
+    peakRss: job.peakRss ?? null,
+    waitLoad: job.waitLoad ?? null,
+  };
+}
+
+/** A share of the machine (0 to 1) in words: "82%". */
+export function percent(share: number): string {
+  return `${Math.round(share * 100)}%`;
+}
+
+/** Bytes in words: "640 KB", "340 MB", "1.2 GB". */
+export function bytes(n: number): string {
+  for (const [unit, size] of [
+    ["GB", 1e9],
+    ["MB", 1e6],
+    ["KB", 1e3],
+  ] as const) {
+    if (n >= size) {
+      const value = n / size;
+      return `${value < 9.95 ? value.toFixed(1).replace(/\.0$/, "") : Math.round(value)} ${unit}`;
+    }
+  }
+  return `${n} B`;
 }
 
 /** A job's state as `--state` names it: a replaced job is `replaced`, not `canceled`. */
@@ -314,10 +353,15 @@ export function historyText(view: HistoryView): string {
   const widths = [1, 2, 3].map((i) => Math.max(...rows.map((r) => (r[i] as string).length)));
   view.jobs.forEach((job, i) => {
     const [id, name, commit, end, when] = rows[i] as string[];
+    const busy = job.waitLoad === null ? "" : ` (machine ${percent(job.waitLoad)} busy)`;
     const ran = job.ranMs === null ? "" : `, ran ${duration(job.ranMs)}`;
     const usual = job.usualMs === null ? "" : ` (usual ${duration(job.usualMs)}${job.slow ? ", slow" : ""})`;
+    const heavy = [
+      ...(job.cpuP95 === null ? [] : [`cpu p95 ${percent(job.cpuP95)}`]),
+      ...(job.peakRss === null ? [] : [`peak ${bytes(job.peakRss)}`]),
+    ];
     lines.push(
-      `${id}  ${(name as string).padEnd(widths[0] as number)}  ${(commit as string).padEnd(widths[1] as number)}  ${(end as string).padEnd(widths[2] as number)}  ${when}: waited ${duration(job.waitedMs)}${ran}${usual}`,
+      `${id}  ${(name as string).padEnd(widths[0] as number)}  ${(commit as string).padEnd(widths[1] as number)}  ${(end as string).padEnd(widths[2] as number)}  ${when}: waited ${duration(job.waitedMs)}${busy}${ran}${usual}${heavy.length === 0 ? "" : `; ${heavy.join(", ")}`}`,
     );
     if (job.meanwhile.length > 0 && job.waitedMs >= 1000) {
       const named = job.meanwhile.slice(0, 3).map(title).join(", ");
@@ -353,6 +397,10 @@ export interface StatsRow {
   tooFew: boolean;
   /** Its passed runs in the stretch before: a trend needs 5. */
   passedBefore: number;
+  /** The median of its runs' CPU p95 (a share of the machine, 0 to 1), of those that have one. */
+  cpuP95: number | null;
+  /** The most memory a run of it held, in bytes. */
+  peakRss: number | null;
 }
 
 /** A project's minutes, in `towerline stats --json`: what its jobs ran and waited in the stretch. */
@@ -394,6 +442,7 @@ export function statsView(jobs: readonly Job[], now: number, filter: { stretch: 
     const waits = inStretch.flatMap((job) => (job.startedAt === null ? [] : [waitedMs(job) as number]));
     const spreadNow = spread(times);
     const before = passedTimes(all, since - filter.stretch, since);
+    const peaks = inStretch.flatMap((job) => (job.peakRss === undefined ? [] : [job.peakRss]));
     rows.push({
       project,
       name,
@@ -411,6 +460,11 @@ export function statsView(jobs: readonly Job[], now: number, filter: { stretch: 
       trend: trend(times, before),
       tooFew: times.length < MIN_TREND,
       passedBefore: before.length,
+      cpuP95: percentile(
+        inStretch.flatMap((job) => (job.cpuP95 === undefined ? [] : [job.cpuP95])),
+        0.5,
+      ),
+      peakRss: peaks.length === 0 ? null : Math.max(...peaks),
     });
     const minutes = projects.get(project) ?? { project, ranMs: 0, waitedMs: 0 };
     for (const job of inStretch) {
@@ -435,7 +489,18 @@ export function statsText(view: StatsView): string {
   if (view.rows.length === 0) return `no job ended in the last ${stretch}\n`;
   const time = (ms: number | null) => (ms === null ? "-" : duration(ms));
   const table = [
-    ["job", "runs", "passed", "p50", "p90", "wait", "slowest", `trend (against the ${stretch} before)`],
+    [
+      "job",
+      "runs",
+      "passed",
+      "p50",
+      "p90",
+      "wait",
+      "slowest",
+      "cpu",
+      "memory",
+      `trend (against the ${stretch} before)`,
+    ],
     ...view.rows.map((r) => [
       title(r),
       String(r.runs),
@@ -444,6 +509,8 @@ export function statsText(view: StatsView): string {
       time(r.p90Ms),
       time(r.waitP50Ms),
       time(r.slowestMs),
+      r.cpuP95 === null ? "-" : percent(r.cpuP95),
+      r.peakRss === null ? "-" : bytes(r.peakRss),
       r.tooFew
         ? `only ${r.passed} passed run${r.passed === 1 ? "" : "s"}`
         : r.trend === null

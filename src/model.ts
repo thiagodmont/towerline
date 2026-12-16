@@ -82,6 +82,22 @@ export interface Job extends JobRequest {
   log: string | null;
   /** The newer job that replaced it (`replace`), when one did: it ended `canceled`. */
   replacedBy?: string;
+  /**
+   * How heavy it was, when its run could tell (docs/PLAN.md › CPU and memory): its command's CPU as a share of the
+   * machine (0 to 1), the 95th percentile of its readings and over its whole run, and its peak memory in bytes.
+   */
+  cpuP95?: number;
+  cpuAvg?: number;
+  peakRss?: number;
+  /** How busy the machine was (0 to 1) while it waited, when the agent read it then. */
+  waitLoad?: number;
+}
+
+/** What a run says of its command when it ends: CPU as a share of the machine (0 to 1), memory in bytes. */
+export interface Usage {
+  cpuP95: number | null;
+  cpuAvg: number | null;
+  peakRss: number | null;
 }
 
 /** How a started job is doing, as its target sees it. */

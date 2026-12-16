@@ -58,6 +58,12 @@ describe("the real system, for towerline run", () => {
     expect(process.listenerCount("SIGHUP")).toBe(0);
   });
 
+  it("reads the machine's processes and cores", async () => {
+    const sys = realSystem();
+    expect((await sys.processes()).some((p) => p.pid === process.pid)).toBe(true);
+    expect(sys.cores).toBeGreaterThanOrEqual(1);
+  });
+
   it("starts a program with this terminal and the environment it is given, and says how it ended", async () => {
     const sys = realSystem();
     const ok = sys.spawn(
@@ -66,6 +72,7 @@ describe("the real system, for towerline run", () => {
       tmpdir(),
     );
     expect(await ok.exited).toEqual({ code: 6, signal: null });
+    expect(ok.cpuMs()).toBeGreaterThanOrEqual(0);
     const slow = sys.spawn(["sleep", "5"], { PATH: process.env.PATH }, sys.cwd);
     expect(slow.pid).toBeGreaterThan(0);
     slow.kill("SIGTERM");

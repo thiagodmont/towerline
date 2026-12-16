@@ -149,4 +149,26 @@ describe("the API's bodies", () => {
     expect(parseEnd(null)).toBe("an end report has an `exitCode`");
     expect(parseEnd({ exitCode: 1.5 })).toBe("`exitCode` is a whole number, or null");
   });
+
+  it("take what the run measured of its command with its end, each part a number or null", () => {
+    const usage = { cpuP95: 0.8, cpuAvg: 0, peakRss: 1_000_000 };
+    expect(parseEnd({ exitCode: 0, token: "t", usage })).toEqual({ exitCode: 0, token: "t", usage });
+    expect(parseEnd({ exitCode: 0, token: "t", usage: { peakRss: null } })).toEqual({
+      exitCode: 0,
+      token: "t",
+      usage: { cpuP95: null, cpuAvg: null, peakRss: null },
+    });
+    const wrong = "`usage` has `cpuP95` and `cpuAvg` (from 0 to 1) and `peakRss` (bytes), each a number or null";
+    for (const usage of [
+      null,
+      3,
+      { cpuP95: 1.5 },
+      { cpuAvg: -0.1 },
+      { cpuP95: "0.5" },
+      { peakRss: 1.5 },
+      { peakRss: -1 },
+    ]) {
+      expect(parseEnd({ exitCode: 0, token: "t", usage })).toBe(wrong);
+    }
+  });
 });

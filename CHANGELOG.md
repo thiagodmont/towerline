@@ -2,6 +2,15 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- CPU and memory per job: `towerline run` reads its command's processes every 2 s (`ps` on macOS, `/proc` on Linux)
+  and says, when it ends, its CPU as a share of the machine (the p95 of the readings, and the average over the whole
+  run) and its peak memory. The agent reads how busy the machine is every 5 s, and keeps the mean over each job's
+  wait. `towerline status` shows them, `history` each run's CPU p95, peak memory and the machine's load while it
+  waited, `stats` each job's median CPU p95 and highest peak; `--json` too (`cpuP95`, `cpuAvg`, `peakRss`,
+  `waitLoad`). Jobs measured by an older run, or kept by an older agent, have none.
+
 ## 0.5.0
 
 History and stats: what the jobs the agent keeps say. Which runs failed, how long a job usually takes and whether its

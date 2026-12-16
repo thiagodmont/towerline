@@ -20,10 +20,11 @@ import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
-import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS } from "./model.ts";
+import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Output, StopSignal, System } from "./system.ts";
+import { Sampler } from "./usage.ts";
 
 /**
  * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
@@ -691,6 +692,7 @@ async function runHeld(
           io,
           cancel,
           log === undefined ? undefined : { log, dir: paths(dir).logs },
+          true,
         )
       : undefined;
   at?.release();
@@ -705,7 +707,8 @@ async function runHeld(
     const res = await new AgentClient(paths(dir).socket).request(
       "POST",
       `/v1/jobs/${encodeURIComponent(held.job.id)}/end`,
-      { exitCode, token: held.token },
+      // How heavy it was: an agent from before it keeps none of it.
+      { exitCode, token: held.token, ...(ended?.usage === undefined ? {} : { usage: ended.usage }) },
       AbortSignal.timeout(5000),
     );
     if (!res.ok) throw new Error(((await res.json()) as { error: string }).error);
@@ -863,7 +866,8 @@ async function runChild(
   io: Io,
   cancel: Cancel = { asked: false },
   capture?: Capture,
-): Promise<{ code: number | null; signal: string | null }> {
+  measure = false,
+): Promise<{ code: number | null; signal: string | null; usage?: Usage }> {
   const log = capture?.log;
   const pipes = capture === undefined ? new Map<Output, Pipe>() : pipesFor(capture, sys);
   const unique = [...new Set(pipes.values())];
@@ -881,6 +885,10 @@ async function runChild(
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
     return { code: null, signal: null };
   }
+  // How heavy it is: its process tree read while it runs (docs/PLAN.md › CPU and memory).
+  const started = performance.now();
+  const sampler = measure ? new Sampler(child.pid, { read: () => sys.processes(), cores: sys.cores }) : undefined;
+  sampler?.start();
   // Set before the stream is read again: a cancel that came while it was being started is read after this.
   // Asked to stop: what is left of its output is waited for DRAIN_MS at most, however slowly it is read.
   let stopping = false;
@@ -900,7 +908,9 @@ async function runChild(
     pass(pipe, pipes.get("stdout") === pipe ? "stdout" : "stderr", log as LogFile, sys, io),
   );
   try {
-    return await child.exited;
+    const ended = await child.exited;
+    if (sampler === undefined) return ended;
+    return { ...ended, usage: sampler.stop(performance.now() - started, child.cpuMs()) };
   } finally {
     off();
     // Ended: a cancel that comes now has nothing to stop (and its pid may be another process's soon).

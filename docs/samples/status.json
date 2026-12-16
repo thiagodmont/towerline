@@ -27,6 +27,10 @@
     "startedAt": 1800000061000,
     "endedAt": 1800000300000,
     "exitCode": 0,
+    "cpuP95": 0.62,
+    "cpuAvg": 0.41,
+    "peakRss": 1340000000,
+    "waitLoad": 0.18,
     "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log"
   }
 }

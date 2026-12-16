@@ -118,10 +118,18 @@ describe("status", () => {
         "started    4 min 59 s ago, on local",
         "ended      1 min 0 s ago",
         "exit code  0",
+        "cpu        p95 62%, average 41% of the machine",
+        "memory     peak 1.3 GB",
+        "machine    18% busy while it waited",
         "log        /Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
         "",
       ].join("\n"),
     );
+    // A run that measured only some of it says only that.
+    const { cpuP95: _p95, peakRss: _peak, waitLoad: _load, ...average } = passed;
+    expect(statusText(average, now)).toContain("cpu        average 41% of the machine\n");
+    expect(statusText(average, now)).not.toContain("memory");
+    expect(statusText(average, now)).not.toContain("machine    ");
     expect(statusText({ ...passed, log: null }, now)).toContain(
       "log        none: its output went only where it was going (`towerline run --log` keeps it)\n",
     );

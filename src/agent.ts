@@ -10,6 +10,7 @@ import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
 import { MoveRefused, Store } from "./store.ts";
+import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 
 /** How long a stopping agent waits for the pull request lookups still going. */
@@ -162,7 +163,13 @@ export function startAgent({
       logs = undefined;
     }
     store = new Store(p.state);
-    const queue = new Queue(store, { slots: config.slots, ...(logs === undefined ? {} : { logs }) });
+    // How busy the machine is, kept for the jobs that wait: read from here, on a timer once the start can't fail.
+    const load = new MachineLoad();
+    const queue = new Queue(store, {
+      slots: config.slots,
+      load: (from, to) => load.mean(from, to),
+      ...(logs === undefined ? {} : { logs }),
+    });
     // The jobs that report their status: posted as they change, from the jobs this start ends on.
     const reporter = new Reporter({
       store,
@@ -284,6 +291,7 @@ export function startAgent({
     // Once a day from here, once nothing can fail its start any more (a failed start leaves no timer behind).
     pruning = setInterval(prune, PRUNE_EVERY_MS);
     pruning.unref?.();
+    load.start();
     return {
       socket: p.socket,
       queue,
@@ -293,6 +301,7 @@ export function startAgent({
         stopping = true;
         clearInterval(check);
         clearInterval(pruning);
+        load.stop();
         watching?.stop();
         await queue.close();
         // The runs still connected are about to lose their connection: end their jobs now, as their leaving would
@@ -438,7 +447,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     const id = decodeURIComponent(end[1] as string);
     if (ctx.queue.get(id) === undefined) return json(404, { error: "no such job" });
     try {
-      return json(200, { job: ctx.queue.end(id, report.exitCode, report.token) });
+      return json(200, { job: ctx.queue.end(id, report.exitCode, report.token, report.usage) });
     } catch (error) {
       if (error instanceof NotYours) return json(403, { error: error.message });
       if (error instanceof MoveRefused) return json(409, { error: error.message });

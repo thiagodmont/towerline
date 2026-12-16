@@ -65,7 +65,16 @@ export const jobs: Job[] = [
 ];
 
 /** The running job, once it passed. */
-export const passed: Job = { ...running, state: "passed", endedAt: 1_800_000_300_000, exitCode: 0 };
+export const passed: Job = {
+  ...running,
+  state: "passed",
+  endedAt: 1_800_000_300_000,
+  exitCode: 0,
+  cpuP95: 0.62,
+  cpuAvg: 0.41,
+  peakRss: 1_340_000_000,
+  waitLoad: 0.18,
+};
 
 /** When the samples of `history` and `stats` were taken: an hour after the agent above started. */
 export const historyAt = 1_800_003_600_000;
@@ -86,6 +95,9 @@ export const history: Job[] = [
       startedAt: 1_799_990_000_000 + i * 600_000 + 5_000,
       endedAt: 1_799_990_000_000 + i * 600_000 + 5_000 + (120 + i * 10) * 1000,
       exitCode: 0,
+      cpuP95: 0.55 + i * 0.05,
+      cpuAvg: 0.3,
+      peakRss: 1_100_000_000 + i * 50_000_000,
     }),
   ),
   job({
@@ -102,6 +114,7 @@ export const history: Job[] = [
     startedAt: 1_799_995_030_000,
     endedAt: 1_799_995_330_000,
     exitCode: 1,
+    waitLoad: 0.71,
     log: "/Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log",
   }),
   job({
