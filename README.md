@@ -69,13 +69,13 @@ actions:
 The same file says where each job may run and how (`towerline jobs` shows it):
 
 ```yaml
-defaults: { targets: [local] }   # every job's, under its own
+defaults: { targets: [local] } # every job's, under its own
 jobs:
-  ci/test: { weight: 2 }         # takes two slots
-  ci/e2e:                        # its env here, and a step it can't run here left out (by id or name)
+  ci/test: { weight: 2 } # takes two slots
+  ci/e2e: # its env here, and a step it can't run here left out (by id or name)
     env: { DATABASE_URL: postgres://localhost/e2e }
     skip: [upload-report]
-  ci/system: { sudo: true }      # its steps may run sudo
+  ci/system: { sudo: true } # its steps may run sudo
   checks/lint: { run: pnpm lint } # a job of one command, with no workflow
 ```
 

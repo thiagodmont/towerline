@@ -490,12 +490,12 @@ Towerline starts a project's jobs and decides where each runs (decided 2026-12-1
 run, in `.towerline/towerline.yml`; the queue gives it the first of those with room (the scheduler: › Words).
 
 ```yaml
-defaults: { targets: [local] }            # every job's, under its own
+defaults: { targets: [local] } # every job's, under its own
 jobs:
-  ci/check:    { targets: [local, github], weight: 2 }  # the first with room
-  ci/e2e:      { env: { DATABASE_URL: postgres://localhost/e2e }, skip: [upload-report] }
-  ci/database: { sudo: true }             # its steps may run `sudo`
-  checks/lint: { run: pnpm lint }         # a job of the settings: one command, no workflow
+  ci/check: { targets: [local, github], weight: 2 } # the first with room
+  ci/e2e: { env: { DATABASE_URL: postgres://localhost/e2e }, skip: [upload-report] }
+  ci/database: { sudo: true } # its steps may run `sudo`
+  checks/lint: { run: pnpm lint } # a job of the settings: one command, no workflow
 ```
 
 - **Per job, not per step**: a job's steps share files and tools. To run one step elsewhere, make it a job of its own,
