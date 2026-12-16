@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
@@ -20,7 +20,7 @@ import { type JobRouting, jobRouting, type KnownTarget, LOCAL, placementProblem,
 import { type Background, madeFor, type Options, RUN_EXIT, runHere } from "./run.ts";
 import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
-import type { System } from "./system.ts";
+import type { StopSignal, System } from "./system.ts";
 import {
   type Entry,
   entriesHere,
@@ -322,12 +322,23 @@ export async function runJobs(options: Options, io: Io, sys: System, dir: string
   }
   const done: Done = new Map();
   const stopped = { yes: false };
+  // Stopped itself (Ctrl-C, SIGTERM): the job it runs stops as a run does, and the set stops there, however that
+  // job's command then exits.
+  let signal: StopSignal | undefined;
+  const off = sys.onSignal((heard) => {
+    signal ??= heard;
+  });
   let failed: number | undefined;
-  for (const key of keys) {
-    const { set: _, ...rest } = options;
-    const code = await runJob({ ...rest, job: key, stopped }, io, sys, dir, background, done);
-    if (stopped.yes || code === 130 || code === 143) return code;
-    if (code !== 0) failed ??= code;
+  try {
+    for (const key of keys) {
+      const { set: _, ...rest } = options;
+      const code = await runJob({ ...rest, job: key, stopped }, io, sys, dir, background, done);
+      if (signal !== undefined) return code === 0 ? 128 + (constants.signals[signal] ?? 0) : code;
+      if (stopped.yes || code === 130 || code === 143) return code;
+      if (code !== 0) failed ??= code;
+    }
+  } finally {
+    off();
   }
   return failed ?? 0;
 }

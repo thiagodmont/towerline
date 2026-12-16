@@ -621,6 +621,25 @@ sets:
     expect(agent.queue.list().map((j) => [j.name, j.state])).toEqual([["checks/trap", "canceled"]]);
   });
 
+  it("stops when it is stopped itself, however the job's command exits", async () => {
+    agent = startAgent({ dir: home });
+    workflow(CI);
+    settings(
+      `${SETS}  stop: [checks/calm, checks/lint]\n`.replace(
+        "jobs:\n",
+        "jobs:\n  checks/calm: { run: \"trap 'exit 0' TERM; while :; do sleep 0.05; done\" }\n",
+      ),
+    );
+    const { sys, signal } = machine();
+    const running = towerline(sys, "run", "--set", "stop");
+    const calm = () => agent?.queue.list("running").find((j) => j.name === "checks/calm");
+    for (let i = 0; i < 400 && calm() === undefined; i++) await Bun.sleep(5);
+    expect(calm()).toBeDefined();
+    signal("SIGTERM");
+    expect((await running).code).toBe(143);
+    expect(agent.queue.list().map((j) => j.name)).toEqual(["checks/calm"]);
+  });
+
   it("says what is wrong: no repository, no such set, a set naming no job", async () => {
     workflow(CI);
     const { sys } = machine();
