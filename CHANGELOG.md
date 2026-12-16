@@ -25,7 +25,8 @@ empty queue and no job history (`state.db` moved away).
   browser is opened with a ticket for it, good once for a minute); it only reads. The menu bar has Open dashboard while
   an agent runs (a menu bar icon that runs keeps the old helper: `towerline menu --stop`, then `towerline menu`, has
   it).
-- API v1: `POST /v1/dashboard` (its address, with its key, and one with a ticket), and `GET /v1/jobs/{id}/log` (its end, or from a byte).
+- API v1: `POST /v1/dashboard` (its address, with its key, and one with a ticket), and `GET /v1/jobs/{id}/log` (its end,
+  or from a byte).
 
 ## 0.6.0
 
