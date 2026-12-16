@@ -26,7 +26,6 @@ import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
-import type { WorkflowJob } from "./workflows.ts";
 
 /**
  * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
@@ -45,7 +44,7 @@ export const RUN_EXIT = {
 export const MIN_FREE_BYTES = 1024 ** 3;
 
 const USAGE =
-  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] (-- <command> | --job <workflow>/<job>)";
+  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] [--on TARGET] (-- <command> | --job <workflow>/<job>)";
 
 /**
  * Set for the background run of `towerline run --detach`: the file it says there that its job was queued (or why it
@@ -67,6 +66,7 @@ const VALUED = {
   "--pr": "pr",
   "--lock": "lock",
   "--job": "job",
+  "--on": "on",
 } as const;
 
 export interface Options {
@@ -90,6 +90,10 @@ export interface Options {
   locks?: string[];
   /** A job of the project's workflows to run, `<workflow>/<job>` (then no command): `towerline run --job`. */
   job?: string;
+  /** The target it runs on this once, over what the project's settings say (`--on`). */
+  on?: string;
+  /** Where it may run, in the order it prefers them: a job of the project's, as its settings say. */
+  targets?: string[];
   command: string[];
 }
 
@@ -348,9 +352,11 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       io.err(`towerline run: ${found.why}\n`);
       return found.code;
     }
-    const first = found.jobs[0] as WorkflowJob;
-    // The commit, branch and repository already found: asked of git once.
-    more = queuesMore(found.jobs, sys.platform, await githubContext(first.workflow, { ...options, ...made }, sys));
+    const first = found.jobs[0];
+    // The commit, branch and repository already found: asked of git once. A one-command job is one entry.
+    more =
+      first !== undefined &&
+      queuesMore(found.jobs, sys.platform, await githubContext(first.workflow, { ...options, ...made }, sys));
   }
   const p = paths(dir);
   try {
@@ -472,7 +478,7 @@ export async function runHere(
     name: options.name ?? command.join(" ").slice(0, 80),
     command,
     weight: options.weight ?? 1,
-    targets: ["local"],
+    targets: options.targets ?? [options.on ?? "local"],
     ...made,
     ...(made.commit !== undefined && dirty ? { dirty: true } : {}),
     ...(options.log || background !== undefined ? { keepLog: true } : {}),

@@ -185,6 +185,8 @@ describe("towerline jobs", () => {
       needs: ["changes"],
       blockers: [],
       notes: [],
+      targets: ["local"],
+      weight: 1,
       runsHere: true,
     });
   });
@@ -363,6 +365,143 @@ describe("towerline run --job", () => {
       exitCode: 0,
       token: queued.token,
     });
+  });
+});
+
+describe("routing: .towerline/towerline.yml", () => {
+  const settings = (text: string) => writeFileSync(join(repo, ".towerline", "towerline.yml"), text);
+  const ROUTED = `defaults:
+  env: { WHERE: defaults }
+jobs:
+  more/where: { weight: 2, env: { WHERE: here } }
+  more/split: { targets: [cloud] }
+  more/lenient: { targets: [local, cloud] }
+  checks/lint: { run: 'echo "linted $WHERE $TOWERLINE" > linted', env: { WHERE: lint } }
+`;
+
+  it("lists where each job may run, its weight, and the jobs it runs with a command", async () => {
+    workflow(MORE, "more.yml");
+    settings(ROUTED);
+    const { sys } = machine();
+    const text = await towerline(sys, "jobs");
+    expect(text.code).toBe(0);
+    // Keys padded to the longest, `more/after-lenient`.
+    const line = (key: string, said: string) => `${key.padEnd(18)}  ${said}\n`;
+    expect(text.out).toContain(line("more/split", "doesn't run here (its targets don't have `local`) · on cloud"));
+    expect(text.out).toContain(line("more/lenient", "runs here · on local, cloud"));
+    expect(text.out).toContain(line("more/where", "runs here · weight 2"));
+    expect(text.out).toContain(line("checks/lint", 'runs here · runs `echo "linted $WHERE $TOWERLINE" > linted`'));
+    const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+    expect(json.jobs.find((j: { key: string }) => j.key === "more/split")).toMatchObject({
+      targets: ["cloud"],
+      weight: 1,
+      runsHere: false,
+    });
+    expect(json.jobs.at(-1)).toMatchObject({ key: "checks/lint", file: ".towerline/towerline.yml", runsHere: true });
+    // A name that names no job is an error, so renaming one can't drop its settings silently.
+    settings(`${ROUTED}  more/gone: { weight: 2 }\n`);
+    const wrong = await towerline(sys, "jobs");
+    expect(wrong.code).toBe(1);
+    expect(wrong.err).toContain("`jobs: more/gone` names no job of .towerline/workflows");
+    expect(await towerline(sys, "run", "--job", "more/where")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("`jobs: more/gone` names no job"),
+    });
+  });
+
+  it("queues each job with its weight and targets, its env over the workflow's; --on this once", async () => {
+    agent = startAgent({ dir: home, slots: 2 });
+    workflow(
+      `${MORE}  envy:
+    runs-on: x
+    env: { WHERE: job }
+    steps:
+      - run: echo "$WHERE" > envy
+        env: { WHERE: step }
+`,
+      "more.yml",
+    );
+    settings(`${ROUTED}  more/envy: {}\n`);
+    const { sys } = machine();
+    expect((await towerline(sys, "run", "--job", "more/where")).code).toBe(0);
+    expect((await towerline(sys, "run", "--job", "more/envy")).code).toBe(0);
+    expect(readFileSync(join(repo, "envy"), "utf8")).toBe("defaults\n");
+    expect((await towerline(sys, "run", "--weight", "1", "--job", "more/where")).code).toBe(0);
+    expect(agent.queue.list().map((j) => [j.name, j.weight, j.targets])).toEqual([
+      ["more/where", 2, ["local"]],
+      ["more/envy", 1, ["local"]],
+      ["more/where", 1, ["local"]],
+    ]);
+    const away = await towerline(sys, "run", "--job", "more/split");
+    expect(away.code).toBe(2);
+    expect(away.err).toContain(
+      "more/split doesn't run on this machine (its targets in .towerline/towerline.yml are cloud)",
+    );
+    expect((await towerline(sys, "run", "--job", "more/where", "--on", "cloud")).err).toContain(
+      "more/where doesn't run on this machine (--on cloud)",
+    );
+    expect((await towerline(sys, "run", "--on", "local", "--job", "more/split")).code).toBe(0);
+    expect(agent.queue.list().at(-1)).toMatchObject({ name: "more/split (macos-latest)", targets: ["local"] });
+    // Its targets go to the queue as they are: one the agent doesn't have is its error, by name.
+    // Not passed over by continue-on-error: the job never ran.
+    settings("jobs:\n  more/envy: { targets: [local, cloud] }\n  more/lenient: { targets: [local, cloud] }\n");
+    expect((await towerline(sys, "run", "--job", "more/lenient")).code).toBe(2);
+    const unknown = await towerline(sys, "run", "--job", "more/envy");
+    expect(unknown.code).toBe(2);
+    expect(unknown.err).toContain("no target is called `cloud`");
+  });
+
+  it("runs a one-command job through the queue, with its env and TOWERLINE=1", async () => {
+    agent = startAgent({ dir: home });
+    workflow(MORE, "more.yml");
+    settings(ROUTED);
+    const { sys } = machine();
+    const said = await towerline(sys, "run", "--job", "checks/lint");
+    expect(said.code).toBe(0);
+    expect(readFileSync(join(repo, "linted"), "utf8")).toBe("linted lint 1\n");
+    expect(agent.queue.list()).toMatchObject([
+      { name: "checks/lint", state: "passed", command: ["sh", "-c", expect.any(String)] },
+    ]);
+    settings(`jobs:\n  checks/fail: { run: 'exit 3', targets: [cloud] }\n`);
+    expect((await towerline(sys, "run", "--job", "checks/fail")).err).toContain(
+      "checks/fail doesn't run on this machine",
+    );
+    expect((await towerline(sys, "run", "--on", "local", "--job", "checks/fail")).code).toBe(3);
+  });
+
+  it("skips the steps it names, and lets those it allows run sudo", async () => {
+    agent = startAgent({ dir: home });
+    workflow(
+      `on: push
+jobs:
+  s:
+    runs-on: x
+    steps:
+      - id: secret
+        run: echo \${{ secrets.TOKEN }}
+      - name: Root
+        run: sudo -n true 2>/dev/null || true; echo "sudo tried" > sudo
+      - run: echo done > done
+`,
+      "s.yml",
+    );
+    const { sys } = machine();
+    const listed = await towerline(sys, "jobs");
+    expect(listed.out).toContain("s/s  can't run here: the secret `TOKEN`");
+    expect(listed.out).toContain("step 2 runs `sudo`, which Towerline refuses");
+    settings("jobs:\n  s/s: { skip: [secret], sudo: true }\n");
+    const allowed = await towerline(sys, "jobs");
+    expect(allowed.out).toBe("s/s  runs here · step 2 runs `sudo` (towerline.yml allows it)\n");
+    const ran = await towerline(sys, "run", "--job", "s/s");
+    expect(ran.code).toBe(0);
+    expect(readFileSync(join(repo, "sudo"), "utf8")).toBe("sudo tried\n");
+    expect(readFileSync(join(repo, "done"), "utf8")).toBe("done\n");
+    settings("jobs:\n  s/s: { skip: [secret] }\n");
+    expect((await towerline(sys, "run", "--job", "s/s")).code).toBe(125);
+    settings("jobs:\n  s/s: { skip: [nope] }\n");
+    expect((await towerline(sys, "jobs")).err).toContain(
+      "`jobs: s/s: skip`: .towerline/workflows/s.yml's `s/s` has no step `nope`",
+    );
   });
 });
 

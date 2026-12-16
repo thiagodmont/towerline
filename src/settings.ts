@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { type ActionUse, parseActions } from "./actions.ts";
 import { gitWith, withoutGitEnv } from "./checkout.ts";
+import { parseRouting, type Routing } from "./routing.ts";
 
 /** The project's Towerline folder, beside its workflows and settings. */
 export const TOWERLINE_DIR = ".towerline";
@@ -84,24 +85,32 @@ async function blob(
 export interface Settings {
   /** The project's own action table, over Towerline's (`ACTIONS`). */
   actions: Record<string, ActionUse>;
+  /** Where its jobs may run and how: `defaults:` and `jobs:`. */
+  routing: Routing;
 }
+
+/** A project's settings when it has none. */
+export const NO_SETTINGS: Settings = { actions: {}, routing: { defaults: {}, jobs: {} } };
 
 /** The settings of the project at `root`: none when it has no file; what is wrong with them, by key. */
 export function readSettings(root: string, files: Files = treeFiles(root)): Settings | string {
   const content = files.read(SETTINGS_FILE);
-  if (content === undefined) return { actions: {} };
+  if (content === undefined) return NO_SETTINGS;
   let said: unknown;
   try {
     said = parse(content);
   } catch (error) {
     return `${SETTINGS_FILE}: ${(error as Error).message.split("\n")[0]}`;
   }
-  if (said === null || said === undefined) return { actions: {} };
+  if (said === null || said === undefined) return NO_SETTINGS;
   if (typeof said !== "object" || Array.isArray(said)) return `${SETTINGS_FILE}: settings are a mapping of keys`;
-  const { actions, ...rest } = said as Record<string, unknown>;
+  const { actions, defaults, jobs, ...rest } = said as Record<string, unknown>;
   const unknown = Object.keys(rest);
-  if (unknown.length > 0) return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\``;
+  if (unknown.length > 0)
+    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`)`;
   const table = parseActions(actions);
   if (typeof table === "string") return `${SETTINGS_FILE}: ${table}`;
-  return { actions: table };
+  const routing = parseRouting(defaults, jobs);
+  if (typeof routing === "string") return `${SETTINGS_FILE}: ${routing}`;
+  return { actions: table, routing };
 }

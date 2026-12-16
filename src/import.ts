@@ -2,7 +2,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, statSync } from "node:f
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import type { Io } from "./cli.ts";
 import { listJobs, projectJob } from "./jobs.ts";
-import { readSettings, treeFiles } from "./settings.ts";
+import { NO_SETTINGS, readSettings, treeFiles } from "./settings.ts";
 import type { System } from "./system.ts";
 import { readWorkflow, readWorkflows, repoRoot, WORKFLOWS_DIR } from "./workflows.ts";
 
@@ -42,7 +42,7 @@ export async function importWorkflow(args: readonly string[], io: Io, sys: Syste
   }
   // Read as GitHub reads it, before anything is copied: a file it refuses would be refused here too.
   const name = basename(source);
-  const read = readWorkflow(root, name, {}, treeFiles(dirname(source)));
+  const read = readWorkflow(root, name, NO_SETTINGS, treeFiles(dirname(source)));
   if (read.errors.length > 0) {
     for (const error of read.errors) say(`${args[0]}: ${error}`);
     say("nothing was copied");
@@ -61,8 +61,8 @@ export async function importWorkflow(args: readonly string[], io: Io, sys: Syste
   say(`copied ${relative(root, source)} to ${shown}`);
   const settings = readSettings(root);
   if (typeof settings === "string") say(settings);
-  const copied = readWorkflow(root, shown, typeof settings === "string" ? {} : settings.actions);
-  const found = copied.jobs.map(projectJob);
+  const copied = readWorkflow(root, shown, typeof settings === "string" ? NO_SETTINGS : settings);
+  const found = copied.jobs.map((job) => projectJob(job, typeof settings === "string" ? NO_SETTINGS : settings));
   listJobs(found, io);
   const blocked = found.filter((job) => job.blockers.length > 0).length;
   if (blocked > 0) {

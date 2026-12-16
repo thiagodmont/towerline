@@ -26,7 +26,8 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { readSettings } from "./settings.ts";
+import { type JobRouting, jobRouting, skipped } from "./routing.ts";
+import { NO_SETTINGS, readSettings } from "./settings.ts";
 import type { System } from "./system.ts";
 import { type Entry, field, literal, readWorkflow, secretsIn, type WorkflowJob } from "./workflows.ts";
 
@@ -75,7 +76,7 @@ export async function steps(args: readonly string[], io: Io, sys: System): Promi
     io.err(`towerline steps: ${settings}\n`);
     return 2;
   }
-  const workflow = readWorkflow(sys.cwd, spec.file, settings.actions);
+  const workflow = readWorkflow(sys.cwd, spec.file, settings);
   const job = workflow.jobs.find((j) => j.id === spec.job);
   if (job === undefined) {
     io.err(
@@ -83,7 +84,14 @@ export async function steps(args: readonly string[], io: Io, sys: System): Promi
     );
     return 2;
   }
-  const ended = await runSteps(job, spec, { ...ACTIONS, ...settings.actions }, io, sys);
+  const ended = await runSteps(
+    job,
+    spec,
+    { ...ACTIONS, ...settings.actions },
+    io,
+    sys,
+    jobRouting(settings.routing, job.key),
+  );
   try {
     writeFileSync(spec.result, JSON.stringify({ result: ended.result, outputs: ended.outputs }), { mode: 0o600 });
   } catch (error) {
@@ -116,6 +124,7 @@ export async function runSteps(
   actions: Readonly<Record<string, ActionUse>>,
   io: Io,
   sys: System,
+  routing: JobRouting = jobRouting(NO_SETTINGS.routing, job.key),
 ): Promise<Ended> {
   const say = (line: string) => io.err(`towerline: ${line}\n`);
   const workspace = sys.cwd;
@@ -154,7 +163,8 @@ export async function runSteps(
     const workflowEnv = strings(valueOf(field(job.workflow.root, "env"), scopeWith({ ...base, env: {} })));
     const jobScope = { ...base, matrix: spec.entry, strategy: spec.strategy, job: { status } };
     const jobEnv = strings(valueOf(field(job.token, "env"), scopeWith({ ...jobScope, env: workflowEnv })));
-    const env: Record<string, string> = { ...workflowEnv, ...jobEnv };
+    // Then the settings' (towerline.yml): what this machine needs, over what the workflow says.
+    const env: Record<string, string> = { ...workflowEnv, ...jobEnv, ...routing.env };
     const defaults = { ...runDefaults(job.workflow.root), ...runDefaults(job.token) };
     const added: Record<string, string> = {};
     const paths: string[] = [];
@@ -206,6 +216,10 @@ export async function runSteps(
         continue;
       }
       if (!go) continue;
+      if (skipped(routing.skip, { id: literal(field(step, "id")), name: literal(field(step, "name")) })) {
+        say(`${where}: skipped: towerline.yml says to (\`skip\`)`);
+        continue;
+      }
       if (deadline !== undefined && Date.now() >= deadline) {
         say(`${where}: not run: the job's timeout-minutes passed`);
         ended.outcome = ended.conclusion = "failure";
@@ -229,8 +243,10 @@ export async function runSteps(
           code = await useAction(uses, inputs, actions, workspace, (line) => say(`${where}: ${line}`), sys);
         } else {
           const script = textOf(run, scope);
-          if (/(^|[\s;&|(`])sudo\s/m.test(script)) {
-            throw new CantRun("it runs `sudo`, which Towerline doesn't (`if: ${{ !env.TOWERLINE }}` skips it here)");
+          if (!routing.sudo && /(^|[\s;&|(`])sudo\s/m.test(script)) {
+            throw new CantRun(
+              "it runs `sudo`, which Towerline doesn't unless towerline.yml allows it (`sudo: true`); `if: ${{ !env.TOWERLINE }}` skips it here",
+            );
           }
           say(where);
           const files = Object.fromEntries(FILES.map((name) => [name, join(temp, `${name.toLowerCase()}-${i + 1}`)]));
@@ -247,6 +263,7 @@ export async function runSteps(
             ...env,
             ...added,
             ...stepEnv,
+            ...routing.env,
             ...files,
             ...githubEnv(spec.github, runner, workspace, job.id),
             TOWERLINE: "1",

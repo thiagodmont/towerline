@@ -12,7 +12,8 @@ import type { MappingToken } from "@actions/workflow-parser/templates/tokens/map
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
 import { ACTIONS, type ActionUse, actionName, unrunnableAction } from "./actions.ts";
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
-import { type Files, TOWERLINE_DIR, treeFiles } from "./settings.ts";
+import { type JobRouting, jobRouting, skipped } from "./routing.ts";
+import { type Files, NO_SETTINGS, type Settings, TOWERLINE_DIR, treeFiles } from "./settings.ts";
 
 /** Where a project's workflows are: Towerline's own, never `.github/workflows` (GitHub starts those itself). */
 export const WORKFLOWS_DIR = join(TOWERLINE_DIR, "workflows");
@@ -52,6 +53,21 @@ export interface WorkflowJob {
   notes: string[];
 }
 
+/** A job's steps, by what names them: each one's `id`, else its `name` (what `skip:` takes). */
+export function stepNames(job: WorkflowJob): string[] {
+  const steps = job.token.find("steps");
+  if (steps === undefined || !isSequence(steps)) return [];
+  const names: string[] = [];
+  for (let i = 0; i < steps.count; i++) {
+    const step = steps.get(i);
+    for (const key of ["id", "name"]) {
+      const said = literal(field(step, key));
+      if (said !== undefined) names.push(said);
+    }
+  }
+  return names;
+}
+
 /** The folder of the git repository `cwd` is in (its working tree's), or nothing. */
 export function repoRoot(cwd: string): string | undefined {
   for (let dir = cwd; ; dir = dirname(dir)) {
@@ -73,21 +89,21 @@ export function literal(token: TemplateToken | undefined): string | undefined {
 /** The workflows in `.towerline/workflows` of the project at `root`, by name. */
 export function readWorkflows(
   root: string,
-  actions: Readonly<Record<string, ActionUse>> = {},
+  settings: Settings = NO_SETTINGS,
   files: Files = treeFiles(root),
 ): Workflow[] {
   return files
     .list(WORKFLOWS_DIR)
     .filter((name) => [".yml", ".yaml"].includes(extname(name)))
     .sort()
-    .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), actions, files));
+    .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), settings, files));
 }
 
 /** One workflow file (`file` from the repository's root), read. */
 export function readWorkflow(
   root: string,
   file: string,
-  actions: Readonly<Record<string, ActionUse>> = {},
+  settings: Settings = NO_SETTINGS,
   files: Files = treeFiles(root),
 ): Workflow {
   const name = basename(file, extname(file));
@@ -133,7 +149,7 @@ export function readWorkflow(
     if (jobTitle !== undefined) job.title = jobTitle;
     const condition = ifOf(value.find("if"));
     if (condition !== undefined) job.if = condition;
-    inspect(job, { ...ACTIONS, ...actions });
+    inspect(job, { ...ACTIONS, ...settings.actions }, jobRouting(settings.routing, job.key));
     workflow.jobs.push(job);
   }
   return workflow;
@@ -197,7 +213,7 @@ function namesIn(token: TemplateToken | undefined, context: string): string[] {
  * What keeps a job from running here, by name, as far as can be told before it runs: a reusable workflow, services, a
  * container, and the actions and secrets of steps that don't opt out (an `if:` naming `TOWERLINE` decides as it runs).
  */
-function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>): void {
+function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>, routing: JobRouting): void {
   const { token } = job;
   const uses = literal(token.find("uses"));
   if (uses !== undefined) job.blockers.push(`it calls the reusable workflow \`${uses}\` (not yet)`);
@@ -215,6 +231,8 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>)
     for (let i = 0; i < steps.count; i++) {
       const step = steps.get(i);
       if (/TOWERLINE/.test(ifOf(field(step, "if")) ?? "")) continue;
+      const named = { id: literal(field(step, "id")), name: literal(field(step, "name")) };
+      if (skipped(routing.skip, named)) continue;
       const used = literal(field(step, "uses"));
       if (used !== undefined) {
         const why = unrunnableAction(used);
@@ -224,7 +242,13 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>)
       for (const secret of secretsIn(step)) secrets.add(secret);
       const run = field(step, "run");
       const script = literal(run) ?? (run !== undefined && isBasicExpression(run) ? run.expression : "");
-      if (/(^|[\s;&|(`])sudo\s/m.test(script)) job.notes.push(`step ${i + 1} runs \`sudo\`, which Towerline refuses`);
+      if (/(^|[\s;&|(`])sudo\s/m.test(script)) {
+        job.notes.push(
+          routing.sudo
+            ? `step ${i + 1} runs \`sudo\` (towerline.yml allows it)`
+            : `step ${i + 1} runs \`sudo\`, which Towerline refuses`,
+        );
+      }
     }
   }
   if (secrets.size > 0) {

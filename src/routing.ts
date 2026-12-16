@@ -1,0 +1,172 @@
+/**
+ * Where a project's jobs may run and how, as `.towerline/towerline.yml` says (docs/PLAN.md › Routing): `defaults:` for
+ * every job, `jobs:` for one, keyed as `towerline run --job` names it (`ci/check`). Read here, checked against the
+ * workflows there are (`routingProblems`), and resolved for one job (`jobRouting`): nothing here asks the machine.
+ */
+
+/** What the settings may say of a job. */
+export interface JobSettings {
+  /** The targets it may run on, in the order it prefers them: the queue gives it the first with room. */
+  targets?: string[];
+  /** How much of a target it takes (on `local`, its slots). */
+  weight?: number;
+  /** Variables its steps (or its command) are given, over the workflow's and the job's. */
+  env?: Record<string, string>;
+  /** Steps of its workflow job left out, by their `id` or `name`. */
+  skip?: string[];
+  /** Whether its steps may run `sudo`. */
+  sudo?: boolean;
+  /** A one-command job's command: a job of the settings, not of a workflow. */
+  run?: string;
+}
+
+/** A project's routing: its defaults, and each job's own. */
+export interface Routing {
+  defaults: Omit<JobSettings, "skip" | "run">;
+  jobs: Record<string, JobSettings>;
+}
+
+/** A job's routing, resolved: its own settings over the defaults, over Towerline's. */
+export interface JobRouting {
+  targets: string[];
+  weight: number;
+  env: Record<string, string>;
+  skip: string[];
+  sudo: boolean;
+  run?: string;
+}
+
+/** The target a job runs on when nothing says otherwise: this machine. */
+export const LOCAL = "local";
+
+/** How `towerline run --job` names a job: `<workflow>/<job>`, or a one-command job's `<group>/<name>`. */
+export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;
+
+const DEFAULT_KEYS = ["targets", "weight", "env", "sudo"];
+const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run"];
+
+/** `defaults:` and `jobs:` as the settings give them, checked: the routing, or what is wrong, by key. */
+export function parseRouting(defaults: unknown, jobs: unknown): Routing | string {
+  const read = readJob("defaults", defaults, DEFAULT_KEYS);
+  if (typeof read === "string") return read;
+  const routing: Routing = { defaults: read, jobs: {} };
+  if (jobs === undefined || jobs === null) return routing;
+  if (!isMapping(jobs)) return "`jobs:` maps a job (`ci/check`) to its settings";
+  for (const [key, given] of Object.entries(jobs)) {
+    if (!JOB_KEY.test(key)) return `\`jobs: ${key}\`: a job is named \`<workflow>/<job>\` (\`ci/check\`)`;
+    const job = readJob(`jobs: ${key}`, given, JOB_KEYS);
+    if (typeof job === "string") return job;
+    if (job.run !== undefined && (job.skip !== undefined || job.sudo !== undefined)) {
+      return `\`jobs: ${key}\`: \`skip\` and \`sudo\` are a workflow job's steps': a \`run:\` job has none`;
+    }
+    routing.jobs[key] = job;
+  }
+  return routing;
+}
+
+function readJob(where: string, given: unknown, keys: readonly string[]): JobSettings | string {
+  if (given === undefined || given === null) return {};
+  if (!isMapping(given)) return `\`${where}\` maps ${keys.map((k) => `\`${k}\``).join(", ")} to their values`;
+  const job: JobSettings = {};
+  for (const [key, value] of Object.entries(given)) {
+    const at = `\`${where}: ${key}\``;
+    if (!keys.includes(key)) return `${at}: unknown key (${keys.map((k) => `\`${k}\``).join(", ")})`;
+    if (key === "targets") {
+      if (!isNames(value) || value.length === 0) return `${at} is a list of target names, at least one`;
+      if (new Set(value).size !== value.length) return `${at} lists a target twice`;
+      job.targets = value;
+    } else if (key === "weight") {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1)
+        return `${at} is a whole number, at least 1`;
+      job.weight = value;
+    } else if (key === "env") {
+      if (!isMapping(value)) return `${at} maps a variable's name to its value`;
+      const env: Record<string, string> = {};
+      for (const [name, said] of Object.entries(value)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return `${at}: \`${name}\` isn't a variable's name`;
+        if (!["string", "number", "boolean"].includes(typeof said))
+          return `${at}: \`${name}\` is a string, a number or true/false`;
+        env[name] = String(said);
+      }
+      job.env = env;
+    } else if (key === "skip") {
+      if (!isNames(value)) return `${at} is a list of steps, by their \`id\` or \`name\``;
+      job.skip = value;
+    } else if (key === "sudo") {
+      if (typeof value !== "boolean") return `${at} is true or false`;
+      job.sudo = value;
+    } else {
+      if (typeof value !== "string" || value.trim() === "") return `${at} is a command`;
+      job.run = value;
+    }
+  }
+  return job;
+}
+
+/** A job's routing: its own settings over the defaults, over Towerline's (`local`, weight 1). */
+export function jobRouting(routing: Routing, key: string): JobRouting {
+  const own = routing.jobs[key] ?? {};
+  const { defaults } = routing;
+  return {
+    targets: own.targets ?? defaults.targets ?? [LOCAL],
+    weight: own.weight ?? defaults.weight ?? 1,
+    env: { ...defaults.env, ...own.env },
+    skip: own.skip ?? [],
+    sudo: own.sudo ?? defaults.sudo ?? false,
+    ...(own.run === undefined ? {} : { run: own.run }),
+  };
+}
+
+/** A workflow job, as the routing is checked against it: its key, and its steps' ids and names. */
+export interface KnownJob {
+  key: string;
+  file: string;
+  steps: string[];
+}
+
+/**
+ * What is wrong in the routing, given the workflow jobs there are: a key that names none (unless it is a `run:` job),
+ * a `run:` job named as a workflow job, a step to skip that its job doesn't have. So renaming a job or a step can't
+ * silently drop its settings. Workflows that can't be read (`broken`) aren't checked against.
+ */
+export function routingProblems(
+  routing: Routing,
+  known: readonly KnownJob[],
+  broken: readonly string[] = [],
+): string[] {
+  const problems: string[] = [];
+  for (const [key, job] of Object.entries(routing.jobs)) {
+    const workflow = key.slice(0, key.indexOf("/"));
+    const found = known.find((k) => k.key === key);
+    if (job.run !== undefined) {
+      if (found !== undefined) problems.push(`\`jobs: ${key}\` has \`run:\`, but ${found.file} has a job \`${key}\``);
+      continue;
+    }
+    if (broken.includes(workflow)) continue;
+    if (found === undefined) {
+      problems.push(`\`jobs: ${key}\` names no job of .towerline/workflows (\`towerline jobs\` lists them)`);
+      continue;
+    }
+    for (const step of job.skip ?? []) {
+      if (!found.steps.includes(step))
+        problems.push(`\`jobs: ${key}: skip\`: ${found.file}'s \`${key}\` has no step \`${step}\``);
+    }
+  }
+  return problems;
+}
+
+/** Whether a step is left out by `skip`: named by its `id` or its `name`. */
+export function skipped(
+  skip: readonly string[],
+  step: { id?: string | undefined; name?: string | undefined },
+): boolean {
+  return (step.id !== undefined && skip.includes(step.id)) || (step.name !== undefined && skip.includes(step.name));
+}
+
+function isMapping(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNames(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string" && v.trim() !== "");
+}
