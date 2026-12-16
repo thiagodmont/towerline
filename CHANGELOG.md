@@ -22,7 +22,8 @@ queue and the history.
   come from a table: checkout, caches and artifacts are skipped, `setup-*` use the installed tool; `actions:` in
   `.towerline/towerline.yml` adds a project's own. Services, containers, reusable workflows, other actions, secrets
   and `sudo` (unless the job's settings say `sudo: true`) are refused: `towerline jobs` says what keeps each job from
-  running, and a run that reaches one exits 125. `github.event_name` is `workflow_dispatch` where the workflow has it. Steps see `TOWERLINE=1`.
+  running, and a run that reaches one exits 125. `github.event_name` is `workflow_dispatch` where the workflow has it.
+  Steps see `TOWERLINE=1`.
 - `towerline jobs [--json]`: the project's jobs, where each may run, and whether it runs here.
 - Routing in `.towerline/towerline.yml`: `defaults:` and `jobs:` say each job's `targets` (the queue gives it the first
   with room), `weight`, `env`, the steps to `skip` (by id or name), its `locks` (with the defaults' and `--lock`'s), and
