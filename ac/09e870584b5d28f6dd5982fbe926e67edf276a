@@ -1,0 +1,26 @@
+menubar/Sources/Controller.swift
+  s_e3e3edcd6b45d4::t_42f57ce2c9792b 41-42,44,66-67,306-311
+  s_e3e3edcd6b45d4::t_e16787537df95f 312-313
+src/menu.ts
+  s_e3e3edcd6b45d4::t_42f57ce2c9792b 138
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_42f57ce2c9792b 530-531
+test/menu.test.ts
+  s_e3e3edcd6b45d4::t_42f57ce2c9792b 116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ac09e870584b5d28f6dd5982fbe926e67edf276a",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
