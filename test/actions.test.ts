@@ -101,7 +101,7 @@ describe("a tool's version", () => {
 
 describe("a project's settings", () => {
   it("are none without a file, else what .towerline/towerline.yml says", () => {
-    const none = { actions: {}, routing: { defaults: {}, jobs: {} } };
+    const none = { actions: {}, routing: { defaults: {}, jobs: {}, sets: {} } };
     expect(readSettings(dir)).toEqual(none);
     mkdirSync(join(dir, ".towerline"));
     const write = (text: string) => writeFileSync(join(dir, SETTINGS_FILE), text);
@@ -110,7 +110,7 @@ describe("a project's settings", () => {
     write("actions:\n  acme/x: skip\n");
     expect(readSettings(dir)).toEqual({
       actions: { "acme/x": { kind: "skip", why: "`.towerline/towerline.yml` says to skip it" } },
-      routing: { defaults: {}, jobs: {} },
+      routing: { defaults: {}, jobs: {}, sets: {} },
     });
   });
 

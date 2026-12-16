@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import { jobRouting, parseRouting, placementProblem, type Routing, routingProblems, skipped } from "../src/routing.ts";
 
-const routing = (defaults: unknown, jobs: unknown): Routing => {
-  const read = parseRouting(defaults, jobs);
+const routing = (defaults: unknown, jobs: unknown, sets?: unknown): Routing => {
+  const read = parseRouting(defaults, jobs, sets);
   if (typeof read === "string") throw new Error(read);
   return read;
 };
 
 describe("a project's routing", () => {
   it("is none without defaults or jobs, else what they say", () => {
-    expect(parseRouting(undefined, undefined)).toEqual({ defaults: {}, jobs: {} });
-    expect(parseRouting(null, null)).toEqual({ defaults: {}, jobs: {} });
+    expect(parseRouting(undefined, undefined)).toEqual({ defaults: {}, jobs: {}, sets: {} });
+    expect(parseRouting(null, null, null)).toEqual({ defaults: {}, jobs: {}, sets: {} });
     expect(
       routing(
         { targets: ["local"], weight: 2, env: { A: "1", N: 3, B: true }, sudo: false },
@@ -27,6 +27,10 @@ describe("a project's routing", () => {
         "checks/lint": { run: "pnpm lint", weight: 1 },
         "ci/none": {},
       },
+      sets: {},
+    });
+    expect(routing({}, {}, { "pre-push": ["ci/check", "checks/lint"] }).sets).toEqual({
+      "pre-push": ["ci/check", "checks/lint"],
     });
   });
 
@@ -47,6 +51,12 @@ describe("a project's routing", () => {
     expect(wrong({}, { "ci/x": { run: " " } })).toContain("`jobs: ci/x: run` is a command");
     expect(wrong({}, { "ci/x": { run: "x", skip: ["a"] } })).toContain("a `run:` job has none");
     expect(wrong({}, { "ci/x": { targets: ["local"], bogus: 1 } })).toContain("`jobs: ci/x: bogus`: unknown key");
+    const set = (sets: unknown) => parseRouting({}, {}, sets) as string;
+    expect(set([1])).toContain("`sets:` maps a set's name");
+    expect(set({ "pre push": ["ci/x"] })).toContain("a set's name is a word");
+    expect(set({ p: [] })).toContain("`sets: p` is a list of jobs");
+    expect(set({ p: ["check"] })).toContain("`check` isn't a job's name");
+    expect(set({ p: ["ci/x", "ci/x"] })).toContain("`sets: p` lists a job twice");
   });
 
   it("takes any variable's name, `__proto__` too", () => {
@@ -89,8 +99,10 @@ describe("a project's routing", () => {
         "x/check": { run: "x" },
         "broken/job": {},
       },
+      { p: ["ci/check", "ci/lint", "broken/x", "ci/nope"] },
     );
     expect(routingProblems(r, known, ["broken"])).toEqual([
+      "`sets: p`: `ci/nope` names no job (`towerline jobs` lists them)",
       "`jobs: ci/check: skip`: .towerline/workflows/ci.yml's `ci/check` has no step `gone`",
       "`jobs: ci/gone` names no job of .towerline/workflows (`towerline jobs` lists them)",
     ]);

@@ -20,11 +20,16 @@ export interface JobSettings {
   run?: string;
 }
 
-/** A project's routing: its defaults, and each job's own. */
+/** A project's routing: its defaults, each job's own, and its named sets of jobs. */
 export interface Routing {
   defaults: Omit<JobSettings, "skip" | "run">;
   jobs: Record<string, JobSettings>;
+  /** Jobs run together by name (`towerline run --set pre-push`), in order. */
+  sets: Record<string, string[]>;
 }
+
+/** How a set is named: a word, with `.`, `_` or `-` after its first letter or digit. */
+export const SET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** A job's routing, resolved: its own settings over the defaults, over Towerline's. */
 export interface JobRouting {
@@ -45,11 +50,24 @@ export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;
 const DEFAULT_KEYS = ["targets", "weight", "env", "sudo"];
 const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run"];
 
-/** `defaults:` and `jobs:` as the settings give them, checked: the routing, or what is wrong, by key. */
-export function parseRouting(defaults: unknown, jobs: unknown): Routing | string {
+/** `defaults:`, `jobs:` and `sets:` as the settings give them, checked: the routing, or what is wrong, by key. */
+export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown): Routing | string {
   const read = readJob("defaults", defaults, DEFAULT_KEYS);
   if (typeof read === "string") return read;
-  const routing: Routing = { defaults: read, jobs: {} };
+  const routing: Routing = { defaults: read, jobs: {}, sets: {} };
+  if (sets !== undefined && sets !== null) {
+    if (!isMapping(sets)) return "`sets:` maps a set's name (`pre-push`) to its jobs";
+    for (const [name, keys] of Object.entries(sets)) {
+      if (!SET_NAME.test(name))
+        return `\`sets: ${name}\`: a set's name is a word (letters, digits, \`.\`, \`_\`, \`-\`)`;
+      if (!isNames(keys) || keys.length === 0)
+        return `\`sets: ${name}\` is a list of jobs (\`ci/check\`), at least one`;
+      const bad = keys.find((key) => !JOB_KEY.test(key));
+      if (bad !== undefined) return `\`sets: ${name}\`: \`${bad}\` isn't a job's name (\`<workflow>/<job>\`)`;
+      if (new Set(keys).size !== keys.length) return `\`sets: ${name}\` lists a job twice`;
+      routing.sets[name] = keys;
+    }
+  }
   if (jobs === undefined || jobs === null) return routing;
   if (!isMapping(jobs)) return "`jobs:` maps a job (`ci/check`) to its settings";
   for (const [key, given] of Object.entries(jobs)) {
@@ -162,6 +180,14 @@ export function routingProblems(
   broken: readonly string[] = [],
 ): string[] {
   const problems: string[] = [];
+  for (const [name, keys] of Object.entries(routing.sets)) {
+    for (const key of keys) {
+      const workflow = key.slice(0, key.indexOf("/"));
+      const named =
+        known.some((k) => k.key === key) || routing.jobs[key]?.run !== undefined || broken.includes(workflow);
+      if (!named) problems.push(`\`sets: ${name}\`: \`${key}\` names no job (\`towerline jobs\` lists them)`);
+    }
+  }
   for (const [key, job] of Object.entries(routing.jobs)) {
     const workflow = key.slice(0, key.indexOf("/"));
     const found = known.find((k) => k.key === key);

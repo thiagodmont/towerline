@@ -496,6 +496,8 @@ jobs:
   ci/e2e: { env: { DATABASE_URL: postgres://localhost/e2e }, skip: [upload-report] }
   ci/database: { sudo: true } # its steps may run `sudo`
   checks/lint: { run: pnpm lint } # a job of the settings: one command, no workflow
+sets:
+  pre-push: [ci/check, checks/lint] # towerline run --set pre-push
 ```
 
 - **Per job, not per step**: a job's steps share files and tools. To run one step elsewhere, make it a job of its own,
@@ -516,6 +518,13 @@ jobs:
   A job that needs one that doesn't run here is refused whole too. `towerline jobs` says the same, against this
   machine's slots when no agent runs.
 - **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings.
+- **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`): each in order, through the queue, a job
+  that several of them need run once. Every job is checked before the first is queued. The rest still run after one
+  fails (a command's own 130 or 143 too), and the run exits with the first failure's code; a job canceled, or the run
+  stopped (Ctrl-C, SIGTERM: no job is queued after), stops it there. A set's name is a word (letters, digits, `.`,
+  `_`, `-`, starting with a letter or a digit), and its list names jobs as `jobs:` does (`<workflow>/<job>`), each
+  once; an empty set, or one listing a name that is no job (no workflow's, no `run:`), is an error. `--detach --set`
+  queues them for the commit, as `--job` does. `towerline jobs` lists them.
 - **`targets` says which provider, `runs-on` which system the job needs**: a `macos-latest` job never goes to a Linux
   cloud. On `local`, `runs-on` stays a notice (› Workflow jobs).
 - **Credentials and limits** of a provider are the machine's (`config.json`), never in the repository. A cloud target
@@ -564,6 +573,7 @@ The workflow is the job's recipe, wherever it runs (› Workflow jobs).
 | `towerline signals [--project P] [--since 7d] [--json]`    | the patterns that cost time, and the runs of each    |
 | `towerline run --job <workflow>/<job> …`                   | a workflow's job, after those it needs, through it   |
 | `towerline run --on TARGET …`                              | on that target, this once, over the settings         |
+| `towerline run --set NAME …`                               | the jobs of a set, each in turn                      |
 | `towerline jobs [--json]`                                  | the project's workflow jobs, and whether each runs   |
 | `towerline import <workflow file>`                         | copy a workflow into `.towerline/workflows`          |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |

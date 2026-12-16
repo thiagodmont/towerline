@@ -90,7 +90,7 @@ export interface Settings {
 }
 
 /** A project's settings when it has none. */
-export const NO_SETTINGS: Settings = { actions: {}, routing: { defaults: {}, jobs: {} } };
+export const NO_SETTINGS: Settings = { actions: {}, routing: { defaults: {}, jobs: {}, sets: {} } };
 
 /** The settings of the project at `root`: none when it has no file; what is wrong with them, by key. */
 export function readSettings(root: string, files: Files = treeFiles(root)): Settings | string {
@@ -104,13 +104,14 @@ export function readSettings(root: string, files: Files = treeFiles(root)): Sett
   }
   if (said === null || said === undefined) return NO_SETTINGS;
   if (typeof said !== "object" || Array.isArray(said)) return `${SETTINGS_FILE}: settings are a mapping of keys`;
-  const { actions, defaults, jobs, ...rest } = said as Record<string, unknown>;
+  const { actions, defaults, jobs, sets, ...rest } = said as Record<string, unknown>;
   const unknown = Object.keys(rest);
-  if (unknown.length > 0)
-    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`)`;
+  if (unknown.length > 0) {
+    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`, \`sets\`)`;
+  }
   const table = parseActions(actions);
   if (typeof table === "string") return `${SETTINGS_FILE}: ${table}`;
-  const routing = parseRouting(defaults, jobs);
+  const routing = parseRouting(defaults, jobs, sets);
   if (typeof routing === "string") return `${SETTINGS_FILE}: ${routing}`;
   return { actions: table, routing };
 }

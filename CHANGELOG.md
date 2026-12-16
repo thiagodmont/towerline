@@ -21,6 +21,10 @@ Each release's notes are its section here; the release workflow publishes them.
   with `run:` is a one-command job. A name that names no job and has no `run:`, or a step that isn't there, is an error.
   `towerline run --on TARGET` runs a job on a target this once, over its settings' targets (`local`, the only one until
   the first cloud target).
+- `sets:` in `.towerline/towerline.yml` names jobs run together: `towerline run --set pre-push` checks them all, then
+  runs each in turn (the rest after a failure, a job several need once) and exits with the first failure's code; a
+  canceled job, or leaving the queue, stops it. An unknown set, or one naming no job, is refused. With `--detach`, for
+  the commit.
 - `towerline import <workflow file>` copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows`, lists
   its jobs and what keeps each from running here, and, for one in `.github/workflows`, says to remove the original
   once its jobs run here. It never overwrites a workflow, and copies none GitHub's parser refuses.
