@@ -40,6 +40,7 @@ describe("a release", () => {
 
   it("of this version has its notes written", () => {
     const changelog = readFileSync(join(import.meta.dir, "..", "CHANGELOG.md"), "utf8");
-    expect(notes(changelog, pkg.version)).toContain("towerline run");
+    // Written for people: they name a command, not only the install line every release gets.
+    expect(notes(changelog, pkg.version).split("\n\nInstall:")[0]).toMatch(/`towerline [a-z]+/);
   });
 });
