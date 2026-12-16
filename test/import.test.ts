@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli } from "../src/cli.ts";
@@ -69,9 +69,37 @@ describe("towerline import", () => {
     expect(existsSync(join(repo, WORKFLOWS_DIR, "ci.yml"))).toBe(false);
     rmSync(join(repo, WORKFLOWS_DIR, "ci.yaml"));
     expect((await towerline(sys(), "import", ".github/workflows/ci.yml")).code).toBe(0);
-    github("ci.yml", "changed");
-    expect((await towerline(sys(), "import", ".github/workflows/ci.yml")).code).toBe(1);
+    // A valid workflow, changed: refused by the name it would take, never copied over the one there.
+    github("ci.yml", CI.replace("echo checked", "echo changed"));
+    const again = await towerline(sys(), "import", ".github/workflows/ci.yml");
+    expect(again.code).toBe(1);
+    expect(again.err).toContain(".towerline/workflows/ci.yml is there already");
     expect(readFileSync(join(repo, WORKFLOWS_DIR, "ci.yml"), "utf8")).toBe(CI);
+    // Another case of the same name is the same workflow: `CI.yml` is `ci.yml` on a Mac.
+    github("Ci.yml", CI);
+    expect((await towerline(sys(), "import", ".github/workflows/Ci.yml")).err).toContain("is there already");
+  });
+
+  it("says when it can't copy, and never overwrites what is there", async () => {
+    github("ci.yml", CI);
+    const workflows = join(repo, WORKFLOWS_DIR);
+    mkdirSync(workflows, { recursive: true });
+    chmodSync(workflows, 0o500);
+    try {
+      const said = await towerline(sys(), "import", ".github/workflows/ci.yml");
+      expect(said.code).toBe(1);
+      expect(said.err).toContain("can't copy it to .towerline/workflows/ci.yml:");
+    } finally {
+      chmodSync(workflows, 0o700);
+    }
+    // A name the listing doesn't take for a workflow (`.YML`), but a Mac's file system takes for `ci.yml`: refused.
+    writeFileSync(join(workflows, "ci.YML"), "not a workflow");
+    const clash = await towerline(sys(), "import", ".github/workflows/ci.yml");
+    if (process.platform === "darwin") {
+      expect(clash.code).toBe(1);
+      expect(clash.err).toContain(".towerline/workflows/ci.yml is there already");
+      expect(readFileSync(join(workflows, "ci.YML"), "utf8")).toBe("not a workflow");
+    } else expect(clash.code).toBe(0);
   });
 
   it("copies nothing GitHub's parser refuses", async () => {

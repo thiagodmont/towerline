@@ -48,15 +48,24 @@ export async function importWorkflow(args: readonly string[], io: Io, sys: Syste
     say("nothing was copied");
     return 1;
   }
-  // A workflow is named by its file's stem: `ci.yaml` beside `ci.yml` would be a second `ci`.
-  const taken = readWorkflows(root).find((w) => w.name === read.name);
-  if (taken !== undefined) {
-    say(`${taken.file} is there already: Towerline never overwrites a workflow (rename one of them)`);
+  // A workflow is named by its file's stem: `ci.yaml` beside `ci.yml` would be a second `ci`. Compared in any case,
+  // as a Mac's file system does: `CI.yml` is `ci.yml` there.
+  const there = (file: string) => {
+    say(`${file} is there already: Towerline never overwrites a workflow (rename one of them)`);
     return 1;
-  }
+  };
+  const taken = readWorkflows(root).find((w) => w.name.toLowerCase() === read.name.toLowerCase());
+  if (taken !== undefined) return there(taken.file);
   const destination = join(workflows, name);
   mkdirSync(workflows, { recursive: true });
-  copyFileSync(source, destination, constants.COPYFILE_EXCL);
+  try {
+    copyFileSync(source, destination, constants.COPYFILE_EXCL);
+  } catch (error) {
+    // Made meanwhile, or a name the file system takes for another: never overwritten.
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return there(relative(root, destination));
+    say(`can't copy it to ${relative(root, destination)}: ${(error as Error).message}`);
+    return 1;
+  }
   const shown = relative(root, destination);
   say(`copied ${relative(root, source)} to ${shown}`);
   const settings = readSettings(root);
