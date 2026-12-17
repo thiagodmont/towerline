@@ -51,8 +51,9 @@ describe("the dispatcher (.github/workflows/towerline.yml)", () => {
     expect(pull).toContain("CELL: ${{ matrix.cell.id }}");
     expect(pull).toContain('run: towerline pull-request run --cell "$CELL"');
     expect(steps("plan")).toContain("run: towerline pull-request plan");
-    // Skipped on a pull request, which has no inputs: its check has a name all the same.
-    expect(dispatched).toContain("name: ${{ inputs.name || 'dispatched job' }}");
+    // GitHub shows a skipped job's name as written: the names that can be skipped have no expression.
+    expect(dispatched).toContain("name: dispatched job\n");
+    expect(pull).toContain("name: pull request\n");
     expect(text).not.toMatch(/^\s+pull_request_target:/m);
   });
 

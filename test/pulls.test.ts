@@ -88,7 +88,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: echo "$TOWERLINE_TARGET \${{ needs.changes.outputs.code }} $WHERE" > ran-test
+      - run: echo "$TOWERLINE_TARGET \${TOWERLINE_HERE-unset} \${{ needs.changes.outputs.code }} $WHERE" > ran-test
   mac:
     runs-on: macos-latest
     steps:
@@ -356,7 +356,8 @@ describe("towerline pull-request", () => {
     expect(ran.code).toBe(0);
     expect(ran.err).toContain("ci/local-only: not run here: its targets (local) don't have `github`");
     // Told it runs on GitHub's machine, with the settings there.
-    expect(readFileSync(join(repo, "ran-test"), "utf8")).toBe("github yes there\n");
+    // The target, never what this machine is to Towerline: a Towerline the job runs (its own tests) is local.
+    expect(readFileSync(join(repo, "ran-test"), "utf8")).toBe("github unset yes there\n");
     expect(readFileSync(join(repo, "ran-win"), "utf8")).toBe("ubuntu-latest\n");
     expect(
       agent.queue

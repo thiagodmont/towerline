@@ -925,7 +925,7 @@ async function runHeld(
           // Its job, and the target that gave it its slot: never what the run itself inherited. This machine is `local`,
           // unless it is another target's (`HERE_VAR`).
           {
-            ...on.env,
+            ...jobEnv(on.env),
             TOWERLINE_JOB: held.job.id,
             [TARGET_VAR]:
               (held.job.target ?? LOCAL) === LOCAL ? on.env[HERE_VAR] || LOCAL : (held.job.target as string),
@@ -1176,6 +1176,13 @@ interface Cancel {
 function exitOf({ code, signal }: { code: number | null; signal: string | null }): number {
   if (code !== null) return code;
   return signal === null ? RUN_EXIT.cannotRun : 128 + signo(signal);
+}
+
+/** A job's environment from its run's: what this machine is to Towerline (`HERE_VAR`) is the run's alone. A Towerline
+ * the job starts (a project's own tests of it) is on its own machine, `local`. */
+function jobEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+  const { [HERE_VAR]: _, ...rest } = env;
+  return rest;
 }
 
 function signo(signal: string): number {

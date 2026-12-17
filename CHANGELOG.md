@@ -4,8 +4,11 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
-- The dispatcher's job for a dispatched job is named "dispatched job" when it has no inputs: on a pull request,
-  where it is skipped, its check was named `inputs.name`. A project with the dispatcher copies it again.
+- The dispatcher's jobs have plain names, "dispatched job" and "pull request": GitHub shows the name of a job it
+  skips as written, so on a pull request their checks were named with their expressions (`inputs.name`,
+  `${{ matrix.cell.id }}`). The run's name still says which job it is. A project with the dispatcher copies it again.
+- A pull request's job on GitHub's machine (`towerline pull-request run`) no longer passes on what that machine is to
+  Towerline (`TOWERLINE_HERE`): a Towerline the job ran, as Towerline's own tests do, took itself for GitHub's.
 - The dispatcher has `pull_request` on: Towerline's own repository checks its pull requests from forks with it. A
   project that copies it comments it out to leave it off, as before.
 
