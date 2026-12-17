@@ -504,6 +504,10 @@ describe("the agent", () => {
     symlinkSync(join(dir, "elsewhere.db"), paths(dir).state);
     expect(() => startAgent({ dir })).toThrow(`\`${paths(dir).state}\` isn't a file of yours`);
     rmSync(paths(dir).state);
+    // The heads of the watched branches, too.
+    symlinkSync(join(dir, "elsewhere.json"), paths(dir).watched);
+    expect(() => startAgent({ dir })).toThrow(`\`${paths(dir).watched}\` isn't a file of yours`);
+    rmSync(paths(dir).watched);
     agent = startAgent({ dir });
   });
 
