@@ -96,8 +96,9 @@ so it needs a machine with that many (`{"slots": 2}`). The targets are `local` (
 machines: a workflow job of a pushed commit, run by the repository's copy of Towerline's
 [`.github/workflows/towerline.yml`](.github/workflows/towerline.yml) with the agent's `gh` login, or `GH_TOKEN` or
 `GITHUB_TOKEN` in its environment; `TOWERLINE_TARGETS=` in the agent's environment leaves it out). With `pull_request`
-on there (Towerline's own copy has it on; comment it out in yours to leave it off), pull requests from forks and
-bots run their `github` jobs on GitHub's machines too
+on there (Towerline's own copy has it on; comment it out in yours to leave it off), GitHub starts it for every pull
+request, and it runs the `github` jobs that can run there for those from forks and bots (every one with
+`pull_requests: all`)
 ([docs/PLAN.md › Pull requests](docs/PLAN.md#pull-requests-tow-10)).
 `towerline run --on local --job ci/x` runs a job here once whatever targets its settings say (its weight still has to
 fit). A name in `jobs:` that names no job and has no `run:`, or a step to skip that isn't there, is an error. A set
