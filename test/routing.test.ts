@@ -125,9 +125,10 @@ describe("a project's routing", () => {
     // The job's own `on` over its own top level, over the defaults'.
     expect(jobRouting(r, "ci/b").sudo).toBe(true);
     expect(jobRouting(r, "ci/b", "github").sudo).toBe(false);
-    // `sudo` by default: on GitHub's fresh machines only.
+    // `sudo` by default: on every target but this machine (each gives a job a fresh machine).
     expect(jobRouting(routing({}, {}), "ci/z", "github").sudo).toBe(true);
-    expect(jobRouting(routing({}, {}), "ci/z", "elsewhere").sudo).toBe(false);
+    expect(jobRouting(routing({}, {}), "ci/z", "elsewhere").sudo).toBe(true);
+    expect(jobRouting(routing({}, {}), "ci/z", "local").sudo).toBe(false);
     expect(jobRouting(routing({}, {}), "ci/z").sudo).toBe(false);
   });
 

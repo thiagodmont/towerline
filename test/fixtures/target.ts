@@ -33,9 +33,13 @@ export class FakeTarget implements Target {
   saysWhere = true;
   readonly #statuses = new Map<string, Status>();
 
-  constructor(name = "cloud", room = 2) {
+  /** The systems it runs: any when it doesn't say. */
+  readonly systems?: readonly string[];
+
+  constructor(name = "cloud", room = 2, systems?: readonly string[]) {
     this.name = name;
     this.room = room;
+    if (systems !== undefined) this.systems = systems;
   }
 
   fits(job: Pick<Job, "weight">): boolean {

@@ -208,7 +208,11 @@ export class Queue {
 
   /** Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. */
   targets(): KnownTarget[] {
-    return this.#targets.map((t) => (t instanceof LocalTarget ? { name: t.name, slots: t.slots } : { name: t.name }));
+    return this.#targets.map((t) => ({
+      name: t.name,
+      ...(t instanceof LocalTarget ? { slots: t.slots } : {}),
+      ...(t.systems === undefined ? {} : { systems: [...t.systems] }),
+    }));
   }
 
   /** Why the queue won't take `request`, or nothing. */

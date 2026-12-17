@@ -3,8 +3,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event } from "../src/api.ts";
-import type { JobRequest } from "../src/model.ts";
+import { type JobRequest, systemsOf } from "../src/model.ts";
 import { Queue, Refused } from "../src/queue.ts";
+import { resultIn } from "../src/remote.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget } from "./fixtures/target.ts";
 
@@ -116,7 +117,9 @@ describe("a target that runs its jobs itself", () => {
     expect(
       () => new Queue(new Store(":memory:"), { targets: [new FakeTarget("cloud"), new FakeTarget("cloud")] }),
     ).toThrow("two targets are called `cloud`");
-    expect(q.targets()).toEqual([{ name: "local", slots: 1 }, { name: "cloud" }]);
+    expect(q.targets()).toEqual([{ name: "local", slots: 1, systems: systemsOf(process.platform) }, { name: "cloud" }]);
+    const linux = new Queue(new Store(":memory:"), { targets: [new FakeTarget("box", 1, ["linux"])] });
+    expect(linux.targets().at(-1)).toEqual({ name: "box", systems: ["linux"] });
   });
 
   it("gives a command that may also run here this machine's slot, never the target's", async () => {
@@ -360,5 +363,28 @@ describe("a target that runs its jobs itself", () => {
     expect(target.canceled).toEqual([job.id]);
     expect(existsSync(path)).toBe(true);
     await again.q.close();
+  });
+});
+
+describe("the result line", () => {
+  const line = (said: object) => `towerline-result: ${JSON.stringify(said)}`;
+
+  it("is read from the end of a log, past GitHub's timestamps, its byte-order mark and the command that printed it", () => {
+    const log = [
+      '﻿2026-12-16T10:00:00.0000000Z ##[group]Run echo "towerline-result: $(jq …)"',
+      `2026-12-16T10:00:01.1234567Z ${line({ v: 1, exitCode: 0, result: "success", outputs: { n: "2" } })}`,
+      "2026-12-16T10:00:02.0000000Z Cleaning up",
+    ].join("\n");
+    expect(resultIn(log)).toEqual({ exitCode: 0, result: { result: "success", outputs: { n: "2" } } });
+    expect(resultIn(`﻿${line({ v: 1, exitCode: 4 })}\r\n`)).toEqual({ exitCode: 4 });
+  });
+
+  it("is only one of its version, whose result is what the steps write", () => {
+    expect(resultIn(line({ v: 2, exitCode: 0 }))).toBeUndefined();
+    expect(resultIn(line({ exitCode: 0 }))).toBeUndefined();
+    expect(resultIn("towerline-result: null")).toBeUndefined();
+    expect(resultIn("nothing here")).toBeUndefined();
+    expect(resultIn("towerline-result: {cut")).toBeUndefined();
+    expect(resultIn(line({ v: 1, exitCode: "0", result: "success", outputs: { n: 2 } }))).toEqual({ exitCode: null });
   });
 });

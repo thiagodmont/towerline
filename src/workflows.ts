@@ -12,6 +12,7 @@ import type { MappingToken } from "@actions/workflow-parser/templates/tokens/map
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
 import { ACTIONS, type ActionUse, actionName, unrunnableAction } from "./actions.ts";
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
+import { systemsOf } from "./model.ts";
 import { type JobRouting, jobRouting, skipped } from "./routing.ts";
 import { type Files, NO_SETTINGS, type Settings, TOWERLINE_DIR, treeFiles } from "./settings.ts";
 
@@ -317,6 +318,40 @@ export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
   return entries;
 }
 
+/**
+ * The tools a job's steps set up (`uses:` an action the table maps to a tool), by the tool's name, each with the
+ * version its inputs ask for (`version`) or the file that says it (`file`), as far as they can be read before it runs:
+ * what a target that starts from an empty machine installs first, each its own way. One whose inputs can't be read
+ * is asked for with no version (its own default, or `packageManager` for pnpm).
+ */
+export function toolsOf(
+  job: WorkflowJob,
+  actions: Readonly<Record<string, ActionUse>>,
+  scope: Scope,
+): Record<string, Record<string, string>> {
+  const steps = job.token.find("steps");
+  const tools: Record<string, Record<string, string>> = {};
+  if (steps === undefined || !isSequence(steps)) return tools;
+  for (let i = 0; i < steps.count; i++) {
+    const step = steps.get(i);
+    const uses = literal(field(step, "uses"));
+    const use = uses === undefined ? undefined : actions[actionName(uses)];
+    if (use?.kind !== "tool") continue;
+    let inputs: Value = null;
+    try {
+      inputs = valueOf(field(step, "with"), scope);
+    } catch {
+      // Read where it runs: its step runner says what it found.
+    }
+    const given = inputs !== null && typeof inputs === "object" && !Array.isArray(inputs) ? inputs : {};
+    const said = (key: string | undefined) => (key === undefined || !given[key] ? undefined : text(given[key]));
+    const version = (use.version ?? []).map(said).find((v) => v !== undefined);
+    const file = said(use.versionFile);
+    tools[use.tool] = { ...(version === undefined ? {} : { version }), ...(file === undefined ? {} : { file }) };
+  }
+  return tools;
+}
+
 /** A matrix entry as GitHub names it: its values, in order (`test (macos-latest, 20)`). */
 export function entryName(entry: Entry): string {
   const values = Object.values(entry).map((value) => text(value));
@@ -329,10 +364,31 @@ export function entryName(entry: Entry): string {
  * a Mac, `[macos-latest, ubuntu-latest]` nothing).
  */
 export function runsHere(runsOn: Value, platform: string): boolean {
+  const named = systemsNamed(runsOn);
+  const mine = systemsOf(platform);
+  return named.size > 0 && [...named].every((system) => mine.includes(system));
+}
+
+/**
+ * Whether a target that runs these systems (any, when it doesn't say) runs a `runs-on`: a runner has every label it asks
+ * for, so the systems its labels name (none: any system) must be one, and the target's.
+ */
+export function runsOnSystems(runsOn: Value, systems: readonly string[] | undefined): boolean {
+  const named = systemsNamed(runsOn);
+  if (named.size === 0) return systems === undefined || systems.length > 0;
+  return named.size === 1 && (systems === undefined || systems.includes([...named][0] as string));
+}
+
+/** The systems a `runs-on`'s labels name: `macos-*` macOS, `ubuntu-*` or `linux` Linux, `windows-*` Windows. */
+export function systemsNamed(runsOn: Value): Set<string> {
   const labels = (Array.isArray(runsOn) ? runsOn : [runsOn]).map((label) => text(label).toLowerCase());
-  const mine = platform === "darwin" ? /mac/ : platform === "linux" ? /ubuntu|linux/ : /^$/;
-  const systems = labels.filter((label) => /mac|ubuntu|linux|windows/.test(label));
-  return systems.length > 0 && systems.every((label) => mine.test(label));
+  const named = new Set<string>();
+  for (const label of labels) {
+    if (/mac/.test(label)) named.add("macos");
+    else if (/ubuntu|linux/.test(label)) named.add("linux");
+    else if (/windows/.test(label)) named.add("windows");
+  }
+  return named;
 }
 
 /**

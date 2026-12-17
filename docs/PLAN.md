@@ -463,8 +463,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   `setup-bun`, `setup-deno`, `setup-ruby`, `setup-uv` and the Rust toolchains use the tool installed here, and say
   when its version isn't the one asked for (an input, or a file it names). A project adds its own (`actions:`).
 - **What doesn't run, by name**: services, a container, a reusable workflow, a Docker action or one in the
-  repository, an action the table doesn't have, a secret, `sudo` (here, unless the settings allow it; on GitHub's
-  machines it runs: › Routing › Per target). `towerline jobs` says it before; a step the job
+  repository, an action the table doesn't have, a secret, `sudo` (here, unless the settings allow it; on any other
+  target it runs: › Routing › Per target). `towerline jobs` says it before; a step the job
   reaches says it and the job fails (125). Never pretended: what was skipped or mapped is said, so a pass here isn't
   taken for GitHub's.
 - **`runs-on`** removes nothing: the job runs here, and says what it asked for. When it changes with the matrix, the
@@ -525,8 +525,8 @@ sets:
   `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env` and `sudo`. The settings are
   resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`: a run
   sets it to the target that gave it its slot, never one it inherited, and GitHub's dispatcher to `github`), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine
-  from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on GitHub's machines (a fresh
-  one for each job, thrown away after it) and refused by default elsewhere. `targets`, `weight` and `locks` say where
+  from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on every target but this
+  machine (each gives a job a fresh machine, thrown away after it) and refused by default here. `targets`, `weight` and `locks` say where
   a job is queued, before its target is known: they stay at the top level (per-target `locks` come with the
   scheduler's next step, TOW-10).
 - **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own (`sh -c` the command, in
@@ -577,8 +577,13 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
 
 - **Its run sends the recipe**: with a workflow job whose targets aren't only `local`, `towerline run` sends `steps`:
   what `towerline steps` runs there (the job, its matrix entry, its contexts, without this machine's folder, user or
-  result path) and its `runs-on` as labels; the tools to set up come with the GitHub target. A target that says it
-  passed without how its steps ended (`{ result, outputs }`) fails it: its outputs are unknown.
+  result path), its `runs-on` as labels, and the tools its steps set up by name (`toolsOf`: the action table's tool,
+  `{ version }` or `{ file }` as far as its inputs read before it runs: `{"node": {"version": "24"}, "pnpm": {}}`),
+  which each target installs its own way (GitHub's dispatcher, with GitHub's actions). A target that says it passed
+  without how its steps ended (`{ result, outputs }`) fails it: its outputs are unknown.
+- **How it ended is one line**, the last of its log that reads: `towerline-result: ` and a JSON object, `v` (its
+  contract's version, 1) first, then the steps' `exitCode` (null when they never ran) and their `result` and
+  `outputs` when they did (`resultIn`, for every target).
 - **The agent starts it, and no pass waits for that**: the job is `running` (holding its room and locks) while the
   provider is asked; this machine's jobs start meanwhile. Its run is then told where it runs (`started`, `remote`).
   A start that fails fails the job, saying why; it is never asked again (it may have started there). A target has a
@@ -591,8 +596,11 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
 - **An agent that stops** while such jobs run stops them there and ends them `lost`: no run is left to hear how they
   end. Stopped (SIGTERM), it does so as it goes, asking again for up to 10 seconds; after a crash, when it starts
   again. One it couldn't stop is said, and ends at its target's own limit (a run's timeout, a box's delete time).
-- **A job that runs only elsewhere runs every matrix entry**: the systems are its targets' to have, not this
-  machine's (which entries each target serves comes with the GitHub target).
+- **Each matrix entry goes where its system is run**: a target says the systems it runs (`systems` in `GET
+  /v1/agent`'s targets: `linux`, `macos`; none said, any), and an entry goes to those of its job's targets that run
+  the system its `runs-on` names (labels that name none: any). This machine takes the entries it always did (those for
+  its system when `runs-on` changes with the matrix, else all, `runs-on` a notice). An entry none of its targets runs
+  fails, saying so: never passed for not running.
 
 ## What stays out of the core
 

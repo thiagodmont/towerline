@@ -163,6 +163,8 @@ export interface Target {
    * then the queue starts its jobs, follows them (`status`) and keeps their logs (`logs`).
    */
   readonly runsJobs?: boolean;
+  /** The systems it runs (`linux`, `macos`), when not every one: a job's matrix entry goes where its `runs-on` is run. */
+  readonly systems?: readonly string[];
   /** Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). */
   start(job: Job): Promise<Started>;
   /** How a job it started is doing. A job it doesn't know is `lost`. */
@@ -194,14 +196,22 @@ export class LocalTarget implements Target {
   readonly name: string;
   /** How many slots it has: how many weight-1 jobs run at once. */
   readonly slots: number;
+  /** This machine's system. */
+  readonly systems: readonly string[];
   readonly #hooks: LocalHooks;
   readonly #runs = new Map<string, Status>();
 
-  constructor({ name = "local", slots = 1, ...hooks }: { name?: string; slots?: number } & LocalHooks = {}) {
+  constructor({
+    name = "local",
+    slots = 1,
+    platform = process.platform,
+    ...hooks
+  }: { name?: string; slots?: number; platform?: string } & LocalHooks = {}) {
     if (!Number.isInteger(slots) || slots < 1)
       throw new RangeError("the local target's slots are a whole number, at least 1");
     this.name = name;
     this.slots = slots;
+    this.systems = systemsOf(platform);
     this.#hooks = hooks;
   }
 
@@ -246,6 +256,14 @@ export class LocalTarget implements Target {
   async cancel(job: Job): Promise<void> {
     if (this.#runs.get(job.id)?.state === "running") await this.#hooks.onCancel?.(job);
   }
+}
+
+/** The systems a workflow's `runs-on` names, as Towerline says them. */
+export const SYSTEMS = ["linux", "macos", "windows"] as const;
+
+/** A platform's system (`process.platform`): none for one Towerline doesn't run on. */
+export function systemsOf(platform: string): string[] {
+  return platform === "darwin" ? ["macos"] : platform === "linux" ? ["linux"] : [];
 }
 
 /** How many locks a job may name. */

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ACTIONS } from "../src/actions.ts";
 import type { Scope } from "../src/expressions.ts";
 import { NO_SETTINGS } from "../src/settings.ts";
 import {
@@ -13,6 +14,9 @@ import {
   readWorkflows,
   repoRoot,
   runsHere,
+  runsOnSystems,
+  systemsNamed,
+  toolsOf,
   WORKFLOWS_DIR,
   type WorkflowJob,
 } from "../src/workflows.ts";
@@ -275,5 +279,63 @@ describe("a job's plan", () => {
     expect(plan(workflows, "a/w")).toContain("a/w needs `nope`");
     expect(plan(workflows, "a/x")).toContain("go round");
     expect(plan(workflows, "bad/x")).toContain("bad.yml");
+  });
+});
+
+describe("what a target needs to know of a job", () => {
+  it("is the tools its steps set up, by name, with the versions they ask for as far as they can be read", () => {
+    write(
+      "ci.yml",
+      `on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: \${{ matrix.node }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-go@v5
+        with:
+          go-version: \${{ fromJSON('nope') }}
+      - uses: acme/setup-thing@v1
+      - run: echo
+`,
+    );
+    const job = jobOf("ci/build");
+    expect(
+      toolsOf(
+        job,
+        { ...ACTIONS, "acme/setup-thing": { kind: "tool", tool: "thing" } },
+        scope({ matrix: { node: 24 } }),
+      ),
+    ).toEqual({
+      node: { version: "24" },
+      pnpm: {},
+      python3: { file: ".python-version" },
+      go: {},
+      thing: {},
+    });
+    write("none.yml", "on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: echo\n");
+    expect(toolsOf(jobOf("none/j"), ACTIONS, scope())).toEqual({});
+  });
+
+  it("is the systems its runs-on names, and whether a target that runs some runs it", () => {
+    expect([...systemsNamed(["self-hosted", "macOS", "ARM64"])]).toEqual(["macos"]);
+    expect([...systemsNamed("ubuntu-24.04")]).toEqual(["linux"]);
+    expect([...systemsNamed("windows-latest")]).toEqual(["windows"]);
+    expect([...systemsNamed("big-runner")]).toEqual([]);
+    expect(runsOnSystems("ubuntu-latest", ["linux"])).toBe(true);
+    expect(runsOnSystems("macos-latest", ["linux"])).toBe(false);
+    // A target that doesn't say runs any; labels that name no system run on any target that runs one.
+    expect(runsOnSystems("macos-latest", undefined)).toBe(true);
+    expect(runsOnSystems("big-runner", ["linux"])).toBe(true);
+    expect(runsOnSystems("big-runner", [])).toBe(false);
+    // Two systems at once: no runner has both.
+    expect(runsOnSystems(["macos-latest", "ubuntu-latest"], undefined)).toBe(false);
   });
 });

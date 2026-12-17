@@ -57,7 +57,7 @@ export interface JobRouting {
 /** The target a job runs on when nothing says otherwise: this machine. */
 export const LOCAL = "local";
 
-/** GitHub's machines (TOW-10): each job gets a fresh one, thrown away after it, so its steps may run `sudo`. */
+/** GitHub's machines (TOW-10). */
 export const GITHUB = "github";
 
 /** The variable that tells a job's steps which target runs them (`local`, `github`), beside `TOWERLINE=1`. */
@@ -178,7 +178,8 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
 /**
  * A job's routing on a target (this machine's unless said): its own settings over the defaults, over Towerline's
  * (`local`, weight 1). What `on:` says for that target goes over what applies on all: the env and the steps to skip
- * add, `sudo` replaces. `sudo` is allowed by default on GitHub's machines only.
+ * add, `sudo` replaces. `sudo` is allowed by default on every target but this machine: each gives a job a fresh machine,
+ * thrown away after it.
  */
 export function jobRouting(routing: Routing, key: string, target: string = LOCAL): JobRouting {
   const own = routing.jobs[key] ?? {};
@@ -191,16 +192,20 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     weight: own.weight ?? defaults.weight ?? 1,
     env: { ...defaults.env, ...defaultsThere.env, ...own.env, ...ownThere.env },
     skip: [...(own.skip ?? []), ...(ownThere.skip ?? [])],
-    sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? target === GITHUB,
+    sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? target !== LOCAL,
     locks: lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]),
     ...(own.run === undefined ? {} : { run: own.run }),
   };
 }
 
-/** A target as the agent says it: its name, and its slots when it has them (`local`). */
+/**
+ * A target as the agent says it: its name, its slots when it has them (`local`), and the systems it runs (`linux`,
+ * `macos`: `SYSTEMS`), when it says (an agent before 0.9.0 doesn't: then any).
+ */
 export interface KnownTarget {
   name: string;
   slots?: number;
+  systems?: string[];
 }
 
 /**
