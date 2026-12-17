@@ -1,0 +1,27 @@
+src/jobs.ts
+  s_e3e3edcd6b45d4::t_ced969e7a1bb5c 421-425
+src/queue.ts
+  s_e3e3edcd6b45d4::t_621ec60f5b4376 153-166,168,170-172,534-535
+src/agent.ts
+  s_e3e3edcd6b45d4::t_621ec60f5b4376 349-350,352
+test/jobs.test.ts
+  s_e3e3edcd6b45d4::t_59541546d75820 1101-1137
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_ef0953df1c67b9 590-593
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c3b15a059546084c89ddb19ea8a049f65b34ad8c",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
