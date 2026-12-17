@@ -150,12 +150,26 @@ export class Queue {
    * there too: no run is left to hear how it ends.
    */
   recover(): Job[] {
-    const ended = this.#store.abandon();
-    for (const job of ended) {
-      const target = this.#targets.find((t) => t.name === job.target);
-      if (target?.runsJobs === true && job.remote !== undefined) void this.#stopThere(target, job);
-    }
+    return this.#abandon().ended;
+  }
+
+  /**
+   * Ends what no one will be left for, as the agent stops (`recover`): the jobs a target runs itself are stopped there,
+   * waiting up to `ms` for that.
+   */
+  async abandon(ms = 10_000): Promise<Job[]> {
+    const { ended, stopping } = this.#abandon();
+    await Promise.race([Promise.all(stopping), Bun.sleep(ms)]);
     return ended;
+  }
+
+  #abandon(): { ended: Job[]; stopping: Promise<void>[] } {
+    const ended = this.#store.abandon();
+    const stopping = ended.flatMap((job) => {
+      const target = this.#targets.find((t) => t.name === job.target);
+      return target?.runsJobs === true && job.remote !== undefined ? [this.#stopThere(target, job)] : [];
+    });
+    return { ended, stopping };
   }
 
   /** Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. */
@@ -517,6 +531,8 @@ export class Queue {
     );
     this.#told.delete(job.id);
     this.#dispatching.add(job.id);
+    // Followed from now: an end its start couldn't keep is kept again by the next poll.
+    this.#startFollowing();
     void this.#dispatch(target, running)
       .catch(this.#onError)
       .finally(() => this.#dispatching.delete(job.id));

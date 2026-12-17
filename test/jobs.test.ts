@@ -1098,6 +1098,43 @@ describe("a workflow job on a target that runs it itself", () => {
     expect(done.err).toContain("towerline run: `cloud` didn't say how its steps ended: it counts as failed\n");
   });
 
+  it("runs every matrix entry there, whatever system each asks for", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(
+      "on: push\njobs:\n  os:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n    runs-on: ${{ matrix.os }}\n    steps:\n      - run: echo\n",
+      "m.yml",
+    );
+    settings("defaults: { targets: [cloud] }\n");
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "m/os");
+    const success = { state: "passed" as const, exitCode: 0, result: { result: "success", outputs: {} } };
+    const first = await started(target);
+    target.end(first.id, success);
+    const second = await started(target, 2);
+    target.end(second.id, success);
+    expect((await ran).code).toBe(0);
+    expect(target.started.map((j) => [j.name, j.steps?.runsOn])).toEqual([
+      ["m/os (ubuntu-latest)", ["ubuntu-latest"]],
+      ["m/os (windows-latest)", ["windows-latest"]],
+    ]);
+  });
+
+  it("is stopped there when the agent stops", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    for (let i = 0; i < 200 && !agent.queue.get(there.id)?.remote; i++) await Bun.sleep(5);
+    await agent.stop();
+    expect(target.canceled).toEqual([there.id]);
+    expect((await ran).code).not.toBe(0);
+    agent = undefined;
+  });
+
   it("isn't for a command: those run here", async () => {
     agent = startAgent({ dir: home, targets: [new FakeTarget()] });
     const { sys } = machine();

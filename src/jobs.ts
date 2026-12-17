@@ -418,8 +418,11 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         const runsOn = field(job.token, "runs-on");
         all = matrixOf(job, scope);
         runsOnFor = (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } });
-        // Each entry's runs-on is read here: one that can't be fails the job before any entry is queued.
-        entries = entriesHere(all, runsOnFor, sys.platform);
+        // Each entry's runs-on is read here: one that can't be fails the job before any entry is queued. A job that
+        // doesn't run here runs every entry: its targets say which systems they have.
+        const targets = options.on === undefined ? jobRouting(settings.routing, job.key).targets : [options.on];
+        const here = entriesHere(all, runsOnFor, sys.platform);
+        entries = targets.includes(LOCAL) ? here : all;
         const given = field(job.token, "strategy");
         strategy = {
           failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),

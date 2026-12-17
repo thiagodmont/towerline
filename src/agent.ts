@@ -346,9 +346,10 @@ export function startAgent({
         watching?.stop();
         await queue.close();
         // The runs still connected are about to lose their connection: end their jobs now, as their leaving would
-        // (queued ones canceled, running ones lost), rather than at the next start, which may never come here.
+        // (queued ones canceled, running ones lost), rather than at the next start, which may never come here. Those a
+        // target runs itself are stopped there: once lost here, no start would find them.
         try {
-          opened.abandon();
+          await queue.abandon();
         } catch (error) {
           console.error(`towerline agent: couldn't end the jobs still connected: ${(error as Error).message}`);
         }
