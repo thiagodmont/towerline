@@ -31,6 +31,7 @@ import {
   projectOf,
   RUN_EXIT,
 } from "../src/run.ts";
+import { shellWord } from "../src/signals.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -239,7 +240,7 @@ describe("towerline run", () => {
     agent = startAgent({ dir });
     const { sys } = machine();
     const out = join(dir, "job");
-    const nested = `printf %s "$TOWERLINE_JOB $TOWERLINE_TARGET" > '${out}' && '${process.execPath}' '${main}' run -- true`;
+    const nested = `printf %s "$TOWERLINE_JOB $TOWERLINE_TARGET" > ${shellWord(out)} && ${[process.execPath, main].map(shellWord).join(" ")} run -- true`;
     // Quoted: a checkout of Towerline's (a job's) is in a folder with a space (Application Support).
     // The target the agent gave it, never one the run inherited (a job of GitHub's running Towerline's own tests).
     const inherited = { ...sys, env: { ...sys.env, TOWERLINE_TARGET: "github" } };
