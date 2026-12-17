@@ -2,6 +2,7 @@ import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, report } from "./commands.ts";
+import { readConfig } from "./config.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
@@ -139,8 +140,8 @@ async function agent(args: readonly string[], io: Io, sys: System): Promise<numb
 const CHECK_MS = 5000;
 
 /**
- * The targets the agent has besides this machine: those `TOWERLINE_TARGETS` names (`github` when it isn't set; empty:
- * none), each checked once before it takes jobs.
+ * The targets the agent has besides this machine: those `TOWERLINE_TARGETS` names (empty: none), else those its
+ * `config.json` names, else `github`; each checked once before it takes jobs.
  */
 export async function cloudTargets(
   env: System["env"],
@@ -149,10 +150,12 @@ export async function cloudTargets(
   kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
 ): Promise<Target[]> {
   const targets: Target[] = [];
-  for (const name of cloudTargetNames(env)) {
+  for (const name of cloudTargetNames(env, readConfig(paths(dir)).targets)) {
     const kind = cloudTargetKind(name, kinds);
     if (kind === undefined) {
-      io.err(`towerline agent: no target is called \`${name}\` (TOWERLINE_TARGETS): left out\n`);
+      io.err(
+        `towerline agent: no target is called \`${name}\` (TOWERLINE_TARGETS, or config.json's targets): left out\n`,
+      );
       continue;
     }
     const target = kind.make({ env, version: VERSION, dir });

@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Event } from "../src/api.ts";
 import { cloudTargets } from "../src/cli.ts";
 import {
@@ -479,7 +482,21 @@ describe("the agent's targets", () => {
     const io = { out: () => {}, err: (t: string) => (said += t) };
     expect(await cloudTargets({ TOWERLINE_TARGETS: "" }, io, "/nowhere")).toEqual([]);
     expect(await cloudTargets({ TOWERLINE_TARGETS: " nope " }, io, "/nowhere")).toEqual([]);
-    expect(said).toBe("towerline agent: no target is called `nope` (TOWERLINE_TARGETS): left out\n");
+    expect(said).toBe(
+      "towerline agent: no target is called `nope` (TOWERLINE_TARGETS, or config.json's targets): left out\n",
+    );
+    // The machine's config.json names them when the variable doesn't.
+    const dir = mkdtempSync(join(tmpdir(), "tl-targets-"));
+    try {
+      writeFileSync(join(dir, "config.json"), '{"targets": []}');
+      expect(await cloudTargets({}, io, dir)).toEqual([]);
+      writeFileSync(join(dir, "config.json"), '{"targets": ["nope"]}');
+      said = "";
+      expect(await cloudTargets({}, io, dir)).toEqual([]);
+      expect(said).toContain("`nope`");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
     said = "";
     // One that can't run jobs now is there all the same, and said.
     const kinds = {

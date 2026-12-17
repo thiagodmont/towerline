@@ -61,12 +61,15 @@ export const LOCAL = "local";
 export const GITHUB = "github";
 
 /**
- * The cloud targets an agent has, by name, as its environment says (`TOWERLINE_TARGETS`, comma-separated: `github` by
- * default, empty for none), each once.
+ * The cloud targets an agent has, by name, each once: as its environment says (`TOWERLINE_TARGETS`, comma-separated,
+ * empty for none), else its machine's `config.json` (`targets`), else `github`.
  */
-export function cloudTargetNames(env: Readonly<Record<string, string | undefined>>): string[] {
-  const said = (env.TOWERLINE_TARGETS ?? GITHUB).split(",").map((name) => name.trim());
-  return [...new Set(said.filter((name) => name !== ""))];
+export function cloudTargetNames(
+  env: Readonly<Record<string, string | undefined>>,
+  configured?: readonly string[],
+): string[] {
+  const said = env.TOWERLINE_TARGETS?.split(",") ?? configured ?? [GITHUB];
+  return [...new Set(said.map((name) => name.trim()).filter((name) => name !== ""))];
 }
 
 /** The variable that tells a job's steps which target runs them (`local`, `github`), beside `TOWERLINE=1`. */

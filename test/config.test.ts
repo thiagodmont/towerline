@@ -28,6 +28,13 @@ describe("the configuration", () => {
     expect(readConfig(paths(dir))).toEqual({ slots: 4, slotsFrom: config() });
   });
 
+  it("takes the cloud targets from config.json, when it names them", () => {
+    write('{"targets": ["github", "instabox"]}');
+    expect(readConfig(paths(dir))).toEqual({ slots: 1, slotsFrom: "default", targets: ["github", "instabox"] });
+    write('{"slots": 2, "targets": []}');
+    expect(readConfig(paths(dir))).toEqual({ slots: 2, slotsFrom: config(), targets: [] });
+  });
+
   it("refuses what it can't follow, saying why", () => {
     const cases: [string, string][] = [
       ["{", "isn't JSON"],
@@ -37,6 +44,10 @@ describe("the configuration", () => {
       ['{"slots": 0}', "`slots` is a whole number, at least 1"],
       ['{"slots": 1.5}', "`slots` is a whole number, at least 1"],
       ['{"slots": "2"}', "`slots` is a whole number, at least 1"],
+      ['{"targets": "github"}', "`targets` is a list of target names"],
+      ['{"targets": ["github", "github"]}', "`targets` is a list of target names, each once"],
+      ['{"targets": ["Git Hub"]}', "`targets` is a list of target names"],
+      ['{"targets": [1]}', "`targets` is a list of target names"],
     ];
     for (const [text, why] of cases) {
       write(text);
