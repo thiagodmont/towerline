@@ -25,7 +25,7 @@ import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Steps, ty
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import { isStepsResult } from "./remote.ts";
-import { LOCAL, SET_NAME, TARGET_VAR } from "./routing.ts";
+import { HERE_VAR, LOCAL, SET_NAME, TARGET_VAR } from "./routing.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
 
@@ -915,8 +915,13 @@ async function runHeld(
     full === undefined
       ? await runChild(
           command,
-          // Its job, and the target that gave it its slot: never what the run itself inherited.
-          { ...on.env, TOWERLINE_JOB: held.job.id, [TARGET_VAR]: held.job.target ?? LOCAL },
+          // Its job, and the target that gave it its slot: never what the run itself inherited. This machine is `local`,
+          // unless it is another target's (`HERE_VAR`).
+          {
+            ...on.env,
+            TOWERLINE_JOB: held.job.id,
+            [TARGET_VAR]: (held.job.target ?? LOCAL) === LOCAL ? on.env[HERE_VAR] || LOCAL : (held.job.target as string),
+          },
           on,
           io,
           cancel,

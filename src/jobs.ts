@@ -314,20 +314,30 @@ export async function runJobs(options: Options, io: Io, sys: System, dir: string
     io.err(`towerline run: ${keys.why}\n`);
     return keys.code;
   }
-  // Each job of a set checked before the first is queued: a set never stops halfway for one it can't run.
-  if (options.set !== undefined) {
-    const commit = background === undefined ? undefined : options.commit;
-    for (const key of keys) {
-      const found = await jobPlan({ ...options, job: key }, sys, commit);
-      const why = "why" in found ? found : await misplacement(found, { ...options, job: key }, dir, sys);
-      if (why !== undefined) {
-        io.err(`towerline run: ${typeof why === "string" ? why : why.why}\n`);
-        return typeof why === "string" ? 2 : why.code;
-      }
-    }
-  }
   // One job: its run, as it ends. The rest is a set's.
   if (options.set === undefined) return runJob(options, io, sys, dir, background);
+  return runList(keys, options, io, sys, dir, background);
+}
+
+/** Jobs run as a set is (`runJobs`), each in turn: those of a set, or those a pull request runs (`pulls.ts`). */
+export async function runList(
+  keys: readonly string[],
+  options: Options,
+  io: Io,
+  sys: System,
+  dir: string,
+  background?: Background,
+): Promise<number> {
+  // Each job checked before the first is queued: a set never stops halfway for one it can't run.
+  const commit = background === undefined ? undefined : options.commit;
+  for (const key of keys) {
+    const found = await jobPlan({ ...options, job: key }, sys, commit);
+    const why = "why" in found ? found : await misplacement(found, { ...options, job: key }, dir, sys);
+    if (why !== undefined) {
+      io.err(`towerline run: ${typeof why === "string" ? why : why.why}\n`);
+      return typeof why === "string" ? 2 : why.code;
+    }
+  }
   const done: Done = new Map();
   // Stopped itself (Ctrl-C, SIGTERM): the job it runs stops as a run does, none is queued after, and the set stops
   // there, however that job's command then exits. Its exit codes alone never stop it: a command may exit 143.
