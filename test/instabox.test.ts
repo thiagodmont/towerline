@@ -2,20 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type Boxes, boxName, type Commits, JOB_TAG, mirrorCommits, NoBox } from "../src/boxes.ts";
 import { gitWith } from "../src/checkout.ts";
 import {
   BOX_DIR,
-  type Boxes,
-  boxName,
   CANCEL_SCRIPT,
-  type Commits,
   InstaboxTarget,
   instaboxCli,
   instaboxPath,
   JOB_SCRIPT,
-  JOB_TAG,
-  mirrorCommits,
-  NoBox,
   STATUS_SCRIPT,
 } from "../src/instabox.ts";
 import { type Job, type JobRequest, StartCanceled } from "../src/model.ts";
