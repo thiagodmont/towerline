@@ -1,8 +1,9 @@
+import { BOAT_SYSTEMS, boatTarget } from "./boat.ts";
 import { GITHUB_SYSTEMS, GitHubTarget, githubApi } from "./github.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
 import type { Target } from "./model.ts";
 import { paths } from "./paths.ts";
-import { GITHUB, INSTABOX } from "./routing.ts";
+import { BOAT, GITHUB, INSTABOX } from "./routing.ts";
 
 /** What an agent makes its targets for: its environment, its version, and Towerline's folder. */
 export interface ForAgent {
@@ -31,6 +32,10 @@ export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.f
   [INSTABOX]: {
     systems: INSTABOX_SYSTEMS,
     make: ({ env, version, dir }) => instaboxTarget({ env, version, mirrors: paths(dir).mirrors }),
+  },
+  [BOAT]: {
+    systems: BOAT_SYSTEMS,
+    make: ({ env, version, dir }) => boatTarget({ env, version, mirrors: paths(dir).mirrors }),
   },
 });
 

@@ -2,6 +2,15 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- Boat as a third cloud target (`boat`, TOW-34): a job can run on a new [Boat](https://boat.dev) box (Ubuntu on
+  x86-64), with none of your stored secrets and no snapshots, labeled with its job. A box lives 10 minutes past the
+  last time its agent asked after its job, so a stopped or crashed agent leaves it no longer. A machine turns it on
+  with `"targets": ["github", "boat"]` in its `config.json`, and needs the `boat` CLI signed in.
+- What runs a job on a box of its own is shared between providers (`src/boxes.ts`); Instabox's target is now one of
+  them, with no change in what it does.
+
 ## 0.12.0
 
 Instabox as a second cloud target: a job can run on a new Instabox box, which gets none of your credentials and is

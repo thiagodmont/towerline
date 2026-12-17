@@ -1,0 +1,209 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { type Boxes, BoxTarget, type BoxTargetOptions, JOB_TAG, mirrorCommits, NoBox } from "./boxes.ts";
+import { gitWith } from "./checkout.ts";
+import { type Exec, execWith } from "./codehost.ts";
+import { BOAT } from "./routing.ts";
+
+export { BOAT };
+
+/** The systems its boxes run: Linux only (Ubuntu, x86-64). */
+export const BOAT_SYSTEMS: readonly string[] = Object.freeze(["linux"]);
+
+/** Where a job's files are on its box (the box user's home is `/home/user`). */
+export const BOAT_DIR = "/home/user/towerline";
+
+/**
+ * How long a box lives past the last time its agent asked after its job: an agent that stops or crashes leaves it no
+ * longer. Its job asks every few seconds, and keeps it every minute.
+ */
+export const BOAT_LIFETIME = "10m";
+
+/** How long one `boat` command may take: a send of a large repository's commit included. */
+const CLI_MS = 10 * 60_000;
+
+/**
+ * The folders `boat` is looked for in besides `PATH`: its installer's (`~/.local/bin`; an agent that launchd started has
+ * a short `PATH`).
+ */
+export function boatPath(env: Readonly<Record<string, string | undefined>>): string {
+  const home = env.HOME === undefined || env.HOME === "" ? [] : [join(env.HOME, ".local", "bin")];
+  return [env.PATH ?? "", ...home].filter((p) => p !== "").join(":");
+}
+
+/** A lifetime (`10m`, `90s`, `2h`) in seconds. */
+export function seconds(lifetime: string): number {
+  const match = /^(\d+)([smh])$/.exec(lifetime);
+  if (match === null) throw new Error(`not a lifetime: ${lifetime} (such as 10m)`);
+  return Number(match[1]) * { s: 1, m: 60, h: 3600 }[match[2] as "s" | "m" | "h"];
+}
+
+/** The JSON lines a command printed, in order; a line that isn't JSON is left out. */
+function lines(text: string): Record<string, unknown>[] {
+  return text.split("\n").flatMap((line) => {
+    try {
+      const value: unknown = JSON.parse(line);
+      return value !== null && typeof value === "object" && !Array.isArray(value)
+        ? [value as Record<string, unknown>]
+        : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** A command's last JSON line, or nothing. */
+function last(text: string): Record<string, unknown> | undefined {
+  return lines(text).at(-1);
+}
+
+/** Whether a command said there is no such box (or file): `boat` exits 1 for every error, and says which in `code`. */
+function notFound(said: { out: string }): boolean {
+  return last(said.out)?.code === "not_found";
+}
+
+/** A box's labels, from `info` or `list`. */
+function labels(box: unknown): Record<string, unknown> {
+  const got = (box as { labels?: unknown } | null)?.labels;
+  return got !== null && typeof got === "object" ? (got as Record<string, unknown>) : {};
+}
+
+/**
+ * Boat's boxes, through the `boat` CLI with its user's own sign-in (`boat login`), never with a credential from a
+ * repository. A box is made with none of its user's stored secrets or snapshots (`--no-env --no-snapshots`), labeled
+ * with its job, and lives only as long as it is kept (`--ttl`, `extend`): when that runs out it is erased.
+ */
+export function boatCli(exec: Exec): Boxes {
+  const cli = async (args: string[]) => {
+    // `--json` is boat's own: before a command's `--`, which ends boat's flags.
+    const end = args.includes("--") ? args.indexOf("--") : args.length;
+    const said = await exec(["boat", ...args.slice(0, end), "--json", ...args.slice(end)]);
+    if (said.code === 127) throw new Error("`boat` isn't installed");
+    return said;
+  };
+  /** What a failed command said (`{"error": "…"}`), or its exit code. */
+  const failure = (what: string, said: { code: number; out: string }) => {
+    const error = last(said.out)?.error;
+    return new Error(`\`boat ${what}\` failed: ${typeof error === "string" ? error : `exit ${said.code}`}`);
+  };
+  return {
+    async ready() {
+      const said = await exec(["boat", "limits", "--json"]);
+      if (said.code === 127) return "`boat` isn't installed (https://boat.dev)";
+      if (said.code === 0) return undefined;
+      const error = last(said.out)?.error;
+      return `\`boat\` can't be asked (\`boat login\`?): ${typeof error === "string" ? error : `exit ${said.code}`}`;
+    },
+    async plan() {
+      const said = await cli(["limits"]);
+      if (said.code !== 0) throw failure("limits", said);
+      const most = (last(said.out)?.currentLimits as { activeSandboxes?: unknown } | undefined)?.activeSandboxes;
+      return typeof most === "number" && Number.isInteger(most) && most >= 1 ? most : undefined;
+    },
+    async create(name, job, lifetime) {
+      const said = await cli([
+        "new",
+        "--name",
+        name,
+        "--no-env",
+        "--no-snapshots",
+        "--ttl",
+        String(seconds(lifetime)),
+        "--label",
+        `${JOB_TAG}=${job}`,
+      ]);
+      if (said.code !== 0) throw failure("new", said);
+      // It prints what happens, a line each: the box is there once it is ready.
+      const ready = lines(said.out).find((line) => line.event === "ready");
+      if (typeof ready?.id !== "string") throw new Error("`boat new` didn't say its box is ready");
+      return ready.id;
+    },
+    async tagged(job) {
+      const said = await cli(["list", "--label", `${JOB_TAG}=${job}`]);
+      if (said.code !== 0) throw failure("list", said);
+      const boxes = last(said.out)?.sandboxes;
+      if (!Array.isArray(boxes)) throw new Error("`boat list` didn't list boxes");
+      // The server filters; each is checked again all the same.
+      return boxes.flatMap((b: { id?: unknown }) =>
+        typeof b?.id === "string" && labels(b)[JOB_TAG] === job ? [b.id] : [],
+      );
+    },
+    async info(box) {
+      const said = await cli(["info", box]);
+      if (notFound(said)) return null;
+      if (said.code !== 0) throw failure("info", said);
+      const got = last(said.out)?.sandbox as { state?: unknown } | undefined;
+      const tag = labels(got)[JOB_TAG];
+      const state = typeof got?.state === "string" ? got.state : "unknown";
+      return typeof tag === "string" ? { job: tag, state } : { state };
+    },
+    async push(box, folder, into) {
+      // Through Boat's API a file at a time (`boat push` goes over SSH, with a key of its own made on this machine).
+      const made = await cli(["files", "mkdir", box, into]);
+      if (notFound(made)) throw new NoBox(`no box ${box}`);
+      if (made.code !== 0) throw failure("files mkdir", made);
+      for (const name of readdirSync(folder)) {
+        const said = await cli(["files", "put", box, join(folder, name), `${into}/${name}`]);
+        if (notFound(said)) throw new NoBox(`no box ${box}`);
+        if (said.code !== 0) throw failure("files put", said);
+      }
+    },
+    async run(box, script) {
+      const said = await cli(["exec", box, "--timeout", "60", "--", script]);
+      if (notFound(said)) throw new NoBox(`no box ${box}`);
+      const answer = last(said.out);
+      if (typeof answer?.exitCode !== "number") throw failure("exec", said);
+      return { code: answer.exitCode, out: typeof answer.stdout === "string" ? answer.stdout : "" };
+    },
+    async start(box, command) {
+      const said = await cli(["exec", box, "--detach", "--", command]);
+      if (notFound(said)) throw new NoBox(`no box ${box}`);
+      if (said.code !== 0) throw failure("exec --detach", said);
+    },
+    async pull(box, file, to) {
+      const said = await cli(["files", "get", box, file, to]);
+      if (said.code === 0) return true;
+      // A box that isn't there says `not_found`; a file that isn't, a 404 in its message.
+      if (notFound(said) || / 404 /.test(String(last(said.out)?.error ?? ""))) return false;
+      throw failure("files get", said);
+    },
+    async remove(box) {
+      const said = await cli(["delete", box, "--yes"]);
+      if (said.code !== 0 && !notFound(said)) throw failure("delete", said);
+    },
+    async keep(box, lifetime) {
+      const said = await cli(["extend", box, "--ttl", String(seconds(lifetime))]);
+      if (notFound(said)) throw new NoBox(`no box ${box}`);
+      if (said.code !== 0) throw failure("extend", said);
+    },
+  };
+}
+
+/** Boat's boxes as a target: as many at once as its plan runs (`activeSandboxes`; two on the trial). */
+export class BoatTarget extends BoxTarget {
+  constructor(options: Omit<BoxTargetOptions, "name" | "provider" | "systems" | "dir">) {
+    super({
+      deleteAfter: BOAT_LIFETIME,
+      ...options,
+      name: BOAT,
+      provider: "Boat",
+      systems: BOAT_SYSTEMS,
+      dir: BOAT_DIR,
+    });
+  }
+}
+
+/** The Boat target of an agent: `boat` found on its `PATH` (or where its installer puts it), never updating itself. */
+export function boatTarget({
+  env,
+  version,
+  mirrors,
+}: {
+  env: Readonly<Record<string, string | undefined>>;
+  version: string;
+  mirrors: string;
+}): BoatTarget {
+  const exec = execWith(boatPath(env), CLI_MS, { BOAT_NO_UPDATE: "1" });
+  const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
+  return new BoatTarget({ boxes: boatCli(exec), commits: mirrorCommits(mirrors, git), version });
+}

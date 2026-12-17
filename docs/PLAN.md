@@ -735,6 +735,29 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   that finds no room then fails. A run is at most 120 minutes, as on GitHub's machines: the watchdog stops it then,
   and it fails.
 
+### Boat's boxes (`boat`, TOW-34)
+
+The third cloud target, and the second of boxes: a job there gets a new [Boat](https://boat.dev) box (a Linux VM,
+Ubuntu 24.04 on x86-64, 4 vCPU and 8 GB), deleted when it ends. What runs a job on a box of its own is the same for
+every provider of boxes (`src/boxes.ts`): the commit as a bundle from the agent's mirror, the script and its watchdog,
+the job tag, how a job is followed, canceled and abandoned, and the room from the plan, as Instabox's boxes say
+above. A provider gives its CLI's client (`Boxes`), its folder on the box and its systems. Boat's differs in:
+
+- **The agent has it** with `"targets": ["github", "boat"]` in `config.json` (or `TOWERLINE_TARGETS`); a job goes
+  there when its settings list `boat` (`TOWERLINE_TARGET=boat`, `on: { boat: … }`).
+- **Credentials are the machine's**: the `boat` CLI and its user's own sign-in (`boat login`), never updating itself
+  (`BOAT_NO_UPDATE=1`), looked for in `PATH` and `~/.local/bin`. Availability is `boat limits` answering.
+- **A box has none of its user's stored secrets and no snapshots** (`--no-env --no-snapshots`): no repository,
+  credential or environment of the account goes to it, and stopping it erases it. Files go through Boat's API (`files
+  put`), not `boat push`, which uses SSH with a key it makes on the machine.
+- **Each box is labeled with its job** (`towerline-job`), and only a box with that label is ever deleted.
+- **A box lives only as long as it is kept**: it is made with a 10-minute lifetime (`--ttl`), which the agent gives it
+  again every minute while it asks after the job (`extend`, `Boxes.keep`). An agent that stops or crashes leaves its
+  box at most 10 minutes; then Boat erases it. So there is no delete time to cover the longest run: a run is at most
+  120 minutes, as everywhere, by the script's watchdog.
+- **As many boxes at once as its plan runs** (`currentLimits.activeSandboxes` in `boat limits`: two on the trial).
+  Boat also limits how many boxes start a minute, an hour and a day; a start past one fails.
+
 ### Pull requests (TOW-10)
 
 A push by an outside contributor never goes through a hook with Towerline. A project that wants their pull requests

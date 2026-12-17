@@ -53,6 +53,11 @@ export interface Boxes {
   pull(box: string, file: string, to: string): Promise<boolean>;
   /** Deletes a box; one that isn't there is gone already. */
   remove(box: string): Promise<void>;
+  /**
+   * Gives a box `lifetime` more from now: a provider whose boxes live only as long as they are kept has it, and
+   * `deleteAfter` is then their lifetime (an agent that stops asking leaves its boxes only that long).
+   */
+  keep?(box: string, lifetime: string): Promise<void>;
 }
 
 /** A job's commit, as a git bundle a box can read without any credential. */
@@ -249,9 +254,12 @@ export interface BoxTargetOptions {
   room?: number;
   /**
    * When a box is deleted whatever happens: past a job's run limit (120 minutes, which the box keeps) and its setup.
-   * Only the last word: the agent deletes its boxes, and a box no agent asks after powers off.
+   * Only the last word: the agent deletes its boxes, and a box no agent asks after powers off. With boxes that are
+   * kept (`Boxes.keep`), how long one lives past the last time it was kept.
    */
   deleteAfter?: string;
+  /** How often a running job's box is kept, at most (`Boxes.keep`): it is when its job is asked after. */
+  keepEveryMs?: number;
   /** How long a start waits for its commit to reach its repository's remote (a push in progress), and how often. */
   pushWaitMs?: number;
   pushPollMs?: number;
@@ -284,12 +292,15 @@ export class BoxTarget implements Target {
   readonly #most: number;
   #room = 1;
   readonly #deleteAfter: string;
+  readonly #keepEveryMs: number;
   readonly #pushWaitMs: number;
   readonly #pushPollMs: number;
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
   #why: string | undefined = "not checked yet";
   readonly #ended = new Map<string, Ended>();
+  /** When each running job's box was last kept. */
+  readonly #kept = new Map<string, number>();
 
   constructor({
     name,
@@ -301,6 +312,7 @@ export class BoxTarget implements Target {
     version,
     room = Number.POSITIVE_INFINITY,
     deleteAfter = "130m",
+    keepEveryMs = 60_000,
     pushWaitMs = 10 * 60_000,
     pushPollMs = 5_000,
     now = Date.now,
@@ -315,6 +327,7 @@ export class BoxTarget implements Target {
     this.#version = version;
     this.#most = room;
     this.#deleteAfter = deleteAfter;
+    this.#keepEveryMs = keepEveryMs;
     this.#pushWaitMs = pushWaitMs;
     this.#pushPollMs = pushPollMs;
     this.#now = now;
@@ -382,6 +395,8 @@ export class BoxTarget implements Target {
       }
       try {
         await this.#boxes.push(box, staged, this.#dir);
+        // A box that lives only as long as it is kept is kept once its files are there (a large commit takes a while).
+        await this.#keep(box, job.id);
         await this.#boxes.start(box, `bash ${this.#dir}/job.sh`);
       } catch (error) {
         await this.#remove(box, job.id).catch(() => {});
@@ -411,7 +426,10 @@ export class BoxTarget implements Target {
         return this.status(job);
       }
       const word = said.out.trim();
-      if (word === "running") return { state: "running" };
+      if (word === "running") {
+        await this.#keep(box, job.id);
+        return { state: "running" };
+      }
       if (word !== "done" && word !== "gone") {
         throw new Error(`its box didn't say how it is (exit ${said.code}): ${word.slice(0, 200)}`);
       }
@@ -483,8 +501,26 @@ export class BoxTarget implements Target {
     }
   }
 
+  /**
+   * Keeps a running job's box (`Boxes.keep`), at most every `keepEveryMs`. One that can't be kept now is kept at a later
+   * ask: its lifetime outlasts a few.
+   */
+  async #keep(box: string, job: string): Promise<void> {
+    const keep = this.#boxes.keep;
+    if (keep === undefined) return;
+    const now = this.#now();
+    if (now - (this.#kept.get(job) ?? Number.NEGATIVE_INFINITY) < this.#keepEveryMs) return;
+    try {
+      await keep.call(this.#boxes, box, this.#deleteAfter);
+      this.#kept.set(job, now);
+    } catch {
+      // Asked again at the next ask.
+    }
+  }
+
   /** Deletes a job's box: only one tagged with that job (a box someone else made is never touched). */
   async #remove(box: string, job: string): Promise<void> {
+    this.#kept.delete(job);
     const info = await this.#boxes.info(box);
     if (info === null) return;
     if (info.job !== job) throw new Error(`box ${box} isn't job ${job}'s: left as it is`);
