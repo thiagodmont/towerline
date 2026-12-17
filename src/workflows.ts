@@ -340,16 +340,16 @@ export function toolsOf(
       return valueOf(token, { ...scope, contexts: { ...scope.contexts, env } });
     } catch {
       // Read where it runs: its step runner says what it found.
-      return null;
+      return undefined;
     }
   };
-  // An env entry by entry: one that can't be read drops itself only.
+  // An env entry by entry: one that can't be read drops itself only (one that reads null is "", as its steps see it).
   const readEnv = (token: TemplateToken | undefined, env: Record<string, string>) => {
     const out: Record<string, string> = {};
     if (token === undefined || !isMapping(token)) return out;
     for (const { key, value } of token) {
-      const said = isString(key) ? read(value, env) : null;
-      if (isString(key) && said !== null) out[key.value] = text(said);
+      const said = isString(key) ? read(value, env) : undefined;
+      if (isString(key) && said !== undefined) out[key.value] = text(said);
     }
     return out;
   };
@@ -363,7 +363,8 @@ export function toolsOf(
     const marked = { ...jobEnv, TOWERLINE: "1" };
     const stepEnv = { ...jobEnv, ...readEnv(field(step, "env"), marked), ...settingsEnv, TOWERLINE: "1" };
     const inputs = read(field(step, "with"), stepEnv);
-    const given = inputs !== null && typeof inputs === "object" && !Array.isArray(inputs) ? inputs : {};
+    const given =
+      inputs !== undefined && inputs !== null && typeof inputs === "object" && !Array.isArray(inputs) ? inputs : {};
     const said = (key: string | undefined) => (key === undefined || !given[key] ? undefined : text(given[key]));
     const version = (use.version ?? []).map(said).find((v) => v !== undefined);
     const file = said(use.versionFile);

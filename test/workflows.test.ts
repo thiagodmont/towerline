@@ -294,6 +294,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BUN: \${{ matrix.node || 1 }}.1
+      EMPTY: \${{ null }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -326,11 +327,16 @@ jobs:
         with:
           deno-version: \${{ env.FROM_SETTINGS }}-\${{ env.MARK }}-\${{ env.TOWERLINE }}
       - uses: acme/setup-thing@v1
+        with:
+          thing-version: \${{ contains(toJSON(env), 'EMPTY') }}
       - run: echo
 `,
     );
     const job = jobOf("ci/build");
-    const table = { ...ACTIONS, "acme/setup-thing": { kind: "tool" as const, tool: "thing" } };
+    const table = {
+      ...ACTIONS,
+      "acme/setup-thing": { kind: "tool" as const, tool: "thing", version: ["thing-version"] },
+    };
     // The env its steps see: the workflow's, the job's, the settings', the step's; a matrix value over it.
     expect(toolsOf(job, table, scope({ matrix: { node: 24 } }), { FROM_SETTINGS: "2.1" })).toEqual({
       node: { version: "24" },
@@ -342,7 +348,8 @@ jobs:
       cargo: { toolchain: "nightly" },
       // The settings' env over the step's, `TOWERLINE=1` over both; an entry that can't be read drops only itself.
       deno: { version: "2.1-1-1" },
-      thing: {},
+      // An entry that reads null is there, empty, as its steps see it.
+      thing: { version: "true" },
     });
     expect(toolsOf(job, table, scope({ matrix: {} })).node).toEqual({ version: "20" });
     expect(toolsOf(job, table, scope({ matrix: {} })).bun).toEqual({ version: "1.1" });
