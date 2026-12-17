@@ -1,0 +1,33 @@
+site/scripts/deploy.sh
+  s_add769891730b7::t_b7ee0d1aeee014 1-16
+site/package.json
+  s_add769891730b7::t_b7ee0d1aeee014 13
+.towerline/towerline.yml
+  s_add769891730b7::t_b7ee0d1aeee014 22-23,28-29
+site/app/(home)/page.tsx
+  s_add769891730b7::t_d56ebf6ae5ef4a 264-265
+site/app/docs/[[...slug]]/page.tsx
+  s_add769891730b7::t_d56ebf6ae5ef4a 59
+site/wrangler.jsonc
+  s_add769891730b7::t_b7ee0d1aeee014 3,7
+.github/dependabot.yml
+  s_add769891730b7::t_b7ee0d1aeee014 12-18
+site/public/_headers
+  s_add769891730b7::t_c9604d82ea11c6 9-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c59a29cad3e9b860fa2b2cf1a7753b9950fcbfd7",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
