@@ -8,7 +8,7 @@ GitHub's machines, the first cloud target: a workflow job whose settings list `g
 repository's copy of `.github/workflows/towerline.yml` (or the file `dispatcher:` names), with the agent's `gh` login
 or a token in its environment; the agent follows it and keeps its log, and with `--report` sets its status on the
 commit as a local job's. With `pull_request` on in that dispatcher, pull requests from forks and bots (or every one:
-`pull_requests: all`) run their `github` jobs on GitHub's machines.
+`pull_requests: all`) run their `github` jobs that can run there on GitHub's machines (below: what can't).
 
 Upgrading from 0.8.0: the agent restarts into the new version on its own once nothing runs or waits (if it says it
 is another version than the CLI, `towerline agent restart`). It checks GitHub as it starts: `TOWERLINE_TARGETS=` in
