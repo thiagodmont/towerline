@@ -577,7 +577,8 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
 
 - **Its run sends the recipe**: with a workflow job whose targets aren't only `local`, `towerline run` sends `steps`:
   what `towerline steps` runs there (the job, its matrix entry, its contexts, without this machine's folder, user or
-  result path), its `runs-on` as labels, and the tools to set up.
+  result path) and its `runs-on` as labels; the tools to set up come with the GitHub target. A target that says it
+  passed without how its steps ended (`{ result, outputs }`) fails it: its outputs are unknown.
 - **The agent starts it, and no pass waits for that**: the job is `running` (holding its room and locks) while the
   provider is asked; this machine's jobs start meanwhile. Its run is then told where it runs (`started`, `remote`).
   A start that fails fails the job, saying why; it is never asked again (it may have started there).

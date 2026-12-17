@@ -1054,6 +1054,50 @@ describe("a workflow job on a target that runs it itself", () => {
     expect(target.started).toHaveLength(1);
   });
 
+  it("goes there while it has room, and runs here once it hasn't", async () => {
+    const target = new FakeTarget("cloud", 1);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings("jobs:\n  ci/broken: { targets: [cloud] }\n  ci/test: { targets: [cloud, local] }\n");
+    const { sys } = machine();
+    const full = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    // The target is full: its entries run here, through their run, which writes their result.
+    const ran = await towerline(sys, "run", "--job", "ci/test");
+    expect(ran.code).toBe(0);
+    expect(readFileSync(join(repo, "ran-2"), "utf8")).toBe("workflow_dispatch yes 1/2\n");
+    target.end(there.id, { state: "failed", exitCode: 4, result: { result: "failure", outputs: {} } });
+    expect((await full).code).toBe(4);
+    expect(agent.queue.list().map((j) => [j.name, j.target])).toEqual([
+      ["ci/broken", "cloud"],
+      ["ci/changes", "local"],
+      ["ci/test (1)", "local"],
+      ["ci/test (2)", "local"],
+    ]);
+    // With room, it goes there first.
+    const again = towerline(sys, "run", "--job", "ci/test");
+    const first = await started(target, 2);
+    expect(first.name).toBe("ci/test (1)");
+    target.end(first.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } });
+    const second = await started(target, 3);
+    target.end(second.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } });
+    expect((await again).code).toBe(0);
+  });
+
+  it("fails when it passed there without saying how its steps ended", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    target.end(there.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: { n: 1 } } });
+    const done = await ran;
+    expect(done.code).toBe(RUN_EXIT.failed);
+    expect(done.err).toContain("towerline run: `cloud` didn't say how its steps ended: it counts as failed\n");
+  });
+
   it("isn't for a command: those run here", async () => {
     agent = startAgent({ dir: home, targets: [new FakeTarget()] });
     const { sys } = machine();

@@ -1,4 +1,4 @@
-import type { Job, Target } from "./model.ts";
+import { type Job, type Target, takes } from "./model.ts";
 
 /** A job the scheduler starts, and where. */
 export interface Start {
@@ -71,7 +71,7 @@ export function schedule(jobs: readonly Job[], targets: readonly Target[]): Star
     }
     const candidates = job.targets.flatMap((name) => {
       const target = byName.get(name);
-      return target !== undefined && !held.has(name) && target.fits(job) ? [target] : [];
+      return target !== undefined && !held.has(name) && takes(target, job) && target.fits(job) ? [target] : [];
     });
     const target = candidates.find((t) => t.hasRoom(job, running.get(t.name) ?? []));
     // Its locks are its own from here: taken to run with, or reserved while it waits for a slot.

@@ -80,7 +80,10 @@ describe("a target that runs its jobs itself", () => {
     });
     const ended = q.get(job.id);
     expect(ended?.log).not.toBeNull();
-    expect(readFileSync(ended?.log as string, "utf8")).toBe("hi\n");
+    // Where it ran, from when it started (what `towerline logs` shows meanwhile), then its log there.
+    expect(readFileSync(ended?.log as string, "utf8")).toBe(
+      `towerline: it runs on \`cloud\`: https://cloud.example/runs/${job.id}; its log comes here when it ends\nhi\n`,
+    );
     expect(q.empty()).toBe(true);
     await q.close();
   });
@@ -113,6 +116,18 @@ describe("a target that runs its jobs itself", () => {
       () => new Queue(new Store(":memory:"), { targets: [new FakeTarget("cloud"), new FakeTarget("cloud")] }),
     ).toThrow("two targets are called `cloud`");
     expect(q.targets()).toEqual([{ name: "local", slots: 1 }, { name: "cloud" }]);
+  });
+
+  it("gives a command that may also run here this machine's slot, never the target's", async () => {
+    const { q, target } = queue();
+    const { steps: _, ...command } = request;
+    const r = run();
+    q.submit({ ...command, targets: ["cloud", "local"] }, r.listen);
+    await until(() => r.kinds().includes("started"));
+    expect(r.last()).toMatchObject({ event: "started", job: { target: "local" } });
+    expect(r.last()).not.toHaveProperty("remote");
+    expect(target.started).toEqual([]);
+    await q.close();
   });
 
   it("fails a job it couldn't start, saying why, and never asks again", async () => {
@@ -203,13 +218,14 @@ describe("a target that runs its jobs itself", () => {
     q.submit(request, next.listen);
     target.cancelError = new Error("not yet");
     q.leave(job.id);
-    // Asked once: a second leave (or the retry of one) doesn't ask again.
+    // A second leave (the retry of one) doesn't ask again.
     q.leave(job.id);
-    await until(() => errors.length > 0);
-    expect(target.canceled).toEqual([job.id]);
+    await until(() => target.canceled.length >= 3);
+    // Asked again as it is followed, and said once.
+    expect(errors).toEqual([`couldn't stop job \`${job.id}\` on \`cloud\`: not yet`]);
     expect(q.get(job.id)?.state).toBe("running");
-    expect(next.kinds()).toEqual(["queued"]);
-    target.end(job.id, { state: "canceled", exitCode: null });
+    expect(next.kinds()).not.toContain("started");
+    target.cancelError = undefined;
     await until(() => next.kinds().includes("started"));
     expect(q.get(job.id)?.state).toBe("canceled");
     // Its run left: it hears nothing more.

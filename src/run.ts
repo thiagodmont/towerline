@@ -837,8 +837,12 @@ async function followThere(
   // Its log, when its target had one: what its command said there.
   if (done.log !== null && existsSync(done.log)) io.out(readFileSync(done.log, "utf8"));
   if (ended.why !== undefined) io.err(`towerline run: ${ended.why}\n`);
-  if (options.steps !== undefined && ended.result !== undefined) {
+  if (options.steps !== undefined && isStepsResult(ended.result)) {
     writeFileSync(options.steps.result, JSON.stringify(ended.result), { mode: 0o600 });
+  } else if (options.steps !== undefined && (done.state === "passed" || done.state === "failed")) {
+    // It ran, but how its steps ended didn't come back: its outputs are unknown, so it can't have passed.
+    io.err(`towerline run: \`${job.target}\` didn't say how its steps ended: it counts as failed\n`);
+    if (done.state === "passed") return RUN_EXIT.failed;
   }
   switch (done.state) {
     case "passed":
@@ -853,6 +857,20 @@ async function followThere(
       io.err(`towerline run: its job on \`${job.target}\` is ${done.state}\n`);
       return RUN_EXIT.failed;
   }
+}
+
+/** Whether a target's word on a workflow job is what its step runner writes: `{ result, outputs }`. */
+function isStepsResult(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const { result, outputs } = value as { result?: unknown; outputs?: unknown };
+  return (
+    typeof result === "string" &&
+    ["success", "failure", "cancelled", "skipped"].includes(result) &&
+    typeof outputs === "object" &&
+    outputs !== null &&
+    !Array.isArray(outputs) &&
+    Object.values(outputs).every((v) => typeof v === "string")
+  );
 }
 
 /** Runs the command of a job that has its slot, then reports how it ended. Its exit code is the run's. */

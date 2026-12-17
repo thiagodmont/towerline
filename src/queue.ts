@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import type { Ahead, Event, LockAhead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import { logOf, pruneLogs } from "./logs.ts";
@@ -60,6 +60,8 @@ export class Queue {
   readonly #dispatching = new Set<string>();
   /** The jobs whose end the queue is keeping (their log, then their state): each is ended once. */
   readonly #finishing = new Set<string>();
+  /** The jobs a target couldn't stop, when asked: asked again each time they are followed, said once. */
+  readonly #unstopped = new Set<string>();
   /** The jobs whose target couldn't say how they are doing, last time it was asked: said once, until it can. */
   readonly #unanswered = new Set<string>();
   /** How often the jobs that targets run themselves are asked after, while there are some. */
@@ -338,8 +340,12 @@ export class Queue {
     if (job.remote === undefined) return;
     try {
       await target.cancel(job);
+      this.#unstopped.delete(job.id);
     } catch (error) {
-      this.#onError(new Error(`couldn't stop job \`${job.id}\` on \`${target.name}\`: ${message(error)}`));
+      if (!this.#unstopped.has(job.id)) {
+        this.#onError(new Error(`couldn't stop job \`${job.id}\` on \`${target.name}\`: ${message(error)}`));
+      }
+      this.#unstopped.add(job.id);
       if (rethrow) throw error;
     }
   }
@@ -511,7 +517,9 @@ export class Queue {
     );
     this.#told.delete(job.id);
     this.#dispatching.add(job.id);
-    void this.#dispatch(target, running).finally(() => this.#dispatching.delete(job.id));
+    void this.#dispatch(target, running)
+      .catch(this.#onError)
+      .finally(() => this.#dispatching.delete(job.id));
   }
 
   /**
@@ -542,9 +550,23 @@ export class Queue {
       await this.#finish(target, job, { state: "lost", exitCode: null });
       return;
     }
+    if (started.log !== null) {
+      // What `towerline logs` shows until it ends: where it runs. Its log there is added then.
+      const where = remote.url === undefined ? "" : `: ${remote.url}`;
+      this.#write(started, `towerline: it runs on \`${target.name}\`${where}; its log comes here when it ends\n`);
+    }
     if (this.#canceling.has(job.id)) await this.#stopThere(target, started);
     this.#listeners.get(job.id)?.({ event: "started", job: started, remote: true });
     this.#startFollowing();
+  }
+
+  /** Adds to the log of a job a target runs: what fails is said, and costs the log only. */
+  #write(job: Job, text: string): void {
+    try {
+      appendFileSync(job.log as string, text, { mode: 0o600 });
+    } catch (error) {
+      this.#onError(new Error(`couldn't keep the log of job \`${job.id}\`: ${message(error)}`));
+    }
   }
 
   /** Asks after the jobs that targets run themselves, every `followMs`, while there are some. */
@@ -580,6 +602,8 @@ export class Queue {
     if (this.#dispatching.has(job.id) || this.#finishing.has(job.id)) return;
     // Started, but where wasn't kept: nothing can be asked.
     if (job.remote === undefined) return this.#finish(target, job, { state: "lost", exitCode: null });
+    // Asked to stop, and the target couldn't: asked again.
+    if (this.#canceling.has(job.id) && this.#unstopped.has(job.id)) await this.#stopThere(target, job);
     let status: Status;
     try {
       status = await target.status(job);
@@ -612,13 +636,8 @@ export class Queue {
             new Error(`couldn't read the log of job \`${job.id}\` on \`${target.name}\`: ${message(error)}`),
           );
         }
-        if (text !== null || why !== undefined) {
-          try {
-            writeFileSync(job.log, why === undefined ? (text as string) : `towerline: ${why}\n`, { mode: 0o600 });
-          } catch (error) {
-            this.#onError(new Error(`couldn't keep the log of job \`${job.id}\`: ${message(error)}`));
-          }
-        }
+        if (text !== null || why !== undefined)
+          this.#write(job, why === undefined ? (text as string) : `towerline: ${why}\n`);
       }
       const canceled = this.#canceling.has(job.id);
       let ended: Job;
@@ -636,6 +655,7 @@ export class Queue {
       this.#canceling.delete(job.id);
       this.#replacing.delete(job.id);
       this.#unanswered.delete(job.id);
+      this.#unstopped.delete(job.id);
       this.#listeners.get(job.id)?.({
         event: "ended",
         job: ended,

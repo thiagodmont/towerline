@@ -265,6 +265,11 @@ export function lockList(names: readonly string[]): string[] {
   return [...new Set(names)].sort();
 }
 
+/** Whether a target takes a job: one that runs jobs itself, only a workflow job (with its `steps`). */
+export function takes(target: Pick<Target, "runsJobs">, job: Pick<JobRequest, "steps">): boolean {
+  return target.runsJobs !== true || job.steps !== undefined;
+}
+
 /** Why a request can't be queued, or nothing when it can. */
 export function invalid(request: JobRequest, targets: readonly Target[]): string | undefined {
   if (!request.project.trim()) return "a job needs a project";
@@ -279,14 +284,14 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
   if (request.targets.length === 0) return "a job needs at least one target";
   if (new Set(request.targets).size !== request.targets.length) return "a job lists a target twice";
   for (const name of request.targets) {
-    const target = targets.find((t) => t.name === name);
-    if (target === undefined) return `no target is called \`${name}\``;
-    // A command is its run's to run, here: a target that runs jobs itself takes workflow jobs only.
-    if (target.runsJobs === true && request.steps === undefined) {
-      return `\`${name}\` runs workflow jobs only (\`towerline run --job\`), not a command`;
-    }
+    if (!targets.some((t) => t.name === name)) return `no target is called \`${name}\``;
   }
-  if (!request.targets.some((name) => targets.find((t) => t.name === name)?.fits(request))) {
+  // A command is its run's to run, here: a target that runs jobs itself takes workflow jobs only (`takes`).
+  const takers = request.targets.filter((name) => takes(targets.find((t) => t.name === name) as Target, request));
+  if (takers.length === 0) {
+    return `\`${request.targets[0]}\` runs workflow jobs only (\`towerline run --job\`), not a command`;
+  }
+  if (!takers.some((name) => targets.find((t) => t.name === name)?.fits(request))) {
     return `no target it lists has room for a job of weight ${request.weight}`;
   }
   return undefined;
