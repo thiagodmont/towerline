@@ -94,16 +94,19 @@ describe("GitHub's API", () => {
     const api = ghApi(async (command) => {
       calls.push([...command]);
       if (command[1] === "auth") return { code: 0, out: "" };
+      if (command[2] === "--help") return { code: 0, out: "Flags:\n  --allow-escape-sequences   Allow printing" };
       return { code: 1, out: 'HTTP/2.0 422 Unprocessable Entity\r\nX-A: b\r\n\r\n{"message":"no"}' };
     });
     expect(
       await api.request("POST", "repos/a/b/x", { ref: "main", flag: true, inputs: { a: "1", spec: "@x" } }),
     ).toEqual({ status: 422, body: '{"message":"no"}' });
-    // Strings as they are (`-f`, never `@file`), booleans as booleans, inputs one level down.
-    expect(calls[0]).toEqual([
+    // Strings as they are (`-f`, never `@file`), booleans as booleans, inputs one level down; a log's colors allowed.
+    expect(calls[0]).toEqual(["gh", "api", "--help"]);
+    expect(calls[1]).toEqual([
       "gh",
       "api",
       "--include",
+      "--allow-escape-sequences",
       "--method",
       "POST",
       "repos/a/b/x",
@@ -117,6 +120,15 @@ describe("GitHub's API", () => {
       "inputs[spec]=@x",
     ]);
     expect(await api.ready()).toBeUndefined();
+    // Asked once; a `gh` that doesn't know the flag isn't given it.
+    await api.request("GET", "x");
+    expect(calls.filter((c) => c[2] === "--help")).toHaveLength(1);
+    const older: string[][] = [];
+    await ghApi(async (command) => {
+      older.push([...command]);
+      return { code: 0, out: command[2] === "--help" ? "Flags:\n  --cache duration" : "HTTP/2.0 200 OK\r\n\r\n{}" };
+    }).request("GET", "x");
+    expect(older[1]).toEqual(["gh", "api", "--include", "--method", "GET", "x"]);
   });
 
   it("says when `gh` isn't there, isn't logged in, or said nothing", async () => {
