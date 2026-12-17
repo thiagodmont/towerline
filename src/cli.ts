@@ -2,7 +2,6 @@ import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, report } from "./commands.ts";
-import { type GitHubApi, GitHubTarget, githubApi } from "./github.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
@@ -10,10 +9,11 @@ import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
-import { cloudTargetNames, GITHUB } from "./routing.ts";
+import { cloudTargetNames } from "./routing.ts";
 import { run } from "./run.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
+import { CLOUD_TARGETS, type CloudTargetKind, cloudTargetKind } from "./targets.ts";
 import { VERSION } from "./version.ts";
 
 /** Where a command writes: results to `out`, messages to `err`. */
@@ -145,20 +145,20 @@ const CHECK_MS = 5000;
 export async function cloudTargets(
   env: System["env"],
   io: Io,
-  apiFor: (env: System["env"]) => GitHubApi = githubApi,
+  kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
 ): Promise<Target[]> {
-  const names = cloudTargetNames(env);
   const targets: Target[] = [];
-  for (const name of names) {
-    if (name !== GITHUB) {
+  for (const name of cloudTargetNames(env)) {
+    const kind = cloudTargetKind(name, kinds);
+    if (kind === undefined) {
       io.err(`towerline agent: no target is called \`${name}\` (TOWERLINE_TARGETS): left out\n`);
       continue;
     }
-    const github = new GitHubTarget({ api: apiFor(env), version: VERSION });
-    await Promise.race([github.check(), Bun.sleep(CHECK_MS)]);
-    const why = github.unavailable();
+    const target = kind.make(env, VERSION);
+    await Promise.race([target.check?.(), Bun.sleep(CHECK_MS)]);
+    const why = target.unavailable?.();
     if (why !== undefined) io.err(`towerline agent: \`${name}\` can't run jobs now: ${why}\n`);
-    targets.push(github);
+    targets.push(target);
   }
   return targets;
 }

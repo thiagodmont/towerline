@@ -3,6 +3,7 @@ import type { Event } from "../src/api.ts";
 import { cloudTargets } from "../src/cli.ts";
 import {
   type Answer,
+  GITHUB_SYSTEMS,
   type GitHubApi,
   GitHubTarget,
   ghApi,
@@ -481,7 +482,13 @@ describe("the agent's targets", () => {
     expect(said).toBe("towerline agent: no target is called `nope` (TOWERLINE_TARGETS): left out\n");
     said = "";
     // One that can't run jobs now is there all the same, and said.
-    const [github] = await cloudTargets({}, io, () => fakeApi({}, "`gh` isn't installed").api);
+    const kinds = {
+      github: {
+        systems: GITHUB_SYSTEMS,
+        make: () => new GitHubTarget({ api: fakeApi({}, "`gh` isn't installed").api, version: "1" }),
+      },
+    };
+    const [github] = await cloudTargets({}, io, kinds);
     expect(github?.name).toBe("github");
     expect(said).toContain("towerline agent: `github` can't run jobs now: `gh` isn't installed");
   });
