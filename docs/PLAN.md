@@ -589,7 +589,8 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
 - **Canceling it stops it there** (`towerline cancel`, `--replace`), and it ends `canceled` once the target says it
   stopped. **A run that leaves** (Ctrl-C) does the same: the job holds its room and locks until the target says so.
 - **An agent that stops** while such jobs run stops them there and ends them `lost`: no run is left to hear how they
-  end. Stopped (SIGTERM, `agent stop`), it does so as it goes; after a crash, when it starts again.
+  end. Stopped (SIGTERM), it does so as it goes, asking again for up to 10 seconds; after a crash, when it starts
+  again. One it couldn't stop is said, and ends at its target's own limit (a run's timeout, a box's delete time).
 - **A job that runs only elsewhere runs every matrix entry**: the systems are its targets' to have, not this
   machine's (which entries each target serves comes with the GitHub target).
 

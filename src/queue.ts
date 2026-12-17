@@ -60,6 +60,8 @@ export class Queue {
   readonly #dispatching = new Set<string>();
   /** The jobs whose end the queue is keeping (their log, then their state): each is ended once. */
   readonly #finishing = new Set<string>();
+  /** Why each job a target couldn't start didn't, until its end is kept. */
+  readonly #unstarted = new Map<string, string>();
   /** The jobs a target couldn't stop, when asked: asked again each time they are followed, said once. */
   readonly #unstopped = new Set<string>();
   /** The jobs whose target couldn't say how they are doing, last time it was asked: said once, until it can. */
@@ -154,27 +156,54 @@ export class Queue {
    * Ends what no one is left for, from before the agent started (`Store.abandon`). A job a target ran itself is stopped
    * there too: no run is left to hear how it ends.
    */
-  recover(): Job[] {
-    return this.#abandon().ended;
+  recover(ms = 60_000): Job[] {
+    const { ended, stopping } = this.#abandon(ms);
+    void Promise.all(stopping);
+    return ended;
   }
 
   /**
    * Ends what no one will be left for, as the agent stops (`recover`): the jobs a target runs itself are stopped there,
-   * waiting up to `ms` for that.
+   * asked again until they are, for up to `ms`.
    */
   async abandon(ms = 10_000): Promise<Job[]> {
-    const { ended, stopping } = this.#abandon();
-    await Promise.race([Promise.all(stopping), Bun.sleep(ms)]);
+    const { ended, stopping } = this.#abandon(ms);
+    await Promise.all(stopping);
     return ended;
   }
 
-  #abandon(): { ended: Job[]; stopping: Promise<void>[] } {
+  #abandon(ms: number): { ended: Job[]; stopping: Promise<void>[] } {
     const ended = this.#store.abandon();
+    const by = Date.now() + ms;
     const stopping = ended.flatMap((job) => {
       const target = this.#targets.find((t) => t.name === job.target);
-      return target?.runsJobs === true && job.remote !== undefined ? [this.#stopThere(target, job)] : [];
+      return target?.runsJobs === true && job.remote !== undefined ? [this.#stopBy(target, job, by)] : [];
     });
     return { ended, stopping };
+  }
+
+  /**
+   * Stops a job there that no one will follow, asking again each second until it is stopped or `by` comes: then what
+   * stopped it is said, and the target's own limits are all that end it there.
+   */
+  async #stopBy(target: Target, job: Job, by: number): Promise<void> {
+    for (;;) {
+      try {
+        const ms = Math.max(1, Math.min(this.#askMs, by - Date.now()));
+        await within(target.cancel(job), ms, `\`${target.name}\` didn't answer`);
+        return;
+      } catch (error) {
+        if (Date.now() + RETRY_STOP_MS >= by) {
+          this.#onError(
+            new Error(
+              `couldn't stop job \`${job.id}\` on \`${target.name}\`, which may run it still: ${message(error)}`,
+            ),
+          );
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, RETRY_STOP_MS).unref?.());
+      }
+    }
   }
 
   /** Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. */
@@ -358,7 +387,7 @@ export class Queue {
   async #stopThere(target: Target, job: Job, rethrow = false): Promise<void> {
     if (job.remote === undefined) return;
     try {
-      await target.cancel(job);
+      await within(target.cancel(job), this.#askMs, `\`${target.name}\` didn't answer`);
       this.#unstopped.delete(job.id);
     } catch (error) {
       if (!this.#unstopped.has(job.id)) {
@@ -552,12 +581,10 @@ export class Queue {
     try {
       ({ remote } = await target.start(job));
     } catch (error) {
-      await this.#finish(
-        target,
-        job,
-        { state: "failed", exitCode: null },
-        `it couldn't start on \`${target.name}\`: ${message(error)}`,
-      );
+      const why = `it couldn't start on \`${target.name}\`: ${message(error)}`;
+      // Kept until its end is: a poll that ends it later (the store failed) ends it the same.
+      this.#unstarted.set(job.id, why);
+      await this.#finish(target, job, { state: "failed", exitCode: null }, why);
       return;
     }
     let started = job;
@@ -621,8 +648,13 @@ export class Queue {
 
   async #ask(target: Target, job: Job): Promise<void> {
     if (this.#dispatching.has(job.id) || this.#finishing.has(job.id)) return;
-    // Started, but where wasn't kept: nothing can be asked.
-    if (job.remote === undefined) return this.#finish(target, job, { state: "lost", exitCode: null });
+    // Not started there, or where wasn't kept: nothing can be asked.
+    if (job.remote === undefined) {
+      const why = this.#unstarted.get(job.id);
+      return why === undefined
+        ? this.#finish(target, job, { state: "lost", exitCode: null })
+        : this.#finish(target, job, { state: "failed", exitCode: null }, why);
+    }
     // Asked to stop, and the target couldn't: asked again.
     if (this.#canceling.has(job.id) && this.#unstopped.has(job.id)) await this.#stopThere(target, job);
     let status: Status;
@@ -652,7 +684,10 @@ export class Queue {
       if (job.log !== null) {
         let text: string | null = null;
         try {
-          text = why === undefined && job.remote !== undefined ? await target.logs(job) : null;
+          text =
+            why === undefined && job.remote !== undefined
+              ? await within(target.logs(job), this.#askMs, `\`${target.name}\` didn't answer`)
+              : null;
         } catch (error) {
           this.#onError(
             new Error(`couldn't read the log of job \`${job.id}\` on \`${target.name}\`: ${message(error)}`),
@@ -678,6 +713,7 @@ export class Queue {
       this.#replacing.delete(job.id);
       this.#unanswered.delete(job.id);
       this.#unstopped.delete(job.id);
+      this.#unstarted.delete(job.id);
       this.#listeners.get(job.id)?.({
         event: "ended",
         job: ended,
@@ -735,6 +771,9 @@ function lockAhead(wait: LockWait | undefined): LockAhead | undefined {
   return wait === undefined ? undefined : { name: wait.lock, by: aheadOf(wait.by) };
 }
 
+/** How long a stopping agent waits before it asks a target again to stop a job. */
+const RETRY_STOP_MS = 1000;
+
 /** What `promise` gives, or a failure saying `why` after `ms`. */
 async function within<T>(promise: Promise<T>, ms: number, why: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -743,6 +782,8 @@ async function within<T>(promise: Promise<T>, ms: number, why: string): Promise<
       promise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error(`${why} in ${ms / 1000} s`)), ms);
+        // Never what keeps a stopping agent alive.
+        timer.unref?.();
       }),
     ]);
   } finally {

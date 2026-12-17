@@ -1155,7 +1155,8 @@ describe("a workflow job on a target that runs it itself", () => {
     for (let i = 0; i < 200 && !agent.queue.get(there.id)?.remote; i++) await Bun.sleep(5);
     await agent.stop();
     expect(target.canceled).toEqual([there.id]);
-    expect((await ran).code).not.toBe(0);
+    // Its stream ended without an end: the agent went away.
+    expect((await ran).code).toBe(RUN_EXIT.failed);
     agent = undefined;
   });
 

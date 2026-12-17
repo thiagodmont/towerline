@@ -25,6 +25,8 @@ export class FakeTarget implements Target {
   logsError: Error | undefined;
   /** What asking after a job waits for first: a target that doesn't answer until the test lets it. */
   statusHold: Promise<void> | undefined;
+  /** What reading a log waits for first: a log that never comes, until the test lets it. */
+  logsHold: Promise<void> | undefined;
   /** What a start waits for first: a start that hangs until the test lets it go. */
   hold: Promise<void> | undefined;
   /** Whether a start says where its job runs (`remote`): a target that doesn't is broken. */
@@ -65,6 +67,7 @@ export class FakeTarget implements Target {
   }
 
   async logs(job: Job): Promise<string | null> {
+    await this.logsHold;
     if (this.logsError !== undefined) throw this.logsError;
     return this.logsOf.get(job.id) ?? null;
   }

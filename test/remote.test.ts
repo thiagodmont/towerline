@@ -271,6 +271,50 @@ describe("a target that runs its jobs itself", () => {
     await q.close();
   });
 
+  it("ends a job whose log doesn't come, saying so", async () => {
+    const { q, target } = queue(new FakeTarget(), new Store(":memory:"), 20);
+    const r = run();
+    const job = q.submit(request, r.listen);
+    await until(() => r.kinds().includes("started"));
+    target.logsHold = new Promise(() => {});
+    target.end(job.id, { state: "passed", exitCode: 0 });
+    await until(() => r.kinds().includes("ended"));
+    expect(errors).toEqual([
+      `couldn't read the log of job \`${job.id}\` on \`cloud\`: \`cloud\` didn't answer in 0.02 s`,
+    ]);
+    await q.close();
+  });
+
+  it("asks again to stop what ran there as the agent stops, and says when it couldn't", async () => {
+    const { q, target } = queue();
+    const [a, b] = [run(), run()];
+    const first = q.submit(request, a.listen);
+    const second = q.submit(request, b.listen);
+    await until(() => a.kinds().includes("started") && b.kinds().includes("started"));
+    await q.close();
+    target.cancelError = new Error("HTTP 502");
+    setTimeout(() => {
+      target.cancelError = undefined;
+    }, 1200);
+    const ended = await q.abandon(3000);
+    expect(ended.map((j) => j.state)).toEqual(["lost", "lost"]);
+    // Each asked until it stopped: once failing, then again once the target answered.
+    expect(target.canceled.filter((id) => id === first.id).length).toBeGreaterThanOrEqual(2);
+    expect(target.canceled.filter((id) => id === second.id).length).toBeGreaterThanOrEqual(2);
+    expect(errors).toEqual([]);
+  });
+
+  it("gives up stopping one there once its time is up", async () => {
+    const { q, target } = queue();
+    const r = run();
+    const job = q.submit(request, r.listen);
+    await until(() => r.kinds().includes("started"));
+    await q.close();
+    target.cancelError = new Error("HTTP 502");
+    await q.abandon(500);
+    expect(errors).toEqual([`couldn't stop job \`${job.id}\` on \`cloud\`, which may run it still: HTTP 502`]);
+  });
+
   it("refuses to keep where a job runs once it isn't running", () => {
     const store = new Store(":memory:");
     const job = store.add(request);
