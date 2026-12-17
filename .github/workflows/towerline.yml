@@ -25,7 +25,7 @@ on:
         description: "What `towerline steps` runs: the job, its matrix entry, what it needs (JSON)"
         required: true
       tools:
-        description: 'The setup actions its steps use, by name, each with its inputs (JSON: {"actions/setup-node": {"node-version": "24"}})'
+        description: 'The tools its setup steps ask for, by name, each with its version or the file that says it (JSON: {"node": {"version": "24"}})'
         required: false
         default: "{}"
 
@@ -52,64 +52,59 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
-      # The tools the job's setup steps ask for, installed by GitHub's own actions with the job's inputs: on this
-      # machine its steps then find them, as they find this machine's own when it runs on a local slot. No caches:
-      # the job may run any commit, and a cache it wrote would be read by the next. Other projects' actions are
-      # pinned by commit, their version beside.
-      - if: fromJSON(inputs.tools)['pnpm/action-setup']
+      # The tools the job's setup steps ask for, by name, each with the version (`version`) or the file that says it
+      # (`file`), installed by GitHub's own actions: on this machine its steps then find them, as they find this
+      # machine's own when it runs on a local slot. No caches: the job may run any commit, and a cache it wrote would
+      # be read by the next. Other projects' actions are pinned by commit, their version beside.
+      - if: fromJSON(inputs.tools).pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
-          version: ${{ fromJSON(inputs.tools)['pnpm/action-setup'].version }}
-      - if: fromJSON(inputs.tools)['actions/setup-node']
+          version: ${{ fromJSON(inputs.tools).pnpm.version }}
+      - if: fromJSON(inputs.tools).node
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ fromJSON(inputs.tools)['actions/setup-node']['node-version'] }}
-          node-version-file: ${{ fromJSON(inputs.tools)['actions/setup-node']['node-version-file'] }}
-      - if: fromJSON(inputs.tools)['actions/setup-python']
+          node-version: ${{ fromJSON(inputs.tools).node.version }}
+          node-version-file: ${{ fromJSON(inputs.tools).node.file }}
+      - if: fromJSON(inputs.tools).python3
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ fromJSON(inputs.tools)['actions/setup-python']['python-version'] }}
-          python-version-file: ${{ fromJSON(inputs.tools)['actions/setup-python']['python-version-file'] }}
-      - if: fromJSON(inputs.tools)['actions/setup-go']
+          python-version: ${{ fromJSON(inputs.tools).python3.version }}
+          python-version-file: ${{ fromJSON(inputs.tools).python3.file }}
+      - if: fromJSON(inputs.tools).go
         uses: actions/setup-go@v5
         with:
-          go-version: ${{ fromJSON(inputs.tools)['actions/setup-go']['go-version'] }}
-          go-version-file: ${{ fromJSON(inputs.tools)['actions/setup-go']['go-version-file'] }}
+          go-version: ${{ fromJSON(inputs.tools).go.version }}
+          go-version-file: ${{ fromJSON(inputs.tools).go.file }}
           cache: false
-      - if: fromJSON(inputs.tools)['actions/setup-java']
+      - if: fromJSON(inputs.tools).java
         uses: actions/setup-java@v4
         with:
-          distribution: ${{ fromJSON(inputs.tools)['actions/setup-java'].distribution }}
-          java-version: ${{ fromJSON(inputs.tools)['actions/setup-java']['java-version'] }}
-          java-version-file: ${{ fromJSON(inputs.tools)['actions/setup-java']['java-version-file'] }}
-      - if: fromJSON(inputs.tools)['oven-sh/setup-bun']
+          distribution: ${{ fromJSON(inputs.tools).java.distribution || 'temurin' }}
+          java-version: ${{ fromJSON(inputs.tools).java.version }}
+          java-version-file: ${{ fromJSON(inputs.tools).java.file }}
+      - if: fromJSON(inputs.tools).bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: ${{ fromJSON(inputs.tools)['oven-sh/setup-bun']['bun-version'] }}
-          bun-version-file: ${{ fromJSON(inputs.tools)['oven-sh/setup-bun']['bun-version-file'] }}
+          bun-version: ${{ fromJSON(inputs.tools).bun.version }}
+          bun-version-file: ${{ fromJSON(inputs.tools).bun.file }}
           no-cache: true
-      - if: fromJSON(inputs.tools)['denoland/setup-deno']
+      - if: fromJSON(inputs.tools).deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
-          deno-version: ${{ fromJSON(inputs.tools)['denoland/setup-deno']['deno-version'] }}
-      - if: fromJSON(inputs.tools)['ruby/setup-ruby']
+          deno-version: ${{ fromJSON(inputs.tools).deno.version }}
+      - if: fromJSON(inputs.tools).ruby
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
-          ruby-version: ${{ fromJSON(inputs.tools)['ruby/setup-ruby']['ruby-version'] }}
-      - if: fromJSON(inputs.tools)['astral-sh/setup-uv']
+          ruby-version: ${{ fromJSON(inputs.tools).ruby.version }}
+      - if: fromJSON(inputs.tools).uv
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: ${{ fromJSON(inputs.tools)['astral-sh/setup-uv'].version }}
+          version: ${{ fromJSON(inputs.tools).uv.version }}
           enable-cache: false
-      - if: fromJSON(inputs.tools)['dtolnay/rust-toolchain']
+      - if: fromJSON(inputs.tools).cargo
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: ${{ fromJSON(inputs.tools)['dtolnay/rust-toolchain'].toolchain || 'stable' }}
-      - if: fromJSON(inputs.tools)['actions-rust-lang/setup-rust-toolchain']
-        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
-        with:
-          toolchain: ${{ fromJSON(inputs.tools)['actions-rust-lang/setup-rust-toolchain'].toolchain }}
-          cache: false
+          toolchain: ${{ fromJSON(inputs.tools).cargo.toolchain || 'stable' }}
       # The inputs reach the scripts as variables, never written into them.
       - name: Towerline ${{ inputs.towerline }}
         env:
@@ -138,9 +133,17 @@ jobs:
           TOWERLINE_TARGET: github
         run: |
           printf '%s' "$SPEC" | jq --arg result "$RUNNER_TEMP/result.json" '.result = $result' > "$RUNNER_TEMP/spec.json"
+          set +e
           towerline steps "$RUNNER_TEMP/spec.json"
-      # How it ended (its result and outputs), for the agent, which reads the log.
+          code=$?
+          # Their exit code only when they ran (wrote how they ended): otherwise the line says null.
+          [ -f "$RUNNER_TEMP/result.json" ] && echo "$code" > "$RUNNER_TEMP/exit"
+          exit "$code"
+      # How it ended, for the agent, which reads the log: one line, `towerline-result: ` and a JSON object (its contract,
+      # version 1: `v`, the steps' `exitCode`, null when they never ran, and their `result` and `outputs` when they did).
       - name: How it ended
         if: always()
         run: |
-          echo "towerline-result: $(cat "$RUNNER_TEMP/result.json" 2>/dev/null || echo '{}')"
+          result=$(cat "$RUNNER_TEMP/result.json" 2>/dev/null || echo '{}')
+          code=$(cat "$RUNNER_TEMP/exit" 2>/dev/null || echo null)
+          echo "towerline-result: $(jq -cn --argjson ended "$result" --argjson code "$code" '{v: 1, exitCode: $code} + $ended')"

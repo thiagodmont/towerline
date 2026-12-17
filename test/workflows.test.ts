@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ACTIONS } from "../src/actions.ts";
 import type { Scope } from "../src/expressions.ts";
 import { NO_SETTINGS } from "../src/settings.ts";
 import {
@@ -13,6 +14,9 @@ import {
   readWorkflows,
   repoRoot,
   runsHere,
+  runsOnSystems,
+  systemsNamed,
+  toolsOf,
   WORKFLOWS_DIR,
   type WorkflowJob,
 } from "../src/workflows.ts";
@@ -275,5 +279,98 @@ describe("a job's plan", () => {
     expect(plan(workflows, "a/w")).toContain("a/w needs `nope`");
     expect(plan(workflows, "a/x")).toContain("go round");
     expect(plan(workflows, "bad/x")).toContain("bad.yml");
+  });
+});
+
+describe("what a target needs to know of a job", () => {
+  it("is the tools its steps set up, by name, with the versions they ask for as far as they can be read", () => {
+    write(
+      "ci.yml",
+      `on: push
+env:
+  NODE_VERSION: 20
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      BUN: \${{ matrix.node || 1 }}.1
+      EMPTY: \${{ null }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: \${{ matrix.node || env.NODE_VERSION }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-go@v5
+        with:
+          go-version: \${{ fromJSON('nope') }}
+      - uses: oven-sh/setup-bun@v2
+        env:
+          STEP: \${{ env.BUN }}
+        with:
+          bun-version: \${{ env.STEP }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version-file: .java-version
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+      - uses: denoland/setup-deno@v2
+        env:
+          FROM_SETTINGS: step
+          BROKEN: \${{ fromJSON('nope') }}
+          MARK: \${{ env.TOWERLINE }}
+        with:
+          deno-version: \${{ env.FROM_SETTINGS }}-\${{ env.MARK }}-\${{ env.TOWERLINE }}
+      - uses: acme/setup-thing@v1
+        with:
+          thing-version: \${{ contains(toJSON(env), 'EMPTY') }}
+      - run: echo
+`,
+    );
+    const job = jobOf("ci/build");
+    const table = {
+      ...ACTIONS,
+      "acme/setup-thing": { kind: "tool" as const, tool: "thing", version: ["thing-version"] },
+    };
+    // The env its steps see: the workflow's, the job's, the settings', the step's; a matrix value over it.
+    expect(toolsOf(job, table, scope({ matrix: { node: 24 } }), { FROM_SETTINGS: "2.1" })).toEqual({
+      node: { version: "24" },
+      pnpm: {},
+      python3: { file: ".python-version" },
+      go: {},
+      bun: { version: "24.1" },
+      java: { file: ".java-version", distribution: "zulu" },
+      cargo: { toolchain: "nightly" },
+      // The settings' env over the step's, `TOWERLINE=1` over both; an entry that can't be read drops only itself.
+      deno: { version: "2.1-1-1" },
+      // An entry that reads null is there, empty, as its steps see it.
+      thing: { version: "true" },
+    });
+    expect(toolsOf(job, table, scope({ matrix: {} })).node).toEqual({ version: "20" });
+    expect(toolsOf(job, table, scope({ matrix: {} })).bun).toEqual({ version: "1.1" });
+    write("none.yml", "on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: echo\n");
+    expect(toolsOf(jobOf("none/j"), ACTIONS, scope())).toEqual({});
+  });
+
+  it("is the systems its runs-on names, and whether a target that runs some runs it", () => {
+    expect([...systemsNamed(["self-hosted", "macOS", "ARM64"])]).toEqual(["macos"]);
+    expect([...systemsNamed("ubuntu-24.04")]).toEqual(["linux"]);
+    expect([...systemsNamed("windows-latest")]).toEqual(["windows"]);
+    expect([...systemsNamed("big-runner")]).toEqual([]);
+    // By how a label starts: `machine` isn't macOS.
+    expect([...systemsNamed(["self-hosted", "linux", "machine-x"])]).toEqual(["linux"]);
+    expect(runsOnSystems("ubuntu-latest", ["linux"])).toBe(true);
+    expect(runsOnSystems("macos-latest", ["linux"])).toBe(false);
+    // A target that doesn't say runs any; labels that name no system run on any target that runs one.
+    expect(runsOnSystems("macos-latest", undefined)).toBe(true);
+    expect(runsOnSystems("big-runner", ["linux"])).toBe(true);
+    expect(runsOnSystems("big-runner", [])).toBe(false);
+    // Two systems at once: no runner has both.
+    expect(runsOnSystems(["macos-latest", "ubuntu-latest"], undefined)).toBe(false);
   });
 });

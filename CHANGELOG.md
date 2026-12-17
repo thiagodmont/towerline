@@ -7,12 +7,16 @@ Each release's notes are its section here; the release workflow publishes them.
 - Settings per target: `on:` in a job's settings (`on: { local: { skip: [...] }, github: { env: {...} } }`) says what
   applies on one target only, over what applies on all: its `env` and steps to `skip` add, its `sudo` replaces.
   `defaults:` may say it too (`env`, `sudo`). Steps see `TOWERLINE_TARGET` (`local`) beside `TOWERLINE=1`. `sudo` is
-  allowed by default on GitHub's machines, refused by default elsewhere.
+  allowed by default on every target but this machine (each gives a job a fresh one), refused by default here.
 - `.github/workflows/towerline.yml`: the workflow that runs a job of Towerline's on GitHub's machines, started with
   its spec and the tools its setup steps ask for (TOW-10).
 - The agent side of targets that run workflow jobs themselves, tested with a fake one (no cloud target is in this
   release yet): the agent starts a job there, follows it, keeps its log and ends it; its run waits, shows the log and
   hands its outputs on. Canceling it, leaving its run, or stopping the agent stops it there. A command runs only here.
+  On such targets, each matrix entry goes to those that run its system (`runs-on`), and one that none runs fails,
+  saying so; the request names the tools its steps set up (`{"node": {"version": "24"}}`), and the dispatcher installs
+  them by name; its last line, `towerline-result: {"v":1, "exitCode": …}`, says how its steps ended (`exitCode` null
+  when no step ran).
 
 ## 0.8.0
 

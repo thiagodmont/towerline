@@ -24,6 +24,7 @@ import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
+import { isStepsResult } from "./remote.ts";
 import { LOCAL, SET_NAME, TARGET_VAR } from "./routing.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
@@ -859,20 +860,6 @@ async function followThere(
       io.err(`towerline run: its job on \`${job.target}\` is ${done.state}\n`);
       return RUN_EXIT.failed;
   }
-}
-
-/** Whether a target's word on a workflow job is what its step runner writes: `{ result, outputs }`. */
-function isStepsResult(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const { result, outputs } = value as { result?: unknown; outputs?: unknown };
-  return (
-    typeof result === "string" &&
-    ["success", "failure", "cancelled", "skipped"].includes(result) &&
-    typeof outputs === "object" &&
-    outputs !== null &&
-    !Array.isArray(outputs) &&
-    Object.values(outputs).every((v) => typeof v === "string")
-  );
 }
 
 /** Runs the command of a job that has its slot, then reports how it ended. Its exit code is the run's. */

@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
+import { ACTIONS, type ActionUse } from "./actions.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { readConfig } from "./config.ts";
@@ -33,7 +34,9 @@ import {
   plan,
   readWorkflows,
   repoRoot,
+  runsOnSystems,
   stepNames,
+  toolsOf,
   WORKFLOWS_DIR,
   type Workflow,
   type WorkflowJob,
@@ -379,6 +382,9 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
   const workflow = (planned[0] as WorkflowJob).workflow;
   const github = await githubContext(workflow, options, at);
   const inputs = dispatchInputs(workflow);
+  // The systems each target runs: each matrix entry goes where its runs-on is run.
+  const known = await agentTargets(dir, sys);
+  const systemsOfTarget = (name: string) => known?.find((k) => k.name === name)?.systems;
   const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
   const results: Needs = {};
   let failed: number | undefined;
@@ -403,7 +409,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
       // No workspace: GitHub gives a job's if, matrix and strategy no `hashFiles` (and a detached run's isn't here).
       const scope: Scope = { contexts, status };
       let all: Entry[];
-      let entries: Entry[];
+      let entries: { entry: Entry; targets: string[] }[];
       let strategy: Strategy;
       let runsOnFor: (entry: Entry) => Value = () => null;
       try {
@@ -418,11 +424,18 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         const runsOn = field(job.token, "runs-on");
         all = matrixOf(job, scope);
         runsOnFor = (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } });
-        // Each entry's runs-on is read here: one that can't be fails the job before any entry is queued. A job that
-        // doesn't run here runs every entry: its targets say which systems they have.
+        // Each entry's runs-on is read here: one that can't be fails the job before any entry is queued. This machine
+        // runs the entries `entriesHere` picks (runs-on a notice there, as ever); another target, those whose runs-on
+        // names a system it runs. A job only for this machine runs only its entries.
         const targets = options.on === undefined ? jobRouting(settings.routing, job.key).targets : [options.on];
         const here = entriesHere(all, runsOnFor, sys.platform);
-        entries = targets.includes(LOCAL) ? here : all;
+        const local = targets.length === 1 && targets[0] === LOCAL;
+        entries = (local ? here : all).map((entry) => ({
+          entry,
+          targets: targets.filter((t) =>
+            t === LOCAL ? here.includes(entry) : runsOnSystems(runsOnFor(entry), systemsOfTarget(t)),
+          ),
+        }));
         const given = field(job.token, "strategy");
         strategy = {
           failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),
@@ -444,16 +457,27 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
       const failFast = strategy.failFast;
       let result: JobResult = "success";
       let outputs: Record<string, string> = {};
-      for (const entry of entries) {
+      for (const { entry, targets } of entries) {
         const name = `${job.key}${entryName(entry)}`;
         if (result !== "success" && failFast) {
           say(`${name}: not run (fail-fast: an entry before it failed)`);
           continue;
         }
+        const routing = jobRouting(settings.routing, job.key);
+        if (targets.length === 0) {
+          // Never passed for not running: it fails, saying where it could have.
+          const wanted = options.on === undefined ? routing.targets : [options.on];
+          say(`${name}: can't run: none of its targets (${wanted.join(", ")}) runs ${text(runsOnFor(entry))}`);
+          failed ??= RUN_EXIT.failed;
+          result = "failure";
+          continue;
+        }
         const ended = await runEntry(
           job,
-          jobRouting(settings.routing, job.key),
+          routing,
           entry,
+          targets,
+          { ...ACTIONS, ...settings.actions },
           labelsOf(runsOnFor(entry)),
           // As GitHub numbers them: among all the job's entries, those for other systems too.
           all.indexOf(entry),
@@ -537,13 +561,8 @@ export async function misplacement(
   dir: string,
   sys: System,
 ): Promise<string | undefined> {
-  let known: KnownTarget[];
-  try {
-    const info = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
-    known = info.targets ?? [{ name: LOCAL, slots: info.slots }];
-  } catch {
-    return undefined;
-  }
+  const known = await agentTargets(dir, sys);
+  if (known === undefined) return undefined;
   const keys = found.command === undefined ? found.jobs.map((job) => job.key) : [found.command];
   for (const key of keys) {
     const routing = jobRouting(found.settings.routing, key);
@@ -554,6 +573,16 @@ export async function misplacement(
       return `\`${key}\` would name more than ${MAX_LOCKS} locks: its own (${SETTINGS_FILE}) and the run's \`--lock\``;
   }
   return undefined;
+}
+
+/** The agent's targets, started when none runs; nothing when it can't be (queueing says why then). */
+async function agentTargets(dir: string, sys: System): Promise<KnownTarget[] | undefined> {
+  try {
+    const info = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    return info.targets ?? [{ name: LOCAL, slots: info.slots }];
+  } catch {
+    return undefined;
+  }
 }
 
 /** A queue job's options for a job of the project: the run's, with the job's weight and targets unless it says them. */
@@ -606,6 +635,8 @@ async function runEntry(
   job: WorkflowJob,
   routing: JobRouting,
   entry: Entry,
+  targets: string[],
+  actions: Readonly<Record<string, ActionUse>>,
   runsOn: string[],
   index: number,
   total: number,
@@ -642,16 +673,28 @@ async function runEntry(
   // For a target that runs it itself: the same, but nothing of this machine's (its folder, its user, the result's
   // path here), which its step runner there says for itself.
   const { result: _, ...there } = spec;
+  // The tools to set up first, by name and version: each target installs them its own way.
+  const tools = toolsOf(
+    job,
+    actions,
+    {
+      contexts: { github, inputs, needs, matrix: entry, strategy: spec.strategy, vars: {}, secrets: {} },
+      status: "success",
+    },
+    routing.env,
+  );
   const steps = {
     request: {
       spec: { ...there, github: { ...spec.github, workspace: "", actor: "" } },
       runsOn,
+      ...(Object.keys(tools).length === 0 ? {} : { tools }),
     },
     result,
   };
   const code = await runHere(
     {
       ...placed(options, routing),
+      targets,
       name: `${job.key}${entryName(entry)}`,
       command: [...sys.self, "steps", specFile],
       steps,

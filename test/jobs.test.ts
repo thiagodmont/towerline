@@ -1114,7 +1114,7 @@ describe("a workflow job on a target that runs it itself", () => {
     const target = new FakeTarget();
     agent = startAgent({ dir: home, targets: [target], followMs: 5 });
     workflow(
-      "on: push\njobs:\n  os:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n    runs-on: ${{ matrix.os }}\n    steps:\n      - run: echo\n",
+      "on: push\njobs:\n  os:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n    runs-on: ${{ matrix.os }}\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 24\n      - run: echo\n",
       "m.yml",
     );
     settings("defaults: { targets: [cloud] }\n");
@@ -1130,6 +1130,8 @@ describe("a workflow job on a target that runs it itself", () => {
       ["m/os (ubuntu-latest)", ["ubuntu-latest"]],
       ["m/os (windows-latest)", ["windows-latest"]],
     ]);
+    // With the tools its steps set up, by name: each target installs them its own way.
+    expect(target.started[0]?.steps?.tools).toEqual({ node: { version: "24" } });
   });
 
   it("needs no room on this machine's disk when it runs only elsewhere", async () => {
@@ -1142,6 +1144,33 @@ describe("a workflow job on a target that runs it itself", () => {
     const there = await started(target);
     target.end(there.id, { state: "failed", exitCode: 4, result: { result: "failure", outputs: {} } });
     expect((await ran).code).toBe(4);
+  });
+
+  it("sends each matrix entry where its system is run, and fails one no target runs", async () => {
+    const mine = process.platform === "darwin" ? "macos-latest" : "ubuntu-latest";
+    const other = mine === "macos-latest" ? "ubuntu-latest" : "macos-latest";
+    const target = new FakeTarget("box", 2, [other === "macos-latest" ? "macos" : "linux"]);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(
+      `on: push\njobs:\n  os:\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [${mine}, ${other}, windows-latest]\n    runs-on: \${{ matrix.os }}\n    steps:\n      - run: echo "\${{ matrix.os }}" > "ran-\${{ matrix.os }}"\n`,
+      "m.yml",
+    );
+    settings("defaults: { targets: [box, local] }\n");
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "m/os");
+    const there = await started(target);
+    target.end(there.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } });
+    const done = await ran;
+    expect(done.code).toBe(RUN_EXIT.failed);
+    expect(done.err).toContain(
+      "m/os (windows-latest): can't run: none of its targets (box, local) runs windows-latest",
+    );
+    expect(there.name).toBe(`m/os (${other})`);
+    expect(readFileSync(join(repo, `ran-${mine}`), "utf8")).toBe(`${mine}\n`);
+    expect(agent.queue.list().map((j) => [j.name, j.target, j.targets])).toEqual([
+      [`m/os (${mine})`, "local", ["local"]],
+      [`m/os (${other})`, "box", ["box"]],
+    ]);
   });
 
   it("is stopped there when the agent stops", async () => {

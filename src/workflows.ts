@@ -12,6 +12,7 @@ import type { MappingToken } from "@actions/workflow-parser/templates/tokens/map
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
 import { ACTIONS, type ActionUse, actionName, unrunnableAction } from "./actions.ts";
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
+import { systemsOf } from "./model.ts";
 import { type JobRouting, jobRouting, skipped } from "./routing.ts";
 import { type Files, NO_SETTINGS, type Settings, TOWERLINE_DIR, treeFiles } from "./settings.ts";
 
@@ -317,6 +318,69 @@ export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
   return entries;
 }
 
+/**
+ * The tools a job's steps set up (`uses:` an action the table maps to a tool), by the tool's name, each with the
+ * version its inputs ask for (`version`) or the file that says it (`file`), as far as they can be read before it runs:
+ * what a target that starts from an empty machine installs first, each its own way. One whose inputs can't be read
+ * is asked for with no version (its own default, or `packageManager` for pnpm).
+ */
+export function toolsOf(
+  job: WorkflowJob,
+  actions: Readonly<Record<string, ActionUse>>,
+  scope: Scope,
+  settingsEnv: Record<string, string> = {},
+): Record<string, Record<string, string>> {
+  const steps = job.token.find("steps");
+  const tools: Record<string, Record<string, string>> = {};
+  if (steps === undefined || !isSequence(steps)) return tools;
+  // What its steps see, as `towerline steps` reads it: the workflow's env, the job's, the settings'; a step's `with`
+  // sees its own env, then the settings' again, then `TOWERLINE=1`.
+  const read = (token: TemplateToken | undefined, env: Record<string, string>) => {
+    try {
+      return valueOf(token, { ...scope, contexts: { ...scope.contexts, env } });
+    } catch {
+      // Read where it runs: its step runner says what it found.
+      return undefined;
+    }
+  };
+  // An env entry by entry: one that can't be read drops itself only (one that reads null is "", as its steps see it).
+  const readEnv = (token: TemplateToken | undefined, env: Record<string, string>) => {
+    const out: Record<string, string> = {};
+    if (token === undefined || !isMapping(token)) return out;
+    for (const { key, value } of token) {
+      const said = isString(key) ? read(value, env) : undefined;
+      if (isString(key) && said !== undefined) out[key.value] = text(said);
+    }
+    return out;
+  };
+  const workflowEnv = readEnv(field(job.workflow.root, "env"), {});
+  const jobEnv = { ...workflowEnv, ...readEnv(field(job.token, "env"), workflowEnv), ...settingsEnv };
+  for (let i = 0; i < steps.count; i++) {
+    const step = steps.get(i);
+    const uses = literal(field(step, "uses"));
+    const use = uses === undefined ? undefined : actions[actionName(uses)];
+    if (use?.kind !== "tool") continue;
+    const marked = { ...jobEnv, TOWERLINE: "1" };
+    const stepEnv = { ...jobEnv, ...readEnv(field(step, "env"), marked), ...settingsEnv, TOWERLINE: "1" };
+    const inputs = read(field(step, "with"), stepEnv);
+    const given =
+      inputs !== undefined && inputs !== null && typeof inputs === "object" && !Array.isArray(inputs) ? inputs : {};
+    const said = (key: string | undefined) => (key === undefined || !given[key] ? undefined : text(given[key]));
+    const version = (use.version ?? []).map(said).find((v) => v !== undefined);
+    const file = said(use.versionFile);
+    const carried = (use.carry ?? []).flatMap((key) => {
+      const value = said(key);
+      return value === undefined ? [] : [[key, value] as const];
+    });
+    tools[use.tool] = {
+      ...(version === undefined ? {} : { version }),
+      ...(file === undefined ? {} : { file }),
+      ...Object.fromEntries(carried),
+    };
+  }
+  return tools;
+}
+
 /** A matrix entry as GitHub names it: its values, in order (`test (macos-latest, 20)`). */
 export function entryName(entry: Entry): string {
   const values = Object.values(entry).map((value) => text(value));
@@ -324,15 +388,36 @@ export function entryName(entry: Entry): string {
 }
 
 /**
- * Whether a `runs-on` names this machine's system: macOS here for `macos-*`, Linux for `ubuntu-*` or `linux`. A runner
+ * Whether a `runs-on` names this machine's system: macOS here for `macos-*`, Linux for `ubuntu-*` or `linux*`. A runner
  * has every label it asks for, so each label that names a system must name this one (`[self-hosted, macOS, ARM64]` is
  * a Mac, `[macos-latest, ubuntu-latest]` nothing).
  */
 export function runsHere(runsOn: Value, platform: string): boolean {
+  const named = systemsNamed(runsOn);
+  const mine = systemsOf(platform);
+  return named.size > 0 && [...named].every((system) => mine.includes(system));
+}
+
+/**
+ * Whether a target that runs these systems (any, when it doesn't say) runs a `runs-on`: a runner has every label it asks
+ * for, so the systems its labels name (none: any system) must be one, and the target's.
+ */
+export function runsOnSystems(runsOn: Value, systems: readonly string[] | undefined): boolean {
+  const named = systemsNamed(runsOn);
+  if (named.size === 0) return systems === undefined || systems.length > 0;
+  return named.size === 1 && (systems === undefined || systems.includes([...named][0] as string));
+}
+
+/** The systems a `runs-on`'s labels name, by how they start: `macos` macOS, `ubuntu` or `linux` Linux, `windows` Windows. */
+export function systemsNamed(runsOn: Value): Set<string> {
   const labels = (Array.isArray(runsOn) ? runsOn : [runsOn]).map((label) => text(label).toLowerCase());
-  const mine = platform === "darwin" ? /mac/ : platform === "linux" ? /ubuntu|linux/ : /^$/;
-  const systems = labels.filter((label) => /mac|ubuntu|linux|windows/.test(label));
-  return systems.length > 0 && systems.every((label) => mine.test(label));
+  const named = new Set<string>();
+  for (const label of labels) {
+    if (/^macos/.test(label)) named.add("macos");
+    else if (/^(ubuntu|linux)/.test(label)) named.add("linux");
+    else if (/^windows/.test(label)) named.add("windows");
+  }
+  return named;
 }
 
 /**
