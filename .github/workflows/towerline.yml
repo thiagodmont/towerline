@@ -63,7 +63,8 @@ jobs:
           COMMIT: ${{ inputs.commit }}
         run: |
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "the commit is a full id (40 hex digits): not $COMMIT" >&2; exit 1; }
-      # With its history and the branches (`fetch-depth: 0`), as a checkout here has: a job may ask git (a merge base).
+      # The whole history and every branch (`fetch-depth: 0`), as a local checkout has: a job's steps may ask git for
+      # them (`git merge-base origin/main HEAD`).
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit }}
