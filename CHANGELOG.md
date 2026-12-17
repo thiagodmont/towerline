@@ -2,12 +2,24 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.13.0
+
+Boat as a third cloud target, and API keys for the providers: a machine with no browser (a server, a CI runner) runs
+jobs on Instabox and Boat with a key in `CI_INSTABOX_KEY` or `CI_BOAT_KEY`. A target that isn't set up is never a
+surprise: `towerline agent status` says each target is ready or why not and what to do, and a run warns when its jobs
+pass over one.
+
+Upgrading from 0.12.0: the agent restarts into the new version on its own once nothing runs or waits. A Towerline
+before 0.13.0 refuses a job that lists `boat` among its targets, and a `config.json` with `"keys"`: add them once the
+machines run 0.13.0. A job is no longer given the variables of the providers' keys (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`,
+and those `"keys"` names) from the run's environment. An agent the CLI starts gets the keys set where it is started;
+one already running doesn't: `towerline agent restart`, and `towerline agent status` says when it lacks a key the
+shell has.
 
 - Boat as a third cloud target (`boat`, TOW-34): a job can run on a new [Boat](https://boat.dev) box (Ubuntu on
   x86-64), with none of your stored secrets and no snapshots, labeled with its job. A box lives 10 minutes past the
   last time its agent asked after its job, so a stopped or crashed agent leaves it no longer. A machine turns it on
-  with `"targets": ["github", "boat"]` in its `config.json`, and needs the `boat` CLI signed in.
+  with `"targets": ["github", "boat"]` in its `config.json`, and needs the `boat` CLI, signed in or with its key.
 - Providers' API keys from the environment (TOW-40), for a machine with no browser to sign a CLI in: Instabox's in
   `CI_INSTABOX_KEY`, Boat's in `CI_BOAT_KEY`, or the variables `"keys"` in `config.json` names. A key that is set
   comes first, else the CLI's own sign-in. An agent the CLI starts gets them; no job does.
@@ -17,6 +29,8 @@ Each release's notes are its section here; the release workflow publishes them.
   refused the key).
 - What runs a job on a box of its own is shared between providers (`src/boxes.ts`); Instabox's target is now one of
   them, with no change in what it does.
+- Two jobs starting at once on two box providers no longer make the same mirror of their repository twice (one of
+  them failed to start).
 
 ## 0.12.0
 
