@@ -247,7 +247,7 @@ describe("a project's routing", () => {
     const wrong: [unknown, string][] = [
       [[], "`targets:` maps a cloud target"],
       [{ local: { max_jobs: 2 } }, "`targets: local`: this machine's room is its own"],
-      [{ mars: {} }, "`targets: mars`: Towerline has no cloud target called `mars` (github, instabox)"],
+      [{ mars: {} }, "`targets: mars`: Towerline has no cloud target called `mars` (github, instabox, boat)"],
       [{ instabox: 5 }, "`targets: instabox` is a mapping of settings"],
       [{ instabox: { max: 5 } }, "`targets: instabox`: unknown key `max` (`max_jobs`)"],
       [{ instabox: { max_jobs: 0 } }, "`targets: instabox: max_jobs` is a whole number, at least 1"],
@@ -283,7 +283,7 @@ describe("a project's routing", () => {
     expect(placementProblem("ci/a", ["mars", "instabox"], 1, known)).toBe(
       "ci/a: no target is called `mars` (there are: local, github)",
     );
-    expect(TARGET_NAMES).toEqual(["local", "github", "instabox"]);
+    expect(TARGET_NAMES).toEqual(["local", "github", "instabox", "boat"]);
   });
 
   it("skips a step by its id or its name", () => {

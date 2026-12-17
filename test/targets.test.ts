@@ -26,5 +26,10 @@ describe("the cloud targets", () => {
     expect(instabox?.systems).toEqual(["linux"]);
     expect(instabox?.unavailable?.()).toBe("not checked yet");
     expect(cloudTargetKind("instabox")?.systems).toEqual(["linux"]);
+    // Boat's, the same way.
+    const boat = CLOUD_TARGETS.boat?.make({ env: { PATH: "/nowhere" }, version: "1.2.3", dir: "/nowhere" });
+    expect(boat?.name).toBe("boat");
+    expect(boat?.unavailable?.()).toBe("not checked yet");
+    expect(cloudTargetKind("boat")?.systems).toEqual(["linux"]);
   });
 });

@@ -70,8 +70,11 @@ export const GITHUB = "github";
 /** Instabox's boxes (TOW-27). */
 export const INSTABOX = "instabox";
 
+/** Boat's boxes (TOW-34). */
+export const BOAT = "boat";
+
 /** The targets Towerline has: this machine, and the cloud targets a machine may turn on (`src/targets.ts`). */
-export const TARGET_NAMES: readonly string[] = Object.freeze([LOCAL, GITHUB, INSTABOX]);
+export const TARGET_NAMES: readonly string[] = Object.freeze([LOCAL, GITHUB, INSTABOX, BOAT]);
 
 /**
  * A job's targets on an agent: those it has, and a name Towerline has no target of (a typo, which is refused as one).

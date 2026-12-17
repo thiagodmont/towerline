@@ -617,6 +617,37 @@ describe("the Instabox target", () => {
     expect(deleteAfter).toBe("130m");
   });
 
+  it("keeps a running job's box when its boxes are kept, at most every minute, and goes on when it can't", async () => {
+    let now = 0;
+    const { instabox, api, boxes } = target({ now: () => now, deleteAfter: "10m" });
+    const kept: string[] = [];
+    let refuse = false;
+    api.keep = async (box, lifetime) => {
+      if (refuse) throw new Error("no answer");
+      kept.push(`${box} ${lifetime}`);
+    };
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    expect(await instabox.status(started)).toEqual({ state: "running" });
+    now = 30_000;
+    await instabox.status(started);
+    expect(kept).toEqual(["m_1 10m"]);
+    // One that can't be kept is still running, and kept at the next ask.
+    now = 60_000;
+    refuse = true;
+    expect(await instabox.status(started)).toEqual({ state: "running" });
+    refuse = false;
+    now = 61_000;
+    await instabox.status(started);
+    expect(kept).toEqual(["m_1 10m", "m_1 10m"]);
+    // Once it ended, it isn't kept: its box goes.
+    (boxes.get("m_1") as { state: string }).state = "done";
+    now = 200_000;
+    await instabox.status(started);
+    expect(kept).toHaveLength(2);
+    expect(boxes.size).toBe(0);
+  });
+
   it("says a job whose box stopped (its watchdog powered it off) is lost, and deletes the box", async () => {
     const { instabox, boxes, fail } = target();
     const started = job({ remote: { id: "m_1" } });
