@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ACTIONS, type ActionUse } from "./actions.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
-import { readConfig } from "./config.ts";
+import { type Config, readConfig } from "./config.ts";
 import {
   condition,
   ExpressionFailure,
@@ -572,22 +572,23 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
 
 /**
  * The targets the agent has, without starting one: with none running, this machine's `local` and its slots, and the
- * cloud targets an agent started here would have (`TOWERLINE_TARGETS`).
+ * cloud targets an agent started here would have (`TOWERLINE_TARGETS`, else `config.json`'s `targets`).
  */
 async function knownTargets(sys: System): Promise<KnownTarget[]> {
   const dir = folder(sys.env, sys.platform, sys.home);
   const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
   if (info !== undefined) return info.targets ?? [{ name: LOCAL, slots: info.slots }];
-  const cloud = cloudTargetNames(sys.env).flatMap((name) => {
+  let config: Config | undefined;
+  try {
+    config = readConfig(paths(dir));
+  } catch {
+    // A config.json that can't be read: the slots are the agent's to say when it starts.
+  }
+  const cloud = cloudTargetNames(sys.env, config?.targets).flatMap((name) => {
     const kind = cloudTargetKind(name);
     return kind === undefined ? [] : [{ name, systems: [...kind.systems] }];
   });
-  try {
-    return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }, ...cloud];
-  } catch {
-    // A config.json that can't be read: the slots are the agent's to say when it starts.
-    return [{ name: LOCAL }, ...cloud];
-  }
+  return [config === undefined ? { name: LOCAL } : { name: LOCAL, slots: config.slots }, ...cloud];
 }
 
 /**

@@ -67,7 +67,8 @@ why: whether anything ran there is unknown, so it is never asked again.
   process ends. A second agent finds it held and leaves, without failing (so launchd doesn't restart it).
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.
 - This machine's settings are in `config.json` in that folder, read when the agent starts (by hand, on demand or by
-  launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file). A file the agent can't follow (not
+  launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file), and `"targets": ["github",
+  "instabox"]` names its cloud targets (`TOWERLINE_TARGETS` first, `github` when neither says). A file the agent can't follow (not
   JSON, a setting it doesn't know, a wrong value) and it doesn't start, saying why. A change needs the agent restarted
   (`towerline agent restart`). `towerline agent status` says where the count came from.
 - **Leaving.** An agent leaves only once nothing runs or waits: it decides that and stops taking jobs in one step, so
@@ -679,6 +680,40 @@ line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives 
   job's, so it isn't the one shown. A status was chosen over a check run (the Checks API): the dispatcher's workflow
   token could post a check run, but only for the jobs that run on GitHub, while a status says every target's the same
   way, from the agent.
+
+### Instabox's boxes (`instabox`, TOW-27)
+
+The second cloud target: a job there gets a new [Instabox](https://instabox.sh) box (a Linux VM, Debian on x86-64),
+which is deleted when it ends. Nothing of GitHub's is used: neither GitHub Actions nor its machines, so a job runs
+there when GitHub's minutes are spent or Actions is down. It runs the same recipe as on GitHub's machines (`steps`),
+with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabox`) and the same result line.
+
+- **The agent has it** when its machine says so: `"targets": ["github", "instabox"]` in `config.json`, or
+  `TOWERLINE_TARGETS=github,instabox` in the agent's environment (which comes first). A job goes there only when its
+  settings list `instabox` (or `--on instabox`).
+- **Credentials are the machine's**: the `instabox` CLI and its user's own sign-in (`instabox login`), as `github`
+  uses `gh`; it is looked for in `PATH` and in its installer's `~/.local/bin`. Availability is checked as for
+  `github` (`instabox whoami`).
+- **A box has none of its user's credentials** (`--no-vault --secrets none`), and the commit goes to it without any:
+  the agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's
+  own git access, and pushes the commit as a git bundle with its history and the remote's branches
+  (`refs/remotes/origin/*`), as a checkout here has them. So a private repository needs nothing more.
+- **Only a commit on its repository's remote runs there**, as on GitHub: no commit, a dirty tree, or no repository is
+  refused, and a run in the foreground needs its commit pushed already; one in the background waits up to 10 minutes
+  for it.
+- **Each box is tagged with its job** (`towerline-job`), and only a box tagged with that job is ever deleted (one
+  without it is left as it is). A box is deleted 3 hours after it was made whatever happens (a lost agent), and a
+  start that fails deletes what it made.
+- **On the box**, a script runs in the background (exec is at most 10 minutes): it checks the commit out, installs
+  the agent's Towerline release (its checksums checked), runs `towerline steps`, and ends its log with the result
+  line and a `done` file, however it ended. Its values are files beside it, never its words (`instabox history`
+  keeps commands). The agent asks every 10 seconds whether it is done (its asks count as use, so the box doesn't
+  pause for idleness); when it is, it reads the log, deletes the box and says how the steps ended. A box gone, or a
+  script that stopped without saying so (the box stopped), is `lost`. Canceling stops the script, which says how it
+  ended.
+- **Tools are the box's own** for now: its log says which a job's setup steps asked for and which version the box
+  has (Node 22, Bun, Python 3, Go and more); installing those asked for is to come.
+- **One box at a time** (what Instabox's Free plan allows); its runs are at most 2 hours there.
 
 ### Pull requests (TOW-10)
 

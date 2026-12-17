@@ -31,6 +31,7 @@ describe("Towerline's folder", () => {
       menubarLog: "/d/menubar.log",
       menubarLock: "/d/menubar.lock",
       checkouts: "/d/checkouts",
+      mirrors: "/d/mirrors",
       detachedLog: "/d/detached.log",
       watched: "/d/watched.json",
     });

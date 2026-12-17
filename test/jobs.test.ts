@@ -418,6 +418,13 @@ jobs:
     expect(withGitHub.out).toContain(
       line("more/split", "can't run here: no target is called `cloud` (there are: local, github) · on cloud"),
     );
+    // Or those this machine's config.json names.
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "config.json"), '{"targets": ["instabox", "nope"]}');
+    expect((await towerline({ ...sys, env }, "jobs")).out).toContain(
+      line("more/split", "can't run here: no target is called `cloud` (there are: local, instabox) · on cloud"),
+    );
+    rmSync(join(home, "config.json"));
     expect(text.out).toContain(
       line(
         "more/where",

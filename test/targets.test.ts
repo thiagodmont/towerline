@@ -14,8 +14,14 @@ describe("the cloud targets", () => {
 
   it("make one for an agent's environment and version", () => {
     // A token: the HTTPS API, so nothing is run to make it.
-    const github = CLOUD_TARGETS.github?.make({ GH_TOKEN: "test" }, "1.2.3");
+    const github = CLOUD_TARGETS.github?.make({ env: { GH_TOKEN: "test" }, version: "1.2.3", dir: "/nowhere" });
     expect(github?.name).toBe("github");
     expect(github?.systems).toEqual(GITHUB_SYSTEMS);
+    // Instabox's: its mirrors in Towerline's folder, nothing asked until it is checked.
+    const instabox = CLOUD_TARGETS.instabox?.make({ env: { PATH: "/nowhere" }, version: "1.2.3", dir: "/nowhere" });
+    expect(instabox?.name).toBe("instabox");
+    expect(instabox?.systems).toEqual(["linux"]);
+    expect(instabox?.unavailable?.()).toBe("not checked yet");
+    expect(cloudTargetKind("instabox")?.systems).toEqual(["linux"]);
   });
 });
