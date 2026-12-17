@@ -381,7 +381,7 @@ export function entryName(entry: Entry): string {
 }
 
 /**
- * Whether a `runs-on` names this machine's system: macOS here for `macos-*`, Linux for `ubuntu-*` or `linux`. A runner
+ * Whether a `runs-on` names this machine's system: macOS here for `macos-*`, Linux for `ubuntu-*` or `linux*`. A runner
  * has every label it asks for, so each label that names a system must name this one (`[self-hosted, macOS, ARM64]` is
  * a Mac, `[macos-latest, ubuntu-latest]` nothing).
  */
@@ -401,14 +401,14 @@ export function runsOnSystems(runsOn: Value, systems: readonly string[] | undefi
   return named.size === 1 && (systems === undefined || systems.includes([...named][0] as string));
 }
 
-/** The systems a `runs-on`'s labels name: `macos-*` macOS, `ubuntu-*` or `linux` Linux, `windows-*` Windows. */
+/** The systems a `runs-on`'s labels name, by how they start: `macos` macOS, `ubuntu` or `linux` Linux, `windows` Windows. */
 export function systemsNamed(runsOn: Value): Set<string> {
   const labels = (Array.isArray(runsOn) ? runsOn : [runsOn]).map((label) => text(label).toLowerCase());
   const named = new Set<string>();
   for (const label of labels) {
-    if (/mac/.test(label)) named.add("macos");
-    else if (/ubuntu|linux/.test(label)) named.add("linux");
-    else if (/windows/.test(label)) named.add("windows");
+    if (/^macos/.test(label)) named.add("macos");
+    else if (/^(ubuntu|linux)/.test(label)) named.add("linux");
+    else if (/^windows/.test(label)) named.add("windows");
   }
   return named;
 }

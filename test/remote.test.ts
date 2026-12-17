@@ -385,6 +385,8 @@ describe("the result line", () => {
     expect(resultIn("towerline-result: null")).toBeUndefined();
     expect(resultIn("nothing here")).toBeUndefined();
     expect(resultIn("towerline-result: {cut")).toBeUndefined();
-    expect(resultIn(line({ v: 1, exitCode: "0", result: "success", outputs: { n: 2 } }))).toEqual({ exitCode: null });
+    // A result without its exit code isn't the steps': they never ran.
+    expect(resultIn(line({ v: 1, exitCode: null, result: "success", outputs: {} }))).toEqual({ exitCode: null });
+    expect(resultIn(line({ v: 1, exitCode: 1, result: "success", outputs: { n: 2 } }))).toEqual({ exitCode: 1 });
   });
 });

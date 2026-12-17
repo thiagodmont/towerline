@@ -136,7 +136,8 @@ jobs:
           set +e
           towerline steps "$RUNNER_TEMP/spec.json"
           code=$?
-          echo "$code" > "$RUNNER_TEMP/exit"
+          # Their exit code only when they ran (wrote how they ended): otherwise the line says null.
+          [ -f "$RUNNER_TEMP/result.json" ] && echo "$code" > "$RUNNER_TEMP/exit"
           exit "$code"
       # How it ended, for the agent, which reads the log: one line, `towerline-result: ` and a JSON object (its contract,
       # version 1: `v`, the steps' `exitCode`, null when they never ran, and their `result` and `outputs` when they did).

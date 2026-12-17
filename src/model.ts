@@ -163,7 +163,10 @@ export interface Target {
    * then the queue starts its jobs, follows them (`status`) and keeps their logs (`logs`).
    */
   readonly runsJobs?: boolean;
-  /** The systems it runs (`linux`, `macos`), when not every one: a job's matrix entry goes where its `runs-on` is run. */
+  /**
+   * The systems it runs (of `SYSTEMS`: `linux`, `macos`, `windows`), when not every one: a job's matrix entry goes where
+   * its `runs-on` is run.
+   */
   readonly systems?: readonly string[];
   /** Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). */
   start(job: Job): Promise<Started>;

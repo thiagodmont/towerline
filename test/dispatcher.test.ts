@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTIONS } from "../src/actions.ts";
+import { ACTIONS, actionName } from "../src/actions.ts";
 import { resultIn } from "../src/remote.ts";
 import { readWorkflow } from "../src/workflows.ts";
 
@@ -18,9 +18,14 @@ describe("the dispatcher (.github/workflows/towerline.yml)", () => {
     expect(workflow.dispatch).toBe(true);
   });
 
-  it("sets up every tool the action table names", () => {
+  it("sets up every tool the action table names, with an action the table says sets it up", () => {
     const tools = new Set(Object.values(ACTIONS).flatMap((use) => (use.kind === "tool" ? [use.tool] : [])));
-    for (const tool of tools) expect(text).toContain(`- if: fromJSON(inputs.tools).${tool}\n`);
+    for (const tool of tools) {
+      const step = new RegExp(`- if: fromJSON\\(inputs\\.tools\\)\\.${tool}\\n {8}uses: ([^\\s#]+)`).exec(text);
+      expect(step).not.toBeNull();
+      const use = ACTIONS[actionName((step as RegExpExecArray)[1] as string)];
+      expect(use?.kind === "tool" ? use.tool : undefined).toBe(tool);
+    }
   });
 
   it("ends with the result line the targets read, with the steps' exit code", () => {

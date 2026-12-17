@@ -56,9 +56,10 @@ export function resultIn(log: string): RemoteEnd | undefined {
     }
     if (typeof said !== "object" || said === null || (said as { v?: unknown }).v !== RESULT_VERSION) continue;
     const { exitCode, result, outputs } = said as { exitCode?: unknown; result?: unknown; outputs?: unknown };
-    const code = Number.isInteger(exitCode) ? (exitCode as number) : null;
+    // No exit code: the steps never ran, and a result beside it isn't theirs.
+    if (!Number.isInteger(exitCode)) return { exitCode: null };
     const steps = { result, outputs };
-    return isStepsResult(steps) ? { exitCode: code, result: steps } : { exitCode: code };
+    return isStepsResult(steps) ? { exitCode: exitCode as number, result: steps } : { exitCode: exitCode as number };
   }
   return undefined;
 }

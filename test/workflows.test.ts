@@ -350,6 +350,8 @@ jobs:
     expect([...systemsNamed("ubuntu-24.04")]).toEqual(["linux"]);
     expect([...systemsNamed("windows-latest")]).toEqual(["windows"]);
     expect([...systemsNamed("big-runner")]).toEqual([]);
+    // By how a label starts: `machine` isn't macOS.
+    expect([...systemsNamed(["self-hosted", "linux", "machine-x"])]).toEqual(["linux"]);
     expect(runsOnSystems("ubuntu-latest", ["linux"])).toBe(true);
     expect(runsOnSystems("macos-latest", ["linux"])).toBe(false);
     // A target that doesn't say runs any; labels that name no system run on any target that runs one.
