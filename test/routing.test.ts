@@ -5,6 +5,7 @@ import {
   parseRouting,
   placementProblem,
   type Routing,
+  roomNotes,
   routingProblems,
   skipped,
   TARGET_NAMES,
@@ -225,6 +226,44 @@ describe("a project's routing", () => {
       "ci/a: its weight, 3, is more than any of its targets takes (local: 2 slots)",
     );
     expect(placementProblem("ci/a", ["cloud"], 1, away)).toBe("ci/a: `cloud` can't run jobs now: logged out");
+  });
+
+  it("takes the most of the project's jobs at once on each cloud target, and says what a target doesn't give", () => {
+    const routing = parseRouting(
+      { targets: ["github", "instabox", "local"] },
+      { "ci/a": { targets: ["local"] } },
+      {},
+      {
+        instabox: { max_jobs: 5 },
+        github: { max_jobs: 10 },
+      },
+    ) as Routing;
+    expect(routing.maxJobs).toEqual({ instabox: 5, github: 10 });
+    // A job's own targets only.
+    expect(jobRouting(routing, "ci/b").maxJobs).toEqual({ github: 10, instabox: 5 });
+    expect(jobRouting(routing, "ci/a").maxJobs).toBeUndefined();
+    expect((parseRouting({}, {}, {}, { instabox: {} }) as Routing).maxJobs).toBeUndefined();
+    expect((parseRouting({}, {}, {}, null) as Routing).maxJobs).toBeUndefined();
+    const wrong: [unknown, string][] = [
+      [[], "`targets:` maps a cloud target"],
+      [{ local: { max_jobs: 2 } }, "`targets: local`: this machine's room is its own"],
+      [{ mars: {} }, "`targets: mars`: Towerline has no cloud target called `mars` (github, instabox)"],
+      [{ instabox: 5 }, "`targets: instabox` is a mapping of settings"],
+      [{ instabox: { max: 5 } }, "`targets: instabox`: unknown key `max` (`max_jobs`)"],
+      [{ instabox: { max_jobs: 0 } }, "`targets: instabox: max_jobs` is a whole number, at least 1"],
+      [{ instabox: { max_jobs: "5" } }, "`targets: instabox: max_jobs` is a whole number, at least 1"],
+    ];
+    for (const [targets, why] of wrong) expect(parseRouting({}, {}, {}, targets)).toContain(why);
+    const known = [
+      { name: "local", slots: 1 },
+      { name: "instabox", room: 1 },
+      { name: "github", room: 20 },
+    ];
+    expect(roomNotes({ instabox: 5, github: 10 }, known)).toEqual([
+      "`targets: instabox: max_jobs` is 5, but `instabox` runs 1 at a time here: 1 it is",
+    ]);
+    expect(roomNotes(undefined, known)).toEqual([]);
+    expect(roomNotes({ instabox: 5 }, [{ name: "local" }])).toEqual([]);
   });
 
   it("skips a target Towerline has that this machine didn't turn on, while another remains", () => {

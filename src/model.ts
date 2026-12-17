@@ -71,6 +71,11 @@ export interface JobRequest {
    */
   locks?: readonly string[];
   /**
+   * The most of its project's jobs that run at once on a target, by target, as the project's settings say (`targets: {
+   * instabox: { max_jobs: 5 } }`): it waits for one of them to end rather than start there.
+   */
+  maxJobs?: Readonly<Record<string, number>>;
+  /**
    * A workflow job's recipe, for a target that runs it itself (not `local`): what its step runner runs there
    * (`towerline steps`), the system it asks for, and the tools to set up first. Nothing for a command.
    */
@@ -181,6 +186,8 @@ export interface Target {
    * its `runs-on` is run.
    */
   readonly systems?: readonly string[];
+  /** How many jobs it runs at once, when it runs them itself (its provider's limit, or its own): said, not obeyed. */
+  readonly room?: number;
   /** Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). */
   start(job: Job): Promise<Started>;
   /** How a job it started is doing. A job it doesn't know is `lost`. */

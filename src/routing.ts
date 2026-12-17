@@ -35,6 +35,11 @@ export interface Routing {
   jobs: Record<string, JobSettings>;
   /** Jobs run together by name (`towerline run --set pre-push`), in order. */
   sets: Record<string, string[]>;
+  /**
+   * The most of the project's jobs that run at once on a cloud target (`targets: { instabox: { max_jobs: 5 } }`), by
+   * target: on each machine, and never more than the target itself runs.
+   */
+  maxJobs?: Record<string, number>;
 }
 
 /** How a set is named: a word, with `.`, `_` or `-` after its first letter or digit. */
@@ -52,6 +57,8 @@ export interface JobRouting {
   /** The defaults' and its own, each once. */
   locks: string[];
   run?: string;
+  /** The most of the project's jobs that run at once on each of its targets that says (`Routing.maxJobs`). */
+  maxJobs?: Record<string, number>;
 }
 
 /** The target a job runs on when nothing says otherwise: this machine. */
@@ -115,10 +122,13 @@ const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks", "on"];
 const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run"];
 
 /** `defaults:`, `jobs:` and `sets:` as the settings give them, checked: the routing, or what is wrong, by key. */
-export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown): Routing | string {
+export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, targets?: unknown): Routing | string {
   const read = readJob("defaults", defaults, DEFAULT_KEYS);
   if (typeof read === "string") return read;
   const routing: Routing = { defaults: read, jobs: {}, sets: {} };
+  const most = parseMaxJobs(targets);
+  if (typeof most === "string") return most;
+  if (Object.keys(most).length > 0) routing.maxJobs = most;
   if (sets !== undefined && sets !== null) {
     if (!isMapping(sets)) return "`sets:` maps a set's name (`pre-push`) to its jobs";
     for (const [name, keys] of Object.entries(sets)) {
@@ -226,6 +236,40 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
  * add, `sudo` replaces. `sudo` is allowed by default on every target but this machine: each gives a job a fresh machine,
  * thrown away after it.
  */
+/** `targets:` as the settings give it: a cloud target to its settings (`max_jobs`), checked; or what is wrong. */
+function parseMaxJobs(targets: unknown): Record<string, number> | string {
+  if (targets === undefined || targets === null) return {};
+  if (!isMapping(targets)) return "`targets:` maps a cloud target (`instabox`) to its settings (`{ max_jobs: 5 }`)";
+  const most: [string, number][] = [];
+  for (const [name, said] of Object.entries(targets)) {
+    if (name === LOCAL)
+      return "`targets: local`: this machine's room is its own (`slots` in config.json), not the project's";
+    if (!TARGET_NAMES.includes(name)) {
+      return `\`targets: ${name}\`: Towerline has no cloud target called \`${name}\` (${TARGET_NAMES.filter((t) => t !== LOCAL).join(", ")})`;
+    }
+    if (!isMapping(said)) return `\`targets: ${name}\` is a mapping of settings (\`{ max_jobs: 5 }\`)`;
+    const { max_jobs, ...rest } = said;
+    const unknown = Object.keys(rest)[0];
+    if (unknown !== undefined) return `\`targets: ${name}\`: unknown key \`${unknown}\` (\`max_jobs\`)`;
+    if (max_jobs === undefined) continue;
+    if (typeof max_jobs !== "number" || !Number.isInteger(max_jobs) || max_jobs < 1) {
+      return `\`targets: ${name}: max_jobs\` is a whole number, at least 1`;
+    }
+    most.push([name, max_jobs]);
+  }
+  return Object.fromEntries(most);
+}
+
+/** The project's most jobs at once on each of these targets that says. */
+function maxJobsOf(routing: Routing, targets: readonly string[]): { maxJobs?: Record<string, number> } {
+  const most = targets.flatMap((t) =>
+    routing.maxJobs !== undefined && Object.hasOwn(routing.maxJobs, t)
+      ? [[t, routing.maxJobs[t] as number] as const]
+      : [],
+  );
+  return most.length === 0 ? {} : { maxJobs: Object.fromEntries(most) };
+}
+
 export function jobRouting(routing: Routing, key: string, target: string = LOCAL): JobRouting {
   const own = routing.jobs[key] ?? {};
   const { defaults } = routing;
@@ -240,6 +284,7 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? target !== LOCAL,
     locks: lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]),
     ...(own.run === undefined ? {} : { run: own.run }),
+    ...maxJobsOf(routing, own.targets ?? defaults.targets ?? [LOCAL]),
   };
 }
 
@@ -253,6 +298,24 @@ export interface KnownTarget {
   systems?: string[];
   /** Why it can't run jobs now, when it can't (its login is missing). */
   unavailable?: string;
+  /** How many jobs a target that runs them itself runs at once (its provider's limit, or its own). */
+  room?: number;
+}
+
+/**
+ * What the project's settings ask that a target doesn't give: a `max_jobs` over how many jobs it runs at once. Said,
+ * not refused: the target's own limit is the one that holds.
+ */
+export function roomNotes(
+  maxJobs: Readonly<Record<string, number>> | undefined,
+  known: readonly KnownTarget[],
+): string[] {
+  return Object.entries(maxJobs ?? {}).flatMap(([name, most]) => {
+    const room = known.find((k) => k.name === name)?.room;
+    return room !== undefined && most > room
+      ? [`\`targets: ${name}: max_jobs\` is ${most}, but \`${name}\` runs ${room} at a time here: ${room} it is`]
+      : [];
+  });
 }
 
 /**

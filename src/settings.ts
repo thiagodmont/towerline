@@ -88,7 +88,7 @@ export const DISPATCHER = /^[\w.-]+\.ya?ml$/;
 export interface Settings {
   /** The project's own action table, over Towerline's (`ACTIONS`). */
   actions: Record<string, ActionUse>;
-  /** Where its jobs may run and how: `defaults:` and `jobs:`. */
+  /** Where its jobs may run and how: `defaults:`, `jobs:`, `sets:` and `targets:`. */
   routing: Routing;
   /**
    * Which pull requests GitHub's machines run the jobs of (`pull_requests:`, when the dispatcher has the trigger):
@@ -125,10 +125,13 @@ export function readSettings(root: string, files: Files = treeFiles(root)): Sett
   }
   if (said === null || said === undefined) return NO_SETTINGS;
   if (typeof said !== "object" || Array.isArray(said)) return `${SETTINGS_FILE}: settings are a mapping of keys`;
-  const { actions, defaults, jobs, sets, pull_requests, dispatcher, watch, ...rest } = said as Record<string, unknown>;
+  const { actions, defaults, jobs, sets, targets, pull_requests, dispatcher, watch, ...rest } = said as Record<
+    string,
+    unknown
+  >;
   const unknown = Object.keys(rest);
   if (unknown.length > 0) {
-    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`, \`sets\`, \`pull_requests\`, \`dispatcher\`, \`watch\`)`;
+    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`, \`sets\`, \`targets\`, \`pull_requests\`, \`dispatcher\`, \`watch\`)`;
   }
   if (dispatcher !== undefined && (typeof dispatcher !== "string" || !DISPATCHER.test(dispatcher))) {
     return `${SETTINGS_FILE}: \`dispatcher\` is a file's name in .github/workflows (\`ci.yml\`)`;
@@ -138,7 +141,7 @@ export function readSettings(root: string, files: Files = treeFiles(root)): Sett
   }
   const table = parseActions(actions);
   if (typeof table === "string") return `${SETTINGS_FILE}: ${table}`;
-  const routing = parseRouting(defaults, jobs, sets);
+  const routing = parseRouting(defaults, jobs, sets, targets);
   if (typeof routing === "string") return `${SETTINGS_FILE}: ${routing}`;
   const watched = parseWatch(watch, routing.sets);
   if (typeof watched === "string") return `${SETTINGS_FILE}: ${watched}`;

@@ -549,8 +549,16 @@ jobs:
   checks/lint: { run: pnpm lint } # a job of the settings: one command, no workflow
 sets:
   pre-push: [ci/check, checks/lint] # towerline run --set pre-push
+targets: # per cloud target, the project's (› What a project may say of a target)
+  instabox: { max_jobs: 5 }
+  github: { max_jobs: 10 }
 ```
 
+- **What a project may say of a target** (`targets:`, TOW-27): `max_jobs`, the most of its jobs that run at once on a
+  cloud target, on each machine (a job's run carries it, and the scheduler starts no more of the project's there, the
+  target's room left to other projects meanwhile). The target's own limit holds over it (GitHub's 20, an Instabox
+  plan's `maxMachines`): one asked over it is said, by a run and by `towerline jobs`, not refused. `local` takes no
+  settings here: this machine's room is its own (`slots` in config.json). A Towerline older than this setting refuses `targets:`.
 - **Per job, not per step**: a job's steps share files and tools. To run one step elsewhere, make it a job of its own,
   with `needs`.
 - **What a job may say**: `targets` (the targets it may run on, in the order it prefers them; `local` by default),

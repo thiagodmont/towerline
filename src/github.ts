@@ -214,6 +214,11 @@ export class GitHubTarget implements Target {
     return running.length < this.#room;
   }
 
+  /** How many of its jobs run at once. */
+  get room(): number {
+    return this.#room;
+  }
+
   async start(job: Job): Promise<Started> {
     const slug = githubRepo(job.repo as string) as string;
     const commit = job.commit as string;
