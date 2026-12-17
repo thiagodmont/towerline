@@ -46,7 +46,7 @@ export interface Paths {
   checkouts: string;
   /** The repositories cloud targets send a job's commit from (`instabox`), each fetched from its remote, by URL. */
   mirrors: string;
-  /** The home `boat` runs in when it has a key from the environment: its sign-in, apart from the user's own. */
+  /** The homes `boat` runs in when the agent has its key: its sign-in, apart from the user's own (`signInHome`). */
   boat: string;
   /** What the background runs of `run --detach` say. */
   detachedLog: string;

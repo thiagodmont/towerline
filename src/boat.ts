@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Boxes, BoxTarget, type BoxTargetOptions, JOB_TAG, mirrorCommits, NoBox } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
@@ -33,6 +33,27 @@ export function boatPath(env: Readonly<Record<string, string | undefined>>): str
 }
 
 const NOT_INSTALLED = "its CLI, `boat`, isn't installed (https://boat.dev)";
+
+/**
+ * Where an agent's `boat` keeps its sign-in with a key, in Towerline's folder (`root`, its `boat/`): a home for each
+ * agent process, so one that starts beside another (and leaves, finding it there) never touches the other's.
+ */
+export function signInHome(root: string, pid: number = process.pid): string {
+  return join(root, String(pid));
+}
+
+/**
+ * Deletes the sign-ins in `root` but `keep` (the agent's own, when it has one): those of agents gone, and of one that
+ * had a key before. Only the agent that serves the folder does this. With `only`, that one alone: an agent's own, as
+ * it leaves (or finds another serving).
+ */
+export function forgetSignIns(root: string, keep?: string, only?: string): void {
+  if (!existsSync(root)) return;
+  for (const name of readdirSync(root)) {
+    const home = join(root, name);
+    if (home !== keep && (only === undefined || home === only)) rmSync(home, { recursive: true, force: true });
+  }
+}
 
 /** A lifetime (`10m`, `90s`, `2h`) in seconds. */
 export function seconds(lifetime: string): number {
@@ -216,8 +237,8 @@ export class BoatTarget extends BoxTarget {
 
 /**
  * The Boat target of an agent: `boat` found on its `PATH` (or where its installer puts it), never updating itself. With
- * a key, it runs in a home of its own (`home`), so neither the user's own sign-in nor the agent's is the other's; with
- * none, a key kept there before is deleted.
+ * a key, it runs in a home of its own (`home`, this agent's alone: `signInHome`), so neither the user's own sign-in nor
+ * another agent's is its.
  */
 export function boatTarget({
   env,
@@ -232,8 +253,7 @@ export function boatTarget({
   home: string;
   key: ProviderKey;
 }): BoatTarget {
-  if (key.value === undefined) rmSync(home, { recursive: true, force: true });
-  else mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (key.value !== undefined) mkdirSync(home, { recursive: true, mode: 0o700 });
   const own = key.value === undefined ? {} : { HOME: home, XDG_CONFIG_HOME: join(home, ".config") };
   const exec = execWith(boatPath(env), CLI_MS, { BOAT_NO_UPDATE: "1", ...own });
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });

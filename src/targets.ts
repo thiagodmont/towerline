@@ -1,4 +1,4 @@
-import { BOAT_SYSTEMS, boatTarget } from "./boat.ts";
+import { BOAT_SYSTEMS, boatTarget, signInHome } from "./boat.ts";
 import { GITHUB_SYSTEMS, GitHubTarget, githubApi } from "./github.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
 import { providerKey } from "./keys.ts";
@@ -40,8 +40,8 @@ export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.f
   [BOAT]: {
     systems: BOAT_SYSTEMS,
     make: ({ env, version, dir, keys }) => {
-      const { mirrors, boat: home } = paths(dir);
-      return boatTarget({ env, version, mirrors, home, key: providerKey(keys[BOAT] as string, env) });
+      const { mirrors, boat } = paths(dir);
+      return boatTarget({ env, version, mirrors, home: signInHome(boat), key: providerKey(keys[BOAT] as string, env) });
     },
   },
 });

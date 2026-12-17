@@ -623,15 +623,21 @@ export async function misplacement(
   const known = await agentTargets(dir, sys);
   if (known === undefined) return undefined;
   const keys = found.command === undefined ? found.jobs.map((job) => job.key) : [found.command];
-  // What its settings ask that a target doesn't give, said once: the target's own limit holds.
-  for (const text of new Set(roomNotes(found.settings.routing.maxJobs, known))) note(text);
+  // Each note once, whatever number of its jobs it is true of.
+  const said = new Set<string>();
+  const once = (text: string) => {
+    if (!said.has(text)) note(text);
+    said.add(text);
+  };
+  // What its settings ask that a target doesn't give: the target's own limit holds.
+  for (const text of roomNotes(found.settings.routing.maxJobs, known)) once(text);
   for (const key of keys) {
     const routing = jobRouting(found.settings.routing, key);
     const targets = options.on === undefined ? routing.targets : [options.on];
     const problem = placementProblem(key, targets, options.weight ?? routing.weight, known);
     if (problem !== undefined) return problem;
     // A command runs only here, whatever else its targets list.
-    if (found.command === undefined) for (const text of awayNotes(targets, known)) note(text);
+    if (found.command === undefined) for (const text of awayNotes(targets, known)) once(text);
     if (lockList([...(options.locks ?? []), ...routing.locks]).length > MAX_LOCKS)
       return `\`${key}\` would name more than ${MAX_LOCKS} locks: its own (${SETTINGS_FILE}) and the run's \`--lock\``;
   }

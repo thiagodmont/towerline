@@ -1,5 +1,6 @@
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
+import { forgetSignIns, signInHome } from "./boat.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, report } from "./commands.ts";
 import { readConfig } from "./config.ts";
@@ -177,6 +178,8 @@ export async function cloudTargets(
  */
 async function serve(dir: string, io: Io, sys: System): Promise<number> {
   let running: Agent;
+  // Boat's sign-in with a key, this process's alone: kept while it serves, deleted when it leaves.
+  const signIn = signInHome(paths(dir).boat);
   try {
     const targets = await cloudTargets(sys.env, io, dir);
     running = startAgent({
@@ -188,7 +191,10 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
       // A compiled binary is watched for an upgrade; Bun running the source isn't (it changes as it's worked on).
       ...(sys.self.length === 1 ? { watch: { program: sys.self[0] as string } } : {}),
     });
+    // Serving: the sign-ins of agents gone (and of a key no longer given) go.
+    forgetSignIns(paths(dir).boat, signIn);
   } catch (error) {
+    forgetSignIns(paths(dir).boat, undefined, signIn);
     if (!(error instanceof AlreadyRunning)) throw error;
     // Not a failure: the queue is served. launchd, too, leaves it there (it restarts the agent only on a failure).
     const info = await new AgentClient(paths(dir).socket).info();
@@ -202,6 +208,7 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
   }
   const left = await Promise.race([sys.stopped().then(() => undefined), running.left]);
   await running.stop();
+  forgetSignIns(paths(dir).boat, undefined, signIn);
   if (left?.restart) {
     io.err("towerline agent: stopped, to be started again\n");
     return EXIT.restart;

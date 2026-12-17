@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boatTarget } from "../src/boat.ts";
+import { boatTarget, forgetSignIns, signInHome } from "../src/boat.ts";
 import { instaboxTarget } from "../src/instabox.ts";
 import { keysIn, keyVars, keyVarsOf, providerKey, signedOut, unsaid, withoutKeys } from "../src/keys.ts";
 import { paths } from "../src/paths.ts";
@@ -133,13 +142,28 @@ describe("a provider's CLI", () => {
     // It signs in once.
     await target.check();
     expect(said().filter((line) => line.startsWith("login"))).toHaveLength(1);
-    // With no key any more, the one kept is deleted, and the user's own sign-in is used.
+    // With no key, the user's own sign-in is used (and nothing is made).
+    rmSync(home, { recursive: true });
     const own = boatTarget({ ...given, key: { variable: "CI_BOAT_KEY" } });
     expect(existsSync(home)).toBe(false);
     await own.check();
     expect(own.key).toEqual({ variable: "CI_BOAT_KEY", set: false });
     expect(said().at(-1)).toStartWith("limits --json|");
     expect(said().at(-1)).not.toContain(home);
+  });
+
+  it("keeps an agent's Boat sign-in its own: the serving agent deletes the others, one leaving its own alone", () => {
+    const root = join(dir, "boat");
+    expect(signInHome(root, 42)).toBe(join(root, "42"));
+    forgetSignIns(root);
+    const [mine, gone, other] = [7, 8, 9].map((pid) => signInHome(root, pid)) as [string, string, string];
+    for (const home of [mine, gone, other]) mkdirSync(home, { recursive: true });
+    // One that leaves (or finds another agent serving): its own only.
+    forgetSignIns(root, undefined, other);
+    expect(readdirSync(root).sort()).toEqual(["7", "8"]);
+    // The one serving: all but its own.
+    forgetSignIns(root, mine);
+    expect(readdirSync(root)).toEqual(["7"]);
   });
 
   it("gets Instabox's key in the variable its CLI reads", async () => {

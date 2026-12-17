@@ -651,6 +651,9 @@ sets:
     const ran = await towerline(sys, "run", "--set", "all", "--log");
     expect(ran.code).toBe(0);
     expect(ran.err.split(warning).length - 1).toBe(1);
+    // One job that needs another, both listing it: once too.
+    const one = await towerline(sys, "run", "--job", "ci/test");
+    expect(one.err.split(warning).length - 1).toBe(1);
     const keys = agent.queue.list().find((j) => j.name === "checks/keys");
     expect((await towerline(sys, "logs", keys?.id as string)).out).toContain("key none\n");
     // Only there: refused, with the same words.
