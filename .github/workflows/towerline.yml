@@ -47,7 +47,8 @@ concurrency:
 jobs:
   job:
     if: github.event_name == 'workflow_dispatch'
-    name: ${{ inputs.name }}
+    # On a pull request it is skipped, and has no inputs: its check is then "dispatched job", not the expression.
+    name: ${{ inputs.name || 'dispatched job' }}
     runs-on: ${{ fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     env:
       TOOLS: ${{ inputs.tools || '{}' }}
