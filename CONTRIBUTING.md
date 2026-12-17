@@ -1,0 +1,52 @@
+# Contributing to Towerline
+
+Thanks for helping. Bug reports, docs fixes, new targets and ideas are all welcome.
+
+## Before you start
+
+- Read [docs/PLAN.md](docs/PLAN.md): the words Towerline uses (job, target, slot, queue, lock, agent), the job
+  states, and how each part works. A change that alters the design updates PLAN in the same pull request.
+- Towerline is general-purpose. Nothing in it is specific to one project, language, test runner or CI provider: a
+  project's jobs come from its own configuration, and providers and code hosts are each behind one interface
+  ([PLAN › What stays out of the core](docs/PLAN.md#what-stays-out-of-the-core)).
+- For something bigger than a fix, open an issue first, so we can agree on the shape before you write it.
+- Found a security problem? Don't open an issue: see [SECURITY.md](.github/SECURITY.md).
+
+## Set up
+
+You need [pnpm](https://pnpm.io) (it installs Bun, which runs Towerline), and on a Mac, Xcode's command line tools
+for the menu bar helper.
+
+```sh
+git clone https://github.com/thiagodmont/towerline && cd towerline
+pnpm install          # also points git at .githooks
+pnpm start ls         # run the CLI from source (bun src/main.ts)
+pnpm check            # typecheck, lint, and the tests with coverage
+menubar/build.sh --check  # macOS: build the menu bar helper and check it draws the samples
+```
+
+The code is TypeScript on Bun, with strict types, [Biome](https://biomejs.dev) for lint and format (`pnpm format`
+fixes most of it), and `bun test` with at least 95% coverage. The menu bar helper in `menubar/` is Swift and only
+draws what `towerline ls --json` says.
+
+## Conventions
+
+- The CLI prints results to stdout and messages to stderr, and exits with the codes in `EXIT` (`src/cli.ts`).
+- `--json` output is stable once released: fields are only added within a `schema`. The samples in `docs/samples`
+  are checked by the tests; when the output changes on purpose, update them and `menubar/test/describe.txt`.
+- Messages say what happened and what to do about it, in plain words.
+- A user-visible change gets a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+
+## Pull requests
+
+Work on a branch and open a pull request against `main`. Keep it to one change, and say what it changes and why.
+
+Your pushes are checked by Towerline itself: with Towerline 0.11.0 or later installed, the pre-push hook queues the
+set `pre-push` of [.towerline/towerline.yml](.towerline/towerline.yml) and the push goes at once. Its checks run on
+your machine and on GitHub's, and post `towerline/checks/check`, `towerline/checks/menubar` and `towerline/ci/check` on
+the commit. Without Towerline, the hook runs `pnpm check` before the push instead. A pull request from a fork gets
+its checks from GitHub's machines.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

@@ -1,0 +1,46 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For a security problem, report it [privately](https://github.com/thiagodmont/towerline/security/advisories/new) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Towerline version
+      description: "`towerline --version`"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [macOS (Apple silicon), macOS (Intel), Linux (arm64), Linux (x64)]
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Where the job ran
+      multiple: true
+      options: [local, github, instabox, boat, not a job]
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      description: The commands you ran, and the relevant part of .towerline/towerline.yml or the workflow.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: What Towerline printed (`towerline status <job>`, `towerline logs <job>`, `towerline agent status`). Remove secrets first.
+      render: shell

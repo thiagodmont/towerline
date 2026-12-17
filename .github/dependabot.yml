@@ -1,0 +1,15 @@
+# Weekly updates for the npm packages and the GitHub Actions workflows. The workflow jobs Towerline runs live in
+# .towerline/workflows, which Dependabot doesn't read: their actions are updated by hand.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      dev:
+        dependency-type: development
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
