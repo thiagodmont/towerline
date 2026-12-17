@@ -239,7 +239,8 @@ describe("towerline run", () => {
     agent = startAgent({ dir });
     const { sys } = machine();
     const out = join(dir, "job");
-    const nested = `printf %s "$TOWERLINE_JOB $TOWERLINE_TARGET" > ${out} && ${process.execPath} ${main} run -- true`;
+    const nested = `printf %s "$TOWERLINE_JOB $TOWERLINE_TARGET" > '${out}' && '${process.execPath}' '${main}' run -- true`;
+    // Quoted: a checkout of Towerline's (a job's) is in a folder with a space (Application Support).
     // The target the agent gave it, never one the run inherited (a job of GitHub's running Towerline's own tests).
     const inherited = { ...sys, env: { ...sys.env, TOWERLINE_TARGET: "github" } };
     expect((await towerline(inherited, "--", "sh", "-c", nested)).code).toBe(0);
