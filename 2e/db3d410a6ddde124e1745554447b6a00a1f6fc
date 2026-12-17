@@ -1,0 +1,22 @@
+README.md
+  s_add769891730b7::t_00f9e569d39bbb 3-5,7-26,34,36-37,39,42-45,48-49,51,53-54,56-58,60-62,64,66-69,71-72,74-76,78,87-88,90,97,99-100
+  s_add769891730b7::t_0fe9667840d01e 80-85
+  s_add769891730b7::t_8f31dae5f5a1e3 59
+  s_add769891730b7::t_7c2cd0248048d8 92-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2edb3d410a6ddde124e1745554447b6a00a1f6fc",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
