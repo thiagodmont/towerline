@@ -20,6 +20,3 @@ jobs:
 
 sets:
   pre-push: [checks/check, checks/menubar, ci/check]
-
-# TEMPORARY (removed before merge): every pull request, to see the dispatcher run a cell.
-pull_requests: all

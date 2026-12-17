@@ -662,10 +662,12 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
   them (`TOWERLINE_TARGET`, and their settings there), and they see the pull request's event (`github.event_name`,
   `github.event`, `head_ref`, `base_ref`). The jobs they need run on it too, first, whatever their `runs-on`: a job
   needed on two machines runs on both. It exits with the first failure's code.
-- **The checks** are the dispatcher's own: `pull request` (the plan) and one per machine (`pull request (linux)`). A
-  pull request's token can't post statuses (a fork's is read-only), so there is no `towerline/<job>` status there.
-  For the team's own pull requests, the plan runs and passes, saying its jobs don't run here, and the machines'
-  checks are skipped, which a branch rule counts as passed: their pushes' statuses (`--report`) are their checks.
+- **The checks** are the dispatcher's own: `pull request` (the plan) and one per machine, which GitHub names with its
+  cell's values (`pull request (linux, linux, ubuntu-latest, 24)`: the job's names are plain, since GitHub shows a
+  skipped job's name unevaluated). A pull request's token can't post statuses (a fork's is read-only), so there is
+  no `towerline/<job>` status there. For the team's own pull requests, the plan runs and passes, saying its jobs
+  don't run here, and the machines' checks are skipped, which a branch rule counts as passed: their pushes' statuses
+  (`--report`) are their checks.
 - **Which Towerline**: the repository's variable `TOWERLINE_VERSION`, else the latest release.
 
 ## What stays out of the core
