@@ -175,6 +175,12 @@ describe("the watched branches", () => {
     expect(said.at(-1)).toBe(`web main at ${merged.slice(0, 12)}: queued the set pre-push (j1)`);
     await w.pass();
     expect(started).toHaveLength(1);
+    // A branch whose name ends like it, listed first by git, is not it.
+    await run(elsewhere, "commit", "-q", "--allow-empty", "-m", "decoy");
+    await run(elsewhere, "push", "-q", "origin", "HEAD:refs/heads/a/refs/heads/main");
+    await w.pass();
+    expect(started).toHaveLength(1);
+    expect(readSeen(paths(home).watched)[`${root}\nmain`]).toBe(merged);
   });
 
   it("runs nothing for a head a job here ran (a push from this machine)", async () => {

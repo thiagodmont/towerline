@@ -156,8 +156,14 @@ export class Watcher {
 
   /** The branch's head on `origin`, or nothing when it can't be known now (no such branch, no network). */
   async #head(root: string, branch: string): Promise<string | undefined> {
-    const listed = await this.#git(["ls-remote", "origin", `refs/heads/${branch}`], root);
-    const head = listed.code === 0 ? listed.out.split(/\s/)[0] : undefined;
+    const ref = `refs/heads/${branch}`;
+    const listed = await this.#git(["ls-remote", "origin", ref], root);
+    if (listed.code !== 0) return undefined;
+    // That ref alone: git lists every ref that ends with it too (a branch `x/refs/heads/main`), and one may come first.
+    const head = listed.out
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .find(([, name]) => name === ref)?.[0];
     return head !== undefined && /^[0-9a-f]{40,64}$/.test(head) ? head : undefined;
   }
 }
