@@ -2,7 +2,14 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.10.0
+
+Fixes to GitHub's machines as a target: the dispatcher's checks have readable names on every pull request, and a pull
+request's job there no longer tells a Towerline it runs that it is on GitHub's machine.
+
+Upgrading from 0.9.0: the agent restarts into the new version on its own once nothing runs or waits. A project that
+copied the dispatcher (`.github/workflows/towerline.yml`) copies it again, and comments out its `pull_request` to
+leave it off.
 
 - The dispatcher's jobs have plain names, "dispatched job" and "pull request": GitHub shows the name of a job it
   skips as written, so on a pull request their checks were named with their expressions (`inputs.name`,
