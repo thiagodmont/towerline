@@ -12,12 +12,17 @@
 - The CLI: results to stdout, messages to stderr, exit codes in `EXIT` (`src/cli.ts`), `--json` stable once released.
 - A push of a branch queues `pnpm check` (typecheck, lint, tests with coverage) and, on a Mac, `menubar/build.sh
   --check` through Towerline (the set `pre-push` of `.towerline/towerline.yml`; `.githooks/pre-push` says how): they
-  run after the push and post `towerline/checks/check` and `towerline/checks/menubar` on the commit. The same set has
-  CI on Linux (`.towerline/workflows/ci.yml`), which the agent starts on GitHub's machines, posting `towerline/ci/check`.
-  A pull request from a branch here is ready when all three pass; one from a fork or a bot, which no hook sees, gets
+  run after the push and post `towerline/checks/check` and `towerline/checks/menubar` on the commit, with the website's
+  typecheck, lint and build (`site/`) as `towerline/site/check`. The same set has CI on Linux
+  (`.towerline/workflows/ci.yml`), which the agent starts on GitHub's machines, posting `towerline/ci/check`. A pull
+  request from a branch here is ready when all four pass; one from a fork or a bot, which no hook sees, gets
   only the dispatcher's `pull request (…)` checks on GitHub's machines. Without Towerline 0.11.0 or later, or when it
   can't queue the set, the hook runs `pnpm check` (and on a Mac the menu bar's check) before the push, and posts
   nothing: the pull request isn't ready until a later push is queued. A tag or a deleted branch has nothing to check.
   Work on a branch and open a pull request.
+- The website (towerline.dev) is `site/`: Next.js, Tailwind and Fumadocs, a static export served by Cloudflare, with its
+  own lockfile (`cd site && pnpm install`, `pnpm dev`, `pnpm check`). Its docs are `site/content/docs`: a change to the
+  CLI's behavior updates them in the same pull request. A new commit of `main` runs the set `main`, which ends with
+  `site/deploy` (wrangler, with the maintainer's Cloudflare sign-in).
 - Releases: set the version in `package.json`, turn `## Unreleased` in `CHANGELOG.md` into its section, merge, then push the tag
   `v<version>` (`.github/workflows/release.yml` says what it does and needs).
