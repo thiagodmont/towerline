@@ -174,6 +174,7 @@ describe("a pull request's plan", () => {
     ]);
     const summary = summaryOf(plan);
     expect(summary).toContain("- **linux** (ubuntu-latest): `ci/changes`, `ci/test`, `ci/win (ubuntu-latest)`");
+    expect(plan.names.linux?.["ci/win"]).toEqual([" (ubuntu-latest)"]);
     expect(summary).toContain("Not run here (never passed for it):");
     expect(summary).toContain("- `ci/local-only`: its targets (local) don't have `github`");
   });
@@ -191,6 +192,7 @@ jobs:
     needs: base
     strategy:
       matrix:
+        zeta: [x]
         node: [20, 22]
     runs-on: ubuntu-latest
     steps:
@@ -214,10 +216,11 @@ jobs:
     ]);
     expect(plan.jobs).toEqual({ linux: ["ci/base", "ci/test"], "linux-2": ["ci/test", "ci/lint"] });
     expect(plan.entries).toEqual({
-      linux: { "ci/base": ["[]"], "ci/test": ['[["node",20]]'] },
-      "linux-2": { "ci/test": ['[["node",22]]'], "ci/lint": ["[]"] },
+      linux: { "ci/base": ["[]"], "ci/test": ['[["node",20],["zeta","x"]]'] },
+      "linux-2": { "ci/test": ['[["node",22],["zeta","x"]]'], "ci/lint": ["[]"] },
     });
-    expect(summaryOf(plan)).toContain("- **linux-2** (ubuntu-latest): `ci/test (22)`, `ci/lint`");
+    // Named as GitHub names them: the matrix's own order.
+    expect(summaryOf(plan)).toContain("- **linux-2** (ubuntu-latest): `ci/test (x, 22)`, `ci/lint`");
   });
 
   it("doesn't run a job that needs one whose entries run on several machines: it can't wait for them all", async () => {

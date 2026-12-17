@@ -38,6 +38,8 @@ export interface PullPlan {
   jobs: Record<string, string[]>;
   /** The matrix entries of each job a machine runs, by its id and the job's (`entryKey`): only those run there. */
   entries: Record<string, Record<string, string[]>>;
+  /** Their names, as GitHub gives them (`entryName`), in the same order: what the run's summary shows. */
+  names: Record<string, Record<string, string[]>>;
   /** The jobs that don't run on a pull request, and why: never passed for not running. */
   notRun: { job: string; why: string }[];
 }
@@ -69,7 +71,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
   if (typeof settings === "string") return settings;
   const from = fromOutside(event);
   if (typeof from === "string") return from;
-  const empty = { cells: [], jobs: {}, entries: {}, notRun: [] };
+  const empty = { cells: [], jobs: {}, entries: {}, names: {}, notRun: [] };
   if (!from.outside && (settings.pullRequests ?? "forks") === "forks") {
     return {
       runs: false,
@@ -113,7 +115,15 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
     return why;
   };
 
-  const plan: PullPlan = { runs: true, why: `${from.who} pull request`, cells: [], jobs: {}, entries: {}, notRun: [] };
+  const plan: PullPlan = {
+    runs: true,
+    why: `${from.who} pull request`,
+    cells: [],
+    jobs: {},
+    entries: {},
+    names: {},
+    notRun: [],
+  };
   const actions = { ...ACTIONS, ...settings.actions };
   for (const job of all) {
     const why = notRunning(job.key);
@@ -134,7 +144,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
       }
       const tools = { ...needed, ...toolsOfEntry(wjob, entry, settings, actions, github) };
       // A matrix known only where it runs (read from a job it needs): all its entries, on one machine.
-      for (const system of systems) place(plan, system, tools, job.key, known ? entryKey(entry) : undefined);
+      for (const system of systems) place(plan, system, tools, job.key, known ? entry : undefined);
     }
     if (windows) plan.notRun.push({ job: `${job.key} (its Windows entries)`, why: "Towerline has no Windows build" });
   }
@@ -162,6 +172,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
     for (const cell of plan.cells) {
       plan.jobs[cell.id] = (plan.jobs[cell.id] ?? []).filter((key) => key !== job.key);
       delete plan.entries[cell.id]?.[job.key];
+      delete plan.names[cell.id]?.[job.key];
     }
   }
   plan.cells = plan.cells.filter((cell) => (plan.jobs[cell.id] ?? []).length > 0);
@@ -169,6 +180,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
     if (plan.cells.some((c) => c.id === id)) continue;
     delete plan.jobs[id];
     delete plan.entries[id];
+    delete plan.names[id];
   }
   const order = Object.keys(MACHINES);
   plan.cells.sort((a, b) => order.indexOf(a.system) - order.indexOf(b.system));
@@ -179,7 +191,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
  * Puts a job's entry on a machine of its system whose tools agree with its own (none asks another version of one),
  * adding its tools there; or on a new one. So a matrix of a tool's versions gets a machine for each.
  */
-function place(plan: PullPlan, system: string, tools: Tools, key: string, entry: string | undefined): void {
+function place(plan: PullPlan, system: string, tools: Tools, key: string, entry: Entry | undefined): void {
   let cell = plan.cells.find((c) => c.system === system && agree(c.tools, tools));
   if (cell === undefined) {
     const n = plan.cells.filter((c) => c.system === system).length;
@@ -192,7 +204,9 @@ function place(plan: PullPlan, system: string, tools: Tools, key: string, entry:
   if (!jobs.includes(key)) jobs.push(key);
   if (entry !== undefined) {
     const entries = (plan.entries[cell.id] ??= {});
-    entries[key] = [...(entries[key] ?? []), entry];
+    entries[key] = [...(entries[key] ?? []), entryKey(entry)];
+    const names = (plan.names[cell.id] ??= {});
+    names[key] = [...(names[key] ?? []), entryName(entry)];
   }
 }
 
@@ -270,10 +284,7 @@ export function summaryOf(plan: PullPlan): string {
   const lines = ["## Towerline", ""];
   if (!plan.runs) return `${[...lines, `Its jobs don't run here: ${plan.why}.`].join("\n")}\n`;
   for (const cell of plan.cells) {
-    const named = (key: string) =>
-      (plan.entries[cell.id]?.[key] ?? ["[]"])
-        .map((entry) => `\`${key}${entryName(Object.fromEntries(JSON.parse(entry)))}\``)
-        .join(", ");
+    const named = (key: string) => (plan.names[cell.id]?.[key] ?? [""]).map((name) => `\`${key}${name}\``).join(", ");
     lines.push(`- **${cell.id}** (${cell["runs-on"]}): ${(plan.jobs[cell.id] ?? []).map(named).join(", ")}`);
   }
   if (plan.cells.length === 0) lines.push("No job of it runs on GitHub's machines.");
