@@ -2,11 +2,14 @@ import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, report } from "./commands.ts";
+import { type GitHubApi, GitHubTarget, githubApi } from "./github.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { menu } from "./menu.ts";
+import type { Target } from "./model.ts";
 import { folder, paths } from "./paths.ts";
+import { GITHUB } from "./routing.ts";
 import { run } from "./run.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
@@ -129,6 +132,37 @@ async function agent(args: readonly string[], io: Io, sys: System): Promise<numb
   }
 }
 
+/** How long the agent waits, as it starts, to know whether a target can run jobs (it checks again later). */
+const CHECK_MS = 5000;
+
+/**
+ * The targets the agent has besides this machine: those `TOWERLINE_TARGETS` names (`github` when it isn't set; empty:
+ * none), each checked once before it takes jobs.
+ */
+export async function cloudTargets(
+  env: System["env"],
+  io: Io,
+  apiFor: (env: System["env"]) => GitHubApi = githubApi,
+): Promise<Target[]> {
+  const names = (env.TOWERLINE_TARGETS ?? GITHUB)
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+  const targets: Target[] = [];
+  for (const name of names) {
+    if (name !== GITHUB) {
+      io.err(`towerline agent: no target is called \`${name}\` (TOWERLINE_TARGETS): left out\n`);
+      continue;
+    }
+    const github = new GitHubTarget({ api: apiFor(env), version: VERSION });
+    await Promise.race([github.check(), Bun.sleep(CHECK_MS)]);
+    const why = github.unavailable();
+    if (why !== undefined) io.err(`towerline agent: \`${name}\` can't run jobs now: ${why}\n`);
+    targets.push(github);
+  }
+  return targets;
+}
+
 /**
  * `towerline agent`: serves the queue until this process is asked to stop, or the agent leaves (`Leaving`): exit code
  * 75 then when it is to be started again, so its launchd service is.
@@ -136,8 +170,10 @@ async function agent(args: readonly string[], io: Io, sys: System): Promise<numb
 async function serve(dir: string, io: Io, sys: System): Promise<number> {
   let running: Agent;
   try {
+    const targets = await cloudTargets(sys.env, io);
     running = startAgent({
       dir,
+      targets,
       launchd: sys.env[LAUNCHD_ENV] === "1",
       // A compiled binary is watched for an upgrade; Bun running the source isn't (it changes as it's worked on).
       ...(sys.self.length === 1 ? { watch: { program: sys.self[0] as string } } : {}),

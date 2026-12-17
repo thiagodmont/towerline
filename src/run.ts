@@ -1235,6 +1235,18 @@ export async function hasChanges(sys: Pick<System, "env" | "cwd">): Promise<bool
   return code === 0 && out !== "";
 }
 
+/**
+ * Whether a commit is on a remote already: a branch of one (as this repository last heard) contains it. A commit
+ * being pushed (the pre-push hook's) isn't yet.
+ */
+export async function isPushed(commit: string, sys: Pick<System, "env" | "cwd">): Promise<boolean> {
+  const { code, out } = await gitWith(sys.env)(
+    ["--no-optional-locks", "branch", "--remotes", "--contains", commit, "--format=%(refname)"],
+    sys.cwd,
+  );
+  return code === 0 && out.trim() !== "";
+}
+
 /** Who a job waits behind, in a few words: "web › e2e (running), api › unit (waiting) and 2 more". */
 export function describe(ahead: readonly Ahead[]): string {
   const named = ahead

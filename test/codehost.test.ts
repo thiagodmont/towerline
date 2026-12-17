@@ -154,6 +154,16 @@ describe("a commit status on GitHub", () => {
     ]);
   });
 
+  it("links to where the job runs, when it says", async () => {
+    const asked: (readonly string[])[] = [];
+    const exec: Exec = async (command) => {
+      asked.push(command);
+      return { code: 0, out: "{}" };
+    };
+    await new GitHub("acme/web", exec).postStatus("abc", { ...status, url: "https://github.com/acme/web/actions/runs/7" });
+    expect(asked[0]?.slice(-2)).toEqual(["-f", "target_url=https://github.com/acme/web/actions/runs/7"]);
+  });
+
   it("says when GitHub has no such commit yet, or the post failed", async () => {
     const answering =
       (code: number, out: string): Exec =>

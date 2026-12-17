@@ -116,6 +116,12 @@ describe("a job's status", () => {
     expect(statusOf(job({ state: "lost" }))).toMatchObject({ state: "error", description: "lost: its run went away" });
     expect(statusOf(job({ name: "x".repeat(300) })).context).toHaveLength(200);
   });
+
+  it("links to where it runs, when that has a page", () => {
+    expect(statusOf(job({ state: "running", remote: { id: "7", url: "https://github.com/acme/web/actions/runs/7" } })))
+      .toMatchObject({ url: "https://github.com/acme/web/actions/runs/7" });
+    expect(statusOf(job({ state: "running", remote: { id: "7" } }))).not.toHaveProperty("url");
+  });
 });
 
 describe("the reporter", () => {
@@ -135,6 +141,25 @@ describe("the reporter", () => {
       expect.stringMatching(/^4e3f386 towerline\/check success: passed in \d+ s → posted$/),
     ]);
     expect(store.reported(job.id)).toMatch(/^success: passed in/);
+  });
+
+  it("posts it again once it is known where it runs, with the link", async () => {
+    const { posted, fake } = host();
+    const urls: (string | undefined)[] = [];
+    const linking: CodeHost = {
+      ...fake,
+      postStatus: (commit, status) => {
+        urls.push(status.url);
+        return fake.postStatus(commit, status);
+      },
+    };
+    const { store } = reporting(linking);
+    const job = store.add({ ...request, targets: ["github"] });
+    store.start(job.id, "github");
+    await until(() => posted.length >= 1 && store.reported(job.id) === "pending: running");
+    store.setRemote(job.id, { id: "7", url: "https://github.com/acme/web/actions/runs/7" });
+    await until(() => store.reported(job.id) === "pending: running https://github.com/acme/web/actions/runs/7");
+    expect(urls.at(-1)).toBe("https://github.com/acme/web/actions/runs/7");
   });
 
   it("posts only the latest state, when a job changed while its post was on its way", async () => {

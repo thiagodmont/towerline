@@ -206,6 +206,8 @@ export interface KnownTarget {
   name: string;
   slots?: number;
   systems?: string[];
+  /** Why it can't run jobs now, when it can't (its login is missing). */
+  unavailable?: string;
 }
 
 /**
@@ -223,6 +225,9 @@ export function placementProblem(
   if (missing !== undefined) {
     return `${key}: no target is called \`${missing}\` (there are: ${known.map((k) => k.name).join(", ")})`;
   }
+  // None of them can run jobs now: the first says why.
+  const away = targets.map((name) => known.find((k) => k.name === name)?.unavailable);
+  if (away.every((why) => why !== undefined)) return `${key}: \`${targets[0]}\` can't run jobs now: ${away[0]}`;
   const room = targets.map((name) => known.find((k) => k.name === name)?.slots);
   if (room.some((slots) => slots === undefined || weight <= slots)) return undefined;
   return `${key}: its weight, ${weight}, is more than any of its targets takes (${targets.map((t, i) => `${t}: ${room[i]} slots`).join(", ")})`;

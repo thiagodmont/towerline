@@ -1,0 +1,384 @@
+import { type Exec, execWith, githubRepo } from "./codehost.ts";
+import {
+  type Job,
+  type JobRequest,
+  type Remote,
+  StartCanceled,
+  type Started,
+  type Status,
+  type Target,
+} from "./model.ts";
+import { resultIn } from "./remote.ts";
+import { GITHUB } from "./routing.ts";
+
+/** An answer of GitHub's REST API: its HTTP status and its body. */
+export interface Answer {
+  status: number;
+  body: string;
+}
+
+/**
+ * GitHub's REST API, as the GitHub target asks it: through `gh` (the user's login, or `GH_TOKEN` in its environment),
+ * or over HTTPS with a token (a router with no `gh`). Never with a token from a repository.
+ */
+export interface GitHubApi {
+  /** Asks it. A body's values are strings, booleans or one level of strings (`inputs`). Throws when it can't ask. */
+  request(method: "GET" | "POST", path: string, body?: Record<string, unknown>): Promise<Answer>;
+  /** Why it can't ask now (no `gh`, not logged in, a token refused), or nothing when it can. */
+  ready(): Promise<string | undefined>;
+}
+
+/** How long one request to GitHub may take. */
+const REQUEST_MS = 60_000;
+
+/** The API through `gh api`, its answer read whole (`--include`: the status line first, whatever the status). */
+export function ghApi(exec: Exec = execWith(undefined, REQUEST_MS)): GitHubApi {
+  return {
+    async request(method, path, body = {}) {
+      const { code, out } = await exec(["gh", "api", "--include", "--method", method, path, ...fieldArgs(body)]);
+      if (code === 127) throw new Error("`gh` isn't installed");
+      const answer = parseAnswer(out);
+      if (answer === undefined) throw new Error(`\`gh api\` said nothing (exit ${code})`);
+      return answer;
+    },
+    async ready() {
+      const { code } = await exec(["gh", "auth", "status"]);
+      if (code === 127) return "`gh` isn't installed (or give the agent a token: `GH_TOKEN`)";
+      return code === 0
+        ? undefined
+        : "`gh` isn't logged in (`gh auth login`, or `GH_TOKEN` in the agent's environment)";
+    },
+  };
+}
+
+/** `gh api`'s field flags for a body: `-f` for strings (as they are), `-F` for booleans, `name[key]` one level down. */
+function fieldArgs(body: Record<string, unknown>): string[] {
+  return Object.entries(body).flatMap(([key, value]) => {
+    if (typeof value === "boolean") return ["-F", `${key}=${value}`];
+    if (typeof value === "object" && value !== null) {
+      return Object.entries(value).flatMap(([inner, v]) => ["-f", `${key}[${inner}]=${String(v)}`]);
+    }
+    return ["-f", `${key}=${String(value)}`];
+  });
+}
+
+/** `gh api --include`'s output as an answer: `HTTP/2.0 200 OK`, the headers, a blank line, the body. */
+export function parseAnswer(out: string): Answer | undefined {
+  const status = /^HTTP\/[\d.]+ (\d{3})/.exec(out);
+  if (status === null) return undefined;
+  const blank = /\r?\n\r?\n/.exec(out);
+  return { status: Number(status[1]), body: blank === null ? "" : out.slice(blank.index + blank[0].length) };
+}
+
+/** The API over HTTPS with a token, given as a bearer: what a machine with no `gh` uses. */
+export function httpApi(token: string, fetcher: typeof fetch = fetch): GitHubApi {
+  const ask = async (method: "GET" | "POST", path: string, body?: Record<string, unknown>) => {
+    const res = await fetcher(`https://api.github.com/${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "towerline",
+      },
+      ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
+      signal: AbortSignal.timeout(REQUEST_MS),
+    });
+    return { status: res.status, body: await res.text() };
+  };
+  return {
+    request: ask,
+    async ready() {
+      const { status } = await ask("GET", "rate_limit");
+      return status === 200 ? undefined : `GitHub refused the token in \`GH_TOKEN\` (${status})`;
+    },
+  };
+}
+
+/** The API for this environment: over HTTPS when it has a token (`GH_TOKEN`, `GITHUB_TOKEN`), else through `gh`. */
+export function githubApi(env: Record<string, string | undefined> = process.env): GitHubApi {
+  const token = env.GH_TOKEN || env.GITHUB_TOKEN;
+  return token ? httpApi(token) : ghApi(execWith(env.PATH, REQUEST_MS));
+}
+
+/** What the GitHub target is given: its API, the Towerline version GitHub's machines install, and its limits. */
+export interface GitHubOptions {
+  api: GitHubApi;
+  /** The Towerline release the dispatcher installs: this agent's own. */
+  version: string;
+  /** How many of its jobs run at once. */
+  room?: number;
+  /** The dispatcher's file name in a repository's `.github/workflows`. */
+  workflow?: string;
+  /** How long a start waits for its commit to reach GitHub (a push in progress), and how often it looks. */
+  pushWaitMs?: number;
+  pushPollMs?: number;
+  /** How long a run that ended may take to have its log. */
+  logWaitMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Towerline's own repository: where its releases are, which GitHub's machines install. */
+const RELEASES = "thiagodmont/towerline";
+
+/**
+ * GitHub's machines (docs/PLAN.md › Cloud targets): a job runs in a run of the repository's dispatcher
+ * (`.github/workflows/towerline.yml`), started for its commit with its spec and tools, followed, its log kept. Only a
+ * workflow job of a commit that is (or is about to be) on GitHub, from a clean tree, goes there.
+ */
+export class GitHubTarget implements Target {
+  readonly name = GITHUB;
+  readonly runsJobs = true;
+  /** GitHub's hosted runners run Linux and macOS; Towerline has no Windows build. */
+  readonly systems = ["linux", "macos"];
+  readonly #api: GitHubApi;
+  readonly #version: string;
+  readonly #room: number;
+  readonly #workflow: string;
+  readonly #pushWaitMs: number;
+  readonly #pushPollMs: number;
+  readonly #logWaitMs: number;
+  readonly #now: () => number;
+  readonly #sleep: (ms: number) => Promise<void>;
+  #why: string | undefined = "not checked yet";
+  #released: Promise<void> | undefined;
+  readonly #branches = new Map<string, Promise<string>>();
+  /** Each ended job's log, once read: what its end said, and its log. */
+  readonly #logs = new Map<string, string>();
+  /** When each run was first seen ended without its log: its log is waited for a while. */
+  readonly #ended = new Map<string, number>();
+
+  constructor({
+    api,
+    version,
+    room = 20,
+    workflow = "towerline.yml",
+    pushWaitMs = 10 * 60_000,
+    pushPollMs = 5_000,
+    logWaitMs = 2 * 60_000,
+    now = Date.now,
+    sleep = Bun.sleep,
+  }: GitHubOptions) {
+    this.#api = api;
+    this.#version = version;
+    this.#room = room;
+    this.#workflow = workflow;
+    this.#pushWaitMs = pushWaitMs;
+    this.#pushPollMs = pushPollMs;
+    this.#logWaitMs = logWaitMs;
+    this.#now = now;
+    this.#sleep = sleep;
+  }
+
+  unavailable(): string | undefined {
+    return this.#why;
+  }
+
+  async check(): Promise<void> {
+    try {
+      this.#why = await this.#api.ready();
+    } catch (error) {
+      this.#why = `GitHub couldn't be asked: ${(error as Error).message}`;
+    }
+  }
+
+  refuses(job: JobRequest): string | undefined {
+    if (job.commit === undefined) return "it has no commit: GitHub runs a commit";
+    if (job.dirty === true) return "its working tree has changes: only a commit runs on GitHub";
+    if (job.repo === undefined || githubRepo(job.repo) === undefined) return "its repository isn't on github.com";
+    // A run in the foreground of a pre-push hook holds the push: its commit won't be there while it waits.
+    if (job.background !== true && job.steps?.pushed !== true) return "its commit isn't pushed yet";
+    return undefined;
+  }
+
+  fits(): boolean {
+    return true;
+  }
+
+  hasRoom(_job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean {
+    return running.length < this.#room;
+  }
+
+  async start(job: Job): Promise<Started> {
+    const slug = githubRepo(job.repo as string) as string;
+    const commit = job.commit as string;
+    const steps = job.steps;
+    if (steps === undefined) throw new Error("it isn't a workflow job");
+    await this.#isReleased();
+    await this.#pushed(slug, commit);
+    const ref = await this.#defaultBranch(slug);
+    const runsOn = steps.runsOn.length === 1 ? steps.runsOn[0] : steps.runsOn;
+    const inputs = {
+      name: `${job.name} · ${job.id}`,
+      commit,
+      "runs-on": JSON.stringify(runsOn ?? "ubuntu-latest"),
+      towerline: this.#version,
+      spec: JSON.stringify(steps.spec),
+      tools: JSON.stringify(steps.tools ?? {}),
+    };
+    // GitHub takes at most 65,535 characters of inputs in all.
+    const size = Object.values(inputs).reduce((n, v) => n + v.length, 0);
+    if (size > 65_000) throw new Error(`its spec is too long for GitHub's inputs (${size} characters)`);
+    const answer = await this.#api.request("POST", `repos/${slug}/actions/workflows/${this.#workflow}/dispatches`, {
+      ref,
+      inputs,
+      return_run_details: true,
+    });
+    if (answer.status === 200) {
+      const run = json(answer.body) as { workflow_run_id?: unknown; html_url?: unknown };
+      if (typeof run.workflow_run_id !== "number") throw new Error("GitHub didn't say which run it started");
+      const remote: Remote = { id: String(run.workflow_run_id) };
+      if (typeof run.html_url === "string") remote.url = run.html_url;
+      return { log: null, remote };
+    }
+    if (answer.status === 401 || answer.status === 403) {
+      this.#why = `GitHub refused the login (${answer.status}): ${message(answer)}`;
+      void this.check();
+      throw new Error(this.#why);
+    }
+    if (answer.status === 404) {
+      throw new Error(
+        `${slug} has no .github/workflows/${this.#workflow} on ${ref}, or this login can't start it: copy Towerline's dispatcher there (docs/PLAN.md › Cloud targets)`,
+      );
+    }
+    if (answer.status === 422) {
+      throw new Error(
+        `GitHub refused its inputs (${message(answer)}): ${slug}'s .github/workflows/${this.#workflow} may be older than this Towerline's`,
+      );
+    }
+    throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
+  }
+
+  async status(job: Job): Promise<Status> {
+    const slug = githubRepo(job.repo as string) as string;
+    const id = (job.remote as Remote).id;
+    const answer = await this.#api.request("GET", `repos/${slug}/actions/runs/${id}`);
+    if (answer.status === 404) return { state: "lost", exitCode: null };
+    if (answer.status !== 200) throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
+    const run = json(answer.body) as { status?: unknown; conclusion?: unknown };
+    if (run.status !== "completed") return { state: "running" };
+    // Its end is said with its log, which says how its steps ended: a log not there yet is waited for a while.
+    const log = await this.#log(slug, id, job.id);
+    if (log === undefined) {
+      const since = this.#ended.get(job.id) ?? this.#now();
+      this.#ended.set(job.id, since);
+      if (this.#now() - since < this.#logWaitMs) return { state: "running" };
+    }
+    this.#ended.delete(job.id);
+    const end = log === undefined ? undefined : resultIn(log);
+    const state = run.conclusion === "success" ? "passed" : run.conclusion === "cancelled" ? "canceled" : "failed";
+    const exitCode = end?.exitCode ?? (state === "passed" ? 0 : null);
+    return end?.result === undefined ? { state, exitCode } : { state, exitCode, result: end.result };
+  }
+
+  async logs(job: Job): Promise<string | null> {
+    const slug = githubRepo(job.repo as string) as string;
+    const log = this.#logs.get(job.id) ?? (await this.#log(slug, (job.remote as Remote).id, job.id));
+    this.#logs.delete(job.id);
+    return log === undefined ? null : readable(log);
+  }
+
+  async cancel(job: Job): Promise<void> {
+    const slug = githubRepo(job.repo as string) as string;
+    const answer = await this.#api.request("POST", `repos/${slug}/actions/runs/${(job.remote as Remote).id}/cancel`);
+    // 409: it ended already, which is what was asked.
+    if (answer.status !== 202 && answer.status !== 409) {
+      throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
+    }
+  }
+
+  /** The run's log (its one job's), kept once read; nothing while GitHub has none yet. */
+  async #log(slug: string, runId: string, jobId: string): Promise<string | undefined> {
+    const kept = this.#logs.get(jobId);
+    if (kept !== undefined) return kept;
+    const jobs = await this.#api.request("GET", `repos/${slug}/actions/runs/${runId}/jobs`);
+    const first = (json(jobs.body) as { jobs?: { id?: unknown }[] }).jobs?.[0]?.id;
+    if (jobs.status !== 200 || typeof first !== "number") return undefined;
+    const log = await this.#api.request("GET", `repos/${slug}/actions/jobs/${first}/logs`);
+    if (log.status !== 200) return undefined;
+    this.#logs.set(jobId, log.body);
+    return log.body;
+  }
+
+  /** GitHub's machines install this version from Towerline's releases: one that isn't released can't run there. */
+  #isReleased(): Promise<void> {
+    this.#released ??= (async () => {
+      const answer = await this.#api.request("GET", `repos/${RELEASES}/releases/tags/v${this.#version}`);
+      if (answer.status === 404) {
+        throw new Error(
+          `Towerline ${this.#version} isn't released: GitHub's machines install a released Towerline, the agent's version`,
+        );
+      }
+    })().catch((error: unknown) => {
+      this.#released = undefined;
+      throw error;
+    });
+    return this.#released;
+  }
+
+  /**
+   * Waits for the commit to be on GitHub: a run in the background is queued as its push goes. One that never comes
+   * means the push didn't happen: the job is canceled.
+   */
+  async #pushed(slug: string, commit: string): Promise<void> {
+    const until = this.#now() + this.#pushWaitMs;
+    for (;;) {
+      const answer = await this.#api.request("GET", `repos/${slug}/commits/${commit}`);
+      if (answer.status === 200) return;
+      if (answer.status !== 404 && answer.status !== 422) {
+        throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
+      }
+      if (this.#now() >= until) throw new StartCanceled(`its commit never reached GitHub: the push didn't happen`);
+      await this.#sleep(this.#pushPollMs);
+    }
+  }
+
+  /** The repository's default branch, where its dispatcher is read from: asked once. */
+  #defaultBranch(slug: string): Promise<string> {
+    let branch = this.#branches.get(slug);
+    if (branch === undefined) {
+      branch = (async () => {
+        const answer = await this.#api.request("GET", `repos/${slug}`);
+        const name = (json(answer.body) as { default_branch?: unknown }).default_branch;
+        if (answer.status !== 200 || typeof name !== "string") {
+          throw new Error(`GitHub didn't say ${slug}'s default branch (${answer.status}): ${message(answer)}`);
+        }
+        return name;
+      })();
+      branch.catch(() => this.#branches.delete(slug));
+      this.#branches.set(slug, branch);
+    }
+    return branch;
+  }
+}
+
+/** A body as JSON, or nothing. */
+function json(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return {};
+  }
+}
+
+/** What an answer's body says went wrong: GitHub's `message`, or the first line of a body that isn't JSON. */
+function message(answer: Answer): string {
+  let said: unknown;
+  try {
+    said = JSON.parse(answer.body);
+  } catch {
+    return answer.body.split("\n")[0]?.slice(0, 200) || "no message";
+  }
+  const text = (said as { message?: unknown } | null)?.message;
+  return typeof text === "string" ? text : "no message";
+}
+
+/** A GitHub log as it reads: each line without its timestamp, the first without its byte-order mark. */
+export function readable(log: string): string {
+  return log
+    .replace(/^﻿/, "")
+    .split("\n")
+    .map((line) => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, ""))
+    .join("\n");
+}

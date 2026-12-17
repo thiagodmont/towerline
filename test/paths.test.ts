@@ -79,7 +79,7 @@ describe("the API's bodies", () => {
     const { tools: _, ...bare } = steps;
     expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: bare })).toMatchObject({ steps: bare });
     const wrongSteps =
-      "`steps` is `{spec, runsOn, tools?}`: an object, a list of strings, and objects of strings by action";
+      "`steps` is `{spec, runsOn, tools?, pushed?}`: an object, a list of strings, objects of strings by tool, and true or false";
     for (const wrong of [
       [],
       { ...steps, spec: [] },

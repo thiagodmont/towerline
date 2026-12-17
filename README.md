@@ -91,10 +91,13 @@ sets:
 ```
 
 A job's `targets` are where the queue may give it a slot, the first with room; its `weight` is how many slots it takes,
-so it needs a machine with that many (`{"slots": 2}`). `local` is the only target for now, and
-`towerline run --on local --job ci/x` runs a job here once whatever targets its settings say (its weight still has to
-fit). A name in `jobs:` that names no job and has no `run:`, or a step to skip that isn't there, is an error. A set
-exits with its first failure's code; a job of it canceled, or leaving the queue, stops it there.
+so it needs a machine with that many (`{"slots": 2}`). The targets are `local` (this machine) and `github` (GitHub's
+machines: a workflow job of a pushed commit, run by the repository's copy of Towerline's
+[`.github/workflows/towerline.yml`](.github/workflows/towerline.yml) with the agent's `gh` login, or `GH_TOKEN` in its
+environment; `TOWERLINE_TARGETS=` in the agent's environment leaves it out). `towerline run --on local --job ci/x`
+runs a job here once whatever targets its settings say (its weight still has to fit). A name in `jobs:` that names no
+job and has no `run:`, or a step to skip that isn't there, is an error. A set exits with its first failure's code; a
+job of it canceled, or leaving the queue, stops it there.
 
 ### Slots and locks
 
