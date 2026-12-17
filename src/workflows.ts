@@ -333,7 +333,8 @@ export function toolsOf(
   const steps = job.token.find("steps");
   const tools: Record<string, Record<string, string>> = {};
   if (steps === undefined || !isSequence(steps)) return tools;
-  // The env its steps see, as `towerline steps` reads it: the workflow's, the job's, the settings', then the step's.
+  // What its steps see, as `towerline steps` reads it: the workflow's env, the job's, the settings'; a step's `with`
+  // sees its own env, then the settings' again, then `TOWERLINE=1`.
   const read = (token: TemplateToken | undefined, env: Record<string, string>) => {
     try {
       return valueOf(token, { ...scope, contexts: { ...scope.contexts, env } });
@@ -342,14 +343,25 @@ export function toolsOf(
       return null;
     }
   };
-  const workflowEnv = stringsOf(read(field(job.workflow.root, "env"), {}));
-  const jobEnv = { ...workflowEnv, ...stringsOf(read(field(job.token, "env"), workflowEnv)), ...settingsEnv };
+  // An env entry by entry: one that can't be read drops itself only.
+  const readEnv = (token: TemplateToken | undefined, env: Record<string, string>) => {
+    const out: Record<string, string> = {};
+    if (token === undefined || !isMapping(token)) return out;
+    for (const { key, value } of token) {
+      const said = isString(key) ? read(value, env) : null;
+      if (isString(key) && said !== null) out[key.value] = text(said);
+    }
+    return out;
+  };
+  const workflowEnv = readEnv(field(job.workflow.root, "env"), {});
+  const jobEnv = { ...workflowEnv, ...readEnv(field(job.token, "env"), workflowEnv), ...settingsEnv };
   for (let i = 0; i < steps.count; i++) {
     const step = steps.get(i);
     const uses = literal(field(step, "uses"));
     const use = uses === undefined ? undefined : actions[actionName(uses)];
     if (use?.kind !== "tool") continue;
-    const stepEnv = { ...jobEnv, ...stringsOf(read(field(step, "env"), jobEnv)) };
+    const marked = { ...jobEnv, TOWERLINE: "1" };
+    const stepEnv = { ...jobEnv, ...readEnv(field(step, "env"), marked), ...settingsEnv, TOWERLINE: "1" };
     const inputs = read(field(step, "with"), stepEnv);
     const given = inputs !== null && typeof inputs === "object" && !Array.isArray(inputs) ? inputs : {};
     const said = (key: string | undefined) => (key === undefined || !given[key] ? undefined : text(given[key]));
@@ -366,12 +378,6 @@ export function toolsOf(
     };
   }
   return tools;
-}
-
-/** An object's values as strings (an env, read): nothing for what isn't an object. */
-function stringsOf(value: Value): Record<string, string> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
-  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, text(v)]));
 }
 
 /** A matrix entry as GitHub names it: its values, in order (`test (macos-latest, 20)`). */

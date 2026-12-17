@@ -319,8 +319,12 @@ jobs:
         with:
           toolchain: nightly
       - uses: denoland/setup-deno@v2
+        env:
+          FROM_SETTINGS: step
+          BROKEN: \${{ fromJSON('nope') }}
+          MARK: \${{ env.TOWERLINE }}
         with:
-          deno-version: \${{ env.FROM_SETTINGS }}
+          deno-version: \${{ env.FROM_SETTINGS }}-\${{ env.MARK }}-\${{ env.TOWERLINE }}
       - uses: acme/setup-thing@v1
       - run: echo
 `,
@@ -336,7 +340,8 @@ jobs:
       bun: { version: "24.1" },
       java: { file: ".java-version", distribution: "zulu" },
       cargo: { toolchain: "nightly" },
-      deno: { version: "2.1" },
+      // The settings' env over the step's, `TOWERLINE=1` over both; an entry that can't be read drops only itself.
+      deno: { version: "2.1-1-1" },
       thing: {},
     });
     expect(toolsOf(job, table, scope({ matrix: {} })).node).toEqual({ version: "20" });
