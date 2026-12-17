@@ -1,0 +1,16 @@
+# How Towerline runs its own checks: the pre-push hook (.githooks/pre-push) runs the set pre-push for the commit
+# pushed, each job through the queue, taking turns with other projects' heavy jobs, and posts their statuses on the
+# commit and its pull request. GitHub's CI (.github/workflows/ci.yml) runs the same checks on Linux and macOS.
+
+defaults:
+  # This machine only.
+  targets: [local]
+
+jobs:
+  # The typecheck, the lint and the tests with coverage, in a checkout of the commit: it installs first.
+  checks/check: { run: pnpm install --frozen-lockfile --silent && pnpm -s check }
+  # The menu bar helper (macOS only): it builds, and draws the CLI's samples as its tests say.
+  checks/menubar: { run: '[ "$(uname -s)" != Darwin ] || menubar/build.sh --check' }
+
+sets:
+  pre-push: [checks/check, checks/menubar]

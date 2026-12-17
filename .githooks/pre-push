@@ -1,12 +1,46 @@
 #!/usr/bin/env bash
-# Before a push: the typecheck, the lint and the tests with coverage (package.json's `check`), and on a Mac, the menu
-# bar helper's build and check (menubar/build.sh --check: it draws the CLI's samples as its tests say).
+# Before a push: the set pre-push of .towerline/towerline.yml, the typecheck, the lint and the tests with coverage
+# (package.json's `check`), and on a Mac, the menu bar helper's build and check (menubar/build.sh --check: it draws the
+# CLI's samples as its tests say). Push first, check after: they are queued for the commit pushed (`--detach`) and the
+# push goes at once; each runs later, when it has a slot, in a checkout of that commit Towerline keeps, taking turns
+# with other projects' heavy jobs, and posts its status on the commit and its pull request (`--report`). A newer push
+# of the branch replaces an older one's jobs still waiting (`--replace`). `towerline ls` shows what waits and runs,
+# `towerline logs JOB` what one printed.
+# `TOWERLINE_WAIT=1 git push`: the set runs here first, on HEAD, and the push goes only if it passed. Without
+# Towerline 0.8.0 or later, or when it can't queue them, the checks run here, before the push, as that does.
 # Installed by `pnpm install` (core.hooksPath).
 set -euo pipefail
+
 # A push from a worktree runs this hook with GIT_DIR and the like exported: every git the tests start (in their own
 # temporary repositories) would act on this one instead. This hook's own git finds the repository from its folder.
 # shellcheck disable=SC2046 # one variable name per word
 unset $(git rev-parse --local-env-vars)
 cd "$(git rev-parse --show-toplevel)"
-pnpm -s check
-if [ "$(uname -s)" = Darwin ]; then menubar/build.sh --check; fi
+
+here() {
+  pnpm -s check
+  if [ "$(uname -s)" = Darwin ]; then menubar/build.sh --check; fi
+}
+
+# Towerline 0.8.0 or later (sets, and one-command jobs in .towerline/towerline.yml).
+version=$(towerline --version 2>/dev/null || true)
+IFS=. read -r major minor _ <<<"$version"
+if ! [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || ((major == 0 && minor < 8)); then
+  here
+  exit
+fi
+
+if [ "${TOWERLINE_WAIT:-0}" = 1 ]; then exec towerline run --set pre-push; fi
+
+zero=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  # Tags (releases) and deleted branches have nothing to check. By the remote's ref: a push of `HEAD`
+  # (`git push -u origin HEAD`) names no branch on this side.
+  [[ "$remote_ref" == refs/heads/* && "$local_sha" != "$zero" ]] || continue
+  if ! towerline run --detach --report --replace --set pre-push --commit "$local_sha" --repo "$2" \
+    --branch "${remote_ref#refs/heads/}" >/dev/null; then
+    # Here, then: the checks of the commit checked out, which a push usually sends.
+    echo "pre-push: Towerline couldn't queue the checks of ${local_sha:0:12}: they run here first" >&2
+    here
+  fi
+done
