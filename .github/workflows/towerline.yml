@@ -206,7 +206,8 @@ jobs:
       - id: plan
         run: towerline pull-request plan
 
-  # Each system's: its jobs, after those they need, on this machine alone (it is `github` to them).
+  # Each machine of the plan's (a system's, and one more for each other version of a tool its jobs ask): its jobs,
+  # after those they need, on this machine alone (it is `github` to them).
   pull-request:
     needs: plan
     if: needs.plan.outputs.cells != '[]'
@@ -214,7 +215,7 @@ jobs:
       fail-fast: false
       matrix:
         cell: ${{ fromJSON(needs.plan.outputs.cells) }}
-    name: pull request (${{ matrix.cell.system }})
+    name: pull request (${{ matrix.cell.id }})
     runs-on: ${{ matrix.cell.runs-on }}
     timeout-minutes: 120
     defaults:
@@ -304,4 +305,6 @@ jobs:
           mkdir -p towerline
           tar -xzf "$archive" -C towerline
           echo "$RUNNER_TEMP/towerline" >> "$GITHUB_PATH"
-      - run: towerline pull-request run
+      - env:
+          CELL: ${{ matrix.cell.id }}
+        run: towerline pull-request run --cell "$CELL"

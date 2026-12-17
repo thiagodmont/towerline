@@ -131,6 +131,9 @@ export interface GitHubOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** The systems GitHub's hosted runners run Towerline on: Linux and macOS (Towerline has no Windows build). */
+export const GITHUB_SYSTEMS = ["linux", "macos"];
+
 /** Towerline's own repository: where its releases are, which GitHub's machines install. */
 const RELEASES = "thiagodmont/towerline";
 
@@ -142,8 +145,7 @@ const RELEASES = "thiagodmont/towerline";
 export class GitHubTarget implements Target {
   readonly name = GITHUB;
   readonly runsJobs = true;
-  /** GitHub's hosted runners run Linux and macOS; Towerline has no Windows build. */
-  readonly systems = ["linux", "macos"];
+  readonly systems = GITHUB_SYSTEMS;
   readonly #api: GitHubApi;
   readonly #version: string;
   readonly #room: number;

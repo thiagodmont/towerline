@@ -10,7 +10,7 @@ import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
-import { GITHUB } from "./routing.ts";
+import { cloudTargetNames, GITHUB } from "./routing.ts";
 import { run } from "./run.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
@@ -147,15 +147,7 @@ export async function cloudTargets(
   io: Io,
   apiFor: (env: System["env"]) => GitHubApi = githubApi,
 ): Promise<Target[]> {
-  // Each once: a name said twice is one target.
-  const names = [
-    ...new Set(
-      (env.TOWERLINE_TARGETS ?? GITHUB)
-        .split(",")
-        .map((name) => name.trim())
-        .filter((name) => name !== ""),
-    ),
-  ];
+  const names = cloudTargetNames(env);
   const targets: Target[] = [];
   for (const name of names) {
     if (name !== GITHUB) {

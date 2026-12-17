@@ -412,6 +412,12 @@ jobs:
     expect(text.out).toContain(
       line("more/lenient", "can't run here: no target is called `cloud` (there are: local) · on local, cloud"),
     );
+    // And the cloud targets an agent started here would have (`TOWERLINE_TARGETS`, `github` when it says none).
+    const { TOWERLINE_TARGETS: _, ...env } = sys.env;
+    const withGitHub = await towerline({ ...sys, env }, "jobs");
+    expect(withGitHub.out).toContain(
+      line("more/split", "can't run here: no target is called `cloud` (there are: local, github) · on cloud"),
+    );
     expect(text.out).toContain(
       line(
         "more/where",

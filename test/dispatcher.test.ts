@@ -40,13 +40,15 @@ describe("the dispatcher (.github/workflows/towerline.yml)", () => {
     };
     const dispatched = steps("job");
     const pull = steps("pull-request");
+    expect(shared(dispatched)).toContain("      - name: Towerline");
+    expect(shared(dispatched)).toContain("fromJSON(env.TOOLS).node");
     expect(shared(pull)).toBe(shared(dispatched));
     expect(dispatched).toContain("TOOLS: ${{ inputs.tools || '{}' }}");
     expect(pull).toContain("TOOLS: ${{ toJSON(matrix.cell.tools) }}");
     // Its code runs on GitHub's machine alone, after a plan of which jobs run where.
     expect(pull).toContain('TOWERLINE_TARGETS: ""');
     expect(pull).toContain("cell: ${{ fromJSON(needs.plan.outputs.cells) }}");
-    expect(pull).toContain("- run: towerline pull-request run");
+    expect(pull).toContain('run: towerline pull-request run --cell "$CELL"');
     expect(steps("plan")).toContain("run: towerline pull-request plan");
     expect(text).not.toMatch(/^\s+pull_request_target:/m);
   });

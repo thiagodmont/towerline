@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { ACTIONS } from "./actions.ts";
 import type { Io } from "./cli.ts";
-import { type Scope, type Value, valueOf } from "./expressions.ts";
+import { type Value, valueOf } from "./expressions.ts";
 import { githubContext, type ProjectJob, runList, settingsSource, workflowSource } from "./jobs.ts";
 import { systemsOf } from "./model.ts";
 import { folder } from "./paths.ts";
@@ -10,6 +10,7 @@ import { readSettings, type Settings } from "./settings.ts";
 import type { System } from "./system.ts";
 import {
   type Entry,
+  entryName,
   field,
   matrixOf,
   readWorkflows,
@@ -27,10 +28,15 @@ export interface PullPlan {
   /** Whether its jobs run on GitHub's machines; why not, when they don't. */
   runs: boolean;
   why: string;
-  /** One machine for each system its jobs run on: its `runs-on`, and the tools its jobs set up. */
-  cells: { system: string; "runs-on": string; tools: Record<string, Record<string, string>> }[];
-  /** The jobs each system's machine runs (those they need run there too, first). */
+  /**
+   * The machines its jobs run on, by id (`linux`, `linux-2`): each a system's (its `runs-on`), with the tools its jobs
+   * set up. One for each system, and one more for each version of a tool another of its jobs asks differently.
+   */
+  cells: { id: string; system: string; "runs-on": string; tools: Record<string, Record<string, string>> }[];
+  /** The jobs each machine runs, by its id (those they need run there too, first). */
   jobs: Record<string, string[]>;
+  /** The matrix entries of each job a machine runs, by its id and the job's (`entryName`): only those run there. */
+  entries: Record<string, Record<string, string[]>>;
   /** The jobs that don't run on a pull request, and why: never passed for not running. */
   notRun: { job: string; why: string }[];
 }
@@ -62,7 +68,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
   if (typeof settings === "string") return settings;
   const from = fromOutside(event);
   if (typeof from === "string") return from;
-  const empty = { cells: [], jobs: {}, notRun: [] };
+  const empty = { cells: [], jobs: {}, entries: {}, notRun: [] };
   if (!from.outside && (settings.pullRequests ?? "forks") === "forks") {
     return {
       runs: false,
@@ -78,7 +84,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
   const workflowJob = new Map(workflows.flatMap((w) => w.jobs.map((job) => [job.key, job] as const)));
   const github = await githubContext(
     workflows[0] ?? { name: "", file: "", errors: [], dispatch: false, jobs: [] },
-    { command: [] },
+    { command: [], pull: { event: event as Record<string, Value>, entries: {} } },
     sys,
   );
 
@@ -106,8 +112,8 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
     return why;
   };
 
-  const plan: PullPlan = { runs: true, why: `${from.who} pull request`, cells: [], jobs: {}, notRun: [] };
-  const tools = new Map<string, Record<string, Record<string, string>>>();
+  const plan: PullPlan = { runs: true, why: `${from.who} pull request`, cells: [], jobs: {}, entries: {}, notRun: [] };
+  const actions = { ...ACTIONS, ...settings.actions };
   for (const job of all) {
     const why = notRunning(job.key);
     if (why !== undefined) {
@@ -115,79 +121,111 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
       continue;
     }
     const wjob = workflowJob.get(job.key) as WorkflowJob;
-    const { systems, windows } = systemsOfJob(wjob, github);
-    if (windows) plan.notRun.push({ job: `${job.key} (its Windows entries)`, why: "Towerline has no Windows build" });
-    if (systems.length === 0) continue;
-    for (const system of systems) {
-      plan.jobs[system] = [...(plan.jobs[system] ?? []), job.key];
-      const cell = tools.get(system) ?? {};
-      for (const [tool, said] of Object.entries(toolsOfAll(wjob, settings, github, workflowJob))) cell[tool] ??= said;
-      tools.set(system, cell);
+    // The tools of the jobs it needs, which run on its machine first; then each entry's own, over them.
+    const needed = toolsOfNeeds(wjob, settings, github, workflowJob);
+    const { entries, known } = entriesOf(wjob, github);
+    let windows = false;
+    for (const entry of entries) {
+      const systems = systemsOfEntry(wjob, entry, github);
+      if (systems.length === 0) {
+        windows = true;
+        continue;
+      }
+      const tools = { ...needed, ...toolsOfEntry(wjob, entry, settings, actions, github) };
+      // A matrix known only where it runs (read from a job it needs): all its entries, on one machine.
+      for (const system of systems) place(plan, system, tools, job.key, known ? entryName(entry) : undefined);
     }
+    if (windows) plan.notRun.push({ job: `${job.key} (its Windows entries)`, why: "Towerline has no Windows build" });
   }
-  plan.cells = Object.keys(MACHINES)
-    .filter((system) => plan.jobs[system] !== undefined)
-    .map((system) => ({ system, "runs-on": MACHINES[system] as string, tools: tools.get(system) ?? {} }));
+  const order = Object.keys(MACHINES);
+  plan.cells.sort((a, b) => order.indexOf(a.system) - order.indexOf(b.system));
   return plan;
 }
 
-/** The systems a job's entries run on (Linux for those whose `runs-on` names none), and whether some are Windows'. */
-function systemsOfJob(job: WorkflowJob, github: Record<string, Value>): { systems: string[]; windows: boolean } {
-  const contexts: Record<string, Value> = { github, inputs: {}, vars: {}, secrets: {}, needs: {} };
-  const scope: Scope = { contexts, status: "success" };
-  let entries: Entry[];
-  try {
-    entries = matrixOf(job, scope);
-  } catch {
-    // A matrix read from what a job it needs says: its entries are known only there.
-    entries = [{}];
+/**
+ * Puts a job's entry on a machine of its system whose tools agree with its own (none asks another version of one),
+ * adding its tools there; or on a new one. So a matrix of a tool's versions gets a machine for each.
+ */
+function place(plan: PullPlan, system: string, tools: Tools, key: string, entry: string | undefined): void {
+  let cell = plan.cells.find((c) => c.system === system && agree(c.tools, tools));
+  if (cell === undefined) {
+    const n = plan.cells.filter((c) => c.system === system).length;
+    cell = { id: n === 0 ? system : `${system}-${n + 1}`, system, "runs-on": MACHINES[system] as string, tools: {} };
+    plan.cells.push(cell);
+    plan.jobs[cell.id] = [];
   }
-  const found = new Set<string>();
-  let windows = false;
-  for (const entry of entries) {
-    let runsOn: Value = null;
-    try {
-      runsOn = valueOf(field(job.token, "runs-on"), { ...scope, contexts: { ...contexts, matrix: entry } });
-    } catch {
-      runsOn = null;
-    }
-    const named = [...systemsNamed(runsOn)];
-    const ours = named.filter((s) => s in MACHINES);
-    if (named.length > 0 && ours.length === 0) windows = true;
-    for (const system of named.length === 0 ? ["linux"] : ours) found.add(system);
+  Object.assign(cell.tools, tools);
+  const jobs = plan.jobs[cell.id] as string[];
+  if (!jobs.includes(key)) jobs.push(key);
+  if (entry !== undefined) {
+    const entries = (plan.entries[cell.id] ??= {});
+    entries[key] = [...(entries[key] ?? []), entry];
   }
-  return { systems: Object.keys(MACHINES).filter((s) => found.has(s)), windows };
 }
 
-/** The tools a job's steps set up, and those of the jobs it needs, on GitHub's machines (its settings there). */
-function toolsOfAll(
+/** Whether two sets of tools can be on one machine: each tool both name, asked the same way. */
+function agree(a: Tools, b: Tools): boolean {
+  return Object.keys(b).every((tool) => a[tool] === undefined || JSON.stringify(a[tool]) === JSON.stringify(b[tool]));
+}
+
+type Tools = Record<string, Record<string, string>>;
+
+/** A job's matrix entries, as far as they can be read before it runs; one entry, unknown, when they can't. */
+function entriesOf(job: WorkflowJob, github: Record<string, Value>): { entries: Entry[]; known: boolean } {
+  const contexts: Record<string, Value> = { github, inputs: {}, vars: {}, secrets: {}, needs: {} };
+  try {
+    return { entries: matrixOf(job, { contexts, status: "success" }), known: true };
+  } catch {
+    // A matrix read from what a job it needs says: its entries are known only there.
+    return { entries: [{}], known: false };
+  }
+}
+
+/** The systems an entry runs on: those its `runs-on` names that GitHub's machines run Towerline on; Linux for none. */
+function systemsOfEntry(job: WorkflowJob, entry: Entry, github: Record<string, Value>): string[] {
+  const contexts: Record<string, Value> = { github, inputs: {}, vars: {}, secrets: {}, needs: {}, matrix: entry };
+  let runsOn: Value = null;
+  try {
+    runsOn = valueOf(field(job.token, "runs-on"), { contexts, status: "success" });
+  } catch {
+    runsOn = null;
+  }
+  const named = [...systemsNamed(runsOn)];
+  return named.length === 0 ? ["linux"] : named.filter((s) => s in MACHINES);
+}
+
+/** The tools an entry's steps set up, on GitHub's machines (its settings there). */
+function toolsOfEntry(
+  job: WorkflowJob,
+  entry: Entry,
+  settings: Settings,
+  actions: Settings["actions"],
+  github: Record<string, Value>,
+): Tools {
+  const contexts: Record<string, Value> = { github, inputs: {}, vars: {}, secrets: {}, needs: {}, matrix: entry };
+  return toolsOf(job, actions, { contexts, status: "success" }, jobRouting(settings.routing, job.key, GITHUB).env);
+}
+
+/** The tools of the jobs a job needs, all their entries' (the first asked of each tool), and theirs, and so on. */
+function toolsOfNeeds(
   job: WorkflowJob,
   settings: Settings,
   github: Record<string, Value>,
   byKey: ReadonlyMap<string, WorkflowJob>,
-  seen: Set<string> = new Set(),
-): Record<string, Record<string, string>> {
-  if (seen.has(job.key)) return {};
-  seen.add(job.key);
+  seen: Set<string> = new Set([job.key]),
+): Tools {
   const group = job.key.slice(0, job.key.indexOf("/"));
-  const tools: Record<string, Record<string, string>> = {};
+  const tools: Tools = {};
+  const actions = { ...ACTIONS, ...settings.actions };
   for (const id of job.needs) {
     const needed = byKey.get(`${group}/${id}`);
-    if (needed !== undefined) Object.assign(tools, toolsOfAll(needed, settings, github, byKey, seen));
-  }
-  const contexts: Record<string, Value> = { github, inputs: {}, vars: {}, secrets: {}, needs: {} };
-  let entries: Entry[];
-  try {
-    entries = matrixOf(job, { contexts, status: "success" });
-  } catch {
-    entries = [{}];
-  }
-  const env = jobRouting(settings.routing, job.key, GITHUB).env;
-  for (const entry of entries) {
-    const scope: Scope = { contexts: { ...contexts, matrix: entry }, status: "success" };
-    for (const [tool, said] of Object.entries(toolsOf(job, { ...ACTIONS, ...settings.actions }, scope, env))) {
-      tools[tool] ??= said;
+    if (needed === undefined || seen.has(needed.key)) continue;
+    seen.add(needed.key);
+    const theirs = toolsOfNeeds(needed, settings, github, byKey, seen);
+    for (const entry of entriesOf(needed, github).entries) {
+      Object.assign(theirs, toolsOfEntry(needed, entry, settings, actions, github));
     }
+    for (const [tool, said] of Object.entries(theirs)) tools[tool] ??= said;
   }
   return tools;
 }
@@ -197,7 +235,9 @@ export function summaryOf(plan: PullPlan): string {
   const lines = ["## Towerline", ""];
   if (!plan.runs) return `${[...lines, `Its jobs don't run here: ${plan.why}.`].join("\n")}\n`;
   for (const cell of plan.cells) {
-    lines.push(`- **${cell["runs-on"]}**: ${(plan.jobs[cell.system] ?? []).map((k) => `\`${k}\``).join(", ")}`);
+    const named = (key: string) =>
+      (plan.entries[cell.id]?.[key] ?? [""]).map((entry) => `\`${key}${entry}\``).join(", ");
+    lines.push(`- **${cell.id}** (${cell["runs-on"]}): ${(plan.jobs[cell.id] ?? []).map(named).join(", ")}`);
   }
   if (plan.cells.length === 0) lines.push("No job of it runs on GitHub's machines.");
   if (plan.notRun.length > 0) {
@@ -207,7 +247,7 @@ export function summaryOf(plan: PullPlan): string {
   return `${lines.join("\n")}\n`;
 }
 
-const USAGE = "towerline pull-request plan [--json] | towerline pull-request run";
+const USAGE = "towerline pull-request plan [--json] | towerline pull-request run [--cell ID]";
 
 /**
  * `towerline pull-request plan|run`: on GitHub's machine, in a run of the dispatcher started by a pull request. `plan`
@@ -217,9 +257,10 @@ const USAGE = "towerline pull-request plan [--json] | towerline pull-request run
  */
 export async function pullRequest(args: readonly string[], io: Io, sys: System): Promise<number> {
   const [what, ...rest] = args;
-  const json = rest.includes("--json");
-  const unknown = rest.find((a) => a !== "--json" || what !== "plan");
-  if ((what !== "plan" && what !== "run") || unknown !== undefined) {
+  const json = what === "plan" && rest.length === 1 && rest[0] === "--json";
+  const cellId = what === "run" && rest.length === 2 && rest[0] === "--cell" ? rest[1] : undefined;
+  const fits = rest.length === 0 || json || cellId !== undefined;
+  if ((what !== "plan" && what !== "run") || !fits) {
     io.err(`towerline pull-request: usage: ${USAGE}\n`);
     return 2;
   }
@@ -260,14 +301,23 @@ export async function pullRequest(args: readonly string[], io: Io, sys: System):
     say(`its jobs don't run here: ${plan.why}`);
     return 0;
   }
+  // This machine's: the one the plan gave it (`--cell`), else its system's first.
   const system = systemsOf(sys.platform)[0];
-  const keys = system === undefined ? [] : (plan.jobs[system] ?? []);
+  const id = cellId ?? system ?? sys.platform;
+  const cell = plan.cells.find((c) => c.id === id);
   for (const { job, why } of plan.notRun) say(`${job}: not run here: ${why}`);
-  if (keys.length === 0) {
-    say(`no job of it runs on ${system ?? sys.platform}`);
+  if (cell === undefined || cell.system !== system) {
+    say(`no job of it runs on ${id}${system === undefined ? "" : ` (${system})`}`);
     return 0;
   }
-  // This machine is GitHub's to the jobs (their settings there, `TOWERLINE_TARGET`), and runs them itself.
+  // This machine is GitHub's to the jobs (their settings there, `TOWERLINE_TARGET`), and runs them itself, one at a
+  // time (each takes it whole: the machine is theirs alone).
   const here: System = { ...sys, cwd: root, env: { ...sys.env, [HERE_VAR]: GITHUB } };
-  return runList(keys, { command: [], on: LOCAL }, io, here, folder(sys.env, sys.platform, sys.home));
+  const options = {
+    command: [],
+    on: LOCAL,
+    weight: 1,
+    pull: { event: event as Record<string, Value>, entries: plan.entries[cell.id] ?? {} },
+  };
+  return runList(plan.jobs[cell.id] ?? [], options, io, here, folder(sys.env, sys.platform, sys.home));
 }

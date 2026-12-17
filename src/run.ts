@@ -18,6 +18,7 @@ import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
+import type { Value } from "./expressions.ts";
 import { githubContext, jobPlan, jobsOf, misplacement, queuesMore, runJobs } from "./jobs.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
@@ -116,6 +117,12 @@ export interface Options {
    * to when one did (what its step runner writes here).
    */
   steps?: { request: Steps; result: string };
+  /**
+   * A pull request's run on GitHub's machine (`towerline pull-request run`): the event its jobs see (`github.event_name`
+   * and `github.event`), and the matrix entries of each job this machine runs (by `entryName`; a job not named runs
+   * all those for this system).
+   */
+  pull?: { event: Record<string, Value>; entries: Record<string, string[]> };
   command: string[];
 }
 

@@ -652,16 +652,19 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
 - **A job without `github` in its targets is said as not run**, never as passed: in the run's summary and as a
   warning on the pull request. So is a job that needs one, a one-command job (`run:`), one that can't run here
   (services, containers), and a matrix's Windows entries.
-- **How it runs**: a first job (`towerline pull-request plan`) says which jobs run, on which systems (each job's
-  `runs-on`: Linux when it names none), with which tools. Then one machine per system (`towerline pull-request
-  run`) installs those tools and runs its jobs through a queue of its own, as `towerline run --set` does: each after
-  those it needs, their outputs handed on, `if:`, matrices and fail-fast as here. The machine is `github` to them
-  (`TOWERLINE_TARGET`, and their settings there), and the jobs they need run on it too, first, whatever their
-  `runs-on`: a job needed on two systems runs on both. It exits with the first failure's code.
-- **The checks** are the dispatcher's own: `pull request` (the plan) and one per system (`pull request (linux)`). A
+- **How it runs**: a first job (`towerline pull-request plan`) says which jobs run, on which machines, with which
+  tools. Each matrix entry goes to a machine of its system (its `runs-on`: Linux when it names none) whose tools agree
+  with its own: a matrix of node 20 and 22 gets a machine for each (`linux`, `linux-2`), never one version for both.
+  Then each machine (`towerline pull-request run --cell linux-2`) installs its tools and runs its entries through a
+  queue of its own, as `towerline run --set` does: each after the jobs it needs, their outputs handed on, `if:` and
+  fail-fast as here, one at a time (each takes the machine whole, whatever its weight). The machine is `github` to
+  them (`TOWERLINE_TARGET`, and their settings there), and they see the pull request's event (`github.event_name`,
+  `github.event`, `head_ref`, `base_ref`). The jobs they need run on it too, first, whatever their `runs-on`: a job
+  needed on two machines runs on both. It exits with the first failure's code.
+- **The checks** are the dispatcher's own: `pull request` (the plan) and one per machine (`pull request (linux)`). A
   pull request's token can't post statuses (a fork's is read-only), so there is no `towerline/<job>` status there.
-  For the team's own pull requests these are skipped, which a branch rule counts as passed: their pushes' statuses
-  (`--report`) are their checks.
+  For the team's own pull requests, the plan runs and passes, saying its jobs don't run here, and the machines'
+  checks are skipped, which a branch rule counts as passed: their pushes' statuses (`--report`) are their checks.
 - **Which Towerline**: the repository's variable `TOWERLINE_VERSION`, else the latest release.
 
 ## What stays out of the core

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -27,10 +27,15 @@ afterEach(async () => {
   rmSync(repo, { recursive: true, force: true });
 });
 
+/** This process's environment, without what a run on GitHub (CI) gives its steps: each test says its own. */
+const outsideGitHub = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !/^GITHUB_(EVENT_PATH|OUTPUT|STEP_SUMMARY|ACTIONS)$/.test(name)),
+);
+
 function machine(change: Partial<System> = {}, env: Record<string, string> = {}): System {
   return {
     ...realSystem(),
-    env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0", ...env },
+    env: { ...outsideGitHub, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0", ...env },
     cwd: repo,
     self: [process.execPath, main],
     freeBytes: () => MIN_FREE_BYTES * 10,
@@ -154,9 +159,11 @@ describe("a pull request's plan", () => {
     expect(plan.runs).toBe(true);
     expect(plan.jobs).toEqual({ linux: ["ci/changes", "ci/test", "ci/win"], macos: ["ci/mac"] });
     expect(plan.cells).toEqual([
-      { system: "linux", "runs-on": "ubuntu-latest", tools: { node: { version: "22" } } },
-      { system: "macos", "runs-on": "macos-latest", tools: { bun: {} } },
+      { id: "linux", system: "linux", "runs-on": "ubuntu-latest", tools: { node: { version: "22" } } },
+      { id: "macos", system: "macos", "runs-on": "macos-latest", tools: { bun: {} } },
     ]);
+    // Only its system's entries run on a machine.
+    expect(plan.entries.linux?.["ci/win"]).toEqual([" (ubuntu-latest)"]);
     expect(plan.notRun).toEqual([
       { job: "ci/local-only", why: "its targets (local) don't have `github`" },
       { job: "ci/after-local", why: "it needs ci/local-only, which doesn't run here" },
@@ -166,9 +173,51 @@ describe("a pull request's plan", () => {
       { job: "checks/lint", why: "a one-command job runs only where its run is" },
     ]);
     const summary = summaryOf(plan);
-    expect(summary).toContain("- **ubuntu-latest**: `ci/changes`, `ci/test`, `ci/win`");
+    expect(summary).toContain("- **linux** (ubuntu-latest): `ci/changes`, `ci/test`, `ci/win (ubuntu-latest)`");
     expect(summary).toContain("Not run here (never passed for it):");
     expect(summary).toContain("- `ci/local-only`: its targets (local) don't have `github`");
+  });
+
+  it("gives each version of a tool its jobs ask a machine of its own: never one version for all", async () => {
+    project(
+      "defaults: { targets: [github] }\n",
+      `on: push
+jobs:
+  base:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo
+  test:
+    needs: base
+    strategy:
+      matrix:
+        node: [20, 22]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: \${{ matrix.node }}
+      - uses: pnpm/action-setup@v4
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+`,
+    );
+    const plan = await planPull(repo, machine(), fork);
+    if (typeof plan === "string") throw new Error(plan);
+    expect(plan.cells).toEqual([
+      { id: "linux", system: "linux", "runs-on": "ubuntu-latest", tools: { node: { version: "20" }, pnpm: {} } },
+      { id: "linux-2", system: "linux", "runs-on": "ubuntu-latest", tools: { node: { version: "22" }, pnpm: {} } },
+    ]);
+    expect(plan.jobs).toEqual({ linux: ["ci/base", "ci/test"], "linux-2": ["ci/test", "ci/lint"] });
+    expect(plan.entries).toEqual({
+      linux: { "ci/base": [""], "ci/test": [" (20)"] },
+      "linux-2": { "ci/test": [" (22)"], "ci/lint": [""] },
+    });
+    expect(summaryOf(plan)).toContain("- **linux-2** (ubuntu-latest): `ci/test (22)`, `ci/lint`");
   });
 
   it("leaves the repository's own pull requests to their pushes, unless the settings say all", async () => {
@@ -218,7 +267,7 @@ describe("towerline pull-request", () => {
     expect(readFileSync(summary, "utf8")).toContain("## Towerline");
     // As text, and without GitHub's files.
     const text = await towerline(machine({}, { GITHUB_EVENT_PATH: event(fork) }), "pull-request", "plan");
-    expect(text.out).toContain("**macos-latest**: `ci/mac`");
+    expect(text.out).toContain("**macos** (macos-latest): `ci/mac`");
     expect(text.out).not.toContain("::warning::");
     // On GitHub, each job not run is a warning on the pull request.
     const there = machine({}, { GITHUB_EVENT_PATH: event(fork), GITHUB_ACTIONS: "true" });
@@ -231,6 +280,8 @@ describe("towerline pull-request", () => {
     project();
     expect((await towerline(machine(), "pull-request")).err).toContain("usage: towerline pull-request plan [--json]");
     expect((await towerline(machine(), "pull-request", "run", "--json")).code).toBe(2);
+    expect((await towerline(machine(), "pull-request", "run", "--cell")).code).toBe(2);
+    expect((await towerline(machine(), "pull-request", "plan", "--json", "x")).code).toBe(2);
     expect((await towerline(machine(), "pull-request", "plan")).err).toContain("no GITHUB_EVENT_PATH");
     const missing = machine({}, { GITHUB_EVENT_PATH: join(repo, "none.json") });
     expect((await towerline(missing, "pull-request", "plan")).err).toContain("can't be read");
@@ -282,6 +333,37 @@ describe("towerline pull-request", () => {
       "run",
     );
     expect(other).toMatchObject({ code: 0, err: expect.stringContaining("no job of it runs on win32") });
+  });
+
+  it("runs only its machine's entries, sees the pull request's event, and takes any weight", async () => {
+    project(
+      "defaults: { targets: [github] }\njobs:\n  ci/test: { weight: 2 }\n",
+      `on: push
+jobs:
+  test:
+    strategy:
+      matrix:
+        node: [20, 22]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: \${{ matrix.node }}
+      - run: echo "\${{ github.event_name }} \${{ github.head_ref }} \${{ github.event.pull_request.number }}" > "ran-\${{ matrix.node }}"
+`,
+    );
+    agent = startAgent({ dir: home });
+    const pr = {
+      pull_request: { ...fork.pull_request, number: 7, head: { ...fork.pull_request.head, ref: "feature" } },
+    };
+    const sys = machine({ platform: "linux" }, { GITHUB_EVENT_PATH: event(pr) });
+    const ran = await towerline(sys, "pull-request", "run", "--cell", "linux-2");
+    expect(ran.code).toBe(0);
+    expect(readFileSync(join(repo, "ran-22"), "utf8")).toBe("pull_request feature 7\n");
+    expect(existsSync(join(repo, "ran-20"))).toBe(false);
+    // A machine the plan has none of runs nothing.
+    const none = await towerline(sys, "pull-request", "run", "--cell", "linux-9");
+    expect(none).toMatchObject({ code: 0, err: expect.stringContaining("no job of it runs on linux-9 (linux)") });
   });
 
   it("exits with the first failure's code", async () => {
