@@ -57,7 +57,7 @@ export default function WhyPage() {
             own worktree.
           </p>
           <p>Nothing coordinates them. On a 12-core laptop, this is what it looked like:</p>
-          <ul className="space-y-3 border-l-[3px] border-ink pl-5">
+          <ol className="list-decimal space-y-3 pl-6 marker:font-bold">
             <li>
               A pre-push hook takes about 13 minutes on a quiet machine: browser tests, API fuzzing, a database in a
               container.
@@ -65,7 +65,7 @@ export default function WhyPage() {
             <li>Another project's test suite starts on every core.</li>
             <li>The load goes past 20. The slowest steps take six times as long, and the browser tests time out.</li>
             <li>The push fails. Nothing was wrong with the code.</li>
-          </ul>
+          </ol>
           <p>
             Checking the load before starting doesn't help: the other run can start a second later. What's missing is a
             queue: a heavy run waits its turn instead of colliding.

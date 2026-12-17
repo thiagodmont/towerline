@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 
 /** What the example job says at each station, in the words `towerline ls` uses. */
 const STATES: Record<string, { label: string; detail: string; fill: string }> = {
-  why: { label: "web › e2e", detail: "waiting, 2nd in line", fill: "bg-paper" },
-  how: { label: "web › e2e", detail: "waiting, 1st in line", fill: "bg-paper" },
-  see: { label: "web › e2e", detail: "running on local", fill: "bg-local" },
-  add: { label: "web › e2e", detail: "passed on local", fill: "bg-local" },
+  why: { label: "web › e2e", detail: "waiting, 2nd in line", fill: "bg-ink border-paper" },
+  how: { label: "web › e2e", detail: "waiting, 1st in line", fill: "bg-ink border-paper" },
+  see: { label: "web › e2e", detail: "running on local", fill: "bg-local border-ink" },
+  add: { label: "web › e2e", detail: "passed on local", fill: "bg-local border-ink" },
 };
 
 /**
@@ -45,12 +45,12 @@ export function JobRider({ stations }: { stations: string[] }) {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-y-0 left-[var(--line-x)] z-10 hidden w-0 xl:block"
+      className="pointer-events-none absolute inset-y-0 left-[var(--line-x)] z-[4] hidden w-0 pt-36 xl:block"
     >
       <div className="sticky top-[58vh] h-0">
         <div className="relative w-max -translate-x-1/2">
           <div
-            className={`h-14 w-[calc(var(--line-w)+8px)] rounded-full border-[4px] border-ink transition-colors duration-500 ${state.fill}`}
+            className={`h-24 w-[calc(var(--line-w)-6px)] rounded-full border-[4px] transition-colors duration-500 ${state.fill}`}
           />
           <div className="absolute top-1/2 right-[calc(100%+14px)] -translate-y-1/2 text-right whitespace-nowrap">
             <div className="font-mono text-sm font-bold">{state.label}</div>

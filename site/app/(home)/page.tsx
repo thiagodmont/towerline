@@ -497,8 +497,11 @@ function Branches() {
               />
               <span className="absolute top-1/2 right-10 size-6 translate-x-1/2 -translate-y-1/2 rounded-full border-[5px] border-ink bg-paper md:size-8 md:border-[6px]" />
               {t.id === "local" ? (
-                <span className="absolute top-1/2 left-[calc(var(--line-x)+38%)] flex -translate-y-1/2 items-center gap-3">
-                  <span className="h-5 w-12 rounded-full border-[3px] border-ink bg-local md:h-7 md:w-16" />
+                <span className="absolute top-1/2 left-[calc(var(--line-x)+38%)] -translate-y-1/2">
+                  <span className="block h-5 w-12 rounded-full border-[3px] border-paper bg-ink md:h-7 md:w-16" />
+                  <span className="absolute top-[calc(100%+0.5rem)] left-0 font-mono text-sm font-bold whitespace-nowrap text-ink">
+                    web › e2e <span className="font-sans font-medium text-quiet">passed here</span>
+                  </span>
                 </span>
               ) : null}
               {i === TARGETS.length - 1 ? (
