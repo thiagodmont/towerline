@@ -1,0 +1,34 @@
+site/app/global.css
+  s_add769891730b7::t_35ce4f5c31b59b 68
+  s_add769891730b7::t_fb2a68a2a32fa9 234
+  s_add769891730b7::t_b4e439568e9463 46-55,137-142,174-189
+  s_add769891730b7::t_e265d614c4f3a0 190
+site/components/install-command.tsx
+  s_add769891730b7::t_b4e439568e9463 21,25-36
+site/components/site-nav.tsx
+  s_add769891730b7::t_b4e439568e9463 14,19-23,29-30,33
+site/components/job-rider.tsx
+  s_add769891730b7::t_fb2a68a2a32fa9 5-9,53,55,57
+  s_add769891730b7::t_29e702ccc1d6c9 46-49
+site/app/(home)/page.tsx
+  s_add769891730b7::t_5316c82f88ef74 163
+  s_add769891730b7::t_35ce4f5c31b59b 17
+  s_add769891730b7::t_29e702ccc1d6c9 501
+  s_add769891730b7::t_fb2a68a2a32fa9 134-135,158-162,164-180,212,236,317,322,484,499-500,502-503
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fc0778b35fdc80382c0bdac8649628cbdbd7e5cb",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
