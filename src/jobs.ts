@@ -16,13 +16,11 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { GITHUB_SYSTEMS } from "./github.ts";
 import { starter } from "./launchd.ts";
 import { lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import {
   cloudTargetNames,
-  GITHUB,
   type JobRouting,
   jobRouting,
   type KnownTarget,
@@ -34,6 +32,7 @@ import { type Background, isPushed, madeFor, type Options, RUN_EXIT, runHere, ty
 import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
 import type { StopSignal, System } from "./system.ts";
+import { cloudTargetKind } from "./targets.ts";
 import {
   type Entry,
   entriesHere,
@@ -579,9 +578,10 @@ async function knownTargets(sys: System): Promise<KnownTarget[]> {
   const dir = folder(sys.env, sys.platform, sys.home);
   const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
   if (info !== undefined) return info.targets ?? [{ name: LOCAL, slots: info.slots }];
-  const cloud = cloudTargetNames(sys.env)
-    .filter((name) => name === GITHUB)
-    .map((name) => ({ name, systems: [...GITHUB_SYSTEMS] }));
+  const cloud = cloudTargetNames(sys.env).flatMap((name) => {
+    const kind = cloudTargetKind(name);
+    return kind === undefined ? [] : [{ name, systems: [...kind.systems] }];
+  });
   try {
     return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }, ...cloud];
   } catch {

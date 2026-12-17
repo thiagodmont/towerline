@@ -610,6 +610,10 @@ orchestrates and Towerline only provides the machine, was set aside for that rea
 
 The workflow is the job's recipe, wherever it runs (› Workflow jobs).
 
+The cloud targets Towerline has are one table, by name (`src/targets.ts`): the agent makes those
+`TOWERLINE_TARGETS` names from it, and `towerline jobs` reads their systems there, so a new provider is one more row
+(and its class). Only `github` is named elsewhere: it is the default, and pull requests run on its machines.
+
 How the agent runs a job on such a target (any one, behind the `Target` interface; tested with a fake one):
 
 - **Its run sends the recipe**: with a workflow job whose targets aren't only `local`, `towerline run` sends `steps`:

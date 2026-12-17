@@ -1,0 +1,21 @@
+import { describe, expect, it } from "bun:test";
+import { GITHUB_SYSTEMS } from "../src/github.ts";
+import { CLOUD_TARGETS, cloudTargetKind } from "../src/targets.ts";
+
+describe("the cloud targets", () => {
+  it("are known by name, and nothing else is", () => {
+    expect(cloudTargetKind("github")?.systems).toEqual(GITHUB_SYSTEMS);
+    expect(cloudTargetKind("nope")).toBeUndefined();
+    // A name an object has from its prototype isn't a target.
+    expect(cloudTargetKind("toString")).toBeUndefined();
+    expect(cloudTargetKind("__proto__")).toBeUndefined();
+    expect(Object.isFrozen(CLOUD_TARGETS)).toBe(true);
+  });
+
+  it("make one for an agent's environment and version", () => {
+    // A token: the HTTPS API, so nothing is run to make it.
+    const github = CLOUD_TARGETS.github?.make({ GH_TOKEN: "test" }, "1.2.3");
+    expect(github?.name).toBe("github");
+    expect(github?.systems).toEqual(GITHUB_SYSTEMS);
+  });
+});
