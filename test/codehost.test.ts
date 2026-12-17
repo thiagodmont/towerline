@@ -160,7 +160,10 @@ describe("a commit status on GitHub", () => {
       asked.push(command);
       return { code: 0, out: "{}" };
     };
-    await new GitHub("acme/web", exec).postStatus("abc", { ...status, url: "https://github.com/acme/web/actions/runs/7" });
+    await new GitHub("acme/web", exec).postStatus("abc", {
+      ...status,
+      url: "https://github.com/acme/web/actions/runs/7",
+    });
     expect(asked[0]?.slice(-2)).toEqual(["-f", "target_url=https://github.com/acme/web/actions/runs/7"]);
   });
 

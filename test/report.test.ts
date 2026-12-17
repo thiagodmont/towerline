@@ -118,8 +118,9 @@ describe("a job's status", () => {
   });
 
   it("links to where it runs, when that has a page", () => {
-    expect(statusOf(job({ state: "running", remote: { id: "7", url: "https://github.com/acme/web/actions/runs/7" } })))
-      .toMatchObject({ url: "https://github.com/acme/web/actions/runs/7" });
+    expect(
+      statusOf(job({ state: "running", remote: { id: "7", url: "https://github.com/acme/web/actions/runs/7" } })),
+    ).toMatchObject({ url: "https://github.com/acme/web/actions/runs/7" });
     expect(statusOf(job({ state: "running", remote: { id: "7" } }))).not.toHaveProperty("url");
   });
 });
