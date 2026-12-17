@@ -10,7 +10,7 @@
     "lint": "biome check",
     "format": "biome check --write",
     "check": "pnpm -s typecheck && pnpm -s lint && pnpm -s build",
-    "site:deploy": "pnpm -s build && WRANGLER_HIDE_BANNER=true wrangler deploy"
+    "site:deploy": "sh scripts/deploy.sh"
   },
   "dependencies": {
     "cn": "^0.5.2",

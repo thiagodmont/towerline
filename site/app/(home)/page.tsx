@@ -261,8 +261,8 @@ function HowSection() {
       title: "Queue it",
       body: (
         <>
-          Put <Code>towerline run --</Code> in front of a heavy command, or describe a project's jobs in{" "}
-          <Code>.towerline/towerline.yml</Code>, in GitHub Actions' syntax.
+          Put <Code>towerline run --</Code> in front of a heavy command, or list a project's jobs in{" "}
+          <Code>.towerline/towerline.yml</Code>: commands, or the jobs of its GitHub Actions workflows.
         </>
       ),
       code: "towerline run -- pnpm test",

@@ -19,12 +19,14 @@ jobs:
   site/check: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s check }
   # The same checks on Linux, on GitHub's machines.
   ci/check: { targets: [github] }
-  # Publishes the website to Cloudflare with this machine's wrangler sign-in: only from main (the set main below).
+  # Publishes the website to Cloudflare (site/scripts/deploy.sh): its own checks and build first, then wrangler, with
+  # this machine's sign-in. A machine not signed in to the site's Cloudflare account publishes nothing, and passes.
   site/deploy: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s run site:deploy }
 
 sets:
   pre-push: [checks/check, checks/menubar, site/check, ci/check]
-  # A new commit of main: the same checks, then the website goes out.
+  # A new commit of main: the same checks, and the website goes out (each job in turn; site/deploy checks the site
+  # itself, so a failed check of the site stops the deploy).
   main: [checks/check, checks/menubar, site/check, ci/check, site/deploy]
 
 # A merge into main happens on GitHub, where no hook sees it: the agent checks main's new commits, and publishes the

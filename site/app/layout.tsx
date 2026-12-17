@@ -28,13 +28,11 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: appName,
-    url: siteUrl,
     title: `${appName}: ${tagline}`,
     description,
     images: [{ url: "/og/home.png", width: 1200, height: 630, alt: `${appName}: ${tagline}` }],
   },
   twitter: { card: "summary_large_image", title: `${appName}: ${tagline}`, description, images: ["/og/home.png"] },
-  alternates: { canonical: "/" },
 };
 
 export const viewport: Viewport = { themeColor: "#ffffff", colorScheme: "light" };
