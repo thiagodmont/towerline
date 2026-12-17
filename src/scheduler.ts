@@ -52,9 +52,18 @@ function locks(): Locks {
  * it starts, or none; a queued job reserves its locks, so a later job that names one waits behind it. A job that waits
  * for a lock holds no target: a later job that needs none of its locks may start before it.
  */
+/**
+ * Whether a job's project may run one more job on a target: fewer of its jobs run there than its settings' most
+ * (`maxJobs`). One at its most isn't held for: the target's room is other projects' meanwhile.
+ */
+function underItsMost(job: Job, target: string, running: readonly Pick<Job, "project">[]): boolean {
+  const most = job.maxJobs?.[target];
+  return most === undefined || running.filter((j) => j.project === job.project).length < most;
+}
+
 export function schedule(jobs: readonly Job[], targets: readonly Target[]): Start[] {
   const byName = new Map(targets.map((t) => [t.name, t]));
-  const running = new Map<string, Pick<Job, "weight">[]>(targets.map((t) => [t.name, []]));
+  const running = new Map<string, Pick<Job, "weight" | "project">[]>(targets.map((t) => [t.name, []]));
   const taken = locks();
   for (const job of jobs) {
     if (job.state !== "running") continue;
@@ -71,7 +80,13 @@ export function schedule(jobs: readonly Job[], targets: readonly Target[]): Star
     }
     const candidates = job.targets.flatMap((name) => {
       const target = byName.get(name);
-      return target !== undefined && !held.has(name) && takes(target, job) && target.fits(job) ? [target] : [];
+      return target !== undefined &&
+        !held.has(name) &&
+        takes(target, job) &&
+        target.fits(job) &&
+        underItsMost(job, name, running.get(name) ?? [])
+        ? [target]
+        : [];
     });
     const target = candidates.find((t) => t.hasRoom(job, running.get(t.name) ?? []));
     // Its locks are its own from here: taken to run with, or reserved while it waits for a slot.

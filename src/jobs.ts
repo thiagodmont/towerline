@@ -26,6 +26,7 @@ import {
   type KnownTarget,
   LOCAL,
   placementProblem,
+  roomNotes,
   routingProblems,
 } from "./routing.ts";
 import { type Background, isPushed, madeFor, type Options, RUN_EXIT, runHere, type Stopped } from "./run.ts";
@@ -155,14 +156,15 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   }
   const sources = [workflowSource, settingsSource].map((source) => source.read(root));
   const found = sources.flatMap((s) => s.jobs);
-  await placeJobs(found, sys);
+  const known = await placeJobs(found, sys);
   const problems = sources.flatMap((s) => s.problems);
   const settings = readSettings(root);
   const sets = typeof settings === "string" ? {} : settings.routing.sets;
   const watch = typeof settings === "string" ? {} : (settings.watch ?? {});
+  const maxJobs = typeof settings === "string" ? {} : (settings.routing.maxJobs ?? {});
   if (json) {
     const listed = found.map((j) => ({ ...j, runsHere: runsHereNow(j) }));
-    io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, problems })}\n`);
+    io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
   } else {
     for (const problem of problems) io.err(`towerline jobs: ${problem}\n`);
     if (found.length === 0 && problems.length === 0) {
@@ -175,6 +177,10 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
     for (const [branch, set] of Object.entries(watch)) {
       io.out(`watch ${branch}: its new commits run the set ${set} (while the agent runs)\n`);
     }
+    for (const [name, most] of Object.entries(maxJobs)) {
+      io.out(`target ${name}: at most ${most} of its jobs at once\n`);
+    }
+    for (const note of roomNotes(maxJobs, known)) io.err(`towerline jobs: ${note}\n`);
   }
   return problems.length > 0 ? 1 : 0;
 }
@@ -344,14 +350,18 @@ export async function runList(
 ): Promise<number> {
   // Each job checked before the first is queued: a set never stops halfway for one it can't run.
   const commit = background === undefined ? undefined : options.commit;
+  // What its settings ask that a target doesn't give: said once for the set.
+  const notes = new Set<string>();
   for (const key of keys) {
     const found = await jobPlan({ ...options, job: key }, sys, commit);
-    const why = "why" in found ? found : await misplacement(found, { ...options, job: key }, dir, sys);
+    const why =
+      "why" in found ? found : await misplacement(found, { ...options, job: key }, dir, sys, (text) => notes.add(text));
     if (why !== undefined) {
       io.err(`towerline run: ${typeof why === "string" ? why : why.why}\n`);
       return typeof why === "string" ? 2 : why.code;
     }
   }
+  for (const text of notes) io.err(`towerline run: ${text}\n`);
   const done: Done = new Map();
   // Stopped itself (Ctrl-C, SIGTERM): the job it runs stops as a run does, none is queued after, and the set stops
   // there, however that job's command then exits. Its exit codes alone never stop it: a command may exit 143.
@@ -385,7 +395,8 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
     return found.code;
   }
   const { root, settings, jobs: planned } = found;
-  const misplaced = await misplacement(found, options, dir, sys);
+  // A set's job: the set said what its settings ask that a target doesn't give.
+  const misplaced = await misplacement(found, options, dir, sys, done === undefined ? say : () => {});
   if (misplaced !== undefined) {
     say(misplaced);
     return 2;
@@ -560,7 +571,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
  * a cloud target is taken as able: whether it can run jobs now (GitHub's login), and takes a run's commit (pushed,
  * clean), is the agent's to say when it runs.
  */
-export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<void> {
+export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<KnownTarget[]> {
   const known = await knownTargets(sys);
   for (const job of found) {
     // A command (`run:`) runs only here, where its run is.
@@ -568,6 +579,7 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
     const problem = here ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length + 2));
   }
+  return known;
 }
 
 /**
@@ -601,10 +613,13 @@ export async function misplacement(
   options: Options,
   dir: string,
   sys: System,
+  note: (text: string) => void,
 ): Promise<string | undefined> {
   const known = await agentTargets(dir, sys);
   if (known === undefined) return undefined;
   const keys = found.command === undefined ? found.jobs.map((job) => job.key) : [found.command];
+  // What its settings ask that a target doesn't give, said once: the target's own limit holds.
+  for (const text of new Set(roomNotes(found.settings.routing.maxJobs, known))) note(text);
   for (const key of keys) {
     const routing = jobRouting(found.settings.routing, key);
     const targets = options.on === undefined ? routing.targets : [options.on];
@@ -635,6 +650,8 @@ function placed(options: Options, routing: JobRouting): Options {
     weight: options.weight ?? routing.weight,
     targets: on === undefined ? routing.targets : [on],
     ...(locks.length === 0 ? {} : { locks }),
+    // Its project's most jobs at once on its targets: `--on` runs it there this once, under the same limit.
+    ...(routing.maxJobs === undefined ? {} : { maxJobs: routing.maxJobs }),
   };
 }
 

@@ -89,6 +89,8 @@ jobs:
   checks/lint: { run: pnpm lint } # a job of one command, with no workflow
 sets:
   pre-push: [ci/test, checks/lint] # towerline run --set pre-push: each in turn, the rest after a failure
+targets: # per cloud target: at most this many of the project's jobs at once there (on each machine)
+  instabox: { max_jobs: 5 } # no more than the target runs itself: a run says so, and goes on
 ```
 
 A job's `targets` are where the queue may give it a slot, the first with room; its `weight` is how many slots it takes,

@@ -124,6 +124,9 @@ export function parseRequest(body: unknown): JobRequest | string {
     return "`replace` is `queued` or `running`";
   }
   if (b.locks !== undefined && !isStrings(b.locks)) return "`locks` is a list of strings";
+  if (b.maxJobs !== undefined && !isMaxJobs(b.maxJobs)) {
+    return '`maxJobs` is an object of whole numbers from 1, by target (`{"instabox": 5}`)';
+  }
   if (b.steps !== undefined && !isSteps(b.steps)) {
     return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?}`: an object, a list of strings, objects of strings by tool, true or false, and a workflow file's name";
   }
@@ -148,8 +151,21 @@ export function parseRequest(body: unknown): JobRequest | string {
     ...(b.background === true ? { background: true } : {}),
     ...(b.replace === undefined ? {} : { replace: b.replace }),
     ...(b.locks === undefined || b.locks.length === 0 ? {} : { locks: lockList(b.locks) }),
+    ...(b.maxJobs === undefined || Object.keys(b.maxJobs).length === 0 ? {} : { maxJobs: { ...b.maxJobs } }),
     ...(b.steps === undefined ? {} : { steps: b.steps }),
   };
+}
+
+/** Whether a value is a job's most at once by target: target names (as a target is named) to whole numbers from 1. */
+function isMaxJobs(value: unknown): value is Record<string, number> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([name, most]) => /^[a-z0-9-]+$/.test(name) && typeof most === "number" && Number.isInteger(most) && most >= 1,
+    )
+  );
 }
 
 /**

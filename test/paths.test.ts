@@ -61,6 +61,14 @@ describe("the API's bodies", () => {
       targets: ["x"],
     });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: true })).toMatchObject({ keepLog: true });
+    // The most of its project's jobs at once, by target, kept as it came; none when it says none.
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], maxJobs: { instabox: 5 } })).toMatchObject({
+      maxJobs: { instabox: 5 },
+    });
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], maxJobs: {} })).not.toHaveProperty("maxJobs");
+    for (const maxJobs of [[5], { instabox: 0 }, { instabox: 1.5 }, { instabox: "5" }, { "Box!": 1 }, null]) {
+      expect(parseRequest({ project: "p", name: "n", command: ["a"], maxJobs })).toContain("`maxJobs` is an object");
+    }
     expect(parseRequest({ project: "p", name: "n", command: ["a"], keepLog: false })).not.toHaveProperty("keepLog");
     expect(parseRequest({ project: "p", name: "n", command: ["a"], dirty: true })).toMatchObject({ dirty: true });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], dirty: false })).toEqual({

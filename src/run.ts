@@ -107,6 +107,8 @@ export interface Options {
   on?: string;
   /** Where it may run, in the order it prefers them: a job of the project's, as its settings say. */
   targets?: string[];
+  /** The most of its project's jobs that run at once on its targets, as its settings say (`targets:`). */
+  maxJobs?: Record<string, number>;
   /**
    * A set's: told when its job is canceled or leaves the queue, however its command then exits, and so the set stops
    * there. Stopped already (the set heard a stop signal, `signal`), a job isn't queued.
@@ -408,7 +410,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
         io.err(`towerline run: ${found.why}\n`);
         return found.code;
       }
-      const misplaced = await misplacement(found, options, dir, sys);
+      const misplaced = await misplacement(found, options, dir, sys, (text) => io.err(`towerline run: ${text}\n`));
       if (misplaced !== undefined) {
         io.err(`towerline run: ${misplaced}\n`);
         return 2;
@@ -551,6 +553,7 @@ export async function runHere(
     ...(background === undefined ? {} : { background: true }),
     ...(options.replace === undefined ? {} : { replace: options.replace }),
     ...(options.locks === undefined ? {} : { locks: options.locks }),
+    ...(options.maxJobs === undefined ? {} : { maxJobs: options.maxJobs }),
     // Only for a target that may run it itself: on this machine, its run runs it.
     ...(options.steps === undefined || (options.targets ?? [options.on ?? LOCAL]).every((t) => t === LOCAL)
       ? {}
@@ -755,6 +758,12 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System, queue
         if ((request.locks ?? []).some((lock) => !kept.includes(lock))) {
           abort.abort();
           return { kind: "unlocked", version: await agentVersion(dir) };
+        }
+        // One from before `max_jobs` drops it too: the job runs, said to be under no limit of its project's.
+        if (request.maxJobs !== undefined && event.job.maxJobs === undefined) {
+          io.err(
+            `towerline run: the agent (Towerline ${await agentVersion(dir)}) doesn't know \`max_jobs\`: this job runs under no limit of its project's (\`towerline agent restart\` once nothing runs or waits)\n`,
+          );
         }
         queued?.(event.job);
       }

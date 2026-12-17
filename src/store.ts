@@ -58,6 +58,8 @@ const MIGRATIONS: readonly string[] = [
   // A workflow job's recipe for a target that runs it itself (JSON), and its run at that target's provider (JSON).
   `alter table jobs add column steps text;
    alter table jobs add column remote text;`,
+  // The most of its project's jobs that run at once on a target (JSON, by target), when its settings say.
+  `alter table jobs add column max_jobs text;`,
 ];
 
 interface Row {
@@ -76,6 +78,7 @@ interface Row {
   locks: string | null;
   steps: string | null;
   remote: string | null;
+  max_jobs: string | null;
   command: string;
   weight: number;
   targets: string;
@@ -93,7 +96,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, steps, remote, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, steps, remote, max_jobs, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -115,6 +118,7 @@ function toJob(row: Row): Job {
     ...(row.locks === null ? {} : { locks: JSON.parse(row.locks) as string[] }),
     ...(row.steps === null ? {} : { steps: JSON.parse(row.steps) as Steps }),
     ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
+    ...(row.max_jobs === null ? {} : { maxJobs: JSON.parse(row.max_jobs) as Record<string, number> }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -184,9 +188,9 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, steps, command, weight, targets, state, created_at)
+                           locks, steps, max_jobs, command, weight, targets, state, created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $steps, $command, $weight, $targets, 'queued', $now)`,
+                 $locks, $steps, $max_jobs, $command, $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -203,6 +207,10 @@ export class Store {
         locks:
           request.locks === undefined || request.locks.length === 0 ? null : JSON.stringify(lockList(request.locks)),
         steps: request.steps === undefined ? null : JSON.stringify(request.steps),
+        max_jobs:
+          request.maxJobs === undefined || Object.keys(request.maxJobs).length === 0
+            ? null
+            : JSON.stringify(request.maxJobs),
         command: JSON.stringify(request.command),
         weight: request.weight,
         targets: JSON.stringify(request.targets),

@@ -613,6 +613,24 @@ sets:
     expect(parseRun(["--set", "p", "--name", "x"])).toContain("give it no `--name`");
   });
 
+  it("lists the most of its jobs at once on a target, and says when the target runs fewer", async () => {
+    agent = startAgent({ dir: home, targets: [new FakeTarget("instabox", 1)] });
+    workflow(CI);
+    settings(`${SETS}targets:\n  instabox: { max_jobs: 5 }\n`);
+    const { sys } = machine();
+    const listed = await towerline(sys, "jobs");
+    expect(listed.out).toContain("target instabox: at most 5 of its jobs at once\n");
+    const note = "`targets: instabox: max_jobs` is 5, but `instabox` runs 1 at a time here: 1 it is";
+    expect(listed.err).toContain(`towerline jobs: ${note}\n`);
+    expect(JSON.parse((await towerline(sys, "jobs", "--json")).out).maxJobs).toEqual({ instabox: 5 });
+    // A run says it once, and goes on.
+    const ran = await towerline(sys, "run", "--set", "pre-push");
+    expect(ran.code).toBe(0);
+    expect(ran.err.split(note).length - 1).toBe(1);
+    const one = await towerline(sys, "run", "--job", "ci/test");
+    expect(one.err).toContain(`towerline run: ${note}\n`);
+  });
+
   it("runs each of its jobs in order, those several need once, and lists the sets", async () => {
     agent = startAgent({ dir: home });
     workflow(CI);
@@ -1010,6 +1028,31 @@ describe("a workflow job on a target that runs it itself", () => {
       ["ci/test (1)", "passed", "local"],
       ["ci/test (2)", "passed", "local"],
     ]);
+  });
+
+  it("runs no more of its project's jobs at once there than its settings say, through the agent", async () => {
+    const target = new FakeTarget("instabox", 2);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings("jobs:\n  ci/changes: { targets: [instabox] }\ntargets:\n  instabox: { max_jobs: 1 }\n");
+    const { sys } = machine();
+    const first = live(sys, "run", "--job", "ci/changes");
+    const there = await started(target);
+    const second = live(sys, "run", "--job", "ci/changes");
+    for (let i = 0; i < 1000 && agent.queue.list().length < 2; i++) await Bun.sleep(5);
+    await Bun.sleep(50);
+    // The target has room for two: its project's settings let one run.
+    expect(target.started).toHaveLength(1);
+    expect(agent.queue.list().map((j) => [j.state, j.maxJobs])).toEqual([
+      ["running", { instabox: 1 }],
+      ["queued", { instabox: 1 }],
+    ]);
+    const passed = { state: "passed" as const, exitCode: 0, result: { result: "success" as const, outputs: {} } };
+    target.end(there.id, passed, "one\n");
+    const next = await started(target, 2);
+    target.end(next.id, passed, "two\n");
+    expect((await first.done).code).toBe(0);
+    expect((await second.done).code).toBe(0);
   });
 
   it("fails as it failed there, and with what Towerline says when it couldn't start", async () => {

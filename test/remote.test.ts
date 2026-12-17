@@ -117,9 +117,13 @@ describe("a target that runs its jobs itself", () => {
     expect(
       () => new Queue(new Store(":memory:"), { targets: [new FakeTarget("cloud"), new FakeTarget("cloud")] }),
     ).toThrow("two targets are called `cloud`");
-    expect(q.targets()).toEqual([{ name: "local", slots: 1, systems: systemsOf(process.platform) }, { name: "cloud" }]);
+    expect(q.targets()).toEqual([
+      { name: "local", slots: 1, systems: systemsOf(process.platform) },
+      // How many it runs at once, as a target that runs them itself says.
+      { name: "cloud", room: 2 },
+    ]);
     const linux = new Queue(new Store(":memory:"), { targets: [new FakeTarget("box", 1, ["linux"])] });
-    expect(linux.targets().at(-1)).toEqual({ name: "box", systems: ["linux"] });
+    expect(linux.targets().at(-1)).toEqual({ name: "box", systems: ["linux"], room: 1 });
   });
 
   it("gives a command that may also run here this machine's slot, never the target's", async () => {

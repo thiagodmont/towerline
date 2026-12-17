@@ -13,6 +13,10 @@ Each release's notes are its section here; the release workflow publishes them.
 - An agent's cloud targets can be named in `config.json` (`"targets": [...]`): an agent started on demand or by
   launchd had no lasting way to be given `TOWERLINE_TARGETS`, which still comes first when it is set.
 - A cloud target is one row of a table (`src/targets.ts`): the agent and `towerline jobs` know targets from it.
+- `targets:` in `.towerline/towerline.yml` says, per cloud target, the most of the project's jobs that run there at
+  once (`targets: { instabox: { max_jobs: 5 } }`). The target's own limit holds over it (GitHub's 20, an Instabox
+  plan's): a run and `towerline jobs` say when it asks for more, and go on. A Towerline before this one refuses
+  `targets:`.
 - A target a machine didn't turn on is skipped in a job's targets while another remains (`targets: [github,
   instabox]` runs on GitHub's machines where Instabox isn't on), and refused, saying so, when none does. A Towerline
   before this one refuses such a job: a project lists `instabox` once its machines have this version.

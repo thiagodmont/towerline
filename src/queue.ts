@@ -229,6 +229,7 @@ export class Queue {
         ...(t instanceof LocalTarget ? { slots: t.slots } : {}),
         ...(t.systems === undefined ? {} : { systems: [...t.systems] }),
         ...(unavailable === undefined ? {} : { unavailable }),
+        ...(t.room === undefined ? {} : { room: t.room }),
       };
     });
   }

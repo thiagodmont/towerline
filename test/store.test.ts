@@ -140,7 +140,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 9 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 10 });
     db.close();
   });
 
@@ -226,6 +226,13 @@ describe("the store", () => {
     const job = store.add({ ...request, locks: ["port:8787", "db", "db"] });
     expect(store.get(job.id)?.locks).toEqual(["db", "port:8787"]);
     expect(store.get(store.add({ ...request, locks: [] }).id)).not.toHaveProperty("locks");
+  });
+
+  it("keeps the most of its project's jobs at once on its targets, and none when its settings say none", () => {
+    const store = new Store(":memory:", fixedClock());
+    expect(store.get(store.add({ ...request, maxJobs: { instabox: 5 } }).id)?.maxJobs).toEqual({ instabox: 5 });
+    expect(store.get(store.add({ ...request, maxJobs: {} }).id)).not.toHaveProperty("maxJobs");
+    expect(store.get(store.add(request).id)).not.toHaveProperty("maxJobs");
   });
 
   it("keeps what a job was run for, and the pull request found for it once", () => {

@@ -441,6 +441,7 @@ describe("the GitHub target", () => {
       name: "github",
       systems: ["linux", "macos"],
       unavailable: "`gh` isn't logged in",
+      room: 20,
     });
     await q.close();
     await refused.close();

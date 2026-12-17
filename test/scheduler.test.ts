@@ -54,6 +54,25 @@ describe("the scheduler", () => {
     ]);
   });
 
+  it("runs no more of a project's jobs on a target than its settings say, and leaves the room to others", () => {
+    const targets = [new LocalTarget({ name: "cloud", slots: 4 }), new LocalTarget()];
+    const capped = (project: string, targets: string[] = ["cloud"]): Job => ({
+      ...job(targets),
+      project,
+      maxJobs: { cloud: 2 },
+    });
+    const running = { ...capped("web"), state: "running" as const, target: "cloud" };
+    const [a, b, c, d] = [capped("web"), capped("web", ["cloud", "local"]), job(["cloud"]), capped("api")];
+    expect(schedule([running, a, b, c, d], targets)).toEqual([
+      // One of web's runs there already: one more, then the next goes to its other target.
+      { job: a.id, target: "cloud" },
+      { job: b.id, target: "local" },
+      // Another project's jobs aren't held behind web's.
+      { job: c.id, target: "cloud" },
+      { job: d.id, target: "cloud" },
+    ]);
+  });
+
   it("routes with no local target at all: a cloud router's, where this machine is one target or none", () => {
     // A target that is no LocalTarget: room for two weight-1 jobs, and none heavier than 2.
     const cloud: Target = {
