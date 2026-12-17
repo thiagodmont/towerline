@@ -119,7 +119,7 @@ export interface Options {
   steps?: { request: Steps; result: string };
   /**
    * A pull request's run on GitHub's machine (`towerline pull-request run`): the event its jobs see (`github.event_name`
-   * and `github.event`), and the matrix entries of each job this machine runs (by `entryName`; a job not named runs
+   * and `github.event`), and the matrix entries of each job this machine runs (by `entryKey`; a job not named runs
    * all those for this system).
    */
   pull?: { event: Record<string, Value>; entries: Record<string, string[]> };

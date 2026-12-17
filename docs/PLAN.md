@@ -693,6 +693,8 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
 | `towerline run --set NAME …`                               | the jobs of a set, each in turn                      |
 | `towerline jobs [--json]`                                  | the project's workflow jobs, and whether each runs   |
 | `towerline import <workflow file>`                         | copy a workflow into `.towerline/workflows`          |
+| `towerline pull-request plan [--json]`                     | on GitHub: a pull request's jobs, and where they run |
+| `towerline pull-request run [--cell ID]`                   | on GitHub: run one machine's jobs of the plan        |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |

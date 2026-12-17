@@ -163,7 +163,7 @@ describe("a pull request's plan", () => {
       { id: "macos", system: "macos", "runs-on": "macos-latest", tools: { bun: {} } },
     ]);
     // Only its system's entries run on a machine.
-    expect(plan.entries.linux?.["ci/win"]).toEqual([" (ubuntu-latest)"]);
+    expect(plan.entries.linux?.["ci/win"]).toEqual(['[["os","ubuntu-latest"]]']);
     expect(plan.notRun).toEqual([
       { job: "ci/local-only", why: "its targets (local) don't have `github`" },
       { job: "ci/after-local", why: "it needs ci/local-only, which doesn't run here" },
@@ -214,10 +214,55 @@ jobs:
     ]);
     expect(plan.jobs).toEqual({ linux: ["ci/base", "ci/test"], "linux-2": ["ci/test", "ci/lint"] });
     expect(plan.entries).toEqual({
-      linux: { "ci/base": [""], "ci/test": [" (20)"] },
-      "linux-2": { "ci/test": [" (22)"], "ci/lint": [""] },
+      linux: { "ci/base": ["[]"], "ci/test": ['[["node",20]]'] },
+      "linux-2": { "ci/test": ['[["node",22]]'], "ci/lint": ["[]"] },
     });
     expect(summaryOf(plan)).toContain("- **linux-2** (ubuntu-latest): `ci/test (22)`, `ci/lint`");
+  });
+
+  it("doesn't run a job that needs one whose entries run on several machines: it can't wait for them all", async () => {
+    project(
+      "defaults: { targets: [github] }\n",
+      `on: push
+jobs:
+  build:
+    strategy:
+      matrix:
+        node: [20, 22]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: \${{ matrix.node }}
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo
+  report:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo
+  docs:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+`,
+    );
+    const plan = await planPull(repo, machine(), fork);
+    if (typeof plan === "string") throw new Error(plan);
+    expect(plan.jobs).toEqual({ linux: ["ci/build"], "linux-2": ["ci/build"] });
+    expect(plan.notRun).toEqual([
+      { job: "ci/test", why: "it needs every entry of ci/build, which run on several machines" },
+      { job: "ci/report", why: "it needs every entry of ci/build, which run on several machines" },
+      { job: "ci/docs", why: "it needs every entry of ci/build, which run on several machines" },
+    ]);
+    // The machine it alone had goes too.
+    expect(plan.cells.map((c) => c.id)).toEqual(["linux", "linux-2"]);
   });
 
   it("leaves the repository's own pull requests to their pushes, unless the settings say all", async () => {
@@ -360,6 +405,7 @@ jobs:
     const ran = await towerline(sys, "pull-request", "run", "--cell", "linux-2");
     expect(ran.code).toBe(0);
     expect(readFileSync(join(repo, "ran-22"), "utf8")).toBe("pull_request feature 7\n");
+    expect(ran.err).not.toContain("ci/test (20)");
     expect(existsSync(join(repo, "ran-20"))).toBe(false);
     // A machine the plan has none of runs nothing.
     const none = await towerline(sys, "pull-request", "run", "--cell", "linux-9");

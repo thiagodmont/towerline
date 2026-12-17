@@ -37,6 +37,7 @@ import type { StopSignal, System } from "./system.ts";
 import {
   type Entry,
   entriesHere,
+  entryKey,
   entryName,
   field,
   MatrixFailure,
@@ -455,7 +456,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         const local = targets.length === 1 && targets[0] === LOCAL;
         // A pull request's machine runs the entries its plan gave it, of the jobs it named.
         const only = options.pull?.entries[job.key];
-        const mine = (local ? here : all).filter((entry) => only === undefined || only.includes(entryName(entry)));
+        const mine = (local ? here : all).filter((entry) => only === undefined || only.includes(entryKey(entry)));
         entries = mine.map((entry) => ({
           entry,
           targets: targets.filter((t) =>
@@ -552,7 +553,9 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
 
 /**
  * Says, as a blocker, where a job can't go against the agent's targets (this machine's slots when none runs): what
- * `run` checks before it queues anything, so a listing never says "runs here" of a job a run refuses.
+ * `run` checks before it queues anything, so a listing never says "runs here" of a job a run refuses. With no agent,
+ * a cloud target is taken as able: whether it can run jobs now (GitHub's login), and takes a run's commit (pushed,
+ * clean), is the agent's to say when it runs.
  */
 export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<void> {
   const known = await knownTargets(sys);
@@ -574,7 +577,7 @@ async function knownTargets(sys: System): Promise<KnownTarget[]> {
   if (info !== undefined) return info.targets ?? [{ name: LOCAL, slots: info.slots }];
   const cloud = cloudTargetNames(sys.env)
     .filter((name) => name === GITHUB)
-    .map((name) => ({ name, systems: GITHUB_SYSTEMS }));
+    .map((name) => ({ name, systems: [...GITHUB_SYSTEMS] }));
   try {
     return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }, ...cloud];
   } catch {

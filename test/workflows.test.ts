@@ -7,6 +7,7 @@ import type { Scope } from "../src/expressions.ts";
 import { NO_SETTINGS } from "../src/settings.ts";
 import {
   entriesHere,
+  entryKey,
   entryName,
   matrixOf,
   plan,
@@ -214,6 +215,9 @@ jobs:
     ]);
     expect(entryName({ os: "mac", node: 20 })).toBe(" (mac, 20)");
     expect(entryName({})).toBe("");
+    // Its key tells every entry apart, whatever order its values come in: `1` from `"1"` too.
+    expect(entryKey({ node: 1 })).not.toBe(entryKey({ node: "1" }));
+    expect(entryKey({ os: "mac", node: 20 })).toBe(entryKey({ node: 20, os: "mac" }));
   });
 
   it("says when it isn't one", () => {

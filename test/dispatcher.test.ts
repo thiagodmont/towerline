@@ -48,6 +48,7 @@ describe("the dispatcher (.github/workflows/towerline.yml)", () => {
     // Its code runs on GitHub's machine alone, after a plan of which jobs run where.
     expect(pull).toContain('TOWERLINE_TARGETS: ""');
     expect(pull).toContain("cell: ${{ fromJSON(needs.plan.outputs.cells) }}");
+    expect(pull).toContain("CELL: ${{ matrix.cell.id }}");
     expect(pull).toContain('run: towerline pull-request run --cell "$CELL"');
     expect(steps("plan")).toContain("run: towerline pull-request plan");
     expect(text).not.toMatch(/^\s+pull_request_target:/m);

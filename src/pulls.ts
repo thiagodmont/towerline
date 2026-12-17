@@ -10,6 +10,7 @@ import { readSettings, type Settings } from "./settings.ts";
 import type { System } from "./system.ts";
 import {
   type Entry,
+  entryKey,
   entryName,
   field,
   matrixOf,
@@ -35,7 +36,7 @@ export interface PullPlan {
   cells: { id: string; system: string; "runs-on": string; tools: Record<string, Record<string, string>> }[];
   /** The jobs each machine runs, by its id (those they need run there too, first). */
   jobs: Record<string, string[]>;
-  /** The matrix entries of each job a machine runs, by its id and the job's (`entryName`): only those run there. */
+  /** The matrix entries of each job a machine runs, by its id and the job's (`entryKey`): only those run there. */
   entries: Record<string, Record<string, string[]>>;
   /** The jobs that don't run on a pull request, and why: never passed for not running. */
   notRun: { job: string; why: string }[];
@@ -133,9 +134,41 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
       }
       const tools = { ...needed, ...toolsOfEntry(wjob, entry, settings, actions, github) };
       // A matrix known only where it runs (read from a job it needs): all its entries, on one machine.
-      for (const system of systems) place(plan, system, tools, job.key, known ? entryName(entry) : undefined);
+      for (const system of systems) place(plan, system, tools, job.key, known ? entryKey(entry) : undefined);
     }
     if (windows) plan.notRun.push({ job: `${job.key} (its Windows entries)`, why: "Towerline has no Windows build" });
+  }
+  // A job waits for every entry of the jobs it needs: one whose entries run on several machines can't be waited for
+  // on one, so it isn't run (nor those that need it).
+  const machinesOf = (key: string) => plan.cells.filter((c) => plan.jobs[c.id]?.includes(key)).length;
+  const split = (key: string, seen: Set<string> = new Set()): string | undefined => {
+    const job = workflowJob.get(key) as WorkflowJob;
+    const group = key.slice(0, key.indexOf("/"));
+    for (const id of job.needs) {
+      const needed = `${group}/${id}`;
+      if (seen.has(needed) || !workflowJob.has(needed)) continue;
+      seen.add(needed);
+      if (machinesOf(needed) > 1) return needed;
+      const deeper = split(needed, seen);
+      if (deeper !== undefined) return deeper;
+    }
+    return undefined;
+  };
+  for (const job of all) {
+    if (whyNot.get(job.key) !== undefined || !workflowJob.has(job.key)) continue;
+    const needed = split(job.key);
+    if (needed === undefined) continue;
+    plan.notRun.push({ job: job.key, why: `it needs every entry of ${needed}, which run on several machines` });
+    for (const cell of plan.cells) {
+      plan.jobs[cell.id] = (plan.jobs[cell.id] ?? []).filter((key) => key !== job.key);
+      delete plan.entries[cell.id]?.[job.key];
+    }
+  }
+  plan.cells = plan.cells.filter((cell) => (plan.jobs[cell.id] ?? []).length > 0);
+  for (const id of Object.keys(plan.jobs)) {
+    if (plan.cells.some((c) => c.id === id)) continue;
+    delete plan.jobs[id];
+    delete plan.entries[id];
   }
   const order = Object.keys(MACHINES);
   plan.cells.sort((a, b) => order.indexOf(a.system) - order.indexOf(b.system));
@@ -223,7 +256,9 @@ function toolsOfNeeds(
     seen.add(needed.key);
     const theirs = toolsOfNeeds(needed, settings, github, byKey, seen);
     for (const entry of entriesOf(needed, github).entries) {
-      Object.assign(theirs, toolsOfEntry(needed, entry, settings, actions, github));
+      for (const [tool, said] of Object.entries(toolsOfEntry(needed, entry, settings, actions, github))) {
+        theirs[tool] ??= said;
+      }
     }
     for (const [tool, said] of Object.entries(theirs)) tools[tool] ??= said;
   }
@@ -236,7 +271,9 @@ export function summaryOf(plan: PullPlan): string {
   if (!plan.runs) return `${[...lines, `Its jobs don't run here: ${plan.why}.`].join("\n")}\n`;
   for (const cell of plan.cells) {
     const named = (key: string) =>
-      (plan.entries[cell.id]?.[key] ?? [""]).map((entry) => `\`${key}${entry}\``).join(", ");
+      (plan.entries[cell.id]?.[key] ?? ["[]"])
+        .map((entry) => `\`${key}${entryName(Object.fromEntries(JSON.parse(entry)))}\``)
+        .join(", ");
     lines.push(`- **${cell.id}** (${cell["runs-on"]}): ${(plan.jobs[cell.id] ?? []).map(named).join(", ")}`);
   }
   if (plan.cells.length === 0) lines.push("No job of it runs on GitHub's machines.");
