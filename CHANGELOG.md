@@ -2,7 +2,19 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.9.0
+
+GitHub's machines, the first cloud target: a workflow job whose settings list `github` runs there, through the
+repository's copy of `.github/workflows/towerline.yml`, with the agent's `gh` login or a token in its environment;
+the agent follows it, keeps its log, and reports its status on the commit as a local job's. With `pull_request`
+uncommented in that dispatcher, pull requests from forks and bots (or every one: `pull_requests: all`) run their
+`github` jobs on GitHub's machines.
+
+Upgrading from 0.8.0: the agent restarts into the new version on its own once nothing runs or waits (if it says it
+is another version than the CLI, `towerline agent restart`). It checks GitHub as it starts: `TOWERLINE_TARGETS=` in
+its environment leaves the target out. Its queue's state gains the jobs' recipe and where they run, so going back to
+0.8.0 refuses it (0.8.0 says to update Towerline). A project that copied the dispatcher before copies it again
+(`runs-on` is JSON now).
 
 - Settings per target: `on:` in a job's settings (`on: { local: { skip: [...] }, github: { env: {...} } }`) says what
   applies on one target only, over what applies on all: its `env` and steps to `skip` add, its `sudo` replaces.
