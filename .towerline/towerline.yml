@@ -20,3 +20,7 @@ jobs:
 
 sets:
   pre-push: [checks/check, checks/menubar, ci/check]
+
+# A merge into main happens on GitHub, where no hook sees it: the agent checks main's new commits with the same set.
+watch:
+  main: pre-push
