@@ -325,3 +325,12 @@ figure.shiki,
   background: var(--color-wash);
   padding: 0.05em 0.3em;
 }
+
+/* On the yellow band, focus and hover turn ink: blue and yellow don't show on yellow. */
+.bg-local :focus-visible {
+  outline-color: var(--color-ink);
+}
+.bg-local .prose-link:hover {
+  text-decoration-color: var(--color-ink);
+  text-decoration-thickness: 4px;
+}

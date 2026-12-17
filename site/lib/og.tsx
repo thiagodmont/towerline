@@ -55,14 +55,12 @@ export function socialImage({
           color: "#111111",
         }}
       >
-        <div style={{ fontSize: 30, fontWeight: 500, display: "flex" }}>{kicker ?? "towerline.dev"}</div>
         <div
           style={{
             fontSize: title.length > 40 ? 68 : 84,
             fontWeight: 800,
             lineHeight: 0.95,
             letterSpacing: "-0.035em",
-            marginTop: 22,
             display: "flex",
           }}
         >
@@ -75,6 +73,9 @@ export function socialImage({
             {subtitle}
           </div>
         ) : null}
+        <div style={{ fontSize: 28, fontWeight: 500, marginTop: 30, display: "flex", color: "#4d4d4d" }}>
+          {kicker ?? "towerline.dev"}
+        </div>
       </div>
     </div>,
     { width, height, fonts: fonts() },
