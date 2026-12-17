@@ -1,0 +1,38 @@
+CONTRIBUTING.md
+  s_add769891730b7::t_f8bdcb65674092 1-22,24-52
+  s_add769891730b7::t_5c106ac5c12e53 23
+biome.json
+  s_add769891730b7::t_1d252d5a1c5021 4
+.towerline/workflows/ci.yml
+  s_add769891730b7::t_d1cdf16e475fb6 16
+CODE_OF_CONDUCT.md
+  s_add769891730b7::t_d1cdf16e475fb6 1-79
+.github/SECURITY.md
+  s_add769891730b7::t_661493276d9607 1-24
+.github/ISSUE_TEMPLATE/bug_report.yml
+  s_add769891730b7::t_4a87c865bb3609 1-46
+.github/ISSUE_TEMPLATE/config.yml
+  s_add769891730b7::t_d5e23eca825d42 1-5
+.github/ISSUE_TEMPLATE/feature_request.yml
+  s_add769891730b7::t_bd8b42f5c78cd7 1-21
+.github/dependabot.yml
+  s_add769891730b7::t_564d9146318510 1-15
+.github/pull_request_template.md
+  s_add769891730b7::t_5a551ef0bcd518 1-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "25457af6a45bcfd10543a5783a686cf7c7e4036c",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
