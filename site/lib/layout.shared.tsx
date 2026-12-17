@@ -12,7 +12,6 @@ export function baseOptions(): BaseLayoutProps {
     themeSwitch: { enabled: false },
     links: [
       { text: "Why", url: "/why" },
-      { text: "Docs", url: "/docs" },
       { text: "Changelog", url: "/changelog" },
     ],
   };

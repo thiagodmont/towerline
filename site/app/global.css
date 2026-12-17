@@ -43,6 +43,16 @@
   --color-fd-ring: #3a6fd8;
   --color-fd-overlay: rgb(17 17 17 / 0.3);
   --radius-fd: 0;
+
+  /* Square corners everywhere; rounded-full (the stations) doesn't use these. */
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
 }
 
 :root {
@@ -55,7 +65,7 @@
 
 @media (min-width: 768px) {
   :root {
-    --line-x: 7rem;
+    --line-x: 8.5rem;
     --line-w: 28px;
   }
 }
@@ -124,7 +134,12 @@ body {
   border-radius: 0;
 }
 
-#nd-sidebar a::after {
+/* The links to the rest of the site sit off the line. */
+#nd-sidebar a:is([href="/why"], [href="/changelog"], [href="/"]) {
+  margin-left: 0;
+}
+
+#nd-sidebar a:not([href="/why"], [href="/changelog"], [href="/"])::after {
   content: "";
   position: absolute;
   left: 0;
@@ -154,6 +169,23 @@ body {
   background: var(--paper);
   border: 3px solid var(--color-ink);
   z-index: 1;
+}
+
+/* The docs' boxes (search, buttons, file trees, type tables, callouts, code) take the world's black rules. */
+#nd-docs-layout :is(button[data-search-full], figure.shiki, .fd-codeblock),
+#nd-page :is(figure, [role="tablist"]),
+#nd-page .not-prose :is(.border, [class*="border"]) {
+  border-color: var(--color-ink);
+}
+
+#nd-sidebar button[data-search-full] {
+  border: 2px solid var(--color-ink);
+  background: var(--paper);
+}
+
+#nd-page figure.shiki,
+#nd-page .fd-codeblock {
+  border-width: 2px;
 }
 
 #nd-docs-layout article h1,
@@ -199,7 +231,7 @@ figure.shiki,
 :root {
   --merge-top: 3.25rem;
   --merge-scale: 0.62;
-  --merge-y: 3.25rem;
+  --merge-y: calc(1rem + 52px);
   /* The queue line ends at the last branch: its distance from the bottom of the branches section. */
   --last-branch: 4.75rem;
 }

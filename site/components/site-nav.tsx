@@ -11,21 +11,26 @@ const links = [
 export function SiteNav({ rule = false }: { rule?: boolean }) {
   return (
     <header className={`relative z-20 bg-paper ${rule ? "border-b-[3px] border-ink" : ""}`}>
-      <nav aria-label="Main" className="flex items-center gap-5 px-5 py-5 sm:gap-8 sm:px-8 xl:px-14">
+      <nav aria-label="Main" className="flex items-center gap-4 px-5 py-5 sm:gap-8 sm:px-8 xl:px-14">
         <Link href="/" className="mr-auto text-ink" aria-label="Towerline home">
           <Wordmark />
         </Link>
         {links.map((link) => (
-          <Link key={link.href} href={link.href} className="hidden font-semibold text-ink hover:underline sm:inline">
+          <Link
+            key={link.href}
+            href={link.href}
+            className={`font-semibold text-ink hover:underline ${link.href === "/changelog" ? "hidden sm:inline" : ""}`}
+          >
             {link.label}
           </Link>
         ))}
         <a
           href={repoUrl}
-          className="inline-flex items-center gap-2 border-2 border-ink px-3 py-1.5 font-semibold text-ink transition-colors hover:bg-ink hover:text-paper"
+          aria-label="Towerline on GitHub"
+          className="inline-flex items-center gap-2 border-2 border-ink px-2 py-1.5 font-semibold text-ink transition-colors hover:bg-ink hover:text-paper sm:px-3"
         >
           <GitHubIcon />
-          GitHub
+          <span className="hidden sm:inline">GitHub</span>
         </a>
       </nav>
     </header>

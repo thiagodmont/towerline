@@ -18,11 +18,22 @@ export function InstallCommand({ className = "", onYellow = false }: { className
 
   return (
     <div className={`flex max-w-full items-stretch ${className}`}>
-      <code className="flex min-w-0 items-center bg-ink px-4 py-3.5 font-mono text-[0.95rem] text-paper [overflow-wrap:anywhere] sm:px-5 sm:text-lg sm:whitespace-nowrap">
+      <code className="flex min-w-0 items-center bg-ink px-4 py-3.5 font-mono text-[0.95rem] text-paper sm:px-5 sm:text-lg sm:whitespace-nowrap">
         <span aria-hidden="true" className="mr-3 select-none text-local">
           $
         </span>
-        {installCommand}
+        <span>
+          {installCommand.split("/").map((part, i, all) => (
+            <span key={part}>
+              {part}
+              {i < all.length - 1 ? (
+                <>
+                  /<wbr />
+                </>
+              ) : null}
+            </span>
+          ))}
+        </span>
       </code>
       <button
         type="button"

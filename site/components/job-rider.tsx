@@ -2,11 +2,11 @@
 import { useEffect, useState } from "react";
 
 /** What the example job says at each station, in the words `towerline ls` uses. */
-const STATES: Record<string, { label: string; detail: string; done?: boolean }> = {
-  why: { label: "web › e2e", detail: "waiting, 2nd in line" },
-  how: { label: "web › e2e", detail: "waiting, 1st in line" },
-  see: { label: "web › e2e", detail: "running on local" },
-  add: { label: "web › e2e", detail: "passed", done: true },
+const STATES: Record<string, { label: string; detail: string; fill: string }> = {
+  why: { label: "web › e2e", detail: "waiting, 2nd in line", fill: "bg-paper" },
+  how: { label: "web › e2e", detail: "waiting, 1st in line", fill: "bg-paper" },
+  see: { label: "web › e2e", detail: "running on local", fill: "bg-local" },
+  add: { label: "web › e2e", detail: "passed on local", fill: "bg-local" },
 };
 
 /**
@@ -43,17 +43,18 @@ export function JobRider({ stations }: { stations: string[] }) {
 
   const state = STATES[at] ?? STATES.why;
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[var(--line-x)] z-10 w-0">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 left-[var(--line-x)] z-10 hidden w-0 xl:block"
+    >
       <div className="sticky top-[58vh] h-0">
         <div className="relative w-max -translate-x-1/2">
           <div
-            className={`h-14 w-[calc(var(--line-w)-8px)] min-w-2 rounded-full border-[3px] border-ink transition-colors duration-500 ${
-              state.done ? "bg-paper" : "bg-local"
-            }`}
+            className={`h-14 w-[calc(var(--line-w)+8px)] rounded-full border-[4px] border-ink transition-colors duration-500 ${state.fill}`}
           />
-          <div className="absolute top-1/2 right-[calc(100%+14px)] hidden -translate-y-1/2 text-right whitespace-nowrap xl:block">
+          <div className="absolute top-1/2 right-[calc(100%+14px)] -translate-y-1/2 text-right whitespace-nowrap">
             <div className="font-mono text-sm font-bold">{state.label}</div>
-            <div className="font-mono text-sm text-quiet transition-opacity">{state.detail}</div>
+            <div className="text-sm text-quiet">{state.detail}</div>
           </div>
         </div>
       </div>

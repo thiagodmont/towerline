@@ -14,7 +14,7 @@ export const metadata: Metadata = { alternates: { canonical: "/" } };
 const PROJECTS = [
   { name: "web", color: "var(--color-line-web)", y: 40 },
   { name: "api", color: "var(--color-line-api)", y: 180 },
-  { name: "mobile · agent", color: "var(--color-line-agent)", y: 320 },
+  { name: "agent", color: "var(--color-line-agent)", y: 320 },
 ];
 
 const TARGETS = [
@@ -131,8 +131,8 @@ function Hero({ version }: { version: string }) {
       {/* Below the interchange, the queue line runs on into the stations. */}
       <LineSegment from="var(--merge-y)" />
       <ProjectLines />
-      <Disc size="lg" className="top-[var(--merge-y)] -translate-y-1/2 md:hidden" />
-      <div className="relative z-[6] pr-5 pb-20 pl-[calc(var(--line-x)+2.25rem)] pt-8 sm:pr-8 md:pt-14 md:pb-24 md:pl-[calc(var(--line-x)+4rem)] xl:pl-[calc(var(--line-x)+5.5rem)] xl:pt-16">
+      <MobileProjectLines />
+      <div className="relative z-[6] pr-5 pb-20 pl-[calc(var(--line-x)+2.25rem)] pt-[8.5rem] sm:pr-8 md:pt-14 md:pb-24 md:pl-[calc(var(--line-x)+4rem)] xl:pl-[calc(var(--line-x)+5.5rem)] xl:pt-16">
         <h1
           id="hero-title"
           className="font-display max-w-[13ch] text-[3.1rem] leading-[0.9] text-balance sm:text-[4.25rem] md:text-[5.25rem] xl:text-[6rem]"
@@ -152,6 +152,29 @@ function Hero({ version }: { version: string }) {
         </div>
       </div>
     </section>
+  );
+}
+
+/** Below md, the same merge, small: three short lines into the rail's first station, each named beside it. */
+function MobileProjectLines() {
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute top-4 left-0 h-[104px] w-full md:hidden">
+      <svg width="48" height="104" viewBox="0 0 48 104" className="absolute top-0 left-0 overflow-visible">
+        <title>Projects merging into the queue</title>
+        <path d="M-2 10 H6 L36 52" stroke={PROJECTS[0].color} strokeWidth="7" fill="none" />
+        <path d="M-2 52 H36" stroke={PROJECTS[1].color} strokeWidth="7" fill="none" />
+        <path d="M-2 94 H6 L36 52" stroke={PROJECTS[2].color} strokeWidth="7" fill="none" />
+        <circle cx="36" cy="52" r="13" fill="var(--paper)" stroke="var(--ink)" strokeWidth="6" />
+      </svg>
+      <ul className="absolute top-0 left-[calc(var(--line-x)+2.25rem)] space-y-[1.42rem] text-xs font-extrabold tracking-[0.06em] uppercase">
+        {PROJECTS.map((p) => (
+          <li key={p.name} className="flex items-center gap-2 leading-none">
+            <span className="inline-block h-[6px] w-4" style={{ background: p.color }} />
+            {p.name}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -186,7 +209,7 @@ function ProjectLines() {
             background: p.color,
           }}
         >
-          <span className="absolute -top-8 left-5 hidden text-sm font-extrabold tracking-[0.06em] whitespace-nowrap text-ink uppercase xl:block">
+          <span className="absolute -top-7 left-4 text-xs font-extrabold tracking-[0.06em] whitespace-nowrap text-ink uppercase xl:-top-8 xl:left-5 xl:text-sm">
             {p.name}
           </span>
           <span className="rider absolute top-1/2 h-[calc(100%-4px)] w-8 -translate-y-1/2 rounded-full bg-ink" />
@@ -210,7 +233,7 @@ function WhySection() {
         agents, do it at once. Nothing coordinates them. When two heavy runs overlap, both slow down until their tests
         time out, and the push fails.
       </p>
-      <ol className="space-y-3 border-l-[3px] border-ink pl-5">
+      <ol className="list-decimal space-y-3 pl-6 marker:font-bold">
         <li>
           A pre-push hook takes about 13 minutes on a quiet 12-core laptop: browser tests, API fuzzing, a database.
         </li>
@@ -291,12 +314,12 @@ function SeeSection() {
       </Prose>
       <figure className="mt-10 min-w-0">
         <Terminal prompt="towerline ls">{LS_EXAMPLE}</Terminal>
-        <figcaption className="mt-3 font-mono text-sm text-quiet">Example output of towerline ls</figcaption>
+        <figcaption className="mt-3 text-sm text-quiet">Example output of towerline ls</figcaption>
       </figure>
       <div className="mt-12 grid gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:items-start lg:gap-12">
         <figure className="min-w-0">
           <MenuBarExample />
-          <figcaption className="mt-3 font-mono text-sm text-quiet">The menu bar, for the same queue</figcaption>
+          <figcaption className="mt-3 text-sm text-quiet">The menu bar, for the same queue</figcaption>
         </figure>
         <div className="max-w-[52ch] space-y-5 text-lg leading-relaxed">
           <p>
@@ -458,7 +481,7 @@ function Branches() {
               <div className="grid max-w-5xl gap-2 md:grid-cols-[14rem_minmax(0,1fr)_auto] md:items-baseline md:gap-8">
                 <h3 className="text-2xl font-extrabold">
                   {t.name}
-                  <span className="block font-mono text-sm font-medium text-quiet">{t.what}</span>
+                  <span className="block text-base font-medium text-quiet">{t.what}</span>
                 </h3>
                 <p className="max-w-[56ch] text-lg leading-relaxed">{t.text}</p>
                 <Link href={t.href} className="prose-link font-semibold whitespace-nowrap">
@@ -473,6 +496,11 @@ function Branches() {
                 style={{ left: "var(--line-x)", background: t.color }}
               />
               <span className="absolute top-1/2 right-10 size-6 translate-x-1/2 -translate-y-1/2 rounded-full border-[5px] border-ink bg-paper md:size-8 md:border-[6px]" />
+              {t.id === "local" ? (
+                <span className="absolute top-1/2 left-[calc(var(--line-x)+38%)] flex -translate-y-1/2 items-center gap-3">
+                  <span className="h-5 w-12 rounded-full border-[3px] border-ink bg-local md:h-7 md:w-16" />
+                </span>
+              ) : null}
               {i === TARGETS.length - 1 ? (
                 <span className="absolute top-1/2 left-[var(--line-x)] size-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-[5px] border-ink bg-ink md:size-8" />
               ) : null}
