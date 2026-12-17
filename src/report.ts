@@ -23,7 +23,8 @@ export function statusOf(job: Job): CommitStatus {
         return ["error", "lost: its run went away"];
     }
   })();
-  return { state, context, description: description.slice(0, 140) };
+  const url = job.remote?.url;
+  return { state, context, description: description.slice(0, 140), ...(url === undefined ? {} : { url }) };
 }
 
 /** Kept as a job's `reported` once its status won't be posted: its commit never reached the code host. */
@@ -37,7 +38,7 @@ export const SUPERSEDED = "superseded";
 
 /** What a job's last posted status was, as `reported` keeps it. */
 function key(status: CommitStatus): string {
-  return `${status.state}: ${status.description}`;
+  return `${status.state}: ${status.description}${status.url === undefined ? "" : ` ${status.url}`}`;
 }
 
 export interface ReporterOptions {

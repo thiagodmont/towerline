@@ -83,8 +83,13 @@ export interface Steps {
   spec: Record<string, unknown>;
   /** Its `runs-on`: the labels of the system it needs. */
   runsOn: string[];
-  /** The tools to set up before its steps, by the action that sets each up, with that action's inputs. */
+  /** The tools to set up before its steps, by name (the action table's tool), each with `version` or `file` (`toolsOf`). */
   tools?: Record<string, Record<string, string>>;
+  /**
+   * Its commit is on its repository's remote already, as its run saw it queued. A run in the foreground of a pre-push
+   * hook holds its push, so its commit isn't there, and won't be while it waits.
+   */
+  pushed?: boolean;
 }
 
 /** A job's run at the provider of a target that runs it itself: its id there, and its page when it has one. */
@@ -163,6 +168,12 @@ export interface Target {
    * then the queue starts its jobs, follows them (`status`) and keeps their logs (`logs`).
    */
   readonly runsJobs?: boolean;
+  /** Why it won't run this job (one it can't run as it is: a commit not pushed), or nothing when it will. */
+  refuses?(job: JobRequest): string | undefined;
+  /** Why it can't run any job now (its login is missing), or nothing when it can: said at once, from what it checked last. */
+  unavailable?(): string | undefined;
+  /** Checks again whether it can run jobs (`unavailable`): the agent asks now and then. */
+  check?(): Promise<void>;
   /**
    * The systems it runs (of `SYSTEMS`: `linux`, `macos`, `windows`), when not every one: a job's matrix entry goes where
    * its `runs-on` is run.
@@ -287,9 +298,26 @@ export function lockList(names: readonly string[]): string[] {
 }
 
 /** Whether a target takes a job: one that runs jobs itself, only a workflow job (with its `steps`). */
-export function takes(target: Pick<Target, "runsJobs">, job: Pick<JobRequest, "steps">): boolean {
-  return target.runsJobs !== true || job.steps !== undefined;
+export function takes(target: Pick<Target, "runsJobs" | "refuses" | "unavailable">, job: JobRequest): boolean {
+  return whyNot(target, job) === undefined;
 }
+
+/**
+ * Why a target won't run a job now, or nothing when it will: a command where it runs workflow jobs only, what it says of
+ * the job itself (`refuses`), or of itself (`unavailable`).
+ */
+export function whyNot(
+  target: Pick<Target, "runsJobs" | "refuses" | "unavailable">,
+  job: JobRequest,
+): string | undefined {
+  if (target.runsJobs === true && job.steps === undefined) {
+    return "it runs workflow jobs only (`towerline run --job`), not a command";
+  }
+  return target.refuses?.(job) ?? target.unavailable?.();
+}
+
+/** A start that a target ended before it began, as if canceled (its commit was never pushed): nothing ran. */
+export class StartCanceled extends Error {}
 
 /** Why a request can't be queued, or nothing when it can. */
 export function invalid(request: JobRequest, targets: readonly Target[]): string | undefined {
@@ -307,10 +335,11 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
   for (const name of request.targets) {
     if (!targets.some((t) => t.name === name)) return `no target is called \`${name}\``;
   }
-  // A command is its run's to run, here: a target that runs jobs itself takes workflow jobs only (`takes`).
+  // A command is its run's to run, here; a target may refuse a job, or run none now: one of its targets must take it.
   const takers = request.targets.filter((name) => takes(targets.find((t) => t.name === name) as Target, request));
   if (takers.length === 0) {
-    return `\`${request.targets[0]}\` runs workflow jobs only (\`towerline run --job\`), not a command`;
+    const first = request.targets[0] as string;
+    return `\`${first}\` doesn't take it: ${whyNot(targets.find((t) => t.name === first) as Target, request)}`;
   }
   if (!takers.some((name) => targets.find((t) => t.name === name)?.fits(request))) {
     return `no target it lists has room for a job of weight ${request.weight}`;

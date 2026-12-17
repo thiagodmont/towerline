@@ -1194,6 +1194,8 @@ describe("a workflow job on a target that runs it itself", () => {
     const { sys } = machine();
     const ran = await towerline(sys, "run", "--on", "cloud", "--", "true");
     expect(ran.code).toBe(2);
-    expect(ran.err).toContain("`cloud` runs workflow jobs only (`towerline run --job`), not a command");
+    expect(ran.err).toContain(
+      "`cloud` doesn't take it: it runs workflow jobs only (`towerline run --job`), not a command",
+    );
   });
 });

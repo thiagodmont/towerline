@@ -109,7 +109,7 @@ describe("a target that runs its jobs itself", () => {
     const { q } = queue();
     const { steps: _, ...command } = request;
     expect(() => q.submit(command, run().listen)).toThrow(
-      new Refused("`cloud` runs workflow jobs only (`towerline run --job`), not a command"),
+      new Refused("`cloud` doesn't take it: it runs workflow jobs only (`towerline run --job`), not a command"),
     );
     expect(() => new Queue(new Store(":memory:"), { targets: [new FakeTarget("local")] })).toThrow(
       "two targets are called `local`",

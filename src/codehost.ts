@@ -11,6 +11,8 @@ export interface CommitStatus {
   context: string;
   /** A line of words: "passed in 6 min 12 s". */
   description: string;
+  /** Where it runs, when that has a page (a GitHub run): the status links to it. */
+  url?: string;
 }
 
 /** How a post went: posted, the commit isn't at the code host (yet), or it failed. */
@@ -152,6 +154,7 @@ export class GitHub implements CodeHost {
         `context=${status.context}`,
         "-f",
         `description=${status.description}`,
+        ...(status.url === undefined ? [] : ["-f", `target_url=${status.url}`]),
       ]);
       if (code === 0) return "posted";
       // GitHub has no such commit (422): a push not there yet.

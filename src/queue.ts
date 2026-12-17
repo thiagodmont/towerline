@@ -8,6 +8,7 @@ import {
   type JobRequest,
   type JobState,
   LocalTarget,
+  StartCanceled,
   type Status,
   type Target,
   type Usage,
@@ -61,7 +62,7 @@ export class Queue {
   /** The jobs whose end the queue is keeping (their log, then their state): each is ended once. */
   readonly #finishing = new Set<string>();
   /** Why each job a target couldn't start didn't, until its end is kept. */
-  readonly #unstarted = new Map<string, string>();
+  readonly #unstarted = new Map<string, { state: "failed" | "canceled"; why: string }>();
   /** The jobs a target couldn't stop, when asked: asked again each time they are followed, said once. */
   readonly #unstopped = new Set<string>();
   /** The jobs whose target couldn't say how they are doing, last time it was asked: said once, until it can. */
@@ -96,6 +97,7 @@ export class Queue {
       targets = [],
       followMs = 10_000,
       askMs = 60_000,
+      checkMs = 5 * 60_000,
     }: {
       slots?: number;
       onError?: (error: unknown) => void;
@@ -105,6 +107,7 @@ export class Queue {
       targets?: readonly Target[];
       followMs?: number;
       askMs?: number;
+      checkMs?: number;
     } = {},
   ) {
     this.#store = store;
@@ -132,7 +135,18 @@ export class Queue {
         throw new Error(`two targets are called \`${target.name}\``);
     }
     this.#targets = [this.local, ...targets];
+    // Whether each can run jobs, checked again now and then (its login may come or go): checked first by whoever
+    // made it, before the queue takes jobs.
+    if (targets.some((t) => t.check !== undefined)) {
+      this.#checks = setInterval(() => {
+        // A target that can run jobs again takes those that wait for it: a pass after each check.
+        for (const target of targets) void target.check?.().then(() => this.#schedule(), this.#onError);
+      }, checkMs);
+      this.#checks.unref?.();
+    }
   }
+
+  #checks: ReturnType<typeof setInterval> | undefined;
 
   /**
    * Where a starting job's log goes, when it keeps one. Older logs are pruned then, but not those in use; when which
@@ -208,11 +222,15 @@ export class Queue {
 
   /** Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. */
   targets(): KnownTarget[] {
-    return this.#targets.map((t) => ({
-      name: t.name,
-      ...(t instanceof LocalTarget ? { slots: t.slots } : {}),
-      ...(t.systems === undefined ? {} : { systems: [...t.systems] }),
-    }));
+    return this.#targets.map((t) => {
+      const unavailable = t.unavailable?.();
+      return {
+        name: t.name,
+        ...(t instanceof LocalTarget ? { slots: t.slots } : {}),
+        ...(t.systems === undefined ? {} : { systems: [...t.systems] }),
+        ...(unavailable === undefined ? {} : { unavailable }),
+      };
+    });
   }
 
   /** Why the queue won't take `request`, or nothing. */
@@ -459,6 +477,7 @@ export class Queue {
     clearTimeout(this.#retry);
     clearInterval(this.#follow);
     this.#follow = undefined;
+    clearInterval(this.#checks);
     await this.idle();
   }
 
@@ -586,9 +605,11 @@ export class Queue {
       ({ remote } = await target.start(job));
     } catch (error) {
       const why = `it couldn't start on \`${target.name}\`: ${message(error)}`;
+      // Canceled before it began (its commit was never pushed); otherwise failed. Nothing ran either way.
+      const state = error instanceof StartCanceled ? "canceled" : "failed";
       // Kept until its end is: a poll that ends it later (the store failed) ends it the same.
-      this.#unstarted.set(job.id, why);
-      await this.#finish(target, job, { state: "failed", exitCode: null }, why);
+      this.#unstarted.set(job.id, { state, why });
+      await this.#finish(target, job, { state, exitCode: null }, why);
       return;
     }
     let started = job;
@@ -657,7 +678,7 @@ export class Queue {
       const why = this.#unstarted.get(job.id);
       return why === undefined
         ? this.#finish(target, job, { state: "lost", exitCode: null })
-        : this.#finish(target, job, { state: "failed", exitCode: null }, why);
+        : this.#finish(target, job, { state: why.state, exitCode: null }, why.why);
     }
     // Asked to stop, and the target couldn't: asked again.
     if (this.#canceling.has(job.id) && this.#unstopped.has(job.id)) await this.#stopThere(target, job);

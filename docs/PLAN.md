@@ -497,7 +497,7 @@ run, in `.towerline/towerline.yml`; the queue gives it the first of those with r
 ```yaml
 defaults: { targets: [local] } # every job's, under its own
 jobs:
-  ci/check: { targets: [local, github], weight: 2 } # the first with room (github: the first cloud target, to come)
+  ci/check: { targets: [local, github], weight: 2 } # the first with room (github: GitHub's machines)
   ci/e2e:
     targets: [github, local]
     env: { E2E_API_PORT: "18787" } # on every target
@@ -559,7 +559,7 @@ sets:
   doesn't have is refused by name before the job is queued (`towerline jobs` says so, and `--on local` runs it here
   once).
 
-## Cloud targets (later)
+## Cloud targets
 
 A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the
 provider, follows it, keeps its log, and reports the result as a check on the pull request's commit. The job, its
@@ -601,6 +601,42 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
   the system its `runs-on` names (labels that name none: any). This machine takes the entries it always did (those for
   its system when `runs-on` changes with the matrix, else all, `runs-on` a notice). An entry none of its targets runs
   fails, saying so: never passed for not running.
+
+### GitHub's machines (`github`, TOW-10)
+
+The first cloud target. A job there is a run of the repository's **dispatcher**, `.github/workflows/towerline.yml`
+(Towerline's own is the one to copy, unchanged): started by `workflow_dispatch` on the default branch for the job's
+commit, with its spec, its `runs-on` and its tools. It checks the commit out, installs the agent's Towerline release
+(its checksums checked) and the tools with GitHub's actions, runs `towerline steps`, and ends its log with the result
+line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives a job's steps no secrets, as here).
+
+- **The agent has it** unless `TOWERLINE_TARGETS` says otherwise (a comma-separated list; `TOWERLINE_TARGETS=` for
+  none). A job goes there only when its settings list `github` (or `--on github`).
+- **Credentials are the agent's machine's**, never the repository's: a token in the agent's environment (`GH_TOKEN`
+  or `GITHUB_TOKEN`, sent over HTTPS, for a router with no `gh`), else `gh`'s login. It needs to read the repository
+  and run its Actions (a fine-grained token: Actions read and write, Contents read). `--report` posts statuses through
+  `gh` alone (which takes `GH_TOKEN` too), with Commit statuses write.
+- **Availability is checked, not assumed**: as the agent starts and every 5 minutes it asks whether it can reach
+  GitHub (`gh auth status`, or the token on `rate_limit`). While it can't, the target says why (`towerline jobs`, a
+  run's refusal, `GET /v1/agent`), and a job whose targets all can't run is refused saying so; one with another
+  target goes there. A login GitHub refuses on a start makes it unavailable until the next check passes.
+- **Only a commit on GitHub runs there**: a job with no commit, from a dirty tree, or of a repository not on
+  github.com is refused. A run in the background of a push (`--detach`) is queued as the push goes: its start waits
+  up to 10 minutes for the commit to reach GitHub and is canceled if it never does. A run in the foreground needs
+  its commit pushed already (a pre-push hook's run holds the push, so it would wait for itself).
+- **The release it installs is the agent's version**: a version not released can't run there, and says so.
+- **A start GitHub refuses says why**: no dispatcher on the default branch (404), or one older than this Towerline
+  (422, its inputs refused). 20 of its jobs run at once.
+- **Following it** reads the run (`completed` or not) and then its job's log: the result line says how the steps
+  ended (a log not there yet is waited for up to 2 minutes). Its log is kept without GitHub's timestamps. Canceling
+  cancels the run.
+- **Its result is a check on its commit**, as a local job's is: with `--report`, the agent posts the commit status
+  `towerline/<job>` as the job changes, which a pull request shows and a branch rule can require, and once the job
+  runs there it links to the run's page. It is posted through `gh` (which takes `GH_TOKEN` too), so the token needs
+  commit statuses' write as well. A dispatched run is GitHub's own check on the default branch's commit, not the
+  job's, so it isn't the one shown. A status was chosen over a check run (the Checks API): the dispatcher's workflow
+  token could post a check run, but only for the jobs that run on GitHub, while a status says every target's the same
+  way, from the agent.
 
 ## What stays out of the core
 

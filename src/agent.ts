@@ -53,6 +53,8 @@ export interface AgentOptions {
   targets?: readonly Target[];
   /** How often the jobs those targets run are asked after, in milliseconds. */
   followMs?: number;
+  /** How often those targets are asked whether they can run jobs, in milliseconds. */
+  checkTargetsMs?: number;
 }
 
 /**
@@ -159,6 +161,7 @@ export function startAgent({
   dashboardPort = 0,
   targets,
   followMs,
+  checkTargetsMs,
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -190,6 +193,7 @@ export function startAgent({
       ...(logs === undefined ? {} : { logs }),
       ...(targets === undefined ? {} : { targets }),
       ...(followMs === undefined ? {} : { followMs }),
+      ...(checkTargetsMs === undefined ? {} : { checkMs: checkTargetsMs }),
     });
     // The jobs that report their status: posted as they change, from the jobs this start ends on.
     const reporter = new Reporter({

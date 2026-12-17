@@ -346,7 +346,10 @@ export class Store {
     if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
     if (job.state !== "running") throw new MoveRefused(`job \`${id}\` is ${job.state}: it runs nowhere now`);
     this.#db.query("update jobs set remote = $remote where id = $id").run({ id, remote: JSON.stringify(remote) });
-    return this.get(id) as Job;
+    const moved = this.get(id) as Job;
+    // Where it runs is news to those that show it (its status on its commit links to it).
+    this.#heard(moved);
+    return moved;
   }
 
   /**

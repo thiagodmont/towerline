@@ -20,7 +20,7 @@ import { starter } from "./launchd.ts";
 import { lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { type JobRouting, jobRouting, type KnownTarget, LOCAL, placementProblem, routingProblems } from "./routing.ts";
-import { type Background, madeFor, type Options, RUN_EXIT, runHere, type Stopped } from "./run.ts";
+import { type Background, isPushed, madeFor, type Options, RUN_EXIT, runHere, type Stopped } from "./run.ts";
 import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
 import type { StopSignal, System } from "./system.ts";
@@ -382,6 +382,9 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
   const workflow = (planned[0] as WorkflowJob).workflow;
   const github = await githubContext(workflow, options, at);
   const inputs = dispatchInputs(workflow);
+  // Whether its commit is pushed: a target that runs a commit needs it there (a run in a pre-push hook holds it back).
+  const branch = typeof github.ref_name === "string" && github.ref_name !== "" ? github.ref_name : undefined;
+  const pushed = typeof github.sha === "string" && github.sha !== "" && (await isPushed(github.sha, at, branch));
   // The systems each target runs: each matrix entry goes where its runs-on is run.
   const known = await agentTargets(dir, sys);
   const systemsOfTarget = (name: string) => known?.find((k) => k.name === name)?.systems;
@@ -479,6 +482,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           targets,
           { ...ACTIONS, ...settings.actions },
           labelsOf(runsOnFor(entry)),
+          pushed,
           // As GitHub numbers them: among all the job's entries, those for other systems too.
           all.indexOf(entry),
           all.length,
@@ -638,6 +642,7 @@ async function runEntry(
   targets: string[],
   actions: Readonly<Record<string, ActionUse>>,
   runsOn: string[],
+  pushed: boolean,
   index: number,
   total: number,
   strategy: Strategy,
@@ -688,6 +693,7 @@ async function runEntry(
       spec: { ...there, github: { ...spec.github, workspace: "", actor: "" } },
       runsOn,
       ...(Object.keys(tools).length === 0 ? {} : { tools }),
+      ...(pushed ? { pushed: true } : {}),
     },
     result,
   };

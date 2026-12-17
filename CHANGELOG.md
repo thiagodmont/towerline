@@ -10,13 +10,20 @@ Each release's notes are its section here; the release workflow publishes them.
   allowed by default on every target but this machine (each gives a job a fresh one), refused by default here.
 - `.github/workflows/towerline.yml`: the workflow that runs a job of Towerline's on GitHub's machines, started with
   its spec and the tools its setup steps ask for (TOW-10).
-- The agent side of targets that run workflow jobs themselves, tested with a fake one (no cloud target is in this
-  release yet): the agent starts a job there, follows it, keeps its log and ends it; its run waits, shows the log and
-  hands its outputs on. Canceling it, leaving its run, or stopping the agent stops it there. A command runs only here.
+- The agent side of targets that run workflow jobs themselves (GitHub's, below, the first): the agent starts a job
+  there, follows it, keeps its log and ends it; its run waits, shows the log and hands its outputs on. Canceling it, leaving its run, or stopping the agent stops it there. A command runs only here.
   On such targets, each matrix entry goes to those that run its system (`runs-on`), and one that none runs fails,
   saying so; the request names the tools its steps set up (`{"node": {"version": "24"}}`), and the dispatcher installs
   them by name; its last line, `towerline-result: {"v":1, "exitCode": …}`, says how its steps ended (`exitCode` null
   when no step ran).
+- The GitHub target (`github`, TOW-10): a workflow job whose settings list it runs on GitHub's machines, through the
+  repository's copy of `.github/workflows/towerline.yml` (it now takes `runs-on` as JSON: copy it again). The agent
+  asks GitHub with a token in its environment (`GH_TOKEN`, `GITHUB_TOKEN`) or else `gh`'s login, checks it can as it
+  starts and every 5 minutes, and says why when it can't (a job whose targets all can't run is refused saying so).
+  Only a commit runs there: from a clean tree, of a github.com repository, and pushed (a `--detach` run waits for its
+  push, up to 10 minutes). `TOWERLINE_TARGETS` in the agent's environment names its cloud targets (`github` by
+  default, empty for none).
+- A job's status on its commit (`--report`) links to where it runs, once that has a page (its run on GitHub).
 
 ## 0.8.0
 
