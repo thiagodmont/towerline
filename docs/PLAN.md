@@ -779,9 +779,10 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   none, so a Mac signs the CLIs in instead. A key set in a shell after the agent started reaches it with `towerline
   agent restart`; the CLI says so when it sees a key the agent lacks.
 - **Instabox's** goes to its CLI in its own variable (`INSTABOX_API_KEY`). **Boat's** goes over stdin to `boat login
-  --key-stdin` (boat reads none from the environment), run in a home of its own (`boat/` in Towerline's folder, the
-  user's alone), so the user's own sign-in and the agent's never mix. That home is deleted when the agent starts
-  without a key.
+  --key-stdin` (boat reads none from the environment), run in a home of the agent process's own (`boat/<pid>` in
+  Towerline's folder, the user's alone), so the user's own sign-in, the agent's, and that of an agent starting beside
+  it (which leaves, finding it) never mix. The agent that serves deletes every other one (of agents gone, of a key no
+  longer given, of `boat` no longer turned on); its own goes when it stops.
 - **A key is never anyone else's**: no job is given one (a job's environment loses every key's variable, the
   defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name.
 
