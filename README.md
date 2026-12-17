@@ -99,7 +99,10 @@ machines: a workflow job of a pushed commit, run by the repository's copy of Tow
 on there (Towerline's own copy has it on; comment it out in yours to leave it off), GitHub starts it for every pull
 request, and it runs the `github` jobs that can run there for those from forks and bots (every one with
 `pull_requests: all`)
-([docs/PLAN.md › Pull requests](docs/PLAN.md#pull-requests-tow-10)).
+([docs/PLAN.md › Pull requests](docs/PLAN.md#pull-requests-tow-10)). A machine can have `instabox` too
+([Instabox](https://instabox.sh)'s Linux boxes, one per job, deleted when it ends: a workflow job of a pushed commit,
+run with the `instabox` CLI's sign-in, the box given none of your credentials) with `{"targets": ["github",
+"instabox"]}` in `config.json` ([docs/PLAN.md › Instabox's boxes](docs/PLAN.md#instaboxs-boxes-instabox-tow-27)).
 `towerline run --on local --job ci/x` runs a job here once whatever targets its settings say (its weight still has to
 fit). A name in `jobs:` that names no job and has no `run:`, or a step to skip that isn't there, is an error. A set
 exits with its first failure's code; a job of it canceled, or leaving the queue, stops it there.
