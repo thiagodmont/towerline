@@ -8,8 +8,8 @@ Each release's notes are its section here; the release workflow publishes them.
   credentials and tagged with the job, deleted when it ends. Its commit is sent from a mirror of its repository that
   the agent fetches with this machine's own git access (so a private repository needs nothing more), Towerline's
   release is installed and checked, its steps run as on GitHub's machines, and its log and result come back the same
-  way. It uses the `instabox` CLI and its sign-in (`instabox login`); one box at a time, Linux only, and the box's own
-  tools for now. A machine turns it on with `"targets": ["github", "instabox"]` in `config.json`.
+  way. It uses the `instabox` CLI and its sign-in (`instabox login`); as many boxes at once as the account's plan runs
+  (`maxMachines`: one on the Free plan), Linux only, and the box's own tools for now. A machine turns it on with `"targets": ["github", "instabox"]` in `config.json`.
 - An agent's cloud targets can be named in `config.json` (`"targets": [...]`): an agent started on demand or by
   launchd had no lasting way to be given `TOWERLINE_TARGETS`, which still comes first when it is set.
 - A cloud target is one row of a table (`src/targets.ts`): the agent and `towerline jobs` know targets from it.

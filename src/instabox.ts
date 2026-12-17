@@ -40,6 +40,8 @@ export class NoBox extends Error {}
 export interface Boxes {
   /** Why boxes can't be made now (no `instabox`, nobody signed in), or nothing when they can. */
   ready(): Promise<string | undefined>;
+  /** How many boxes its plan runs at once (`maxMachines`), or nothing when it doesn't say. */
+  plan(): Promise<number | undefined>;
   /** Makes a box for a job, with none of its user's credentials (`--no-vault --secrets none`): its id. */
   create(name: string, job: string, deleteAfter: string): Promise<string>;
   /** The boxes tagged with a job. */
@@ -90,6 +92,12 @@ export function instaboxCli(exec: Exec): Boxes {
       if (said.code === 127) return "`instabox` isn't installed (https://instabox.sh)";
       if (said.code === 3) return "`instabox` isn't signed in (`instabox login`)";
       return said.code === 0 ? undefined : `\`instabox whoami\` failed (exit ${said.code})`;
+    },
+    async plan() {
+      const said = await cli(["usage", "--json"]);
+      if (said.code !== 0) throw failure("usage", said);
+      const most = (parse(said.out) as { limits?: { maxMachines?: unknown } } | undefined)?.limits?.maxMachines;
+      return typeof most === "number" && Number.isInteger(most) && most >= 1 ? most : undefined;
     },
     async create(name, job, deleteAfter) {
       const said = await cli([
@@ -344,7 +352,10 @@ export interface InstaboxOptions {
   commits: Commits;
   /** The Towerline release a box installs: this agent's own. */
   version: string;
-  /** How many of its jobs run at once (Instabox's Free plan: one box at a time). */
+  /**
+   * How many of its jobs run at once, at most: as many boxes as its plan runs at once (`maxMachines`, asked as it is
+   * checked: one on Instabox's Free plan), or this when it is fewer. One until the plan is known.
+   */
   room?: number;
   /**
    * When a box is deleted whatever happens: past a job's run limit (120 minutes, which the box keeps) and its setup.
@@ -377,7 +388,8 @@ export class InstaboxTarget implements Target {
   readonly #boxes: Boxes;
   readonly #commits: Commits;
   readonly #version: string;
-  readonly #room: number;
+  readonly #most: number;
+  #room = 1;
   readonly #deleteAfter: string;
   readonly #pushWaitMs: number;
   readonly #pushPollMs: number;
@@ -390,7 +402,7 @@ export class InstaboxTarget implements Target {
     boxes,
     commits,
     version,
-    room = 1,
+    room = Number.POSITIVE_INFINITY,
     deleteAfter = "130m",
     pushWaitMs = 10 * 60_000,
     pushPollMs = 5_000,
@@ -400,7 +412,7 @@ export class InstaboxTarget implements Target {
     this.#boxes = boxes;
     this.#commits = commits;
     this.#version = version;
-    this.#room = room;
+    this.#most = room;
     this.#deleteAfter = deleteAfter;
     this.#pushWaitMs = pushWaitMs;
     this.#pushPollMs = pushPollMs;
@@ -415,9 +427,16 @@ export class InstaboxTarget implements Target {
   async check(): Promise<void> {
     try {
       this.#why = await this.#boxes.ready();
+      // Its plan says how many boxes run at once: a plan that changes is seen at the next check.
+      if (this.#why === undefined) this.#room = Math.min(this.#most, (await this.#boxes.plan()) ?? 1);
     } catch (error) {
       this.#why = `Instabox couldn't be asked: ${(error as Error).message}`;
     }
+  }
+
+  /** How many of its jobs run at once now. */
+  get room(): number {
+    return this.#room;
   }
 
   refuses(job: JobRequest): string | undefined {

@@ -70,6 +70,15 @@ describe("the instabox CLI", () => {
     expect(await fake({ whoami: { code: 1 } }).boxes.ready()).toBe("`instabox whoami` failed (exit 1)");
   });
 
+  it("says how many boxes its plan runs at once", async () => {
+    const plan = (out: unknown, code = 0) => fake({ usage: { code, out } }).boxes.plan();
+    expect(await plan({ limits: { maxMachines: 3 } })).toBe(3);
+    expect(await plan({ limits: { maxMachines: 0 } })).toBeUndefined();
+    expect(await plan({ limits: {} })).toBeUndefined();
+    expect(await plan("not json")).toBeUndefined();
+    await expect(plan({}, 1)).rejects.toThrow("`instabox usage` failed");
+  });
+
   it("makes a box with none of its user's credentials, tagged with its job", async () => {
     const { boxes, asked } = fake({ create: { code: 0, out: { id: "m_1", name: "tl-j1" } } });
     expect(await boxes.create("tl-j1", "j1", "3h")).toBe("m_1");
@@ -274,6 +283,10 @@ function fakeBoxes() {
       failing("ready");
       return undefined;
     },
+    async plan() {
+      failing("plan");
+      return 1;
+    },
     async create(name, job) {
       asked.push(`create ${name} ${job}`);
       failing("create");
@@ -381,15 +394,30 @@ describe("the Instabox target", () => {
     expect(instabox.fits()).toBe(true);
     expect(instabox.hasRoom(job(), [])).toBe(true);
     expect(instabox.hasRoom(job(), [job()])).toBe(false);
-    expect(
-      new InstaboxTarget({
-        ...target().instabox,
-        boxes: fakeBoxes().api,
+  });
+
+  it("runs as many boxes at once as its plan does, or fewer when told", async () => {
+    const at = async (plan: number | undefined, room?: number) => {
+      const fake = fakeBoxes();
+      fake.api.plan = async () => plan;
+      const instabox = new InstaboxTarget({
+        boxes: fake.api,
         commits: { bundle: async () => true },
         version: "1",
-        room: 2,
-      }).hasRoom(job(), [job()]),
-    ).toBe(true);
+        ...(room === undefined ? {} : { room }),
+      });
+      // One until its plan is known.
+      expect(instabox.room).toBe(1);
+      await instabox.check();
+      return instabox;
+    };
+    const paid = await at(5);
+    expect(paid.room).toBe(5);
+    expect(paid.hasRoom(job(), [job(), job(), job(), job()])).toBe(true);
+    expect(paid.hasRoom(job(), [job(), job(), job(), job(), job()])).toBe(false);
+    expect((await at(5, 2)).room).toBe(2);
+    expect((await at(undefined)).room).toBe(1);
+    expect((await at(1)).room).toBe(1);
   });
 
   it("says whether it can make boxes, from what it checked last", async () => {
@@ -400,6 +428,10 @@ describe("the Instabox target", () => {
     fail.ready = new Error("no network");
     await instabox.check();
     expect(instabox.unavailable()).toBe("Instabox couldn't be asked: no network");
+    delete fail.ready;
+    fail.plan = new Error("no usage");
+    await instabox.check();
+    expect(instabox.unavailable()).toBe("Instabox couldn't be asked: no usage");
   });
 
   it("starts a job on a new box: its commit, its recipe and the script, which runs in the background", async () => {
@@ -653,7 +685,7 @@ describe("the script a box runs", () => {
       `#!/bin/bash
 echo "steps of $(jq -r .job "$2") in $(git rev-parse HEAD) on $TOWERLINE_TARGET"
 git rev-parse --verify -q refs/remotes/origin/main >/dev/null && echo "origin/main is there"
-[ -n "\${STEPS_WAIT:-}" ] && { trap 'echo "{\\"result\\":\\"cancelled\\",\\"outputs\\":{}}" > "$(jq -r .result "$2")"; exit 143' TERM; sleep 30 & wait; }
+[ -n "\${STEPS_WAIT:-}" ] && { trap 'echo "{\\"result\\":\\"cancelled\\",\\"outputs\\":{}}" > "$(jq -r .result "$2")"; exit 143' TERM; echo "waiting to be stopped"; sleep 30 & wait; }
 end=\${STEPS_END:-}
 [ -n "$end" ] || end='{"result":"success","outputs":{"a":"1"}}'
 echo "$end" > "$(jq -r .result "$2")"
@@ -744,7 +776,8 @@ cp "${release}/$(basename "$url")" "$out"
     env.STEPS_WAIT = "1";
     const proc = start();
     // Running its steps.
-    for (let i = 0; i < 100 && !(existsSync(join(base, "log")) && log().includes("steps of")); i++) await Bun.sleep(50);
+    for (let i = 0; i < 100 && !(existsSync(join(base, "log")) && log().includes("waiting to be stopped")); i++)
+      await Bun.sleep(50);
     expect(sh(here(STATUS_SCRIPT))).toBe("running");
     // Its own process group, never this one's.
     const mine = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(process.pid)])
