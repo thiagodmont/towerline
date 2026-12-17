@@ -95,7 +95,9 @@ A job's `targets` are where the queue may give it a slot, the first with room; i
 so it needs a machine with that many (`{"slots": 2}`). The targets are `local` (this machine) and `github` (GitHub's
 machines: a workflow job of a pushed commit, run by the repository's copy of Towerline's
 [`.github/workflows/towerline.yml`](.github/workflows/towerline.yml) with the agent's `gh` login, or `GH_TOKEN` or
-`GITHUB_TOKEN` in its environment; `TOWERLINE_TARGETS=` in the agent's environment leaves it out).
+`GITHUB_TOKEN` in its environment; `TOWERLINE_TARGETS=` in the agent's environment leaves it out). With `pull_request`
+uncommented there, pull requests from forks and bots run their `github` jobs on GitHub's machines too
+([docs/PLAN.md › Pull requests](docs/PLAN.md#pull-requests-tow-10)).
 `towerline run --on local --job ci/x` runs a job here once whatever targets its settings say (its weight still has to
 fit). A name in `jobs:` that names no job and has no `run:`, or a step to skip that isn't there, is an error. A set
 exits with its first failure's code; a job of it canceled, or leaving the queue, stops it there.

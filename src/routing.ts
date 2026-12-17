@@ -60,8 +60,23 @@ export const LOCAL = "local";
 /** GitHub's machines (TOW-10). */
 export const GITHUB = "github";
 
+/**
+ * The cloud targets an agent has, by name, as its environment says (`TOWERLINE_TARGETS`, comma-separated: `github` by
+ * default, empty for none), each once.
+ */
+export function cloudTargetNames(env: Readonly<Record<string, string | undefined>>): string[] {
+  const said = (env.TOWERLINE_TARGETS ?? GITHUB).split(",").map((name) => name.trim());
+  return [...new Set(said.filter((name) => name !== ""))];
+}
+
 /** The variable that tells a job's steps which target runs them (`local`, `github`), beside `TOWERLINE=1`. */
 export const TARGET_VAR = "TOWERLINE_TARGET";
+
+/**
+ * What this machine is among the targets, when it is another's (`towerline pull-request run`, on GitHub's machine:
+ * `github`): a job given a slot here is told that target (`TOWERLINE_TARGET`), and its settings there apply.
+ */
+export const HERE_VAR = "TOWERLINE_HERE";
 
 /** How `towerline run --job` names a job: `<workflow>/<job>`, or a one-command job's `<group>/<name>`. */
 export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;

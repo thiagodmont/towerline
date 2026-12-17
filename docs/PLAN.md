@@ -638,6 +638,35 @@ line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives 
   token could post a check run, but only for the jobs that run on GitHub, while a status says every target's the same
   way, from the agent.
 
+### Pull requests (TOW-10)
+
+A push by an outside contributor never goes through a hook with Towerline. A project that wants their pull requests
+checked uncomments `pull_request` in its dispatcher (never `pull_request_target`: the pull request's code would run
+with the repository's token and secrets). GitHub then starts the dispatcher for each pull request, and Towerline,
+on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github` in their targets. No hosted service.
+
+- **No double runs**: by default it acts only on pull requests from forks and bots (Dependabot), since the team's
+  own pushes start their jobs through the hook. `pull_requests: all` in towerline.yml runs every one.
+- **Outside code never runs on someone's own machine**: GitHub's hosted machines only (`ubuntu-latest`,
+  `macos-latest`), and no cloud target there (`TOWERLINE_TARGETS=`): a job's code never leaves that machine.
+- **A job without `github` in its targets is said as not run**, never as passed: in the run's summary and as a
+  warning on the pull request. So is a job that needs one, a one-command job (`run:`), one that can't run here
+  (services, containers), and a matrix's Windows entries.
+- **How it runs**: a first job (`towerline pull-request plan`) says which jobs run, on which machines, with which
+  tools. Each matrix entry goes to a machine of its system (its `runs-on`: Linux when it names none) whose tools agree
+  with its own: a matrix of node 20 and 22 gets a machine for each (`linux`, `linux-2`), never one version for both.
+  Then each machine (`towerline pull-request run --cell linux-2`) installs its tools and runs its entries through a
+  queue of its own, as `towerline run --set` does: each after the jobs it needs, their outputs handed on, `if:` and
+  fail-fast as here, one at a time (each takes the machine whole, whatever its weight). The machine is `github` to
+  them (`TOWERLINE_TARGET`, and their settings there), and they see the pull request's event (`github.event_name`,
+  `github.event`, `head_ref`, `base_ref`). The jobs they need run on it too, first, whatever their `runs-on`: a job
+  needed on two machines runs on both. It exits with the first failure's code.
+- **The checks** are the dispatcher's own: `pull request` (the plan) and one per machine (`pull request (linux)`). A
+  pull request's token can't post statuses (a fork's is read-only), so there is no `towerline/<job>` status there.
+  For the team's own pull requests, the plan runs and passes, saying its jobs don't run here, and the machines'
+  checks are skipped, which a branch rule counts as passed: their pushes' statuses (`--report`) are their checks.
+- **Which Towerline**: the repository's variable `TOWERLINE_VERSION`, else the latest release.
+
 ## What stays out of the core
 
 - No project's names, paths, commands or rules: a project's jobs come from its own configuration file.
@@ -664,6 +693,8 @@ line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives 
 | `towerline run --set NAME …`                               | the jobs of a set, each in turn                      |
 | `towerline jobs [--json]`                                  | the project's workflow jobs, and whether each runs   |
 | `towerline import <workflow file>`                         | copy a workflow into `.towerline/workflows`          |
+| `towerline pull-request plan [--json]`                     | on GitHub: a pull request's jobs, and where they run |
+| `towerline pull-request run [--cell ID]`                   | on GitHub: run one machine's jobs of the plan        |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |

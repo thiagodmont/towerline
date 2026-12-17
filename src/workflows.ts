@@ -381,6 +381,15 @@ export function toolsOf(
   return tools;
 }
 
+/** An entry, told from every other of its matrix (`1` from `"1"` too): its values as JSON, by key. */
+export function entryKey(entry: Entry): string {
+  return JSON.stringify(
+    Object.keys(entry)
+      .sort()
+      .map((key) => [key, entry[key]]),
+  );
+}
+
 /** A matrix entry as GitHub names it: its values, in order (`test (macos-latest, 20)`). */
 export function entryName(entry: Entry): string {
   const values = Object.values(entry).map((value) => text(value));

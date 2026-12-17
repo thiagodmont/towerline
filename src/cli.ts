@@ -9,7 +9,8 @@ import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } f
 import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
 import { folder, paths } from "./paths.ts";
-import { GITHUB } from "./routing.ts";
+import { pullRequest } from "./pulls.ts";
+import { cloudTargetNames, GITHUB } from "./routing.ts";
 import { run } from "./run.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
@@ -87,6 +88,8 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "import") return importWorkflow(args.slice(1), io, sys);
   // A job's steps, as `towerline run --job` runs them in its slot: not for people to run.
   if (first === "steps") return steps(args.slice(1), io, sys);
+  // A pull request's jobs, in the dispatcher's run GitHub starts for it: not for people to run either.
+  if (first === "pull-request") return pullRequest(args.slice(1), io, sys);
   if (first === "ls" || first === "status" || first === "logs" || first === "cancel") {
     return command(first, args.slice(1), io, sys);
   }
@@ -144,15 +147,7 @@ export async function cloudTargets(
   io: Io,
   apiFor: (env: System["env"]) => GitHubApi = githubApi,
 ): Promise<Target[]> {
-  // Each once: a name said twice is one target.
-  const names = [
-    ...new Set(
-      (env.TOWERLINE_TARGETS ?? GITHUB)
-        .split(",")
-        .map((name) => name.trim())
-        .filter((name) => name !== ""),
-    ),
-  ];
+  const names = cloudTargetNames(env);
   const targets: Target[] = [];
   for (const name of names) {
     if (name !== GITHUB) {

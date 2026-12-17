@@ -3,7 +3,11 @@ name: towerline
 # A job of Towerline's, on GitHub's machines (docs/PLAN.md › Cloud targets; TOW-10). It never starts by itself: the
 # agent that queued the job starts it (workflow_dispatch), with the job's spec, and follows it from outside. The job's
 # steps come from .towerline/workflows at that commit and are run by `towerline steps`, as they are on a local slot.
-run-name: ${{ inputs.name }}
+#
+# With `pull_request` below (a project adds it), it also runs a pull request's jobs that have `github` in their
+# targets, on GitHub's machines only: by default for pull requests from forks and bots, whose pushes no hook saw
+# (towerline.yml's `pull_requests: all` for every one). docs/PLAN.md › Pull requests.
+run-name: ${{ inputs.name || format('pull request {0}', github.event.pull_request.number) }}
 
 on:
   workflow_dispatch:
@@ -28,14 +32,25 @@ on:
         description: 'The tools its setup steps ask for, by name, each with its version or the file that says it (JSON: {"node": {"version": "24"}})'
         required: false
         default: "{}"
+  # A project's pull requests: the read-only event, never `pull_request_target` (its code would run with this
+  # repository's token and secrets).
+  # pull_request:
 
 permissions:
   contents: read
 
+# A pull request's newer commit replaces its run; each dispatched job runs on its own.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('towerline-pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   job:
+    if: github.event_name == 'workflow_dispatch'
     name: ${{ inputs.name }}
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: ${{ fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    env:
+      TOOLS: ${{ inputs.tools || '{}' }}
     # Its steps' own timeouts are `towerline steps`'s; this stops a run that hangs past them all.
     timeout-minutes: 120
     defaults:
@@ -56,61 +71,63 @@ jobs:
       # (`file`), installed by GitHub's own actions: on this machine its steps then find them, as they find this
       # machine's own when it runs on a local slot. No caches: the job may run any commit, and a cache it wrote would
       # be read by the next. Other projects' actions are pinned by commit, their version beside.
-      - if: fromJSON(inputs.tools).pnpm
+      - if: fromJSON(env.TOOLS).pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
-          version: ${{ fromJSON(inputs.tools).pnpm.version }}
-      - if: fromJSON(inputs.tools).node
+          version: ${{ fromJSON(env.TOOLS).pnpm.version }}
+      - if: fromJSON(env.TOOLS).node
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ fromJSON(inputs.tools).node.version }}
-          node-version-file: ${{ fromJSON(inputs.tools).node.file }}
-      - if: fromJSON(inputs.tools).python3
+          node-version: ${{ fromJSON(env.TOOLS).node.version }}
+          node-version-file: ${{ fromJSON(env.TOOLS).node.file }}
+      - if: fromJSON(env.TOOLS).python3
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ fromJSON(inputs.tools).python3.version }}
-          python-version-file: ${{ fromJSON(inputs.tools).python3.file }}
-      - if: fromJSON(inputs.tools).go
+          python-version: ${{ fromJSON(env.TOOLS).python3.version }}
+          python-version-file: ${{ fromJSON(env.TOOLS).python3.file }}
+      - if: fromJSON(env.TOOLS).go
         uses: actions/setup-go@v5
         with:
-          go-version: ${{ fromJSON(inputs.tools).go.version }}
-          go-version-file: ${{ fromJSON(inputs.tools).go.file }}
+          go-version: ${{ fromJSON(env.TOOLS).go.version }}
+          go-version-file: ${{ fromJSON(env.TOOLS).go.file }}
           cache: false
-      - if: fromJSON(inputs.tools).java
+      - if: fromJSON(env.TOOLS).java
         uses: actions/setup-java@v4
         with:
-          distribution: ${{ fromJSON(inputs.tools).java.distribution || 'temurin' }}
-          java-version: ${{ fromJSON(inputs.tools).java.version }}
-          java-version-file: ${{ fromJSON(inputs.tools).java.file }}
-      - if: fromJSON(inputs.tools).bun
+          distribution: ${{ fromJSON(env.TOOLS).java.distribution || 'temurin' }}
+          java-version: ${{ fromJSON(env.TOOLS).java.version }}
+          java-version-file: ${{ fromJSON(env.TOOLS).java.file }}
+      - if: fromJSON(env.TOOLS).bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: ${{ fromJSON(inputs.tools).bun.version }}
-          bun-version-file: ${{ fromJSON(inputs.tools).bun.file }}
+          bun-version: ${{ fromJSON(env.TOOLS).bun.version }}
+          bun-version-file: ${{ fromJSON(env.TOOLS).bun.file }}
           no-cache: true
-      - if: fromJSON(inputs.tools).deno
+      - if: fromJSON(env.TOOLS).deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
-          deno-version: ${{ fromJSON(inputs.tools).deno.version }}
-      - if: fromJSON(inputs.tools).ruby
+          deno-version: ${{ fromJSON(env.TOOLS).deno.version }}
+      - if: fromJSON(env.TOOLS).ruby
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
-          ruby-version: ${{ fromJSON(inputs.tools).ruby.version }}
-      - if: fromJSON(inputs.tools).uv
+          ruby-version: ${{ fromJSON(env.TOOLS).ruby.version }}
+      - if: fromJSON(env.TOOLS).uv
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: ${{ fromJSON(inputs.tools).uv.version }}
+          version: ${{ fromJSON(env.TOOLS).uv.version }}
           enable-cache: false
-      - if: fromJSON(inputs.tools).cargo
+      - if: fromJSON(env.TOOLS).cargo
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: ${{ fromJSON(inputs.tools).cargo.toolchain || 'stable' }}
+          toolchain: ${{ fromJSON(env.TOOLS).cargo.toolchain || 'stable' }}
       # The inputs reach the scripts as variables, never written into them.
-      - name: Towerline ${{ inputs.towerline }}
+      - name: Towerline ${{ inputs.towerline || vars.TOWERLINE_VERSION || '(the latest)' }}
         env:
-          VERSION: ${{ inputs.towerline }}
+          VERSION: ${{ inputs.towerline || vars.TOWERLINE_VERSION }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The agent's version; on a pull request, the repository's variable TOWERLINE_VERSION, else the latest.
+          [ -n "$VERSION" ] || VERSION=$(gh release view -R thiagodmont/towerline --json tagName --jq '.tagName | ltrimstr("v")')
           case "$(uname -s)-$(uname -m)" in
             Linux-x86_64) target=linux-x64 ;;
             Linux-aarch64) target=linux-arm64 ;;
@@ -147,3 +164,147 @@ jobs:
           result=$(cat "$RUNNER_TEMP/result.json" 2>/dev/null || echo '{}')
           code=$(cat "$RUNNER_TEMP/exit" 2>/dev/null || echo null)
           echo "towerline-result: $(jq -cn --argjson ended "$result" --argjson code "$code" '{v: 1, exitCode: $code} + $ended')"
+
+  # A pull request's jobs: which run, on which systems, with which tools (the run's summary says the rest).
+  plan:
+    if: github.event_name == 'pull_request'
+    name: pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      cells: ${{ steps.plan.outputs.cells }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The inputs reach the scripts as variables, never written into them.
+      - name: Towerline ${{ inputs.towerline || vars.TOWERLINE_VERSION || '(the latest)' }}
+        env:
+          VERSION: ${{ inputs.towerline || vars.TOWERLINE_VERSION }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The agent's version; on a pull request, the repository's variable TOWERLINE_VERSION, else the latest.
+          [ -n "$VERSION" ] || VERSION=$(gh release view -R thiagodmont/towerline --json tagName --jq '.tagName | ltrimstr("v")')
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) target=linux-x64 ;;
+            Linux-aarch64) target=linux-arm64 ;;
+            Darwin-x86_64) target=darwin-x64 ;;
+            Darwin-arm64) target=darwin-arm64 ;;
+            *) echo "no Towerline for $(uname -sm)" >&2; exit 1 ;;
+          esac
+          # The archive, checked against the release's checksums before it runs.
+          archive="towerline-$VERSION-$target.tar.gz"
+          cd "$RUNNER_TEMP"
+          gh release download "v$VERSION" -R thiagodmont/towerline -p "$archive" -p checksums.txt
+          grep -F "  $archive" checksums.txt | shasum -a 256 -c -
+          mkdir -p towerline
+          tar -xzf "$archive" -C towerline
+          echo "$RUNNER_TEMP/towerline" >> "$GITHUB_PATH"
+      - id: plan
+        run: towerline pull-request plan
+
+  # Each machine of the plan's (a system's, and one more for each other version of a tool its jobs ask): its jobs,
+  # after those they need, on this machine alone (it is `github` to them).
+  pull-request:
+    needs: plan
+    if: needs.plan.outputs.cells != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: ${{ fromJSON(needs.plan.outputs.cells) }}
+    name: pull request (${{ matrix.cell.id }})
+    runs-on: ${{ matrix.cell.runs-on }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      TOOLS: ${{ toJSON(matrix.cell.tools) }}
+      # No cloud target: a pull request's code runs on this machine only.
+      TOWERLINE_TARGETS: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The tools the job's setup steps ask for, by name, each with the version (`version`) or the file that says it
+      # (`file`), installed by GitHub's own actions: on this machine its steps then find them, as they find this
+      # machine's own when it runs on a local slot. No caches: the job may run any commit, and a cache it wrote would
+      # be read by the next. Other projects' actions are pinned by commit, their version beside.
+      - if: fromJSON(env.TOOLS).pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: ${{ fromJSON(env.TOOLS).pnpm.version }}
+      - if: fromJSON(env.TOOLS).node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ fromJSON(env.TOOLS).node.version }}
+          node-version-file: ${{ fromJSON(env.TOOLS).node.file }}
+      - if: fromJSON(env.TOOLS).python3
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ fromJSON(env.TOOLS).python3.version }}
+          python-version-file: ${{ fromJSON(env.TOOLS).python3.file }}
+      - if: fromJSON(env.TOOLS).go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ fromJSON(env.TOOLS).go.version }}
+          go-version-file: ${{ fromJSON(env.TOOLS).go.file }}
+          cache: false
+      - if: fromJSON(env.TOOLS).java
+        uses: actions/setup-java@v4
+        with:
+          distribution: ${{ fromJSON(env.TOOLS).java.distribution || 'temurin' }}
+          java-version: ${{ fromJSON(env.TOOLS).java.version }}
+          java-version-file: ${{ fromJSON(env.TOOLS).java.file }}
+      - if: fromJSON(env.TOOLS).bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ fromJSON(env.TOOLS).bun.version }}
+          bun-version-file: ${{ fromJSON(env.TOOLS).bun.file }}
+          no-cache: true
+      - if: fromJSON(env.TOOLS).deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
+        with:
+          deno-version: ${{ fromJSON(env.TOOLS).deno.version }}
+      - if: fromJSON(env.TOOLS).ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: ${{ fromJSON(env.TOOLS).ruby.version }}
+      - if: fromJSON(env.TOOLS).uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: ${{ fromJSON(env.TOOLS).uv.version }}
+          enable-cache: false
+      - if: fromJSON(env.TOOLS).cargo
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ fromJSON(env.TOOLS).cargo.toolchain || 'stable' }}
+      # The inputs reach the scripts as variables, never written into them.
+      - name: Towerline ${{ inputs.towerline || vars.TOWERLINE_VERSION || '(the latest)' }}
+        env:
+          VERSION: ${{ inputs.towerline || vars.TOWERLINE_VERSION }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The agent's version; on a pull request, the repository's variable TOWERLINE_VERSION, else the latest.
+          [ -n "$VERSION" ] || VERSION=$(gh release view -R thiagodmont/towerline --json tagName --jq '.tagName | ltrimstr("v")')
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) target=linux-x64 ;;
+            Linux-aarch64) target=linux-arm64 ;;
+            Darwin-x86_64) target=darwin-x64 ;;
+            Darwin-arm64) target=darwin-arm64 ;;
+            *) echo "no Towerline for $(uname -sm)" >&2; exit 1 ;;
+          esac
+          # The archive, checked against the release's checksums before it runs.
+          archive="towerline-$VERSION-$target.tar.gz"
+          cd "$RUNNER_TEMP"
+          gh release download "v$VERSION" -R thiagodmont/towerline -p "$archive" -p checksums.txt
+          grep -F "  $archive" checksums.txt | shasum -a 256 -c -
+          mkdir -p towerline
+          tar -xzf "$archive" -C towerline
+          echo "$RUNNER_TEMP/towerline" >> "$GITHUB_PATH"
+      - env:
+          CELL: ${{ matrix.cell.id }}
+        run: towerline pull-request run --cell "$CELL"

@@ -16,10 +16,20 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
+import { GITHUB_SYSTEMS } from "./github.ts";
 import { starter } from "./launchd.ts";
 import { lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
-import { type JobRouting, jobRouting, type KnownTarget, LOCAL, placementProblem, routingProblems } from "./routing.ts";
+import {
+  cloudTargetNames,
+  GITHUB,
+  type JobRouting,
+  jobRouting,
+  type KnownTarget,
+  LOCAL,
+  placementProblem,
+  routingProblems,
+} from "./routing.ts";
 import { type Background, isPushed, madeFor, type Options, RUN_EXIT, runHere, type Stopped } from "./run.ts";
 import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
@@ -27,6 +37,7 @@ import type { StopSignal, System } from "./system.ts";
 import {
   type Entry,
   entriesHere,
+  entryKey,
   entryName,
   field,
   MatrixFailure,
@@ -314,20 +325,30 @@ export async function runJobs(options: Options, io: Io, sys: System, dir: string
     io.err(`towerline run: ${keys.why}\n`);
     return keys.code;
   }
-  // Each job of a set checked before the first is queued: a set never stops halfway for one it can't run.
-  if (options.set !== undefined) {
-    const commit = background === undefined ? undefined : options.commit;
-    for (const key of keys) {
-      const found = await jobPlan({ ...options, job: key }, sys, commit);
-      const why = "why" in found ? found : await misplacement(found, { ...options, job: key }, dir, sys);
-      if (why !== undefined) {
-        io.err(`towerline run: ${typeof why === "string" ? why : why.why}\n`);
-        return typeof why === "string" ? 2 : why.code;
-      }
-    }
-  }
   // One job: its run, as it ends. The rest is a set's.
   if (options.set === undefined) return runJob(options, io, sys, dir, background);
+  return runList(keys, options, io, sys, dir, background);
+}
+
+/** Jobs run as a set is (`runJobs`), each in turn: those of a set, or those a pull request runs (`pulls.ts`). */
+export async function runList(
+  keys: readonly string[],
+  options: Options,
+  io: Io,
+  sys: System,
+  dir: string,
+  background?: Background,
+): Promise<number> {
+  // Each job checked before the first is queued: a set never stops halfway for one it can't run.
+  const commit = background === undefined ? undefined : options.commit;
+  for (const key of keys) {
+    const found = await jobPlan({ ...options, job: key }, sys, commit);
+    const why = "why" in found ? found : await misplacement(found, { ...options, job: key }, dir, sys);
+    if (why !== undefined) {
+      io.err(`towerline run: ${typeof why === "string" ? why : why.why}\n`);
+      return typeof why === "string" ? 2 : why.code;
+    }
+  }
   const done: Done = new Map();
   // Stopped itself (Ctrl-C, SIGTERM): the job it runs stops as a run does, none is queued after, and the set stops
   // there, however that job's command then exits. Its exit codes alone never stop it: a command may exit 143.
@@ -433,7 +454,10 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         const targets = options.on === undefined ? jobRouting(settings.routing, job.key).targets : [options.on];
         const here = entriesHere(all, runsOnFor, sys.platform);
         const local = targets.length === 1 && targets[0] === LOCAL;
-        entries = (local ? here : all).map((entry) => ({
+        // A pull request's machine runs the entries its plan gave it, of the jobs it named.
+        const only = options.pull?.entries[job.key];
+        const mine = (local ? here : all).filter((entry) => only === undefined || only.includes(entryKey(entry)));
+        entries = mine.map((entry) => ({
           entry,
           targets: targets.filter((t) =>
             t === LOCAL ? here.includes(entry) : runsOnSystems(runsOnFor(entry), systemsOfTarget(t)),
@@ -529,7 +553,9 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
 
 /**
  * Says, as a blocker, where a job can't go against the agent's targets (this machine's slots when none runs): what
- * `run` checks before it queues anything, so a listing never says "runs here" of a job a run refuses.
+ * `run` checks before it queues anything, so a listing never says "runs here" of a job a run refuses. With no agent,
+ * a cloud target is taken as able: whether it can run jobs now (GitHub's login), and takes a run's commit (pushed,
+ * clean), is the agent's to say when it runs.
  */
 export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<void> {
   const known = await knownTargets(sys);
@@ -541,16 +567,22 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
   }
 }
 
-/** The targets the agent has, without starting one: with none running, this machine's `local` and its slots. */
+/**
+ * The targets the agent has, without starting one: with none running, this machine's `local` and its slots, and the
+ * cloud targets an agent started here would have (`TOWERLINE_TARGETS`).
+ */
 async function knownTargets(sys: System): Promise<KnownTarget[]> {
   const dir = folder(sys.env, sys.platform, sys.home);
   const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
   if (info !== undefined) return info.targets ?? [{ name: LOCAL, slots: info.slots }];
+  const cloud = cloudTargetNames(sys.env)
+    .filter((name) => name === GITHUB)
+    .map((name) => ({ name, systems: [...GITHUB_SYSTEMS] }));
   try {
-    return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }];
+    return [{ name: LOCAL, slots: readConfig(paths(dir)).slots }, ...cloud];
   } catch {
     // A config.json that can't be read: the slots are the agent's to say when it starts.
-    return [{ name: LOCAL }];
+    return [{ name: LOCAL }, ...cloud];
   }
 }
 
@@ -734,15 +766,17 @@ function labelsOf(runsOn: Value): string[] {
 export async function githubContext(workflow: Workflow, options: Options, sys: System): Promise<Record<string, Value>> {
   const made = await madeFor(options, sys);
   const repository = made.repo === undefined ? "" : (/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/.exec(made.repo)?.[1] ?? "");
+  // A pull request's run (`towerline pull-request run`): its event, and the branches it is between.
+  const pull = options.pull?.event.pull_request as { head?: { ref?: unknown }; base?: { ref?: unknown } } | undefined;
   return {
-    event_name: workflow.dispatch ? "workflow_dispatch" : "push",
-    event: {},
+    event_name: options.pull !== undefined ? "pull_request" : workflow.dispatch ? "workflow_dispatch" : "push",
+    event: options.pull?.event ?? {},
     sha: made.commit ?? "",
     ref: made.branch === undefined ? "" : `refs/heads/${made.branch}`,
     ref_name: made.branch ?? "",
     ref_type: "branch",
-    head_ref: "",
-    base_ref: "",
+    head_ref: typeof pull?.head?.ref === "string" ? pull.head.ref : "",
+    base_ref: typeof pull?.base?.ref === "string" ? pull.base.ref : "",
     repository,
     repository_owner: repository.split("/")[0] ?? "",
     workspace: sys.cwd,

@@ -21,11 +21,37 @@ describe("the dispatcher (.github/workflows/towerline.yml)", () => {
   it("sets up every tool the action table names, with an action the table says sets it up", () => {
     const tools = new Set(Object.values(ACTIONS).flatMap((use) => (use.kind === "tool" ? [use.tool] : [])));
     for (const tool of tools) {
-      const step = new RegExp(`- if: fromJSON\\(inputs\\.tools\\)\\.${tool}\\n {8}uses: ([^\\s#]+)`).exec(text);
+      const step = new RegExp(`- if: fromJSON\\(env\\.TOOLS\\)\\.${tool}\\n {8}uses: ([^\\s#]+)`).exec(text);
       expect(step).not.toBeNull();
       const use = ACTIONS[actionName((step as RegExpExecArray)[1] as string)];
       expect(use?.kind === "tool" ? use.tool : undefined).toBe(tool);
     }
+  });
+
+  it("runs a pull request's jobs with the same tool and Towerline steps a dispatched job has", () => {
+    const steps = (job: string) => {
+      const from = text.indexOf(`\n  ${job}:\n`);
+      const next = text.slice(from + 1).search(/\n {2}[a-z-]+:\n/);
+      return next === -1 ? text.slice(from) : text.slice(from, from + 1 + next);
+    };
+    const shared = (body: string) => {
+      const start = body.indexOf("      # The tools the job's setup steps ask for");
+      return body.slice(start, body.indexOf("      - ", body.indexOf("      - name: Towerline") + 10));
+    };
+    const dispatched = steps("job");
+    const pull = steps("pull-request");
+    expect(shared(dispatched)).toContain("      - name: Towerline");
+    expect(shared(dispatched)).toContain("fromJSON(env.TOOLS).node");
+    expect(shared(pull)).toBe(shared(dispatched));
+    expect(dispatched).toContain("TOOLS: ${{ inputs.tools || '{}' }}");
+    expect(pull).toContain("TOOLS: ${{ toJSON(matrix.cell.tools) }}");
+    // Its code runs on GitHub's machine alone, after a plan of which jobs run where.
+    expect(pull).toContain('TOWERLINE_TARGETS: ""');
+    expect(pull).toContain("cell: ${{ fromJSON(needs.plan.outputs.cells) }}");
+    expect(pull).toContain("CELL: ${{ matrix.cell.id }}");
+    expect(pull).toContain('run: towerline pull-request run --cell "$CELL"');
+    expect(steps("plan")).toContain("run: towerline pull-request plan");
+    expect(text).not.toMatch(/^\s+pull_request_target:/m);
   });
 
   it("ends with the result line the targets read, with the steps' exit code", () => {
