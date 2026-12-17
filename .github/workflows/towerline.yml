@@ -104,7 +104,7 @@ jobs:
       - if: fromJSON(inputs.tools).cargo
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: ${{ fromJSON(inputs.tools).cargo.version || 'stable' }}
+          toolchain: ${{ fromJSON(inputs.tools).cargo.toolchain || 'stable' }}
       # The inputs reach the scripts as variables, never written into them.
       - name: Towerline ${{ inputs.towerline }}
         env:

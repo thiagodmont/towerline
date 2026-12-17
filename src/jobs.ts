@@ -674,10 +674,15 @@ async function runEntry(
   // path here), which its step runner there says for itself.
   const { result: _, ...there } = spec;
   // The tools to set up first, by name and version: each target installs them its own way.
-  const tools = toolsOf(job, actions, {
-    contexts: { github, inputs, needs, matrix: entry, vars: {}, secrets: {}, env: {} },
-    status: "success",
-  });
+  const tools = toolsOf(
+    job,
+    actions,
+    {
+      contexts: { github, inputs, needs, matrix: entry, strategy: spec.strategy, vars: {}, secrets: {} },
+      status: "success",
+    },
+    routing.env,
+  );
   const steps = {
     request: {
       spec: { ...there, github: { ...spec.github, workspace: "", actor: "" } },

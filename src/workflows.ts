@@ -328,28 +328,50 @@ export function toolsOf(
   job: WorkflowJob,
   actions: Readonly<Record<string, ActionUse>>,
   scope: Scope,
+  settingsEnv: Record<string, string> = {},
 ): Record<string, Record<string, string>> {
   const steps = job.token.find("steps");
   const tools: Record<string, Record<string, string>> = {};
   if (steps === undefined || !isSequence(steps)) return tools;
+  // The env its steps see, as `towerline steps` reads it: the workflow's, the job's, the settings', then the step's.
+  const read = (token: TemplateToken | undefined, env: Record<string, string>) => {
+    try {
+      return valueOf(token, { ...scope, contexts: { ...scope.contexts, env } });
+    } catch {
+      // Read where it runs: its step runner says what it found.
+      return null;
+    }
+  };
+  const workflowEnv = stringsOf(read(field(job.workflow.root, "env"), {}));
+  const jobEnv = { ...workflowEnv, ...stringsOf(read(field(job.token, "env"), workflowEnv)), ...settingsEnv };
   for (let i = 0; i < steps.count; i++) {
     const step = steps.get(i);
     const uses = literal(field(step, "uses"));
     const use = uses === undefined ? undefined : actions[actionName(uses)];
     if (use?.kind !== "tool") continue;
-    let inputs: Value = null;
-    try {
-      inputs = valueOf(field(step, "with"), scope);
-    } catch {
-      // Read where it runs: its step runner says what it found.
-    }
+    const stepEnv = { ...jobEnv, ...stringsOf(read(field(step, "env"), jobEnv)) };
+    const inputs = read(field(step, "with"), stepEnv);
     const given = inputs !== null && typeof inputs === "object" && !Array.isArray(inputs) ? inputs : {};
     const said = (key: string | undefined) => (key === undefined || !given[key] ? undefined : text(given[key]));
     const version = (use.version ?? []).map(said).find((v) => v !== undefined);
     const file = said(use.versionFile);
-    tools[use.tool] = { ...(version === undefined ? {} : { version }), ...(file === undefined ? {} : { file }) };
+    const carried = (use.carry ?? []).flatMap((key) => {
+      const value = said(key);
+      return value === undefined ? [] : [[key, value] as const];
+    });
+    tools[use.tool] = {
+      ...(version === undefined ? {} : { version }),
+      ...(file === undefined ? {} : { file }),
+      ...Object.fromEntries(carried),
+    };
   }
   return tools;
+}
+
+/** An object's values as strings (an env, read): nothing for what isn't an object. */
+function stringsOf(value: Value): Record<string, string> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, text(v)]));
 }
 
 /** A matrix entry as GitHub names it: its values, in order (`test (macos-latest, 20)`). */

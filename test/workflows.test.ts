@@ -287,14 +287,18 @@ describe("what a target needs to know of a job", () => {
     write(
       "ci.yml",
       `on: push
+env:
+  NODE_VERSION: 20
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      BUN: \${{ matrix.node || 1 }}.1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: \${{ matrix.node }}
+          node-version: \${{ matrix.node || env.NODE_VERSION }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-python@v5
         with:
@@ -302,24 +306,41 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: \${{ fromJSON('nope') }}
+      - uses: oven-sh/setup-bun@v2
+        env:
+          STEP: \${{ env.BUN }}
+        with:
+          bun-version: \${{ env.STEP }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version-file: .java-version
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: \${{ env.FROM_SETTINGS }}
       - uses: acme/setup-thing@v1
       - run: echo
 `,
     );
     const job = jobOf("ci/build");
-    expect(
-      toolsOf(
-        job,
-        { ...ACTIONS, "acme/setup-thing": { kind: "tool", tool: "thing" } },
-        scope({ matrix: { node: 24 } }),
-      ),
-    ).toEqual({
+    const table = { ...ACTIONS, "acme/setup-thing": { kind: "tool" as const, tool: "thing" } };
+    // The env its steps see: the workflow's, the job's, the settings', the step's; a matrix value over it.
+    expect(toolsOf(job, table, scope({ matrix: { node: 24 } }), { FROM_SETTINGS: "2.1" })).toEqual({
       node: { version: "24" },
       pnpm: {},
       python3: { file: ".python-version" },
       go: {},
+      bun: { version: "24.1" },
+      java: { file: ".java-version", distribution: "zulu" },
+      cargo: { toolchain: "nightly" },
+      deno: { version: "2.1" },
       thing: {},
     });
+    expect(toolsOf(job, table, scope({ matrix: {} })).node).toEqual({ version: "20" });
+    expect(toolsOf(job, table, scope({ matrix: {} })).bun).toEqual({ version: "1.1" });
     write("none.yml", "on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: echo\n");
     expect(toolsOf(jobOf("none/j"), ACTIONS, scope())).toEqual({});
   });

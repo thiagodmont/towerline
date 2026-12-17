@@ -16,6 +16,8 @@ export type ActionUse =
       versionFile?: string;
       /** How the program says its version (`--version` by default). */
       versionArgs?: string[];
+      /** Other inputs a target that installs it needs, passed along by their names (setup-java's `distribution`). */
+      carry?: string[];
     };
 
 const SKIP_CHECKOUT = "the job runs in this folder, at this commit";
@@ -46,13 +48,20 @@ export const ACTIONS: Readonly<Record<string, ActionUse>> = {
     versionFile: "go-version-file",
     versionArgs: ["version"],
   },
-  "actions/setup-java": { kind: "tool", tool: "java", version: ["java-version"], versionArgs: ["-version"] },
+  "actions/setup-java": {
+    kind: "tool",
+    tool: "java",
+    version: ["java-version"],
+    versionFile: "java-version-file",
+    versionArgs: ["-version"],
+    carry: ["distribution"],
+  },
   "oven-sh/setup-bun": { kind: "tool", tool: "bun", version: ["bun-version"], versionFile: "bun-version-file" },
   "denoland/setup-deno": { kind: "tool", tool: "deno", version: ["deno-version"] },
   "ruby/setup-ruby": { kind: "tool", tool: "ruby", version: ["ruby-version"] },
   "astral-sh/setup-uv": { kind: "tool", tool: "uv", version: ["version"] },
-  "dtolnay/rust-toolchain": { kind: "tool", tool: "cargo" },
-  "actions-rust-lang/setup-rust-toolchain": { kind: "tool", tool: "cargo" },
+  "dtolnay/rust-toolchain": { kind: "tool", tool: "cargo", carry: ["toolchain"] },
+  "actions-rust-lang/setup-rust-toolchain": { kind: "tool", tool: "cargo", carry: ["toolchain"] },
 };
 
 /** An action's name in the table: `owner/repo[/path]`, lower case, without its ref. */
