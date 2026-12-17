@@ -12,8 +12,9 @@
 - The CLI: results to stdout, messages to stderr, exit codes in `EXIT` (`src/cli.ts`), `--json` stable once released.
 - A push of a branch queues `pnpm check` (typecheck, lint, tests with coverage) and, on a Mac, `menubar/build.sh
   --check` through Towerline (the set `pre-push` of `.towerline/towerline.yml`; `.githooks/pre-push` says how): they
-  run after the push and post `towerline/checks/check` and `towerline/checks/menubar` on the commit. A pull request is
-  ready when both and GitHub's CI pass. Without Towerline 0.8.0 or later, or when it can't queue them, the hook runs
+  run after the push and post `towerline/checks/check` and `towerline/checks/menubar` on the commit. The same set has
+  CI on Linux (`.towerline/workflows/ci.yml`), which the agent starts on GitHub's machines, posting `towerline/ci/check`.
+  A pull request is ready when all three pass. Without Towerline 0.8.0 or later, or when it can't queue them, the hook runs
   them before the push; a tag or a deleted branch has nothing to check. Work on a branch and open a pull request.
 - Releases: set the version in `package.json`, turn `## Unreleased` in `CHANGELOG.md` into its section, merge, then push the tag
   `v<version>` (`.github/workflows/release.yml` says what it does and needs).
