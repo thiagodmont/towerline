@@ -1,16 +1,18 @@
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
+import { forgetSignIns, signInHome } from "./boat.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, report } from "./commands.ts";
 import { readConfig } from "./config.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
+import { keyVars } from "./keys.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
-import { cloudTargetNames } from "./routing.ts";
+import { cloudTargetNames, keysHere, LOCAL, TARGET_NAMES } from "./routing.ts";
 import { run } from "./run.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
@@ -141,7 +143,8 @@ const CHECK_MS = 5000;
 
 /**
  * The targets the agent has besides this machine: those `TOWERLINE_TARGETS` names (empty: none), else those its
- * `config.json` names, else `github`; each checked once before it takes jobs.
+ * `config.json` names, else `github`; each checked once before it takes jobs, all at once: the run that started the
+ * agent waits for it.
  */
 export async function cloudTargets(
   env: System["env"],
@@ -150,7 +153,8 @@ export async function cloudTargets(
   kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
 ): Promise<Target[]> {
   const targets: Target[] = [];
-  for (const name of cloudTargetNames(env, readConfig(paths(dir)).targets)) {
+  const config = readConfig(paths(dir));
+  for (const name of cloudTargetNames(env, config.targets)) {
     const kind = cloudTargetKind(name, kinds);
     if (kind === undefined) {
       io.err(
@@ -158,11 +162,12 @@ export async function cloudTargets(
       );
       continue;
     }
-    const target = kind.make({ env, version: VERSION, dir });
-    await Promise.race([target.check?.(), Bun.sleep(CHECK_MS)]);
+    targets.push(kind.make({ env, version: VERSION, dir, keys: keyVars(config.keys) }));
+  }
+  await Promise.race([Promise.all(targets.map((target) => target.check?.())), Bun.sleep(CHECK_MS)]);
+  for (const target of targets) {
     const why = target.unavailable?.();
-    if (why !== undefined) io.err(`towerline agent: \`${name}\` can't run jobs now: ${why}\n`);
-    targets.push(target);
+    if (why !== undefined) io.err(`towerline agent: \`${target.name}\` can't run jobs now: ${why}\n`);
   }
   return targets;
 }
@@ -173,6 +178,8 @@ export async function cloudTargets(
  */
 async function serve(dir: string, io: Io, sys: System): Promise<number> {
   let running: Agent;
+  // Boat's sign-in with a key, this process's alone: kept while it serves, deleted when it leaves.
+  const signIn = signInHome(paths(dir).boat);
   try {
     const targets = await cloudTargets(sys.env, io, dir);
     running = startAgent({
@@ -184,7 +191,10 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
       // A compiled binary is watched for an upgrade; Bun running the source isn't (it changes as it's worked on).
       ...(sys.self.length === 1 ? { watch: { program: sys.self[0] as string } } : {}),
     });
+    // Serving: the sign-ins of agents gone (and of a key no longer given) go.
+    forgetSignIns(paths(dir).boat, signIn);
   } catch (error) {
+    forgetSignIns(paths(dir).boat, undefined, signIn);
     if (!(error instanceof AlreadyRunning)) throw error;
     // Not a failure: the queue is served. launchd, too, leaves it there (it restarts the agent only on a failure).
     const info = await new AgentClient(paths(dir).socket).info();
@@ -198,6 +208,7 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
   }
   const left = await Promise.race([sys.stopped().then(() => undefined), running.left]);
   await running.stop();
+  forgetSignIns(paths(dir).boat, undefined, signIn);
   if (left?.restart) {
     io.err("towerline agent: stopped, to be started again\n");
     return EXIT.restart;
@@ -229,6 +240,28 @@ function slotsFrom(info: AgentInfo, config: string): string {
   if (info.slotsFrom === "default") return `the default (set "slots" in ${config}, then restart the agent)`;
   if (info.slotsFrom === "option") return "given when the agent started";
   return `from ${info.slotsFrom} (read when the agent started)`;
+}
+
+/**
+ * The agent's cloud targets, a line each: ready, and with what sign-in, or why it can't run jobs and what to do. Then
+ * those Towerline has that this machine didn't turn on. Nothing for an agent that doesn't say its targets.
+ */
+function targetsText(info: AgentInfo, config: string, env: System["env"]): string {
+  if (info.targets === undefined) return "";
+  const cloud = keysHere(info.targets, env, info.launchd === true).filter((t) => t.name !== LOCAL);
+  const lines = cloud.map((t) => {
+    if (t.unavailable !== undefined) return `target ${t.name}: can't run jobs now: ${t.unavailable}\n`;
+    const by =
+      t.key === undefined ? "" : t.key.set ? `, with the key in \`${t.key.variable}\`` : ", with its CLI's own sign-in";
+    return `target ${t.name}: ready${by}${t.room === undefined ? "" : `, at most ${t.room} at a time`}\n`;
+  });
+  const off = TARGET_NAMES.filter((name) => name !== LOCAL && !cloud.some((t) => t.name === name));
+  if (off.length > 0) {
+    lines.push(
+      `not turned on: ${off.join(", ")} (name it in "targets" in ${config}, or TOWERLINE_TARGETS, then restart the agent)\n`,
+    );
+  }
+  return lines.join("");
 }
 
 /** What a running agent's version, or its leaving, means for this CLI: nothing to say when all is as expected. */
@@ -275,6 +308,7 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
       `running: pid ${info.pid}, Towerline ${info.version} (API v${info.api}), ${info.running} running, ` +
         `${info.queued} waiting, ${info.slots} slot${info.slots === 1 ? "" : "s"}\n` +
         `slots: ${slotsFrom(info, paths(dir).config)}\n` +
+        targetsText(info, paths(dir).config, sys.env) +
         `socket: ${socket}\n`,
     );
     const version = versionText(info);

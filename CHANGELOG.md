@@ -8,6 +8,13 @@ Each release's notes are its section here; the release workflow publishes them.
   x86-64), with none of your stored secrets and no snapshots, labeled with its job. A box lives 10 minutes past the
   last time its agent asked after its job, so a stopped or crashed agent leaves it no longer. A machine turns it on
   with `"targets": ["github", "boat"]` in its `config.json`, and needs the `boat` CLI signed in.
+- Providers' API keys from the environment (TOW-40), for a machine with no browser to sign a CLI in: Instabox's in
+  `CI_INSTABOX_KEY`, Boat's in `CI_BOAT_KEY`, or the variables `"keys"` in `config.json` names. A key that is set
+  comes first, else the CLI's own sign-in. An agent the CLI starts gets them; no job does.
+- A target that isn't set up is never a surprise: `towerline agent status` lists each target, ready (with its key or
+  its CLI's sign-in) or why not and what to do; a run warns once when its jobs pass over a target that can't run
+  jobs; and the reasons say what to do (install the CLI, set the key's variable or sign in, or that the provider
+  refused the key).
 - What runs a job on a box of its own is shared between providers (`src/boxes.ts`); Instabox's target is now one of
   them, with no change in what it does.
 

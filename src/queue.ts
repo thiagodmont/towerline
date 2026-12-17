@@ -230,6 +230,7 @@ export class Queue {
         ...(t.systems === undefined ? {} : { systems: [...t.systems] }),
         ...(unavailable === undefined ? {} : { unavailable }),
         ...(t.room === undefined ? {} : { room: t.room }),
+        ...(t.key === undefined ? {} : { key: t.key }),
       };
     });
   }

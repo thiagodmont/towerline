@@ -1,9 +1,10 @@
-import { readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Boxes, BoxTarget, type BoxTargetOptions, JOB_TAG, mirrorCommits, NoBox } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { type Exec, execWith } from "./codehost.ts";
-import { BOAT } from "./routing.ts";
+import { type ProviderKey, providerKey, signedOut, unsaid } from "./keys.ts";
+import { BOAT, KEY_VARS } from "./routing.ts";
 
 export { BOAT };
 
@@ -29,6 +30,29 @@ const CLI_MS = 10 * 60_000;
 export function boatPath(env: Readonly<Record<string, string | undefined>>): string {
   const home = env.HOME === undefined || env.HOME === "" ? [] : [join(env.HOME, ".local", "bin")];
   return [env.PATH ?? "", ...home].filter((p) => p !== "").join(":");
+}
+
+const NOT_INSTALLED = "its CLI, `boat`, isn't installed (https://boat.dev)";
+
+/**
+ * Where an agent's `boat` keeps its sign-in with a key, in Towerline's folder (`root`, its `boat/`): a home for each
+ * agent process, so one that starts beside another (and leaves, finding it there) never touches the other's.
+ */
+export function signInHome(root: string, pid: number = process.pid): string {
+  return join(root, String(pid));
+}
+
+/**
+ * Deletes the sign-ins in `root` but `keep` (the agent's own, when it has one): those of agents gone, and of one that
+ * had a key before. Only the agent that serves the folder does this. With `only`, that one alone: an agent's own, as
+ * it leaves (or finds another serving).
+ */
+export function forgetSignIns(root: string, keep?: string, only?: string): void {
+  if (!existsSync(root)) return;
+  for (const name of readdirSync(root)) {
+    const home = join(root, name);
+    if (home !== keep && (only === undefined || home === only)) rmSync(home, { recursive: true, force: true });
+  }
 }
 
 /** A lifetime (`10m`, `90s`, `2h`) in seconds. */
@@ -72,8 +96,18 @@ function labels(box: unknown): Record<string, unknown> {
  * Boat's boxes, through the `boat` CLI with its user's own sign-in (`boat login`), never with a credential from a
  * repository. A box is made with none of its user's stored secrets or snapshots (`--no-env --no-snapshots`), labeled
  * with its job, and lives only as long as it is kept (`--ttl`, `extend`): when that runs out it is erased.
+ *
+ * With a `key` from the environment, it signs in with that first, over stdin: `boat` reads no variable for it, and keeps
+ * its sign-in under the home it runs in (`boatTarget` gives it one of its own).
  */
-export function boatCli(exec: Exec): Boxes {
+export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boat as string, {})): Boxes {
+  const exec: Exec = async (command, input) => {
+    const said = await given(command, input);
+    return { ...said, out: unsaid(said.out, key) };
+  };
+  let signed = key.value === undefined;
+  /** Whether a command said nobody is signed in, or the key isn't taken. */
+  const refused = (said: { out: string }) => last(said.out)?.code === "unauthorized";
   const cli = async (args: string[]) => {
     // `--json` is boat's own: before a command's `--`, which ends boat's flags.
     const end = args.includes("--") ? args.indexOf("--") : args.length;
@@ -83,16 +117,24 @@ export function boatCli(exec: Exec): Boxes {
   };
   /** What a failed command said (`{"error": "…"}`), or its exit code. */
   const failure = (what: string, said: { code: number; out: string }) => {
+    if (refused(said)) {
+      signed = key.value === undefined;
+      return new Error(signedOut("Boat", "boat login", key));
+    }
     const error = last(said.out)?.error;
     return new Error(`\`boat ${what}\` failed: ${typeof error === "string" ? error : `exit ${said.code}`}`);
   };
   return {
     async ready() {
+      if (!signed) {
+        const said = await exec(["boat", "login", "--key-stdin", "--json"], `${key.value}\n`);
+        if (said.code === 127) return NOT_INSTALLED;
+        if (said.code !== 0) return failure("login", said).message;
+        signed = true;
+      }
       const said = await exec(["boat", "limits", "--json"]);
-      if (said.code === 127) return "`boat` isn't installed (https://boat.dev)";
-      if (said.code === 0) return undefined;
-      const error = last(said.out)?.error;
-      return `\`boat\` can't be asked (\`boat login\`?): ${typeof error === "string" ? error : `exit ${said.code}`}`;
+      if (said.code === 127) return NOT_INSTALLED;
+      return said.code === 0 ? undefined : failure("limits", said).message;
     },
     async plan() {
       const said = await cli(["limits"]);
@@ -193,17 +235,27 @@ export class BoatTarget extends BoxTarget {
   }
 }
 
-/** The Boat target of an agent: `boat` found on its `PATH` (or where its installer puts it), never updating itself. */
+/**
+ * The Boat target of an agent: `boat` found on its `PATH` (or where its installer puts it), never updating itself. With
+ * a key, it runs in a home of its own (`home`, this agent's alone: `signInHome`), so neither the user's own sign-in nor
+ * another agent's is its.
+ */
 export function boatTarget({
   env,
   version,
   mirrors,
+  home,
+  key,
 }: {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
   mirrors: string;
+  home: string;
+  key: ProviderKey;
 }): BoatTarget {
-  const exec = execWith(boatPath(env), CLI_MS, { BOAT_NO_UPDATE: "1" });
+  if (key.value !== undefined) mkdirSync(home, { recursive: true, mode: 0o700 });
+  const own = key.value === undefined ? {} : { HOME: home, XDG_CONFIG_HOME: join(home, ".config") };
+  const exec = execWith(boatPath(env), CLI_MS, { BOAT_NO_UPDATE: "1", ...own });
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
-  return new BoatTarget({ boxes: boatCli(exec), commits: mirrorCommits(mirrors, git), version });
+  return new BoatTarget({ boxes: boatCli(exec, key), commits: mirrorCommits(mirrors, git), version, key });
 }

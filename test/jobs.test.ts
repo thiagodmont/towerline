@@ -631,6 +631,56 @@ sets:
     expect(one.err).toContain(`towerline run: ${note}\n`);
   });
 
+  it("warns once of a target that can't run jobs, which its jobs pass over, and gives no job a key", async () => {
+    const boat = new FakeTarget("boat", 1);
+    boat.away = "it isn't signed in";
+    boat.key = { variable: "CI_BOAT_KEY", set: false };
+    agent = startAgent({ dir: home, targets: [boat] });
+    workflow(CI);
+    settings(`jobs:
+  ci/changes: { targets: [boat, local] }
+  ci/test: { targets: [boat, local] }
+  checks/keys: { run: 'echo "key \${CI_BOAT_KEY-none}"' }
+sets:
+  all: [ci/changes, ci/test, checks/keys]
+`);
+    const { sys } = machine({ env: { ...machine().sys.env, CI_BOAT_KEY: "k3y" } });
+    const warning =
+      "warning: `boat` is passed over: it can't run jobs now: it isn't signed in (`CI_BOAT_KEY` is set here, but the agent started without it: `towerline agent restart` gives it)";
+    expect((await towerline(sys, "jobs")).out).toContain(warning);
+    const ran = await towerline(sys, "run", "--set", "all", "--log");
+    expect(ran.code).toBe(0);
+    expect(ran.err.split(warning).length - 1).toBe(1);
+    // One job that needs another, both listing it: once too.
+    const one = await towerline(sys, "run", "--job", "ci/test");
+    expect(one.err.split(warning).length - 1).toBe(1);
+    const keys = agent.queue.list().find((j) => j.name === "checks/keys");
+    expect((await towerline(sys, "logs", keys?.id as string)).out).toContain("key none\n");
+    // Only there: refused, with the same words.
+    const only = await towerline(sys, "run", "--on", "boat", "--job", "ci/changes");
+    expect(only.code).toBe(2);
+    expect(only.err).toContain("`boat` can't run jobs now: it isn't signed in (`CI_BOAT_KEY` is set here");
+  });
+
+  it("says each target in the agent's status: ready and with what sign-in, or why not, and those not turned on", async () => {
+    const boat = new FakeTarget("boat", 2);
+    boat.key = { variable: "CI_BOAT_KEY", set: true };
+    const instabox = new FakeTarget("instabox", 1);
+    instabox.key = { variable: "CI_INSTABOX_KEY", set: false };
+    const cloud = new FakeTarget("cloud", 3);
+    agent = startAgent({ dir: home, targets: [boat, instabox, cloud] });
+    const { sys } = machine();
+    const said = (await towerline(sys, "agent", "status")).out;
+    expect(said).toContain("target boat: ready, with the key in `CI_BOAT_KEY`, at most 2 at a time\n");
+    expect(said).toContain("target instabox: ready, with its CLI's own sign-in, at most 1 at a time\n");
+    expect(said).toContain("target cloud: ready, at most 3 at a time\n");
+    expect(said).toContain('not turned on: github (name it in "targets" in ');
+    boat.away = "Boat refused the key in `CI_BOAT_KEY`";
+    expect((await towerline(sys, "agent", "status")).out).toContain(
+      "target boat: can't run jobs now: Boat refused the key in `CI_BOAT_KEY`\n",
+    );
+  });
+
   it("runs each of its jobs in order, those several need once, and lists the sets", async () => {
     agent = startAgent({ dir: home });
     workflow(CI);

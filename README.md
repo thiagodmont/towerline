@@ -106,7 +106,10 @@ request, and it runs the `github` jobs that can run there for those from forks a
 run with the `instabox` CLI's sign-in, the box given none of your credentials) with `{"targets": ["github",
 "instabox"]}` in `config.json` ([docs/PLAN.md › Instabox's boxes](docs/PLAN.md#instaboxs-boxes-instabox-tow-27)),
 and `boat` the same way ([Boat](https://boat.dev)'s Linux boxes, with the `boat` CLI's sign-in:
-[docs/PLAN.md › Boat's boxes](docs/PLAN.md#boats-boxes-boat-tow-34)).
+[docs/PLAN.md › Boat's boxes](docs/PLAN.md#boats-boxes-boat-tow-34)). On a machine with no browser, an API key in
+`CI_INSTABOX_KEY` or `CI_BOAT_KEY` stands for the sign-in (`"keys"` in `config.json` names other variables), and
+`towerline agent status` says whether each target is ready, and if not, why and what to do
+([docs/PLAN.md › Providers' keys](docs/PLAN.md#providers-keys-and-what-a-machine-says-of-its-targets-tow-40)).
 `towerline run --on local --job ci/x` runs a job here once whatever targets its settings say (its weight still has to
 fit). A name in `jobs:` that names no job and has no `run:`, or a step to skip that isn't there, is an error. A set
 exits with its first failure's code; a job of it canceled, or leaving the queue, stops it there.

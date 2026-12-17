@@ -35,6 +35,30 @@ describe("the configuration", () => {
     expect(readConfig(paths(dir))).toEqual({ slots: 2, slotsFrom: config(), targets: [] });
   });
 
+  it("takes the variables its providers' keys are in", () => {
+    write('{"keys": {"boat": "MY_BOAT_KEY"}}');
+    expect(readConfig(paths(dir))).toEqual({ slots: 1, slotsFrom: "default", keys: { boat: "MY_BOAT_KEY" } });
+  });
+
+  it("refuses keys it can't follow, never repeating what may be a key", () => {
+    const why = (keys: unknown) => {
+      write(JSON.stringify({ keys }));
+      try {
+        readConfig(paths(dir));
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return "";
+    };
+    expect(why(["boat"])).toContain('such as {"boat": "CI_BOAT_KEY"}');
+    expect(why({ mars: "M" })).toContain("`keys: mars`: no provider with a key is called that (instabox, boat)");
+    expect(why({ github: "G" })).toContain("GitHub's token is in `GH_TOKEN` or `GITHUB_TOKEN`");
+    expect(why({ boat: 5 })).toContain("is the name of the variable");
+    const pasted = why({ instabox: "ibk_abcdef234567" });
+    expect(pasted).toContain("never the key itself");
+    expect(pasted).not.toContain("abcdef");
+  });
+
   it("refuses what it can't follow, saying why", () => {
     const cases: [string, string][] = [
       ["{", "isn't JSON"],

@@ -73,6 +73,15 @@ export const INSTABOX = "instabox";
 /** Boat's boxes (TOW-34). */
 export const BOAT = "boat";
 
+/** The variable each provider's key is in, by name. */
+export type KeyVars = Readonly<Record<string, string>>;
+
+/**
+ * Where a provider's API key is looked for, unless `config.json`'s `keys` names another variable: on a machine with no
+ * browser to sign its CLI in. `github` has its own (`GH_TOKEN`, `GITHUB_TOKEN`).
+ */
+export const KEY_VARS: KeyVars = Object.freeze({ [INSTABOX]: "CI_INSTABOX_KEY", [BOAT]: "CI_BOAT_KEY" });
+
 /** The targets Towerline has: this machine, and the cloud targets a machine may turn on (`src/targets.ts`). */
 export const TARGET_NAMES: readonly string[] = Object.freeze([LOCAL, GITHUB, INSTABOX, BOAT]);
 
@@ -303,6 +312,8 @@ export interface KnownTarget {
   unavailable?: string;
   /** How many jobs a target that runs them itself runs at once (its provider's limit, or its own). */
   room?: number;
+  /** The variable its provider's key comes from, and whether the agent has it (else it uses its CLI's own sign-in). */
+  key?: { variable: string; set: boolean };
 }
 
 /**
@@ -319,6 +330,38 @@ export function roomNotes(
       ? [`\`targets: ${name}: max_jobs\` is ${most}, but \`${name}\` runs ${room} at a time here: ${room} it is`]
       : [];
   });
+}
+
+/**
+ * The agent's targets as they are told here: one with no sign-in whose key is set in this environment (`env`) but not
+ * in the agent's, which started without it, says so, and how it gets it.
+ */
+export function keysHere(
+  known: readonly KnownTarget[],
+  env: Readonly<Record<string, string | undefined>>,
+  launchd: boolean,
+): KnownTarget[] {
+  return known.map((t) => {
+    if (t.unavailable === undefined || t.key === undefined || t.key.set || !env[t.key.variable]?.trim()) return t;
+    const how = launchd
+      ? "launchd starts the agent, without it"
+      : "the agent started without it: `towerline agent restart` gives it";
+    return { ...t, unavailable: `${t.unavailable} (\`${t.key.variable}\` is set here, but ${how})` };
+  });
+}
+
+/**
+ * What a run says of a job's targets that can't run jobs now, while another takes it: it goes on there, and why not
+ * on the one its settings list. (One this machine didn't turn on isn't said: it was never to run there.)
+ */
+export function awayNotes(asked: readonly string[], known: readonly KnownTarget[]): string[] {
+  const here = asked.flatMap((name) => known.find((k) => k.name === name) ?? []);
+  if (here.every((k) => k.unavailable !== undefined)) return [];
+  return here.flatMap((k) =>
+    k.unavailable === undefined
+      ? []
+      : [`warning: \`${k.name}\` is passed over: it can't run jobs now: ${k.unavailable}`],
+  );
 }
 
 /**

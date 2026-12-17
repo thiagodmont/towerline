@@ -32,7 +32,7 @@ export interface CodeHost {
 }
 
 /** Runs a program and says how it ended: its exit code, and what it wrote to stdout. */
-export type Exec = (command: readonly string[]) => Promise<{ code: number; out: string }>;
+export type Exec = (command: readonly string[], input?: string) => Promise<{ code: number; out: string }>;
 
 /**
  * Where programs such as `gh` are looked for besides `PATH`: an agent that launchd started has a short one, without
@@ -48,8 +48,8 @@ const READ_MS = 1000;
 
 /**
  * Runs programs with `path` and the usual folders as `PATH`, never asking anything (no terminal), and stops one that
- * takes longer than `timeoutMs`, with `more` in its environment. A program that isn't there ends with 127, as a shell
- * says.
+ * takes longer than `timeoutMs`, with `more` in its environment and `input`, when given, on its stdin (a key, never an
+ * argument that `ps` shows). A program that isn't there ends with 127, as a shell says.
  */
 export function execWith(
   path: string | undefined = process.env.PATH,
@@ -57,12 +57,12 @@ export function execWith(
   more: Readonly<Record<string, string>> = {},
 ): Exec {
   const PATH = [...(path ?? "").split(":").filter((p) => p !== ""), ...MORE_PATH].join(":");
-  return async (command) => {
+  return async (command, input) => {
     const program = Bun.which(command[0] as string, { PATH });
     if (program === null) return { code: 127, out: "" };
     const proc = Bun.spawn([program, ...command.slice(1)], {
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", ...more },
-      stdin: "ignore",
+      stdin: input === undefined ? "ignore" : new Blob([input]),
       stdout: "pipe",
       stderr: "ignore",
       timeout: timeoutMs,

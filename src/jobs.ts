@@ -20,10 +20,12 @@ import { starter } from "./launchd.ts";
 import { lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import {
+  awayNotes,
   cloudTargetNames,
   type JobRouting,
   jobRouting,
   type KnownTarget,
+  keysHere,
   LOCAL,
   placementProblem,
   roomNotes,
@@ -578,6 +580,7 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
     const here = job.run === undefined || job.targets.includes(LOCAL);
     const problem = here ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length + 2));
+    else if (job.run === undefined) job.notes.push(...awayNotes(job.targets, known));
   }
   return known;
 }
@@ -589,7 +592,9 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
 async function knownTargets(sys: System): Promise<KnownTarget[]> {
   const dir = folder(sys.env, sys.platform, sys.home);
   const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
-  if (info !== undefined) return info.targets ?? [{ name: LOCAL, slots: info.slots }];
+  if (info !== undefined) {
+    return keysHere(info.targets ?? [{ name: LOCAL, slots: info.slots }], sys.env, info.launchd === true);
+  }
   let config: Config | undefined;
   try {
     config = readConfig(paths(dir));
@@ -618,13 +623,21 @@ export async function misplacement(
   const known = await agentTargets(dir, sys);
   if (known === undefined) return undefined;
   const keys = found.command === undefined ? found.jobs.map((job) => job.key) : [found.command];
-  // What its settings ask that a target doesn't give, said once: the target's own limit holds.
-  for (const text of new Set(roomNotes(found.settings.routing.maxJobs, known))) note(text);
+  // Each note once, whatever number of its jobs it is true of.
+  const said = new Set<string>();
+  const once = (text: string) => {
+    if (!said.has(text)) note(text);
+    said.add(text);
+  };
+  // What its settings ask that a target doesn't give: the target's own limit holds.
+  for (const text of roomNotes(found.settings.routing.maxJobs, known)) once(text);
   for (const key of keys) {
     const routing = jobRouting(found.settings.routing, key);
     const targets = options.on === undefined ? routing.targets : [options.on];
     const problem = placementProblem(key, targets, options.weight ?? routing.weight, known);
     if (problem !== undefined) return problem;
+    // A command runs only here, whatever else its targets list.
+    if (found.command === undefined) for (const text of awayNotes(targets, known)) once(text);
     if (lockList([...(options.locks ?? []), ...routing.locks]).length > MAX_LOCKS)
       return `\`${key}\` would name more than ${MAX_LOCKS} locks: its own (${SETTINGS_FILE}) and the run's \`--lock\``;
   }
@@ -635,7 +648,7 @@ export async function misplacement(
 async function agentTargets(dir: string, sys: System): Promise<KnownTarget[] | undefined> {
   try {
     const info = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
-    return info.targets ?? [{ name: LOCAL, slots: info.slots }];
+    return keysHere(info.targets ?? [{ name: LOCAL, slots: info.slots }], sys.env, info.launchd === true);
   } catch {
     return undefined;
   }

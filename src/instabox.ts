@@ -12,7 +12,8 @@ import {
 } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { type Exec, execWith } from "./codehost.ts";
-import { INSTABOX } from "./routing.ts";
+import { type ProviderKey, providerKey, signedOut, unsaid } from "./keys.ts";
+import { INSTABOX, KEY_VARS } from "./routing.ts";
 
 export { INSTABOX };
 
@@ -40,7 +41,11 @@ export function instaboxPath(env: Readonly<Record<string, string | undefined>>):
 }
 
 /** The boxes through the `instabox` CLI: its answers read as JSON (`--json`), its exit codes as it documents them. */
-export function instaboxCli(exec: Exec): Boxes {
+export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.instabox as string, {})): Boxes {
+  const exec: Exec = async (command) => {
+    const said = await given(command);
+    return { ...said, out: unsaid(said.out, key) };
+  };
   const cli = async (args: string[]) => {
     const said = await exec(["instabox", ...args]);
     if (said.code === 127) throw new Error("`instabox` isn't installed");
@@ -50,15 +55,14 @@ export function instaboxCli(exec: Exec): Boxes {
   const failure = (what: string, said: { code: number; out: string }) => {
     const message = (parse(said.out) as { error?: { message?: unknown } } | undefined)?.error?.message;
     const why = typeof message === "string" ? message : `exit ${said.code}`;
-    if (said.code === 3) return new Error(`Instabox refused the sign-in (${why}): \`instabox login\``);
+    if (said.code === 3) return new Error(signedOut("Instabox", "instabox login", key));
     return new Error(`\`instabox ${what}\` failed: ${why}`);
   };
   return {
     async ready() {
       const said = await exec(["instabox", "whoami", "--json"]);
-      if (said.code === 127) return "`instabox` isn't installed (https://instabox.sh)";
-      if (said.code === 3) return "`instabox` isn't signed in (`instabox login`)";
-      return said.code === 0 ? undefined : `\`instabox whoami\` failed (exit ${said.code})`;
+      if (said.code === 127) return "its CLI, `instabox`, isn't installed (https://instabox.sh)";
+      return said.code === 0 ? undefined : failure("whoami", said).message;
     },
     async plan() {
       const said = await cli(["usage", "--json"]);
@@ -158,12 +162,19 @@ export function instaboxTarget({
   env,
   version,
   mirrors,
+  key,
 }: {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
   mirrors: string;
+  key: ProviderKey;
 }): InstaboxTarget {
-  const exec = execWith(instaboxPath(env), CLI_MS, { INSTABOX_NO_UPDATE_CHECK: "1", INSTABOX_QUIET: "1" });
+  const exec = execWith(instaboxPath(env), CLI_MS, {
+    INSTABOX_NO_UPDATE_CHECK: "1",
+    INSTABOX_QUIET: "1",
+    // The CLI's own variable for a key, which comes before its sign-in.
+    ...(key.value === undefined ? {} : { INSTABOX_API_KEY: key.value }),
+  });
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
-  return new InstaboxTarget({ boxes: instaboxCli(exec), commits: mirrorCommits(mirrors, git), version });
+  return new InstaboxTarget({ boxes: instaboxCli(exec, key), commits: mirrorCommits(mirrors, git), version, key });
 }

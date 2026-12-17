@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Git } from "./checkout.ts";
+import type { ProviderKey } from "./keys.ts";
 import {
   type Job,
   type JobRequest,
@@ -75,15 +76,22 @@ export interface Commits {
  * its remote with this machine's own git access, as `git fetch` in the project would. One repository is fetched once
  * at a time.
  */
+/**
+ * What each mirror is doing, by its folder: one thing at a time, whoever asks. Every box target of an agent sends
+ * commits from the same mirrors (two jobs on two providers at once would make one mirror twice).
+ */
+const busy = new Map<string, Promise<unknown>>();
+
 export function mirrorCommits(mirrors: string, git: Git): Commits {
-  const busy = new Map<string, Promise<unknown>>();
+  const mirrorOf = (repo: string) =>
+    join(mirrors, `${createHash("sha256").update(repo).digest("hex").slice(0, 16)}.git`);
   const fails = async (args: readonly string[], cwd: string) => {
     const said = await git(args, cwd);
     if (said.code !== 0)
       throw new Error(`\`git ${args[0]}\` failed: ${said.err.split("\n").at(-1) || `exit ${said.code}`}`);
   };
   const bundle = async (repo: string, commit: string, name: string, into: string) => {
-    const dir = join(mirrors, `${createHash("sha256").update(repo).digest("hex").slice(0, 16)}.git`);
+    const dir = mirrorOf(repo);
     if (!existsSync(join(dir, "HEAD"))) {
       mkdirSync(mirrors, { recursive: true, mode: 0o700 });
       await fails(["init", "-q", "--bare", dir], mirrors);
@@ -105,10 +113,11 @@ export function mirrorCommits(mirrors: string, git: Git): Commits {
   };
   return {
     bundle(repo, commit, name, into) {
-      const after = busy.get(repo) ?? Promise.resolve();
+      const dir = mirrorOf(repo);
+      const after = busy.get(dir) ?? Promise.resolve();
       const mine = after.catch(() => {}).then(() => bundle(repo, commit, name, into));
-      busy.set(repo, mine);
-      void mine.finally(() => busy.get(repo) === mine && busy.delete(repo)).catch(() => {});
+      busy.set(dir, mine);
+      void mine.finally(() => busy.get(dir) === mine && busy.delete(dir)).catch(() => {});
       return mine;
     },
   };
@@ -243,6 +252,8 @@ export interface BoxTargetOptions {
   systems: readonly string[];
   /** Where a job's files are on its box. */
   dir: string;
+  /** Its provider's key, when it can have one from the environment. */
+  key?: ProviderKey;
   boxes: Boxes;
   commits: Commits;
   /** The Towerline release a box installs: this agent's own. */
@@ -284,6 +295,7 @@ export class BoxTarget implements Target {
   readonly name: string;
   readonly runsJobs = true;
   readonly systems: readonly string[];
+  readonly key?: { variable: string; set: boolean };
   readonly #provider: string;
   readonly #dir: string;
   readonly #boxes: Boxes;
@@ -307,6 +319,7 @@ export class BoxTarget implements Target {
     provider,
     systems,
     dir,
+    key,
     boxes,
     commits,
     version,
@@ -322,6 +335,7 @@ export class BoxTarget implements Target {
     this.#provider = provider;
     this.systems = [...systems];
     this.#dir = dir;
+    if (key !== undefined) this.key = { variable: key.variable, set: key.value !== undefined };
     this.#boxes = boxes;
     this.#commits = commits;
     this.#version = version;

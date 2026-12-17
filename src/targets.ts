@@ -1,15 +1,18 @@
-import { BOAT_SYSTEMS, boatTarget } from "./boat.ts";
+import { BOAT_SYSTEMS, boatTarget, signInHome } from "./boat.ts";
 import { GITHUB_SYSTEMS, GitHubTarget, githubApi } from "./github.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
+import { providerKey } from "./keys.ts";
 import type { Target } from "./model.ts";
 import { paths } from "./paths.ts";
-import { BOAT, GITHUB, INSTABOX } from "./routing.ts";
+import { BOAT, GITHUB, INSTABOX, type KeyVars } from "./routing.ts";
 
 /** What an agent makes its targets for: its environment, its version, and Towerline's folder. */
 export interface ForAgent {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
   dir: string;
+  /** The variable each provider's key is in (`keyVars`). */
+  keys: KeyVars;
 }
 
 /** A kind of cloud target an agent may have (`TOWERLINE_TARGETS` names it): what it is, before one is made. */
@@ -31,11 +34,15 @@ export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.f
   },
   [INSTABOX]: {
     systems: INSTABOX_SYSTEMS,
-    make: ({ env, version, dir }) => instaboxTarget({ env, version, mirrors: paths(dir).mirrors }),
+    make: ({ env, version, dir, keys }) =>
+      instaboxTarget({ env, version, mirrors: paths(dir).mirrors, key: providerKey(keys[INSTABOX] as string, env) }),
   },
   [BOAT]: {
     systems: BOAT_SYSTEMS,
-    make: ({ env, version, dir }) => boatTarget({ env, version, mirrors: paths(dir).mirrors }),
+    make: ({ env, version, dir, keys }) => {
+      const { mirrors, boat } = paths(dir);
+      return boatTarget({ env, version, mirrors, home: signInHome(boat), key: providerKey(keys[BOAT] as string, env) });
+    },
   },
 });
 

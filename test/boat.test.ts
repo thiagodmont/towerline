@@ -18,6 +18,8 @@ import type { Job } from "../src/model.ts";
 
 const notFound = { code: "not_found", error: "not found (404)", event: "error", status: 404 };
 
+const unauthorized = { code: "unauthorized", error: "not signed in", event: "error", status: 401 };
+
 /** A CLI that answers by its command's first words, and keeps what it was asked. */
 function fake(answers: Record<string, { code: number; out?: unknown }>) {
   const asked: string[][] = [];
@@ -35,11 +37,41 @@ function fake(answers: Record<string, { code: number; out?: unknown }>) {
 describe("the boat CLI", () => {
   it("says whether boxes can be made: installed, and signed in", async () => {
     expect(await fake({ limits: { code: 0, out: {} } }).boxes.ready()).toBeUndefined();
-    expect(await fake({ limits: { code: 127 } }).boxes.ready()).toContain("`boat` isn't installed");
-    expect(await fake({ limits: { code: 1, out: { error: "not signed in", event: "error" } } }).boxes.ready()).toBe(
-      "`boat` can't be asked (`boat login`?): not signed in",
+    expect(await fake({ limits: { code: 127 } }).boxes.ready()).toBe(
+      "its CLI, `boat`, isn't installed (https://boat.dev)",
     );
-    expect(await fake({ limits: { code: 1 } }).boxes.ready()).toBe("`boat` can't be asked (`boat login`?): exit 1");
+    expect(await fake({ limits: { code: 1, out: unauthorized } }).boxes.ready()).toBe(
+      "it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`",
+    );
+    expect(await fake({ limits: { code: 1 } }).boxes.ready()).toBe("`boat limits` failed: exit 1");
+  });
+
+  it("signs in with a key once, again when it was refused, and says what is wrong with it", async () => {
+    const key = { variable: "CI_BOAT_KEY", value: "k3y" };
+    const refused = "Boat refused the key in `CI_BOAT_KEY`: it is mistyped, revoked or expired";
+    const answers: Record<string, { code: number; out?: unknown }> = { login: { code: 0 }, limits: { code: 0 } };
+    const asked: [string, string | undefined][] = [];
+    const boxes = boatCli(async (command, input) => {
+      asked.push([command.slice(1).join(" "), input]);
+      const { code, out } = answers[command[1] as string] as { code: number; out?: unknown };
+      return { code, out: out === undefined ? "" : JSON.stringify(out) };
+    }, key);
+    expect(await boxes.ready()).toBeUndefined();
+    expect(await boxes.ready()).toBeUndefined();
+    const signIn: [string, string] = ["login --key-stdin --json", "k3y\n"];
+    expect(asked).toEqual([signIn, ["limits --json", undefined], ["limits --json", undefined]]);
+    // Revoked while the agent runs: said, and signed in with again at the next check.
+    answers.limits = { code: 1, out: unauthorized };
+    expect(await boxes.ready()).toBe(refused);
+    asked.length = 0;
+    answers.login = { code: 1, out: unauthorized };
+    expect(await boxes.ready()).toBe(refused);
+    expect(asked).toEqual([signIn]);
+    // Not the key's fault: what `boat` said, without the key.
+    answers.login = { code: 1, out: { error: "can't send k3y: offline", event: "error" } };
+    expect(await boxes.ready()).toBe("`boat login` failed: can't send …: offline");
+    answers.login = { code: 127 };
+    expect(await boxes.ready()).toContain("isn't installed");
   });
 
   it("says how many boxes its plan runs at once", async () => {
@@ -260,7 +292,13 @@ describe("the Boat target", () => {
   });
 
   it("is made for an agent with `boat` that never updates itself", () => {
-    const made = boatTarget({ env: { PATH: "/bin", HOME: "/h" }, version: "1", mirrors: "/tmp/mirrors" });
+    const made = boatTarget({
+      env: { PATH: "/bin", HOME: "/h" },
+      version: "1",
+      mirrors: "/nowhere/mirrors",
+      home: "/nowhere/boat",
+      key: { variable: "CI_BOAT_KEY" },
+    });
     expect(made.name).toBe(BOAT);
     expect(made.unavailable()).toBe("not checked yet");
   });

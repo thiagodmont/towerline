@@ -60,9 +60,20 @@ describe("the instabox CLI", () => {
 
   it("says whether boxes can be made: installed, and signed in", async () => {
     expect(await fake({ whoami: { code: 0, out: {} } }).boxes.ready()).toBeUndefined();
-    expect(await fake({ whoami: { code: 127 } }).boxes.ready()).toContain("`instabox` isn't installed");
-    expect(await fake({ whoami: { code: 3 } }).boxes.ready()).toBe("`instabox` isn't signed in (`instabox login`)");
-    expect(await fake({ whoami: { code: 1 } }).boxes.ready()).toBe("`instabox whoami` failed (exit 1)");
+    expect(await fake({ whoami: { code: 127 } }).boxes.ready()).toBe(
+      "its CLI, `instabox`, isn't installed (https://instabox.sh)",
+    );
+    expect(await fake({ whoami: { code: 3 } }).boxes.ready()).toBe(
+      "it isn't signed in: set `CI_INSTABOX_KEY` to its API key where the agent starts, or run `instabox login`",
+    );
+    const key = { variable: "CI_INSTABOX_KEY", value: "k3y" };
+    const keyed = instaboxCli(async () => ({ code: 3, out: JSON.stringify(error("unauthorized", "no k3y")) }), key);
+    expect(await keyed.ready()).toBe(
+      "Instabox refused the key in `CI_INSTABOX_KEY`: it is mistyped, revoked or expired",
+    );
+    const down = instaboxCli(async () => ({ code: 1, out: JSON.stringify(error("down", "k3y: down")) }), key);
+    expect(await down.ready()).toBe("`instabox whoami` failed: …: down");
+    expect(await fake({ whoami: { code: 1 } }).boxes.ready()).toBe("`instabox whoami` failed: exit 1");
   });
 
   it("says how many boxes its plan runs at once", async () => {
@@ -99,7 +110,7 @@ describe("the instabox CLI", () => {
     ).rejects.toThrow("`instabox create` failed: one box at a time");
     await expect(
       fake({ create: { code: 3, out: error("unauthorized", "expired") } }).boxes.create("a", "j", "1h"),
-    ).rejects.toThrow("Instabox refused the sign-in (expired): `instabox login`");
+    ).rejects.toThrow("it isn't signed in: set `CI_INSTABOX_KEY`");
     await expect(fake({ create: { code: 127 } }).boxes.create("a", "j", "1h")).rejects.toThrow("isn't installed");
     await expect(fake({ create: { code: 1, out: "not json" } }).boxes.create("a", "j", "1h")).rejects.toThrow(
       "failed: exit 1",
@@ -253,6 +264,14 @@ describe("the commits sent to a box", () => {
     await expect(commits.bundle(join(dir, "nowhere"), first, "job/j3", dir)).rejects.toThrow("`git fetch` failed");
     // One that failed doesn't hold up the next.
     expect(await commits.bundle(origin, first, "job/j4", mkdtempSync(join(dir, "into-")))).toBe(true);
+    // Two targets (two providers' jobs at once) send from the same mirrors, the first time too: one at a time.
+    const fresh = join(dir, "fresh");
+    const two = await Promise.all(
+      ["j5", "j6"].map((id) =>
+        mirrorCommits(fresh, git).bundle(origin, first, `job/${id}`, mkdtempSync(join(dir, "into-"))),
+      ),
+    );
+    expect(two).toEqual([true, true]);
     // A mirror that can't be made.
     writeFileSync(join(dir, "file"), "");
     await expect(mirrorCommits(join(dir, "file"), git).bundle(origin, first, "x", dir)).rejects.toThrow();

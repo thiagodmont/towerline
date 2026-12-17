@@ -46,6 +46,8 @@ export interface Paths {
   checkouts: string;
   /** The repositories cloud targets send a job's commit from (`instabox`), each fetched from its remote, by URL. */
   mirrors: string;
+  /** The homes `boat` runs in when the agent has its key: its sign-in, apart from the user's own (`signInHome`). */
+  boat: string;
   /** What the background runs of `run --detach` say. */
   detachedLog: string;
   /** The heads the agent saw of the watched branches (`watch:`). */
@@ -66,6 +68,7 @@ export function paths(dir: string): Paths {
     menubarLock: join(dir, "menubar.lock"),
     checkouts: join(dir, "checkouts"),
     mirrors: join(dir, "mirrors"),
+    boat: join(dir, "boat"),
     detachedLog: join(dir, "detached.log"),
     watched: join(dir, "watched.json"),
   };
