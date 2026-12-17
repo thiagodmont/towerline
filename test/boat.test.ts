@@ -154,7 +154,7 @@ describe("the boat CLI", () => {
   it("runs a script there, its own exit code told from the CLI's", async () => {
     const { boxes, asked } = fake({ exec: { code: 3, out: { exitCode: 3, stdout: "done\n" } } });
     expect(await boxes.run("bx_1", "echo done")).toEqual({ code: 3, out: "done\n" });
-    expect(asked[0]).toEqual(["boat", "exec", "bx_1", "--timeout", "60", "--", "echo done", "--json"]);
+    expect(asked[0]).toEqual(["boat", "exec", "bx_1", "--timeout", "60", "--json", "--", "echo done"]);
     expect(await fake({ exec: { code: 0, out: { exitCode: 0 } } }).boxes.run("bx_1", "true")).toEqual({
       code: 0,
       out: "",
@@ -168,7 +168,7 @@ describe("the boat CLI", () => {
   it("starts a command in the background", async () => {
     const { boxes, asked } = fake({ exec: { code: 0, out: { pid: 7, success: true } } });
     await boxes.start("bx_1", "bash job.sh");
-    expect(asked[0]).toEqual(["boat", "exec", "bx_1", "--detach", "--", "bash job.sh", "--json"]);
+    expect(asked[0]).toEqual(["boat", "exec", "bx_1", "--detach", "--json", "--", "bash job.sh"]);
     await expect(fake({ exec: { code: 1, out: notFound } }).boxes.start("bx_1", "x")).rejects.toBeInstanceOf(NoBox);
     await expect(fake({ exec: { code: 1 } }).boxes.start("bx_1", "x")).rejects.toThrow(
       "`boat exec --detach` failed: exit 1",
@@ -253,6 +253,7 @@ describe("the Boat target", () => {
     } as unknown as Job;
     const started = await target.start(job);
     expect(await target.status({ ...job, remote: started.remote } as Job)).toEqual({ state: "running" });
+    // Made with its lifetime, kept once its files are there, and not again within the minute.
     expect(lifetimes).toEqual([BOAT_LIFETIME, BOAT_LIFETIME]);
     expect(BOAT_LIFETIME).toBe("10m");
     expect(BOAT_DIR).toBe("/home/user/towerline");

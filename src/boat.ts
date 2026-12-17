@@ -75,7 +75,9 @@ function labels(box: unknown): Record<string, unknown> {
  */
 export function boatCli(exec: Exec): Boxes {
   const cli = async (args: string[]) => {
-    const said = await exec(["boat", ...args, "--json"]);
+    // `--json` is boat's own: before a command's `--`, which ends boat's flags.
+    const end = args.includes("--") ? args.indexOf("--") : args.length;
+    const said = await exec(["boat", ...args.slice(0, end), "--json", ...args.slice(end)]);
     if (said.code === 127) throw new Error("`boat` isn't installed");
     return said;
   };

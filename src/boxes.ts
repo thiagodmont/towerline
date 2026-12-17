@@ -395,6 +395,8 @@ export class BoxTarget implements Target {
       }
       try {
         await this.#boxes.push(box, staged, this.#dir);
+        // A box that lives only as long as it is kept is kept once its files are there (a large commit takes a while).
+        await this.#keep(box, job.id);
         await this.#boxes.start(box, `bash ${this.#dir}/job.sh`);
       } catch (error) {
         await this.#remove(box, job.id).catch(() => {});
