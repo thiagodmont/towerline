@@ -292,3 +292,15 @@ describe("the store", () => {
     store.close();
   });
 });
+
+describe("a commit's jobs", () => {
+  it("are known by commit and repository, a canceled one not counted", () => {
+    const store = new Store(":memory:", fixedClock());
+    expect(store.hasCommit("abc", "r")).toBe(false);
+    const job = store.add({ ...request, commit: "abc", repo: "r" });
+    expect(store.hasCommit("abc", "r")).toBe(true);
+    expect(store.hasCommit("abc", "other")).toBe(false);
+    store.end(job.id, "canceled");
+    expect(store.hasCommit("abc", "r")).toBe(false);
+  });
+});

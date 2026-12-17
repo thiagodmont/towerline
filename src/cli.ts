@@ -175,6 +175,8 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
       dir,
       targets,
       launchd: sys.env[LAUNCHD_ENV] === "1",
+      // The watched branches' new commits run as a `towerline run --detach` of this program.
+      branches: { self: sys.self, env: sys.env },
       // A compiled binary is watched for an upgrade; Bun running the source isn't (it changes as it's worked on).
       ...(sys.self.length === 1 ? { watch: { program: sys.self[0] as string } } : {}),
     });

@@ -284,6 +284,41 @@ two runs are of one line of work. A replaced run says so and exits as a canceled
 shows no notification, since nothing failed. A job that reports posts `error: replaced by a newer run` on its commit.
 Its job and the newer one are told apart in history (TOW-16) by `replacedBy`.
 
+## Watched branches
+
+A merge happens on the code host, so no hook here sees it, and a CI that ran on every push to `main` is gone once
+the jobs run here (TOW-38). `watch:` in `.towerline/towerline.yml` says which branches the agent checks, each with the
+set a new commit there runs:
+
+```yaml
+watch:
+  main: pre-push # a new commit on origin's main: the set pre-push, for it
+```
+
+- **Which repositories.** Those the agent's background runs have checkouts of: making one says the repository's
+  folder and the project beside it (`checkouts/<project>-<hash>/repository.json`). Which of their branches: what the
+  working tree's settings watch.
+- **How it knows.** Every 2 minutes, and as it starts, it asks the repository's `origin` for each branch's head
+  (`git ls-remote`), with the user's own git access: any code host. What it can't ask (no network) is asked again on
+  the next look.
+- **What runs.** A head it hasn't seen whose commit no job here ran (a push from this machine queued its own): its
+  commit is fetched (by its id: `origin/<branch>` and `FETCH_HEAD` don't move), and the set its own settings name for
+  the branch runs as the pre-push hook's would, `towerline run --detach --report --replace --set <set> --commit
+  <head> --branch <branch> --repo <origin>`, of the project its checkouts are of: in the queue, in history, and its
+  statuses on the commit where Towerline knows the code host (GitHub). A head whose settings don't watch the branch
+  any more runs nothing.
+- **The newest only.** A look sees the branch's head, not each commit that came: after a sleep, three merges run
+  once, for the last. `--replace` cancels an older head's jobs still waiting; those running go on.
+- **The first head seen** is kept, not run: the agent checks what changes once it watches, not what was there before
+  (a restart, too, starts from what it kept: `watched.json` in Towerline's folder). A head it couldn't queue (no
+  agent to take it, a fetch that failed) is tried again on the next look.
+- **The agent's environment.** A watched head's jobs get what the agent was started with (`HOME`, `PATH`, the
+  locale), not a shell's or a hook's: what they need besides goes in their settings (`env:`), as on any target.
+- **While an agent runs.** It is the agent's: a machine asleep or without one checks nothing, and catches up with the
+  newest head when it is back. Every machine that watches a branch runs it: a team watches from one.
+- **Only the repository's own branches**: a watched branch's commits run here, with this machine's access, as the
+  team's own pushes do.
+
 ## Locks
 
 More than one slot helps only when the jobs can run side by side, and some can't. Two jobs may use one port, one

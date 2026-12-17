@@ -46,6 +46,8 @@ export interface Paths {
   checkouts: string;
   /** What the background runs of `run --detach` say. */
   detachedLog: string;
+  /** The heads the agent saw of the watched branches (`watch:`). */
+  watched: string;
 }
 
 export function paths(dir: string): Paths {
@@ -62,6 +64,7 @@ export function paths(dir: string): Paths {
     menubarLock: join(dir, "menubar.lock"),
     checkouts: join(dir, "checkouts"),
     detachedLog: join(dir, "detached.log"),
+    watched: join(dir, "watched.json"),
   };
 }
 
@@ -89,7 +92,7 @@ export function ownFolder(p: Paths): void {
     );
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
-  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config]);
+  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config, p.watched]);
 }
 
 /** Checks that each of `files` there is a file of the user's, and not a link: it may be opened. */

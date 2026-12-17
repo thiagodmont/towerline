@@ -160,9 +160,10 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const problems = sources.flatMap((s) => s.problems);
   const settings = readSettings(root);
   const sets = typeof settings === "string" ? {} : settings.routing.sets;
+  const watch = typeof settings === "string" ? {} : (settings.watch ?? {});
   if (json) {
     const listed = found.map((j) => ({ ...j, runsHere: runsHereNow(j) }));
-    io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, problems })}\n`);
+    io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, problems })}\n`);
   } else {
     for (const problem of problems) io.err(`towerline jobs: ${problem}\n`);
     if (found.length === 0 && problems.length === 0) {
@@ -172,6 +173,9 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
     }
     listJobs(found, io);
     for (const [name, keys] of Object.entries(sets)) io.out(`set ${name}: ${keys.join(", ")}\n`);
+    for (const [branch, set] of Object.entries(watch)) {
+      io.out(`watch ${branch}: its new commits run the set ${set} (while the agent runs)\n`);
+    }
   }
   return problems.length > 0 ? 1 : 0;
 }

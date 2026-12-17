@@ -97,10 +97,21 @@ export interface Settings {
   pullRequests?: "forks" | "all";
   /** The dispatcher's file in `.github/workflows` (`dispatcher:`): what GitHub's machines run a job with. */
   dispatcher?: string;
+  /**
+   * The branches of the repository's `origin` the agent watches (`watch:`), each with the set it runs for a new commit
+   * there that no job here ran: a merge on the code host, a push from elsewhere (docs/PLAN.md › Watched branches).
+   */
+  watch?: Record<string, string>;
 }
 
 /** A project's settings when it has none. */
 export const NO_SETTINGS: Settings = { actions: {}, routing: { defaults: {}, jobs: {}, sets: {} } };
+
+/**
+ * A branch's name as `watch:` takes it: git's rules (`git check-ref-format --branch`) for names of letters, digits,
+ * `_`, `-`, `.` and `/`: no part empty, starting with `.` or ending with `.lock`, no `..`, not ending with `.` or `/`.
+ */
+export const BRANCH = /^(?!.*\.\.)(?!.*\/\/)(?!.*(^|\/)\.)(?!.*\.lock(\/|$))(?!.*[./]$)[\w.][\w./-]*$/;
 
 /** The settings of the project at `root`: none when it has no file; what is wrong with them, by key. */
 export function readSettings(root: string, files: Files = treeFiles(root)): Settings | string {
@@ -114,10 +125,10 @@ export function readSettings(root: string, files: Files = treeFiles(root)): Sett
   }
   if (said === null || said === undefined) return NO_SETTINGS;
   if (typeof said !== "object" || Array.isArray(said)) return `${SETTINGS_FILE}: settings are a mapping of keys`;
-  const { actions, defaults, jobs, sets, pull_requests, dispatcher, ...rest } = said as Record<string, unknown>;
+  const { actions, defaults, jobs, sets, pull_requests, dispatcher, watch, ...rest } = said as Record<string, unknown>;
   const unknown = Object.keys(rest);
   if (unknown.length > 0) {
-    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`, \`sets\`, \`pull_requests\`, \`dispatcher\`)`;
+    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`, \`sets\`, \`pull_requests\`, \`dispatcher\`, \`watch\`)`;
   }
   if (dispatcher !== undefined && (typeof dispatcher !== "string" || !DISPATCHER.test(dispatcher))) {
     return `${SETTINGS_FILE}: \`dispatcher\` is a file's name in .github/workflows (\`ci.yml\`)`;
@@ -129,10 +140,38 @@ export function readSettings(root: string, files: Files = treeFiles(root)): Sett
   if (typeof table === "string") return `${SETTINGS_FILE}: ${table}`;
   const routing = parseRouting(defaults, jobs, sets);
   if (typeof routing === "string") return `${SETTINGS_FILE}: ${routing}`;
+  const watched = parseWatch(watch, routing.sets);
+  if (typeof watched === "string") return `${SETTINGS_FILE}: ${watched}`;
   return {
     actions: table,
     routing,
+    ...(Object.keys(watched).length === 0 ? {} : { watch: watched }),
     ...(pull_requests === undefined ? {} : { pullRequests: pull_requests }),
     ...(dispatcher === undefined ? {} : { dispatcher: dispatcher as string }),
   };
+}
+
+/** `watch:` as the settings give it: a branch's name to a set's of `sets:`, checked; or what is wrong. */
+function parseWatch(
+  watch: unknown,
+  sets: Readonly<Record<string, readonly string[]>>,
+): Record<string, string> | string {
+  if (watch === undefined || watch === null) return {};
+  if (typeof watch !== "object" || Array.isArray(watch)) {
+    return "`watch:` maps a branch (`main`) to the set its new commits run (`pre-push`)";
+  }
+  const watched: [string, string][] = [];
+  for (const [branch, set] of Object.entries(watch)) {
+    if (!BRANCH.test(branch)) return `\`watch: ${branch}\`: not a branch's name`;
+    if (typeof set !== "string" || !Object.hasOwn(sets, set)) {
+      return `\`watch: ${branch}\`: names a set of \`sets:\` (${
+        Object.keys(sets)
+          .map((s) => `\`${s}\``)
+          .join(", ") || "none"
+      })`;
+    }
+    watched.push([branch, set]);
+  }
+  // As data, whatever the branch is called (`__proto__` too).
+  return Object.fromEntries(watched);
 }

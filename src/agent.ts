@@ -14,6 +14,7 @@ import { MoveRefused, Store } from "./store.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 import { lsView } from "./views.ts";
+import { WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
 
 /** How long a stopping agent waits for the pull request lookups still going. */
 const LOOKUP_GRACE_MS = 2000;
@@ -55,6 +56,11 @@ export interface AgentOptions {
   followMs?: number;
   /** How often those targets are asked whether they can run jobs, in milliseconds. */
   checkTargetsMs?: number;
+  /**
+   * The watched branches (`watch:` in a project's settings): how to start Towerline again, for the runs of their new
+   * commits, and how often their heads are asked after (`WATCH_MS`). None watched without it.
+   */
+  branches?: Pick<WatcherOptions, "self" | "env" | "git" | "start"> & { everyMs?: number };
 }
 
 /**
@@ -162,6 +168,7 @@ export function startAgent({
   targets,
   followMs,
   checkTargetsMs,
+  branches,
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -337,6 +344,25 @@ export function startAgent({
     pruning = setInterval(prune, PRUNE_EVERY_MS);
     pruning.unref?.();
     load.start();
+    // The watched branches: looked at now, which keeps their heads (a first look runs nothing), then on a timer. Not
+    // while the agent leaves: the runs a look starts would be refused.
+    let branchLooks: ReturnType<typeof setInterval> | undefined;
+    if (branches !== undefined) {
+      const { everyMs = WATCH_MS, ...rest } = branches;
+      const watcher = new Watcher({
+        dir,
+        ...rest,
+        ranCommit: (commit, repo) => !closed && opened.hasCommit(commit, repo),
+        say: (line) => console.error(`towerline agent: ${line}`),
+      });
+      const look = () => {
+        if (stopping || leaving !== undefined) return;
+        void watcher.pass();
+      };
+      look();
+      branchLooks = setInterval(look, everyMs);
+      branchLooks.unref?.();
+    }
     return {
       socket: p.socket,
       queue,
@@ -346,6 +372,7 @@ export function startAgent({
         stopping = true;
         clearInterval(check);
         clearInterval(pruning);
+        clearInterval(branchLooks);
         load.stop();
         watching?.stop();
         await queue.close();
