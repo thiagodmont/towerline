@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -95,8 +104,10 @@ describe("watch: in the settings", () => {
 
   it("maps a branch to a set of sets:", () => {
     expect(readSettings(root)).toMatchObject({ watch: { main: "pre-push" } });
-    write("sets:\n  pre-push: []\nwatch:\n");
-    expect(readSettings(root)).not.toHaveProperty("watch");
+    write("jobs:\n  a/b: { run: x }\nsets:\n  pre-push: [a/b]\nwatch:\n");
+    const none = readSettings(root);
+    expect(typeof none).toBe("object");
+    expect(none).not.toHaveProperty("watch");
   });
 
   it("takes git's branch names, as data, and only a set the settings have", () => {
@@ -415,7 +426,12 @@ describe("the agent", () => {
     });
     for (let i = 0; i < 100 && !posted.includes(`${merged} towerline/checks/x success`); i++) await Bun.sleep(50);
     expect(posted).toContain(`${merged} towerline/checks/x success`);
-    expect(existsSync(paths(home).checkouts)).toBe(true);
+    // It ran in a checkout of the commit, which says the repository it is of.
+    const ranIn = readdirSync(paths(home).checkouts).filter((f) =>
+      existsSync(join(paths(home).checkouts, f, "1", "checked")),
+    );
+    expect(ranIn).toHaveLength(1);
+    expect(repositories(paths(home).checkouts)).toContainEqual({ project: "web", root: realpathSync(root) });
     expect(readFileSync(paths(home).watched, "utf8")).toContain(merged);
   }, 30_000);
 });

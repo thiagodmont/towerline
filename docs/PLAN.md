@@ -312,6 +312,8 @@ watch:
 - **The first head seen** is kept, not run: the agent checks what changes once it watches, not what was there before
   (a restart, too, starts from what it kept: `watched.json` in Towerline's folder). A head it couldn't queue (no
   agent to take it, a fetch that failed) is tried again on the next look.
+- **The agent's environment.** A watched head's jobs get what the agent was started with (`HOME`, `PATH`, the
+  locale), not a shell's or a hook's: what they need besides goes in their settings (`env:`), as on any target.
 - **While an agent runs.** It is the agent's: a machine asleep or without one checks nothing, and catches up with the
   newest head when it is back. Every machine that watches a branch runs it: a team watches from one.
 - **Only the repository's own branches**: a watched branch's commits run here, with this machine's access, as the
