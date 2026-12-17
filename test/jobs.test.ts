@@ -1123,7 +1123,7 @@ describe("a workflow job on a target that runs it itself", () => {
       "on: push\njobs:\n  os:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n    runs-on: ${{ matrix.os }}\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 24\n      - run: echo\n",
       "m.yml",
     );
-    settings("defaults: { targets: [cloud] }\n");
+    settings("defaults: { targets: [cloud] }\ndispatcher: ci.yml\n");
     const { sys } = machine();
     const ran = towerline(sys, "run", "--job", "m/os");
     const success = { state: "passed" as const, exitCode: 0, result: { result: "success", outputs: {} } };
@@ -1138,6 +1138,8 @@ describe("a workflow job on a target that runs it itself", () => {
     ]);
     // With the tools its steps set up, by name: each target installs them its own way.
     expect(target.started[0]?.steps?.tools).toEqual({ node: { version: "24" } });
+    // And the project's dispatcher, which its settings name.
+    expect(target.started[0]?.steps?.dispatcher).toBe("ci.yml");
   });
 
   it("needs no room on this machine's disk when it runs only elsewhere", async () => {

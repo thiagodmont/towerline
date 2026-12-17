@@ -81,6 +81,9 @@ async function blob(
   return code === 0 ? out : { err: err.trim() || `git exited ${code}` };
 }
 
+/** A workflow file's name, as `.github/workflows` has it. */
+export const DISPATCHER = /^[\w.-]+\.ya?ml$/;
+
 /** What `.towerline/towerline.yml` says. */
 export interface Settings {
   /** The project's own action table, over Towerline's (`ACTIONS`). */
@@ -92,6 +95,8 @@ export interface Settings {
    * `forks` (from forks and bots, whose pushes no hook here saw: the default) or `all`.
    */
   pullRequests?: "forks" | "all";
+  /** The dispatcher's file in `.github/workflows` (`dispatcher:`): what GitHub's machines run a job with. */
+  dispatcher?: string;
 }
 
 /** A project's settings when it has none. */
@@ -109,10 +114,13 @@ export function readSettings(root: string, files: Files = treeFiles(root)): Sett
   }
   if (said === null || said === undefined) return NO_SETTINGS;
   if (typeof said !== "object" || Array.isArray(said)) return `${SETTINGS_FILE}: settings are a mapping of keys`;
-  const { actions, defaults, jobs, sets, pull_requests, ...rest } = said as Record<string, unknown>;
+  const { actions, defaults, jobs, sets, pull_requests, dispatcher, ...rest } = said as Record<string, unknown>;
   const unknown = Object.keys(rest);
   if (unknown.length > 0) {
-    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`, \`sets\`, \`pull_requests\`)`;
+    return `${SETTINGS_FILE}: unknown key \`${unknown[0]}\` (\`actions\`, \`defaults\`, \`jobs\`, \`sets\`, \`pull_requests\`, \`dispatcher\`)`;
+  }
+  if (dispatcher !== undefined && (typeof dispatcher !== "string" || !DISPATCHER.test(dispatcher))) {
+    return `${SETTINGS_FILE}: \`dispatcher\` is a file's name in .github/workflows (\`ci.yml\`)`;
   }
   if (pull_requests !== undefined && pull_requests !== "forks" && pull_requests !== "all") {
     return `${SETTINGS_FILE}: \`pull_requests\` is \`forks\` (from forks and bots) or \`all\``;
@@ -121,5 +129,10 @@ export function readSettings(root: string, files: Files = treeFiles(root)): Sett
   if (typeof table === "string") return `${SETTINGS_FILE}: ${table}`;
   const routing = parseRouting(defaults, jobs, sets);
   if (typeof routing === "string") return `${SETTINGS_FILE}: ${routing}`;
-  return { actions: table, routing, ...(pull_requests === undefined ? {} : { pullRequests: pull_requests }) };
+  return {
+    actions: table,
+    routing,
+    ...(pull_requests === undefined ? {} : { pullRequests: pull_requests }),
+    ...(dispatcher === undefined ? {} : { dispatcher: dispatcher as string }),
+  };
 }

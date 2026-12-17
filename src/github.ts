@@ -234,7 +234,9 @@ export class GitHubTarget implements Target {
     // GitHub takes at most 65,535 characters of inputs in all.
     const size = Object.values(inputs).reduce((n, v) => n + v.length, 0);
     if (size > 65_000) throw new Error(`its spec is too long for GitHub's inputs (${size} characters)`);
-    const answer = await this.#api.request("POST", `repos/${slug}/actions/workflows/${this.#workflow}/dispatches`, {
+    // The project's dispatcher (towerline.yml's `dispatcher:`), else Towerline's own name for it.
+    const workflow = steps.dispatcher ?? this.#workflow;
+    const answer = await this.#api.request("POST", `repos/${slug}/actions/workflows/${workflow}/dispatches`, {
       ref,
       inputs,
       return_run_details: true,
@@ -253,12 +255,12 @@ export class GitHubTarget implements Target {
     }
     if (answer.status === 404) {
       throw new Error(
-        `${slug} has no .github/workflows/${this.#workflow} on ${ref}, or this login can't start it: copy Towerline's dispatcher there (docs/PLAN.md › Cloud targets)`,
+        `${slug} has no .github/workflows/${workflow} on ${ref}, or this login can't start it: copy Towerline's dispatcher there (docs/PLAN.md › Cloud targets)`,
       );
     }
     if (answer.status === 422) {
       throw new Error(
-        `GitHub refused its inputs (${message(answer)}): ${slug}'s .github/workflows/${this.#workflow} may be older than this Towerline's`,
+        `GitHub refused its inputs (${message(answer)}): ${slug}'s .github/workflows/${workflow} may be older than this Towerline's`,
       );
     }
     throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);

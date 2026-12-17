@@ -90,6 +90,8 @@ export interface Steps {
    * hook holds its push, so its commit isn't there, and won't be while it waits.
    */
   pushed?: boolean;
+  /** The workflow in `.github/workflows` that runs it on GitHub's machines, when it isn't `towerline.yml`. */
+  dispatcher?: string;
 }
 
 /** A job's run at the provider of a target that runs it itself: its id there, and its page when it has one. */

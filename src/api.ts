@@ -1,6 +1,7 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
 import { type Job, type JobRequest, type JobState, lockList, type Steps, type Usage } from "./model.ts";
 import type { KnownTarget } from "./routing.ts";
+import { DISPATCHER } from "./settings.ts";
 
 /**
  * The agent's API version: every path starts with `/v{API}`. A change that breaks a client gets a new version, and
@@ -124,7 +125,7 @@ export function parseRequest(body: unknown): JobRequest | string {
   }
   if (b.locks !== undefined && !isStrings(b.locks)) return "`locks` is a list of strings";
   if (b.steps !== undefined && !isSteps(b.steps)) {
-    return "`steps` is `{spec, runsOn, tools?, pushed?}`: an object, a list of strings, objects of strings by tool, and true or false";
+    return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?}`: an object, a list of strings, objects of strings by tool, true or false, and a workflow file's name";
   }
   if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
     return "a job that reports its status needs a `commit` and a `repo`";
@@ -194,6 +195,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function isSteps(value: unknown): value is Steps {
   if (!isObject(value) || !isObject(value.spec) || !isStrings(value.runsOn)) return false;
   if (value.pushed !== undefined && typeof value.pushed !== "boolean") return false;
+  if (value.dispatcher !== undefined && (typeof value.dispatcher !== "string" || !DISPATCHER.test(value.dispatcher))) {
+    return false;
+  }
   const { tools } = value;
   if (tools === undefined) return true;
   return (

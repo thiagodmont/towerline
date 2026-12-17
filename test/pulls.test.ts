@@ -283,6 +283,8 @@ jobs:
   });
 
   it("says what is wrong instead: its settings, its workflows, the event", async () => {
+    project("dispatcher: ../x.yml\n");
+    expect(await planPull(repo, machine(), fork)).toContain("`dispatcher` is a file's name in .github/workflows");
     project("pull_requests: some\n");
     expect(await planPull(repo, machine(), fork)).toContain(
       "`pull_requests` is `forks` (from forks and bots) or `all`",
