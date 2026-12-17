@@ -1199,7 +1199,10 @@ export async function madeFor(
     return code === 0 && out !== "" ? out : undefined;
   };
   const [commit, head] = await Promise.all([
-    options.commit ?? git("rev-parse", "HEAD"),
+    // A commit the run names, by its full id when git knows it (`--commit 4e3f386`): a code host takes only that.
+    options.commit === undefined
+      ? git("rev-parse", "HEAD")
+      : git("rev-parse", "--verify", "--quiet", `${options.commit}^{commit}`).then((full) => full ?? options.commit),
     options.branch === undefined || options.repo === undefined ? git("rev-parse", "--abbrev-ref", "HEAD") : undefined,
   ]);
   const branch = options.branch ?? (head === "HEAD" ? undefined : head);
@@ -1236,12 +1239,24 @@ export async function hasChanges(sys: Pick<System, "env" | "cwd">): Promise<bool
 }
 
 /**
- * Whether a commit is on a remote already: a branch of one (as this repository last heard) contains it. A commit
- * being pushed (the pre-push hook's) isn't yet.
+ * Whether a commit is on the remote its run is for already: a branch of it (as this repository last heard) contains
+ * it. That remote is the branch's (`madeFor`'s), else `origin`. A commit being pushed (the pre-push hook's) isn't yet.
  */
-export async function isPushed(commit: string, sys: Pick<System, "env" | "cwd">): Promise<boolean> {
-  const { code, out } = await gitWith(sys.env)(
-    ["--no-optional-locks", "branch", "--remotes", "--contains", commit, "--format=%(refname)"],
+export async function isPushed(commit: string, sys: Pick<System, "env" | "cwd">, branch?: string): Promise<boolean> {
+  const git = gitWith(sys.env);
+  const said = branch === undefined ? undefined : await git(["config", `branch.${branch}.remote`], sys.cwd);
+  const remote = said !== undefined && said.code === 0 && said.out.trim() !== "" ? said.out.trim() : "origin";
+  const { code, out } = await git(
+    [
+      "--no-optional-locks",
+      "branch",
+      "--remotes",
+      "--contains",
+      commit,
+      "--list",
+      `${remote}/*`,
+      "--format=%(refname)",
+    ],
     sys.cwd,
   );
   return code === 0 && out.trim() !== "";

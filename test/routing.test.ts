@@ -206,6 +206,15 @@ describe("a project's routing", () => {
     expect(placementProblem("ci/a", ["local"], 3, known)).toBe(
       "ci/a: its weight, 3, is more than any of its targets takes (local: 2 slots)",
     );
+    // One that can't run jobs now takes none: the room is the others'.
+    const away = [
+      { name: "local", slots: 2 },
+      { name: "cloud", unavailable: "logged out" },
+    ];
+    expect(placementProblem("ci/a", ["local", "cloud"], 3, away)).toBe(
+      "ci/a: its weight, 3, is more than any of its targets takes (local: 2 slots)",
+    );
+    expect(placementProblem("ci/a", ["cloud"], 1, away)).toBe("ci/a: `cloud` can't run jobs now: logged out");
   });
 
   it("skips a step by its id or its name", () => {

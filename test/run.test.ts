@@ -25,6 +25,7 @@ import {
   describe as behind,
   DETACHED_ENV,
   duration,
+  isPushed,
   MIN_FREE_BYTES,
   parseRun,
   projectOf,
@@ -313,15 +314,28 @@ describe("towerline run", () => {
       pr: { number: 12, url: "https://github.com/acme/web/pull/12" },
     });
     expect(asked).toEqual(["fix/login"]);
+    // A commit the run names by its start is kept by its full id, which a code host takes.
+    const full = git("rev-parse", "HEAD");
+    expect((await towerline(sys, "--commit", full.slice(0, 7), "--", "true")).code).toBe(0);
+    expect(agent.queue.list().at(-1)?.commit).toBe(full);
+    // Whether it is pushed: on the remote its branch's run is for, as this repository last heard.
+    expect(await isPushed(full, sys, "fix/login")).toBe(false);
+    git("update-ref", "refs/remotes/upstream/main", full);
+    expect(await isPushed(full, sys, "fix/login")).toBe(false);
+    git("config", "branch.fix/login.remote", "upstream");
+    expect(await isPushed(full, sys, "fix/login")).toBe(true);
+    git("update-ref", "refs/remotes/origin/main", full);
+    expect(await isPushed(full, sys)).toBe(true);
+    git("config", "--unset", "branch.fix/login.remote");
     // A branch the run names pushes to its own remote, whatever is checked out.
     git("remote", "add", "fork", "git@github.com:me/web.git");
     git("config", "branch.feature.remote", "fork");
     expect((await towerline(sys, "--branch", "feature", "--pr", "5", "--", "true")).code).toBe(0);
-    expect(agent.queue.list()[1]).toMatchObject({ branch: "feature", repo: "git@github.com:me/web.git" });
+    expect(agent.queue.list()[2]).toMatchObject({ branch: "feature", repo: "git@github.com:me/web.git" });
     // A detached head has no branch; what the run says wins, and its pull request isn't looked for.
     git("checkout", "-q", "--detach");
     expect((await towerline(sys, "--pr", "3", "--", "true")).code).toBe(0);
-    const detached = agent.queue.list()[2];
+    const detached = agent.queue.list()[3];
     expect(detached).not.toHaveProperty("branch");
     expect(detached?.pr).toEqual({ number: 3, url: "https://github.com/acme/web/pull/3" });
     expect(asked).toEqual(["fix/login"]);
@@ -329,10 +343,10 @@ describe("towerline run", () => {
     expect(agent.queue.list()[0]).not.toHaveProperty("dirty");
     writeFileSync(join(repo, "a.txt"), "one");
     expect((await towerline(sys, "--", "true")).code).toBe(0);
-    expect(agent.queue.list()[3]).not.toHaveProperty("dirty");
+    expect(agent.queue.list()[4]).not.toHaveProperty("dirty");
     git("add", "a.txt");
     expect((await towerline(sys, "--", "true")).code).toBe(0);
-    expect(agent.queue.list()[4]).toMatchObject({ dirty: true });
+    expect(agent.queue.list()[5]).toMatchObject({ dirty: true });
   });
 
   it("says nothing of what it runs for outside a git repository, but what the run says", async () => {

@@ -383,7 +383,8 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
   const github = await githubContext(workflow, options, at);
   const inputs = dispatchInputs(workflow);
   // Whether its commit is pushed: a target that runs a commit needs it there (a run in a pre-push hook holds it back).
-  const pushed = typeof github.sha === "string" && github.sha !== "" && (await isPushed(github.sha, at));
+  const branch = typeof github.ref_name === "string" && github.ref_name !== "" ? github.ref_name : undefined;
+  const pushed = typeof github.sha === "string" && github.sha !== "" && (await isPushed(github.sha, at, branch));
   // The systems each target runs: each matrix entry goes where its runs-on is run.
   const known = await agentTargets(dir, sys);
   const systemsOfTarget = (name: string) => known?.find((k) => k.name === name)?.systems;

@@ -11,7 +11,7 @@ import {
   parseAnswer,
   readable,
 } from "../src/github.ts";
-import type { Job, JobRequest } from "../src/model.ts";
+import type { Job, JobRequest, Target } from "../src/model.ts";
 import { Queue } from "../src/queue.ts";
 import { Store } from "../src/store.ts";
 
@@ -168,6 +168,7 @@ describe("GitHub's API", () => {
     expect(seen[0]?.url).toBe("https://api.github.com/repos/a/b/x");
     expect(seen[0]?.init.body).toBe('{"ref":"main"}');
     expect((seen[0]?.init.headers as Record<string, string>).Authorization).toBe("Bearer t0ken");
+    expect((seen[0]?.init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
     expect(await api.ready()).toBeUndefined();
     expect(await api.ready()).toBe("GitHub refused the token in `GH_TOKEN` (401)");
     // With a token in the environment, over HTTPS; without, through `gh` (neither asked here).
@@ -218,7 +219,7 @@ describe("the GitHub target", () => {
       [`GET repos/acme/web/commits/${COMMIT}`]: [{ status: 422, body: "{}" }, ok({ sha: COMMIT })],
       ...STARTED,
     });
-    expect(await github.start(job())).toEqual({
+    expect(await github.start(job({ background: true }))).toEqual({
       log: null,
       remote: { id: "77", url: "https://github.com/acme/web/actions/runs/77" },
     });
@@ -243,9 +244,14 @@ describe("the GitHub target", () => {
 
   it("cancels a job whose commit never reaches GitHub: its push didn't happen", async () => {
     const { github } = target({ ...RELEASED, ...REPO }, { pushWaitMs: 20_000, pushPollMs: 5000 });
-    const started = github.start(job());
+    const started = github.start(job({ background: true }));
     expect(started).rejects.toThrow("its commit never reached GitHub: the push didn't happen");
     await started.catch((error: unknown) => expect((error as Error).constructor.name).toBe("StartCanceled"));
+    // A run in the foreground was pushed before it ran: not there, it went elsewhere, and fails at once.
+    const { github: here, asked } = target({ ...RELEASED, ...REPO }, { pushWaitMs: 20_000 });
+    expect(here.start(job())).rejects.toThrow("its commit isn't on GitHub (acme/web): pushed to another remote?");
+    await Bun.sleep(1);
+    expect(asked.filter((a) => a.path.includes("/commits/"))).toHaveLength(1);
   });
 
   it("says why it couldn't start one", async () => {
@@ -260,6 +266,14 @@ describe("the GitHub target", () => {
     expect(await fails({ ...REPO, ...PUSHED })).toBe(
       "Towerline 1.2.3 isn't released: GitHub's machines install a released Towerline, the agent's version",
     );
+    // A release GitHub couldn't say is there isn't taken as there.
+    expect(
+      await fails({
+        ...REPO,
+        ...PUSHED,
+        "GET repos/thiagodmont/towerline/releases/tags/v1.2.3": { status: 503, body: "" },
+      }),
+    ).toBe("GitHub answered 503: no message");
     expect(await fails(ready)).toBe(
       "acme/web has no .github/workflows/towerline.yml on main, or this login can't start it: copy Towerline's dispatcher there (docs/PLAN.md › Cloud targets)",
     );
@@ -342,6 +356,22 @@ describe("the GitHub target", () => {
     expect(await github.logs(started)).toBeNull();
   });
 
+  it("fails a run that passed without saying how its steps ended, and asks again when GitHub fails to say", async () => {
+    const { github } = target({
+      "GET repos/acme/web/actions/runs/77": ok({ status: "completed", conclusion: "success" }),
+      "GET repos/acme/web/actions/runs/77/jobs": ok({ jobs: [{ id: 9 }] }),
+      "GET repos/acme/web/actions/jobs/9/logs": { status: 200, body: "no result line\n" },
+      "GET repos/acme/web/actions/runs/78": ok({ status: "completed", conclusion: "success" }),
+      "GET repos/acme/web/actions/runs/78/jobs": ok({ jobs: [{ id: 10 }] }),
+      "GET repos/acme/web/actions/jobs/10/logs": { status: 500, body: "" },
+      "GET repos/acme/web/actions/runs/79": ok({ status: "completed", conclusion: "success" }),
+      "GET repos/acme/web/actions/runs/79/jobs": { status: 502, body: "" },
+    });
+    expect(await github.status(job({ remote: { id: "77" } }))).toEqual({ state: "failed", exitCode: null });
+    expect(github.status(job({ id: "j2", remote: { id: "78" } }))).rejects.toThrow("GitHub answered 500");
+    expect(github.status(job({ id: "j3", remote: { id: "79" } }))).rejects.toThrow("GitHub answered 502");
+  });
+
   it("says a run GitHub doesn't know is lost, a canceled one canceled, and an answer it can't read", async () => {
     const { github } = target({
       "GET repos/acme/web/actions/runs/78": ok({ status: "completed", conclusion: "cancelled" }),
@@ -399,6 +429,35 @@ describe("the GitHub target", () => {
     });
     await q.close();
     await refused.close();
+  });
+
+  it("takes the jobs that wait for it once a check says it can run them again", async () => {
+    let why: string | undefined;
+    let started = 0;
+    const cloud: Target = {
+      name: "cloud",
+      runsJobs: true,
+      unavailable: () => why,
+      check: async () => {
+        why = undefined;
+      },
+      fits: () => true,
+      hasRoom: () => true,
+      start: async () => {
+        started++;
+        return { log: null, remote: { id: "1" } };
+      },
+      status: async () => ({ state: "running" }),
+      logs: async () => null,
+      cancel: async () => {},
+    };
+    const q = new Queue(new Store(":memory:"), { targets: [cloud], followMs: 60_000, checkMs: 5 });
+    q.submit({ ...request, targets: ["cloud"] }, () => {});
+    // Away before the pass that would have started it.
+    why = "logged out";
+    for (let i = 0; i < 500 && started === 0; i++) await Bun.sleep(2);
+    expect(started).toBe(1);
+    await q.close();
   });
 });
 
