@@ -48,8 +48,9 @@ concurrency:
 jobs:
   job:
     if: github.event_name == 'workflow_dispatch'
-    # On a pull request it is skipped, and has no inputs: its check is then "dispatched job", not the expression.
-    name: ${{ inputs.name || 'dispatched job' }}
+    # Plain: GitHub shows the name of a job it skips (this one, on a pull request) as written, expressions unevaluated.
+    # The run's name says which job it is.
+    name: dispatched job
     runs-on: ${{ fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     env:
       TOOLS: ${{ inputs.tools || '{}' }}
@@ -220,7 +221,8 @@ jobs:
       fail-fast: false
       matrix:
         cell: ${{ fromJSON(needs.plan.outputs.cells) }}
-    name: pull request (${{ matrix.cell.id }})
+    # Plain, as `job`'s: skipped when the plan runs nothing here. GitHub adds the matrix entry to it.
+    name: pull request
     runs-on: ${{ matrix.cell.runs-on }}
     timeout-minutes: 120
     defaults:
