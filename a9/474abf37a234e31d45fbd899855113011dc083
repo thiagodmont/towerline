@@ -1,0 +1,24 @@
+src/workflows.ts
+  s_e3e3edcd6b45d4::t_ad6fdc4c7b8db5 393
+test/pulls.test.ts
+  s_e3e3edcd6b45d4::t_ad6fdc4c7b8db5 177
+  s_e3e3edcd6b45d4::t_dddbae8bd5581a 195,219-220,222-223
+src/pulls.ts
+  s_e3e3edcd6b45d4::t_ad6fdc4c7b8db5 41-42,74,118-126,147,175,183,194,207-209,287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a9474abf37a234e31d45fbd899855113011dc083",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
