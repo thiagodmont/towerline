@@ -73,6 +73,23 @@ describe("the API's bodies", () => {
       "dirty",
     );
     expect(parseRequest({ project: "p", name: "n", command: ["a"], dirty: "yes" })).toBe("`dirty` is true or false");
+    // A workflow job's recipe, for a target that runs it itself.
+    const steps = { spec: { job: "test" }, runsOn: ["ubuntu-latest"], tools: { "actions/setup-node": { v: "24" } } };
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], steps })).toMatchObject({ steps });
+    const { tools: _, ...bare } = steps;
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: bare })).toMatchObject({ steps: bare });
+    const wrongSteps =
+      "`steps` is `{spec, runsOn, tools?}`: an object, a list of strings, and objects of strings by action";
+    for (const wrong of [
+      [],
+      { ...steps, spec: [] },
+      { ...steps, runsOn: "ubuntu-latest" },
+      { ...steps, tools: { "actions/setup-node": { v: 24 } } },
+      { ...steps, tools: { "actions/setup-node": "24" } },
+      { ...steps, tools: [] },
+    ]) {
+      expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: wrong })).toBe(wrongSteps);
+    }
     expect(
       parseRequest({ project: "p", name: "n", command: ["a"], report: true, commit: "c", repo: "r" }),
     ).toMatchObject({ report: true });

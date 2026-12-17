@@ -21,7 +21,7 @@ import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.
 import { githubContext, jobPlan, jobsOf, misplacement, queuesMore, runJobs } from "./jobs.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
-import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Usage } from "./model.ts";
+import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import { LOCAL, SET_NAME, TARGET_VAR } from "./routing.ts";
@@ -110,6 +110,11 @@ export interface Options {
    * there. Stopped already (the set heard a stop signal, `signal`), a job isn't queued.
    */
   stopped?: Stopped;
+  /**
+   * A workflow job's: its recipe, for a target that runs it itself (`JobRequest.steps`), and the file its result goes
+   * to when one did (what its step runner writes here).
+   */
+  steps?: { request: Steps; result: string };
   command: string[];
 }
 
@@ -492,7 +497,9 @@ export async function runHere(
     io.err(`towerline run: ${why[0]}\n`);
     return why[1];
   }
-  const full = diskFull(sys);
+  // Checked again before the command runs here; a job that runs only elsewhere needs no room here.
+  const onlyElsewhere = options.steps !== undefined && !(options.targets ?? [options.on ?? LOCAL]).includes(LOCAL);
+  const full = onlyElsewhere ? undefined : diskFull(sys);
   if (full !== undefined) {
     io.err(`towerline run: ${full}\n`);
     return RUN_EXIT.failed;
@@ -536,6 +543,10 @@ export async function runHere(
     ...(background === undefined ? {} : { background: true }),
     ...(options.replace === undefined ? {} : { replace: options.replace }),
     ...(options.locks === undefined ? {} : { locks: options.locks }),
+    // Only for a target that may run it itself: on this machine, its run runs it.
+    ...(options.steps === undefined || (options.targets ?? [options.on ?? LOCAL]).every((t) => t === LOCAL)
+      ? {}
+      : { steps: options.steps.request }),
   };
   if (options.replace !== undefined && (request.branch === undefined || request.repo === undefined)) {
     io.err(
@@ -585,7 +596,11 @@ export async function runHere(
           : `towerline run: replaced while it waited by a newer run of this job (${held.replacedBy})\n`,
       );
       return 128 + signo("SIGTERM");
+    case "unstarted":
+      io.err(`towerline run: ${held.why}\n`);
+      return RUN_EXIT.failed;
     case "started":
+      if (held.remote) return followThere(held, options, io, sys);
       // The command run is the one given here and checked above: the agent only gives the slot.
       if (background === undefined) return runHeld(held, command, dir, sys, io, options.log === true, options.stopped);
       return runHeld(held, command, dir, sys, io, true, options.stopped, (job) => checkoutFor(job, sys, dir));
@@ -629,7 +644,17 @@ function title(job: Pick<Job, "project" | "name">): string {
 }
 
 type Held =
-  | { kind: "started"; job: Job; token: string; abort: AbortController; rest: AsyncGenerator<Event, void> }
+  /** It has its slot; with `remote`, its target runs it, and the run waits for its end. */
+  | {
+      kind: "started";
+      job: Job;
+      token: string;
+      abort: AbortController;
+      rest: AsyncGenerator<Event, void>;
+      remote: boolean;
+    }
+  /** Its target couldn't start it: it ended (failed) before it started, and why. */
+  | { kind: "unstarted"; why: string }
   | { kind: "refused"; why: string }
   | { kind: "lost"; why: string }
   /** The agent queued it without the locks it names: one from before locks, which would run it without them. */
@@ -744,7 +769,12 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System, queue
       }
       if (event.event === "started") {
         if (since !== undefined) io.err(`towerline run: got a slot after ${duration(Date.now() - since)}\n`);
-        return { kind: "started", job: event.job, token, abort, rest: stream };
+        return { kind: "started", job: event.job, token, abort, rest: stream, remote: event.remote === true };
+      }
+      // Ended before it started: its target couldn't start it. Never asked again: it may have started there.
+      if (event.event === "ended") {
+        abort.abort();
+        return { kind: "unstarted", why: event.why ?? `it ended ${event.job.state} before it started` };
       }
     }
     return { kind: "lost", why: "its stream ended" };
@@ -754,6 +784,95 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System, queue
   } finally {
     off();
   }
+}
+
+/**
+ * Waits for the end of a job its target runs itself, then shows its log and keeps its result (`steps`). Its exit code
+ * is the job's. A stop signal leaves: the agent stops the job there.
+ */
+async function followThere(
+  held: Extract<Held, { kind: "started" }>,
+  options: Options,
+  io: Io,
+  sys: System,
+): Promise<number> {
+  const { job } = held;
+  io.err(`towerline run: it runs on \`${job.target}\`${job.remote?.url ? `: ${job.remote.url}` : ""}\n`);
+  let left: StopSignal | undefined;
+  const off = sys.onSignal((signal) => {
+    left = signal;
+    held.abort.abort();
+  });
+  let ended: Extract<Event, { event: "ended" }> | undefined;
+  try {
+    for (let next = await held.rest.next(); !next.done; next = await held.rest.next()) {
+      const event = next.value;
+      if (event.event === "cancel") {
+        if (options.stopped) options.stopped.yes = true;
+        io.err(
+          event.replacedBy === undefined
+            ? `towerline run: canceled (\`towerline cancel\`): stopping it on \`${job.target}\`\n`
+            : `towerline run: replaced by a newer run of this job (${event.replacedBy}): stopping it on \`${job.target}\`\n`,
+        );
+      }
+      if (event.event === "ended") {
+        ended = event;
+        break;
+      }
+    }
+  } catch {
+    // Left (a stop signal), or the agent went away: said below.
+  } finally {
+    off();
+    held.abort.abort();
+  }
+  if (left !== undefined) {
+    if (options.stopped) options.stopped.yes = true;
+    io.err(`towerline run: stopped (${left}): the agent stops it on \`${job.target}\`\n`);
+    return 128 + signo(left);
+  }
+  if (ended === undefined) {
+    io.err(`towerline run: the agent went away: its job on \`${job.target}\` is lost\n`);
+    return RUN_EXIT.failed;
+  }
+  const done = ended.job;
+  // Its log, when its target had one: what its command said there.
+  if (done.log !== null && existsSync(done.log)) io.out(readFileSync(done.log, "utf8"));
+  if (ended.why !== undefined) io.err(`towerline run: ${ended.why}\n`);
+  if (options.steps !== undefined && isStepsResult(ended.result)) {
+    writeFileSync(options.steps.result, JSON.stringify(ended.result), { mode: 0o600 });
+  } else if (options.steps !== undefined && (done.state === "passed" || done.state === "failed")) {
+    // It ran, but how its steps ended didn't come back: its outputs are unknown, so it can't have passed.
+    io.err(`towerline run: \`${job.target}\` didn't say how its steps ended: it counts as failed\n`);
+    if (done.state === "passed") return RUN_EXIT.failed;
+  }
+  switch (done.state) {
+    case "passed":
+      return 0;
+    case "canceled":
+      if (options.stopped) options.stopped.yes = true;
+      io.err(`towerline run: canceled on \`${job.target}\`\n`);
+      return 128 + signo("SIGTERM");
+    case "failed":
+      return done.exitCode !== null && done.exitCode !== 0 ? done.exitCode : RUN_EXIT.failed;
+    default:
+      io.err(`towerline run: its job on \`${job.target}\` is ${done.state}\n`);
+      return RUN_EXIT.failed;
+  }
+}
+
+/** Whether a target's word on a workflow job is what its step runner writes: `{ result, outputs }`. */
+function isStepsResult(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const { result, outputs } = value as { result?: unknown; outputs?: unknown };
+  return (
+    typeof result === "string" &&
+    ["success", "failure", "cancelled", "skipped"].includes(result) &&
+    typeof outputs === "object" &&
+    outputs !== null &&
+    !Array.isArray(outputs) &&
+    Object.values(outputs).every((v) => typeof v === "string")
+  );
 }
 
 /** Runs the command of a job that has its slot, then reports how it ended. Its exit code is the run's. */

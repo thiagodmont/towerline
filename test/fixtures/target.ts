@@ -1,0 +1,92 @@
+import type { Job, Started, Status, Target } from "../../src/model.ts";
+
+/**
+ * A target that runs its jobs itself, as a cloud provider's would, held by the test: it says each job runs until the
+ * test ends it (`end`), and keeps what it was asked.
+ */
+export class FakeTarget implements Target {
+  readonly runsJobs = true;
+  readonly name: string;
+  /** How many weight-1 jobs it runs at once. */
+  readonly room: number;
+  /** The jobs it started, in order. */
+  readonly started: Job[] = [];
+  /** The ids of the jobs it was asked to stop, in order. */
+  readonly canceled: string[] = [];
+  /** Each job's log, as it gives it once the job ended. */
+  readonly logsOf = new Map<string, string>();
+  /** What a start throws, when it fails. */
+  startError: Error | undefined;
+  /** What asking after a job throws, when it fails. */
+  statusError: Error | undefined;
+  /** What a cancel throws, when it fails. */
+  cancelError: Error | undefined;
+  /** What reading a log throws, when it fails. */
+  logsError: Error | undefined;
+  /** What asking after a job waits for first: a target that doesn't answer until the test lets it. */
+  statusHold: Promise<void> | undefined;
+  /** What reading a log waits for first: a log that never comes, until the test lets it. */
+  logsHold: Promise<void> | undefined;
+  /** What a start waits for first: a start that hangs until the test lets it go. */
+  hold: Promise<void> | undefined;
+  /** Whether a start says where its job runs (`remote`): a target that doesn't is broken. */
+  saysWhere = true;
+  readonly #statuses = new Map<string, Status>();
+
+  constructor(name = "cloud", room = 2) {
+    this.name = name;
+    this.room = room;
+  }
+
+  fits(job: Pick<Job, "weight">): boolean {
+    return job.weight <= this.room;
+  }
+
+  hasRoom(job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean {
+    return running.reduce((used, j) => used + j.weight, 0) + job.weight <= this.room;
+  }
+
+  async start(job: Job): Promise<Started> {
+    await this.hold;
+    if (this.startError !== undefined) throw this.startError;
+    // As a provider would: no more than its room at once.
+    const running = this.started.filter((j) => this.#statuses.get(j.id)?.state === "running");
+    if (!this.hasRoom(job, running)) throw new Error(`no room for job \`${job.id}\``);
+    this.started.push(job);
+    this.#statuses.set(job.id, { state: "running" });
+    return {
+      log: null,
+      ...(this.saysWhere ? { remote: { id: `run-${job.id}`, url: `https://cloud.example/runs/${job.id}` } } : {}),
+    };
+  }
+
+  async status(job: Job): Promise<Status> {
+    await this.statusHold;
+    if (this.statusError !== undefined) throw this.statusError;
+    return this.#statuses.get(job.id) ?? { state: "lost", exitCode: null };
+  }
+
+  async logs(job: Job): Promise<string | null> {
+    await this.logsHold;
+    if (this.logsError !== undefined) throw this.logsError;
+    return this.logsOf.get(job.id) ?? null;
+  }
+
+  async cancel(job: Job): Promise<void> {
+    this.canceled.push(job.id);
+    if (this.cancelError !== undefined) throw this.cancelError;
+    if (this.#statuses.get(job.id)?.state === "running")
+      this.#statuses.set(job.id, { state: "canceled", exitCode: 143 });
+  }
+
+  /** Ends a job it runs, as its provider would say. */
+  end(id: string, status: Exclude<Status, { state: "running" }>, log?: string): void {
+    this.#statuses.set(id, status);
+    if (log !== undefined) this.logsOf.set(id, log);
+  }
+
+  /** Forgets a job, as a provider that lost it would. */
+  forget(id: string): void {
+    this.#statuses.delete(id);
+  }
+}

@@ -10,10 +10,11 @@ import { AgentClient, events } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
-import { MIN_FREE_BYTES, parseRun, runHere } from "../src/run.ts";
+import { MIN_FREE_BYTES, parseRun, RUN_EXIT, runHere } from "../src/run.ts";
 import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
+import { FakeTarget } from "./fixtures/target.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 let home: string;
@@ -404,7 +405,9 @@ jobs:
     expect(text.code).toBe(0);
     // Keys padded to the longest, `more/after-lenient`.
     const line = (key: string, said: string) => `${key.padEnd(18)}  ${said}\n`;
-    expect(text.out).toContain(line("more/split", "doesn't run here (its targets don't have `local`) · on cloud"));
+    expect(text.out).toContain(
+      line("more/split", "can't run here: no target is called `cloud` (there are: local) · on cloud"),
+    );
     // With no agent, this machine's targets: `local`, with the slots its config.json says (1).
     expect(text.out).toContain(
       line("more/lenient", "can't run here: no target is called `cloud` (there are: local) · on local, cloud"),
@@ -497,11 +500,10 @@ jobs:
     ]);
     const away = await towerline(sys, "run", "--job", "more/split");
     expect(away.code).toBe(2);
-    expect(away.err).toContain(
-      "more/split doesn't run on this machine (its targets in .towerline/towerline.yml are cloud)",
-    );
+    // A workflow job goes to any target the agent has: this one has none called so.
+    expect(away.err).toContain("more/split: no target is called `cloud` (there are: local)");
     expect((await towerline(sys, "run", "--job", "more/where", "--on", "cloud")).err).toContain(
-      "more/where doesn't run on this machine (--on cloud)",
+      "more/where: no target is called `cloud` (there are: local)",
     );
     expect((await towerline(sys, "run", "--on", "local", "--job", "more/split")).code).toBe(0);
     expect(agent.queue.list().at(-1)).toMatchObject({
@@ -936,5 +938,233 @@ describe("towerline run --detach --job", () => {
       err: expect.stringContaining("`--report` needs the commit and its repository"),
     });
     expect(agent.queue.list()).toEqual([]);
+  });
+});
+
+describe("a workflow job on a target that runs it itself", () => {
+  const settings = (text: string) => writeFileSync(join(repo, ".towerline", "towerline.yml"), text);
+  const ON_CLOUD = "jobs:\n  ci/changes: { targets: [cloud] }\n  ci/broken: { targets: [cloud] }\n";
+
+  /** A run whose stderr can be waited on as it says it (`said`), and its end (`done`). */
+  function live(sys: System, ...args: string[]) {
+    const out = { out: "", err: "" };
+    const code = cli(args, { out: (t) => (out.out += t), err: (t) => (out.err += t) }, sys);
+    return {
+      done: code.then((c) => ({ code: c, ...out })),
+      async said(text: string) {
+        for (let i = 0; i < 1000 && !out.err.includes(text); i++) await Bun.sleep(5);
+        expect(out.err).toContain(text);
+      },
+    };
+  }
+
+  /** Waits until the target has started `n` jobs. */
+  async function started(target: FakeTarget, n = 1) {
+    for (let i = 0; i < 1000 && target.started.length < n; i++) await Bun.sleep(5);
+    return target.started[n - 1] as NonNullable<(typeof target.started)[number]>;
+  }
+
+  it("is started there with its recipe, and its run shows its log and hands its outputs on", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "ci/test");
+    const there = await started(target);
+    expect(there.name).toBe("ci/changes");
+    const spec = there.steps?.spec as { job: string; github: Record<string, unknown>; result?: string };
+    expect(spec.job).toBe("changes");
+    // Nothing of this machine's goes there: not its folder, its user, nor where the result goes here.
+    expect(spec.github).toMatchObject({ workspace: "", actor: "", event_name: "workflow_dispatch" });
+    expect(spec.result).toBeUndefined();
+    expect(there.steps?.runsOn).toEqual(["ubuntu-latest"]);
+    target.end(
+      there.id,
+      { state: "passed", exitCode: 0, result: { result: "success", outputs: { code: "yes" } } },
+      "the log there\n",
+    );
+    const done = await ran;
+    expect(done.code).toBe(0);
+    expect(done.out).toContain("the log there\n");
+    expect(done.err).toContain(`towerline run: it runs on \`cloud\`: https://cloud.example/runs/${there.id}\n`);
+    // The entries it was needed by ran here, with its outputs.
+    expect(readFileSync(join(repo, "ran-1"), "utf8")).toBe("workflow_dispatch yes 0/2\n");
+    expect(agent.queue.list().map((j) => [j.name, j.state, j.target])).toEqual([
+      ["ci/changes", "passed", "cloud"],
+      ["ci/test (1)", "passed", "local"],
+      ["ci/test (2)", "passed", "local"],
+    ]);
+  });
+
+  it("fails as it failed there, and with what Towerline says when it couldn't start", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    target.end(there.id, { state: "failed", exitCode: 4, result: { result: "failure", outputs: {} } });
+    expect((await ran).code).toBe(4);
+    target.startError = new Error("HTTP 401: Bad credentials");
+    const refused = await towerline(sys, "run", "--job", "ci/broken");
+    expect(refused.code).toBe(RUN_EXIT.failed);
+    expect(refused.err).toContain("towerline run: it couldn't start on `cloud`: HTTP 401: Bad credentials\n");
+    expect(agent.queue.list().map((j) => j.state)).toEqual(["failed", "failed"]);
+  });
+
+  it("is stopped there when its run is, and when it is canceled", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys, signal } = machine();
+    const ran = live(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    // Once its run says where it runs, it waits for its end.
+    await ran.said("it runs on `cloud`");
+    signal("SIGINT");
+    const left = await ran.done;
+    expect(left.code).toBe(130);
+    expect(left.err).toContain("towerline run: stopped (SIGINT): the agent stops it on `cloud`\n");
+    for (let i = 0; i < 200 && agent.queue.get(there.id)?.state === "running"; i++) await Bun.sleep(5);
+    expect(target.canceled).toEqual([there.id]);
+    expect(agent.queue.get(there.id)?.state).toBe("canceled");
+    const again = live(sys, "run", "--job", "ci/broken");
+    const next = await started(target, 2);
+    await again.said("it runs on `cloud`");
+    await agent.queue.cancel(next.id);
+    const canceled = await again.done;
+    expect(canceled.code).toBe(143);
+    expect(canceled.err).toContain("towerline run: canceled (`towerline cancel`): stopping it on `cloud`\n");
+    expect(canceled.err).toContain("towerline run: canceled on `cloud`\n");
+  });
+
+  it("is listed as running elsewhere, with its runs-on as labels", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(
+      "on: push\njobs:\n  grouped:\n    runs-on: { group: big, labels: [linux, x64] }\n    steps:\n      - run: echo\n  odd:\n    runs-on: ${{ fromJSON('nope') }}\n    steps:\n      - run: echo\n",
+      "w.yml",
+    );
+    settings("defaults: { targets: [cloud] }\n");
+    const { sys } = machine();
+    const listed = await towerline(sys, "jobs");
+    expect(listed.out).toContain("w/grouped  runs elsewhere · on cloud\n");
+    const ran = towerline(sys, "run", "--job", "w/grouped");
+    expect((await started(target)).steps?.runsOn).toEqual(["linux", "x64"]);
+    target.end((target.started[0] as { id: string }).id, {
+      state: "passed",
+      exitCode: 0,
+      result: { result: "success", outputs: {} },
+    });
+    expect((await ran).code).toBe(0);
+    // One that can't be read fails before it is queued.
+    const odd = await towerline(sys, "run", "--job", "w/odd");
+    expect(odd.code).toBe(1);
+    expect(target.started).toHaveLength(1);
+  });
+
+  it("goes there while it has room, and runs here once it hasn't", async () => {
+    const target = new FakeTarget("cloud", 1);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings("jobs:\n  ci/broken: { targets: [cloud] }\n  ci/test: { targets: [cloud, local] }\n");
+    const { sys } = machine();
+    const full = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    // The target is full: its entries run here, through their run, which writes their result.
+    const ran = await towerline(sys, "run", "--job", "ci/test");
+    expect(ran.code).toBe(0);
+    expect(readFileSync(join(repo, "ran-2"), "utf8")).toBe("workflow_dispatch yes 1/2\n");
+    target.end(there.id, { state: "failed", exitCode: 4, result: { result: "failure", outputs: {} } });
+    expect((await full).code).toBe(4);
+    expect(agent.queue.list().map((j) => [j.name, j.target])).toEqual([
+      ["ci/broken", "cloud"],
+      ["ci/changes", "local"],
+      ["ci/test (1)", "local"],
+      ["ci/test (2)", "local"],
+    ]);
+    // With room, it goes there first.
+    const again = towerline(sys, "run", "--job", "ci/test");
+    const first = await started(target, 2);
+    expect(first.name).toBe("ci/test (1)");
+    target.end(first.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } });
+    const second = await started(target, 3);
+    target.end(second.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } });
+    expect((await again).code).toBe(0);
+  });
+
+  it("fails when it passed there without saying how its steps ended", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    target.end(there.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: { n: 1 } } });
+    const done = await ran;
+    expect(done.code).toBe(RUN_EXIT.failed);
+    expect(done.err).toContain("towerline run: `cloud` didn't say how its steps ended: it counts as failed\n");
+  });
+
+  it("runs every matrix entry there, whatever system each asks for", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(
+      "on: push\njobs:\n  os:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n    runs-on: ${{ matrix.os }}\n    steps:\n      - run: echo\n",
+      "m.yml",
+    );
+    settings("defaults: { targets: [cloud] }\n");
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "m/os");
+    const success = { state: "passed" as const, exitCode: 0, result: { result: "success", outputs: {} } };
+    const first = await started(target);
+    target.end(first.id, success);
+    const second = await started(target, 2);
+    target.end(second.id, success);
+    expect((await ran).code).toBe(0);
+    expect(target.started.map((j) => [j.name, j.steps?.runsOn])).toEqual([
+      ["m/os (ubuntu-latest)", ["ubuntu-latest"]],
+      ["m/os (windows-latest)", ["windows-latest"]],
+    ]);
+  });
+
+  it("needs no room on this machine's disk when it runs only elsewhere", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine({ freeBytes: () => 0 });
+    const ran = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    target.end(there.id, { state: "failed", exitCode: 4, result: { result: "failure", outputs: {} } });
+    expect((await ran).code).toBe(4);
+  });
+
+  it("is stopped there when the agent stops", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine();
+    const ran = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    for (let i = 0; i < 200 && !agent.queue.get(there.id)?.remote; i++) await Bun.sleep(5);
+    await agent.stop();
+    expect(target.canceled).toEqual([there.id]);
+    // Its stream ended without an end: the agent went away.
+    expect((await ran).code).toBe(RUN_EXIT.failed);
+    agent = undefined;
+  });
+
+  it("isn't for a command: those run here", async () => {
+    agent = startAgent({ dir: home, targets: [new FakeTarget()] });
+    const { sys } = machine();
+    const ran = await towerline(sys, "run", "--on", "cloud", "--", "true");
+    expect(ran.code).toBe(2);
+    expect(ran.err).toContain("`cloud` runs workflow jobs only (`towerline run --job`), not a command");
   });
 });
