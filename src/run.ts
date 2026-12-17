@@ -920,7 +920,8 @@ async function runHeld(
           {
             ...on.env,
             TOWERLINE_JOB: held.job.id,
-            [TARGET_VAR]: (held.job.target ?? LOCAL) === LOCAL ? on.env[HERE_VAR] || LOCAL : (held.job.target as string),
+            [TARGET_VAR]:
+              (held.job.target ?? LOCAL) === LOCAL ? on.env[HERE_VAR] || LOCAL : (held.job.target as string),
           },
           on,
           io,

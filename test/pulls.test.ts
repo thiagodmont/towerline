@@ -174,8 +174,10 @@ describe("a pull request's plan", () => {
   it("leaves the repository's own pull requests to their pushes, unless the settings say all", async () => {
     project();
     const plan = await planPull(repo, machine(), own);
-    expect(plan).toMatchObject({ runs: false, cells: [], why: expect.stringContaining("its pushes run its jobs") });
-    if (typeof plan !== "string") expect(summaryOf(plan)).toContain("Its jobs don't run here: the repository's own");
+    if (typeof plan === "string") throw new Error(plan);
+    expect([plan.runs, plan.cells]).toEqual([false, []]);
+    expect(plan.why).toContain("its pushes run its jobs");
+    expect(summaryOf(plan)).toContain("Its jobs don't run here: the repository's own");
     project(`pull_requests: all\n${SETTINGS}`);
     expect(await planPull(repo, machine(), own)).toMatchObject({
       runs: true,
@@ -194,11 +196,11 @@ describe("a pull request's plan", () => {
     expect(await planPull(repo, machine(), { push: {} })).toBe("the event isn't a pull request's");
     // A matrix read from a job it needs: known there only, so its runs-on names no system here, Linux's.
     project(
-      SETTINGS.replace("  checks/lint", "  checks/lint"),
-      `on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    outputs:\n      list: x\n    steps:\n      - run: echo\n  b:\n    needs: a\n    strategy:\n      matrix:\n        n: \${{ fromJSON(needs.a.outputs.list) }}\n    runs-on: \${{ matrix.n }}\n    steps:\n      - run: echo\n`,
+      "defaults: { targets: [local, github] }\n",
+      `on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    outputs:\n      list: x\n    steps:\n      - run: echo\n  b:\n    needs: a\n    strategy:\n      matrix:\n        n: \${{ fromJSON(needs.a.outputs.list) }}\n    runs-on: \${{ matrix.n }}\n    steps:\n      - run: echo\n  c:\n    runs-on: \${{ fromJSON('nope') }}\n    steps:\n      - run: echo\n`,
     );
     const plan = await planPull(repo, machine(), fork);
-    expect(typeof plan === "string" ? plan : plan.jobs).toEqual({ linux: ["ci/a", "ci/b"] });
+    expect(typeof plan === "string" ? plan : plan.jobs).toEqual({ linux: ["ci/a", "ci/b", "ci/c"] });
   });
 });
 
@@ -217,6 +219,12 @@ describe("towerline pull-request", () => {
     // As text, and without GitHub's files.
     const text = await towerline(machine({}, { GITHUB_EVENT_PATH: event(fork) }), "pull-request", "plan");
     expect(text.out).toContain("**macos-latest**: `ci/mac`");
+    expect(text.out).not.toContain("::warning::");
+    // On GitHub, each job not run is a warning on the pull request.
+    const there = machine({}, { GITHUB_EVENT_PATH: event(fork), GITHUB_ACTIONS: "true" });
+    expect((await towerline(there, "pull-request", "plan")).out).toContain(
+      "::warning::ci/local-only: not run on this pull request: its targets (local) don't have `github`",
+    );
   });
 
   it("says how it's used, and what it can't read", async () => {
@@ -261,7 +269,7 @@ describe("towerline pull-request", () => {
     project();
     const own_ = await towerline(machine({}, { GITHUB_EVENT_PATH: event(own) }), "pull-request", "run");
     expect(own_).toMatchObject({ code: 0, err: expect.stringContaining("its jobs don't run here") });
-    project(SETTINGS, CI.replace(/runs-on: ubuntu-latest/g, "runs-on: macos-latest"));
+    project(SETTINGS, CI.replace(/ubuntu-latest/g, "macos-latest"));
     const none = await towerline(
       machine({ platform: "linux" }, { GITHUB_EVENT_PATH: event(fork) }),
       "pull-request",

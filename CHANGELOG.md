@@ -24,6 +24,10 @@ Each release's notes are its section here; the release workflow publishes them.
   push, up to 10 minutes). `TOWERLINE_TARGETS` in the agent's environment names its cloud targets (`github` by
   default, empty for none).
 - A job's status on its commit (`--report`) links to where it runs, once that has a page (its run on GitHub).
+- Pull requests on GitHub's machines: with `pull_request` uncommented in the dispatcher, GitHub starts it for each pull
+  request from a fork or a bot (`pull_requests: all` in towerline.yml for every one), and Towerline runs there the
+  jobs that have `github` in their targets, one machine per system, each after the jobs it needs
+  (`towerline pull-request plan|run`). The others are said as not run, in the run's summary and as warnings.
 
 ## 0.8.0
 

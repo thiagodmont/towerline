@@ -250,6 +250,10 @@ export async function pullRequest(args: readonly string[], io: Io, sys: System):
     if (sys.env.GITHUB_OUTPUT) appendFileSync(sys.env.GITHUB_OUTPUT, `cells=${JSON.stringify(plan.cells)}\n`);
     if (sys.env.GITHUB_STEP_SUMMARY) appendFileSync(sys.env.GITHUB_STEP_SUMMARY, summaryOf(plan));
     io.out(json ? `${JSON.stringify(plan)}\n` : summaryOf(plan));
+    // On GitHub, each job not run is a warning on the pull request too: never a pass it didn't earn.
+    if (!json && sys.env.GITHUB_ACTIONS === "true") {
+      for (const { job, why } of plan.notRun) io.out(`::warning::${job}: not run on this pull request: ${why}\n`);
+    }
     return 0;
   }
   if (!plan.runs) {
