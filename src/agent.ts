@@ -6,7 +6,7 @@ import { readConfig } from "./config.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
-import { type Job, type JobState, STATES } from "./model.ts";
+import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
@@ -49,6 +49,10 @@ export interface AgentOptions {
   hostOf?: (repo: string) => CodeHost | undefined;
   /** The dashboard's port, once asked for: any free one by default. */
   dashboardPort?: number;
+  /** Its targets besides this machine's (`local`): each runs its jobs itself. None by default. */
+  targets?: readonly Target[];
+  /** How often the jobs those targets run are asked after, in milliseconds. */
+  followMs?: number;
 }
 
 /**
@@ -153,6 +157,8 @@ export function startAgent({
   pullRequests = new PullRequests(),
   hostOf,
   dashboardPort = 0,
+  targets,
+  followMs,
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -182,6 +188,8 @@ export function startAgent({
       slots: config.slots,
       load: (from, to) => load.mean(from, to),
       ...(logs === undefined ? {} : { logs }),
+      ...(targets === undefined ? {} : { targets }),
+      ...(followMs === undefined ? {} : { followMs }),
     });
     // The jobs that report their status: posted as they change, from the jobs this start ends on.
     const reporter = new Reporter({

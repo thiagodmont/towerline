@@ -70,6 +70,27 @@ export interface JobRequest {
    * Locks). Sorted, each once; nothing when it names none.
    */
   locks?: readonly string[];
+  /**
+   * A workflow job's recipe, for a target that runs it itself (not `local`): what its step runner runs there
+   * (`towerline steps`), the system it asks for, and the tools to set up first. Nothing for a command.
+   */
+  steps?: Steps;
+}
+
+/** A workflow job as a target other than this machine runs it (`JobRequest.steps`). */
+export interface Steps {
+  /** What `towerline steps` runs: the job, its matrix entry and contexts (`StepsSpec`, without its result's path). */
+  spec: Record<string, unknown>;
+  /** Its `runs-on`: the labels of the system it needs. */
+  runsOn: string[];
+  /** The tools to set up before its steps, by the action that sets each up, with that action's inputs. */
+  tools?: Record<string, Record<string, string>>;
+}
+
+/** A job's run at the provider of a target that runs it itself: its id there, and its page when it has one. */
+export interface Remote {
+  id: string;
+  url?: string;
 }
 
 /** A job, as the queue keeps it. */
@@ -85,6 +106,8 @@ export interface Job extends JobRequest {
   exitCode: number | null;
   /** Where its log is (a file's path, a URL), when its target keeps one. */
   log: string | null;
+  /** Its run at its target's provider, once it started there (a target that runs it itself). */
+  remote?: Remote;
   /** The newer job that replaced it (`replace`), when one did: it ended `canceled`. */
   replacedBy?: string;
   /**
@@ -110,13 +133,18 @@ export interface Usage {
   peakRss: number | null;
 }
 
-/** How a started job is doing, as its target sees it. */
-export type Status = { state: "running" } | { state: EndState; exitCode: number | null };
+/**
+ * How a started job is doing, as its target sees it. An end may say what the job produced (`result`): for a workflow
+ * job, what its step runner wrote (`{ result, outputs }`).
+ */
+export type Status = { state: "running" } | { state: EndState; exitCode: number | null; result?: unknown };
 
 /** What a target says when it starts a job. */
 export interface Started {
   /** Where the job's log will be, when the target keeps one. */
   log: string | null;
+  /** Its run at the provider, for a target that runs it itself. */
+  remote?: Remote;
 }
 
 /**
@@ -130,13 +158,18 @@ export interface Target {
   fits(job: Pick<Job, "weight">): boolean;
   /** Whether it has room for `job` now, while `running` (the jobs it was given that haven't ended) run on it. */
   hasRoom(job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean;
-  /** Starts a job the scheduler gave it. */
+  /**
+   * Whether it runs jobs itself (a provider's machines), rather than handing a slot to the run that asked (`local`):
+   * then the queue starts its jobs, follows them (`status`) and keeps their logs (`logs`).
+   */
+  readonly runsJobs?: boolean;
+  /** Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). */
   start(job: Job): Promise<Started>;
   /** How a job it started is doing. A job it doesn't know is `lost`. */
   status(job: Job): Promise<Status>;
   /** A job's log so far, when it keeps one. */
   logs(job: Job): Promise<string | null>;
-  /** Stops a job it started. Its end comes back through `status`. */
+  /** Stops a job it started (one with its `remote`, for a target that runs it itself). Its end comes back through `status`. */
   cancel(job: Job): Promise<void>;
 }
 
@@ -246,7 +279,12 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
   if (request.targets.length === 0) return "a job needs at least one target";
   if (new Set(request.targets).size !== request.targets.length) return "a job lists a target twice";
   for (const name of request.targets) {
-    if (!targets.some((t) => t.name === name)) return `no target is called \`${name}\``;
+    const target = targets.find((t) => t.name === name);
+    if (target === undefined) return `no target is called \`${name}\``;
+    // A command is its run's to run, here: a target that runs jobs itself takes workflow jobs only.
+    if (target.runsJobs === true && request.steps === undefined) {
+      return `\`${name}\` runs workflow jobs only (\`towerline run --job\`), not a command`;
+    }
   }
   if (!request.targets.some((name) => targets.find((t) => t.name === name)?.fits(request))) {
     return `no target it lists has room for a job of weight ${request.weight}`;

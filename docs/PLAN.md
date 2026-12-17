@@ -48,7 +48,8 @@ queued ──> running ──> passed | failed | canceled | lost
 ```
 
 `lost` is a running job whose owner went away without saying how it ended (a crash, a restart): its slots are free
-again.
+again. A job a target couldn't start (a cloud provider that refused it) goes `running` then `failed` at once, saying
+why: nothing ran.
 
 ## The local agent
 
@@ -111,7 +112,9 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 
 The stream of `POST /v1/jobs` says `queued` (with the jobs ahead, and the lock it waits for), `waiting` when those
 change, `started` when the job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end
-reported cancels a queued job and makes a running one `lost`, freeing its slot.
+reported cancels a queued job and makes a running one `lost`, freeing its slot. On a target that runs the job itself
+(› Cloud targets), `started` says `remote` (run nothing: wait), and `ended` comes when the target says it ended, with
+what the job produced (`result`), or why it couldn't start (`why`, with no `started` before it).
 
 Canceling a queued job ends it at once: its stream says `canceled` and ends. A running local job runs in its run's
 terminal, so the agent can't stop it itself: its stream says `cancel`, the run stops the command (SIGTERM, to the
@@ -551,9 +554,10 @@ sets:
 - **The choice doesn't assume it runs on this machine**: the same program is to run later as a cloud router with no
   local slots, where a computer is one more target, connected or not. Choosing a target takes the job, the settings
   and what each target says of its room, and nothing else (`schedule`, tested with no local target).
-- **Until the first cloud target**, `local` is the only one: a job whose targets don't have it doesn't run here
-  (`towerline jobs` says so; `towerline run` says why, and `--on local` runs it here once), and a target the agent
-  doesn't have is refused by name when the job is queued.
+- **A workflow job may go to any target the agent has**; a command (`run:` in towerline.yml, `towerline run -- …`)
+  runs only here, where its run is: a target that runs jobs itself takes workflow jobs only. A target the agent
+  doesn't have is refused by name before the job is queued (`towerline jobs` says so, and `--on local` runs it here
+  once).
 
 ## Cloud targets (later)
 
@@ -568,6 +572,22 @@ minutes are spent, and the pre-push run uses the same file. Being a runner for G
 orchestrates and Towerline only provides the machine, was set aside for that reason.
 
 The workflow is the job's recipe, wherever it runs (› Workflow jobs).
+
+How the agent runs a job on such a target (any one, behind the `Target` interface; tested with a fake one):
+
+- **Its run sends the recipe**: with a workflow job whose targets aren't only `local`, `towerline run` sends `steps`:
+  what `towerline steps` runs there (the job, its matrix entry, its contexts, without this machine's folder, user or
+  result path), its `runs-on` as labels, and the tools to set up.
+- **The agent starts it, and no pass waits for that**: the job is `running` (holding its room and locks) while the
+  provider is asked; this machine's jobs start meanwhile. Its run is then told where it runs (`started`, `remote`).
+  A start that fails fails the job, saying why; it is never asked again (it may have started there).
+- **The agent follows it**: it asks the target how its jobs are doing every 10 seconds while there are some, and
+  when one ended keeps its log (`towerline logs`), then its end, and tells its run, which shows the log and hands its
+  outputs on to the jobs that need it. A target that can't answer is said once, and asked again.
+- **Canceling it stops it there** (`towerline cancel`, `--replace`), and it ends `canceled` once the target says it
+  stopped. **A run that leaves** (Ctrl-C) does the same: the job holds its room and locks until the target says so.
+- **An agent that stops** while such jobs run (a crash) stops them there when it starts again, and ends them `lost`:
+  no run is left to hear how they end.
 
 ## What stays out of the core
 

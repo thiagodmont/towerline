@@ -10,6 +10,9 @@ Each release's notes are its section here; the release workflow publishes them.
   allowed by default on GitHub's machines, refused by default elsewhere.
 - `.github/workflows/towerline.yml`: the workflow that runs a job of Towerline's on GitHub's machines, started with
   its spec and the tools its setup steps ask for (TOW-10).
+- Targets that run jobs themselves (the cloud's, the first to come: GitHub's): the agent starts a workflow job there,
+  follows it, keeps its log and ends it; its run waits, shows the log and hands its outputs on. Canceling it, or
+  leaving its run, stops it there. A command runs only here.
 
 ## 0.8.0
 

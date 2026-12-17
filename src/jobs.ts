@@ -10,6 +10,7 @@ import {
   evaluate,
   type Scope,
   type Status,
+  text,
   truthy,
   type Value,
   valueOf,
@@ -171,7 +172,9 @@ export function listJobs(found: readonly ProjectJob[], io: Io): void {
         ? `can't run here: ${job.blockers.join("; ")}`
         : local
           ? "runs here"
-          : "doesn't run here (its targets don't have `local`)",
+          : job.run === undefined
+            ? "runs elsewhere"
+            : "doesn't run here (its targets don't have `local`)",
       ...(job.targets.length === 1 && local ? [] : [`on ${job.targets.join(", ")}`]),
       ...(job.weight === 1 ? [] : [`weight ${job.weight}`]),
       ...(job.locks.length === 0 ? [] : [`locks ${job.locks.join(", ")}`]),
@@ -246,7 +249,8 @@ export async function jobPlan(
   const workflows = readWorkflows(root, settings, files);
   const problems = settingsProblems(settings, workflows);
   if (problems.length > 0) return { why: problems[0] as string, code: 2 };
-  // Where each job goes: `--on` this once, else its targets. A run runs its jobs on this machine.
+  // Where a command (`run:`) goes: `--on` this once, else its targets. Its run runs it, on this machine; a workflow
+  // job may go to any target the agent has (`misplacement`).
   const elsewhere = (job: string) => {
     const targets = options.on === undefined ? jobRouting(settings.routing, job).targets : [options.on];
     if (targets.includes(LOCAL)) return undefined;
@@ -264,10 +268,6 @@ export async function jobPlan(
   const blocked = planned.find((job) => job.blockers.length > 0);
   if (blocked !== undefined) {
     return { why: `${blocked.key} can't run here: ${blocked.blockers.join("; ")}`, code: RUN_EXIT.failed };
-  }
-  for (const job of planned) {
-    const away = elsewhere(job.key);
-    if (away !== undefined) return away;
   }
   return { root, settings, jobs: planned };
 }
@@ -405,6 +405,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
       let all: Entry[];
       let entries: Entry[];
       let strategy: Strategy;
+      let runsOnFor: (entry: Entry) => Value = () => null;
       try {
         // A needed job that didn't pass skips this one, as GitHub's default `if: success()` does.
         if (!truthy(evaluate(condition(job.if), scope))) {
@@ -416,11 +417,9 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
         }
         const runsOn = field(job.token, "runs-on");
         all = matrixOf(job, scope);
-        entries = entriesHere(
-          all,
-          (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
-          sys.platform,
-        );
+        runsOnFor = (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } });
+        // Each entry's runs-on is read here: one that can't be fails the job before any entry is queued.
+        entries = entriesHere(all, runsOnFor, sys.platform);
         const given = field(job.token, "strategy");
         strategy = {
           failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),
@@ -452,6 +451,7 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
           job,
           jobRouting(settings.routing, job.key),
           entry,
+          labelsOf(runsOnFor(entry)),
           // As GitHub numbers them: among all the job's entries, those for other systems too.
           all.indexOf(entry),
           all.length,
@@ -503,7 +503,9 @@ export async function runJob(options: Options, io: Io, sys: System, dir: string,
 export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<void> {
   const known = await knownTargets(sys);
   for (const job of found) {
-    const problem = job.targets.includes(LOCAL) ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
+    // A command (`run:`) runs only here, where its run is.
+    const here = job.run === undefined || job.targets.includes(LOCAL);
+    const problem = here ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length + 2));
   }
 }
@@ -601,6 +603,7 @@ async function runEntry(
   job: WorkflowJob,
   routing: JobRouting,
   entry: Entry,
+  runsOn: string[],
   index: number,
   total: number,
   strategy: Strategy,
@@ -633,8 +636,23 @@ async function runEntry(
   const specFile = join(temp, `${job.id}-${index}.json`);
   writeFileSync(specFile, JSON.stringify(spec), { mode: 0o600 });
   background?.next();
+  // For a target that runs it itself: the same, but nothing of this machine's (its folder, its user, the result's
+  // path here), which its step runner there says for itself.
+  const { result: _, ...there } = spec;
+  const steps = {
+    request: {
+      spec: { ...there, github: { ...spec.github, workspace: "", actor: "" } },
+      runsOn,
+    },
+    result,
+  };
   const code = await runHere(
-    { ...placed(options, routing), name: `${job.key}${entryName(entry)}`, command: [...sys.self, "steps", specFile] },
+    {
+      ...placed(options, routing),
+      name: `${job.key}${entryName(entry)}`,
+      command: [...sys.self, "steps", specFile],
+      steps,
+    },
     io,
     sys,
     dir,
@@ -651,6 +669,13 @@ async function runEntry(
     code: code === 0 ? 1 : code,
     unrun: true,
   };
+}
+
+/** A `runs-on` as the labels of the runner it asks for: `{ group, labels }` names its runners by their labels. */
+function labelsOf(runsOn: Value): string[] {
+  const labels =
+    runsOn !== null && typeof runsOn === "object" && !Array.isArray(runsOn) ? (runsOn.labels ?? []) : (runsOn ?? []);
+  return (Array.isArray(labels) ? labels : [labels]).map((label) => text(label));
 }
 
 /** The `github` context of a run here: its commit, branch and repository, and the event (a dispatch when it can be). */

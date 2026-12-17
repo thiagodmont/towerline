@@ -1,5 +1,5 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
-import { type Job, type JobRequest, type JobState, lockList, type Usage } from "./model.ts";
+import { type Job, type JobRequest, type JobState, lockList, type Steps, type Usage } from "./model.ts";
 import type { KnownTarget } from "./routing.ts";
 
 /**
@@ -80,10 +80,17 @@ export type Event =
   | { event: "queued"; job: Job; ahead: Ahead[]; lock?: LockAhead; token: string }
   /** Who it waits behind changed, or the lock it waits for (`lock`: nothing once it waits for none). */
   | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead }
-  /** It has its slot: run the command now. */
-  | { event: "started"; job: Job }
-  /** Its end was reported (`POST /v1/jobs/{id}/end`); the stream ends after this. */
-  | { event: "ended"; job: Job }
+  /**
+   * It has its slot: run the command now. With `remote`, its target runs it (its job's `remote` says where): don't run
+   * anything, wait for its end.
+   */
+  | { event: "started"; job: Job; remote?: true }
+  /**
+   * It ended: its run reported its end (`POST /v1/jobs/{id}/end`), or the target that runs it said so. Then `result`
+   * is what the job produced, when its target says (a workflow job's `{ result, outputs }`), and `why` why it couldn't
+   * start there. The stream ends after this.
+   */
+  | { event: "ended"; job: Job; result?: unknown; why?: string }
   /** It was canceled while it waited (`POST /v1/jobs/{id}/cancel`): don't run it. The stream ends after this. */
   | { event: "canceled"; job: Job }
   /**
@@ -116,6 +123,9 @@ export function parseRequest(body: unknown): JobRequest | string {
     return "`replace` is `queued` or `running`";
   }
   if (b.locks !== undefined && !isStrings(b.locks)) return "`locks` is a list of strings";
+  if (b.steps !== undefined && !isSteps(b.steps)) {
+    return "`steps` is `{spec, runsOn, tools?}`: an object, a list of strings, and objects of strings by action";
+  }
   if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
     return "a job that reports its status needs a `commit` and a `repo`";
   }
@@ -137,6 +147,7 @@ export function parseRequest(body: unknown): JobRequest | string {
     ...(b.background === true ? { background: true } : {}),
     ...(b.replace === undefined ? {} : { replace: b.replace }),
     ...(b.locks === undefined || b.locks.length === 0 ? {} : { locks: lockList(b.locks) }),
+    ...(b.steps === undefined ? {} : { steps: b.steps }),
   };
 }
 
@@ -174,6 +185,20 @@ function isPullRequest(value: unknown): value is PullRequest {
   if (typeof value !== "object" || value === null) return false;
   const { number, url } = value as { number?: unknown; url?: unknown };
   return Number.isSafeInteger(number) && (number as number) >= 1 && (url === null || isText(url));
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSteps(value: unknown): value is Steps {
+  if (!isObject(value) || !isObject(value.spec) || !isStrings(value.runsOn)) return false;
+  const { tools } = value;
+  if (tools === undefined) return true;
+  return (
+    isObject(tools) &&
+    Object.values(tools).every((t) => isObject(t) && Object.values(t).every((v) => typeof v === "string"))
+  );
 }
 
 function isStrings(value: unknown): value is string[] {

@@ -1,6 +1,16 @@
 import { Database } from "bun:sqlite";
 import type { PullRequest } from "./codehost.ts";
-import { type EndState, type Job, type JobRequest, type JobState, lockList, mayMove, type Usage } from "./model.ts";
+import {
+  type EndState,
+  type Job,
+  type JobRequest,
+  type JobState,
+  lockList,
+  mayMove,
+  type Remote,
+  type Steps,
+  type Usage,
+} from "./model.ts";
 
 /** The schema, one step per version (SQLite's `user_version`). A step is never changed once released. */
 const MIGRATIONS: readonly string[] = [
@@ -45,6 +55,9 @@ const MIGRATIONS: readonly string[] = [
    alter table jobs add column wait_load real;`,
   // Whether its working tree had changes to tracked files: it ran them, not its commit alone.
   `alter table jobs add column dirty integer not null default 0;`,
+  // A workflow job's recipe for a target that runs it itself (JSON), and its run at that target's provider (JSON).
+  `alter table jobs add column steps text;
+   alter table jobs add column remote text;`,
 ];
 
 interface Row {
@@ -61,6 +74,8 @@ interface Row {
   background: number;
   replaced_by: string | null;
   locks: string | null;
+  steps: string | null;
+  remote: string | null;
   command: string;
   weight: number;
   targets: string;
@@ -78,7 +93,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, steps, remote, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -98,6 +113,8 @@ function toJob(row: Row): Job {
     ...(row.background === 1 ? { background: true } : {}),
     ...(row.replaced_by === null ? {} : { replacedBy: row.replaced_by }),
     ...(row.locks === null ? {} : { locks: JSON.parse(row.locks) as string[] }),
+    ...(row.steps === null ? {} : { steps: JSON.parse(row.steps) as Steps }),
+    ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -167,9 +184,9 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, command, weight, targets, state, created_at)
+                           locks, steps, command, weight, targets, state, created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $command, $weight, $targets, 'queued', $now)`,
+                 $locks, $steps, $command, $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -185,6 +202,7 @@ export class Store {
         background: request.background === true ? 1 : 0,
         locks:
           request.locks === undefined || request.locks.length === 0 ? null : JSON.stringify(lockList(request.locks)),
+        steps: request.steps === undefined ? null : JSON.stringify(request.steps),
         command: JSON.stringify(request.command),
         weight: request.weight,
         targets: JSON.stringify(request.targets),
@@ -320,6 +338,14 @@ export class Store {
     return this.#move(id, "running", { target, started_at: this.#clock.now(), log, wait_load: waitLoad }, (job) =>
       job.targets.includes(target) ? undefined : `job \`${id}\` doesn't list the target \`${target}\``,
     );
+  }
+
+  /** Keeps where a running job runs at its target's provider, once it started there. */
+  setRemote(id: string, remote: Remote): Job | undefined {
+    this.#db
+      .query("update jobs set remote = $remote where id = $id and state = 'running'")
+      .run({ id, remote: JSON.stringify(remote) });
+    return this.get(id);
   }
 
   /**
