@@ -1030,6 +1030,31 @@ describe("a workflow job on a target that runs it itself", () => {
     ]);
   });
 
+  it("runs no more of its project's jobs at once there than its settings say, through the agent", async () => {
+    const target = new FakeTarget("instabox", 2);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings("jobs:\n  ci/changes: { targets: [instabox] }\ntargets:\n  instabox: { max_jobs: 1 }\n");
+    const { sys } = machine();
+    const first = live(sys, "run", "--job", "ci/changes");
+    const there = await started(target);
+    const second = live(sys, "run", "--job", "ci/changes");
+    for (let i = 0; i < 1000 && agent.queue.list().length < 2; i++) await Bun.sleep(5);
+    await Bun.sleep(50);
+    // The target has room for two: its project's settings let one run.
+    expect(target.started).toHaveLength(1);
+    expect(agent.queue.list().map((j) => [j.state, j.maxJobs])).toEqual([
+      ["running", { instabox: 1 }],
+      ["queued", { instabox: 1 }],
+    ]);
+    const passed = { state: "passed" as const, exitCode: 0, result: { result: "success" as const, outputs: {} } };
+    target.end(there.id, passed, "one\n");
+    const next = await started(target, 2);
+    target.end(next.id, passed, "two\n");
+    expect((await first.done).code).toBe(0);
+    expect((await second.done).code).toBe(0);
+  });
+
   it("fails as it failed there, and with what Towerline says when it couldn't start", async () => {
     const target = new FakeTarget();
     agent = startAgent({ dir: home, targets: [target], followMs: 5 });

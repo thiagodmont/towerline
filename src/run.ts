@@ -759,6 +759,12 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System, queue
           abort.abort();
           return { kind: "unlocked", version: await agentVersion(dir) };
         }
+        // One from before `max_jobs` drops it too: the job runs, said to be under no limit of its project's.
+        if (request.maxJobs !== undefined && event.job.maxJobs === undefined) {
+          io.err(
+            `towerline run: the agent (Towerline ${await agentVersion(dir)}) doesn't know \`max_jobs\`: this job runs under no limit of its project's (\`towerline agent restart\` once nothing runs or waits)\n`,
+          );
+        }
         queued?.(event.job);
       }
       if (event.event === "queued" || event.event === "waiting") {
