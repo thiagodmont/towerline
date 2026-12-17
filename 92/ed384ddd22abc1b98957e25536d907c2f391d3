@@ -1,0 +1,256 @@
+site/app/og/docs/[...slug]/route.tsx
+  s_add769891730b7::t_b873f507af7752 5-7,9-12,14-21
+  s_add769891730b7::t_3b80daddcb7a65 1-4,8,13
+site/content/docs/add-to-your-project.mdx
+  s_add769891730b7::t_526b23c332a6bc 1-61,63-72,75-79,82-157,166-167,169-200
+  s_add769891730b7::t_17463f4c69573b 160,162-163,168
+  s_add769891730b7::t_916eff27dcf1b1 62,73-74,80-81,158-159,161,164-165
+site/app/(home)/page.tsx
+  s_add769891730b7::t_3a3b395d1a0b27 1-7,9-54,56-133,136-142,145-150,152-165,167-188,190-205,207-213,217-222,225,227-291,298-300,316-330,336-345,347-351,353-360,363-365,369-374,378-381,385-397,399-416,419-435,437-438,443-451,457-493,495-513,515-528,530-542
+  s_add769891730b7::t_b873f507af7752 8,55,206,226,398,543-545
+  s_add769891730b7::t_f4f0bc07ab8822 189,292-297,301-315,346,352,361-362,366-368,382-384,417-418,514,529
+  s_add769891730b7::t_0eac60ed97e988 135,143-144,151,214-216,223-224,331-335,375-377,439-442,452-456
+  s_add769891730b7::t_97c8a033c5bc96 494
+  s_add769891730b7::t_9115539d5f3dc2 134,166,436
+site/content/docs/reference/towerline-yml.mdx
+  s_add769891730b7::t_1b47fed40ae87c 162
+  s_add769891730b7::t_144ba433232f68 1-161,163-205
+site/content/docs/reference/environment.mdx
+  s_add769891730b7::t_d04424c51a066d 1-13,15-93
+  s_add769891730b7::t_818aaa0d2159b9 14
+site/content/docs/faq.mdx
+  s_add769891730b7::t_78325610011ccc 10,28,48,96,98
+  s_add769891730b7::t_8b27313d38280f 1-9,11-27,29-47,49-95,97,99-138
+site/AGENTS.md
+  s_add769891730b7::t_b873f507af7752 1-10
+site/content/docs/reference/meta.json
+  s_add769891730b7::t_74f6914a5db660 1
+site/.gitignore
+  s_add769891730b7::t_9b8f78938a7743 26-28
+  s_add769891730b7::t_b873f507af7752 1-25
+  s_add769891730b7::t_a106e489719a62 29-31
+site/app/docs/[[...slug]]/page.tsx
+  s_add769891730b7::t_6fb978cc442bbe 32
+  s_add769891730b7::t_b873f507af7752 1-7,15,17-31,33-50,52-63
+  s_add769891730b7::t_0eac60ed97e988 8-14,16,51
+site/lib/cn.ts
+  s_add769891730b7::t_0eac60ed97e988 1
+site/content/docs/guides/slots-and-locks.mdx
+  s_add769891730b7::t_273156dec16ae3 19,142-143
+  s_add769891730b7::t_582aa8534659da 1-18,20-24,28-32,34-141,144-161
+  s_add769891730b7::t_4411d583b7bb05 25-27
+  s_add769891730b7::t_95418a902789cb 33
+.towerline/towerline.yml
+  s_add769891730b7::t_aa8888db51c1f6 18-19,22-23,26-28,30-31,33
+site/app/(home)/layout.tsx
+  s_add769891730b7::t_b873f507af7752 3,12
+  s_add769891730b7::t_9115539d5f3dc2 1-2,4-11
+site/content/docs/guides/push-first.mdx
+  s_add769891730b7::t_84413b6f9cdf86 1-53,55-175
+  s_add769891730b7::t_95418a902789cb 54
+site/content/docs/meta.json
+  s_add769891730b7::t_74f6914a5db660 1-17
+site/biome.json
+  s_add769891730b7::t_f55c8e62b1efb2 2-3,6,8-9,13-15,17,19
+  s_add769891730b7::t_b873f507af7752 1,4-5,7,10-12,16,18,20
+site/content/docs/targets/github.mdx
+  s_add769891730b7::t_0c524d1d6c0447 1-41,43-78,80-95,97-144,146,148-150,152-153,155-163
+  s_add769891730b7::t_a212f79b92e93f 42,79,147
+  s_add769891730b7::t_8a21b4b3ee9f21 154
+  s_add769891730b7::t_a95934628c58db 96,145,151
+site/app/social-preview.png/route.tsx
+  s_add769891730b7::t_3b80daddcb7a65 1-6,13
+  s_add769891730b7::t_0eac60ed97e988 7-12
+site/components/install-command.tsx
+  s_add769891730b7::t_8b367ca2dd574c 1-5,7-20,22-29,33-39
+  s_add769891730b7::t_97c8a033c5bc96 6,30-32
+  s_add769891730b7::t_34239eb49b9a01 21
+site/app/api/search/route.ts
+  s_add769891730b7::t_b873f507af7752 3-7,9
+  s_add769891730b7::t_0eac60ed97e988 1-2,8
+site/postcss.config.mjs
+  s_add769891730b7::t_b873f507af7752 1-2,4-7
+  s_add769891730b7::t_0eac60ed97e988 3
+site/components/mdx.tsx
+  s_add769891730b7::t_b873f507af7752 8-11,22-30
+  s_add769891730b7::t_3100618d7ff12b 1-7,12-21
+site/content/docs/targets/instabox.mdx
+  s_add769891730b7::t_6071d669868893 1-83,85,87-127
+  s_add769891730b7::t_a212f79b92e93f 84,86
+site/components/wordmark.tsx
+  s_add769891730b7::t_e3c766d5b1b4ee 1-12
+site/pnpm-workspace.yaml
+  s_add769891730b7::t_0eac60ed97e988 7-13
+  s_add769891730b7::t_9b8f78938a7743 1-6,14-16
+site/components/site-footer.tsx
+  s_add769891730b7::t_8b367ca2dd574c 1-47
+site/app/robots.ts
+  s_add769891730b7::t_6fb978cc442bbe 1-8
+site/content/docs/guides/meta.json
+  s_add769891730b7::t_0eac60ed97e988 1-12
+site/app/layout.tsx
+  s_add769891730b7::t_abb74bc075fef8 27
+  s_add769891730b7::t_dfc63a89a6bc5d 28-36
+  s_add769891730b7::t_e3c766d5b1b4ee 1-26,37-42,44-45
+  s_add769891730b7::t_b873f507af7752 43,46-50
+site/app/(home)/changelog/page.tsx
+  s_add769891730b7::t_d182e29a35ae0f 1-29
+site/app/sitemap.ts
+  s_add769891730b7::t_6fb978cc442bbe 1-11
+site/app/llms.mdx/[...path]/route.ts
+  s_add769891730b7::t_b873f507af7752 2-6,8,10-15,17-19
+  s_add769891730b7::t_0eac60ed97e988 1,7,9,16
+site/app/global.css
+  s_add769891730b7::t_9115539d5f3dc2 197-249
+  s_add769891730b7::t_6f30fe5c0f6c40 131-132
+  s_add769891730b7::t_d182e29a35ae0f 250-295
+  s_add769891730b7::t_262814c1a7e204 1-3,5-69,72-73,79-120,139-141,143-144,146-147,149,152-195
+  s_add769891730b7::t_b873f507af7752 4,70-71,74-78,196
+  s_add769891730b7::t_70984255943999 121-130,133-138,142,145,148,150-151
+site/components/provider.tsx
+  s_add769891730b7::t_e3c766d5b1b4ee 1-4,7-11
+  s_add769891730b7::t_b873f507af7752 5-6,12
+site/content/docs/reference/cli.mdx
+  s_add769891730b7::t_cdfa11a7fcb7a5 228
+  s_add769891730b7::t_417c38e1bdfc60 1-227,229-309
+site/content/docs/targets/keys.mdx
+  s_add769891730b7::t_a212f79b92e93f 42,52
+  s_add769891730b7::t_f93c9354281e5a 1-41,43-51,53-96
+site/app/llms-full.txt/route.ts
+  s_add769891730b7::t_0eac60ed97e988 1
+  s_add769891730b7::t_f55c8e62b1efb2 6-8
+  s_add769891730b7::t_b873f507af7752 2-5,9
+site/PRODUCT.md
+  s_add769891730b7::t_54bcae8573a655 1-97
+site/lib/towerline.ts
+  s_add769891730b7::t_bad48b3aa8aed8 1-18
+site/content/docs/guides/history-stats-signals.mdx
+  s_add769891730b7::t_95418a902789cb 6,10-12,46
+  s_add769891730b7::t_b09ddbab80c6c3 1-5,7-9,13-45,47-127,129-161
+  s_add769891730b7::t_170e777e625477 128
+site/components/site-nav.tsx
+  s_add769891730b7::t_8b367ca2dd574c 1-41
+site/content/docs/guides/menu-bar-and-dashboard.mdx
+  s_add769891730b7::t_c97d37a756a284 38,50,54,60-63
+  s_add769891730b7::t_8260a0b27dbf32 1-37,39-46,48-49,51-53,55-59,64-122
+  s_add769891730b7::t_d6287d9bfafe13 47
+site/app/og/home.png/route.tsx
+  s_add769891730b7::t_0eac60ed97e988 6-9
+  s_add769891730b7::t_dfc63a89a6bc5d 1-5,10
+site/app/og/route.png/route.tsx
+  s_add769891730b7::t_2089d056222d78 1-8
+site/content/docs/targets/index.mdx
+  s_add769891730b7::t_e8a6c2b0560399 12
+  s_add769891730b7::t_a212f79b92e93f 39,99,109,144-148
+  s_add769891730b7::t_24a535846e83ab 1-11,13-38,40-98,100-108,110-117,119,122-135,137-143,149-155
+  s_add769891730b7::t_093e79aaf50e6a 118,120-121,136
+site/lib/source.ts
+  s_add769891730b7::t_b873f507af7752 5-6,8-24,26-28
+  s_add769891730b7::t_0eac60ed97e988 1-4,7,25
+site/content/docs/targets/meta.json
+  s_add769891730b7::t_74f6914a5db660 1
+site/content/docs/quickstart.mdx
+  s_add769891730b7::t_ac2ebd38894cf6 1-135
+site/app/llms.txt/route.ts
+  s_add769891730b7::t_f55c8e62b1efb2 6-8
+  s_add769891730b7::t_0eac60ed97e988 1
+  s_add769891730b7::t_b873f507af7752 2-5,9
+site/wrangler.jsonc
+  s_add769891730b7::t_aa8888db51c1f6 3
+  s_add769891730b7::t_34239eb49b9a01 4-7,9,12-21
+  s_add769891730b7::t_57b66472d7c1e7 1-2,8,10-11
+site/next.config.mjs
+  s_add769891730b7::t_0eac60ed97e988 1,7
+  s_add769891730b7::t_b873f507af7752 2-6,8-11
+site/package.json
+  s_add769891730b7::t_f55c8e62b1efb2 25
+  s_add769891730b7::t_9b8f78938a7743 3,7,9,11-12,35-38
+  s_add769891730b7::t_aa8888db51c1f6 13
+  s_add769891730b7::t_b873f507af7752 1-2,4-6,8,10,14-24,26-34,39
+site/content/docs/concepts.mdx
+  s_add769891730b7::t_4b2e0f932d8a80 32
+  s_add769891730b7::t_76d6a91c6acb20 1-31,33-97
+site/app/(home)/why/page.tsx
+  s_add769891730b7::t_888f8d5a3a9b6d 1-39,44-69,72-77,79-81,84-89,94-115,118-141,143-149
+  s_add769891730b7::t_b68147fa631ad8 82-83
+  s_add769891730b7::t_0eac60ed97e988 40-43,70-71,90-93,116-117
+  s_add769891730b7::t_d182e29a35ae0f 78
+  s_add769891730b7::t_6f30fe5c0f6c40 142
+site/content/docs/index.mdx
+  s_add769891730b7::t_8ede48c62c8e28 2-3,6,8,10-21,23-38,40-57,59-61
+  s_add769891730b7::t_b873f507af7752 1,4-5,7,9,58,62
+  s_add769891730b7::t_75a23836f55d97 39
+  s_add769891730b7::t_78325610011ccc 22
+site/content/docs/guides/watched-branches.mdx
+  s_add769891730b7::t_93ca732fd9911b 45,48
+  s_add769891730b7::t_346c9e9c34e9fd 1-5,11-44,46-47,49-93
+  s_add769891730b7::t_95418a902789cb 6-10
+site/components/search.tsx
+  s_add769891730b7::t_0eac60ed97e988 1-2,12-14
+  s_add769891730b7::t_b873f507af7752 3-11,15-35
+site/content/docs/targets/boat.mdx
+  s_add769891730b7::t_0bfd159d8cad3a 1-76,78-79,81-83,85-120
+  s_add769891730b7::t_a212f79b92e93f 77,80,84
+site/content/docs/guides/coding-agents.mdx
+  s_add769891730b7::t_95418a902789cb 6-93
+  s_add769891730b7::t_72c1b3a62f261b 3
+  s_add769891730b7::t_4411d583b7bb05 105
+  s_add769891730b7::t_e8a8336367544f 1-2,4-5,94-104,106-113
+site/lib/og.tsx
+  s_add769891730b7::t_b428164de33041 20,26,32,40-43,71,75-77
+  s_add769891730b7::t_f55c8e62b1efb2 35,121
+  s_add769891730b7::t_3b80daddcb7a65 1-19,21-25,27-31,33-34,36-39,44-70,78-82
+  s_add769891730b7::t_0eac60ed97e988 72-74,105-118,161-164
+  s_add769891730b7::t_2089d056222d78 83-104,119-120,122-160,165-172
+site/components/job-rider.tsx
+  s_add769891730b7::t_6630e6e4d7c759 48,51
+  s_add769891730b7::t_bad48b3aa8aed8 1-47,49-50,52-62
+biome.json
+  s_add769891730b7::t_84f964f4e64af5 4
+site/lib/shared.ts
+  s_add769891730b7::t_b68147fa631ad8 7
+  s_add769891730b7::t_b873f507af7752 11-12,16,19-22,24-26
+  s_add769891730b7::t_e3c766d5b1b4ee 1-6,8-10,13-15,17-18,23
+site/tsconfig.json
+  s_add769891730b7::t_b873f507af7752 1-25,27-28
+  s_add769891730b7::t_0eac60ed97e988 26
+site/.impeccable/surfaces/app-home-page-tsx.md
+  s_add769891730b7::t_2eb770ba01cd0e 1-34
+site/app/docs/layout.tsx
+  s_add769891730b7::t_0eac60ed97e988 1-3,5
+  s_add769891730b7::t_b873f507af7752 4,6-11
+site/content/docs/reference/config-json.mdx
+  s_add769891730b7::t_3774d35b865eb8 1-121
+site/content/docs/guides/workflow-jobs.mdx
+  s_add769891730b7::t_b58d1de7cc09c0 1-168
+site/lib/layout.shared.tsx
+  s_add769891730b7::t_70984255943999 12,15
+  s_add769891730b7::t_e3c766d5b1b4ee 1-3,8-9,11,13-14,16-17
+  s_add769891730b7::t_b873f507af7752 4-7,10,18-19
+site/content/docs/reference/json-output.mdx
+  s_add769891730b7::t_47bd64a25aaee8 1-822
+site/assets/fonts/OFL.txt
+  s_add769891730b7::t_6fb1be7a8d106c 1-93
+site/pnpm-lock.yaml
+  s_add769891730b7::t_cadc1377c8b03e 1-5001
+site/public/_headers
+  s_add769891730b7::t_b74398ea59d100 1-8
+site/worker/index.ts
+  s_add769891730b7::t_c8da31ca9b6f40 1-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "92ed384ddd22abc1b98957e25536d907c2f391d3",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
