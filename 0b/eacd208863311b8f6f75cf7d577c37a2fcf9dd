@@ -1,0 +1,28 @@
+src/instabox.ts
+  s_e3e3edcd6b45d4::t_b7285a2001bc50 43-44,96-101,355-358,391-392,405,415,430-431,437-439
+  s_e3e3edcd6b45d4::t_b254a97a0791b2 440-441
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_97e819492d311e 11-12
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_97e819492d311e 725-728
+test/instabox.test.ts
+  s_e3e3edcd6b45d4::t_96f76d747d8ed6 779-780
+  s_e3e3edcd6b45d4::t_ac34337f3d1559 73-81,286-289,397-404,407-420,431-434
+  s_e3e3edcd6b45d4::t_27aef60a0c5d58 688
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0beacd208863311b8f6f75cf7d577c37a2fcf9dd",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
