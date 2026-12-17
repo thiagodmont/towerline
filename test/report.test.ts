@@ -88,24 +88,26 @@ describe("a job's status", () => {
     ...fields,
   });
 
-  it("is pending while it waits and runs, then says how it ended and how long it took", () => {
+  it("is pending while it waits and runs, then says how it ended, where it ran and how long it took", () => {
     const ran = { startedAt: 1000, endedAt: 373_000 };
     expect(statusOf(job({}))).toEqual({
       state: "pending",
       context: "towerline/check",
-      description: "waiting for a slot",
+      description: "waiting for a slot on local",
     });
-    expect(statusOf(job({ state: "running", startedAt: 1 }))).toMatchObject({
+    // Where it waits to run is said only when one target may run it: the first with room takes it.
+    expect(statusOf(job({ targets: ["local", "github"] }))).toMatchObject({ description: "waiting for a slot" });
+    expect(statusOf(job({ state: "running", target: "github", startedAt: 1 }))).toMatchObject({
       state: "pending",
-      description: "running",
+      description: "running on github",
     });
-    expect(statusOf(job({ state: "passed", ...ran }))).toMatchObject({
+    expect(statusOf(job({ state: "passed", target: "local", ...ran }))).toMatchObject({
       state: "success",
-      description: "passed in 6 min 12 s",
+      description: "passed on local in 6 min 12 s",
     });
-    expect(statusOf(job({ state: "failed", exitCode: 3, ...ran }))).toMatchObject({
+    expect(statusOf(job({ state: "failed", target: "github", exitCode: 3, ...ran }))).toMatchObject({
       state: "failure",
-      description: "failed (exit 3) in 6 min 12 s",
+      description: "failed on github (exit 3) in 6 min 12 s",
     });
     expect(statusOf(job({ state: "failed" }))).toMatchObject({ description: "failed" });
     expect(statusOf(job({ state: "canceled" }))).toMatchObject({ state: "error", description: "canceled" });
@@ -114,6 +116,8 @@ describe("a job's status", () => {
       description: "replaced by a newer run",
     });
     expect(statusOf(job({ state: "lost" }))).toMatchObject({ state: "error", description: "lost: its run went away" });
+    // The name stays the job's, wherever it ran: the code host keys a status by it.
+    expect(statusOf(job({ state: "passed", target: "github" })).context).toBe("towerline/check");
     expect(statusOf(job({ name: "x".repeat(300) })).context).toHaveLength(200);
   });
 
@@ -137,11 +141,11 @@ describe("the reporter", () => {
     store.end(job.id, "passed", 0);
     await until(() => posted.length === 3);
     expect(posted).toEqual([
-      "4e3f386 towerline/check pending: waiting for a slot → posted",
-      "4e3f386 towerline/check pending: running → posted",
-      expect.stringMatching(/^4e3f386 towerline\/check success: passed in \d+ s → posted$/),
+      "4e3f386 towerline/check pending: waiting for a slot on local → posted",
+      "4e3f386 towerline/check pending: running on local → posted",
+      expect.stringMatching(/^4e3f386 towerline\/check success: passed on local in \d+ s → posted$/),
     ]);
-    expect(store.reported(job.id)).toMatch(/^success: passed in/);
+    expect(store.reported(job.id)).toMatch(/^success: passed on local in/);
   });
 
   it("posts it again once it is known where it runs, with the link", async () => {
@@ -157,9 +161,11 @@ describe("the reporter", () => {
     const { store } = reporting(linking);
     const job = store.add({ ...request, targets: ["github"] });
     store.start(job.id, "github");
-    await until(() => posted.length >= 1 && store.reported(job.id) === "pending: running");
+    await until(() => posted.length >= 1 && store.reported(job.id) === "pending: running on github");
     store.setRemote(job.id, { id: "7", url: "https://github.com/acme/web/actions/runs/7" });
-    await until(() => store.reported(job.id) === "pending: running https://github.com/acme/web/actions/runs/7");
+    await until(
+      () => store.reported(job.id) === "pending: running on github https://github.com/acme/web/actions/runs/7",
+    );
     expect(urls.at(-1)).toBe("https://github.com/acme/web/actions/runs/7");
   });
 
@@ -168,7 +174,9 @@ describe("the reporter", () => {
     const first = new Promise<Posted>((resolve) => {
       release = () => resolve("posted");
     });
-    const { posted, fake } = host((status) => (status.description === "waiting for a slot" ? first : "posted"));
+    const { posted, fake } = host((status) =>
+      status.description === "waiting for a slot on local" ? first : "posted",
+    );
     const { store } = reporting(fake);
     const job = store.add(request);
     store.start(job.id, "local");
@@ -177,8 +185,8 @@ describe("the reporter", () => {
     await until(() => posted.length === 2);
     await Bun.sleep(20);
     expect(posted.map((p) => p.split(": ")[1])).toEqual([
-      "waiting for a slot → posted",
-      "failed (exit 1) in 0 s → posted",
+      "waiting for a slot on local → posted",
+      "failed on local (exit 1) in 0 s → posted",
     ]);
   });
 
@@ -189,7 +197,7 @@ describe("the reporter", () => {
     const job = store.add(request);
     await until(() => posted.length >= 3);
     there = true;
-    await until(() => store.reported(job.id) === "pending: waiting for a slot");
+    await until(() => store.reported(job.id) === "pending: waiting for a slot on local");
 
     const never = host(() => "no-commit");
     const gone = reporting(never.fake, { giveUpMs: 0 });
@@ -326,8 +334,8 @@ describe("the reporter", () => {
     release();
     await until(() => store.reported(older.id) === SUPERSEDED && posted.length === 3);
     // The last post on the commit is the later run's.
-    expect(posted.at(-1)).toBe("4e3f386 towerline/check pending: waiting for a slot → posted");
-    expect(store.reported(newer.id)).toBe("pending: waiting for a slot");
+    expect(posted.at(-1)).toBe("4e3f386 towerline/check pending: waiting for a slot on local → posted");
+    expect(store.reported(newer.id)).toBe("pending: waiting for a slot on local");
   });
 
   it("posts a change that came during its last post's tries, and says what failed it", async () => {
@@ -336,9 +344,9 @@ describe("the reporter", () => {
     const { store, said } = reporting(fake, { tries: 2 });
     const job = store.add(request);
     store.start(job.id, "local");
-    await until(() => store.reported(job.id) === "pending: running");
+    await until(() => store.reported(job.id) === "pending: running on local");
     expect(said[0]).toContain("couldn't be posted (2 tries)");
-    expect(posted.at(-1)).toContain("pending: running → posted");
+    expect(posted.at(-1)).toContain("pending: running on local → posted");
     // A store that fails mid-post: said, never thrown.
     const broken = reporting(host().fake);
     const failing = broken.store.add(request);
@@ -357,10 +365,10 @@ describe("the reporter", () => {
     store.start(job.id, "local");
     store.setReported(job.id, "pending: waiting for a slot");
     const other = store.add({ ...request, name: "e2e" });
-    store.setReported(other.id, "pending: waiting for a slot");
+    store.setReported(other.id, "pending: waiting for a slot on local");
     reporter.sweep();
     await until(() => posted.length === 1);
-    expect(posted[0]).toContain("towerline/check pending: running");
+    expect(posted[0]).toContain("towerline/check pending: running on local");
   });
 
   it("stops posting once closed, leaving the rest to the next start", async () => {

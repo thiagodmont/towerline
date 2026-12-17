@@ -4,6 +4,9 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- A job's status on its commit says the target that runs it, in its words: `running on local`, `passed on github in 1
+  min 41 s`, `waiting for a slot on github` when only one target may run it. Its name stays `towerline/<job>`, which
+  a branch rule can require wherever the job ran.
 - Watched branches (TOW-38): `watch:` in `.towerline/towerline.yml` (`watch: { main: pre-push }`) has the agent ask
   `origin` for a branch's head every 2 minutes and run the set for a new commit there that no job here ran (a merge on
   the code host, or a push from elsewhere), as the pre-push hook's run would (`--detach --report --replace`): the

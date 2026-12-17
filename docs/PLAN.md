@@ -249,7 +249,9 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   turns them off), with the command to read its log.
 - **Reported on the pull request** (`--report`, with or without `--detach`). The agent posts the job's status on its
   commit at the code host as it changes, named `towerline/<job name>`: pending while it waits and runs, then
-  success, failure (with its exit code and time), or error (canceled, lost). It shows next to the commit and in the
+  success, failure (with its exit code and time), or error (canceled, lost). Its words say the target that runs it
+  (`passed on github in 1 min 41 s`; a waiting job's, when only one may run it); its name never does, since the code
+  host keys a status by its name, a job's target is known only once it has a slot, and a branch rule needs one name. It shows next to the commit and in the
   pull request's checks, as a CI job's does. On GitHub it is a commit status (`POST /repos/…/statuses/<sha>`), through
   `gh` with the user's own login, so it carries the user's name: a check run, with its summary and log, needs a GitHub
   App, which is the cloud targets'. One post at a time for each job, always its latest state, kept once posted, so

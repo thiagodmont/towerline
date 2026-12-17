@@ -3,20 +3,26 @@ import { FINAL, type Job } from "./model.ts";
 import { duration } from "./run.ts";
 import type { Store } from "./store.ts";
 
-/** What a job's status says on its commit, at the code host: its state there, its name, and a line of words. */
+/**
+ * What a job's status says on its commit, at the code host: its state there, its name, and a line of words, which say
+ * the target that runs it (`passed on github in 1 min 41 s`). The name never does: the code host keys a status by its
+ * name, and a job's target is known only once it has a slot, so a name with it would leave its pending status behind.
+ */
 export function statusOf(job: Job): CommitStatus {
   const context = `towerline/${job.name}`.slice(0, 200);
   const took = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
+  const on = job.target === null ? "" : ` on ${job.target}`;
   const [state, description]: [CommitStatus["state"], string] = (() => {
     switch (job.state) {
       case "queued":
-        return ["pending", "waiting for a slot"];
+        // Where it will run, when only one target may run it.
+        return ["pending", `waiting for a slot${job.targets.length === 1 ? ` on ${job.targets[0]}` : ""}`];
       case "running":
-        return ["pending", "running"];
+        return ["pending", `running${on}`];
       case "passed":
-        return ["success", `passed${took}`];
+        return ["success", `passed${on}${took}`];
       case "failed":
-        return ["failure", `failed${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}${took}`];
+        return ["failure", `failed${on}${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}${took}`];
       case "canceled":
         return ["error", job.replacedBy === undefined ? "canceled" : "replaced by a newer run"];
       case "lost":
