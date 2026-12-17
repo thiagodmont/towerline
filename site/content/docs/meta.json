@@ -1,0 +1,17 @@
+{
+  "title": "Docs",
+  "pages": [
+    "---Start here---",
+    "index",
+    "quickstart",
+    "add-to-your-project",
+    "concepts",
+    "---Guides---",
+    "...guides",
+    "---Where jobs run---",
+    "...targets",
+    "---Reference---",
+    "...reference",
+    "faq"
+  ]
+}

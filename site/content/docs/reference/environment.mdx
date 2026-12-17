@@ -1,0 +1,93 @@
+---
+title: Environment variables
+description: Every environment variable Towerline reads or sets, where each applies (the CLI, the agent, a job's steps), and what reaches an agent started for you.
+---
+
+This page lists every environment variable Towerline reads or sets, and where each one applies: the CLI, the agent, or a job's command and steps. Use it to configure a machine, or to tell inside a job that Towerline runs it.
+
+## Variables you can set
+
+| Variable | Read by | What it does |
+| -------- | ------- | ------------ |
+| `TOWERLINE_HOME` | CLI, agent, menu bar | Puts Towerline's folder here instead of the default (a relative path is resolved from the current folder). Each folder has its own agent and queue. See [config.json](/docs/reference/config-json#where-it-is). |
+| `XDG_STATE_HOME` | CLI, agent (not macOS) | Towerline's folder is `$XDG_STATE_HOME/towerline`; `~/.local/state/towerline` when it isn't set. |
+| `TOWERLINE_TARGETS` | Agent (and `towerline jobs`, when no agent runs) | The cloud targets the agent turns on, comma-separated (`github,instabox`). Empty (`TOWERLINE_TARGETS=`) turns none on. Comes before `targets` in config.json; with neither, `github`. |
+| `GH_TOKEN`, `GITHUB_TOKEN` | Agent | A GitHub token for the `github` target, used over HTTPS. Without one, the agent uses `gh` and its login. `gh` itself takes `GH_TOKEN` too. |
+| `CI_INSTABOX_KEY` | Agent | Instabox's API key for the `instabox` target. Without one, the `instabox` CLI's own sign-in. Since 0.13.0. |
+| `CI_BOAT_KEY` | Agent | Boat's API key for the `boat` target. Without one, the `boat` CLI's own sign-in. Since 0.13.0. |
+| Any name in `keys` | Agent | `keys` in config.json can name another variable for a provider's key (`{"boat": "MY_BOAT_KEY"}`). |
+| `TOWERLINE_NOTIFY` | `towerline run --detach` | `0` turns off the macOS notification a background job shows when it doesn't pass. |
+| `TOWERLINE_MENUBAR` | `towerline menu` | The path to the menu bar helper, when it isn't beside the binary or in its Homebrew keg. |
+| `PATH` | CLI, agent | Where a run's command, `git`, `gh`, `instabox` and `boat` are looked for. The agent also looks in `~/.local/bin` (from `HOME`) for `instabox` and `boat`. |
+
+A blank key variable counts as not set. A key is never given to a job: every key's variable is removed from a job's environment.
+
+<Callout type="warn" title="The agent reads its environment once, when it starts">
+`TOWERLINE_TARGETS`, the GitHub token and the provider keys are read by the agent, not by each run. A variable you set in a shell after the agent started reaches it only after `towerline agent restart`. `towerline agent status` says when it sees a key in your shell that the agent lacks.
+</Callout>
+
+## What reaches the agent
+
+How the agent was started decides which variables it has.
+
+| Started by | It gets |
+| ---------- | ------- |
+| You, with `towerline agent`, or a service you run (systemd with an environment file) | Its whole environment. |
+| The CLI, on demand (any `run`, `history`, `dashboard`…) | Only `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`, `TOWERLINE_HOME`, and the provider key variables (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`, or those `keys` names) by name. Not the secrets a hook was given for its command, and not `TOWERLINE_TARGETS` or `GH_TOKEN`. |
+| launchd (`towerline agent install`, macOS) | launchd's own environment, plus `TOWERLINE_HOME` when it was set at install. No keys: sign the providers' CLIs in instead (`gh auth login`, `instabox login`, `boat login`). |
+
+For a lasting setting that every agent gets, use [config.json](/docs/reference/config-json) (`targets`, `keys`) rather than `TOWERLINE_TARGETS`. The jobs of a [watched branch](/docs/guides/watched-branches) run with the agent's environment, not a shell's: what they need goes in `env:` in towerline.yml.
+
+## Variables a job gets
+
+Towerline sets these for what a job runs. A workflow can use them to tell Towerline from GitHub, or one target from another.
+
+| Variable | Set for | Value |
+| -------- | ------- | ----- |
+| `TOWERLINE` | Workflow steps, and one-command jobs (`run:` in towerline.yml) | `1`. `if: ${{ !env.TOWERLINE }}` leaves a step out under Towerline. A plain `towerline run -- <command>` doesn't set it. |
+| `TOWERLINE_TARGET` | Every job's command and steps | The target that gave it its slot: `local`, `github`, `instabox` or `boat`. Since 0.9.0. |
+| `TOWERLINE_JOB` | The command of a job that runs on this machine | The job's id. A `towerline run` inside it uses this job's slot instead of waiting for another. |
+| `env:` from towerline.yml | Workflow steps, one-command jobs | As [towerline.yml](/docs/reference/towerline-yml#how-a-jobs-settings-resolve) resolves it for the target. |
+
+Workflow steps also get the variables scripts read on GitHub's machines:
+
+| Variable | Value |
+| -------- | ----- |
+| `GITHUB_WORKSPACE` | The folder the job runs in. |
+| `GITHUB_JOB` | The job's id in its workflow. |
+| `GITHUB_SHA`, `GITHUB_REF`, `GITHUB_REF_NAME` | The commit and branch the run is for, when known. |
+| `GITHUB_EVENT_NAME` | `workflow_dispatch` when the workflow has that trigger, else `push`. |
+| `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_OWNER`, `GITHUB_SERVER_URL` | The repository, when known. |
+| `GITHUB_WORKFLOW` | The workflow's name. |
+| `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_TEMP` | This machine's system, architecture, and a temporary folder. |
+| `GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY` | Files a step writes to; read back after each step. The summary is printed at the end. |
+
+`GITHUB_ACTIONS` and `CI` are not set. `USER` fills the `github.actor` context.
+
+### What a job doesn't get
+
+- **Provider keys.** Every key variable (the defaults and those `keys` names) is removed.
+- **Git's repository variables**, for a `--detach` run: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other repository-local ones a hook may export. They would point the command's git at the hook's repository instead of its checkout.
+- **Secrets.** Towerline gives a job's steps no secrets, on any target.
+
+## Variables set for the CLIs Towerline runs
+
+| Variable | Set for | Value |
+| -------- | ------- | ----- |
+| `GH_PROMPT_DISABLED`, `GH_NO_UPDATE_NOTIFIER`, `NO_COLOR` | `gh`, `instabox`, `boat` | `1`: no prompts, no update notices, no color. |
+| `INSTABOX_API_KEY` | `instabox` | The key from `CI_INSTABOX_KEY` (or the variable `keys` names), when set. |
+| `INSTABOX_NO_UPDATE_CHECK`, `INSTABOX_QUIET` | `instabox` | `1`. |
+| `BOAT_NO_UPDATE` | `boat` | `1`. |
+| `HOME`, `XDG_CONFIG_HOME` | `boat`, when the agent has its key | A home of the agent's own in Towerline's folder (`boat/`), so its sign-in never mixes with yours. The key goes to `boat login --key-stdin`. |
+| `GIT_TERMINAL_PROMPT` | `git`, for a cloud target's mirrors | `0`: git never waits for a password. |
+
+## Internal variables
+
+Towerline sets these for itself. Don't set them.
+
+| Variable | Purpose |
+| -------- | ------- |
+| `TOWERLINE_DETACHED` | Tells the background run of `run --detach` where to say that its job was queued. |
+| `TOWERLINE_LAUNCHD` | `1` in the launchd service, so the agent knows launchd started it. |
+| `TOWERLINE_HERE` | In the dispatcher's run on GitHub, tells a job it runs on `github`. |
+| `GITHUB_EVENT_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_ACTIONS` | Read by `towerline pull-request` in the dispatcher's run on GitHub. |

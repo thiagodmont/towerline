@@ -1,0 +1,155 @@
+---
+title: Targets and routing
+description: Where a job can run (this machine, GitHub's machines, Instabox or Boat boxes) and how the queue picks the first of a job's targets with room.
+---
+
+A target is a place a job can run. This page explains how a project lists a job's targets, how the queue chooses one, and how a machine turns cloud targets on.
+
+## The four targets
+
+| Target     | Where the job runs                                     | What it uses                                           | Turned on                      |
+| ---------- | ------------------------------------------------------ | ------------------------------------------------------ | ------------------------------ |
+| `local`    | This machine: your working tree, or a checkout of the commit (`--detach`) | Your machine's CPU and memory, shared through `slots`  | Always                         |
+| `github`   | GitHub's hosted machines, through the dispatcher       | GitHub Actions minutes and limits of the repository    | By default                     |
+| `instabox` | A new [Instabox](https://instabox.sh) Linux box per job | Your Instabox account and its plan                     | When the machine says so       |
+| `boat`     | A new [Boat](https://boat.dev) Linux box per job        | Your Boat account and its plan                         | When the machine says so       |
+
+`local` runs commands and workflow jobs. The three cloud targets run workflow jobs only (`towerline run --job`), of a commit that is pushed, from a clean working tree. A one-command job (`run:` in `towerline.yml`, or `towerline run -- …`) always runs here.
+
+Each cloud target has its own page: [GitHub's machines](/docs/targets/github), [Instabox boxes](/docs/targets/instabox), [Boat boxes](/docs/targets/boat). A machine with no browser uses [API keys](/docs/targets/keys).
+
+## How a job is routed
+
+`.towerline/towerline.yml` says where each job may run. A job's `targets` are listed in the order it prefers them. When the job's turn comes, the queue gives it the first of those targets with room. Without `targets`, a job runs on `local`.
+
+```yaml title=".towerline/towerline.yml"
+defaults:
+  targets: [local] # every job's, unless it says its own
+
+jobs:
+  ci/check:
+    targets: [github, local] # GitHub's machines first, this machine when GitHub has no room
+    on:
+      local: { env: { CACHE_DIR: /tmp/cache } }
+      github: { skip: [upload-report] }
+```
+
+- **`targets`**: where the job may run, in order. A target listed twice, or an empty list, is an error.
+- **`weight`**: how many of this machine's slots the job takes on `local` (`--weight` says it once). A cloud target counts each job as one, whatever its weight. A job that lists only `local` needs a machine with at least that many slots.
+- **`defaults:`**: settings for every job. A job's own `targets`, `weight` and `sudo` replace the defaults'; its `env` goes over the defaults' `env`; its `locks` add to the defaults'.
+- **`on:`**: what applies on one target only, over what the job says for all of them. Its `env` adds to the job's, its `skip` adds to the steps left out, and its `sudo` replaces the job's. Each name under `on:` must be one of the job's targets: a block for any other target is an error. `defaults:` may say `on:` too, with `env` and `sudo`.
+
+`sudo` is allowed by default on every cloud target (each gives a job a fresh machine, thrown away after it) and refused by default on `local`.
+
+`targets`, `weight` and `locks` decide where a job is queued, before its target is known, so they stay at the job's top level and can't go under `on:`.
+
+### Overflow from this machine to a cloud
+
+To run on this machine while it has room, and on Instabox boxes when its slots are full:
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/test:
+    targets: [local, instabox] # here first; a box when every slot is taken
+    weight: 2
+
+targets:
+  instabox: { max_jobs: 3 } # at most 3 of this project's jobs on Instabox at once
+```
+
+The queue walks the jobs in the order they came. A waiting job keeps its place on each target it lists: a later job never takes the room it waits for.
+
+### The project's limit per cloud target
+
+`targets:` at the top level of `towerline.yml` holds the project's settings for each cloud target. Today it has one: `max_jobs`, the most of the project's jobs that run at once on that target, on each machine. When the project is at its `max_jobs`, the target's room goes to other projects.
+
+The target's own limit holds over it: GitHub's 20 jobs at once, or the boxes your Instabox or Boat plan runs at once. A `max_jobs` above that is said by the run and by `towerline jobs`, not refused. `local` takes no settings here: this machine's room is `slots` in [config.json](/docs/reference/config-json).
+
+## Run on one target, once
+
+`--on` runs a job, and the jobs it needs, on one target this once, whatever its settings say:
+
+```sh
+towerline run --on local --job ci/test
+towerline run --on github --job ci/check --detach
+```
+
+The job's weight still has to fit the target.
+
+## Which cloud targets a machine has
+
+The project says where its jobs may run. Each machine says which cloud targets it turns on. With nothing said, a machine has `local` and `github`.
+
+```json title="config.json"
+{ "targets": ["github", "instabox"] }
+```
+
+`"targets"` lists the cloud targets this machine turns on, each once, and replaces the default: `["instabox"]` leaves `github` out, and `[]` turns every cloud target off. `local` is always there. The agent reads the list as it starts: run `towerline agent restart` after you change it.
+
+`TOWERLINE_TARGETS` in the agent's own environment comes first when it is set: a comma-separated list (`TOWERLINE_TARGETS=github,boat`), empty for none (`TOWERLINE_TARGETS=`). An agent the CLI starts on demand, or launchd starts, doesn't get it from your shell: it is for an agent you start yourself (`towerline agent`, for instance under systemd). `config.json` is the lasting way.
+
+A project may list a target that not every machine has. On a machine that didn't turn it on, that target is skipped while another of the job's targets remains, with no warning. When none remains, the job is refused, saying so:
+
+```text
+ci/test: none of its targets is on this machine: `instabox` isn't turned on here (`"targets"` in config.json, or TOWERLINE_TARGETS; there are: local, github)
+```
+
+A name Towerline has no target of (`instabx`) is refused as the typo it is.
+
+`towerline agent status` lists each cloud target this machine has, whether it is ready, and those it didn't turn on. For example, on a Mac:
+
+```text
+target github: ready, at most 20 at a time
+target instabox: ready, with its CLI's own sign-in, at most 1 at a time
+not turned on: boat (name it in "targets" in ~/Library/Application Support/towerline/config.json, or TOWERLINE_TARGETS, then restart the agent)
+```
+
+## What a job's steps see
+
+A workflow job's steps see `TOWERLINE=1` and `TOWERLINE_TARGET`, the target that runs them: `local`, `github`, `instabox` or `boat` ([Environment](/docs/reference/environment) lists every variable). Use it to tell this machine from a cloud one in a workflow:
+
+```yaml title=".towerline/workflows/ci.yml"
+steps:
+  - name: Start the database
+    if: env.TOWERLINE_TARGET == 'local'
+    run: ./scripts/start-db.sh
+```
+
+The settings under `on:` for that target apply as the steps start.
+
+`targets` says which provider runs a job, and `runs-on` says which system it needs: each matrix entry goes to those of its targets that run its system. GitHub's machines run Linux and macOS; Instabox and Boat boxes run Linux. A `macos-latest` job never goes to a Linux box, and an entry none of its targets runs fails, saying so.
+
+## When a target can't take a job
+
+There are three cases, and Towerline says each one.
+
+**The target can't run jobs now.** A cloud target is checked as the agent starts and every 5 minutes: its CLI is missing, nobody is signed in, or its key was refused. A run whose job lists that target, while another of its targets can take the job, prints one warning and goes on:
+
+```text
+warning: `boat` is passed over: it can't run jobs now: it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`
+```
+
+`towerline jobs` says the same beside the job. A job that only unavailable targets could take is refused before anything is queued, saying why.
+
+**The target won't take this job.** A cloud target takes a workflow job of a commit that is pushed, from a clean tree. A job with uncommitted changes, or a foreground run whose commit isn't pushed yet, goes to its next target. When none of its targets takes it, the run is refused and names the reason of its first target.
+
+**The start fails.** Once a cloud target has the job, the job is `running` (it holds its room and locks) while the provider is asked. A start that fails ends the job `failed`, saying why: no dispatcher in the repository, the agent's Towerline version not released, no room left on the account. It is never started again and never moved to its next target, since it may have started there.
+
+A run with `--detach` (the pre-push hook's) is queued as the push goes. Its start waits up to 10 minutes for the commit to reach the remote, and the job is canceled if it never does.
+
+## What a cloud target receives
+
+| Target     | What leaves this machine                                                                                     | What it never gets                                    |
+| ---------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| `github`   | A `workflow_dispatch` of your dispatcher with the commit's id, the job's recipe, its `runs-on` and its tools | Your repository's secrets, the agent's token          |
+| `instabox` | The commit as a git bundle (its history and the remote's branches), the job's recipe, the remote's address  | Your environment and credentials, Instabox's vault and stored secrets |
+| `boat`     | The same as `instabox`, through Boat's file API                                                              | Your environment and credentials, Boat's stored secrets and snapshots |
+
+The recipe is what `towerline steps` runs there: the workflow file and job, its matrix entry, its `github`, `inputs` and `strategy` contexts, and the results and outputs of the jobs it needs. It has no path, user name or folder of this machine, and none of its environment variables. The steps, and your settings for that target, are read there from the commit itself. Each target's page says more.
+
+## Read more
+
+- [Workflow jobs](/docs/guides/workflow-jobs): how a job's steps run.
+- [Slots and locks](/docs/guides/slots-and-locks): this machine's room.
+- [`towerline.yml` reference](/docs/reference/towerline-yml).
+- [docs/PLAN.md › Routing](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#routing) and [› Cloud targets](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#cloud-targets).

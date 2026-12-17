@@ -1,0 +1,161 @@
+---
+title: History, stats and signals
+description: Read what the queue kept about every run, how long each job usually takes and waits, and the patterns that cost you time, in the terminal or as JSON.
+---
+
+The agent keeps every job it ran, and three commands read them: `history` lists the runs, `stats` sums them up by job, and `signals` finds the patterns that cost time. This page shows how to read each one.
+
+## What is kept
+
+For each job: its project, name, commit, times, how it ended, and its CPU and memory.
+
+
+- **Every job that ended, for 60 days.** Older ones are deleted when the agent starts and once a day.
+- **Its CPU and memory.** `towerline run` reads its command's processes every 2 s: CPU as a share of the machine and the most memory the processes held at once.
+- **How busy the machine was while it waited.** The agent reads how busy the machine's cores are every 5 s, and keeps the mean over each job's wait.
+
+The three commands ask the agent, and start it when none runs.
+
+## The options
+
+All three take:
+
+| Option | What it does |
+| --- | --- |
+| `--since 7d` | How far back: minutes, hours or days (`90m`, `24h`, `7d`). 7 days by default, 30 days at most. |
+| `--project P` | Only that project's jobs. |
+| `--json` | The same as JSON, with a `schema` number. |
+
+`history` also takes `--name N` (one job), `--state S` (`passed`, `failed`, `canceled`, `replaced` or `lost`, several with commas) and `-n 20` (how many rows; 20 by default). `--project` and `--name` choose the jobs summed up above the rows too; `--state` and `-n` choose only the rows shown.
+
+## `towerline history`
+
+The jobs that ended, newest first, with how long each waited and ran against its usual time:
+
+```text
+3 passed runs in the last 7 days: p50 2 min 10 s, p90 2 min 20 s, slowest 2 min 20 s
+
+jmxm7f00000000000  web › e2e   9f8e7d6  failed (exit 1)  2 h ago: waited 30 s (machine 71% busy), ran 5 min 0 s (usual 2 min 10 s, slow)
+jmxm7r00000000000  api › unit  -        replaced         2 h ago: waited 1 min 40 s
+    while it waited: web › e2e
+jmxm7a200000000000  web › e2e   1a2b3c4  passed           3 h ago: waited 5 s, ran 2 min 20 s (usual 2 min 10 s); cpu p95 65%, peak 1.1 GB
+jmxm7a100000000000  web › e2e   1a2b3c4  passed           3 h ago: waited 5 s, ran 2 min 10 s (usual 2 min 10 s); cpu p95 60%, peak 1.1 GB
+jmxm7a000000000000  web › e2e   1a2b3c4  passed           3 h ago: waited 5 s, ran 2 min 0 s (usual 2 min 10 s); cpu p95 55%, peak 1 GB
+```
+
+The first line sums up the passed runs of the project and job asked for (`--project`, `--name`), whatever `--state` and `-n` show: their p50, p90 and slowest, and the trend against the stretch before, when there is one. Then each row has:
+
+- **The job's id**, for `towerline status`, `logs` and the dashboard.
+- **project › name** and **the commit**, its first 7 characters.
+- **How it ended**: `passed`, `failed (exit N)`, `canceled`, `replaced` (canceled by a newer run, `--replace`) or `lost` (its run went away without saying how it ended).
+- **When it ended**, and **how long it waited** for a slot or a lock. For a wait of 1 s or more, how busy the machine was meanwhile, when the agent read it.
+- **How long it ran**, against its **usual time**, and `slow` when it was.
+- **cpu p95** and **peak** memory, when its run measured them.
+- **while it waited**: the jobs that ran on its target meanwhile, the first three of them. Towerline doesn't say which one held it back.
+
+What the numbers mean:
+
+| Term | Meaning |
+| --- | --- |
+| Usual time | The median run time of a job's passed runs in the last 30 days, once it has 3. |
+| Slow | A run that took at least 1.5 times its usual time, and 30 s more. |
+| p50, p90 | Nearest rank: the p50 of 4 runs is the 2nd fastest, the p90 the 4th. |
+| Trend | How the p50 of the passed runs changed against the stretch before, once both have 5 passed runs. |
+| CPU p95 | The p95 of the 2 s readings, as a share of the machine. A run needs 3 readings (6 s) for one. |
+| Peak memory | The most the command's processes held at once, in one reading. |
+
+### Dirty runs
+
+A run marks its job `dirty` when your working tree has changes to tracked files as it queues the job: it ran those changes, not its commit alone. `towerline status` says so (`with changes to tracked files`), and `history --json` and `status --json` have `dirty`. A background run (`--detach`) runs a checkout of its commit, so it is never dirty.
+
+## `towerline stats`
+
+One row for each project's job, then each project's minutes:
+
+```text
+job         runs  passed         p50         p90  wait     slowest  cpu  memory  trend (against the 7 days before)
+api › unit     1       -           -           -     -           -    -       -  only 0 passed runs
+web › e2e      4     75%  2 min 10 s  2 min 20 s   5 s  2 min 20 s  60%  1.1 GB  only 3 passed runs
+
+api: ran 0 min, waited 2 min in the last 7 days
+web: ran 12 min, waited 1 min in the last 7 days
+```
+
+| Column | What it is |
+| --- | --- |
+| `runs` | The jobs of it that ended in the stretch. |
+| `passed` | Passed against passed and failed. Canceled, replaced and lost runs count in neither: they said nothing of the code. |
+| `p50`, `p90`, `slowest` | Of the passed runs' times. |
+| `wait` | The median wait of the runs that started. |
+| `cpu` | The median of its runs' CPU p95, however they ended. |
+| `memory` | The highest peak memory of its runs, however they ended. |
+| `trend` | Faster or slower than the stretch before, or how many passed runs there were when too few for a trend. |
+
+## `towerline signals`
+
+Some patterns show only over many runs. `signals` looks over the jobs that ended in the stretch for the ones that cost time:
+
+| Signal | What it counts |
+| --- | --- |
+| Waiting for a slot | The time jobs waited while something ran on their target, with how busy the machine was meanwhile. Under 50%: another slot, or a lower weight, may help. From 50%: the machine had little to spare. |
+| Waiting for a lock | The same, for a job that waited for a lock another running job held. No slot helps it. |
+| Flaky runs | Failed runs of a commit the same job also passed on, before or after. Not a run whose command couldn't run at all (exit 125, 126 or 127). |
+| The same commit passed again | Each passed run of a job's commit after its first: a push again with no new commit, for instance. |
+| Canceled after half the usual time or more | Runs canceled, or replaced by a newer run, after at least half their job's usual time. |
+
+A wait counts from 1 s, for a job that started. A dirty run counts for neither commit signal (flaky, same commit passed again).
+
+A signal shows once it covers **10 minutes and 1% of the time the jobs ran** in the stretch, most time first. The others are listed after them, under `no sign of`, so it is clear what was looked for. Each row gives the `towerline history` command that lists its runs:
+
+```text
+in the last 7 days: 1 h 49 min run; a signal shows from 10 min
+
+waiting for a slot: 42 min over 6 runs
+  the machine was 20% busy while they waited: another slot, or a lower weight, may help
+  42 min  web › e2e  6 runs  towerline history --project web --name e2e --since 7d
+
+waiting for a lock: 12 min over 1 run
+  12 min  cli › test  1 run  towerline history --project cli --name test --since 7d
+
+flaky runs (failed on a commit that also passed): 10 min over 1 run
+  10 min  web › e2e  1 run  towerline history --project web --name e2e --state failed --since 7d
+
+no sign of: the same commit passed again: 1 run, 8 min; canceled after half the usual time or more
+```
+
+## As JSON
+
+Each command's `--json` is stable: fields are only added within a `schema`. The [samples in the repository](https://github.com/thiagodmont/towerline/tree/main/docs/samples) are what the tests check the CLI still gives. One row of `history --json`, shortened:
+
+```json
+{
+  "id": "jmxm7f00000000000",
+  "project": "web",
+  "name": "e2e",
+  "state": "failed",
+  "exitCode": 1,
+  "replacedBy": null,
+  "commit": "9f8e7d6c5b4a",
+  "dirty": false,
+  "branch": "fix/login",
+  "pr": { "number": 12, "url": "https://github.com/acme/web/pull/12" },
+  "waitedMs": 30000,
+  "ranMs": 300000,
+  "usualMs": 130000,
+  "slow": true,
+  "cpuP95": null,
+  "peakRss": null,
+  "waitLoad": 0.71
+}
+```
+
+In `signals --json`, each row also has the runs' `ids`, and its `history` command as a list of words. See the [JSON output reference](/docs/reference/json-output) for every field.
+
+## Next
+
+<Cards>
+  <Card title="Slots, weights and locks" href="/docs/guides/slots-and-locks" description="Act on what the waits say." />
+  <Card title="Menu bar and dashboard" href="/docs/guides/menu-bar-and-dashboard" description="The same history, stats and signals as pages in the browser." />
+</Cards>
+
+For the design details, see [PLAN › History and stats](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#history-and-stats), [CPU and memory](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#cpu-and-memory) and [Signals](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#signals).

@@ -1,0 +1,309 @@
+---
+title: Command line
+description: Every towerline command and flag, with defaults, exit codes, where output goes, and how to name a job by the start of its id.
+---
+
+This page lists every `towerline` command, its flags and their defaults. `towerline --help` prints the same list in short.
+
+## Conventions
+
+- **stdout and stderr.** Results go to stdout; messages, warnings and errors go to stderr. A script can read stdout and leave the rest to the terminal.
+- **`--json`.** Commands that take it print one JSON object on stdout, with a `schema` number. See [JSON output](/docs/reference/json-output).
+- **The agent.** `run`, `history`, `stats`, `signals` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs` and `cancel` need an agent that runs, and exit 1 without one.
+- **Naming a job.** `status`, `logs` and `cancel` take a job's id, or the start of it when only one id starts so. A start that matches several ids exits 2 and says how many: give more of it.
+
+```sh
+towerline status jmxm8f    # the one job whose id starts with jmxm8f
+```
+
+## Exit codes
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | It worked. |
+| `1` | An error: no agent (`status`, `logs`, `cancel`, `agent status`), no such job, a problem in the project's settings (`jobs`), a job that ended `lost` or is still stopping (`cancel`). |
+| `2` | A mistake in how it was called: an unknown flag, a missing value, a job id start that matches several jobs, a job the agent refuses. |
+| `75` | `towerline agent` stopped to be started again (launchd starts its service again on any exit but 0). |
+
+`towerline run` exits with its command's own code, so a hook or a script sees the test's result. Its own codes, as `env` and `timeout` use them:
+
+| Code | Meaning |
+| ---- | ------- |
+| `125` | Towerline couldn't run it: no agent, a full disk (less than 1 GiB free), the agent went away. |
+| `126` | The command is there but can't be started (not an executable file). |
+| `127` | The command isn't there. |
+| `128 + n` | The command, or the run, stopped by signal `n`: `143` when the job was canceled or replaced (SIGTERM), `130` when you left the queue with Ctrl-C (SIGINT). |
+| `2` | A mistake in the run's flags, or the agent refused the job. |
+
+## run
+
+Waits for a slot, then runs a command here, in this terminal, folder and environment, and exits with its code. It prints nothing unless it has to wait. With `--job` or `--set` it runs the project's jobs instead of a command.
+
+```sh
+towerline run [flags] -- <command>
+towerline run [flags] --job <workflow>/<job>
+towerline run [flags] --set <name>
+```
+
+Everything after `--` is the command, word for word. Give exactly one of `-- <command>`, `--job` or `--set`.
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--name N` | The job's name, as `ls`, `history` and a reported status show it. Not with `--job` or `--set`: those jobs name themselves. | The command's words (first 80 characters) |
+| `--weight W` | How many slots it takes on `local`. A whole number, at least 1. | `1`, or the job's `weight` in towerline.yml |
+| `--project P` | The project it counts under. | The git repository's folder name, else the current folder's |
+| `--log` | Keep the command's output as the job's log (`towerline logs`). A terminal's output isn't kept. | Off (a `--detach` run always keeps one) |
+| `--lock NAME` | Run only when no running job holds `NAME`. Repeat it for several, 16 at most. A name is 1 to 64 letters, digits and `. _ - : / @ +`, starting with a letter or digit. Since 0.4.0. | None |
+| `--detach` | Queue the job for the commit and return at once, printing its id. A background run waits for the slot and runs the command in a checkout of that commit, never in your working tree. Since 0.3.0. | Off |
+| `--report` | Post the job's status on its commit at the code host as it changes, named `towerline/<name>`. A command needs `--name`; it needs a commit and a repository with a remote. Since 0.3.0. | Off |
+| `--replace` | When queued, cancel the older waiting jobs of the same project, name and branch. Needs a branch and a repository. Since 0.3.0. | Off |
+| `--replace=running` | The same, and stop the running ones too. | Off |
+| `--commit SHA` | The commit it runs for: 7 to 64 hex characters. `--detach` runs this commit. | `HEAD` |
+| `--branch B` | The branch it runs for (`refs/heads/` is dropped). | The current branch; none on a detached head |
+| `--repo URL` | The repository it runs for. | The URL of the branch's remote, else `origin`'s |
+| `--pr N\|URL` | The pull request it runs for: a number (`12`, `#12`) or its page's URL. | Found by the agent |
+| `--job W/J` | Run a job of `.towerline/workflows` (`<workflow>/<job>`), after the jobs it needs, or a one-command job of towerline.yml (`run:`). Each matrix entry waits for a slot. Since 0.8.0. | None |
+| `--set NAME` | Run the jobs of a set in towerline.yml, each in turn. All of them run; it exits with the first failure's code. Since 0.8.0. | None |
+| `--on TARGET` | Run the job (and those it needs) on this target, this once, over what towerline.yml says. For `--job` and `--set`. Since 0.8.0. | The job's `targets` |
+
+```sh
+towerline run --name test --lock port:5432 -- pnpm test
+```
+
+A command started from inside a job (it has `TOWERLINE_JOB` set by that job) runs in that job's slot and doesn't wait for another. See [Environment variables](/docs/reference/environment).
+
+## jobs
+
+Lists the project's jobs: those of `.towerline/workflows` and the one-command jobs of towerline.yml, where each may run, and whether it can run here. Then its sets, watched branches and `max_jobs`. Since 0.8.0.
+
+```sh
+towerline jobs [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--json` | Print the list as JSON (`schema: 1`). | Off |
+
+Exits 1 when the settings or workflows have a problem (each is said on stderr), or outside a git repository.
+
+```sh
+towerline jobs
+```
+
+## import
+
+Copies a workflow file into `.towerline/workflows`, where Towerline runs it and GitHub doesn't, then lists its jobs as `towerline jobs` does and says what keeps any from running here. It never overwrites a workflow, copies none GitHub's parser refuses, and leaves the original in place. Since 0.8.0.
+
+```sh
+towerline import <workflow file>
+```
+
+It takes no flags. The file must be a `.yml` or `.yaml` file, in a git repository, and not already in `.towerline/workflows`.
+
+```sh
+towerline import .github/workflows/ci.yml
+```
+
+## ls
+
+What runs and waits, by target. A waiting job shows under the first target it lists, with its place in that target's line. It doesn't start an agent.
+
+```sh
+towerline ls [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--json` | Print it as JSON (`schema: 1`). | Off |
+
+```sh
+towerline ls
+```
+
+## status
+
+One job: its state, target, commit, branch, times, locks, and what it waits for.
+
+```sh
+towerline status <job> [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--json` | Print it as JSON (`schema: 1`). | Off |
+
+```sh
+towerline status jmxm8fcg
+```
+
+## logs
+
+A job's log, when its target keeps one: a file's contents, or where the log is (a URL, for a job on a cloud target). A local job keeps a log only when its run had `--log` or `--detach`.
+
+```sh
+towerline logs <job> [--follow]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--follow`, `-f` | Keep printing until the job ends. A waiting job's log is waited for. | Off |
+
+```sh
+towerline logs jmxm8fcg --follow
+```
+
+## cancel
+
+Cancels a waiting job at once, or asks a running one to stop. It waits up to 10 seconds in all and says how the job ended: `canceled` (exit 0), `lost` when its run went away first (exit 1), or that it is still stopping (exit 1).
+
+```sh
+towerline cancel <job>
+```
+
+It takes no flags.
+
+```sh
+towerline cancel jmxm8fcg
+```
+
+## history
+
+The jobs that ended, newest first: how long each waited and ran, against its usual time. Since 0.5.0.
+
+```sh
+towerline history [--project P] [--name N] [--state S[,S…]] [--since 7d] [-n 20] [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--project P` | Only this project's jobs. | All projects |
+| `--name N` | Only jobs with this name. | All names |
+| `--state S[,S…]` | Only these states, comma-separated: `passed`, `failed`, `canceled`, `replaced`, `lost`. | Every state |
+| `--since D` | How far back: minutes, hours or days (`90m`, `24h`, `7d`), 30 days at most. | `7d` |
+| `-n N` | How many jobs to show, at least 1. | `20` |
+| `--json` | Print it as JSON (`schema: 1`). | Off |
+
+```sh
+towerline history --project web --state failed --since 24h
+```
+
+## stats
+
+One row per project's job: runs, share passed, p50 and p90 of passed runs, and the trend against the stretch before. Since 0.5.0.
+
+```sh
+towerline stats [--project P] [--since 7d] [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--project P` | Only this project's jobs. | All projects |
+| `--since D` | How far back (`90m`, `24h`, `7d`), 30 days at most. | `7d` |
+| `--json` | Print it as JSON (`schema: 1`). | Off |
+
+```sh
+towerline stats --since 30d
+```
+
+## signals
+
+The patterns that cost time: waiting for a slot or a lock, flaky runs, the same commit passed again, and runs canceled (or replaced) after half their usual time. Each comes with the `history` command that lists its runs. Since 0.7.0.
+
+```sh
+towerline signals [--project P] [--since 7d] [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--project P` | Only this project's jobs. | All projects |
+| `--since D` | How far back (`90m`, `24h`, `7d`), 30 days at most. | `7d` |
+| `--json` | Print it as JSON (`schema: 1`). | Off |
+
+```sh
+towerline signals --project web
+```
+
+## dashboard
+
+Opens the dashboard in the browser: what runs, a run's log and timeline, the queue over a stretch, performance and the signals. Its address, with its key after `#`, goes to stdout. Since 0.7.0.
+
+```sh
+towerline dashboard [--no-open] [--no-start]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--no-open` | Print the address only; don't open the browser. | Off |
+| `--no-start` | Don't start an agent; exit 1 when none runs. | Off (it starts one) |
+
+```sh
+towerline dashboard --no-open
+```
+
+## agent
+
+Runs the agent in this terminal until it is stopped. You rarely need it: the CLI starts the agent when it is needed. It exits 0 when stopped, and 75 when it stops to be started again.
+
+```sh
+towerline agent
+```
+
+## agent status
+
+Whether the agent runs: its pid, version, running and waiting jobs, slots and where their count came from, each cloud target (ready, or why it can't run jobs now), and its socket. On macOS, whether the launchd service is installed. Exits 1 when no agent runs.
+
+```sh
+towerline agent status [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--json` | Print it as JSON: `running`, `socket`, `launchd` and `agent` (or `null`). | Off |
+
+```sh
+towerline agent status
+```
+
+## agent restart
+
+Restarts the agent once its jobs end. It takes no new job meanwhile; new runs wait for the next agent. Use it after a change to [config.json](/docs/reference/config-json), or to give the agent a key you set in your shell. Prints the new pid and version.
+
+```sh
+towerline agent restart
+```
+
+## agent install, agent uninstall
+
+`install` makes the agent a launchd service, so it starts with your session (macOS). `uninstall` takes the service out. Either hands over first: the agent serving leaves once its jobs end.
+
+```sh
+towerline agent install
+towerline agent uninstall
+```
+
+## menu
+
+Shows Towerline's icon in the macOS menu bar: what runs and waits, each job's log, and cancel. macOS only (exit 1 elsewhere). See [Menu bar and dashboard](/docs/guides/menu-bar-and-dashboard).
+
+```sh
+towerline menu [--stop]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--stop` | Take the icon out of the menu bar. | Off |
+
+```sh
+towerline menu
+```
+
+## --version, --help
+
+```sh
+towerline --version    # or -v: this version
+towerline --help       # or -h, or help: the summary of every command
+```
+
+## Internal commands
+
+`towerline steps` (a job's steps, as `run --job` runs them in its slot) and `towerline pull-request` (a pull request's jobs, in the dispatcher's run on GitHub) are for Towerline itself. Don't run them by hand.

@@ -1,0 +1,97 @@
+---
+title: How it works
+description: "The words Towerline uses, a job's states, the local agent, how the queue gives a job its place, where results go, and where Towerline keeps its files."
+---
+
+This page explains the model behind Towerline: what a job is, how the queue decides where and when it runs, and where its results and files end up. Read it once, and the rest of the docs will use the same words.
+
+## The words
+
+- **Job**: one thing to run, such as "web: browser tests at commit abc123". It belongs to a project and has a name, a commit, a command or a workflow job, a weight and a list of targets. It also says what it was run for, when there is one: its branch, its repository and its pull request.
+- **Target**: a place a job can run. `local` is this machine; `github`, `instabox` and `boat` are cloud targets. Every target answers the same questions: is there room for this job, start it, how is it doing, its log, cancel it.
+- **Slot**: room on a target. The local target has 1 slot unless `config.json` gives it more.
+- **Weight**: how many slots a job takes, 1 by default. A test suite that loads every core can take 2.
+- **Queue**: the jobs that wait, in the order they came.
+- **Lock**: a name for something two jobs can't use at once, such as a port or a database (`port:5432`, `web:db`). A job runs only when no running job holds any lock it names.
+- **Set**: jobs that run together, named in `.towerline/towerline.yml` (`towerline run --set pre-push`).
+- **Agent**: the one process on a machine that owns the queue.
+- **Watched branch**: a branch on the code host that the agent checks for new commits, running a set for each (`watch:`).
+
+## Job states
+
+```text
+queued ──> running ──> passed | failed | canceled | lost
+   └──────────────────────────────> canceled
+```
+
+A job waits as `queued`, runs as `running`, and ends in one of four states. `lost` is a running job whose run went away without saying how it ended (a crash, a restart): its slots are free again. A job a cloud target couldn't start goes `running`, then `failed` at once, saying why.
+
+## The local agent
+
+- **One per user and machine.** It serves the queue over a Unix socket in Towerline's folder, and keeps its state in a SQLite file there: the jobs, their states and times, and where their logs are.
+- **Started on demand.** `towerline run` starts it when none runs, as do `history`, `dashboard` and the other commands that need it; `towerline ls` and the menu bar don't. It gets only what it needs from the caller's environment (`HOME`, `PATH`, the locale and Towerline's own variables), not the secrets a hook gave its command.
+- **Or as a service.** On macOS, `towerline agent install` makes it a launchd service that starts with your session.
+- **Its settings** are in `config.json` in Towerline's folder, read when it starts. After a change, run `towerline agent restart`: it restarts once its jobs end.
+- **Upgrades** need nothing from you: after `brew upgrade towerline`, the agent restarts into the new version once nothing runs or waits.
+
+`towerline agent status` says whether it runs, how many slots it has and where that number came from, and whether each cloud target is ready.
+
+## How a job gets its place
+
+1. **It is checked first.** A target none is called, or a weight more than any of its targets takes, is refused before anything is queued (exit code 2).
+2. **It waits in the queue.** Jobs are first in, first out within a target.
+3. **It gets the first of its targets with room.** A job with `targets: [local, github]` runs here when a slot is free, and on GitHub's machines when not. A target this machine didn't turn on is skipped while another remains.
+4. **It takes its locks.** A job starts only when it has its slots and no running job holds any lock it names. It takes all of its locks at once, or none. A waiting job reserves its locks, so a later job that names one of them waits behind it.
+
+Where it then runs depends on the target:
+
+- **On `local`**, the agent only gives out the slot. `towerline run` runs the command itself, in the same terminal, with the same environment and folder, and exits with its code. The slot is tied to the run's connection to the agent: when the command ends, or the run is stopped or crashes, the slot is free.
+- **On a cloud target**, the agent starts the job there, asks how it is doing every 10 seconds, keeps its log (`towerline logs <job>`), and tells its run how it ended. A cloud target takes workflow jobs only, of a pushed commit.
+
+`towerline ls` shows what runs and waits, by target, and for a waiting job whether it waits for a slot or a lock, and which job holds it.
+
+## Where results go
+
+- **In your terminal**: a foreground `towerline run` exits with its command's code.
+- **On the commit and its pull request**: with `--report`, the agent posts the job's status on its commit as `towerline/<name>`: pending while it waits and runs, then success, failure, or error (canceled, lost). Since 0.11.0, its text says the target that ran it, such as `passed on github in 1 min 41 s`. A branch rule can require `towerline/<name>` wherever the job ran.
+- **Through `gh`**: statuses are posted, and a branch's open pull request found, with the GitHub CLI and your own login. Towerline holds no token.
+- **In a notification**: on macOS, a background job (`--detach`) that doesn't pass shows a desktop notification with the command to read its log. `TOWERLINE_NOTIFY=0` turns them off.
+- **In the history**: the agent keeps every job for 60 days, for `towerline history`, `stats`, `signals` and the dashboard.
+
+## Where Towerline keeps its files
+
+Towerline's folder is the user's alone:
+
+| System | Folder                                                                     |
+| ------ | -------------------------------------------------------------------------- |
+| macOS  | `~/Library/Application Support/towerline`                                  |
+| Linux  | `$XDG_STATE_HOME/towerline`, or `~/.local/state/towerline` when it is unset |
+
+`TOWERLINE_HOME` puts it elsewhere. In it:
+
+| File or folder | What it is                                                                    |
+| -------------- | ----------------------------------------------------------------------------- |
+| `config.json`  | this machine's settings: slots, cloud targets, key variables                  |
+| `agent.sock`   | the socket the agent serves the queue on                                      |
+| `state.db`     | the queue and the history (SQLite)                                            |
+| `agent.lock`   | held by the one agent that runs                                               |
+| `agent.log`    | what the agent says                                                           |
+| `logs/`        | the jobs' logs, one file each, kept 7 days (the newest 100 at most)          |
+| `checkouts/`   | the git worktrees background jobs run in, by project                          |
+| `detached.log` | what background runs (`--detach`) say                                        |
+| `watched.json` | the heads the agent saw of the watched branches                               |
+| `mirrors/`     | the repositories a box's commit is sent from (`instabox`, `boat`)             |
+| `menubar.*`    | the menu bar helper's pid, log and lock                                       |
+
+## What stays out of the core
+
+- **No project's names, paths, commands or rules.** A project's jobs come from its own configuration file.
+- **No one provider assumed.** Every target is behind one interface, and so is the code host results are reported to.
+- **No platform beyond what is said.** The agent and the CLI run on macOS and Linux. The menu bar is macOS's, and only draws what `towerline ls --json` says.
+
+The [plan](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md) has the design in full.
+
+<Cards>
+  <Card title="Targets and routing" href="/docs/targets" description="Where a job may run, and how the queue chooses." />
+  <Card title="Slots and locks" href="/docs/guides/slots-and-locks" description="How many jobs run at once, and which never together." />
+</Cards>

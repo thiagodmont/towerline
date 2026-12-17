@@ -1,0 +1,175 @@
+---
+title: Push first, check after
+description: Queue your pre-push checks for the commit you push and let the push go at once. Each check runs when it has a slot and reports on the pull request.
+---
+
+A pre-push hook that runs your checks holds the push for as long as they take. This page shows how to queue the checks for the commit instead, so `git push` returns at once and each result shows up on the commit and its pull request.
+
+## Why a blocking hook hurts
+
+A hook that waits for its checks keeps your terminal, or your coding agent, busy until the last test ends. If another project's test suite starts on the same machine meanwhile, both slow down, and the tests that time out fail the push.
+
+CI already works the other way: the push goes, then the jobs run for the commit pushed, each reported on its own. `towerline run --detach` is that flow on your machine.
+
+## The three options
+
+```sh
+towerline run --detach --report --replace --name test -- pnpm test
+```
+
+| Option | What it does |
+| --- | --- |
+| `--detach` | Queues the job for a commit, prints its id and returns. The job runs later, in the background, when it has a slot. |
+| `--report` | Posts the job's status on its commit as it changes, named `towerline/<name>`. |
+| `--replace` | Cancels the older runs of the same job on the same branch that still wait. |
+
+### `--detach`
+
+The job is queued for the repository's `HEAD`, or the commit `--commit` names. A pre-push hook knows the commits being pushed from its input, and they may not be what is checked out.
+
+The job never runs in your working tree, which keeps changing as you work. It runs in a checkout of its commit: a git worktree that Towerline keeps for the project in its own folder (`checkouts/<project>-<hash>/1`, `2`, and so on). A job takes a free checkout once it has its slot, and moves it to its commit. Moving one keeps the files git ignores (installed dependencies, build caches) and removes the others, as a CI runner's work folder does.
+
+That has two consequences for your command:
+
+- **It installs its own dependencies.** Files the repository ignores, such as `node_modules` or a `.env`, are not in a new checkout. Make them in the command, for example `pnpm install --frozen-lockfile --prefer-offline && pnpm test`. The next job in the same checkout finds them there.
+- **It runs the commit, not your changes.** Uncommitted work is not in the checkout.
+
+A background job always keeps its log (`towerline logs <job>`). On macOS, a job that doesn't pass is said in a desktop notification with the command to read its log (`TOWERLINE_NOTIFY=0` turns them off). What the background run says later goes to `detached.log` in Towerline's folder.
+
+The checkouts show in the repository's `git worktree list`. Deleting the folder and running `git worktree prune` removes them.
+
+### `--report`
+
+The agent posts the job's status on its commit at the code host: pending while it waits and runs, then success, failure (with its exit code and time) or error (canceled, lost). It shows next to the commit and in the pull request's checks, beside your CI's checks, and a branch rule can require it.
+
+- On GitHub it is a commit status posted through `gh`, with your own login. Towerline holds no token.
+- The status's name is public, so `--report` needs `--name` with a command. A workflow job or a set names its own jobs: `--set pre-push` posts `towerline/checks/check`, for example.
+- The words say the target that ran it, such as `passed on github in 1 min 41 s` (since 0.11.0). The name stays `towerline/<name>` wherever the job ran.
+- A pre-push hook queues its jobs before the commit reaches the code host. Towerline tries the post again until the commit is there. A background job whose commit hasn't arrived ten minutes after it was queued is canceled, since its push never happened.
+
+### `--replace`
+
+Push twice in a row and the first push's checks would still wait for a slot, then run on a commit nobody needs checked. `--replace` cancels the older jobs of the same repository, project, name and branch that still wait, as a CI's `cancel-in-progress` does. `--replace=running` stops the running ones too.
+
+`--replace` needs a branch and a repository with a remote: without them the run is refused (exit code 2), so on a detached `HEAD` say them with `--branch` and `--repo`. A replaced run exits as a canceled one does, with 143, and a job that reports posts `error: replaced by a newer run` on its commit.
+
+## Add the hook
+
+<Steps>
+<Step>
+### Write the hook
+
+Save this as `.githooks/pre-push`. It reads the commits being pushed from its input, one line each, and where they go from its second argument (`$2`, the remote's URL).
+
+```sh title=".githooks/pre-push"
+#!/bin/sh
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac # branches only, not tags
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac        # a deleted branch (all zeros) has nothing to check
+  for check in lint test; do
+    # A check that can't be queued stops the push, saying why. It runs in a checkout of its own (a git worktree,
+    # without your node_modules), so it installs there first.
+    towerline run --detach --report --replace --name "$check" --repo "$2" \
+      --commit "$local_sha" --branch "${remote_ref#refs/heads/}" \
+      -- sh -c 'pnpm install --frozen-lockfile --prefer-offline >/dev/null && exec pnpm "$1"' sh "$check" \
+      >/dev/null || exit 1
+  done
+done
+```
+</Step>
+<Step>
+### Turn it on
+
+```sh
+chmod +x .githooks/pre-push
+git config core.hooksPath .githooks
+```
+</Step>
+<Step>
+### Push
+
+```sh
+git push
+```
+
+The push goes at once. `towerline ls` shows the checks waiting and running, and the pull request shows `towerline/lint` and `towerline/test` as they change.
+</Step>
+</Steps>
+
+## Use a set instead
+
+When your checks are jobs of `.towerline/towerline.yml` (see [Run your GitHub Actions workflows](/docs/guides/workflow-jobs)), the hook can queue a whole set with one command. Each job of the set is queued for the commit and named by its job name. This is a shorter version of Towerline's own hook:
+
+```sh title=".githooks/pre-push"
+#!/usr/bin/env bash
+set -euo pipefail
+
+zero=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  # Tags and deleted branches have nothing to check.
+  [[ "$remote_ref" == refs/heads/* && "$local_sha" != "$zero" ]] || continue
+  towerline run --detach --report --replace --set pre-push --commit "$local_sha" --repo "$2" \
+    --branch "${remote_ref#refs/heads/}" >/dev/null
+done
+```
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  checks/check: { run: pnpm install --frozen-lockfile --silent && pnpm -s check }
+sets:
+  pre-push: [checks/check]
+```
+
+Towerline's full hook, [`.githooks/pre-push`](https://github.com/thiagodmont/towerline/blob/main/.githooks/pre-push), adds two things you may want:
+
+- **A fallback.** When `towerline run` can't queue the set, or Towerline is older than the hook needs, it runs the checks in the hook, before the push:
+
+  ```sh
+  if ! towerline run --detach --report --replace --set pre-push --commit "$local_sha" --repo "$2" \
+    --branch "${remote_ref#refs/heads/}" >/dev/null; then
+    echo "pre-push: Towerline couldn't queue the checks: they run here first" >&2
+    pnpm -s check
+  fi
+  ```
+
+- **A way to wait, on request.** `TOWERLINE_WAIT=1 git push` runs the set on `HEAD` first and pushes only if it passed. This is an option of that hook, not of Towerline. To add it to yours, put this line before the loop:
+
+  ```sh
+  if [ "${TOWERLINE_WAIT:-0}" = 1 ]; then exec towerline run --set pre-push; fi
+  ```
+
+It also unsets git's variables for one repository (`unset $(git rev-parse --local-env-vars)`) before running anything, because a push from a worktree exports them to the hook.
+
+## Keep a blocking hook
+
+To keep a hook that holds the push until its checks pass, leave out `--detach`:
+
+```sh
+towerline run --report --name test -- pnpm test
+```
+
+It waits for a slot, runs the command in your working tree, exits with its code, and still reports. It still takes turns with other projects' jobs.
+
+<Callout type="warn" title="Local jobs only">
+A run in the foreground needs its commit pushed already to run on a cloud target, and a pre-push hook's run holds the push, so it would wait for itself. Keep jobs with a cloud target (`github`, `instabox`, `boat`) in a `--detach` hook.
+</Callout>
+
+## See what happened
+
+```sh
+towerline ls              # what runs and waits
+towerline status <job>    # one job: its commit, branch, pull request, state and times
+towerline logs <job>      # what it printed (--follow while it runs)
+towerline history         # the jobs that ended
+```
+
+A job is named by its id, or the start of it when only one id starts so.
+
+## Next
+
+<Cards>
+  <Card title="Watch a branch" href="/docs/guides/watched-branches" description="Run the same set for merges that happen on GitHub, where no hook sees them." />
+  <Card title="Run your GitHub Actions workflows" href="/docs/guides/workflow-jobs" description="Make your CI's jobs the jobs your hook queues." />
+</Cards>
+
+For the design details, see [PLAN › Push first, check after](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#push-first-check-after) and [Replacing outdated runs](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#replacing-outdated-runs).

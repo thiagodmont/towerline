@@ -15,12 +15,19 @@ jobs:
   checks/check: { run: pnpm install --frozen-lockfile --silent && pnpm -s check }
   # The menu bar helper (macOS only): it builds, and draws the CLI's samples as its tests say.
   checks/menubar: { run: '[ "$(uname -s)" != Darwin ] || menubar/build.sh --check' }
+  # The website (site/, towerline.dev): its typecheck, lint and static build.
+  site/check: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s check }
   # The same checks on Linux, on GitHub's machines.
   ci/check: { targets: [github] }
+  # Publishes the website to Cloudflare with this machine's wrangler sign-in: only from main (the set main below).
+  site/deploy: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s run site:deploy }
 
 sets:
-  pre-push: [checks/check, checks/menubar, ci/check]
+  pre-push: [checks/check, checks/menubar, site/check, ci/check]
+  # A new commit of main: the same checks, then the website goes out.
+  main: [checks/check, checks/menubar, site/check, ci/check, site/deploy]
 
-# A merge into main happens on GitHub, where no hook sees it: the agent checks main's new commits with the same set.
+# A merge into main happens on GitHub, where no hook sees it: the agent checks main's new commits, and publishes the
+# website.
 watch:
-  main: pre-push
+  main: main

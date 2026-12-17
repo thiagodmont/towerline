@@ -1,0 +1,96 @@
+---
+title: Keys on a machine without a browser
+description: Give the agent API keys for Instabox and Boat on a server or CI runner, rename their variables, and check which cloud targets are ready and why not.
+---
+
+A machine with no browser, such as a server or a CI runner, can't sign a provider's CLI in. Give the agent an API key instead. This page says where each key goes, how the agent gets it, and how to check that a target is ready. Since 0.13.0.
+
+## Each target's key
+
+| Target     | Its key, by default        | Without one       | Make one                                                                                   |
+| ---------- | -------------------------- | ----------------- | ------------------------------------------------------------------------------------------ |
+| `github`   | `GH_TOKEN`, `GITHUB_TOKEN` | `gh auth login`   | A fine-grained token: Actions read and write, Contents read, Commit statuses write ([GitHub's machines](/docs/targets/github)) |
+| `instabox` | `CI_INSTABOX_KEY`          | `instabox login`  | Instabox's dashboard, under API keys                                                       |
+| `boat`     | `CI_BOAT_KEY`              | `boat login`      | `boat api-key create NAME`, with the sandbox permissions make, run, files, extend, delete, list and limits |
+
+A key that is set comes first. With none, the agent uses the CLI's own sign-in, as on your own computer. A blank value isn't set.
+
+## Name another variable
+
+When the key is in a variable of another name, say which in this machine's [config.json](/docs/reference/config-json):
+
+```json title="config.json"
+{ "targets": ["github", "boat"], "keys": { "boat": "MY_BOAT_KEY" } }
+```
+
+The value is a variable's name (capital letters, digits and `_`), never the key itself: a config file would keep a key in the open. A value that isn't a variable's name is refused, and the error doesn't repeat it. `keys` takes `instabox` and `boat`; GitHub's token is always in `GH_TOKEN` or `GITHUB_TOKEN`.
+
+## How the agent gets the key
+
+The agent reads its keys as it starts. Which variables it has depends on how it was started:
+
+- **As a service you run** (`towerline agent` under systemd, with an environment file): it has the service's variables, the keys among them. This is the setup for a server.
+- **Started on demand by the CLI**: it gets a short list of the caller's variables (`HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`) and the keys' variables by name. It never gets the other secrets a hook or a shell was given, and not `GH_TOKEN`.
+- **Started by launchd** (`towerline agent install`, on a Mac): it has none of your shell's variables. Sign the CLIs in instead.
+
+A key you set in a shell after the agent started reaches it with:
+
+```sh
+towerline agent restart
+```
+
+The CLI tells you when it sees a key the agent lacks: for a target that can't run jobs now, `towerline agent status` adds ``(`CI_BOAT_KEY` is set here, but the agent started without it: `towerline agent restart` gives it)`` to the target's line.
+
+## Where the key goes
+
+- **Instabox's** goes to the `instabox` CLI in the CLI's own variable, `INSTABOX_API_KEY`.
+- **Boat's** goes over stdin to `boat login --key-stdin`, which reads no variable. The agent runs `boat` in a home of its own (`boat/<pid>` in Towerline's folder, readable by your user alone), so your own `boat` sign-in and the agent's never mix. See [Boat boxes](/docs/targets/boat).
+- **GitHub's** is sent to GitHub's API over HTTPS as a bearer token.
+
+A key is never anyone else's:
+
+- **No job gets one.** A job run here loses the providers' key variables from its environment: the defaults' (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`) and those `"keys"` names. A job on a cloud target gets none of this machine's environment at all. `GH_TOKEN` and `GITHUB_TOKEN` are not in that list: a local job started from a shell that has them sees them.
+- **No message repeats one.** What a provider's CLI says is shown with the key replaced by `…`. A key that is refused is named by its variable.
+
+## Check which targets are ready
+
+```sh
+towerline agent status
+```
+
+It lists each cloud target this machine has: `ready`, with its key or its CLI's own sign-in and how many jobs it runs at once, or `can't run jobs now` and why, with what to do. Then the targets this machine didn't turn on:
+
+```text
+target github: ready, at most 20 at a time
+target instabox: ready, with the key in `CI_INSTABOX_KEY`, at most 1 at a time
+target boat: can't run jobs now: it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`
+```
+
+`towerline agent status --json` gives the same as JSON.
+
+## When a target is passed over
+
+A run whose job lists a target that can't run jobs now, while another of its targets can take the job, prints one warning and goes on:
+
+```text
+warning: `boat` is passed over: it can't run jobs now: it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`
+```
+
+`towerline jobs` says the same beside the job. A job that only that target could take is refused, saying why. A target this machine didn't turn on is skipped without a warning: it was never to run there.
+
+## Why a target can't run jobs
+
+The reason is said in the same words everywhere:
+
+- **Its CLI isn't installed**, and where to get it: `` its CLI, `boat`, isn't installed (https://boat.dev) ``.
+- **It isn't signed in**: the variable to set, or the command to run.
+- **The provider refused the key in its variable**: `` Boat refused the key in `CI_BOAT_KEY`: it is mistyped, revoked or expired ``.
+- **The CLI couldn't be asked**: what it said.
+
+The agent checks each target as it starts and every 5 minutes, so a target you fix is picked up without a restart. A key you add is not: restart the agent for that.
+
+## Read more
+
+- [Targets and routing](/docs/targets)
+- [`config.json` reference](/docs/reference/config-json)
+- [docs/PLAN.md › Providers' keys](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#providers-keys-and-what-a-machine-says-of-its-targets-tow-40)

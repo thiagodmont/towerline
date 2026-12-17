@@ -1,0 +1,205 @@
+---
+title: towerline.yml
+description: The schema of .towerline/towerline.yml, the project's committed settings for its jobs, sets, targets, watched branches and actions, and what is an error.
+---
+
+`.towerline/towerline.yml` is the project's settings for its jobs, committed with it. Use this page to look up a key, its type and default, and what Towerline refuses. A project with no file has no settings: every job runs on `local` with weight 1.
+
+The file never holds steps, `needs`, a matrix or expressions: those stay in the workflows of `.towerline/workflows`. Credentials and this machine's limits stay in [config.json](/docs/reference/config-json).
+
+## Top-level keys
+
+<TypeTable
+  type={{
+    defaults: { type: "mapping", description: "Settings every job gets, under its own: targets, weight, env, sudo, locks, on." },
+    jobs: { type: "mapping", description: "Settings for one job, keyed <workflow>/<job>. A key with run: is a one-command job." },
+    sets: { type: "mapping", description: "Named lists of jobs run together: towerline run --set <name>. Since 0.8.0." },
+    targets: { type: "mapping", description: "Per cloud target, the project's settings: max_jobs. Since 0.12.0." },
+    watch: { type: "mapping", description: "Branches of origin the agent checks, each with the set a new commit there runs. Since 0.11.0." },
+    actions: { type: "mapping", description: "The project's own action table: an action's name, then skip or tool <program>. Since 0.8.0." },
+    pull_requests: { type: '"forks" | "all"', description: "Which pull requests GitHub's machines run the jobs of, when the dispatcher has the pull_request trigger. Since 0.9.0.", default: '"forks"' },
+    dispatcher: { type: "string", description: "The dispatcher's file name in .github/workflows, when it isn't towerline.yml. Since 0.9.0.", default: '"towerline.yml"' },
+  }}
+/>
+
+Any other top-level key is an error. A Towerline older than a key's version refuses settings that use it.
+
+## defaults
+
+Applies to every job, under the job's own settings.
+
+<TypeTable
+  type={{
+    targets: { type: "string[]", description: "The targets a job may run on, in the order it prefers them. At least one, each once.", default: "[local]" },
+    weight: { type: "integer", description: "How much of a target a job takes (on local, its slots). At least 1.", default: "1" },
+    env: { type: "mapping", description: "Variables a job's steps or command get. Values are strings, numbers or true/false." },
+    sudo: { type: "boolean", description: "Whether steps may run sudo.", default: "false on local, true on every other target" },
+    locks: { type: "string[]", description: "Locks every job holds while it runs, added to its own and the run's --lock.", default: "[]" },
+    on: { type: "mapping", description: "Per target, what applies there only: env and sudo. Each target must be one a job runs on." },
+  }}
+/>
+
+## jobs
+
+Keyed by the job's name as `towerline run --job` takes it: `<workflow>/<job>` for a job of `.towerline/workflows` (`ci/check` for the job `check` of `ci.yml`), or `<group>/<name>` for a one-command job.
+
+<TypeTable
+  type={{
+    targets: { type: "string[]", description: "The targets it may run on, in the order it prefers them. The queue gives it the first with room.", default: "defaults' targets, else [local]" },
+    weight: { type: "integer", description: "How much of a target it takes. towerline run --weight overrides it once.", default: "defaults' weight, else 1" },
+    env: { type: "mapping", description: "Variables over the workflow's, the job's and the step's, and over defaults' env." },
+    skip: { type: "string[]", description: "Steps left out, by their id or name. Not for a run: job." },
+    sudo: { type: "boolean", description: "Whether its steps may run sudo. Not for a run: job.", default: "defaults' sudo, else false on local, true elsewhere" },
+    locks: { type: "string[]", description: "What it needs alone: it starts only when no running job holds any of these. With defaults', 16 at most." },
+    run: { type: "string", description: "Makes this a one-command job: sh -c the command, in the repository's root, with its env and TOWERLINE=1. Runs on local only." },
+    on: { type: "mapping", description: "Per target, what applies there only: env, skip, sudo. Each target must be one of the job's targets." },
+  }}
+/>
+
+A lock's name is 1 to 64 letters, digits and `. _ - : / @ +`, starting with a letter or a digit (`db`, `port:5432`, `web:db`).
+
+### How a job's settings resolve
+
+On the target that runs it, as its steps start:
+
+| Setting | Resolved as |
+| ------- | ----------- |
+| `targets` | The job's, else `defaults`', else `[local]`. `--on` replaces it for one run. |
+| `weight` | The job's, else `defaults`', else `1`. `--weight` replaces it for one run. |
+| `env` | `defaults.env`, then `defaults.on.<target>.env`, then the job's `env`, then the job's `on.<target>.env`: each later one wins. |
+| `skip` | The job's `skip` plus its `on.<target>.skip`. |
+| `sudo` | The first set of: the job's `on.<target>.sudo`, the job's `sudo`, `defaults.on.<target>.sudo`, `defaults.sudo`. Else `false` on `local`, `true` elsewhere (each cloud target gives a job a fresh machine). |
+| `locks` | `defaults`' plus the job's plus the run's `--lock`, each once. |
+
+`targets`, `weight` and `locks` decide where a job is queued, before its target is known, so they can't go under `on:`.
+
+A target Towerline knows but this machine didn't turn on (for example `instabox`, on a machine without it) is skipped while another of the job's targets remains. A name that is no target of Towerline's is refused as a typo. See [Targets and routing](/docs/targets).
+
+## sets
+
+A set's name maps to a list of jobs, run in order through the queue by `towerline run --set <name>`. A job that several of them need runs once.
+
+<TypeTable
+  type={{
+    "<name>": { type: "string[]", description: "Jobs named as jobs: names them (<workflow>/<job>), each once, at least one. The name is letters, digits, ., _ and -, starting with a letter or digit.", required: true },
+  }}
+/>
+
+## targets
+
+Per cloud target, the project's settings. `local` takes none here: this machine's room is `slots` in [config.json](/docs/reference/config-json).
+
+<TypeTable
+  type={{
+    max_jobs: { type: "integer", description: "The most of this project's jobs that run at once on this target, on each machine. At least 1. The target's own limit holds over it: a value above it is said, not refused." },
+  }}
+/>
+
+The target names are `github`, `instabox` and `boat`.
+
+## watch
+
+A branch of the repository's `origin` maps to a set of `sets:`. While the agent runs, it checks the branch every 2 minutes; a new head that no job here ran runs that set for it, as the pre-push hook's run would (`--detach --report --replace`). See [Watched branches](/docs/guides/watched-branches).
+
+<TypeTable
+  type={{
+    "<branch>": { type: "string", description: "The name of a set in sets:. The branch is a valid git branch name (letters, digits, _, -, . and /).", required: true },
+  }}
+/>
+
+## actions
+
+The project's own entries for the action table, over Towerline's. Actions are never run: each is skipped, or stands for a tool already installed.
+
+<TypeTable
+  type={{
+    "<owner>/<repo>[/<path>]": { type: '"skip" | "tool <program>"', description: "skip leaves the step out. tool <program> uses the program on PATH, as setup-node uses node. Matched in lower case, without the @ref.", required: true },
+  }}
+/>
+
+Towerline's own table already covers `actions/checkout`, the caches and artifacts (skipped), and `setup-node`, `pnpm/action-setup`, `setup-python`, `setup-go`, `setup-java`, `setup-bun`, `setup-deno`, `setup-ruby`, `setup-uv` and the Rust toolchains (tools). See [Workflow jobs](/docs/guides/workflow-jobs).
+
+## What is an error
+
+Towerline reads the file before it queues anything. An error names the key, and `towerline jobs` lists every one and exits 1. `towerline run --job` and `--set` refuse to run until it is fixed.
+
+**The file itself**
+
+- It isn't YAML, or isn't a mapping of keys.
+- A top-level key not listed above, or a key under `defaults:`, a job, `on:` or `targets:` that isn't one of theirs (`skip` and `run` are for jobs only).
+
+**Values**
+
+- `targets` empty, or naming a target twice.
+- `weight` or `max_jobs` not a whole number, at least 1.
+- `env` naming a variable that isn't a valid name, or giving a value that isn't a string, number or true/false.
+- A lock name outside the rules above, or more than 16 locks on a job with the defaults'.
+- `sudo` not `true` or `false`.
+- `run:` empty; `skip` or `sudo` on a `run:` job.
+- An `on:` block for a target the job doesn't run on; under `defaults:`, for a target no job runs on.
+- A job key that isn't `<workflow>/<job>`.
+- A set's name with other characters, an empty set, a set listing a job twice or a name that isn't `<workflow>/<job>`.
+- `targets: local`, or a target Towerline doesn't have.
+- `watch:` with a name that isn't a branch, or naming no set of `sets:`.
+- `actions:` with a value other than `skip` or `tool <program>`.
+- `pull_requests` other than `forks` or `all`; `dispatcher` not a `.yml` or `.yaml` file name.
+
+**Checked against the workflows**, so renaming a job or a step can't silently drop its settings:
+
+- A name in `jobs:` that names no job of `.towerline/workflows` and has no `run:`.
+- A `run:` job with the same name as a workflow's job.
+- A step to `skip` (also under `on:`) that the job doesn't have.
+- A name in a set that names no job (no workflow's, no `run:`).
+
+A workflow file that can't be read isn't checked against.
+
+## Full example
+
+```yaml title=".towerline/towerline.yml"
+# Every job runs on this machine unless it says otherwise.
+defaults:
+  targets: [local]
+  env: { NODE_OPTIONS: "--max-old-space-size=4096" }
+
+jobs:
+  # A workflow job (the job `check` of .towerline/workflows/ci.yml): here first, GitHub's machines when no slot is free.
+  ci/check: { targets: [local, github], weight: 2 }
+
+  ci/e2e:
+    targets: [github, local]
+    env: { E2E_API_PORT: "18787" } # on every target
+    locks: ["web:db", "port:5432"] # it has the database and the port alone
+    on: # on one target only, over the above
+      local:
+        skip: [Start the database] # a step's name or id
+        env: { DATABASE_URL: postgres://localhost/e2e }
+      github:
+        skip: [upload-report]
+
+  # A one-command job: no workflow, one command, this machine only.
+  checks/lint: { run: pnpm lint }
+
+# Run together: towerline run --set pre-push
+sets:
+  pre-push: [checks/lint, ci/check, ci/e2e]
+
+# The most of this project's jobs at once on a cloud target, on each machine.
+targets:
+  github: { max_jobs: 10 }
+
+# A new commit on origin's main runs the set pre-push.
+watch:
+  main: pre-push
+
+# Map an action Towerline doesn't know.
+actions:
+  acme/setup-tool: tool acme-tool
+
+# Run the github jobs of every pull request on GitHub's machines, not only those from forks and bots.
+pull_requests: all
+
+# The dispatcher's file in .github/workflows, when it isn't towerline.yml.
+# dispatcher: ci.yml
+```
+
+Towerline's own file is a smaller, real example: [.towerline/towerline.yml](https://github.com/thiagodmont/towerline/blob/main/.towerline/towerline.yml).

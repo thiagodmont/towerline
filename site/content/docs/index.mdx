@@ -1,0 +1,62 @@
+---
+title: What is Towerline
+description: "Towerline is one queue for every project's CI jobs: they take turns on your machine, go to a cloud provider when you say so, and report on the pull request."
+---
+
+Towerline is one queue for every project's CI jobs. This page says the problem it solves, what it does, and where to start.
+
+## The problem
+
+Running CI on your own machine before a push is fast and free. It stops being either once several projects, or several coding agents working on them, run their test suites at the same time. Nothing coordinates them. When two heavy runs overlap, both slow down until their tests time out, and the push fails.
+
+For example, on a 12-core laptop:
+
+- a pre-push hook takes about 13 minutes on a quiet machine (browser tests, API fuzzing, a database in a container), while another project's test suite starts on every core;
+- the load goes past 20, the slowest steps take six times as long, and the browser tests time out;
+- checking the load before starting doesn't help: the other run can start right after.
+
+Cloud CI has the opposite problem. Its minutes cost money, and when they run out, CI stops.
+
+## What Towerline does
+
+A local agent owns one queue for the machine. Every job waits there for a slot, then runs on the first of its targets with room: this machine first, then a cloud provider you list when its slots are full. A job doesn't depend on one provider: when GitHub's minutes run out, it can list another, such as Instabox or Boat. Its result is posted on the commit and its pull request, and the command line, the macOS menu bar and a local dashboard show what runs and what waits, for every project at once.
+
+## How it fits your day
+
+- **Put `towerline run --` in front of a heavy command.** `towerline run -- pnpm test` waits for a slot, runs the command in your terminal, and exits with its code. Use it in git hooks and in the commands your coding agents run.
+- **Push first, check after.** A pre-push hook queues the project's checks for the commit you push and returns, so the push goes at once. Each check runs when it has a slot, in a checkout of that commit.
+- **Read the results on the pull request.** Each check posts its status on the commit as `towerline/<name>`, beside the rest of your CI's checks.
+- **See what runs and waits.** `towerline ls` in a terminal, `towerline menu` for the macOS menu bar, `towerline dashboard` in the browser.
+
+```sh
+towerline run -- pnpm test     # wait for a slot, run it here, exit with its code
+towerline run --set pre-push   # the project's checks, each in turn
+towerline ls                   # what runs and waits
+```
+
+## What it is not
+
+- **Not a hosted CI service.** Towerline runs on your machine. A job goes to a cloud provider only when its settings list that target, and it starts there with your machine's own sign-in.
+- **Not tied to one project or language.** A project's jobs come from its own configuration: commands, or workflow files in GitHub Actions' syntax.
+- **Open source**, under the [MIT license](https://github.com/thiagodmont/towerline/blob/main/LICENSE).
+
+## Status
+
+Towerline is early: 0.13.0. The agent and the CLI run on macOS and Linux; the menu bar on macOS 13 or later. The targets it has today:
+
+| Target     | Where a job runs                                         | Since  |
+| ---------- | -------------------------------------------------------- | ------ |
+| `local`    | this machine, in its slots                               | 0.1.0  |
+| `github`   | GitHub's machines, through a workflow in your repository | 0.9.0  |
+| `instabox` | a new Instabox box (Linux), deleted when the job ends    | 0.12.0 |
+| `boat`     | a new Boat box (Linux), deleted when the job ends        | 0.13.0 |
+
+The [CHANGELOG](https://github.com/thiagodmont/towerline/blob/main/CHANGELOG.md) says what shipped in each version, and [the plan](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md) describes the design.
+
+## Start here
+
+<Cards>
+  <Card title="Quickstart" href="/docs/quickstart" description="Install Towerline and run your first command through the queue." />
+  <Card title="Add it to your project" href="/docs/add-to-your-project" description="Describe a repository's checks and queue them from a pre-push hook." />
+  <Card title="How it works" href="/docs/concepts" description="Jobs, targets, slots, the agent, and where results go." />
+</Cards>

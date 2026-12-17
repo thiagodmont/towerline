@@ -1,0 +1,135 @@
+---
+title: Quickstart
+description: "Install Towerline, run a first command through the queue, and see what runs and waits from a terminal, the menu bar and the dashboard."
+---
+
+This page gets Towerline installed and a first command through its queue. It takes a few minutes.
+
+<Steps>
+
+<Step>
+
+### Install it
+
+<Tabs items={["Homebrew", "Release binary"]}>
+
+<Tab value="Homebrew">
+
+```sh
+brew install thiagodmont/tap/towerline
+```
+
+</Tab>
+
+<Tab value="Release binary">
+
+Download the archive for your system from the [Releases](https://github.com/thiagodmont/towerline/releases): `darwin-arm64`, `darwin-x64`, `linux-arm64` or `linux-x64`. The binary needs nothing else to run. For example, on a Mac with Apple silicon:
+
+```sh
+curl -fsSLO https://github.com/thiagodmont/towerline/releases/download/v0.13.0/towerline-0.13.0-darwin-arm64.tar.gz
+tar -xzf towerline-0.13.0-darwin-arm64.tar.gz
+```
+
+Put `towerline` in a folder on your `PATH`. On macOS, keep `towerline-menubar` beside it: the menu bar uses it.
+
+<Callout type="warn" title="macOS won't open a binary downloaded with a browser">
+
+The macOS binaries are signed ad hoc, not notarized, so a browser's download is quarantined. Clear it with `xattr -d com.apple.quarantine towerline`, or use Open Anyway in System Settings › Privacy & Security. Homebrew and `curl` don't quarantine it.
+
+</Callout>
+
+</Tab>
+
+</Tabs>
+
+</Step>
+
+<Step>
+
+### Check it
+
+```sh
+towerline --version
+```
+
+It prints the version, such as `0.13.0`.
+
+</Step>
+
+<Step>
+
+### Run a command through the queue
+
+In a project's folder, put `towerline run --` in front of a heavy command:
+
+```sh
+towerline run -- pnpm test
+```
+
+The first run starts the agent, which keeps the queue. The command waits for a slot, then runs here, in your terminal, with your environment, and `towerline run` exits with its code. A run that gets its slot at once prints nothing of its own; one that waits says, on stderr, what it waits behind.
+
+When Towerline itself can't run it, it exits with 125 (126 when the command can't be started, 127 when there is no such command), so a hook can tell its failures from the command's.
+
+</Step>
+
+<Step>
+
+### See it from another terminal
+
+While a command runs, open another terminal:
+
+```sh
+towerline ls        # what runs and waits, by target
+towerline history   # the jobs that ended, newest first, with their wait and run time
+```
+
+With nothing running, `towerline ls` says so:
+
+```text
+local: 0 of 1 slots in use
+  nothing runs or waits
+```
+
+</Step>
+
+<Step>
+
+### Watch it from the menu bar and the dashboard
+
+```sh
+towerline menu        # an icon in the macOS menu bar (macOS 13 or later)
+towerline dashboard   # runs, logs, the queue and performance, in your browser
+```
+
+The menu bar shows how many jobs run and wait, each job's log, and a cancel. The dashboard is served by the agent on `127.0.0.1`, behind a key only you get.
+
+</Step>
+
+<Step>
+
+### Keep the agent running
+
+The agent starts on demand. On macOS, you can make it a launchd service that starts with your session:
+
+```sh
+towerline agent install
+towerline agent status   # whether it runs, its slots, and each cloud target
+```
+
+</Step>
+
+</Steps>
+
+<Callout title="One slot by default">
+
+The local target has one slot, so one job runs at a time. To give it two, put `{"slots": 2}` in `config.json` in Towerline's folder, then run `towerline agent restart`. [Slots and locks](/docs/guides/slots-and-locks) says how to pick the number.
+
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Add it to your project" href="/docs/add-to-your-project" description="Describe your checks and queue them from a pre-push hook." />
+  <Card title="Use it with coding agents" href="/docs/guides/coding-agents" description="Let several agents run their tests without colliding." />
+  <Card title="How it works" href="/docs/concepts" description="Jobs, targets, slots and the agent." />
+</Cards>

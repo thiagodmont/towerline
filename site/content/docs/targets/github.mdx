@@ -1,0 +1,163 @@
+---
+title: GitHub's machines
+description: Run workflow jobs on GitHub's hosted machines through a dispatcher workflow, post their results on the commit, and check pull requests from forks.
+---
+
+The `github` target runs a workflow job on GitHub's hosted machines, started by your agent. This page shows how to set it up, what it sends, and what you see when it fails.
+
+## How it works
+
+A job on `github` is a run of your repository's **dispatcher**, `.github/workflows/towerline.yml`. The dispatcher never starts by itself. When the queue gives a job to `github`, the agent starts the dispatcher (`workflow_dispatch`) on the repository's default branch, for the job's commit, and follows the run from outside. When it ends, the agent keeps its log (`towerline logs`) and tells the run how the steps ended.
+
+Your workflows stay in `.towerline/workflows`, which GitHub never starts. The dispatcher is the only file GitHub runs for Towerline.
+
+## Set it up
+
+<Steps>
+<Step>
+
+### Copy the dispatcher
+
+Copy Towerline's [`.github/workflows/towerline.yml`](https://github.com/thiagodmont/towerline/blob/main/.github/workflows/towerline.yml) into your repository unchanged, and merge it into the default branch. GitHub only starts a `workflow_dispatch` from the default branch's copy.
+
+The file has `pull_request` on, which checks pull requests from forks (below). Comment it out in your copy to leave that off.
+
+If your project keeps the dispatcher under another name, say it in `towerline.yml`:
+
+```yaml title=".towerline/towerline.yml"
+dispatcher: ci.yml # a file name in .github/workflows
+```
+
+</Step>
+<Step>
+
+### Give the agent a GitHub login
+
+On your own computer, the agent uses your `gh` login:
+
+```sh
+gh auth login
+```
+
+On a machine with no browser, give the agent a token in its own environment, `GH_TOKEN` or `GITHUB_TOKEN`. With a token it starts and follows jobs through GitHub's API over HTTPS, without `gh`. A fine-grained token needs **Actions: read and write** and **Contents: read** on the repository. Commit statuses (`--report`) are posted through `gh` alone, so a machine without `gh` posts none.
+
+An agent the CLI starts on demand, or one launchd starts, doesn't get `GH_TOKEN` from your shell. A token is for an agent you start yourself (`towerline agent`, for instance under systemd with an environment file). See [Keys on a machine without a browser](/docs/targets/keys).
+
+</Step>
+<Step>
+
+### List `github` in a job's targets
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/check:
+    targets: [github] # or [github, local]: GitHub first, this machine when GitHub has no room
+```
+
+`github` is on by default on every machine. A job goes there only when its settings list it, or with `--on github`.
+
+</Step>
+<Step>
+
+### Check it
+
+```sh
+towerline agent status
+towerline jobs
+```
+
+`towerline agent status` says `target github: ready, at most 20 at a time`, or why it can't run jobs now. `towerline jobs` says where each job runs.
+
+</Step>
+</Steps>
+
+## What the dispatcher does
+
+For each job, one run of the dispatcher, with `permissions: contents: read`:
+
+1. **Checks out the commit** by its full id, with its whole history and every branch (`fetch-depth: 0`), as a local checkout has them, and with `persist-credentials: false`.
+2. **Installs the tools** the job's setup steps ask for, with these setup actions: `pnpm/action-setup`, `actions/setup-node`, `setup-python`, `setup-go`, `setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv` and `dtolnay/rust-toolchain`. GitHub's own `actions/*` are pinned by major version (`@v4`, `@v5`); the others are pinned by commit, their version beside. No caches: a cache one job wrote would be read by the next.
+3. **Installs Towerline**, at the agent's version, from Towerline's GitHub releases, checked against the release's checksums.
+4. **Runs `towerline steps`** with `TOWERLINE_TARGET=github`, so your settings under `on: { github: … }` apply.
+5. **Ends its log with one line**, `towerline-result: ` and a JSON object, which the agent reads to know how the steps ended and what they output.
+
+A run stops after 120 minutes. GitHub's minutes and limits apply to these runs. Your repository's secrets don't reach the job: Towerline gives a job's steps no secrets, here or there.
+
+## What it sends to GitHub
+
+The agent sends the dispatch's inputs, and nothing else:
+
+| Input       | What it is                                                                     |
+| ----------- | ------------------------------------------------------------------------------ |
+| `name`      | The job's name and id, which becomes the run's name                            |
+| `commit`    | The commit's full id                                                           |
+| `runs-on`   | The job's `runs-on`, as JSON (`"ubuntu-latest"` when it says none)             |
+| `towerline` | The agent's version, which the run installs                                    |
+| `spec`      | What `towerline steps` runs: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs |
+| `tools`     | The tools its setup steps ask for (`{"node": {"version": "24"}}`)              |
+
+The spec has no folder, user name or path of your machine. The inputs are read by the dispatcher's scripts as variables, never written into them. GitHub takes at most 65,535 characters of inputs: a job whose spec is longer can't run there.
+
+## Where the results show
+
+With `--report` (the pre-push hook's run has it), the agent posts a **commit status** for each job, named `towerline/` and the job's name: `towerline/ci/check`, or `towerline/ci/test (ubuntu-latest, 20)` for a matrix entry. A pull request shows it, and a branch rule can require it. It is the same status a local job posts, and its words say the target: `waiting for a slot on github`, `running on github`, `passed on github in 1 min 41 s`. Once the job runs on GitHub, the status links to the run's page.
+
+Statuses are posted through `gh` (which takes `GH_TOKEN` too), so the login also needs **Commit statuses: write**.
+
+The dispatcher's run is GitHub's own check on the default branch's commit, not on the job's commit, so it isn't the check your pull request shows.
+
+Canceling the job (`towerline cancel`, or `--replace`) cancels the run.
+
+## Pull requests from forks and bots
+
+A push from an outside contributor never goes through your pre-push hook. With `pull_request` on in the dispatcher, GitHub starts it for each pull request, and Towerline runs, on GitHub's machines, the jobs of `.towerline/workflows` that have `github` in their targets.
+
+```yaml title=".towerline/towerline.yml"
+pull_requests: forks # the default: pull requests from forks and bots (Dependabot)
+# pull_requests: all # every pull request
+```
+
+- **Forks and bots only, by default.** Your team's pushes already run their jobs through the hook, so a pull request from a branch of the repository runs nothing twice: its plan passes, saying its jobs don't run there, and the machines' checks are skipped.
+- **GitHub's machines only.** The event is `pull_request`, never `pull_request_target`, so the pull request's code runs with a read-only token and no secrets. No cloud target is on there (`TOWERLINE_TARGETS` is empty): the code never leaves that machine, and never runs on yours.
+- **Not run is never passed.** A job without `github` in its targets, a job that needs one, a one-command job (`run:`), a job with services or a container, and a matrix's Windows entries are listed as not run, in the run's summary and as a warning on the pull request.
+- **The checks are the dispatcher's own**: `pull request` (the plan) and one per machine, named with its values, such as `pull request (linux, linux, ubuntu-latest, 24)`. A fork's token can't post statuses, so a pull request from a fork has no `towerline/…` status.
+- **Which Towerline runs**: the repository's variable `TOWERLINE_VERSION`, else the latest release.
+
+<Accordions>
+<Accordion title="How a pull request's jobs run (internals)">
+
+The dispatcher runs two commands that only make sense inside GitHub's run; you never run them yourself.
+
+`towerline pull-request plan` reads the pull request's event and says which jobs run, on which machines, with which tools. Each matrix entry goes to a machine of its system (Linux when its `runs-on` names none) whose tools agree with its own: a matrix of Node 20 and 22 gets a machine for each (`linux`, `linux-2`).
+
+`towerline pull-request run --cell <id>` runs on each machine. It installs that machine's tools and runs its jobs through a queue of its own, one at a time, each after the jobs it needs, with their outputs handed on. The machine is `github` to them (`TOWERLINE_TARGET`), and they see the pull request's event (`github.event_name`, `github.head_ref`, `github.base_ref`). It exits with the first failure's code.
+
+</Accordion>
+</Accordions>
+
+## What GitHub refuses, and what it says
+
+A job only goes to `github` when it can run there. Otherwise it goes to its next target, or the run is refused with one of these:
+
+- `its repository isn't on github.com`
+- `its working tree has changes: only a commit runs on GitHub`
+- `its commit isn't pushed yet`: a run in the foreground needs its commit pushed already. A pre-push hook holds the push while its foreground run waits, so use `--detach` there: its start then waits up to 10 minutes for the commit to reach GitHub.
+- `` `gh` isn't logged in (`gh auth login`, or `GH_TOKEN` in the agent's environment) ``, `` `gh` isn't installed (or give the agent a token: `GH_TOKEN`) ``, or `` GitHub refused the token in `GH_TOKEN` (401) ``: the target can't run jobs now. The agent checks again every 5 minutes.
+
+Once the agent starts the job, these end it, with the message (`failed`, or `canceled` when its commit never came):
+
+| Message                                                                                                           | What to do                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `owner/repo has no .github/workflows/towerline.yml on main, or this login can't start it: copy Towerline's dispatcher there (docs/PLAN.md › Cloud targets)` | Merge the dispatcher into the default branch, or give the login Actions write access          |
+| `GitHub refused its inputs (…): owner/repo's .github/workflows/towerline.yml may be older than this Towerline's`  | Copy the dispatcher again: your copy is from an older Towerline                                |
+| `GitHub refused the login (401)` or `(403)`                                                                       | Log `gh` in again, or replace the token. The target is unavailable until the next check passes |
+| `Towerline <version> isn't released: GitHub's machines install a released Towerline, the agent's version`             | Run a released Towerline on this machine                                                       |
+| `its commit isn't on GitHub (owner/repo): pushed to another remote?`                                              | Push the commit to the github.com remote                                                       |
+| `its commit never reached GitHub: the push didn't happen`                                                         | The job is canceled; push again                                                                 |
+| `its spec is too long for GitHub's inputs`                                                                        | The job's spec is over GitHub's input size                                                     |
+
+## Read more
+
+- [Targets and routing](/docs/targets)
+- [Push first, check after](/docs/guides/push-first): the pre-push hook that queues jobs with `--report`.
+- [docs/PLAN.md › GitHub's machines](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#githubs-machines-github-tow-10) and [› Pull requests](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#pull-requests-tow-10)

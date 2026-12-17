@@ -1,0 +1,21 @@
+// towerline.dev: the static export in ./out, served as Cloudflare Workers static assets; worker/index.ts only sends
+// www to the bare domain.
+// `pnpm run site:deploy` builds and deploys it; the Towerline job site/deploy runs that when main changes.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "towerline-site",
+  "compatibility_date": "2026-12-01",
+  "main": "worker/index.ts",
+  "assets": {
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "directory": "./out",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "towerline.dev", "custom_domain": true },
+    { "pattern": "www.towerline.dev", "custom_domain": true }
+  ],
+  "observability": { "enabled": false }
+}
