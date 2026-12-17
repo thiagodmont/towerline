@@ -1,0 +1,65 @@
+src/settings.ts
+  s_e3e3edcd6b45d4::t_dfaa5c88ef118c 91,128-131,134,144
+src/queue.ts
+  s_e3e3edcd6b45d4::t_9469ec5d62cb4d 232
+docs/PLAN.md
+  s_e3e3edcd6b45d4::t_c8557a07a13466 552-554,557-561
+src/jobs.ts
+  s_e3e3edcd6b45d4::t_03c5544c83973e 29,621-622
+  s_e3e3edcd6b45d4::t_dfaa5c88ef118c 653-654
+  s_e3e3edcd6b45d4::t_0ff6ca7adc624b 353-354,357,616
+  s_e3e3edcd6b45d4::t_a4b947ae4f35fa 358,364
+  s_e3e3edcd6b45d4::t_33114e2136edc8 398-399
+  s_e3e3edcd6b45d4::t_8d832bbd286120 159,164,167,180-183,574,582
+test/remote.test.ts
+  s_e3e3edcd6b45d4::t_01d17dde7b0b21 120-124,126
+CHANGELOG.md
+  s_e3e3edcd6b45d4::t_c8557a07a13466 16-19
+test/store.test.ts
+  s_e3e3edcd6b45d4::t_4cd9f204cf3b60 143
+  s_e3e3edcd6b45d4::t_f0edd9e01bf534 231-237
+src/scheduler.ts
+  s_e3e3edcd6b45d4::t_f496f5ef022553 55-63,66,83-89
+src/store.ts
+  s_e3e3edcd6b45d4::t_f496f5ef022553 61-62,81,99,121,191,193,210-213
+src/github.ts
+  s_e3e3edcd6b45d4::t_9469ec5d62cb4d 217-221
+test/github.test.ts
+  s_e3e3edcd6b45d4::t_01d17dde7b0b21 444
+test/routing.test.ts
+  s_e3e3edcd6b45d4::t_a0b2c27d0dec79 8,232-240,257-261
+  s_e3e3edcd6b45d4::t_294540046d7e3c 231,241-256,262-266
+  s_e3e3edcd6b45d4::t_e2888cbb3ecd02 267-268
+src/model.ts
+  s_e3e3edcd6b45d4::t_dfaa5c88ef118c 74-77
+  s_e3e3edcd6b45d4::t_9469ec5d62cb4d 189-190
+  s_e3e3edcd6b45d4::t_c8b9f1cae3760c 73
+test/jobs.test.ts
+  s_e3e3edcd6b45d4::t_a0b2c27d0dec79 616-633
+src/routing.ts
+  s_e3e3edcd6b45d4::t_dfaa5c88ef118c 38-42,60-61,125,129-131,239-272,287
+  s_e3e3edcd6b45d4::t_9469ec5d62cb4d 301-318
+src/run.ts
+  s_e3e3edcd6b45d4::t_dfaa5c88ef118c 110-111,556
+  s_e3e3edcd6b45d4::t_a4b947ae4f35fa 413
+test/scheduler.test.ts
+  s_e3e3edcd6b45d4::t_294540046d7e3c 57-75
+README.md
+  s_e3e3edcd6b45d4::t_c8557a07a13466 92-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ee4bd3f83330d5ba0d4b64bf6d8a0045cde6bf78",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
