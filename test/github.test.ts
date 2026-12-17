@@ -129,6 +129,19 @@ describe("GitHub's API", () => {
       return { code: 0, out: command[2] === "--help" ? "Flags:\n  --cache duration" : "HTTP/2.0 200 OK\r\n\r\n{}" };
     }).request("GET", "x");
     expect(older[1]).toEqual(["gh", "api", "--include", "--method", "GET", "x"]);
+    // A `gh` that didn't answer (its time ran out) is asked again.
+    const probes: number[] = [];
+    const slow = ghApi(async (command) => {
+      if (command[2] === "--help") {
+        probes.push(probes.length);
+        return probes.length === 1 ? { code: 1, out: "" } : { code: 0, out: "--allow-escape-sequences" };
+      }
+      return { code: 0, out: "HTTP/2.0 200 OK\r\n\r\n{}" };
+    });
+    await slow.request("GET", "x");
+    await slow.request("GET", "x");
+    await slow.request("GET", "x");
+    expect(probes).toHaveLength(2);
   });
 
   it("says when `gh` isn't there, isn't logged in, or said nothing", async () => {

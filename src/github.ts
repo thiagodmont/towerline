@@ -34,13 +34,14 @@ const REQUEST_MS = 60_000;
 /** The API through `gh api`, its answer read whole (`--include`: the status line first, whatever the status). */
 export function ghApi(exec: Exec = execWith(undefined, REQUEST_MS)): GitHubApi {
   // A job's log has terminal escape sequences (its colors), which a newer `gh` prints only when told it may; an older
-  // one prints them anyway and doesn't know the flag. Asked once.
-  let escapes: Promise<string[]> | undefined;
-  const allowEscapes = () => {
-    escapes ??= exec(["gh", "api", "--help"]).then(({ out }) =>
-      out.includes("--allow-escape-sequences") ? ["--allow-escape-sequences"] : [],
-    );
-    return escapes;
+  // one prints them anyway and doesn't know the flag. Asked until `gh` answers once.
+  let escapes: string[] | undefined;
+  const allowEscapes = async () => {
+    if (escapes !== undefined) return escapes;
+    const { code, out } = await exec(["gh", "api", "--help"]);
+    const flags = out.includes("--allow-escape-sequences") ? ["--allow-escape-sequences"] : [];
+    if (code === 0) escapes = flags;
+    return flags;
   };
   return {
     async request(method, path, body = {}) {
