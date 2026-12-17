@@ -264,6 +264,14 @@ describe("the commits sent to a box", () => {
     await expect(commits.bundle(join(dir, "nowhere"), first, "job/j3", dir)).rejects.toThrow("`git fetch` failed");
     // One that failed doesn't hold up the next.
     expect(await commits.bundle(origin, first, "job/j4", mkdtempSync(join(dir, "into-")))).toBe(true);
+    // Two targets (two providers' jobs at once) send from the same mirrors, the first time too: one at a time.
+    const fresh = join(dir, "fresh");
+    const two = await Promise.all(
+      ["j5", "j6"].map((id) =>
+        mirrorCommits(fresh, git).bundle(origin, first, `job/${id}`, mkdtempSync(join(dir, "into-"))),
+      ),
+    );
+    expect(two).toEqual([true, true]);
     // A mirror that can't be made.
     writeFileSync(join(dir, "file"), "");
     await expect(mirrorCommits(join(dir, "file"), git).bundle(origin, first, "x", dir)).rejects.toThrow();
