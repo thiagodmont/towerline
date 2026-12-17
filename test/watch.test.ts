@@ -87,7 +87,8 @@ beforeEach(async () => {
   origin = join(dir, "origin.git");
   root = join(dir, "web");
   elsewhere = join(dir, "elsewhere");
-  mkdirSync(home);
+  // Towerline's folder is its user's alone, whatever the umask (one that lets the group write is common on Linux).
+  mkdirSync(home, { mode: 0o700 });
   await run(dir, "init", "-q", "--bare", "-b", "main", origin);
   await run(dir, "clone", "-q", origin, root);
   await push(root, { [SETTINGS_FILE]: SETTINGS });
