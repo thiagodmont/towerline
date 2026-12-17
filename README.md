@@ -106,8 +106,8 @@ exits with its first failure's code; a job of it canceled, or leaving the queue,
 
 ### Watched branches
 
-A merge happens on the code host, where no hook sees it. `watch:` has the agent check a branch and run a set for each
-new commit there that no job here ran (TOW-38):
+A merge happens on the code host, where no hook sees it. `watch:` has the agent check a branch and run a set when its
+head is a new commit that no job here ran (TOW-38):
 
 ```yaml
 watch:
@@ -115,8 +115,8 @@ watch:
 ```
 
 It asks `origin` for the branch's head every 2 minutes (`git ls-remote`, with your git's access), fetches a new one by
-its id and runs the set for it as the pre-push hook would (`--detach --report --replace`), newest only. The first head
-it sees is kept, not run. It watches the repositories its background runs have checkouts of, while the agent runs
+its id and runs the set for it as the pre-push hook would (`--detach --report --replace`): the newest head only, and an
+older one's jobs still waiting are replaced (those running go on). The first head it sees is kept, not run. It watches the repositories its background runs have checkouts of, while the agent runs
 ([docs/PLAN.md › Watched branches](docs/PLAN.md#watched-branches)).
 
 ### Slots and locks

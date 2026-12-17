@@ -305,9 +305,10 @@ watch:
   commit is fetched (by its id: `origin/<branch>` and `FETCH_HEAD` don't move), and the set its own settings name for
   the branch runs as the pre-push hook's would, `towerline run --detach --report --replace --set <set> --commit
   <head> --branch <branch> --repo <origin>`, of the project its checkouts are of: in the queue, in history, and its
-  statuses on the commit. A head whose settings don't watch the branch any more runs nothing.
+  statuses on the commit where Towerline knows the code host (GitHub). A head whose settings don't watch the branch
+  any more runs nothing.
 - **The newest only.** A look sees the branch's head, not each commit that came: after a sleep, three merges run
-  once, for the last. `--replace` cancels an older one still waiting.
+  once, for the last. `--replace` cancels an older head's jobs still waiting; those running go on.
 - **The first head seen** is kept, not run: the agent checks what changes once it watches, not what was there before
   (a restart, too, starts from what it kept: `watched.json` in Towerline's folder). A head it couldn't queue (no
   agent to take it, a fetch that failed) is tried again on the next look.

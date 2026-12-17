@@ -107,8 +107,11 @@ export interface Settings {
 /** A project's settings when it has none. */
 export const NO_SETTINGS: Settings = { actions: {}, routing: { defaults: {}, jobs: {}, sets: {} } };
 
-/** A branch's name as `watch:` takes it: git's rules, kept simple (no `..`, no space, not starting with `-` or `/`). */
-export const BRANCH = /^(?!.*\.\.)(?!.*\/\/)[\w.][\w./-]*$/;
+/**
+ * A branch's name as `watch:` takes it: git's rules (`git check-ref-format --branch`) for names of letters, digits,
+ * `_`, `-`, `.` and `/`: no part empty, starting with `.` or ending with `.lock`, no `..`, not ending with `.` or `/`.
+ */
+export const BRANCH = /^(?!.*\.\.)(?!.*\/\/)(?!.*(^|\/)\.)(?!.*\.lock(\/|$))(?!.*[./]$)[\w.][\w./-]*$/;
 
 /** The settings of the project at `root`: none when it has no file; what is wrong with them, by key. */
 export function readSettings(root: string, files: Files = treeFiles(root)): Settings | string {
@@ -157,17 +160,18 @@ function parseWatch(
   if (typeof watch !== "object" || Array.isArray(watch)) {
     return "`watch:` maps a branch (`main`) to the set its new commits run (`pre-push`)";
   }
-  const watched: Record<string, string> = {};
+  const watched: [string, string][] = [];
   for (const [branch, set] of Object.entries(watch)) {
     if (!BRANCH.test(branch)) return `\`watch: ${branch}\`: not a branch's name`;
-    if (typeof set !== "string" || sets[set] === undefined) {
+    if (typeof set !== "string" || !Object.hasOwn(sets, set)) {
       return `\`watch: ${branch}\`: names a set of \`sets:\` (${
         Object.keys(sets)
           .map((s) => `\`${s}\``)
           .join(", ") || "none"
       })`;
     }
-    watched[branch] = set;
+    watched.push([branch, set]);
   }
-  return watched;
+  // As data, whatever the branch is called (`__proto__` too).
+  return Object.fromEntries(watched);
 }

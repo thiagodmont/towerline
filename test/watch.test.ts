@@ -57,13 +57,14 @@ function watcher(
   start: (command: readonly string[], cwd: string) => Promise<Ran>,
   ran = new Set<string>(),
   gitFor: typeof git = git,
+  env: Record<string, string | undefined> = process.env,
 ) {
   const said: string[] = [];
   const w = new Watcher({
     dir: home,
     self: ["towerline"],
-    ranCommit: (commit) => ran.has(commit),
-    env: process.env,
+    ranCommit: (commit, repo) => ran.has(`${commit} ${repo}`),
+    env,
     say: (line) => said.push(line),
     git: gitFor,
     start,
@@ -98,6 +99,19 @@ describe("watch: in the settings", () => {
     expect(readSettings(root)).not.toHaveProperty("watch");
   });
 
+  it("takes git's branch names, as data, and only a set the settings have", () => {
+    const sets = "jobs:\n  a/b: { run: x }\nsets:\n  p: [a/b]\n";
+    for (const bad of ["main/", ".hidden", "a/.b", "foo.", "a.lock", "a.lock/b", "a//b", "-a"]) {
+      write(`${sets}watch:\n  ${JSON.stringify(bad)}: p\n`);
+      expect(readSettings(root)).toContain("not a branch's name");
+    }
+    write(`${sets}watch:\n  release/1.2: p\n  __proto__: p\n`);
+    expect(readSettings(root)).toMatchObject({ watch: { "release/1.2": "p" } });
+    expect(Object.hasOwn((readSettings(root) as { watch: object }).watch, "__proto__")).toBe(true);
+    write(`${sets}watch:\n  main: constructor\n`);
+    expect(readSettings(root)).toContain("`watch: main`: names a set of `sets:` (`p`)");
+  });
+
   it("says what is wrong", () => {
     write("watch: main\n");
     expect(readSettings(root)).toContain("`watch:` maps a branch (`main`) to the set its new commits run");
@@ -127,6 +141,11 @@ describe("the repositories of the checkouts", () => {
     mkdirSync(join(paths(home).checkouts, "old"));
     expect(repositories(paths(home).checkouts)).toEqual([{ project: "web", root }]);
     expect(repositories(join(dir, "none"))).toEqual([]);
+    // One that can't be read is written again by the next run's checkout.
+    const base = checkoutsOf(paths(home).checkouts, "web", root);
+    writeFileSync(join(base, REPOSITORY_FILE), "{");
+    (await lease({ checkouts: paths(home).checkouts, project: "web", repo: root, commit: head }, git)).release();
+    expect(JSON.parse(readFileSync(join(base, REPOSITORY_FILE), "utf8"))).toEqual({ project: "web", root });
   });
 });
 
@@ -193,7 +212,7 @@ describe("the watched branches", () => {
     }, ran);
     await w.pass();
     const pushed = await push(root, { "b.txt": "b" });
-    ran.add(pushed);
+    ran.add(`${pushed} ${origin}`);
     await w.pass();
     expect(starts).toBe(0);
     expect(readSeen(paths(home).watched)[`${root}\nmain`]).toBe(pushed);
@@ -302,13 +321,56 @@ describe("the watched branches", () => {
     expect(readSeen(paths(home).watched)).toEqual({});
   });
 
-  it("says what failed instead of throwing", async () => {
-    known();
+  it("says what failed instead of throwing, and goes on with the other repositories", async () => {
+    known("web");
+    const other = join(dir, "other");
+    await run(dir, "clone", "-q", origin, other);
+    known("other", other);
     // The heads can't be kept: a folder where their file goes.
     mkdirSync(paths(home).watched);
     const { w, said } = watcher(async () => ({ code: 0, out: "", err: "" }));
     await w.pass();
+    expect(
+      said
+        .filter((l) => l.includes(": couldn't look at its watched branches:"))
+        .map((l) => l.split(":")[0])
+        .sort(),
+    ).toEqual(["other", "web"]);
+    // No checkouts folder it can read: said.
+    rmSync(paths(home).checkouts, { recursive: true });
+    writeFileSync(paths(home).checkouts, "");
+    await w.pass();
     expect(said.at(-1)).toContain("couldn't look at the watched branches:");
+  });
+
+  it("says settings it can't read once, and tries a head whose settings it couldn't read again", async () => {
+    known();
+    let starts = 0;
+    let gitless = false;
+    const { w, said } = watcher(
+      async () => {
+        starts++;
+        return { code: 0, out: "", err: "" };
+      },
+      new Set(),
+      git,
+      new Proxy(process.env, { get: (env, name: string) => (gitless && name === "PATH" ? "/nowhere" : env[name]) }),
+    );
+    await w.pass();
+    writeFileSync(join(root, SETTINGS_FILE), "watch: [");
+    await w.pass();
+    await w.pass();
+    expect(said.filter((l) => l.startsWith("web: its watched branches aren't looked at:"))).toHaveLength(1);
+    writeFileSync(join(root, SETTINGS_FILE), SETTINGS);
+    const head = await push(elsewhere, { "h.txt": "h" });
+    gitless = true;
+    await w.pass();
+    expect(said.at(-1)).toContain(
+      `web main at ${head.slice(0, 12)}: couldn't read its settings (tried again next look):`,
+    );
+    gitless = false;
+    await w.pass();
+    expect(starts).toBe(1);
   });
 });
 

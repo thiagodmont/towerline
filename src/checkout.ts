@@ -1,5 +1,14 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 
 /**
@@ -99,14 +108,28 @@ export interface Repository {
 /** The file beside a project's checkouts that says what they are of. */
 export const REPOSITORY_FILE = "repository.json";
 
-/** Says what the checkouts in `base` are of, once (it doesn't change: the folder's name is made from it). */
+/** Says what the checkouts in `base` are of: once, unless what is there can't be read (written whole, never half). */
 function remember(base: string, repository: Repository): void {
   const file = join(base, REPOSITORY_FILE);
-  if (existsSync(file)) return;
+  if (readRepository(file) !== undefined) return;
   try {
-    writeFileSync(file, `${JSON.stringify(repository)}\n`, { mode: 0o600 });
+    const next = `${file}.${process.pid}.tmp`;
+    writeFileSync(next, `${JSON.stringify(repository)}\n`, { mode: 0o600 });
+    renameSync(next, file);
   } catch {
     // Not needed for the job: only a watched branch is missed (docs/PLAN.md › Watched branches).
+  }
+}
+
+/** What a `repository.json` says, or nothing when it isn't there or isn't one. */
+function readRepository(file: string): Repository | undefined {
+  try {
+    const said = JSON.parse(readFileSync(file, "utf8")) as Partial<Repository>;
+    return typeof said.project === "string" && typeof said.root === "string"
+      ? { project: said.project, root: said.root }
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -115,18 +138,10 @@ export function repositories(checkouts: string): Repository[] {
   if (!existsSync(checkouts)) return [];
   const found = new Map<string, Repository>();
   for (const folder of readdirSync(checkouts)) {
-    try {
-      const said = JSON.parse(readFileSync(join(checkouts, folder, REPOSITORY_FILE), "utf8")) as Partial<Repository>;
-      if (
-        typeof said.project === "string" &&
-        typeof said.root === "string" &&
-        !found.has(`${said.project}\0${said.root}`)
-      ) {
-        found.set(`${said.project}\0${said.root}`, { project: said.project, root: said.root });
-      }
-    } catch {
-      // A folder from before 0.11.0, or not one of ours: none.
-    }
+    // A folder from before 0.11.0, or not one of ours: none.
+    const said = readRepository(join(checkouts, folder, REPOSITORY_FILE));
+    if (said !== undefined && !found.has(`${said.project}\0${said.root}`))
+      found.set(`${said.project}\0${said.root}`, said);
   }
   return [...found.values()];
 }

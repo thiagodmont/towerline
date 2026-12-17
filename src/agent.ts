@@ -352,7 +352,7 @@ export function startAgent({
       const watcher = new Watcher({
         dir,
         ...rest,
-        ranCommit: (commit) => !closed && opened.hasCommit(commit),
+        ranCommit: (commit, repo) => !closed && opened.hasCommit(commit, repo),
         say: (line) => console.error(`towerline agent: ${line}`),
       });
       const look = () => {

@@ -255,9 +255,12 @@ export class Store {
     this.#db.query("update jobs set reported = $reported where id = $id").run({ id, reported });
   }
 
-  /** Whether a job ran (or runs, or waits) for this commit, of any project. */
-  hasCommit(commit: string): boolean {
-    return this.#db.query("select 1 from jobs where commit_sha = $commit limit 1").get({ commit }) !== null;
+  /** Whether a job of this repository ran (or runs, or waits) for this commit: a canceled one doesn't count. */
+  hasCommit(commit: string, repo: string): boolean {
+    const row = this.#db
+      .query("select 1 from jobs where commit_sha = $commit and repo = $repo and state != 'canceled' limit 1")
+      .get({ commit, repo });
+    return row !== null;
   }
 
   /** One job, or nothing. */

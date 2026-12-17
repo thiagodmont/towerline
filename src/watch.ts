@@ -25,8 +25,8 @@ export interface WatcherOptions {
   dir: string;
   /** How to start Towerline again (`selfCommand`): a watched branch's new commit is a `towerline run --detach`. */
   self: readonly string[];
-  /** Whether a job ran for this commit here (`Store.hasCommit`): a push from this machine queued its own. */
-  ranCommit: (commit: string) => boolean;
+  /** Whether a job of the repository ran for this commit here (`Store.hasCommit`): a push from here queued its own. */
+  ranCommit: (commit: string, repo: string) => boolean;
   /** The environment git and the run get. */
   env?: Readonly<Record<string, string | undefined>>;
   /** Where it says what it did: the agent's log. */
@@ -47,12 +47,14 @@ export interface WatcherOptions {
 export class Watcher {
   readonly #dir: string;
   readonly #self: readonly string[];
-  readonly #ranCommit: (commit: string) => boolean;
+  readonly #ranCommit: (commit: string, repo: string) => boolean;
   readonly #env: Readonly<Record<string, string | undefined>>;
   readonly #say: (line: string) => void;
   readonly #git: Git;
   readonly #start: (command: readonly string[], cwd: string) => Promise<Ran>;
   #passing = false;
+  /** The settings errors said already, by repository: each is said once, not on every look. */
+  readonly #said = new Map<string, string>();
 
   constructor(options: WatcherOptions) {
     this.#dir = options.dir;
@@ -71,7 +73,12 @@ export class Watcher {
     try {
       const seen = readSeen(this.#file);
       for (const repository of repositories(paths(this.#dir).checkouts)) {
-        await this.#look(repository, seen);
+        // One repository that fails (a checkout it can't read, its heads not kept) leaves the others looked at.
+        try {
+          await this.#look(repository, seen);
+        } catch (error) {
+          this.#say(`${repository.project}: couldn't look at its watched branches: ${(error as Error).message}`);
+        }
       }
     } catch (error) {
       this.#say(`couldn't look at the watched branches: ${(error as Error).message}`);
@@ -89,7 +96,17 @@ export class Watcher {
     if (!existsSync(root)) return;
     // Which branches: the working tree's settings. What a new head runs: its own (below).
     const settings = readSettings(root);
-    if (typeof settings === "string" || settings.watch === undefined) return;
+    if (typeof settings === "string") {
+      if (this.#said.get(root) !== settings)
+        this.#say(`${project}: its watched branches aren't looked at: ${settings}`);
+      this.#said.set(root, settings);
+      return;
+    }
+    this.#said.delete(root);
+    if (settings.watch === undefined) return;
+    // The repository as its settings name it (not what `insteadOf` makes of it): its jobs' and statuses'.
+    const configured = (await this.#git(["config", "--get", "remote.origin.url"], root)).out;
+    const repo = configured === "" ? undefined : repoUrl(configured);
     for (const branch of Object.keys(settings.watch)) {
       const key = `${root}\n${branch}`;
       const head = await this.#head(root, branch);
@@ -104,7 +121,7 @@ export class Watcher {
         this.#say(`watching ${project} ${branch} from ${head.slice(0, 12)}`);
         continue;
       }
-      if (this.#ranCommit(head)) {
+      if (repo !== undefined && this.#ranCommit(head, repo)) {
         keep();
         continue;
       }
@@ -115,15 +132,17 @@ export class Watcher {
         continue;
       }
       const files = await commitFiles(root, head, this.#env);
-      const own = typeof files === "string" ? files : readSettings(root, files);
-      const set = typeof own === "string" ? undefined : own.watch?.[branch];
+      if (typeof files === "string") {
+        this.#say(`${at}: couldn't read its settings (tried again next look): ${files}`);
+        continue;
+      }
+      const own = readSettings(root, files);
+      const set = typeof own === "string" || !Object.hasOwn(own.watch ?? {}, branch) ? undefined : own.watch?.[branch];
       if (set === undefined) {
         keep();
         this.#say(`${at}: not run: ${typeof own === "string" ? own : "its settings don't watch it"}`);
         continue;
       }
-      // The repository as its settings name it (not what `insteadOf` makes of it), for its statuses.
-      const url = (await this.#git(["config", "--get", "remote.origin.url"], root)).out;
       const ran = await this.#start(
         [
           ...this.#self,
@@ -139,7 +158,7 @@ export class Watcher {
           head,
           "--branch",
           branch,
-          ...(url === "" ? [] : ["--repo", repoUrl(url)]),
+          ...(repo === undefined ? [] : ["--repo", repo]),
         ],
         root,
       );

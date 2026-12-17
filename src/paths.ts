@@ -92,7 +92,7 @@ export function ownFolder(p: Paths): void {
     );
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
-  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config]);
+  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config, p.watched]);
 }
 
 /** Checks that each of `files` there is a file of the user's, and not a link: it may be opened. */
