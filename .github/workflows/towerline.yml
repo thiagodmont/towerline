@@ -33,8 +33,9 @@ on:
         required: false
         default: "{}"
   # A project's pull requests: the read-only event, never `pull_request_target` (its code would run with this
-  # repository's token and secrets).
-  # pull_request:
+  # repository's token and secrets). On in Towerline's own repository, for its pull requests from forks; a copy
+  # leaves it commented out unless it wants that.
+  pull_request:
 
 permissions:
   contents: read

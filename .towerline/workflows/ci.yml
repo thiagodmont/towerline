@@ -1,0 +1,22 @@
+# Towerline's CI on Linux, on GitHub's machines. GitHub never starts it: a push queues it on the pusher's agent (the
+# set pre-push of .towerline/towerline.yml, targets [github]), which starts it through .github/workflows/towerline.yml
+# and keeps it in its history; a pull request from a fork starts it there. The Mac's checks are .towerline/towerline.yml's.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -s check

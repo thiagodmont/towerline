@@ -6,6 +6,8 @@ Each release's notes are its section here; the release workflow publishes them.
 
 - The dispatcher's job for a dispatched job is named "dispatched job" when it has no inputs: on a pull request,
   where it is skipped, its check was named `inputs.name`. A project with the dispatcher copies it again.
+- The dispatcher has `pull_request` on: Towerline's own repository checks its pull requests from forks with it. A
+  project that copies it comments it out to leave it off, as before.
 
 ## 0.9.0
 
