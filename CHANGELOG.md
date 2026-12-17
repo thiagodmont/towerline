@@ -2,7 +2,17 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.11.0
+
+Watched branches: the agent checks a branch on the code host (`watch: { main: pre-push }`) and runs a set for a new
+commit there that no job here ran, a merge above all, as a pre-push hook does for a push. And a job's status says
+which target ran it.
+
+Upgrading from 0.10.0: the agent restarts into the new version on its own once nothing runs or waits. A repository is
+watched from the first background run of it with this version (its checkouts then say what they are of), and the
+first head the agent sees of a watched branch is kept, not run. A Towerline before 0.11.0 refuses settings with
+`watch:`: a project's pre-push hook that adds it asks for 0.11.0 or later. The statuses of jobs still waiting are
+posted again once, in the new words.
 
 - A job's status on its commit says the target that runs it, in its words: `running on local`, `passed on github in 1
   min 41 s`, `waiting for a slot on github` when only one target may run it. Its name stays `towerline/<job>`, which
