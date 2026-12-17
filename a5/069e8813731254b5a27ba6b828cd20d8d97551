@@ -1,0 +1,23 @@
+src/boxes.ts
+  s_e3e3edcd6b45d4::t_d20a0e4d385a8c 398-399
+test/boat.test.ts
+  s_e3e3edcd6b45d4::t_d20a0e4d385a8c 157,171,256
+src/boat.ts
+  s_e3e3edcd6b45d4::t_d20a0e4d385a8c 78-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a5069e8813731254b5a27ba6b828cd20d8d97551",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
