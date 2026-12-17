@@ -41,10 +41,11 @@ function run() {
   };
 }
 
-function queue(target = new FakeTarget(), store = new Store(":memory:")) {
+function queue(target = new FakeTarget(), store = new Store(":memory:"), askMs = 60_000) {
   const q = new Queue(store, {
     targets: [target],
     followMs: 2,
+    askMs,
     logs: dir,
     onError: (error) => errors.push(error instanceof Error ? error.message : String(error)),
   });
@@ -248,6 +249,33 @@ describe("a target that runs its jobs itself", () => {
     expect(q.get(job.id)?.state).toBe("lost");
     expect(errors.at(-1)).toBe(`couldn't read the log of job \`${job.id}\` on \`cloud\`: gone`);
     await q.close();
+  });
+
+  it("gives a target a while to answer, then asks again", async () => {
+    const { q, target } = queue(new FakeTarget(), new Store(":memory:"), 20);
+    const r = run();
+    const job = q.submit(request, r.listen);
+    await until(() => r.kinds().includes("started"));
+    let go!: () => void;
+    target.statusHold = new Promise((resolve) => {
+      go = resolve;
+    });
+    await until(() => errors.length > 0);
+    expect(errors).toEqual([
+      `couldn't ask \`cloud\` how job \`${job.id}\` is doing: \`cloud\` didn't answer in 0.02 s`,
+    ]);
+    target.end(job.id, { state: "passed", exitCode: 0 });
+    target.statusHold = undefined;
+    go();
+    await until(() => r.kinds().includes("ended"));
+    await q.close();
+  });
+
+  it("refuses to keep where a job runs once it isn't running", () => {
+    const store = new Store(":memory:");
+    const job = store.add(request);
+    expect(() => store.setRemote(job.id, { id: "r" })).toThrow(`job \`${job.id}\` is queued: it runs nowhere now`);
+    expect(() => store.setRemote("nope", { id: "r" })).toThrow("no job `nope`");
   });
 
   it("ends lost a job whose target didn't say where it runs, stopping nothing", async () => {

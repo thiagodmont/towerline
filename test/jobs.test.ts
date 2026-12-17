@@ -945,6 +945,19 @@ describe("a workflow job on a target that runs it itself", () => {
   const settings = (text: string) => writeFileSync(join(repo, ".towerline", "towerline.yml"), text);
   const ON_CLOUD = "jobs:\n  ci/changes: { targets: [cloud] }\n  ci/broken: { targets: [cloud] }\n";
 
+  /** A run whose stderr can be waited on as it says it (`said`), and its end (`done`). */
+  function live(sys: System, ...args: string[]) {
+    const out = { out: "", err: "" };
+    const code = cli(args, { out: (t) => (out.out += t), err: (t) => (out.err += t) }, sys);
+    return {
+      done: code.then((c) => ({ code: c, ...out })),
+      async said(text: string) {
+        for (let i = 0; i < 1000 && !out.err.includes(text); i++) await Bun.sleep(5);
+        expect(out.err).toContain(text);
+      },
+    };
+  }
+
   /** Waits until the target has started `n` jobs. */
   async function started(target: FakeTarget, n = 1) {
     for (let i = 0; i < 1000 && target.started.length < n; i++) await Bun.sleep(5);
@@ -1007,23 +1020,22 @@ describe("a workflow job on a target that runs it itself", () => {
     workflow(CI);
     settings(ON_CLOUD);
     const { sys, signal } = machine();
-    const ran = towerline(sys, "run", "--job", "ci/broken");
+    const ran = live(sys, "run", "--job", "ci/broken");
     const there = await started(target);
-    for (let i = 0; i < 200 && !agent.queue.get(there.id)?.remote; i++) await Bun.sleep(5);
-    await Bun.sleep(20);
+    // Once its run says where it runs, it waits for its end.
+    await ran.said("it runs on `cloud`");
     signal("SIGINT");
-    const left = await ran;
+    const left = await ran.done;
     expect(left.code).toBe(130);
     expect(left.err).toContain("towerline run: stopped (SIGINT): the agent stops it on `cloud`\n");
     for (let i = 0; i < 200 && agent.queue.get(there.id)?.state === "running"; i++) await Bun.sleep(5);
     expect(target.canceled).toEqual([there.id]);
     expect(agent.queue.get(there.id)?.state).toBe("canceled");
-    const again = towerline(sys, "run", "--job", "ci/broken");
+    const again = live(sys, "run", "--job", "ci/broken");
     const next = await started(target, 2);
-    for (let i = 0; i < 200 && !agent.queue.get(next.id)?.remote; i++) await Bun.sleep(5);
-    await Bun.sleep(20);
+    await again.said("it runs on `cloud`");
     await agent.queue.cancel(next.id);
-    const canceled = await again;
+    const canceled = await again.done;
     expect(canceled.code).toBe(143);
     expect(canceled.err).toContain("towerline run: canceled (`towerline cancel`): stopping it on `cloud`\n");
     expect(canceled.err).toContain("towerline run: canceled on `cloud`\n");
@@ -1118,6 +1130,18 @@ describe("a workflow job on a target that runs it itself", () => {
       ["m/os (ubuntu-latest)", ["ubuntu-latest"]],
       ["m/os (windows-latest)", ["windows-latest"]],
     ]);
+  });
+
+  it("needs no room on this machine's disk when it runs only elsewhere", async () => {
+    const target = new FakeTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine({ freeBytes: () => 0 });
+    const ran = towerline(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    target.end(there.id, { state: "failed", exitCode: 4, result: { result: "failure", outputs: {} } });
+    expect((await ran).code).toBe(4);
   });
 
   it("is stopped there when the agent stops", async () => {

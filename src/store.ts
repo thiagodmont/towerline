@@ -341,11 +341,12 @@ export class Store {
   }
 
   /** Keeps where a running job runs at its target's provider, once it started there. */
-  setRemote(id: string, remote: Remote): Job | undefined {
-    this.#db
-      .query("update jobs set remote = $remote where id = $id and state = 'running'")
-      .run({ id, remote: JSON.stringify(remote) });
-    return this.get(id);
+  setRemote(id: string, remote: Remote): Job {
+    const job = this.get(id);
+    if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
+    if (job.state !== "running") throw new MoveRefused(`job \`${id}\` is ${job.state}: it runs nowhere now`);
+    this.#db.query("update jobs set remote = $remote where id = $id").run({ id, remote: JSON.stringify(remote) });
+    return this.get(id) as Job;
   }
 
   /**

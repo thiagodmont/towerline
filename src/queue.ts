@@ -66,6 +66,8 @@ export class Queue {
   readonly #unanswered = new Set<string>();
   /** How often the jobs that targets run themselves are asked after, while there are some. */
   readonly #followMs: number;
+  /** How long a target has to say how a job is doing. */
+  readonly #askMs: number;
   #follow: ReturnType<typeof setInterval> | undefined;
   #polling = false;
   #pass: Promise<void> = Promise.resolve();
@@ -91,6 +93,7 @@ export class Queue {
       load,
       targets = [],
       followMs = 10_000,
+      askMs = 60_000,
     }: {
       slots?: number;
       onError?: (error: unknown) => void;
@@ -99,6 +102,7 @@ export class Queue {
       load?: (from: number, to: number) => number | null;
       targets?: readonly Target[];
       followMs?: number;
+      askMs?: number;
     } = {},
   ) {
     this.#store = store;
@@ -108,6 +112,7 @@ export class Queue {
     this.#retryMs = retryMs;
     this.#retryIn = retryMs;
     this.#followMs = followMs;
+    this.#askMs = askMs;
     this.local = new LocalTarget({
       slots,
       onStart: (job) => {
@@ -558,9 +563,9 @@ export class Queue {
     let started = job;
     try {
       if (remote === undefined) throw new Error(`\`${target.name}\` didn't say where it runs`);
-      started = this.#store.setRemote(job.id, remote) ?? { ...job, remote };
+      started = this.#store.setRemote(job.id, remote);
     } catch (error) {
-      // Not kept: it can't be followed, so it is stopped there, and ends lost.
+      // Not kept: it can't be followed, so it ends lost, stopped there when its target said where it runs.
       this.#onError(new Error(`couldn't keep where job \`${job.id}\` runs: ${message(error)}`));
       await this.#stopThere(target, { ...job, ...(remote === undefined ? {} : { remote }) });
       await this.#finish(target, job, { state: "lost", exitCode: null });
@@ -622,7 +627,8 @@ export class Queue {
     if (this.#canceling.has(job.id) && this.#unstopped.has(job.id)) await this.#stopThere(target, job);
     let status: Status;
     try {
-      status = await target.status(job);
+      // Bounded: one target that never answers holds up no other job's end.
+      status = await within(target.status(job), this.#askMs, `\`${target.name}\` didn't answer`);
     } catch (error) {
       if (!this.#unanswered.has(job.id)) {
         this.#onError(new Error(`couldn't ask \`${target.name}\` how job \`${job.id}\` is doing: ${message(error)}`));
@@ -727,6 +733,21 @@ function aheadOf(job: Job): Ahead {
 
 function lockAhead(wait: LockWait | undefined): LockAhead | undefined {
   return wait === undefined ? undefined : { name: wait.lock, by: aheadOf(wait.by) };
+}
+
+/** What `promise` gives, or a failure saying `why` after `ms`. */
+async function within<T>(promise: Promise<T>, ms: number, why: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${why} in ${ms / 1000} s`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function message(error: unknown): string {

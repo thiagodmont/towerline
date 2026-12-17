@@ -497,7 +497,9 @@ export async function runHere(
     io.err(`towerline run: ${why[0]}\n`);
     return why[1];
   }
-  const full = diskFull(sys);
+  // Checked again before the command runs here; a job that runs only elsewhere needs no room here.
+  const onlyElsewhere = options.steps !== undefined && !(options.targets ?? [options.on ?? LOCAL]).includes(LOCAL);
+  const full = onlyElsewhere ? undefined : diskFull(sys);
   if (full !== undefined) {
     io.err(`towerline run: ${full}\n`);
     return RUN_EXIT.failed;

@@ -23,6 +23,8 @@ export class FakeTarget implements Target {
   cancelError: Error | undefined;
   /** What reading a log throws, when it fails. */
   logsError: Error | undefined;
+  /** What asking after a job waits for first: a target that doesn't answer until the test lets it. */
+  statusHold: Promise<void> | undefined;
   /** What a start waits for first: a start that hangs until the test lets it go. */
   hold: Promise<void> | undefined;
   /** Whether a start says where its job runs (`remote`): a target that doesn't is broken. */
@@ -45,6 +47,9 @@ export class FakeTarget implements Target {
   async start(job: Job): Promise<Started> {
     await this.hold;
     if (this.startError !== undefined) throw this.startError;
+    // As a provider would: no more than its room at once.
+    const running = this.started.filter((j) => this.#statuses.get(j.id)?.state === "running");
+    if (!this.hasRoom(job, running)) throw new Error(`no room for job \`${job.id}\``);
     this.started.push(job);
     this.#statuses.set(job.id, { state: "running" });
     return {
@@ -54,6 +59,7 @@ export class FakeTarget implements Target {
   }
 
   async status(job: Job): Promise<Status> {
+    await this.statusHold;
     if (this.statusError !== undefined) throw this.statusError;
     return this.#statuses.get(job.id) ?? { state: "lost", exitCode: null };
   }

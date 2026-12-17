@@ -49,7 +49,7 @@ queued ──> running ──> passed | failed | canceled | lost
 
 `lost` is a running job whose owner went away without saying how it ended (a crash, a restart): its slots are free
 again. A job a target couldn't start (a cloud provider that refused it) goes `running` then `failed` at once, saying
-why: nothing ran.
+why: whether anything ran there is unknown, so it is never asked again.
 
 ## The local agent
 
@@ -581,7 +581,8 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
   passed without how its steps ended (`{ result, outputs }`) fails it: its outputs are unknown.
 - **The agent starts it, and no pass waits for that**: the job is `running` (holding its room and locks) while the
   provider is asked; this machine's jobs start meanwhile. Its run is then told where it runs (`started`, `remote`).
-  A start that fails fails the job, saying why; it is never asked again (it may have started there).
+  A start that fails fails the job, saying why; it is never asked again (it may have started there). A target has a
+  minute to say how a job is doing; one that doesn't is asked again later.
 - **The agent follows it**: it asks the target how its jobs are doing every 10 seconds while there are some, and
   when one ended keeps its log (`towerline logs`), then its end, and tells its run, which shows the log and hands its
   outputs on to the jobs that need it. A target that can't answer is said once, and asked again.
