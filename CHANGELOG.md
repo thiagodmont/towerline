@@ -2,14 +2,23 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.12.0
+
+Instabox as a second cloud target: a job can run on a new Instabox box, which gets none of your credentials and is
+deleted when it ends. A machine turns it on in its `config.json`, and a project says how many of its jobs run at once
+on each cloud target.
+
+Upgrading from 0.11.0: the agent restarts into the new version on its own once nothing runs or waits. A Towerline
+before 0.12.0 refuses a job that lists `instabox` among its targets, and settings with `targets:`: a project adds them
+once its machines run 0.12.0. Nothing changes for a machine that doesn't turn Instabox on.
 
 - Instabox as a cloud target (TOW-27): a job on `instabox` gets a new Instabox box, with none of its user's
   credentials and tagged with the job, deleted when it ends. Its commit is sent from a mirror of its repository that
   the agent fetches with this machine's own git access (so a private repository needs nothing more), Towerline's
   release is installed and checked, its steps run as on GitHub's machines, and its log and result come back the same
   way. It uses the `instabox` CLI and its sign-in (`instabox login`); as many boxes at once as the account's plan runs
-  (`maxMachines`: one on the Free plan), Linux only, and the box's own tools for now. A machine turns it on with `"targets": ["github", "instabox"]` in `config.json`.
+  (`maxMachines`: one on the Free plan), Linux only, and the box's own tools for now. A machine turns it on with
+  `"targets": ["github", "instabox"]` in `config.json`.
 - An agent's cloud targets can be named in `config.json` (`"targets": [...]`): an agent started on demand or by
   launchd had no lasting way to be given `TOWERLINE_TARGETS`, which still comes first when it is set.
 - A cloud target is one row of a table (`src/targets.ts`): the agent and `towerline jobs` know targets from it.
