@@ -255,6 +255,11 @@ export class Store {
     this.#db.query("update jobs set reported = $reported where id = $id").run({ id, reported });
   }
 
+  /** Whether a job ran (or runs, or waits) for this commit, of any project. */
+  hasCommit(commit: string): boolean {
+    return this.#db.query("select 1 from jobs where commit_sha = $commit limit 1").get({ commit }) !== null;
+  }
+
   /** One job, or nothing. */
   get(id: string): Job | undefined {
     const row = this.#db.query(`select ${COLUMNS} from jobs where id = $id`).get({ id }) as Row | null;

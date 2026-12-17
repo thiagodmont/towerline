@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /**
@@ -88,6 +88,49 @@ export function checkoutsOf(checkouts: string, project: string, repo: string): s
   return join(checkouts, `${name}-${hash}`);
 }
 
+/** What a project's checkouts are of (`repository.json` beside them): the agent watches its branches from there. */
+export interface Repository {
+  /** The project's name, as its jobs have it. */
+  project: string;
+  /** The repository's top folder. */
+  root: string;
+}
+
+/** The file beside a project's checkouts that says what they are of. */
+export const REPOSITORY_FILE = "repository.json";
+
+/** Says what the checkouts in `base` are of, once (it doesn't change: the folder's name is made from it). */
+function remember(base: string, repository: Repository): void {
+  const file = join(base, REPOSITORY_FILE);
+  if (existsSync(file)) return;
+  try {
+    writeFileSync(file, `${JSON.stringify(repository)}\n`, { mode: 0o600 });
+  } catch {
+    // Not needed for the job: only a watched branch is missed (docs/PLAN.md › Watched branches).
+  }
+}
+
+/** The repositories the background runs have checkouts of, each once, as their `repository.json` says. */
+export function repositories(checkouts: string): Repository[] {
+  if (!existsSync(checkouts)) return [];
+  const found = new Map<string, Repository>();
+  for (const folder of readdirSync(checkouts)) {
+    try {
+      const said = JSON.parse(readFileSync(join(checkouts, folder, REPOSITORY_FILE), "utf8")) as Partial<Repository>;
+      if (
+        typeof said.project === "string" &&
+        typeof said.root === "string" &&
+        !found.has(`${said.project}\0${said.root}`)
+      ) {
+        found.set(`${said.project}\0${said.root}`, { project: said.project, root: said.root });
+      }
+    } catch {
+      // A folder from before 0.11.0, or not one of ours: none.
+    }
+  }
+  return [...found.values()];
+}
+
 /**
  * A checkout of `commit` for one job, from the repository whose top folder is `repo`, never its working tree (which
  * changes as its user works). The project keeps a few, as a runner keeps its work folder, each a git worktree of the
@@ -101,6 +144,7 @@ export async function lease(
 ): Promise<Lease> {
   const base = checkoutsOf(checkouts, project, repo);
   mkdirSync(base, { recursive: true, mode: 0o700 });
+  remember(base, { project, root: repo });
   const numbers = readdirSync(base)
     .filter((f) => /^\d+$/.test(f))
     .map(Number)

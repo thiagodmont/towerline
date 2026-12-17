@@ -46,6 +46,8 @@ export interface Paths {
   checkouts: string;
   /** What the background runs of `run --detach` say. */
   detachedLog: string;
+  /** The heads the agent saw of the watched branches (`watch:`). */
+  watched: string;
 }
 
 export function paths(dir: string): Paths {
@@ -62,6 +64,7 @@ export function paths(dir: string): Paths {
     menubarLock: join(dir, "menubar.lock"),
     checkouts: join(dir, "checkouts"),
     detachedLog: join(dir, "detached.log"),
+    watched: join(dir, "watched.json"),
   };
 }
 

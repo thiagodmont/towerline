@@ -1,0 +1,353 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, startAgent } from "../src/agent.ts";
+import { checkoutsOf, gitWith, lease, REPOSITORY_FILE, repositories } from "../src/checkout.ts";
+import { PullRequests } from "../src/codehost.ts";
+import { paths } from "../src/paths.ts";
+import { readSettings, SETTINGS_FILE } from "../src/settings.ts";
+import { type Ran, readSeen, Watcher } from "../src/watch.ts";
+
+const main = join(import.meta.dir, "..", "src", "main.ts");
+const git = gitWith(process.env);
+
+let dir: string;
+let home: string;
+let origin: string;
+let root: string;
+let elsewhere: string;
+let agent: Agent | undefined;
+
+const SETTINGS = `jobs:
+  checks/x: { run: "echo checked > checked" }
+sets:
+  pre-push: [checks/x]
+watch:
+  main: pre-push
+`;
+
+/** Runs git in `at`, failing the test when git does. */
+async function run(at: string, ...args: string[]): Promise<string> {
+  const done = await git(["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], at);
+  if (done.code !== 0) throw new Error(done.err);
+  return done.out;
+}
+
+/** A commit in `at` with these files, pushed to origin's main: its id. */
+async function push(at: string, files: Record<string, string>): Promise<string> {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(join(at, file, ".."), { recursive: true });
+    writeFileSync(join(at, file), text);
+  }
+  await run(at, "add", "-A");
+  await run(at, "commit", "-q", "--allow-empty", "-m", "c");
+  await run(at, "push", "-q", "origin", "HEAD:main");
+  return run(at, "rev-parse", "HEAD");
+}
+
+/** The repository's checkouts say what they are of, as a background run's leave them. */
+function known(project = "web", at = root): void {
+  const base = checkoutsOf(paths(home).checkouts, project, at);
+  mkdirSync(base, { recursive: true });
+  writeFileSync(join(base, REPOSITORY_FILE), JSON.stringify({ project, root: at }));
+}
+
+function watcher(
+  start: (command: readonly string[], cwd: string) => Promise<Ran>,
+  ran = new Set<string>(),
+  gitFor: typeof git = git,
+) {
+  const said: string[] = [];
+  const w = new Watcher({
+    dir: home,
+    self: ["towerline"],
+    ranCommit: (commit) => ran.has(commit),
+    env: process.env,
+    say: (line) => said.push(line),
+    git: gitFor,
+    start,
+  });
+  return { w, said };
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "tl-watch-"));
+  home = join(dir, "home");
+  origin = join(dir, "origin.git");
+  root = join(dir, "web");
+  elsewhere = join(dir, "elsewhere");
+  mkdirSync(home);
+  await run(dir, "init", "-q", "--bare", "-b", "main", origin);
+  await run(dir, "clone", "-q", origin, root);
+  await push(root, { [SETTINGS_FILE]: SETTINGS });
+  await run(dir, "clone", "-q", origin, elsewhere);
+});
+afterEach(async () => {
+  await agent?.stop();
+  agent = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("watch: in the settings", () => {
+  const write = (text: string) => writeFileSync(join(root, SETTINGS_FILE), text);
+
+  it("maps a branch to a set of sets:", () => {
+    expect(readSettings(root)).toMatchObject({ watch: { main: "pre-push" } });
+    write("sets:\n  pre-push: []\nwatch:\n");
+    expect(readSettings(root)).not.toHaveProperty("watch");
+  });
+
+  it("says what is wrong", () => {
+    write("watch: main\n");
+    expect(readSettings(root)).toContain("`watch:` maps a branch (`main`) to the set its new commits run");
+    write("watch:\n  main: pre-push\n");
+    expect(readSettings(root)).toContain("`watch: main`: names a set of `sets:` (none)");
+    write("jobs:\n  a/b: { run: x }\nsets:\n  p: [a/b]\nwatch:\n  main: q\n");
+    expect(readSettings(root)).toContain("names a set of `sets:` (`p`)");
+    write("jobs:\n  a/b: { run: x }\nsets:\n  p: [a/b]\nwatch:\n  a..b: p\n");
+    expect(readSettings(root)).toContain("`watch: a..b`: not a branch's name");
+    write("wach: {}\n");
+    expect(readSettings(root)).toContain("`dispatcher`, `watch`)");
+  });
+});
+
+describe("the repositories of the checkouts", () => {
+  it("are said beside them by the run that makes one, once each", async () => {
+    const head = await run(root, "rev-parse", "HEAD");
+    const held = await lease({ checkouts: paths(home).checkouts, project: "web", repo: root, commit: head }, git);
+    held.release();
+    expect(repositories(paths(home).checkouts)).toEqual([{ project: "web", root }]);
+    // Another folder for the same (an older one), a file that isn't ours, a folder without one: one repository.
+    const other = join(paths(home).checkouts, "web-copy");
+    mkdirSync(other);
+    writeFileSync(join(other, REPOSITORY_FILE), JSON.stringify({ project: "web", root }));
+    mkdirSync(join(paths(home).checkouts, "junk"));
+    writeFileSync(join(paths(home).checkouts, "junk", REPOSITORY_FILE), "{");
+    mkdirSync(join(paths(home).checkouts, "old"));
+    expect(repositories(paths(home).checkouts)).toEqual([{ project: "web", root }]);
+    expect(repositories(join(dir, "none"))).toEqual([]);
+  });
+});
+
+describe("the watched branches", () => {
+  it("keep the first head seen, and run the set for a new one no job here ran, once", async () => {
+    known();
+    const started: { command: readonly string[]; cwd: string }[] = [];
+    const { w, said } = watcher(async (command, cwd) => {
+      started.push({ command, cwd });
+      return { code: 0, out: "j1\n", err: "" };
+    });
+    const first = await run(root, "rev-parse", "HEAD");
+    await w.pass();
+    expect(started).toEqual([]);
+    expect(said).toEqual([`watching web main from ${first.slice(0, 12)}`]);
+    expect(readSeen(paths(home).watched)).toEqual({ [`${root}\nmain`]: first });
+
+    // A merge on the code host: a commit this repository doesn't have yet.
+    const merged = await push(elsewhere, { "a.txt": "a" });
+    await w.pass();
+    expect(started).toEqual([
+      {
+        command: [
+          "towerline",
+          "run",
+          "--detach",
+          "--report",
+          "--replace",
+          "--project",
+          "web",
+          "--set",
+          "pre-push",
+          "--commit",
+          merged,
+          "--branch",
+          "main",
+          "--repo",
+          origin,
+        ],
+        cwd: root,
+      },
+    ]);
+    // Fetched, without moving the user's origin/main.
+    expect((await git(["cat-file", "-t", merged], root)).out).toBe("commit");
+    expect(await run(root, "rev-parse", "origin/main")).toBe(first);
+    expect(said.at(-1)).toBe(`web main at ${merged.slice(0, 12)}: queued the set pre-push (j1)`);
+    await w.pass();
+    expect(started).toHaveLength(1);
+  });
+
+  it("runs nothing for a head a job here ran (a push from this machine)", async () => {
+    known();
+    const ran = new Set<string>();
+    let starts = 0;
+    const { w } = watcher(async () => {
+      starts++;
+      return { code: 0, out: "", err: "" };
+    }, ran);
+    await w.pass();
+    const pushed = await push(root, { "b.txt": "b" });
+    ran.add(pushed);
+    await w.pass();
+    expect(starts).toBe(0);
+    expect(readSeen(paths(home).watched)[`${root}\nmain`]).toBe(pushed);
+  });
+
+  it("runs what the new head's own settings say: nothing when they don't watch the branch", async () => {
+    known();
+    let starts = 0;
+    const { w, said } = watcher(async () => {
+      starts++;
+      return { code: 0, out: "", err: "" };
+    });
+    await w.pass();
+    const head = await push(elsewhere, { [SETTINGS_FILE]: "jobs:\n  a/b: { run: x }\nsets:\n  pre-push: [a/b]\n" });
+    await w.pass();
+    expect(starts).toBe(0);
+    expect(said.at(-1)).toBe(`web main at ${head.slice(0, 12)}: not run: its settings don't watch it`);
+    const broken = await push(elsewhere, { [SETTINGS_FILE]: "watch: [" });
+    await w.pass();
+    expect(said.at(-1)).toContain(`web main at ${broken.slice(0, 12)}: not run: ${SETTINGS_FILE}:`);
+  });
+
+  it("tries a head again next look when its set couldn't be queued", async () => {
+    known();
+    let answer: Ran = { code: 3, out: "", err: "towerline run: no agent\n" };
+    let starts = 0;
+    const { w, said } = watcher(async () => {
+      starts++;
+      return answer;
+    });
+    await w.pass();
+    const head = await push(elsewhere, { "c.txt": "c" });
+    await w.pass();
+    expect(said.at(-1)).toBe(
+      `web main at ${head.slice(0, 12)}: couldn't queue the set pre-push (tried again next look): towerline run: no agent`,
+    );
+    answer = { code: 2, out: "", err: "" };
+    await w.pass();
+    expect(said.at(-1)).toContain("(tried again next look): exit 2");
+    answer = { code: 0, out: "j\n", err: "" };
+    await w.pass();
+    await w.pass();
+    expect(starts).toBe(3);
+  });
+
+  it("leaves what it can't ask or fetch for the next look, and repositories without watch: or gone", async () => {
+    known("web");
+    known("gone", join(dir, "gone"));
+    const plain = join(dir, "plain");
+    await run(dir, "clone", "-q", origin, plain);
+    writeFileSync(join(plain, SETTINGS_FILE), "sets: {}\n");
+    known("plain", plain);
+    let starts = 0;
+    let offline = false;
+    const { w, said } = watcher(
+      async () => {
+        starts++;
+        return { code: 0, out: "", err: "" };
+      },
+      new Set(),
+      async (args, cwd) => (offline && args[0] === "fetch" ? { code: 128, out: "", err: "" } : git(args, cwd)),
+    );
+    await w.pass();
+    // Its commit can't be fetched: said, and tried again next look.
+    const moved = await push(elsewhere, { "d.txt": "d" });
+    offline = true;
+    await w.pass();
+    expect(said.at(-1)).toBe(`web main at ${moved.slice(0, 12)}: couldn't fetch it: git ended with 128`);
+    expect(starts).toBe(0);
+    offline = false;
+    await w.pass();
+    expect(starts).toBe(1);
+    // No origin: nothing known, nothing said.
+    await push(elsewhere, { "g.txt": "g" });
+    await run(root, "remote", "remove", "origin");
+    const before = said.length;
+    await w.pass();
+    expect(said).toHaveLength(before);
+    expect(starts).toBe(1);
+  });
+
+  it("looks once at a time", async () => {
+    known();
+    const { w, said } = watcher(async () => ({ code: 0, out: "", err: "" }));
+    await Promise.all([w.pass(), w.pass()]);
+    expect(said).toHaveLength(1);
+  });
+
+  it("starts the run in the repository, and reads the heads seen as JSON, none when it can't", async () => {
+    known();
+    const w = new Watcher({
+      dir: home,
+      self: ["sh", "-c", 'echo "$0 $1 $2" && pwd && echo said >&2'],
+      ranCommit: () => false,
+      say: () => {},
+    });
+    await w.pass();
+    await push(elsewhere, { "e.txt": "e" });
+    await w.pass();
+    expect(Object.values(readSeen(paths(home).watched))).toHaveLength(1);
+    writeFileSync(paths(home).watched, "[1]");
+    expect(readSeen(paths(home).watched)).toEqual({});
+    writeFileSync(paths(home).watched, '{"a": 1, "b": "x"}');
+    expect(readSeen(paths(home).watched)).toEqual({ b: "x" });
+    rmSync(paths(home).watched);
+    expect(readSeen(paths(home).watched)).toEqual({});
+  });
+
+  it("says what failed instead of throwing", async () => {
+    known();
+    // The heads can't be kept: a folder where their file goes.
+    mkdirSync(paths(home).watched);
+    const { w, said } = watcher(async () => ({ code: 0, out: "", err: "" }));
+    await w.pass();
+    expect(said.at(-1)).toContain("couldn't look at the watched branches:");
+  });
+});
+
+describe("the agent", () => {
+  it("looks at the watched branches as it starts and on its timer, and a new head runs its set here", async () => {
+    // A repository on a code host Towerline knows, which git finds here.
+    const url = "https://github.com/acme/web.git";
+    await run(root, "remote", "set-url", "origin", url);
+    await run(root, "config", `url.${origin}.insteadOf`, url);
+    const posted: string[] = [];
+    agent = startAgent({
+      dir: home,
+      pullRequests: new PullRequests({ hostOf: () => undefined }),
+      hostOf: () => ({
+        pullUrl: (n) => `u/${n}`,
+        pullRequest: async () => undefined,
+        postStatus: async (commit, status) => {
+          posted.push(`${commit} ${status.context} ${status.state}`);
+          return "posted";
+        },
+      }),
+      branches: {
+        self: [process.execPath, main],
+        env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
+        everyMs: 100,
+      },
+    });
+    known();
+    const first = await run(root, "rev-parse", "HEAD");
+    for (let i = 0; i < 100 && readSeen(paths(home).watched)[`${root}\nmain`] === undefined; i++) await Bun.sleep(50);
+    expect(readSeen(paths(home).watched)[`${root}\nmain`]).toBe(first);
+    const merged = await push(elsewhere, { "f.txt": "f" });
+    const ended = () => agent?.queue.list().find((j) => j.commit === merged && j.state === "passed");
+    for (let i = 0; i < 300 && ended() === undefined; i++) await Bun.sleep(50);
+    expect(ended()).toMatchObject({
+      project: "web",
+      name: "checks/x",
+      branch: "main",
+      repo: url,
+      report: true,
+      background: true,
+    });
+    for (let i = 0; i < 100 && !posted.includes(`${merged} towerline/checks/x success`); i++) await Bun.sleep(50);
+    expect(posted).toContain(`${merged} towerline/checks/x success`);
+    expect(existsSync(paths(home).checkouts)).toBe(true);
+    expect(readFileSync(paths(home).watched, "utf8")).toContain(merged);
+  }, 30_000);
+});

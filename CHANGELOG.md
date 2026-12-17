@@ -2,6 +2,16 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- Watched branches (TOW-38): `watch:` in `.towerline/towerline.yml` (`watch: { main: pre-push }`) has the agent ask
+  `origin` for a branch's head every 2 minutes and run the set for a new commit there that no job here ran (a merge on
+  the code host), as the pre-push hook's run would (`--detach --report --replace`), newest only. The first head seen
+  is kept, not run. It watches the repositories its background runs have checkouts of: a checkout says its folder and
+  project (`repository.json`), so a repository is watched from its first background run with this version.
+  `towerline jobs` lists what is watched. A Towerline before this one refuses settings
+  with `watch:`.
+
 ## 0.10.0
 
 Fixes to GitHub's machines as a target: the dispatcher's checks have readable names on every pull request, and a pull
