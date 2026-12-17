@@ -608,14 +608,14 @@ The first cloud target. A job there is a run of the repository's **dispatcher**,
 (Towerline's own is the one to copy, unchanged): started by `workflow_dispatch` on the default branch for the job's
 commit, with its spec, its `runs-on` and its tools. It checks the commit out, installs the agent's Towerline release
 (its checksums checked) and the tools with GitHub's actions, runs `towerline steps`, and ends its log with the result
-line. GitHub's own minutes, secrets and limits apply.
+line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives a job's steps no secrets, as here).
 
 - **The agent has it** unless `TOWERLINE_TARGETS` says otherwise (a comma-separated list; `TOWERLINE_TARGETS=` for
   none). A job goes there only when its settings list `github` (or `--on github`).
 - **Credentials are the agent's machine's**, never the repository's: a token in the agent's environment (`GH_TOKEN`
   or `GITHUB_TOKEN`, sent over HTTPS, for a router with no `gh`), else `gh`'s login. It needs to read the repository
-  and run its Actions (a fine-grained token: Actions read and write, Contents read; Commit statuses write for
-  `--report`).
+  and run its Actions (a fine-grained token: Actions read and write, Contents read). `--report` posts statuses through
+  `gh` alone (which takes `GH_TOKEN` too), with Commit statuses write.
 - **Availability is checked, not assumed**: as the agent starts and every 5 minutes it asks whether it can reach
   GitHub (`gh auth status`, or the token on `rate_limit`). While it can't, the target says why (`towerline jobs`, a
   run's refusal, `GET /v1/agent`), and a job whose targets all can't run is refused saying so; one with another

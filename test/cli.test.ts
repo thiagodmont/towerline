@@ -77,7 +77,7 @@ describe("towerline agent", () => {
     });
     const sys: System = {
       ...realSystem(),
-      env: { TOWERLINE_HOME: dir },
+      env: { TOWERLINE_HOME: dir, TOWERLINE_TARGETS: "" },
       platform,
       home,
       uid: 501,
@@ -129,7 +129,10 @@ describe("towerline agent", () => {
 
   it("says why it can't serve a folder", async () => {
     const { sys } = machine();
-    const { code, err } = await agentCall({ ...sys, env: { TOWERLINE_HOME: join(dir, "x".repeat(120)) } });
+    const { code, err } = await agentCall({
+      ...sys,
+      env: { TOWERLINE_HOME: join(dir, "x".repeat(120)), TOWERLINE_TARGETS: "" },
+    });
     expect(code).toBe(EXIT.error);
     expect(err).toContain("past the 103 a socket allows");
   });

@@ -147,10 +147,15 @@ export async function cloudTargets(
   io: Io,
   apiFor: (env: System["env"]) => GitHubApi = githubApi,
 ): Promise<Target[]> {
-  const names = (env.TOWERLINE_TARGETS ?? GITHUB)
-    .split(",")
-    .map((name) => name.trim())
-    .filter((name) => name !== "");
+  // Each once: a name said twice is one target.
+  const names = [
+    ...new Set(
+      (env.TOWERLINE_TARGETS ?? GITHUB)
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name !== ""),
+    ),
+  ];
   const targets: Target[] = [];
   for (const name of names) {
     if (name !== GITHUB) {

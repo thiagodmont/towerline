@@ -139,7 +139,8 @@ export class Queue {
     // made it, before the queue takes jobs.
     if (targets.some((t) => t.check !== undefined)) {
       this.#checks = setInterval(() => {
-        for (const target of targets) void target.check?.().catch(this.#onError);
+        // A target that can run jobs again takes those that wait for it: a pass after each check.
+        for (const target of targets) void target.check?.().then(() => this.#schedule(), this.#onError);
       }, checkMs);
       this.#checks.unref?.();
     }

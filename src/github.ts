@@ -91,6 +91,7 @@ export function httpApi(token: string, fetcher: typeof fetch = fetch): GitHubApi
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "towerline",
+        ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
       },
       ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
       signal: AbortSignal.timeout(REQUEST_MS),
@@ -217,7 +218,7 @@ export class GitHubTarget implements Target {
     const steps = job.steps;
     if (steps === undefined) throw new Error("it isn't a workflow job");
     await this.#isReleased();
-    await this.#pushed(slug, commit);
+    await this.#pushed(slug, commit, job.background === true);
     const ref = await this.#defaultBranch(slug);
     const runsOn = steps.runsOn.length === 1 ? steps.runsOn[0] : steps.runsOn;
     const inputs = {
@@ -279,8 +280,10 @@ export class GitHubTarget implements Target {
     this.#ended.delete(job.id);
     const end = log === undefined ? undefined : resultIn(log);
     const state = run.conclusion === "success" ? "passed" : run.conclusion === "cancelled" ? "canceled" : "failed";
-    const exitCode = end?.exitCode ?? (state === "passed" ? 0 : null);
-    return end?.result === undefined ? { state, exitCode } : { state, exitCode, result: end.result };
+    // A run that passed without saying how its steps ended passed nothing: its outputs are unknown.
+    if (end?.result === undefined)
+      return { state: state === "passed" ? "failed" : state, exitCode: end?.exitCode ?? null };
+    return { state, exitCode: end.exitCode ?? (state === "passed" ? 0 : null), result: end.result };
   }
 
   async logs(job: Job): Promise<string | null> {
@@ -304,10 +307,13 @@ export class GitHubTarget implements Target {
     const kept = this.#logs.get(jobId);
     if (kept !== undefined) return kept;
     const jobs = await this.#api.request("GET", `repos/${slug}/actions/runs/${runId}/jobs`);
+    if (jobs.status !== 200) throw new Error(`GitHub answered ${jobs.status}: ${message(jobs)}`);
     const first = (json(jobs.body) as { jobs?: { id?: unknown }[] }).jobs?.[0]?.id;
-    if (jobs.status !== 200 || typeof first !== "number") return undefined;
+    if (typeof first !== "number") return undefined;
     const log = await this.#api.request("GET", `repos/${slug}/actions/jobs/${first}/logs`);
-    if (log.status !== 200) return undefined;
+    // Not there yet (404): waited for. Anything else is GitHub failing to say, asked again later.
+    if (log.status === 404) return undefined;
+    if (log.status !== 200) throw new Error(`GitHub answered ${log.status}: ${message(log)}`);
     this.#logs.set(jobId, log.body);
     return log.body;
   }
@@ -321,6 +327,7 @@ export class GitHubTarget implements Target {
           `Towerline ${this.#version} isn't released: GitHub's machines install a released Towerline, the agent's version`,
         );
       }
+      if (answer.status !== 200) throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
     })().catch((error: unknown) => {
       this.#released = undefined;
       throw error;
@@ -330,16 +337,18 @@ export class GitHubTarget implements Target {
 
   /**
    * Waits for the commit to be on GitHub: a run in the background is queued as its push goes. One that never comes
-   * means the push didn't happen: the job is canceled.
+   * means the push didn't happen: the job is canceled. A run in the foreground was pushed before it ran: a commit not
+   * there went to another remote, and fails the job at once.
    */
-  async #pushed(slug: string, commit: string): Promise<void> {
-    const until = this.#now() + this.#pushWaitMs;
+  async #pushed(slug: string, commit: string, background: boolean): Promise<void> {
+    const until = this.#now() + (background ? this.#pushWaitMs : 0);
     for (;;) {
       const answer = await this.#api.request("GET", `repos/${slug}/commits/${commit}`);
       if (answer.status === 200) return;
       if (answer.status !== 404 && answer.status !== 422) {
         throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
       }
+      if (!background) throw new Error(`its commit isn't on GitHub (${slug}): pushed to another remote?`);
       if (this.#now() >= until) throw new StartCanceled(`its commit never reached GitHub: the push didn't happen`);
       await this.#sleep(this.#pushPollMs);
     }
