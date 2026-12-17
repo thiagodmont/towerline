@@ -2,6 +2,11 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- The dispatcher's job for a dispatched job is named "dispatched job" when it has no inputs: on a pull request,
+  where it is skipped, its check was named `inputs.name`. A project with the dispatcher copies it again.
+
 ## 0.9.0
 
 GitHub's machines, the first cloud target: a workflow job whose settings list `github` runs there, through the
