@@ -31,6 +31,10 @@ export class FakeTarget implements Target {
   hold: Promise<void> | undefined;
   /** Whether a start says where its job runs (`remote`): a target that doesn't is broken. */
   saysWhere = true;
+  /** Why it can't run jobs now, when it can't. */
+  away: string | undefined;
+  /** The variable its provider's key comes from, and whether it is set. */
+  key?: { variable: string; set: boolean };
   readonly #statuses = new Map<string, Status>();
 
   /** The systems it runs: any when it doesn't say. */
@@ -40,6 +44,10 @@ export class FakeTarget implements Target {
     this.name = name;
     this.room = room;
     if (systems !== undefined) this.systems = systems;
+  }
+
+  unavailable(): string | undefined {
+    return this.away;
   }
 
   fits(job: Pick<Job, "weight">): boolean {

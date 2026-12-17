@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, lstatSync } from "node:fs";
 import type { AgentInfo, Event } from "./api.ts";
+import { keysIn } from "./keys.ts";
 import { openLog, ownFolder, paths } from "./paths.ts";
 
 /** A socket in Towerline's folder that isn't the user's: not their agent, so not talked to. */
@@ -145,7 +146,8 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<void> 
   const child = spawn(program, [...args, "agent"], {
     detached: true,
     stdio: ["ignore", log, log],
-    env: agentEnv(dir),
+    // Its providers' keys too, by the names it looks for them under: it can't ask for one later.
+    env: { ...agentEnv(dir), ...keysIn(dir, process.env) },
   });
   child.unref();
   return new Promise((resolve, reject) => {

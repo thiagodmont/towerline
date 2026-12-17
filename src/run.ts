@@ -20,6 +20,7 @@ import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
 import type { Value } from "./expressions.ts";
 import { githubContext, jobPlan, jobsOf, misplacement, queuesMore, runJobs } from "./jobs.ts";
+import { withoutKeys } from "./keys.ts";
 import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
@@ -404,13 +405,18 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       io.err(`towerline run: ${keys.why}\n`);
       return keys.code;
     }
+    const noted = new Set<string>();
     for (const key of keys) {
       const found = await jobPlan({ ...options, job: key }, sys, made.commit);
       if ("why" in found) {
         io.err(`towerline run: ${found.why}\n`);
         return found.code;
       }
-      const misplaced = await misplacement(found, options, dir, sys, (text) => io.err(`towerline run: ${text}\n`));
+      // Said once, whatever number of its jobs it is true of.
+      const misplaced = await misplacement(found, options, dir, sys, (text) => {
+        if (!noted.has(text)) io.err(`towerline run: ${text}\n`);
+        noted.add(text);
+      });
       if (misplaced !== undefined) {
         io.err(`towerline run: ${misplaced}\n`);
         return 2;
@@ -934,7 +940,7 @@ async function runHeld(
           // Its job, and the target that gave it its slot: never what the run itself inherited. This machine is `local`,
           // unless it is another target's (`HERE_VAR`).
           {
-            ...jobEnv(on.env),
+            ...jobEnv(on.env, dir),
             TOWERLINE_JOB: held.job.id,
             [TARGET_VAR]:
               (held.job.target ?? LOCAL) === LOCAL ? on.env[HERE_VAR] || LOCAL : (held.job.target as string),
@@ -1187,11 +1193,12 @@ function exitOf({ code, signal }: { code: number | null; signal: string | null }
   return signal === null ? RUN_EXIT.cannotRun : 128 + signo(signal);
 }
 
-/** A job's environment from its run's: what this machine is to Towerline (`HERE_VAR`) is the run's alone. A Towerline
- * the job starts (a project's own tests of it) is on its own machine, `local`. */
-function jobEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+/** A job's environment from its run's: what this machine is to Towerline (`HERE_VAR`) is the run's alone, and so are the
+ * providers' keys (`keys.ts`), which a job has no use for. A Towerline the job starts (a project's own tests of it) is
+ * on its own machine, `local`. */
+function jobEnv(env: Readonly<Record<string, string | undefined>>, dir: string): Record<string, string | undefined> {
   const { [HERE_VAR]: _, ...rest } = env;
-  return rest;
+  return withoutKeys(dir, rest);
 }
 
 function signo(signal: string): number {

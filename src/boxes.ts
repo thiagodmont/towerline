@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Git } from "./checkout.ts";
+import type { ProviderKey } from "./keys.ts";
 import {
   type Job,
   type JobRequest,
@@ -243,6 +244,8 @@ export interface BoxTargetOptions {
   systems: readonly string[];
   /** Where a job's files are on its box. */
   dir: string;
+  /** Its provider's key, when it can have one from the environment. */
+  key?: ProviderKey;
   boxes: Boxes;
   commits: Commits;
   /** The Towerline release a box installs: this agent's own. */
@@ -284,6 +287,7 @@ export class BoxTarget implements Target {
   readonly name: string;
   readonly runsJobs = true;
   readonly systems: readonly string[];
+  readonly key?: { variable: string; set: boolean };
   readonly #provider: string;
   readonly #dir: string;
   readonly #boxes: Boxes;
@@ -307,6 +311,7 @@ export class BoxTarget implements Target {
     provider,
     systems,
     dir,
+    key,
     boxes,
     commits,
     version,
@@ -322,6 +327,7 @@ export class BoxTarget implements Target {
     this.#provider = provider;
     this.systems = [...systems];
     this.#dir = dir;
+    if (key !== undefined) this.key = { variable: key.variable, set: key.value !== undefined };
     this.#boxes = boxes;
     this.#commits = commits;
     this.#version = version;

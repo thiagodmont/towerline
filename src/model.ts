@@ -188,6 +188,8 @@ export interface Target {
   readonly systems?: readonly string[];
   /** How many jobs it runs at once, when it runs them itself (its provider's limit, or its own): said, not obeyed. */
   readonly room?: number;
+  /** The variable its provider's key comes from, and whether it is set (else its CLI's own sign-in is used). */
+  readonly key?: { variable: string; set: boolean };
   /** Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). */
   start(job: Job): Promise<Started>;
   /** How a job it started is doing. A job it doesn't know is `lost`. */

@@ -704,9 +704,9 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   `TOWERLINE_TARGETS=github,instabox` in the agent's environment (which comes first). A job goes there only when its
   settings list `instabox` (or `--on instabox`). A machine that didn't turn it on skips it in a job's targets while
   another remains (› Routing), so a project may list it before every machine has it.
-- **Credentials are the machine's**: the `instabox` CLI and its user's own sign-in (`instabox login`), as `github`
-  uses `gh`; it is looked for in `PATH` and in its installer's `~/.local/bin`. Availability is checked as for
-  `github` (`instabox whoami`).
+- **Credentials are the machine's**: the `instabox` CLI with an API key in `CI_INSTABOX_KEY` (› Providers' keys),
+  else its user's own sign-in (`instabox login`), as `github` uses `gh`; it is looked for in `PATH` and in its
+  installer's `~/.local/bin`. Availability is checked as for `github` (`instabox whoami`).
 - **A box has none of its user's credentials** (`--no-vault --secrets none`), and the commit goes to it without any:
   the agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's
   own git access, and pushes the commit as a git bundle with its history and the remote's branches
@@ -745,8 +745,9 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
 
 - **The agent has it** with `"targets": ["github", "boat"]` in `config.json` (or `TOWERLINE_TARGETS`); a job goes
   there when its settings list `boat` (`TOWERLINE_TARGET=boat`, `on: { boat: … }`).
-- **Credentials are the machine's**: the `boat` CLI and its user's own sign-in (`boat login`), never updating itself
-  (`BOAT_NO_UPDATE=1`), looked for in `PATH` and `~/.local/bin`. Availability is `boat limits` answering.
+- **Credentials are the machine's**: the `boat` CLI with an API key in `CI_BOAT_KEY` (› Providers' keys), else its
+  user's own sign-in (`boat login`), never updating itself (`BOAT_NO_UPDATE=1`), looked for in `PATH` and
+  `~/.local/bin`. Availability is `boat limits` answering.
 - **A box has none of its user's stored secrets and no snapshots** (`--no-env --no-snapshots`): no repository,
   credential or environment of the account goes to it, and stopping it erases it. Files go through Boat's API (`files
   put`), not `boat push`, which uses SSH with a key it makes on the machine.
@@ -757,6 +758,43 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
   120 minutes, as everywhere, by the script's watchdog.
 - **As many boxes at once as its plan runs** (`currentLimits.activeSandboxes` in `boat limits`: two on the trial).
   Boat also limits how many boxes start a minute, an hour and a day; a start past one fails.
+
+### Providers' keys, and what a machine says of its targets (TOW-40)
+
+A machine with no browser (a server, a CI runner) can't sign a provider's CLI in: it has an API key instead.
+
+| Target     | Its key, by default        | Else             | Make one                                                                               |
+| ---------- | -------------------------- | ---------------- | -------------------------------------------------------------------------------------- |
+| `github`   | `GH_TOKEN`, `GITHUB_TOKEN` | `gh auth login`  | › GitHub's machines says what it needs                                                 |
+| `instabox` | `CI_INSTABOX_KEY`          | `instabox login` | Instabox's dashboard › API keys                                                        |
+| `boat`     | `CI_BOAT_KEY`              | `boat login`     | `boat api-key create NAME` (sandboxes: make, run, files, extend, delete, list, limits) |
+
+- **A key that is set comes first**; with none, the CLI's own sign-in is used, as on one's own computer. A blank one
+  isn't set. `config.json` names another variable: `{"keys": {"boat": "MY_BOAT_KEY"}}`. Its value is a variable's
+  name (capitals, digits and `_`), never the key itself, which a config file would keep in the open: one that looks
+  like a key is refused, without repeating it.
+- **The key is the agent's**: it reads it as it starts. An agent run as a service (`towerline agent` under systemd,
+  with an environment file) has its service's variables. One the CLI starts on demand is given only a short list of
+  its caller's variables (not the secrets a hook was given), and the keys' variables by name; one launchd starts has
+  none, so a Mac signs the CLIs in instead. A key set in a shell after the agent started reaches it with `towerline
+  agent restart`; the CLI says so when it sees a key the agent lacks.
+- **Instabox's** goes to its CLI in its own variable (`INSTABOX_API_KEY`). **Boat's** goes over stdin to `boat login
+  --key-stdin` (boat reads none from the environment), run in a home of its own (`boat/` in Towerline's folder, the
+  user's alone), so the user's own sign-in and the agent's never mix. That home is deleted when the agent starts
+  without a key.
+- **A key is never anyone else's**: no job is given one (a job's environment loses every key's variable, the
+  defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name.
+
+What a user is told, so that a target that can't run jobs is never a surprise:
+
+- **`towerline agent status`** lists each cloud target: `ready`, with its key or its CLI's own sign-in and how many it
+  runs at once, or `can't run jobs now` and why, with what to do. Then those this machine didn't turn on.
+- **A run** whose job lists a target that can't run jobs now, while another takes it, says a warning once (`` `boat`
+  is passed over: … ``), and so does `towerline jobs` beside the job. A job only that target can take is refused,
+  saying why.
+- **Why**, in the same words everywhere: its CLI isn't installed (and where to get it); it isn't signed in (the
+  variable to set, or the command to run); the provider refused the key in its variable (mistyped, revoked or
+  expired); or what the CLI said when it couldn't be asked.
 
 ### Pull requests (TOW-10)
 
