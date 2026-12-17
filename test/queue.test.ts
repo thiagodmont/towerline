@@ -261,8 +261,18 @@ describe("the queue", () => {
   it("refuses a request it can't run, saying why", () => {
     const q = queue();
     expect(q.check({ ...request, targets: ["mars"] })).toBe("no target is called `mars`");
+    // A target this machine didn't turn on: skipped while another remains, refused when none does.
+    expect(q.check({ ...request, targets: ["instabox", "local"] })).toBeUndefined();
+    expect(q.check({ ...request, targets: ["instabox"] })).toContain("none of its targets is on this machine");
+    expect(() => q.submit({ ...request, targets: ["instabox"] }, run().listen)).toThrow(Refused);
     expect(() => q.submit({ ...request, weight: 2 }, run().listen)).toThrow(Refused);
     expect(q.list()).toEqual([]);
+  });
+
+  it("queues a job with the targets it has here", () => {
+    const q = queue();
+    const job = q.submit({ ...request, targets: ["instabox", "local", "github"] }, run().listen);
+    expect(job.targets).toEqual(["local"]);
   });
 
   it("tells a run its job is queued, then started when it has a slot", async () => {

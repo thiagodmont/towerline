@@ -60,6 +60,33 @@ export const LOCAL = "local";
 /** GitHub's machines (TOW-10). */
 export const GITHUB = "github";
 
+/** Instabox's boxes (TOW-27). */
+export const INSTABOX = "instabox";
+
+/** The targets Towerline has: this machine, and the cloud targets a machine may turn on (`src/targets.ts`). */
+export const TARGET_NAMES: readonly string[] = Object.freeze([LOCAL, GITHUB, INSTABOX]);
+
+/**
+ * A job's targets on an agent: those it has, and a name Towerline has no target of (a typo, which is refused as one).
+ * A target Towerline has that this machine didn't turn on (`instabox` here, on another machine) is skipped while
+ * another remains, so a project may list one that not every machine has: `skipped` says which.
+ */
+export function targetsHere(
+  targets: readonly string[],
+  here: readonly string[],
+): { targets: string[]; skipped: string[] } {
+  const skipped = targets.filter((name) => !here.includes(name) && TARGET_NAMES.includes(name));
+  return { targets: targets.filter((name) => !skipped.includes(name)), skipped };
+}
+
+/** Why a job's targets leave none on this agent, or nothing: all of them Towerline's, none turned on here. */
+export function noTargetHere(key: string, targets: readonly string[], here: readonly string[]): string | undefined {
+  const { targets: left, skipped } = targetsHere(targets, here);
+  if (left.length > 0 || skipped.length === 0) return undefined;
+  const list = skipped.map((name) => `\`${name}\``).join(", ");
+  return `${key}: none of its targets is on this machine: ${list} ${skipped.length === 1 ? "isn't" : "aren't"} turned on here (\`"targets"\` in config.json, or TOWERLINE_TARGETS; there are: ${here.join(", ")})`;
+}
+
 /**
  * The cloud targets an agent has, by name, each once: as its environment says (`TOWERLINE_TARGETS`, comma-separated,
  * empty for none), else its machine's `config.json` (`targets`), else `github`.
@@ -235,10 +262,15 @@ export interface KnownTarget {
  */
 export function placementProblem(
   key: string,
-  targets: readonly string[],
+  asked: readonly string[],
   weight: number,
   known: readonly KnownTarget[],
 ): string | undefined {
+  const here = known.map((k) => k.name);
+  const none = noTargetHere(key, asked, here);
+  if (none !== undefined) return none;
+  // A target this machine didn't turn on is skipped: the job goes to the others.
+  const { targets } = targetsHere(asked, here);
   const missing = targets.find((name) => !known.some((k) => k.name === name));
   if (missing !== undefined) {
     return `${key}: no target is called \`${missing}\` (there are: ${known.map((k) => k.name).join(", ")})`;

@@ -14,9 +14,9 @@ import {
   type Target,
 } from "./model.ts";
 import { resultIn } from "./remote.ts";
+import { INSTABOX } from "./routing.ts";
 
-/** The target's name, as `TOWERLINE_TARGETS` and a job's `targets` say it. */
-export const INSTABOX = "instabox";
+export { INSTABOX };
 
 /** The systems its boxes run: Linux only (Debian, x86-64). */
 export const INSTABOX_SYSTEMS: readonly string[] = Object.freeze(["linux"]);
@@ -26,6 +26,9 @@ export const JOB_TAG = "towerline-job";
 
 /** Where a job's files are on its box (the box user's home is `/data/home`). */
 export const BOX_DIR = "/data/home/towerline";
+
+/** The states of a box that runs nothing: its job's script can't be asked. */
+const STOPPED = ["stopped", "stopping", "suspended", "paused"];
 
 /** No such box (the CLI's exit code 4): deleted, or never made. */
 export class NoBox extends Error {}
@@ -41,8 +44,8 @@ export interface Boxes {
   create(name: string, job: string, deleteAfter: string): Promise<string>;
   /** The boxes tagged with a job. */
   tagged(job: string): Promise<string[]>;
-  /** The job a box is tagged with (`undefined`: none), or `null` when there is no such box. */
-  jobOf(box: string): Promise<string | undefined | null>;
+  /** A box's job (the one it is tagged with, if any) and state (`running`, `stopped`…), or `null` when there is none. */
+  info(box: string): Promise<{ job?: string; state: string } | null>;
   /** Copies a folder's files into a folder of the box, made when missing. */
   push(box: string, folder: string, into: string): Promise<void>;
   /** Runs a short shell script there: its exit code and output. Throws `NoBox` when there is no such box. */
@@ -117,12 +120,14 @@ export function instaboxCli(exec: Exec): Boxes {
         typeof b?.id === "string" && b.metadata?.[JOB_TAG] === job ? [b.id] : [],
       );
     },
-    async jobOf(box) {
+    async info(box) {
       const said = await cli(["get", box, "--json"]);
       if (said.code === 4) return null;
       if (said.code !== 0) throw failure("get", said);
-      const tag = (parse(said.out) as { metadata?: Record<string, unknown> } | undefined)?.metadata?.[JOB_TAG];
-      return typeof tag === "string" ? tag : undefined;
+      const got = parse(said.out) as { state?: unknown; metadata?: Record<string, unknown> } | undefined;
+      const tag = got?.metadata?.[JOB_TAG];
+      const state = typeof got?.state === "string" ? got.state : "unknown";
+      return typeof tag === "string" ? { job: tag, state } : { state };
     },
     async push(box, folder, into) {
       // A folder's files into the box's folder itself (the trailing `/`), which is made when missing.
@@ -224,16 +229,19 @@ export function mirrorCommits(mirrors: string, git: Git): Commits {
  * What runs on a job's box, in the background (`exec` is at most 10 minutes): its commit from the bundle, Towerline at
  * the agent's version (checked against the release's checksums), then its steps, as the dispatcher runs them on
  * GitHub's machines. Its values are files beside it, never its words. Its log ends with the result line, and `done`
- * says it ended, however it ended; `pgid` is what a cancel stops.
+ * says it ended, however it ended; `pid` is the script's (whether it runs), `pgid` what a cancel stops.
  */
 export const JOB_SCRIPT = `#!/bin/bash
 set -u
 base=${BOX_DIR}
 cd "$base" || exit 1
+echo $$ > pid
 ps -o pgid= -p $$ | tr -d ' ' > pgid
 finish() {
   # What isn't JSON says nothing: the line is always one the agent reads.
   result=$(jq -ce 'objects' "$base/result.json" 2>/dev/null) || result='{}'
+  # Steps stopped at the run's limit failed, whatever they said as they stopped.
+  [ -f "$base/timedout" ] && result=$(jq -c 'if .result then .result = "failure" else . end' <<<"$result")
   code=$(cat "$base/exit" 2>/dev/null)
   [[ "$code" =~ ^[0-9]+$ ]] || code=null
   echo "towerline-result: $(jq -cn --argjson ended "$result" --argjson code "$code" '{v: 1, exitCode: $code} + $ended')"
@@ -242,6 +250,34 @@ finish() {
 trap finish EXIT
 trap 'exit 143' TERM INT
 exec >>"$base/log" 2>&1
+# The watchdog. The agent asks how the job is every 10 seconds (and writes the time in \`seen\`): when it hasn't for
+# 10 minutes, no one follows the job any more (an agent stopped that didn't come back), so its steps are stopped and
+# the box powered off, which only its delete time ends then. A run past its limit (120 minutes, as on GitHub's
+# machines) is stopped, and fails.
+date +%s > seen
+started=$(date +%s)
+idle=$(cat idle-limit 2>/dev/null || echo 600)
+limit=$(cat run-limit 2>/dev/null || echo 7200)
+main=$$
+(
+  trap '' TERM
+  while sleep $(( idle < 120 ? 1 : 60 )); do
+    kill -0 "$main" 2>/dev/null || exit 0
+    now=$(date +%s)
+    if [ $(( now - $(cat seen 2>/dev/null || echo 0) )) -ge "$idle" ]; then
+      echo "towerline: no agent asked for $idle seconds: its steps stopped, and the box powered off"
+      kill -TERM -- "-$(cat pgid)" 2>/dev/null
+      for _ in $(seq 1 30); do [ -f done ] && break; sleep 1; done
+      sudo -n poweroff
+      exit 0
+    fi
+    if [ ! -f timedout ] && [ $(( now - started )) -ge "$limit" ]; then
+      echo "towerline: it ran $limit seconds, its limit: stopped"
+      touch timedout
+      kill -TERM -- "-$(cat pgid)" 2>/dev/null
+    fi
+  done
+) &
 [ -f cancel ] && { echo "towerline: canceled before it began"; exit 143; }
 version=$(cat version)
 commit=$(cat commit)
@@ -286,10 +322,14 @@ code=$?
 exit "$code"
 `;
 
-/** How a job's box is: `done` (it ended), `running`, or `gone` (its script isn't running and never ended). */
+/**
+ * How a job's box is: `done` (it ended), `running`, or `gone` (its script isn't running and never ended). Each ask is
+ * written down (`seen`): the box's watchdog stops a job no one asks after.
+ */
 export const STATUS_SCRIPT = `cd ${BOX_DIR} 2>/dev/null || { echo gone; exit 0; }
+date +%s > seen
 if [ -f done ]; then echo done
-elif [ ! -f pgid ] || kill -0 -- "-$(cat pgid)" 2>/dev/null; then echo running
+elif [ ! -f pid ] || kill -0 "$(cat pid)" 2>/dev/null; then echo running
 else echo gone; fi`;
 
 /** Stops a job's script, which then says how it ended; one that hasn't begun won't. */
@@ -306,7 +346,10 @@ export interface InstaboxOptions {
   version: string;
   /** How many of its jobs run at once (Instabox's Free plan: one box at a time). */
   room?: number;
-  /** When a box is deleted whatever happens (a lost agent): longer than a job's run may be. */
+  /**
+   * When a box is deleted whatever happens: past a job's run limit (120 minutes, which the box keeps) and its setup.
+   * Only the last word: the agent deletes its boxes, and a box no agent asks after powers off.
+   */
   deleteAfter?: string;
   /** How long a start waits for its commit to reach its repository's remote (a push in progress), and how often. */
   pushWaitMs?: number;
@@ -348,7 +391,7 @@ export class InstaboxTarget implements Target {
     commits,
     version,
     room = 1,
-    deleteAfter = "3h",
+    deleteAfter = "130m",
     pushWaitMs = 10 * 60_000,
     pushPollMs = 5_000,
     now = Date.now,
@@ -440,7 +483,12 @@ export class InstaboxTarget implements Target {
         said = await this.#boxes.run(box, STATUS_SCRIPT);
       } catch (error) {
         if (error instanceof NoBox) return { state: "lost", exitCode: null };
-        throw error;
+        // A box that stopped (its watchdog powered it off while no agent asked): its job is lost, and it goes.
+        const info = await this.#boxes.info(box).catch(() => undefined);
+        if (info === null) return { state: "lost", exitCode: null };
+        if (info === undefined || !STOPPED.includes(info.state)) throw error;
+        this.#ended.set(job.id, { log: null, gone: true });
+        return this.status(job);
       }
       const word = said.out.trim();
       if (word === "running") return { state: "running" };
@@ -482,6 +530,12 @@ export class InstaboxTarget implements Target {
     }
   }
 
+  /** A job no one will follow (the agent stops, or starts again after a crash): its box is deleted, its steps with it. */
+  async abandon(job: Job): Promise<void> {
+    this.#ended.delete(job.id);
+    await this.#remove((job.remote as Remote).id, job.id);
+  }
+
   /**
    * Bundles the job's commit: a run in the background is queued as its push goes, so its commit is waited for. One
    * that never comes means the push didn't happen: the job is canceled. A run in the foreground was pushed before it
@@ -511,9 +565,9 @@ export class InstaboxTarget implements Target {
 
   /** Deletes a job's box: only one tagged with that job (a box someone else made is never touched). */
   async #remove(box: string, job: string): Promise<void> {
-    const tag = await this.#boxes.jobOf(box);
-    if (tag === null) return;
-    if (tag !== job) throw new Error(`box ${box} isn't job ${job}'s: left as it is`);
+    const info = await this.#boxes.info(box);
+    if (info === null) return;
+    if (info.job !== job) throw new Error(`box ${box} isn't job ${job}'s: left as it is`);
     await this.#boxes.remove(box);
   }
 

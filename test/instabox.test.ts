@@ -116,11 +116,13 @@ describe("the instabox CLI", () => {
     await expect(fake({ ls: { code: 1 } }).boxes.tagged("j1")).rejects.toThrow("`instabox ls` failed");
   });
 
-  it("says a box's job, and when there is no such box", async () => {
-    expect(await fake({ get: { code: 0, out: { metadata: { [JOB_TAG]: "j1" } } } }).boxes.jobOf("m_1")).toBe("j1");
-    expect(await fake({ get: { code: 0, out: { metadata: {} } } }).boxes.jobOf("m_1")).toBeUndefined();
-    expect(await fake({ get: { code: 4, out: error("not_found", "no") } }).boxes.jobOf("m_1")).toBeNull();
-    await expect(fake({ get: { code: 75 } }).boxes.jobOf("m_1")).rejects.toThrow("`instabox get` failed");
+  it("says a box's job and state, and when there is no such box", async () => {
+    const get = (out: unknown) => fake({ get: { code: 0, out } }).boxes.info("m_1");
+    expect(await get({ state: "running", metadata: { [JOB_TAG]: "j1" } })).toEqual({ job: "j1", state: "running" });
+    expect(await get({ state: "stopped", metadata: {} })).toEqual({ state: "stopped" });
+    expect(await get("not json")).toEqual({ state: "unknown" });
+    expect(await fake({ get: { code: 4, out: error("not_found", "no") } }).boxes.info("m_1")).toBeNull();
+    await expect(fake({ get: { code: 75 } }).boxes.info("m_1")).rejects.toThrow("`instabox get` failed");
   });
 
   it("pushes a folder's files into the box's folder", async () => {
@@ -255,7 +257,11 @@ describe("the commits sent to a box", () => {
 
 /** Boxes in memory: what each was given and said, and what the target asked. */
 function fakeBoxes() {
-  const boxes = new Map<string, { job?: string; files: Record<string, string>; state: string; log?: string }>();
+  // `state`: what its job's script says (`running`, `done`, `gone`); `box`: the box's own state (running when unsaid).
+  const boxes = new Map<
+    string,
+    { job?: string; files: Record<string, string>; state: string; log?: string; box?: string }
+  >();
   const asked: string[] = [];
   const fail: Partial<Record<keyof Boxes, Error>> = {};
   let made = 0;
@@ -280,10 +286,12 @@ function fakeBoxes() {
       failing("tagged");
       return [...boxes].filter(([, b]) => b.job === job).map(([id]) => id);
     },
-    async jobOf(box) {
-      failing("jobOf");
+    async info(box) {
+      failing("info");
       const b = boxes.get(box);
-      return b === undefined ? null : b.job;
+      if (b === undefined) return null;
+      const state = b.box ?? "running";
+      return b.job === undefined ? { state } : { job: b.job, state };
     },
     async push(box, folder, into) {
       asked.push(`push ${box} ${into}`);
@@ -297,6 +305,7 @@ function fakeBoxes() {
       failing("run");
       const b = boxes.get(box);
       if (b === undefined) throw new NoBox(box);
+      if (b.box !== undefined && b.box !== "running") throw new Error(`box ${box} is ${b.box}`);
       if (script.includes("kill -TERM")) b.state = "canceling";
       return { code: 0, out: `${b.state}\n` };
     },
@@ -449,7 +458,7 @@ describe("the Instabox target", () => {
     await expect(unswept.instabox.start(job())).rejects.toThrow("one box at a time");
     const unremoved = target();
     unremoved.fail.push = new Error("no room on its disk");
-    unremoved.fail.jobOf = new Error("no network");
+    unremoved.fail.info = new Error("no network");
     await expect(unremoved.instabox.start(job())).rejects.toThrow("no room on its disk");
     expect(unremoved.boxes.size).toBe(1);
     const starting = target();
@@ -557,6 +566,52 @@ describe("the Instabox target", () => {
     await expect(instabox.cancel(started)).rejects.toThrow("host unavailable");
     fail.pull = new Error("no");
     expect(await instabox.logs(started)).toBeNull();
+  });
+
+  it("deletes the box of a job no one will follow, and makes boxes deleted 130 minutes on", async () => {
+    const { instabox, boxes, asked } = target();
+    let deleteAfter = "";
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    (boxes.get("m_1") as { state: string; log?: string }).state = "done";
+    await instabox.abandon(started);
+    expect(boxes.size).toBe(0);
+    expect(asked.at(-1)).toBe("remove m_1");
+    // One gone already: nothing to do.
+    await instabox.abandon(started);
+    // Its delete time, as the CLI is asked.
+    const checked = fakeBoxes();
+    const create = checked.api.create;
+    checked.api.create = async (name, id, after) => {
+      deleteAfter = after;
+      return create.call(checked.api, name, id, after);
+    };
+    await new InstaboxTarget({ boxes: checked.api, commits: { bundle: async () => true }, version: "1" }).start(job());
+    expect(deleteAfter).toBe("130m");
+  });
+
+  it("says a job whose box stopped (its watchdog powered it off) is lost, and deletes the box", async () => {
+    const { instabox, boxes, fail } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    const box = boxes.get("m_1") as { box?: string };
+    box.box = "stopped";
+    expect(await instabox.status(started)).toEqual({ state: "lost", exitCode: null });
+    expect(boxes.size).toBe(0);
+    expect(await instabox.logs(started)).toBeNull();
+    // A box that can't be asked, running still: asked again.
+    await instabox.start(job({ id: "j2" }));
+    (boxes.get("m_2") as { box?: string }).box = "running";
+    fail.run = new Error("host unavailable");
+    await expect(instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
+    // Nor when its state can't be asked either.
+    fail.info = new Error("no network");
+    await expect(instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
+    // Gone between the two asks: lost.
+    delete fail.info;
+    boxes.delete("m_2");
+    fail.run = new Error("host unavailable");
+    expect(await instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).toEqual({ state: "lost", exitCode: null });
   });
 
   it("names a box after its job", () => {
@@ -700,6 +755,41 @@ cp "${release}/$(basename "$url")" "$out"
     await proc.exited;
     expect(sh(here(STATUS_SCRIPT))).toBe("done");
     expect(log()).toContain('"result":"cancelled"');
+  });
+
+  /** `sudo` that says what it was asked instead of doing it. */
+  const fakeSudo = () => {
+    writeFileSync(join(dir, "bin", "sudo"), `#!/bin/bash\nprintf '%s\\n' "$*" > "${join(dir, "sudo")}"\n`, {
+      mode: 0o755,
+    });
+  };
+  const results = () =>
+    log()
+      .split("\n")
+      .filter((l) => l.startsWith("towerline-result: "));
+
+  it("stops its steps and powers the box off when no agent asks after it", async () => {
+    fakeSudo();
+    env.STEPS_WAIT = "1";
+    writeFileSync(join(base, "idle-limit"), "2");
+    await start().exited;
+    for (let i = 0; i < 100 && !existsSync(join(dir, "sudo")); i++) await Bun.sleep(50);
+    expect(log()).toContain("towerline: no agent asked for 2 seconds: its steps stopped, and the box powered off");
+    expect(readFileSync(join(dir, "sudo"), "utf8")).toBe("-n poweroff\n");
+    expect(results()).toEqual(['towerline-result: {"v":1,"exitCode":null,"result":"cancelled","outputs":{}}']);
+  });
+
+  it("fails steps that run past its limit, and says how they ended once", async () => {
+    fakeSudo();
+    env.STEPS_WAIT = "1";
+    writeFileSync(join(base, "idle-limit"), "100");
+    writeFileSync(join(base, "run-limit"), "3");
+    await start().exited;
+    // The watchdog leaves once the script has: nothing more is said.
+    await Bun.sleep(1500);
+    expect(log()).toContain("towerline: it ran 3 seconds, its limit: stopped");
+    expect(results()).toEqual(['towerline-result: {"v":1,"exitCode":null,"result":"failure","outputs":{}}']);
+    expect(existsSync(join(dir, "sudo"))).toBe(false);
   });
 
   it("doesn't begin once canceled, and is gone when it stopped without saying so", async () => {

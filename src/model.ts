@@ -189,6 +189,11 @@ export interface Target {
   logs(job: Job): Promise<string | null>;
   /** Stops a job it started (one with its `remote`, for a target that runs it itself). Its end comes back through `status`. */
   cancel(job: Job): Promise<void>;
+  /**
+   * Stops a job no one will follow any more (the agent stops, or starts again after a crash, and ends it `lost`), and
+   * lets go of what it held there (a box): `status` is never asked again. `cancel` when it has none.
+   */
+  abandon?(job: Job): Promise<void>;
 }
 
 /** What the local agent does when the local target starts or cancels a job: the target itself runs nothing. */
