@@ -1,8 +1,8 @@
 import { GITHUB_SYSTEMS, GitHubTarget, githubApi } from "./github.ts";
-import { INSTABOX, INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
+import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
 import type { Target } from "./model.ts";
 import { paths } from "./paths.ts";
-import { GITHUB } from "./routing.ts";
+import { GITHUB, INSTABOX } from "./routing.ts";
 
 /** What an agent makes its targets for: its environment, its version, and Towerline's folder. */
 export interface ForAgent {

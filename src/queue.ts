@@ -13,7 +13,7 @@ import {
   type Target,
   type Usage,
 } from "./model.ts";
-import type { KnownTarget } from "./routing.ts";
+import { type KnownTarget, noTargetHere, targetsHere } from "./routing.ts";
 import { type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
@@ -204,7 +204,7 @@ export class Queue {
     for (;;) {
       try {
         const ms = Math.max(1, Math.min(this.#askMs, by - Date.now()));
-        await within(target.cancel(job), ms, `\`${target.name}\` didn't answer`);
+        await within((target.abandon ?? target.cancel).call(target, job), ms, `\`${target.name}\` didn't answer`);
         return;
       } catch (error) {
         if (Date.now() + RETRY_STOP_MS >= by) {
@@ -235,15 +235,30 @@ export class Queue {
 
   /** Why the queue won't take `request`, or nothing. */
   check(request: JobRequest): string | undefined {
-    return invalid(request, this.#targets);
+    const here = this.#here(request);
+    return typeof here === "string" ? here : invalid(here, this.#targets);
+  }
+
+  /**
+   * A request with the targets it has here (`targetsHere`): one Towerline has that this agent didn't turn on is
+   * skipped while another remains. Why none remains, when none does.
+   */
+  #here(request: JobRequest): JobRequest | string {
+    const names = this.#targets.map((t) => t.name);
+    const none = noTargetHere(request.name, request.targets, names);
+    if (none !== undefined) return none;
+    const { targets, skipped } = targetsHere(request.targets, names);
+    return skipped.length === 0 ? request : { ...request, targets };
   }
 
   /** Queues a job for a run that `listen`s for its events until it `leave`s. */
   submit(request: JobRequest, listen: Listener): Job {
     if (this.#closed) throw new Refused("the queue is closed: the agent is stopping");
-    const why = this.check(request);
+    const here = this.#here(request);
+    if (typeof here === "string") throw new Refused(here);
+    const why = invalid(here, this.#targets);
     if (why !== undefined) throw new Refused(why);
-    const job = this.#store.add(request);
+    const job = this.#store.add(here);
     if (request.keepLog === true) this.#keepLog.add(job.id);
     const token = crypto.randomUUID();
     this.#listeners.set(job.id, listen);

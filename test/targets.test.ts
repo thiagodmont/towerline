@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { GITHUB_SYSTEMS } from "../src/github.ts";
+import { TARGET_NAMES } from "../src/routing.ts";
 import { CLOUD_TARGETS, cloudTargetKind } from "../src/targets.ts";
 
 describe("the cloud targets", () => {
@@ -10,6 +11,8 @@ describe("the cloud targets", () => {
     expect(cloudTargetKind("toString")).toBeUndefined();
     expect(cloudTargetKind("__proto__")).toBeUndefined();
     expect(Object.isFrozen(CLOUD_TARGETS)).toBe(true);
+    // Each is a target Towerline has (skipped, not refused, on a machine that didn't turn it on).
+    for (const name of Object.keys(CLOUD_TARGETS)) expect(TARGET_NAMES).toContain(name);
   });
 
   it("make one for an agent's environment and version", () => {

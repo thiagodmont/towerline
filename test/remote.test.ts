@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event } from "../src/api.ts";
-import { type JobRequest, systemsOf } from "../src/model.ts";
+import { type Job, type JobRequest, systemsOf } from "../src/model.ts";
 import { Queue, Refused } from "../src/queue.ts";
 import { resultIn } from "../src/remote.ts";
 import { MoveRefused, Store } from "../src/store.ts";
@@ -305,6 +305,23 @@ describe("a target that runs its jobs itself", () => {
     expect(target.canceled.filter((id) => id === first.id).length).toBeGreaterThanOrEqual(2);
     expect(target.canceled.filter((id) => id === second.id).length).toBeGreaterThanOrEqual(2);
     expect(errors).toEqual([]);
+  });
+
+  it("lets a target let go of what it held for a job no one will follow", async () => {
+    const { q, target } = queue();
+    const abandoned: string[] = [];
+    Object.assign(target, {
+      abandon: async (job: Job) => {
+        abandoned.push(job.id);
+      },
+    });
+    const r = run();
+    const job = q.submit(request, r.listen);
+    await until(() => r.kinds().includes("started"));
+    await q.close();
+    await q.abandon(1000);
+    expect(abandoned).toEqual([job.id]);
+    expect(target.canceled).toEqual([]);
   });
 
   it("gives up stopping one there once its time is up", async () => {

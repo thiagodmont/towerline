@@ -530,7 +530,10 @@ difference is the queue across projects, the history, and the cloud targets.
 ## Routing
 
 Towerline starts a project's jobs and decides where each runs (decided 2026-12-16). The project says where a job may
-run, in `.towerline/towerline.yml`; the queue gives it the first of those with room (the scheduler: › Words).
+run, in `.towerline/towerline.yml`; the queue gives it the first of those with room (the scheduler: › Words). A
+target Towerline has that a machine didn't turn on (`instabox`, on one without it) is skipped there while another of
+the job's targets remains, and the job is refused, saying so, when none does: a name Towerline has no target of is
+refused as the typo it is.
 
 ```yaml
 defaults: { targets: [local] } # every job's, under its own
@@ -637,7 +640,8 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
   stopped. **A run that leaves** (Ctrl-C) does the same: the job holds its room and locks until the target says so.
 - **An agent that stops** while such jobs run stops them there and ends them `lost`: no run is left to hear how they
   end. Stopped (SIGTERM), it does so as it goes, asking again for up to 10 seconds; after a crash, when it starts
-  again. One it couldn't stop is said, and ends at its target's own limit (a run's timeout, a box's delete time).
+  again. One it couldn't stop is said, and ends at its target's own limit (a run's timeout, a box's delete time). A
+  target that holds something for a job (a box) lets go of it then (`abandon`), since no one asks after the job again.
 - **Each matrix entry goes where its system is run**: a target says the systems it runs (`systems` in `GET
   /v1/agent`'s targets: `linux`, `macos`; none said, any), and an entry goes to those of its job's targets that run
   the system its `runs-on` names (labels that name none: any). This machine takes the entries it always did (those for
@@ -690,7 +694,8 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
 
 - **The agent has it** when its machine says so: `"targets": ["github", "instabox"]` in `config.json`, or
   `TOWERLINE_TARGETS=github,instabox` in the agent's environment (which comes first). A job goes there only when its
-  settings list `instabox` (or `--on instabox`).
+  settings list `instabox` (or `--on instabox`). A machine that didn't turn it on skips it in a job's targets while
+  another remains (› Routing), so a project may list it before every machine has it.
 - **Credentials are the machine's**: the `instabox` CLI and its user's own sign-in (`instabox login`), as `github`
   uses `gh`; it is looked for in `PATH` and in its installer's `~/.local/bin`. Availability is checked as for
   `github` (`instabox whoami`).
@@ -702,8 +707,12 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   refused, and a run in the foreground needs its commit pushed already; one in the background waits up to 10 minutes
   for it.
 - **Each box is tagged with its job** (`towerline-job`), and only a box tagged with that job is ever deleted (one
-  without it is left as it is). A box is deleted 3 hours after it was made whatever happens (a lost agent), and a
-  start that fails deletes what it made.
+  without it is left as it is). The agent deletes a job's box when the job ends, when the agent stops while it runs,
+  and when it starts again after a crash; a start that fails deletes what it made. Two backstops for an agent that
+  doesn't come back: the box's **watchdog** stops the steps and powers the box off when no agent has asked after the
+  job for 10 minutes (each ask is written down there), so only its disk waits; and the box is deleted 130 minutes
+  after it was made whatever happens (its delete time can't be moved once set, so it covers the longest run). A box
+  the agent finds stopped (it slept through the watchdog) ends its job `lost` and is deleted.
 - **On the box**, a script runs in the background (exec is at most 10 minutes): it checks the commit out, installs
   the agent's Towerline release (its checksums checked), runs `towerline steps`, and ends its log with the result
   line and a `done` file, however it ended. Its values are files beside it, never its words (`instabox history`
@@ -713,7 +722,8 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   ended.
 - **Tools are the box's own** for now: its log says which a job's setup steps asked for and which version the box
   has (Node 22, Bun, Python 3, Go and more); installing those asked for is to come.
-- **One box at a time** (what Instabox's Free plan allows); its runs are at most 2 hours there.
+- **One box at a time** (what Instabox's Free plan allows). A run is at most 120 minutes, as on GitHub's machines: the
+  watchdog stops it then, and it fails.
 
 ### Pull requests (TOW-10)
 

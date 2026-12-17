@@ -13,6 +13,12 @@ Each release's notes are its section here; the release workflow publishes them.
 - An agent's cloud targets can be named in `config.json` (`"targets": [...]`): an agent started on demand or by
   launchd had no lasting way to be given `TOWERLINE_TARGETS`, which still comes first when it is set.
 - A cloud target is one row of a table (`src/targets.ts`): the agent and `towerline jobs` know targets from it.
+- A target a machine didn't turn on is skipped in a job's targets while another remains (`targets: [github,
+  instabox]` runs on GitHub's machines where Instabox isn't on), and refused, saying so, when none does. A Towerline
+  before this one refuses such a job: a project lists `instabox` once its machines have this version.
+- No box is left behind: the agent deletes a job's box when the job ends, when it stops, and when it starts again
+  after a crash; a box no agent asks after for 10 minutes stops its steps and powers itself off; a run is at most 120
+  minutes (it fails then), and a box is deleted 130 minutes after it was made whatever happens.
 
 ## 0.11.0
 

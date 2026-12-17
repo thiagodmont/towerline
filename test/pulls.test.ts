@@ -388,7 +388,8 @@ describe("towerline pull-request", () => {
 
   it("runs only its machine's entries, sees the pull request's event, and takes any weight", async () => {
     project(
-      "defaults: { targets: [github] }\njobs:\n  ci/test: { weight: 2 }\n",
+      // A target GitHub's machine doesn't have (`instabox`) beside `github` changes nothing there.
+      "defaults: { targets: [github, instabox] }\njobs:\n  ci/test: { weight: 2 }\n",
       `on: push
 jobs:
   test:

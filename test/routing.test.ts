@@ -1,5 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { jobRouting, parseRouting, placementProblem, type Routing, routingProblems, skipped } from "../src/routing.ts";
+import {
+  jobRouting,
+  noTargetHere,
+  parseRouting,
+  placementProblem,
+  type Routing,
+  routingProblems,
+  skipped,
+  TARGET_NAMES,
+  targetsHere,
+} from "../src/routing.ts";
 
 const routing = (defaults: unknown, jobs: unknown, sets?: unknown): Routing => {
   const read = parseRouting(defaults, jobs, sets);
@@ -215,6 +225,26 @@ describe("a project's routing", () => {
       "ci/a: its weight, 3, is more than any of its targets takes (local: 2 slots)",
     );
     expect(placementProblem("ci/a", ["cloud"], 1, away)).toBe("ci/a: `cloud` can't run jobs now: logged out");
+  });
+
+  it("skips a target Towerline has that this machine didn't turn on, while another remains", () => {
+    const known = [{ name: "local", slots: 1 }, { name: "github" }];
+    expect(targetsHere(["github", "instabox"], ["local", "github"])).toEqual({
+      targets: ["github"],
+      skipped: ["instabox"],
+    });
+    // A name Towerline has no target of stays, to be refused as the typo it is.
+    expect(targetsHere(["githb", "instabox"], ["local"])).toEqual({ targets: ["githb"], skipped: ["instabox"] });
+    expect(placementProblem("ci/a", ["instabox", "github"], 1, known)).toBeUndefined();
+    expect(placementProblem("ci/a", ["instabox"], 1, known)).toBe(
+      'ci/a: none of its targets is on this machine: `instabox` isn\'t turned on here (`"targets"` in config.json, or TOWERLINE_TARGETS; there are: local, github)',
+    );
+    expect(noTargetHere("ci/a", ["instabox", "github"], ["local"])).toContain("`instabox`, `github` aren't turned on");
+    expect(noTargetHere("ci/a", ["mars"], ["local"])).toBeUndefined();
+    expect(placementProblem("ci/a", ["mars", "instabox"], 1, known)).toBe(
+      "ci/a: no target is called `mars` (there are: local, github)",
+    );
+    expect(TARGET_NAMES).toEqual(["local", "github", "instabox"]);
   });
 
   it("skips a step by its id or its name", () => {
