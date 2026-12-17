@@ -722,8 +722,10 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   ended.
 - **Tools are the box's own** for now: its log says which a job's setup steps asked for and which version the box
   has (Node 22, Bun, Python 3, Go and more); installing those asked for is to come.
-- **One box at a time** (what Instabox's Free plan allows). A run is at most 120 minutes, as on GitHub's machines: the
-  watchdog stops it then, and it fails.
+- **As many boxes at once as its plan runs** (`maxMachines` in `instabox usage`, asked as the target is checked: one on
+  Instabox's Free plan), one until it is known. A box of the account made by hand takes one of them, and a start
+  that finds no room then fails. A run is at most 120 minutes, as on GitHub's machines: the watchdog stops it then,
+  and it fails.
 
 ### Pull requests (TOW-10)
 
