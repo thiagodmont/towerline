@@ -44,6 +44,8 @@ export interface Paths {
   menubarLock: string;
   /** The checkouts the background runs of `run --detach` run their commands in, by project. */
   checkouts: string;
+  /** The repositories cloud targets send a job's commit from (`instabox`), each fetched from its remote, by URL. */
+  mirrors: string;
   /** What the background runs of `run --detach` say. */
   detachedLog: string;
   /** The heads the agent saw of the watched branches (`watch:`). */
@@ -63,6 +65,7 @@ export function paths(dir: string): Paths {
     menubarLog: join(dir, "menubar.log"),
     menubarLock: join(dir, "menubar.lock"),
     checkouts: join(dir, "checkouts"),
+    mirrors: join(dir, "mirrors"),
     detachedLog: join(dir, "detached.log"),
     watched: join(dir, "watched.json"),
   };

@@ -477,8 +477,8 @@ describe("the agent's targets", () => {
   it("are GitHub's unless TOWERLINE_TARGETS says others, each checked as it starts", async () => {
     let said = "";
     const io = { out: () => {}, err: (t: string) => (said += t) };
-    expect(await cloudTargets({ TOWERLINE_TARGETS: "" }, io)).toEqual([]);
-    expect(await cloudTargets({ TOWERLINE_TARGETS: " nope " }, io)).toEqual([]);
+    expect(await cloudTargets({ TOWERLINE_TARGETS: "" }, io, "/nowhere")).toEqual([]);
+    expect(await cloudTargets({ TOWERLINE_TARGETS: " nope " }, io, "/nowhere")).toEqual([]);
     expect(said).toBe("towerline agent: no target is called `nope` (TOWERLINE_TARGETS): left out\n");
     said = "";
     // One that can't run jobs now is there all the same, and said.
@@ -488,7 +488,7 @@ describe("the agent's targets", () => {
         make: () => new GitHubTarget({ api: fakeApi({}, "`gh` isn't installed").api, version: "1" }),
       },
     };
-    const [github] = await cloudTargets({}, io, kinds);
+    const [github] = await cloudTargets({}, io, "/nowhere", kinds);
     expect(github?.name).toBe("github");
     expect(said).toContain("towerline agent: `github` can't run jobs now: `gh` isn't installed");
   });

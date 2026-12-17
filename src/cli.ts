@@ -145,6 +145,7 @@ const CHECK_MS = 5000;
 export async function cloudTargets(
   env: System["env"],
   io: Io,
+  dir: string,
   kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
 ): Promise<Target[]> {
   const targets: Target[] = [];
@@ -154,7 +155,7 @@ export async function cloudTargets(
       io.err(`towerline agent: no target is called \`${name}\` (TOWERLINE_TARGETS): left out\n`);
       continue;
     }
-    const target = kind.make(env, VERSION);
+    const target = kind.make({ env, version: VERSION, dir });
     await Promise.race([target.check?.(), Bun.sleep(CHECK_MS)]);
     const why = target.unavailable?.();
     if (why !== undefined) io.err(`towerline agent: \`${name}\` can't run jobs now: ${why}\n`);
@@ -170,7 +171,7 @@ export async function cloudTargets(
 async function serve(dir: string, io: Io, sys: System): Promise<number> {
   let running: Agent;
   try {
-    const targets = await cloudTargets(sys.env, io);
+    const targets = await cloudTargets(sys.env, io, dir);
     running = startAgent({
       dir,
       targets,

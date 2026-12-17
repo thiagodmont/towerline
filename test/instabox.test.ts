@@ -1,0 +1,716 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gitWith } from "../src/checkout.ts";
+import {
+  BOX_DIR,
+  type Boxes,
+  boxName,
+  CANCEL_SCRIPT,
+  type Commits,
+  InstaboxTarget,
+  instaboxCli,
+  instaboxPath,
+  JOB_SCRIPT,
+  JOB_TAG,
+  mirrorCommits,
+  NoBox,
+  STATUS_SCRIPT,
+} from "../src/instabox.ts";
+import { type Job, type JobRequest, StartCanceled } from "../src/model.ts";
+
+const COMMIT = "a".repeat(40);
+const steps = { spec: { file: ".towerline/workflows/ci.yml", job: "check" }, runsOn: ["ubuntu-latest"], pushed: true };
+const request: JobRequest = {
+  project: "web",
+  name: "ci/check",
+  command: ["towerline", "steps", "spec.json"],
+  weight: 1,
+  targets: ["instabox"],
+  commit: COMMIT,
+  repo: "https://example.com/acme/web.git",
+  steps,
+};
+const job = (more: Partial<Job> = {}): Job => ({
+  ...request,
+  id: "j1",
+  state: "running",
+  target: "instabox",
+  createdAt: 0,
+  startedAt: 0,
+  endedAt: null,
+  exitCode: null,
+  log: null,
+  ...more,
+});
+
+const line = (said: Record<string, unknown>) => `towerline-result: ${JSON.stringify({ v: 1, ...said })}\n`;
+
+describe("the instabox CLI", () => {
+  /** A CLI that answers by its command's first words, and keeps what it was asked. */
+  function fake(answers: Record<string, { code: number; out?: unknown }>) {
+    const asked: string[][] = [];
+    const boxes = instaboxCli(async (command) => {
+      asked.push([...command]);
+      const key = Object.keys(answers).find((k) => command.slice(1).join(" ").startsWith(k));
+      const answer = key === undefined ? { code: 1 } : (answers[key] as { code: number; out?: unknown });
+      const out =
+        answer.out === undefined ? "" : typeof answer.out === "string" ? answer.out : JSON.stringify(answer.out);
+      return { code: answer.code, out };
+    });
+    return { boxes, asked };
+  }
+  const error = (code: string, message: string) => ({ error: { code, message } });
+
+  it("says whether boxes can be made: installed, and signed in", async () => {
+    expect(await fake({ whoami: { code: 0, out: {} } }).boxes.ready()).toBeUndefined();
+    expect(await fake({ whoami: { code: 127 } }).boxes.ready()).toContain("`instabox` isn't installed");
+    expect(await fake({ whoami: { code: 3 } }).boxes.ready()).toBe("`instabox` isn't signed in (`instabox login`)");
+    expect(await fake({ whoami: { code: 1 } }).boxes.ready()).toBe("`instabox whoami` failed (exit 1)");
+  });
+
+  it("makes a box with none of its user's credentials, tagged with its job", async () => {
+    const { boxes, asked } = fake({ create: { code: 0, out: { id: "m_1", name: "tl-j1" } } });
+    expect(await boxes.create("tl-j1", "j1", "3h")).toBe("m_1");
+    expect(asked[0]).toEqual([
+      "instabox",
+      "create",
+      "--name",
+      "tl-j1",
+      "--no-vault",
+      "--secrets",
+      "none",
+      "--delete-after",
+      "3h",
+      "--meta",
+      `${JOB_TAG}=j1`,
+      "--json",
+    ]);
+    await expect(fake({ create: { code: 0, out: {} } }).boxes.create("a", "j", "1h")).rejects.toThrow(
+      "didn't say which box",
+    );
+    await expect(
+      fake({ create: { code: 5, out: error("quota_exceeded", "one box at a time") } }).boxes.create("a", "j", "1h"),
+    ).rejects.toThrow("`instabox create` failed: one box at a time");
+    await expect(
+      fake({ create: { code: 3, out: error("unauthorized", "expired") } }).boxes.create("a", "j", "1h"),
+    ).rejects.toThrow("Instabox refused the sign-in (expired): `instabox login`");
+    await expect(fake({ create: { code: 127 } }).boxes.create("a", "j", "1h")).rejects.toThrow("isn't installed");
+    await expect(fake({ create: { code: 1, out: "not json" } }).boxes.create("a", "j", "1h")).rejects.toThrow(
+      "failed: exit 1",
+    );
+  });
+
+  it("finds a job's boxes by their tag, each checked again", async () => {
+    const listed = [
+      { id: "m_1", metadata: { [JOB_TAG]: "j1" } },
+      { id: "m_2", metadata: { [JOB_TAG]: "j2" } },
+      { id: "m_3" },
+      null,
+    ];
+    const { boxes, asked } = fake({ ls: { code: 0, out: listed } });
+    expect(await boxes.tagged("j1")).toEqual(["m_1"]);
+    expect(asked[0]).toEqual(["instabox", "ls", "--meta", `${JOB_TAG}=j1`, "--json"]);
+    await expect(fake({ ls: { code: 0, out: {} } }).boxes.tagged("j1")).rejects.toThrow("didn't list boxes");
+    await expect(fake({ ls: { code: 1 } }).boxes.tagged("j1")).rejects.toThrow("`instabox ls` failed");
+  });
+
+  it("says a box's job, and when there is no such box", async () => {
+    expect(await fake({ get: { code: 0, out: { metadata: { [JOB_TAG]: "j1" } } } }).boxes.jobOf("m_1")).toBe("j1");
+    expect(await fake({ get: { code: 0, out: { metadata: {} } } }).boxes.jobOf("m_1")).toBeUndefined();
+    expect(await fake({ get: { code: 4, out: error("not_found", "no") } }).boxes.jobOf("m_1")).toBeNull();
+    await expect(fake({ get: { code: 75 } }).boxes.jobOf("m_1")).rejects.toThrow("`instabox get` failed");
+  });
+
+  it("pushes a folder's files into the box's folder", async () => {
+    const { boxes, asked } = fake({ push: { code: 0, out: {} } });
+    await boxes.push("m_1", "/tmp/x/", BOX_DIR);
+    expect(asked[0]).toEqual(["instabox", "push", "-p", "m_1", "/tmp/x/", BOX_DIR, "--json"]);
+    await expect(fake({ push: { code: 4 } }).boxes.push("m_1", "/tmp/x", BOX_DIR)).rejects.toBeInstanceOf(NoBox);
+    await expect(fake({ push: { code: 1 } }).boxes.push("m_1", "/tmp/x", BOX_DIR)).rejects.toThrow("push` failed");
+  });
+
+  it("runs a script there, its own exit code told from the CLI's", async () => {
+    const { boxes, asked } = fake({ exec: { code: 4, out: { exitCode: 4, stdout: "running\n" } } });
+    expect(await boxes.run("m_1", "echo running")).toEqual({ code: 4, out: "running\n" });
+    expect(asked[0]).toEqual(["instabox", "exec", "m_1", "--timeout", "60", "--json", "--", "echo running"]);
+    expect(await fake({ exec: { code: 0, out: { exitCode: 0 } } }).boxes.run("m_1", "x")).toEqual({ code: 0, out: "" });
+    await expect(
+      fake({ exec: { code: 4, out: error("not_found", "no box") } }).boxes.run("m_1", "x"),
+    ).rejects.toBeInstanceOf(NoBox);
+    await expect(
+      fake({ exec: { code: 75, out: error("host_unavailable", "later") } }).boxes.run("m_1", "x"),
+    ).rejects.toThrow("`instabox exec` failed: later");
+  });
+
+  it("starts a command in the background", async () => {
+    const { boxes, asked } = fake({ "exec --background": { code: 0, out: { jobId: "f1", pid: 3 } } });
+    await boxes.start("m_1", "bash job.sh");
+    expect(asked[0]).toEqual(["instabox", "exec", "--background", "m_1", "--json", "--", "bash job.sh"]);
+    await expect(fake({ "exec --background": { code: 4 } }).boxes.start("m_1", "x")).rejects.toBeInstanceOf(NoBox);
+    await expect(fake({ "exec --background": { code: 1 } }).boxes.start("m_1", "x")).rejects.toThrow("failed");
+  });
+
+  it("pulls a file, and deletes a box (one not there is gone already)", async () => {
+    const { boxes, asked } = fake({ pull: { code: 0 }, rm: { code: 0 } });
+    expect(await boxes.pull("m_1", `${BOX_DIR}/log`, "/tmp/log")).toBe(true);
+    await boxes.remove("m_1");
+    expect(asked).toEqual([
+      ["instabox", "pull", "m_1", `${BOX_DIR}/log`, "/tmp/log", "--json"],
+      ["instabox", "rm", "--yes", "m_1", "--json"],
+    ]);
+    expect(await fake({ pull: { code: 4 } }).boxes.pull("m_1", "a", "b")).toBe(false);
+    await expect(fake({ pull: { code: 1 } }).boxes.pull("m_1", "a", "b")).rejects.toThrow("pull` failed");
+    await fake({ rm: { code: 4 } }).boxes.remove("m_1");
+    await expect(fake({ rm: { code: 1 } }).boxes.remove("m_1")).rejects.toThrow("rm` failed");
+  });
+
+  it("is looked for where its installer puts it too", () => {
+    expect(instaboxPath({ PATH: "/usr/bin:/bin", HOME: "/home/u" })).toBe("/usr/bin:/bin:/home/u/.local/bin");
+    expect(instaboxPath({ HOME: "" })).toBe("");
+    expect(instaboxPath({})).toBe("");
+  });
+});
+
+describe("the commits sent to a box", () => {
+  const git = gitWith({ ...process.env, GIT_TERMINAL_PROMPT: "0" });
+  let dir: string;
+  let origin: string;
+  let work: string;
+  let mirrors: string;
+  const run = async (at: string, ...args: string[]) => {
+    const done = await git(["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], at);
+    if (done.code !== 0) throw new Error(done.err);
+    return done.out;
+  };
+  const commit = async (file: string) => {
+    writeFileSync(join(work, file), file);
+    await run(work, "add", "-A");
+    await run(work, "commit", "-q", "-m", file);
+    return run(work, "rev-parse", "HEAD");
+  };
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "tl-mirror-"));
+    origin = join(dir, "origin.git");
+    work = join(dir, "work");
+    mirrors = join(dir, "mirrors");
+    await run(dir, "init", "-q", "--bare", "-b", "main", origin);
+    await run(dir, "clone", "-q", origin, work);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("are the commit with its history and the remote's branches, fetched by this machine", async () => {
+    const first = await commit("a");
+    await run(work, "push", "-q", "origin", "HEAD:main");
+    const second = await commit("b");
+    await run(work, "push", "-q", "origin", "HEAD:feature");
+    const commits = mirrorCommits(mirrors, git);
+    const into = mkdtempSync(join(dir, "into-"));
+    expect(await commits.bundle(origin, second, "job/j1", into)).toBe(true);
+    // What the box does with it: every ref, then the commit checked out.
+    const box = join(dir, "box");
+    await run(dir, "init", "-q", box);
+    await run(box, "fetch", "-q", join(into, "job.bundle"), "refs/*:refs/*");
+    const refs = (await run(box, "for-each-ref", "--format=%(refname) %(objectname)")).split("\n").sort();
+    expect(refs).toEqual([
+      `refs/remotes/origin/feature ${second}`,
+      `refs/remotes/origin/main ${first}`,
+      `refs/towerline/job/j1 ${second}`,
+    ]);
+    // The mirror keeps no ref of the job.
+    const mirror = join(mirrors, readdirSync(mirrors)[0] as string);
+    expect(await run(mirror, "for-each-ref", "refs/towerline")).toBe("");
+  });
+
+  it("aren't there before the remote has the commit, and fetch by id one on no branch", async () => {
+    await commit("a");
+    await run(work, "push", "-q", "origin", "HEAD:main");
+    const local = await commit("b");
+    const commits = mirrorCommits(mirrors, git);
+    expect(await commits.bundle(origin, local, "job/j1", mkdtempSync(join(dir, "into-")))).toBe(false);
+    // On the remote, under no branch (a pull request's ref), and asked for by its id.
+    await run(work, "push", "-q", "origin", "HEAD:refs/pull/1/head");
+    await run(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+    expect(await commits.bundle(origin, local, "job/j1", mkdtempSync(join(dir, "into-")))).toBe(true);
+  });
+
+  it("are made one at a time for a repository, and say why a fetch failed", async () => {
+    const first = await commit("a");
+    await run(work, "push", "-q", "origin", "HEAD:main");
+    const commits = mirrorCommits(mirrors, git);
+    const both = await Promise.all(
+      ["j1", "j2"].map((id) => commits.bundle(origin, first, `job/${id}`, mkdtempSync(join(dir, "into-")))),
+    );
+    expect(both).toEqual([true, true]);
+    await expect(commits.bundle(join(dir, "nowhere"), first, "job/j3", dir)).rejects.toThrow("`git fetch` failed");
+    // One that failed doesn't hold up the next.
+    expect(await commits.bundle(origin, first, "job/j4", mkdtempSync(join(dir, "into-")))).toBe(true);
+    // A mirror that can't be made.
+    writeFileSync(join(dir, "file"), "");
+    await expect(mirrorCommits(join(dir, "file"), git).bundle(origin, first, "x", dir)).rejects.toThrow();
+  });
+});
+
+/** Boxes in memory: what each was given and said, and what the target asked. */
+function fakeBoxes() {
+  const boxes = new Map<string, { job?: string; files: Record<string, string>; state: string; log?: string }>();
+  const asked: string[] = [];
+  const fail: Partial<Record<keyof Boxes, Error>> = {};
+  let made = 0;
+  const failing = (what: keyof Boxes) => {
+    const error = fail[what];
+    if (error !== undefined) throw error;
+  };
+  const api: Boxes = {
+    async ready() {
+      failing("ready");
+      return undefined;
+    },
+    async create(name, job) {
+      asked.push(`create ${name} ${job}`);
+      failing("create");
+      const id = `m_${++made}`;
+      boxes.set(id, { job, files: {}, state: "new" });
+      return id;
+    },
+    async tagged(job) {
+      asked.push(`tagged ${job}`);
+      failing("tagged");
+      return [...boxes].filter(([, b]) => b.job === job).map(([id]) => id);
+    },
+    async jobOf(box) {
+      failing("jobOf");
+      const b = boxes.get(box);
+      return b === undefined ? null : b.job;
+    },
+    async push(box, folder, into) {
+      asked.push(`push ${box} ${into}`);
+      failing("push");
+      const b = boxes.get(box);
+      if (b === undefined) throw new NoBox(box);
+      for (const f of readdirSync(folder)) b.files[f] = readFileSync(join(folder, f), "utf8");
+    },
+    async run(box, script) {
+      asked.push(`run ${box} ${script.includes("kill -TERM") ? "cancel" : "status"}`);
+      failing("run");
+      const b = boxes.get(box);
+      if (b === undefined) throw new NoBox(box);
+      if (script.includes("kill -TERM")) b.state = "canceling";
+      return { code: 0, out: `${b.state}\n` };
+    },
+    async start(box, command) {
+      asked.push(`start ${box} ${command}`);
+      failing("start");
+      (boxes.get(box) as { state: string }).state = "running";
+    },
+    async pull(box, file, to) {
+      asked.push(`pull ${box} ${file}`);
+      failing("pull");
+      const log = boxes.get(box)?.log;
+      if (log === undefined) return false;
+      writeFileSync(to, log);
+      return true;
+    },
+    async remove(box) {
+      asked.push(`remove ${box}`);
+      failing("remove");
+      boxes.delete(box);
+    },
+  };
+  return { api, boxes, asked, fail };
+}
+
+function target(more: Partial<ConstructorParameters<typeof InstaboxTarget>[0]> = {}) {
+  const fake = fakeBoxes();
+  let now = 0;
+  let pushed = true;
+  const bundled: string[] = [];
+  const commits: Commits = {
+    async bundle(repo, commit, name, into) {
+      bundled.push(`${repo} ${commit} ${name}`);
+      if (!pushed) return false;
+      writeFileSync(join(into, "job.bundle"), "bundle");
+      return true;
+    },
+  };
+  const instabox = new InstaboxTarget({
+    boxes: fake.api,
+    commits,
+    version: "1.2.3",
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+    ...more,
+  });
+  return {
+    instabox,
+    ...fake,
+    bundled,
+    setPushed: (p: boolean) => {
+      pushed = p;
+    },
+  };
+}
+
+describe("the Instabox target", () => {
+  it("runs a pushed commit of a workflow job, on Linux, one at a time", () => {
+    const { instabox } = target();
+    expect(instabox.name).toBe("instabox");
+    expect(instabox.runsJobs).toBe(true);
+    expect(instabox.systems).toEqual(["linux"]);
+    expect(instabox.refuses(request)).toBeUndefined();
+    const { commit: _, ...noCommit } = request;
+    expect(instabox.refuses(noCommit)).toContain("no commit");
+    expect(instabox.refuses({ ...request, dirty: true })).toContain("working tree has changes");
+    const { repo: __, ...noRepo } = request;
+    expect(instabox.refuses(noRepo)).toContain("no repository");
+    expect(instabox.refuses({ ...request, steps: { ...steps, pushed: false } })).toBe("its commit isn't pushed yet");
+    expect(instabox.refuses({ ...request, background: true, steps: { ...steps, pushed: false } })).toBeUndefined();
+    expect(instabox.fits()).toBe(true);
+    expect(instabox.hasRoom(job(), [])).toBe(true);
+    expect(instabox.hasRoom(job(), [job()])).toBe(false);
+    expect(
+      new InstaboxTarget({
+        ...target().instabox,
+        boxes: fakeBoxes().api,
+        commits: { bundle: async () => true },
+        version: "1",
+        room: 2,
+      }).hasRoom(job(), [job()]),
+    ).toBe(true);
+  });
+
+  it("says whether it can make boxes, from what it checked last", async () => {
+    const { instabox, fail } = target();
+    expect(instabox.unavailable()).toBe("not checked yet");
+    await instabox.check();
+    expect(instabox.unavailable()).toBeUndefined();
+    fail.ready = new Error("no network");
+    await instabox.check();
+    expect(instabox.unavailable()).toBe("Instabox couldn't be asked: no network");
+  });
+
+  it("starts a job on a new box: its commit, its recipe and the script, which runs in the background", async () => {
+    const { instabox, boxes, asked, bundled } = target();
+    const started = await instabox.start(job({ steps: { ...steps, tools: { node: { version: "24" } } } }));
+    expect(started).toEqual({ log: null, remote: { id: "m_1" } });
+    expect(bundled).toEqual([`${request.repo} ${COMMIT} job/j1`]);
+    expect(asked).toEqual(["create tl-j1 j1", `push m_1 ${BOX_DIR}`, `start m_1 bash ${BOX_DIR}/job.sh`]);
+    const files = (boxes.get("m_1") as { files: Record<string, string> }).files;
+    expect(Object.keys(files).sort()).toEqual([
+      "commit",
+      "job.bundle",
+      "job.sh",
+      "repo",
+      "spec.json",
+      "tools.json",
+      "version",
+    ]);
+    expect(files["job.sh"]).toBe(JOB_SCRIPT);
+    expect(JSON.parse(files["spec.json"] as string)).toEqual({ ...steps.spec, result: `${BOX_DIR}/result.json` });
+    expect(JSON.parse(files["tools.json"] as string)).toEqual({ node: { version: "24" } });
+    expect([files.version, files.commit, files.repo]).toEqual(["1.2.3", COMMIT, request.repo as string]);
+    // A job's tools when it says none.
+    const other = target();
+    await other.instabox.start(job());
+    expect((other.boxes.get("m_1") as { files: Record<string, string> }).files["tools.json"]).toBe("{}");
+    const { steps: ___, ...command } = job();
+    await expect(other.instabox.start(command)).rejects.toThrow("isn't a workflow job");
+  });
+
+  it("waits for a background run's commit to be pushed, and fails a foreground one's at once", async () => {
+    const waiting = target({ pushWaitMs: 20_000, pushPollMs: 5_000 });
+    waiting.setPushed(false);
+    await expect(waiting.instabox.start(job({ background: true }))).rejects.toBeInstanceOf(StartCanceled);
+    expect(waiting.bundled).toHaveLength(5);
+    expect(waiting.asked).toEqual([]);
+    const now = target();
+    now.setPushed(false);
+    await expect(now.instabox.start(job())).rejects.toThrow(`its commit isn't on ${request.repo}`);
+  });
+
+  it("leaves no box behind when a start fails", async () => {
+    const creating = target();
+    creating.fail.create = new Error("one box at a time");
+    await expect(creating.instabox.start(job())).rejects.toThrow("one box at a time");
+    expect(creating.asked).toEqual(["create tl-j1 j1", "tagged j1"]);
+    const pushing = target();
+    pushing.fail.push = new Error("no room on its disk");
+    await expect(pushing.instabox.start(job())).rejects.toThrow("no room on its disk");
+    expect(pushing.asked.at(-1)).toBe("remove m_1");
+    expect(pushing.boxes.size).toBe(0);
+    // A cleanup that fails says nothing over why the start failed (the box's delete time is the last word).
+    const unswept = target();
+    unswept.fail.create = new Error("one box at a time");
+    unswept.fail.tagged = new Error("no network");
+    await expect(unswept.instabox.start(job())).rejects.toThrow("one box at a time");
+    const unremoved = target();
+    unremoved.fail.push = new Error("no room on its disk");
+    unremoved.fail.jobOf = new Error("no network");
+    await expect(unremoved.instabox.start(job())).rejects.toThrow("no room on its disk");
+    expect(unremoved.boxes.size).toBe(1);
+    const starting = target();
+    starting.fail.start = new Error("refused");
+    await expect(starting.instabox.start(job())).rejects.toThrow("refused");
+    expect(starting.boxes.size).toBe(0);
+  });
+
+  it("follows a job, and when it ended keeps its log, deletes its box and says how its steps ended", async () => {
+    const { instabox, boxes, asked } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    expect(await instabox.status(started)).toEqual({ state: "running" });
+    const box = boxes.get("m_1") as { state: string; log?: string };
+    box.state = "done";
+    box.log = `setup\n${line({ exitCode: 0, result: "success", outputs: { a: "1" } })}`;
+    expect(await instabox.status(started)).toEqual({
+      state: "passed",
+      exitCode: 0,
+      result: { result: "success", outputs: { a: "1" } },
+    });
+    expect(asked.slice(-3)).toEqual(["run m_1 status", `pull m_1 ${BOX_DIR}/log`, "remove m_1"]);
+    expect(boxes.size).toBe(0);
+    expect(await instabox.logs(started)).toBe(box.log);
+  });
+
+  it("says a job failed, was canceled, or ran nothing, from its result line", async () => {
+    const ends = async (log: string | undefined) => {
+      const { instabox, boxes } = target();
+      const started = job({ remote: { id: "m_1" } });
+      await instabox.start(started);
+      const box = boxes.get("m_1") as { state: string; log?: string };
+      box.state = "done";
+      if (log !== undefined) box.log = log;
+      return instabox.status(started);
+    };
+    expect(await ends(line({ exitCode: 1, result: "failure", outputs: {} }))).toMatchObject({
+      state: "failed",
+      exitCode: 1,
+    });
+    expect(await ends(line({ exitCode: 143, result: "cancelled", outputs: {} }))).toMatchObject({ state: "canceled" });
+    // Success said with another exit code isn't a pass.
+    expect(await ends(line({ exitCode: 2, result: "success", outputs: {} }))).toMatchObject({ state: "failed" });
+    expect(await ends(line({ exitCode: null }))).toEqual({ state: "failed", exitCode: null });
+    expect(await ends("no line")).toEqual({ state: "failed", exitCode: null });
+    expect(await ends(undefined)).toEqual({ state: "failed", exitCode: null });
+  });
+
+  it("says a job whose box or script is gone is lost, and what can't be asked is asked again", async () => {
+    const { instabox, boxes, fail } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    const box = boxes.get("m_1") as { state: string; log?: string };
+    box.state = "gone";
+    box.log = "half a log";
+    expect(await instabox.status(started)).toEqual({ state: "lost", exitCode: null });
+    expect(await instabox.logs(started)).toBe("half a log");
+    expect(await instabox.status(started)).toEqual({ state: "lost", exitCode: null });
+    // A box that can't be asked now.
+    await instabox.start(started);
+    fail.run = new Error("host unavailable");
+    await expect(instabox.status(job({ remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
+    delete fail.run;
+    (boxes.get("m_2") as { state: string }).state = "something else";
+    await expect(instabox.status(job({ remote: { id: "m_2" } }))).rejects.toThrow("its box didn't say how it is");
+  });
+
+  it("keeps an ended job's log while its box can't be deleted, and never deletes a box of another job", async () => {
+    const { instabox, boxes, asked, fail } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    const box = boxes.get("m_1") as { state: string; log?: string; job?: string };
+    box.state = "done";
+    box.log = line({ exitCode: 0, result: "success", outputs: {} });
+    fail.remove = new Error("try later");
+    await expect(instabox.status(started)).rejects.toThrow("try later");
+    delete fail.remove;
+    expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+    // The log was read once.
+    expect(asked.filter((a) => a.startsWith("pull"))).toHaveLength(1);
+    // A box tagged with another job (or none) is left as it is.
+    await instabox.start(job({ id: "j2" }));
+    const other = boxes.get("m_2") as { state: string; job?: string };
+    other.state = "done";
+    other.job = "someone-else";
+    await expect(instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow(
+      "box m_2 isn't job j2's: left as it is",
+    );
+    expect(boxes.has("m_2")).toBe(true);
+  });
+
+  it("cancels a job by stopping its script, which then says how it ended", async () => {
+    const { instabox, boxes, asked, fail } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    (boxes.get("m_1") as { log?: string }).log = "so far";
+    await instabox.cancel(started);
+    expect(asked.at(-1)).toBe("run m_1 cancel");
+    // Its log so far, while its box is there; none once it isn't.
+    expect(await instabox.logs(started)).toBe("so far");
+    boxes.clear();
+    await instabox.cancel(started);
+    expect(await instabox.logs(started)).toBeNull();
+    fail.run = new Error("host unavailable");
+    await expect(instabox.cancel(started)).rejects.toThrow("host unavailable");
+    fail.pull = new Error("no");
+    expect(await instabox.logs(started)).toBeNull();
+  });
+
+  it("names a box after its job", () => {
+    expect(boxName("jmxrwh4jb29745c9c")).toBe("tl-jmxrwh4jb29745c9c");
+    expect(boxName("A_b")).toBe("tl-a-b");
+    expect(boxName("x".repeat(80))).toHaveLength(63);
+  });
+});
+
+describe("the script a box runs", () => {
+  const git = gitWith(process.env);
+  let dir: string;
+  let base: string;
+  let env: Record<string, string | undefined>;
+  /** A box script with its folder here instead. */
+  const here = (script: string) => script.replaceAll(BOX_DIR, base);
+  const run = async (at: string, ...args: string[]) => {
+    const done = await git(["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], at);
+    if (done.code !== 0) throw new Error(done.err);
+    return done.out;
+  };
+  const sh = (script: string) => {
+    const done = Bun.spawnSync(["bash", "-c", script], { env });
+    return done.stdout.toString().trim();
+  };
+
+  /**
+   * A release of a fake Towerline whose `steps` says where it ran and writes how its steps ended (`STEPS_END`), or
+   * waits (`STEPS_WAIT`); `curl` that copies it from here, and the job's files as the target pushes them.
+   */
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "tl-script-"));
+    base = join(dir, "box");
+    const release = join(dir, "release");
+    const bin = join(dir, "bin");
+    for (const d of [base, release, bin, join(dir, "pkg")]) mkdirSync(d);
+    writeFileSync(
+      join(dir, "pkg", "towerline"),
+      `#!/bin/bash
+echo "steps of $(jq -r .job "$2") in $(git rev-parse HEAD) on $TOWERLINE_TARGET"
+git rev-parse --verify -q refs/remotes/origin/main >/dev/null && echo "origin/main is there"
+[ -n "\${STEPS_WAIT:-}" ] && { trap 'echo "{\\"result\\":\\"cancelled\\",\\"outputs\\":{}}" > "$(jq -r .result "$2")"; exit 143' TERM; sleep 30 & wait; }
+end=\${STEPS_END:-}
+[ -n "$end" ] || end='{"result":"success","outputs":{"a":"1"}}'
+echo "$end" > "$(jq -r .result "$2")"
+exit "\${STEPS_CODE:-0}"
+`,
+      { mode: 0o755 },
+    );
+    const arch = process.arch === "arm64" ? "arm64" : "x64";
+    const archive = `towerline-1.2.3-linux-${arch}.tar.gz`;
+    Bun.spawnSync(["tar", "-czf", join(release, archive), "-C", join(dir, "pkg"), "towerline"]);
+    const sum = new Bun.CryptoHasher("sha256").update(readFileSync(join(release, archive))).digest("hex");
+    writeFileSync(join(release, "checksums.txt"), `${sum}  ${archive}\n`);
+    writeFileSync(
+      join(bin, "curl"),
+      `#!/bin/bash
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
+cp "${release}/$(basename "$url")" "$out"
+`,
+      { mode: 0o755 },
+    );
+    env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    // The job's repository, its commit pushed, and its bundle as the target sends it.
+    const origin = join(dir, "origin.git");
+    const work = join(dir, "work");
+    await run(dir, "init", "-q", "--bare", "-b", "main", origin);
+    await run(dir, "clone", "-q", origin, work);
+    writeFileSync(join(work, "a"), "a");
+    await run(work, "add", "-A");
+    await run(work, "commit", "-q", "-m", "a");
+    await run(work, "push", "-q", "origin", "HEAD:main");
+    const commit = await run(work, "rev-parse", "HEAD");
+    expect(await mirrorCommits(join(dir, "mirrors"), git).bundle(origin, commit, "job/j1", base)).toBe(true);
+    const files = { version: "1.2.3", commit, repo: origin, "tools.json": JSON.stringify({ node: { version: "99" } }) };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(base, name), text);
+    writeFileSync(join(base, "spec.json"), JSON.stringify({ job: "check", result: join(base, "result.json") }));
+    writeFileSync(join(base, "job.sh"), here(JOB_SCRIPT));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** Runs the script as a box does: in the background, in its own process group. */
+  const start = () =>
+    Bun.spawn(["bash", "-c", `set -m; bash ${join(base, "job.sh")} & wait`], {
+      env,
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+  const log = () => readFileSync(join(base, "log"), "utf8");
+
+  it("checks out its commit, installs the release it checked, runs its steps and says how they ended", async () => {
+    expect(sh(here(STATUS_SCRIPT))).toBe("running");
+    await start().exited;
+    expect(sh(here(STATUS_SCRIPT))).toBe("done");
+    const said = log();
+    expect(said).toContain("towerline: node 99 asked for; the box has");
+    expect(said).toContain(`steps of check in ${readFileSync(join(base, "commit"), "utf8")} on instabox`);
+    expect(said).toContain("origin/main is there");
+    expect(said.trimEnd().split("\n").at(-1)).toBe(
+      'towerline-result: {"v":1,"exitCode":0,"result":"success","outputs":{"a":"1"}}',
+    );
+    expect(existsSync(join(base, "job.bundle"))).toBe(false);
+  });
+
+  it("says the steps' exit code, and null when they never ran", async () => {
+    env.STEPS_END = '{"result":"failure","outputs":{}}';
+    env.STEPS_CODE = "3";
+    await start().exited;
+    expect(log()).toContain('towerline-result: {"v":1,"exitCode":3,"result":"failure","outputs":{}}');
+    rmSync(join(base, "done"));
+    rmSync(join(base, "log"));
+    rmSync(join(base, "result.json"));
+    rmSync(join(base, "exit"));
+    rmSync(join(base, "job"), { recursive: true });
+    writeFileSync(join(base, "checksums.txt"), "");
+    writeFileSync(join(base, "version"), "1.2.3; rm -rf /");
+    await start().exited;
+    expect(log()).toContain("towerline: not a version");
+    expect(log().trimEnd().split("\n").at(-1)).toBe('towerline-result: {"v":1,"exitCode":null}');
+    expect(sh(here(STATUS_SCRIPT))).toBe("done");
+  });
+
+  it("says nothing of steps whose result isn't JSON", async () => {
+    env.STEPS_END = "not json";
+    await start().exited;
+    expect(log().trimEnd().split("\n").at(-1)).toBe('towerline-result: {"v":1,"exitCode":0}');
+  });
+
+  it("is stopped by a cancel, and still says how it ended", async () => {
+    env.STEPS_WAIT = "1";
+    const proc = start();
+    // Running its steps.
+    for (let i = 0; i < 100 && !(existsSync(join(base, "log")) && log().includes("steps of")); i++) await Bun.sleep(50);
+    expect(sh(here(STATUS_SCRIPT))).toBe("running");
+    // Its own process group, never this one's.
+    const mine = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(process.pid)])
+      .stdout.toString()
+      .trim();
+    expect(readFileSync(join(base, "pgid"), "utf8").trim()).not.toBe(mine);
+    sh(here(CANCEL_SCRIPT));
+    await proc.exited;
+    expect(sh(here(STATUS_SCRIPT))).toBe("done");
+    expect(log()).toContain('"result":"cancelled"');
+  });
+
+  it("doesn't begin once canceled, and is gone when it stopped without saying so", async () => {
+    sh(here(CANCEL_SCRIPT));
+    await start().exited;
+    expect(log()).toContain("towerline: canceled before it began");
+    expect(log()).toContain('towerline-result: {"v":1,"exitCode":null}');
+    rmSync(join(base, "done"));
+    expect(sh(here(STATUS_SCRIPT))).toBe("gone");
+    rmSync(base, { recursive: true });
+    expect(sh(here(STATUS_SCRIPT))).toBe("gone");
+    expect(sh(here(CANCEL_SCRIPT))).toBe("");
+  });
+});

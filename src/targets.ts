@@ -1,13 +1,22 @@
 import { GITHUB_SYSTEMS, GitHubTarget, githubApi } from "./github.ts";
+import { INSTABOX, INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
 import type { Target } from "./model.ts";
+import { paths } from "./paths.ts";
 import { GITHUB } from "./routing.ts";
+
+/** What an agent makes its targets for: its environment, its version, and Towerline's folder. */
+export interface ForAgent {
+  env: Readonly<Record<string, string | undefined>>;
+  version: string;
+  dir: string;
+}
 
 /** A kind of cloud target an agent may have (`TOWERLINE_TARGETS` names it): what it is, before one is made. */
 export interface CloudTargetKind {
   /** The systems it runs, as `Target.systems` (a job's `runs-on` goes where its system is run). */
   readonly systems: readonly string[];
-  /** One of it, for an agent with this environment and version. */
-  make(env: Readonly<Record<string, string | undefined>>, version: string): Target;
+  /** One of it, for an agent. */
+  make(agent: ForAgent): Target;
 }
 
 /**
@@ -17,7 +26,11 @@ export interface CloudTargetKind {
 export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.freeze({
   [GITHUB]: {
     systems: GITHUB_SYSTEMS,
-    make: (env, version) => new GitHubTarget({ api: githubApi({ ...env }), version }),
+    make: ({ env, version }) => new GitHubTarget({ api: githubApi({ ...env }), version }),
+  },
+  [INSTABOX]: {
+    systems: INSTABOX_SYSTEMS,
+    make: ({ env, version, dir }) => instaboxTarget({ env, version, mirrors: paths(dir).mirrors }),
   },
 });
 
