@@ -1,0 +1,21 @@
+src/boxes.ts
+  s_e3e3edcd6b45d4::t_7969a11d86910a 79-84,86-87,94,116-117,119-120
+test/instabox.test.ts
+  s_e3e3edcd6b45d4::t_7969a11d86910a 267-274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0a1fa6c624cbde4df82076f1d7210c6a575a5728",
+  "prompts": {},
+  "sessions": {
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
