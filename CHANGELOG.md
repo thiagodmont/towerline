@@ -23,6 +23,8 @@ Each release's notes are its section here; the release workflow publishes them.
   Only a commit runs there: from a clean tree, of a github.com repository, and pushed (a `--detach` run waits for its
   push, up to 10 minutes). `TOWERLINE_TARGETS` in the agent's environment names its cloud targets (`github` by
   default, empty for none).
+- `dispatcher:` in towerline.yml: the dispatcher's file in `.github/workflows` when it isn't `towerline.yml` (a project
+  whose `ci.yml` is it). The dispatcher checks out the commit with its history and branches, as a checkout here has.
 - A job's status on its commit (`--report`) links to where it runs, once that has a page (its run on GitHub).
 - Pull requests on GitHub's machines: with `pull_request` uncommented in the dispatcher, GitHub starts it for every
   pull request, and Towerline acts on those from forks and bots (`pull_requests: all` in towerline.yml: every one).

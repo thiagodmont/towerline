@@ -63,9 +63,12 @@ jobs:
           COMMIT: ${{ inputs.commit }}
         run: |
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "the commit is a full id (40 hex digits): not $COMMIT" >&2; exit 1; }
+      # The whole history and every branch (`fetch-depth: 0`), as a local checkout has: a job's steps may ask git for
+      # them (`git merge-base origin/main HEAD`).
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
       # The tools the job's setup steps ask for, by name, each with the version (`version`) or the file that says it
       # (`file`), installed by GitHub's own actions: on this machine its steps then find them, as they find this
@@ -228,6 +231,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       # The tools the job's setup steps ask for, by name, each with the version (`version`) or the file that says it
       # (`file`), installed by GitHub's own actions: on this machine its steps then find them, as they find this

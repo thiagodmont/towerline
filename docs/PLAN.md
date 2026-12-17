@@ -605,8 +605,9 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
 ### GitHub's machines (`github`, TOW-10)
 
 The first cloud target. A job there is a run of the repository's **dispatcher**, `.github/workflows/towerline.yml`
-(Towerline's own is the one to copy, unchanged): started by `workflow_dispatch` on the default branch for the job's
-commit, with its spec, its `runs-on` and its tools. It checks the commit out, installs the agent's Towerline release
+(Towerline's own is the one to copy, unchanged; `dispatcher: ci.yml` in towerline.yml when a project keeps it under
+another name): started by `workflow_dispatch` on the default branch for the job's commit, with its spec, its `runs-on` and its tools. It checks the commit out (with its history and the branches, as
+a checkout here has), installs the agent's Towerline release
 (its checksums checked) and the tools with GitHub's actions, runs `towerline steps`, and ends its log with the result
 line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives a job's steps no secrets, as here).
 

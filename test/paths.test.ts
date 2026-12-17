@@ -79,7 +79,11 @@ describe("the API's bodies", () => {
     const { tools: _, ...bare } = steps;
     expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: bare })).toMatchObject({ steps: bare });
     const wrongSteps =
-      "`steps` is `{spec, runsOn, tools?, pushed?}`: an object, a list of strings, objects of strings by tool, and true or false";
+      "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?}`: an object, a list of strings, objects of strings by tool, true or false, and a workflow file's name";
+    const withDispatcher = { ...bare, pushed: true, dispatcher: "ci.yml" };
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: withDispatcher })).toMatchObject({
+      steps: withDispatcher,
+    });
     for (const wrong of [
       [],
       { ...steps, spec: [] },
@@ -87,6 +91,9 @@ describe("the API's bodies", () => {
       { ...steps, tools: { "actions/setup-node": { v: 24 } } },
       { ...steps, tools: { "actions/setup-node": "24" } },
       { ...steps, tools: [] },
+      { ...steps, pushed: "yes" },
+      { ...steps, dispatcher: "../ci.yml" },
+      { ...steps, dispatcher: 1 },
     ]) {
       expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: wrong })).toBe(wrongSteps);
     }

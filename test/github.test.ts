@@ -240,6 +240,17 @@ describe("the GitHub target", () => {
     expect(asked.filter((a) => a.path.includes("releases")).length).toBe(1);
     expect(asked.filter((a) => a.path.includes("/commits/")).length).toBe(3);
     expect(asked.at(-1)?.body?.inputs).toMatchObject({ "runs-on": '["self-hosted","linux"]' });
+    // The project's dispatcher, when its settings name another.
+    const ci = target({
+      ...RELEASED,
+      ...REPO,
+      ...PUSHED,
+      "POST repos/acme/web/actions/workflows/ci.yml/dispatches": ok({ workflow_run_id: 78 }),
+    });
+    expect(await ci.github.start(job({ steps: { ...steps, dispatcher: "ci.yml" } }))).toEqual({
+      log: null,
+      remote: { id: "78" },
+    });
   });
 
   it("cancels a job whose commit never reaches GitHub: its push didn't happen", async () => {
