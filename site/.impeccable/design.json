@@ -1,0 +1,438 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T23:37:38.027Z",
+  "title": "Design System: Towerline",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "primary",
+        "displayName": "Queue Ink",
+        "canonical": "#111111",
+        "cssVar": "--color-ink",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#454545",
+          "#666666",
+          "#898989",
+          "#aeaeae",
+          "#d1d1d1",
+          "#eeeeee"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#ffffff",
+        "cssVar": "--color-paper",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#454545",
+          "#666666",
+          "#898989",
+          "#aeaeae",
+          "#d1d1d1",
+          "#eeeeee"
+        ]
+      },
+      "quiet": {
+        "role": "neutral",
+        "displayName": "Quiet Grey",
+        "canonical": "#4d4d4d",
+        "cssVar": "--color-quiet",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#454545",
+          "#666666",
+          "#898989",
+          "#aeaeae",
+          "#d1d1d1",
+          "#eeeeee"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule Grey",
+        "canonical": "#e4e4e0",
+        "cssVar": "--color-rule",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262625",
+          "#454542",
+          "#666663",
+          "#898986",
+          "#aeaeab",
+          "#d1d1cf",
+          "#eeeeed"
+        ]
+      },
+      "wash": {
+        "role": "neutral",
+        "displayName": "Wash",
+        "canonical": "#f5f5f2",
+        "cssVar": "--color-wash",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262625",
+          "#454543",
+          "#666664",
+          "#898987",
+          "#aeaeac",
+          "#d1d1d0",
+          "#eeeeee"
+        ]
+      },
+      "line-web": {
+        "role": "secondary",
+        "displayName": "Web Violet",
+        "canonical": "#8e44ad",
+        "cssVar": "--color-line-web",
+        "tonalRamp": [
+          "#120517",
+          "#371346",
+          "#641a80",
+          "#893fa8",
+          "#af64cf",
+          "#cf91ec",
+          "#e5c2f6",
+          "#f9e7ff"
+        ]
+      },
+      "line-api": {
+        "role": "secondary",
+        "displayName": "API Magenta",
+        "canonical": "#d81b60",
+        "cssVar": "--color-line-api",
+        "tonalRamp": [
+          "#1c0107",
+          "#52001b",
+          "#93002f",
+          "#c1004e",
+          "#ed3770",
+          "#ff7598",
+          "#ffb5c4",
+          "#ffe0e8"
+        ]
+      },
+      "line-agent": {
+        "role": "secondary",
+        "displayName": "Agent Teal",
+        "canonical": "#00879a",
+        "cssVar": "--color-line-agent",
+        "tonalRamp": [
+          "#000e11",
+          "#002d36",
+          "#005163",
+          "#007487",
+          "#2899ac",
+          "#6bbccc",
+          "#afdae3",
+          "#ddf3f8"
+        ]
+      },
+      "local": {
+        "role": "primary",
+        "displayName": "Signal Yellow",
+        "canonical": "#f2b90f",
+        "cssVar": "--color-local",
+        "tonalRamp": [
+          "#130900",
+          "#3a2000",
+          "#6a3800",
+          "#8f5a00",
+          "#b57e00",
+          "#d5a733",
+          "#e8ce97",
+          "#fbedd0"
+        ]
+      },
+      "github": {
+        "role": "secondary",
+        "displayName": "GitHub Blue",
+        "canonical": "#3a6fd8",
+        "cssVar": "--color-github",
+        "tonalRamp": [
+          "#030a1d",
+          "#092255",
+          "#0a3b9b",
+          "#2b5fc6",
+          "#4d84ef",
+          "#7cacff",
+          "#b5d2ff",
+          "#dfefff"
+        ]
+      },
+      "instabox": {
+        "role": "secondary",
+        "displayName": "Instabox Green",
+        "canonical": "#2e9e62",
+        "cssVar": "--color-instabox",
+        "tonalRamp": [
+          "#010f05",
+          "#003115",
+          "#005823",
+          "#007c42",
+          "#31a164",
+          "#6fc38f",
+          "#b1debf",
+          "#def6e5"
+        ]
+      },
+      "boat": {
+        "role": "secondary",
+        "displayName": "Boat Vermilion",
+        "canonical": "#e0522b",
+        "cssVar": "--color-boat",
+        "tonalRamp": [
+          "#1b0301",
+          "#4d0600",
+          "#8c0000",
+          "#b82900",
+          "#e2542d",
+          "#ff8767",
+          "#ffbdaa",
+          "#ffe4da"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The home H1 only; 3.1rem mobile, 4.25rem at 640px, 5.25rem at 768px, 6rem at 1280px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Station headings on the home page; 2.25rem, 3.25rem at 768px, 4rem at 1280px."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Step and principle titles under a 3px black rule; target names at 1.5rem."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "All running text, measure 60 to 64ch; ledes at 1.25rem."
+      },
+      "line-label": {
+        "displayName": "Line Label",
+        "purpose": "Names written beside the project lines, and nowhere else."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Commands, file paths, terminal output, job names, versions and counts."
+      }
+    },
+    "shadows": [],
+    "borders": [
+      {
+        "name": "rule-heavy",
+        "value": "3px solid #111111",
+        "purpose": "Above steps, principles, changelog releases; footer and inner-page nav."
+      },
+      {
+        "name": "rule-control",
+        "value": "2px solid #111111",
+        "purpose": "Outlined buttons, docs search field, docs code blocks."
+      },
+      {
+        "name": "hairline",
+        "value": "1px solid #e4e4e0",
+        "purpose": "Dividers inside a component; inline code in docs prose."
+      }
+    ],
+    "focus": [
+      {
+        "name": "focus-ring",
+        "value": "outline: 3px solid #3a6fd8; outline-offset: 2px",
+        "purpose": "Every focusable element (:focus-visible)."
+      },
+      {
+        "name": "focus-ring-on-yellow",
+        "value": "outline-color: #111111",
+        "purpose": "Inside .bg-local (the closing band); link hover underlines there turn ink at 4px."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ride",
+        "value": "7s cubic-bezier(0.45, 0, 0.2, 1) infinite",
+        "purpose": "Small ink capsules riding the project lines into the interchange; parked at 30% under reduced motion."
+      },
+      {
+        "name": "marker-fill",
+        "value": "background-color 500ms",
+        "purpose": "The job marker changing from waiting (ink, paper ring) to running (yellow, ink ring)."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation and transition durations 0.01ms",
+        "purpose": "Global under prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ],
+    "lineGeometry": [
+      {
+        "name": "line-x",
+        "value": "2.25rem / 8.5rem (768px) / 18rem (1280px)"
+      },
+      {
+        "name": "line-w",
+        "value": "14px / 28px (768px) / 40px (1280px)"
+      },
+      {
+        "name": "content-inset",
+        "value": "line-x + 2.25rem / + 4rem (768px) / + 5.5rem (1280px)"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Install Command",
+      "kind": "custom",
+      "refersTo": "install-command",
+      "description": "The primary action: the real install command in a black block with a yellow Copy cap.",
+      "html": "<div class=\"ds-install\"><code class=\"ds-install-cmd\"><span class=\"ds-install-prompt\">$</span>brew install thiagodmont/tap/towerline</code><button type=\"button\" class=\"ds-install-copy\">Copy</button></div>",
+      "css": ".ds-install{display:flex;align-items:stretch;max-width:100%;font-family:Archivo, ui-sans-serif, system-ui, sans-serif} .ds-install-cmd{display:flex;align-items:center;background:var(--color-ink, #111111);color:var(--color-paper, #ffffff);font-family:'Overpass Mono', ui-monospace, SFMono-Regular, Menlo, monospace;font-size:1.125rem;padding:14px 20px;white-space:nowrap} .ds-install-prompt{color:var(--color-local, #f2b90f);margin-right:12px;user-select:none} .ds-install-copy{background:var(--color-local, #f2b90f);color:var(--color-ink, #111111);border:0;border-radius:0;padding:0 20px;font:600 1.125rem Archivo, ui-sans-serif, system-ui, sans-serif;cursor:pointer;transition:background-color .15s} .ds-install-copy:hover{background:#ffcd2e} .ds-install-copy:active{transform:translateY(1px)} .ds-install-copy:focus-visible{outline:3px solid var(--color-github, #3a6fd8);outline-offset:2px}"
+    },
+    {
+      "name": "Copy Cap on Yellow",
+      "kind": "button",
+      "refersTo": "install-copy-on-yellow",
+      "description": "The Copy cap where the command sits on the yellow closing band.",
+      "html": "<div class=\"ds-band\"><button type=\"button\" class=\"ds-copy-paper\">Copy</button></div>",
+      "css": ".ds-band{background:var(--color-local, #f2b90f);padding:24px} .ds-copy-paper{background:var(--color-paper, #ffffff);color:var(--color-ink, #111111);border:3px solid var(--color-ink, #111111);border-radius:0;padding:12px 20px;font:600 1.125rem Archivo, ui-sans-serif, system-ui, sans-serif;cursor:pointer} .ds-copy-paper:hover{background:var(--color-wash, #f5f5f2)} .ds-copy-paper:active{transform:translateY(1px)} .ds-copy-paper:focus-visible{outline:3px solid var(--color-ink, #111111);outline-offset:2px}"
+    },
+    {
+      "name": "Terminal",
+      "kind": "card",
+      "refersTo": "terminal",
+      "description": "A black block for commands, config and output, with an optional file-name bar.",
+      "html": "<div class=\"ds-term\"><div class=\"ds-term-title\">.towerline/towerline.yml</div><pre class=\"ds-term-pre\"><span class=\"ds-term-prompt\">$ </span>towerline run -- pnpm test</pre></div>",
+      "css": ".ds-term{background:var(--color-ink, #111111);color:var(--color-paper, #ffffff)} .ds-term-title{border-bottom:1px solid #333;padding:8px 16px;font:0.75rem 'Overpass Mono', ui-monospace, SFMono-Regular, Menlo, monospace;letter-spacing:.025em;color:#bdbdbd} .ds-term-pre{margin:0;padding:16px;font:0.9rem/1.625 'Overpass Mono', ui-monospace, SFMono-Regular, Menlo, monospace;overflow-x:auto} .ds-term-prompt{color:var(--color-local, #f2b90f)}"
+    },
+    {
+      "name": "Outlined Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "The nav GitHub link: black outline, inverts on hover.",
+      "html": "<a href=\"#\" class=\"ds-btn-outline\"><svg aria-hidden=\"true\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"currentColor\"><path d=\"M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.49c-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z\"/></svg>GitHub</a>",
+      "css": ".ds-btn-outline{display:inline-flex;align-items:center;gap:8px;border:2px solid var(--color-ink, #111111);border-radius:0;padding:6px 12px;font:600 1rem Archivo, ui-sans-serif, system-ui, sans-serif;color:var(--color-ink, #111111);background:var(--color-paper, #ffffff);text-decoration:none;transition:background-color .15s,color .15s} .ds-btn-outline:hover{background:var(--color-ink, #111111);color:var(--color-paper, #ffffff)} .ds-btn-outline:active{transform:translateY(1px)} .ds-btn-outline:focus-visible{outline:3px solid var(--color-github, #3a6fd8);outline-offset:2px}"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "refersTo": "",
+      "description": "Wordmark left; Why, Docs, Changelog and the outlined GitHub button right; a 3px black rule beneath on inner pages.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\" class=\"ds-wordmark\"><svg aria-hidden=\"true\" width=\"30\" height=\"18\" viewBox=\"0 0 30 18\"><rect x=\"0\" y=\"6\" width=\"30\" height=\"6\" fill=\"currentColor\"/><circle cx=\"15\" cy=\"9\" r=\"6.5\" fill=\"#fff\" stroke=\"currentColor\" stroke-width=\"3\"/></svg>Towerline</a><a href=\"#\" class=\"ds-nav-link\">Why</a><a href=\"#\" class=\"ds-nav-link\">Docs</a><a href=\"#\" class=\"ds-nav-link\">Changelog</a></nav>",
+      "css": ".ds-nav{display:flex;align-items:center;gap:32px;padding:20px 32px;background:var(--color-paper, #ffffff);border-bottom:3px solid var(--color-ink, #111111);font-family:Archivo, ui-sans-serif, system-ui, sans-serif} .ds-wordmark{display:inline-flex;align-items:center;gap:10px;margin-right:auto;font-weight:850;font-size:1.375rem;line-height:1;letter-spacing:-0.035em;color:var(--color-ink, #111111);text-decoration:none} .ds-nav-link{font-weight:600;color:var(--color-ink, #111111);text-decoration:none} .ds-nav-link:hover{text-decoration:underline} .ds-nav-link:focus-visible,.ds-wordmark:focus-visible{outline:3px solid var(--color-github, #3a6fd8);outline-offset:2px}"
+    },
+    {
+      "name": "Station Disc on the Queue Line",
+      "kind": "custom",
+      "refersTo": "station-disc",
+      "description": "A section as a station: white disc, thick black ring, centred on the black line, level with the heading.",
+      "html": "<section class=\"ds-station\"><span class=\"ds-station-line\"></span><span class=\"ds-station-disc\"></span><h2 class=\"ds-station-title\">Wait for a slot. Run. Report.</h2></section>",
+      "css": ".ds-station{position:relative;padding:40px 24px 48px 104px;background:var(--color-paper, #ffffff)} .ds-station-line{position:absolute;top:0;bottom:0;left:40px;width:28px;transform:translateX(-50%);background:var(--color-ink, #111111)} .ds-station-disc{position:absolute;left:40px;top:64px;width:40px;height:40px;transform:translate(-50%,-50%);border:7px solid var(--color-ink, #111111);border-radius:9999px;background:var(--color-paper, #ffffff);box-sizing:border-box} .ds-station-title{margin:0;font:850 3.25rem/0.98 Archivo, ui-sans-serif, system-ui, sans-serif;letter-spacing:-0.035em;color:var(--color-ink, #111111);max-width:18ch}"
+    },
+    {
+      "name": "Job Marker",
+      "kind": "custom",
+      "refersTo": "job-marker",
+      "description": "The example job as a tall capsule inside the queue line: ink with a paper ring while waiting, yellow with an ink ring from running on local; always labelled.",
+      "html": "<div class=\"ds-marker-wrap\"><div class=\"ds-marker-text\"><div class=\"ds-marker-name\">web › e2e</div><div class=\"ds-marker-state\">waiting, 1st in line</div></div><div class=\"ds-marker-line\"><div class=\"ds-marker\"></div></div><div class=\"ds-marker-line\"><div class=\"ds-marker ds-marker--running\"></div></div></div>",
+      "css": ".ds-marker-wrap{display:flex;align-items:center;gap:14px;padding:16px;font-family:Archivo, ui-sans-serif, system-ui, sans-serif} .ds-marker-text{text-align:right} .ds-marker-name{font:700 .875rem 'Overpass Mono', ui-monospace, SFMono-Regular, Menlo, monospace;color:var(--color-ink, #111111)} .ds-marker-state{font-size:.875rem;color:var(--color-quiet, #4d4d4d)} .ds-marker-line{display:flex;justify-content:center;width:40px;padding:12px 0;background:var(--color-ink, #111111)} .ds-marker{width:34px;height:96px;border:4px solid var(--color-paper, #ffffff);border-radius:9999px;background:var(--color-ink, #111111);box-sizing:border-box;transition:background-color .5s,border-color .5s} .ds-marker--running{background:var(--color-local, #f2b90f);border-color:var(--color-ink, #111111)}"
+    },
+    {
+      "name": "Target Branch",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "A target row: name, what it is, a sentence, a docs link, then its coloured branch ending at a terminal station.",
+      "html": "<div class=\"ds-branch\"><h3 class=\"ds-branch-name\">GitHub<span class=\"ds-branch-what\">GitHub's machines</span></h3><p class=\"ds-branch-text\">A workflow job of a pushed commit, started by your agent. It uses your Actions minutes.</p><a href=\"#\" class=\"ds-link\">GitHub docs</a><div class=\"ds-branch-bar\"><span class=\"ds-branch-end\"></span></div></div>",
+      "css": ".ds-branch{font-family:Archivo, ui-sans-serif, system-ui, sans-serif;color:var(--color-ink, #111111);padding:16px 0} .ds-branch-name{margin:0;font-weight:800;font-size:1.5rem} .ds-branch-what{display:block;font-weight:500;font-size:1rem;color:var(--color-quiet, #4d4d4d)} .ds-branch-text{font-size:1.125rem;line-height:1.625;max-width:56ch} .ds-link{font-weight:600;color:var(--color-ink, #111111);text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:.2em} .ds-link:hover{text-decoration-color:var(--color-local, #f2b90f)} .ds-link:focus-visible{outline:3px solid var(--color-github, #3a6fd8);outline-offset:2px} .ds-branch-bar{position:relative;margin:20px 40px 0 0;height:14px;background:var(--color-github, #3a6fd8)} .ds-branch-end{position:absolute;right:0;top:50%;width:32px;height:32px;transform:translate(50%,-50%);border:6px solid var(--color-ink, #111111);border-radius:9999px;background:var(--color-paper, #ffffff);box-sizing:border-box}"
+    },
+    {
+      "name": "Inline Code",
+      "kind": "chip",
+      "refersTo": "code-inline",
+      "description": "Commands and paths inside prose.",
+      "html": "<p class=\"ds-p\">Put <code class=\"ds-code\">towerline run --</code> in front of a heavy command.</p>",
+      "css": ".ds-p{font:400 1.125rem/1.625 Archivo, ui-sans-serif, system-ui, sans-serif;color:var(--color-ink, #111111)} .ds-code{background:var(--color-wash, #f5f5f2);padding:2px 6px;font-family:'Overpass Mono', ui-monospace, SFMono-Regular, Menlo, monospace;font-size:.88em;border-radius:0}"
+    }
+  ],
+  "narrative": {
+    "northStar": "One Line Down the Page",
+    "overview": "Every page is a stretch of one transit route. A thick black queue line runs down the left of the page; projects enter it from the page's edge on coloured lines and merge at an interchange; each section is a station, a white disc ringed in black, sitting on the line; at the end the line branches into the four places a job can run, each branch in its own colour and always named in words. The docs sidebar is the same line, thin, with a station on the page you're on. The drawing is the brand: there is no logo beyond the wordmark, which is the name beside a station on a short piece of line.\n\nEverything else stays out of the drawing's way. White ground, near-black ink, square corners, 2 to 3px black rules, black command blocks with a yellow Copy cap. Type is one family, Archivo, set very heavy and tight for headings and plain for reading; Overpass Mono speaks only for the machine (commands, file names, job data, version numbers). There are no shadows, no gradients, no rounded boxes, no dark terminal-with-glow hero and nothing that reads as a SaaS sales page.\n\nThe page reads like the README: short declarative sentences, the real command first, examples labelled as examples.",
+    "keyCharacteristics": [
+      "A black queue line (14px mobile, 28px tablet, 40px desktop) is the spine of the home page and the Why page.",
+      "Stations are full circles: white fill, thick black ring. Everything that is not a station, marker or status dot has square corners.",
+      "Seven saturated route colours, each bound to one named thing; neutral ink, paper and two greys for everything else.",
+      "Archivo at weight 850 and -0.035em for display; Archivo 400 at 1.125rem / 1.625 for reading.",
+      "Flat: depth comes from black rules and the black-on-white contrast, never from shadow."
+    ],
+    "rules": [
+      {
+        "name": "The Named Line Rule",
+        "body": "A colour never stands alone: every project line carries its name beside it, every branch sits under its target's name and description. If you remove the colour, the page must still say which line is which.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Meaning Rule",
+        "body": "Each route colour belongs to one thing. Violet, magenta, teal, green and vermilion appear only on their own line or branch. Yellow is Local and the action colour; blue is GitHub and focus. Nothing else gets a colour.",
+        "section": "colors"
+      },
+      {
+        "name": "The Machine Voice Rule",
+        "body": "Monospace is for what a machine reads or prints: commands, file paths, terminal output, job names, versions and counts. Headings, labels and prose are never mono.",
+        "section": "typography"
+      },
+      {
+        "name": "The Ink Not Shadow Rule",
+        "body": "If something needs to stand apart, give it a black rule or a black ground, never a shadow, blur or glow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Square Box Rule",
+        "body": "A rectangle never gets a radius. Only stations, markers and status dots are round, because they are the drawing.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "**Do** draw new pages on the route: content inset from `--line-x`, sections as stations with a white disc and black ring level with the heading.",
+      "**Do** name every coloured line or branch in words beside it (The Named Line Rule).",
+      "**Do** keep box corners at 0 and reserve full circles for stations, markers and status dots.",
+      "**Do** use Signal Yellow (#f2b90f) for the one primary action on a page, and Queue Ink (#111111) blocks for commands.",
+      "**Do** set headings in Archivo 850 at -0.035em with balanced wrapping, and reading text at 1.125rem / 1.625 within 64ch.",
+      "**Do** keep focus rings and hover underlines visible on every ground: blue on paper, ink on Signal Yellow.",
+      "**Do** separate with 3px black rules (or 1px Rule Grey hairlines inside a component).",
+      "**Do** keep every animation still under reduced motion: riders stop on the line, the marker stops changing."
+    ],
+    "donts": [
+      "**Don't** use a shadow, gradient, blur or glow anywhere.",
+      "**Don't** round a rectangle: no rounded cards, buttons, inputs or code blocks.",
+      "**Don't** put violet, magenta, teal, green or vermilion on anything but their own line or branch, and don't introduce an eighth colour.",
+      "**Don't** use colour as the only signal of which line, target or state something is.",
+      "**Don't** set headings, labels or prose in mono, or commands in the sans.",
+      "**Don't** use the uppercase tracked Line Label style for anything but names written beside a line.",
+      "**Don't** build a dark terminal-with-glow hero or a SaaS sales page: no testimonials, logo walls, pricing tables or invented numbers.",
+      "**Don't** add a dark theme to the docs; the world is white."
+    ]
+  }
+}

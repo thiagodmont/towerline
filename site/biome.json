@@ -3,7 +3,17 @@
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!node_modules", "!.next", "!.source", "!out", "!.impeccable", "!.wrangler"]
+    "includes": [
+      "**",
+      "!node_modules",
+      "!.next",
+      "!.source",
+      "!out",
+      "!.impeccable",
+      "!.wrangler",
+      "!DESIGN.md",
+      "!PRODUCT.md"
+    ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
   "css": { "parser": { "tailwindDirectives": true } },
