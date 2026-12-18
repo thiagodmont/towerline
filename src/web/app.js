@@ -30,13 +30,56 @@ function where() {
   return { path, query };
 }
 
-/** Whether a filter is being chosen in the view: a refresh would replace the form under the hand. */
-function editing() {
+/** What has the focus in the view, as a way to find it again once the view is replaced. */
+function focused() {
   const at = document.activeElement;
-  return view.contains(at) && ["INPUT", "SELECT", "TEXTAREA"].includes(at.tagName);
+  if (at === null || !view.contains(at)) return () => undefined;
+  if (at.name) return () => view.querySelector(`[name="${CSS.escape(at.name)}"]`);
+  const same = (root) => [...root.querySelectorAll(at.tagName)].filter((el) => el.outerHTML === at.outerHTML);
+  const nth = same(view).indexOf(at);
+  return () => same(view)[nth];
 }
 
-/** Shows the route's view: now (`force`, a new route), or on a refresh unless a filter is being chosen. */
+/** What is open in the view (a signal's runs), by what it says and its place among those that say the same. */
+function opened() {
+  const told = new Map();
+  return [...view.querySelectorAll("details")].map((el) => {
+    const text = el.textContent;
+    const nth = told.get(text) ?? 0;
+    told.set(text, nth + 1);
+    return { el, key: `${nth} ${text}` };
+  });
+}
+
+/**
+ * Puts a page in the view. A refresh keeps what the reader has there: what is open, the focus, and the filters being
+ * typed in, whose form stays while the rest is replaced. Text being selected waits for the next refresh.
+ */
+function put(body, refreshing) {
+  const form = view.querySelector("form[data-route]");
+  const live = document.getElementById("live");
+  if (refreshing && view.contains(getSelection()?.anchorNode ?? null) && !getSelection().isCollapsed) return false;
+  const open = new Set(
+    opened()
+      .filter(({ el }) => el.open)
+      .map(({ key }) => key),
+  );
+  const again = focused();
+  if (refreshing && live !== null && form?.contains(document.activeElement)) {
+    const next = document.createElement("template");
+    // HTML the agent made, as below.
+    next.innerHTML = body;
+    live.replaceWith(next.content.getElementById("live") ?? live);
+  } else {
+    // HTML the agent made, every value in it escaped there; and the page's policy runs no script but this one.
+    view.innerHTML = body;
+  }
+  for (const { el, key } of opened()) if (open.has(key)) el.open = true;
+  again()?.focus({ preventScroll: true });
+  return true;
+}
+
+/** Shows the route's view: a new route's (`force`), or the same one again. */
 async function show(force = false) {
   clearTimeout(refresh);
   // A tab not seen asks nothing: it asks again once it is.
@@ -64,12 +107,7 @@ async function show(force = false) {
       return;
     }
     note.textContent = "";
-    if (body !== shown && (force || !editing())) {
-      // HTML the agent made, every value in it escaped there; and the page's policy runs no script but this one.
-      view.innerHTML = body;
-      shown = body;
-      wire();
-    }
+    if (body !== shown && put(body, !force)) shown = body;
   } catch {
     if (location.hash !== asked) return;
     note.textContent = "the agent doesn't answer: is it running?";
@@ -78,18 +116,27 @@ async function show(force = false) {
   refresh = setTimeout(show, REFRESH_MS);
 }
 
-/** A filter form goes to its route, with the values chosen. */
-function wire() {
-  for (const form of view.querySelectorAll("form[data-route]")) {
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const query = new URLSearchParams();
-      for (const [name, value] of new FormData(form)) if (value !== "") query.set(name, String(value));
-      const q = query.toString();
-      location.hash = `${form.dataset.route}${q === "" ? "" : `?${q}`}`;
-    });
-  }
+/** A filter form goes to its route with the values chosen, as each is: there is no button to press. */
+function filter(form) {
+  const query = new URLSearchParams();
+  for (const [name, value] of new FormData(form)) if (value !== "") query.set(name, String(value));
+  const q = query.toString();
+  location.hash = `${form.dataset.route}${q === "" ? "" : `?${q}`}`;
 }
+
+view.addEventListener("change", (event) => {
+  const form = event.target.closest("form[data-route]");
+  if (form !== null) filter(form);
+});
+view.addEventListener("submit", (event) => {
+  event.preventDefault();
+  filter(event.target);
+});
+view.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.target.tagName !== "INPUT") return;
+  event.preventDefault();
+  filter(event.target.form);
+});
 
 /** Follows a run's log: its end first, then what it adds, until the run ended and all of it is shown. */
 function follow(id) {
