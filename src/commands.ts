@@ -432,7 +432,7 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
   }
 }
 
-const MACHINES_USAGE = "usage: towerline machines [--json] | machines add <name> | machines remove <name>";
+const MACHINES_USAGE = "usage: towerline machines [--json] | machines add <name> [--may-push] | machines remove <name>";
 
 /** `towerline machines`: every machine that shares this queue, with its role; or one added, or removed. */
 export async function machines(
@@ -441,7 +441,8 @@ export async function machines(
   sys: System,
   now: () => number = Date.now,
 ): Promise<number> {
-  const [what, name, ...rest] = args;
+  const mayPush = args[0] === "add" && args.includes("--may-push");
+  const [what, name, ...rest] = args.filter((arg) => !mayPush || arg !== "--may-push");
   const list = what === undefined || (what === "--json" && name === undefined);
   if (!list && (!["add", "remove"].includes(what) || name === undefined || name.startsWith("-") || rest.length > 0)) {
     io.err(`towerline machines: ${MACHINES_USAGE}\n`);
@@ -454,7 +455,7 @@ export async function machines(
     const [method, path, body] = list
       ? (["GET", "/v1/machines", undefined] as const)
       : what === "add"
-        ? (["POST", "/v1/machines", { name }] as const)
+        ? (["POST", "/v1/machines", { name, ...(mayPush ? { mayPush } : {}) }] as const)
         : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
     const res = await client.request(method, path, body, AbortSignal.timeout(10_000));
     const said = (await res.json()) as MachinesView & { line: string; error?: string };

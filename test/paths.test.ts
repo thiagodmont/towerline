@@ -39,6 +39,7 @@ describe("Towerline's folder", () => {
       machines: "/d/machines.json",
       router: "/d/router.json",
       runs: "/d/runs",
+      pushed: "/d/pushed",
     });
   });
 

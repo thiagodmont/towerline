@@ -86,6 +86,21 @@ The agent must run on the runner. `towerline agent install` makes it a service, 
 
 A Debian inside Termux on an Android phone works too, and isn't officially supported.
 
+## Push from another machine
+
+You work on a laptop, and your Mac mini is the router. Add the laptop with `--may-push`, and what you push from it runs on the Mac mini's queue, spread over all its machines and clouds:
+
+```sh
+towerline machines add laptop --may-push
+```
+
+The laptop's pre-push hook stays as it is (`towerline run --detach --set …`). It asks the router to run the set, and the push goes on at once. The router waits for the commit to reach the remote, fetches it into a clone of its own, and runs the set as if you had pushed from there: same targets, locks and statuses on the commit. The jobs are in the router's `towerline ls`, history and logs.
+
+- **It is a permission, off by default.** That machine's user can then run any commit of any repository the router can fetch, on the router, its runners and its clouds. Give it only to a machine of yours you trust that much. Without it, a push runs on the machine you push from, as before.
+- **The router needs access to the repository**: its own git must be able to fetch it over `https` or `ssh`, and its own `gh` posts the statuses.
+- **When the router can't be reached** within 5 seconds, or says no, the set is queued on the machine you push from, and the push says why.
+- **Only the project's jobs** (`--set` or `--job`) go there. A command, or a run with a lock, a weight or a target of its own (`--lock`, `--weight`, `--on`), stays where you run it.
+
 ## What a runner receives
 
 - **The commit, as a git bundle** from the router, with its history and the remote's branches. The runner never asks your code host for anything and needs no access to it.

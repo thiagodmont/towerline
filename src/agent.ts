@@ -26,6 +26,7 @@ import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { Network } from "./network.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
+import { Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
 import { roleOf } from "./role.ts";
@@ -91,6 +92,8 @@ export interface AgentOptions {
   env?: Readonly<Record<string, string | undefined>>;
   /** The times of the jobs on other machines, for tests: as their router gives them, and as their runner runs them. */
   machineTimes?: Pick<MachineTargetOptions, "pushWaitMs" | "pushPollMs" | "takeMs" | "noTakerMs" | "lostMs">;
+  /** How long a push's commit is waited for, and how often it is looked for. */
+  pushTimes?: Pick<PushesOptions, "arrivesMs" | "lookMs">;
   workerTimes?: Pick<WorkerOptions, "reportMs" | "aloneMs" | "limitMs" | "graceMs" | "freeBytes">;
 }
 
@@ -206,6 +209,7 @@ export function startAgent({
   env = process.env,
   machineTimes = {},
   workerTimes = {},
+  pushTimes = {},
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -278,6 +282,15 @@ export function startAgent({
       queueMicrotask(() => network.changed());
     };
     let routed = config.router;
+    // What its runners push: run as its own, without the providers' keys, as for the watched branches.
+    const pushes = new Pushes({
+      folder: p.pushed,
+      self,
+      env: { ...withoutKeys(dir, env), TOWERLINE_HOME: dir },
+      git: gitWith(env),
+      say,
+      ...pushTimes,
+    });
     let leaving: (Leaving & Left) | undefined;
     let stopping = false;
     // The other machines: those that run its jobs, or the router it runs jobs for.
@@ -301,6 +314,11 @@ export function startAgent({
           .list("queued", "running")
           .filter((job) => (job.target === null ? job.targets.includes(LOCAL) : job.target === LOCAL));
         return queue.local.slots - here.reduce((sum, job) => sum + job.weight, 0) - weightOver;
+      },
+      push: (name, push) => {
+        if (stopping || leaving?.why === "asked") return false;
+        pushes.take(name, push);
+        return true;
       },
       worker: (router, name) =>
         new Worker({
@@ -345,7 +363,7 @@ export function startAgent({
     // The program an upgrade restarts into, as it was when the upgrade was seen.
     let upgradeSeen: string | undefined;
     const goIfEmpty = () => {
-      if (leaving === undefined || stopping || network.busy || !queue.empty()) return;
+      if (leaving === undefined || stopping || network.busy || pushes.busy || !queue.empty()) return;
       // Changed again since (the watcher hasn't looked yet): not into what may not run. The next look decides.
       if (leaving.why === "upgrade" && watch !== undefined && identity(watch.program) !== upgradeSeen) return;
       stopping = true;
@@ -500,7 +518,7 @@ export function startAgent({
         // Without the providers' keys it started with: a run leaves out those config.json names when it runs, and the
         // file may name other variables by then.
         env: withoutKeys(dir, rest.env ?? process.env),
-        ranCommit: (commit, repo) => !closed && opened.hasCommit(commit, repo),
+        ranCommit: (commit, repo) => !closed && (opened.hasCommit(commit, repo) || network.pushed(commit, repo)),
         say: (line) => console.error(`towerline agent: ${line}`),
       });
       const look = () => {
@@ -524,6 +542,7 @@ export function startAgent({
         load.stop();
         watching?.stop();
         await network.stop();
+        await pushes.stop();
         await queue.close();
         // The runs still connected are about to lose their connection: end their jobs now, as their leaving would
         // (queued ones canceled, running ones lost), rather than at the next start, which may never come here. Those a
@@ -631,7 +650,7 @@ interface Context {
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
   configure: (change: unknown) => Promise<ConfigView>;
   /** The machines that share this queue (`/v1/machines`). */
-  network: { view(): MachinesView } & Pick<Network, "add" | "remove">;
+  network: { view(): MachinesView } & Pick<Network, "add" | "remove" | "push">;
   /** The logs folder, when it has one. */
   logs: string | undefined;
 }
@@ -669,13 +688,19 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/machines") {
     if (method === "GET") return json(200, ctx.network.view());
     if (method !== "POST") return notAllowed("GET, POST");
-    const { name } = Object(await body(req)) as { name?: unknown };
+    const { name, mayPush = false } = Object(await body(req)) as { name?: unknown; mayPush?: unknown };
     if (typeof name !== "string") return json(400, { error: "`name` is a string" });
+    if (typeof mayPush !== "boolean") return json(400, { error: "`mayPush` is true or false" });
     try {
-      return json(200, ctx.network.add(name));
+      return json(200, ctx.network.add(name, mayPush));
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }
+  }
+  if (path === "/v1/push") {
+    if (method !== "POST") return notAllowed("POST");
+    const push = parsePush(Object(await body(req)) as Record<string, unknown>);
+    return json(200, await ctx.network.push(push));
   }
   const machine = REMOVE.exec(path);
   if (machine !== null) {

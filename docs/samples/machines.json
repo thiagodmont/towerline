@@ -12,7 +12,8 @@
       "version": "0.18.0",
       "slots": 2,
       "used": 1,
-      "running": [{ "project": "web", "name": "e2e" }]
+      "running": [{ "project": "web", "name": "e2e" }],
+      "mayPush": null
     },
     {
       "name": "old-mac",
@@ -25,7 +26,8 @@
       "version": "0.18.0",
       "slots": 2,
       "used": null,
-      "running": []
+      "running": [],
+      "mayPush": true
     },
     {
       "name": "phone",
@@ -38,7 +40,8 @@
       "version": "0.17.0",
       "slots": 1,
       "used": 0,
-      "running": []
+      "running": [],
+      "mayPush": false
     }
   ]
 }

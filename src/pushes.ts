@@ -1,0 +1,209 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { Git } from "./checkout.ts";
+import { repoUrl } from "./codehost.ts";
+import { SET_NAME } from "./routing.ts";
+import { lastLine, type Ran, startCommand } from "./watch.ts";
+
+/*
+ * A push from a runner (docs/PLAN.md › A push from a runner): the runner asks its router to run the project's jobs for a
+ * commit, and the router runs them as its own, from a clone of its own.
+ */
+
+/** What a runner asks of its router for a push: which of the project's jobs to run, for what, and no more. */
+export interface Push {
+  project: string;
+  /** One of the two: a set of the project's jobs, or one of them (`<workflow>/<job>`). */
+  set?: string;
+  job?: string;
+  commit: string;
+  branch?: string;
+  repo: string;
+  report: boolean;
+  replace?: "queued" | "running";
+}
+
+/** A text that is one argument of a command: nothing a terminal would act on, and not an option. */
+function isWord(value: unknown): value is string {
+  return (
+    typeof value === "string" && /^[^-\s\u0000-\u001f\u007f-\u009f][^\u0000-\u001f\u007f-\u009f]{0,254}$/.test(value)
+  );
+}
+
+/**
+ * Whether a repository's URL is one the router asks for another machine: over https or ssh (`git@host:owner/repo` too).
+ * Not a folder of the router's, nor any other of git's transports, some of which run a command (`ext::`).
+ */
+export function isRemote(repo: string): boolean {
+  if (/[\s\u0000-\u001f\u007f-\u009f]/.test(repo) || repo.length > 2000) return false;
+  if (/^(https|ssh):\/\//.test(repo)) return URL.canParse(repo) && /^[A-Za-z0-9[]/.test(new URL(repo).hostname);
+  return /^[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^:-]/.test(repo);
+}
+
+/** What another machine asks for a push, checked, or what is wrong with it. */
+export function parsePush(body: Record<string, unknown>): Push | string {
+  const { project, set, job, commit, branch, repo, report, replace } = body;
+  if (!isWord(project)) return "`project` is a project's name";
+  if ((set === undefined) === (job === undefined)) return "a push runs a `set` or a `job`";
+  if (set !== undefined && (typeof set !== "string" || !SET_NAME.test(set))) return "`set` is a set's name";
+  if (job !== undefined && (!isWord(job) || !/^[^/\s]+\/[^/\s]+$/.test(job))) return "`job` is `<workflow>/<job>`";
+  if (typeof commit !== "string" || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(commit))
+    return "`commit` is a commit's full id";
+  if (branch !== undefined && !isWord(branch)) return "`branch` is a branch's name";
+  if (typeof repo !== "string" || !isRemote(repo)) return "its repository's URL isn't an https or ssh one";
+  if (typeof report !== "boolean") return "`report` is true or false";
+  if (replace !== undefined && replace !== "queued" && replace !== "running")
+    return "`replace` is `queued` or `running`";
+  return {
+    project,
+    ...(set === undefined ? {} : { set: set as string }),
+    ...(job === undefined ? {} : { job: job as string }),
+    commit,
+    ...(branch === undefined ? {} : { branch }),
+    repo: repoUrl(repo),
+    report,
+    ...(replace === undefined ? {} : { replace }),
+  };
+}
+
+/** How long a push's commit is waited for on its remote, and how often it is looked for. */
+const ARRIVES_MS = 10 * 60_000;
+const LOOK_MS = 5_000;
+
+export interface PushesOptions {
+  /** Where the clones are (`Paths.pushed`), made when one is needed. */
+  folder: string;
+  /** How to start Towerline again (`selfCommand`): what is pushed is a `towerline run --detach`. */
+  self: readonly string[];
+  /** The environment the run gets. */
+  env: Readonly<Record<string, string | undefined>>;
+  git: Git;
+  say: (line: string) => void;
+  /** Starts a command in a folder and says how it ended. */
+  start?: (command: readonly string[], cwd: string) => Promise<Ran>;
+  arrivesMs?: number;
+  lookMs?: number;
+}
+
+/** The router's side: the pushes it took, each until its run is started. */
+export class Pushes {
+  readonly #o: Required<PushesOptions>;
+  readonly #taken = new Set<Promise<void>>();
+  readonly #left = new AbortController();
+  /** What each clone is doing: one thing at a time. */
+  readonly #busy = new Map<string, Promise<unknown>>();
+
+  constructor(options: PushesOptions) {
+    this.#o = {
+      start: (command, cwd) => startCommand(command, cwd, options.env),
+      arrivesMs: ARRIVES_MS,
+      lookMs: LOOK_MS,
+      ...options,
+    };
+  }
+
+  /** Whether one waits for its commit still, or is being started. */
+  get busy(): boolean {
+    return this.#taken.size > 0;
+  }
+
+  /** Takes a push from a machine: its jobs are run once its commit is on its remote. What fails is said. */
+  take(from: string, push: Push): void {
+    const what = `${push.project} ${push.set ?? push.job} at ${push.commit.slice(0, 12)}, pushed from ${from}`;
+    const taken = this.#run(push, (line) => this.#o.say(`${what}: ${line}`))
+      .then(
+        (done) => this.#o.say(`${what}: ${done}`),
+        (error: Error) => this.#o.say(`${what}: not run: ${error.message}`),
+      )
+      .finally(() => this.#taken.delete(taken));
+    this.#taken.add(taken);
+  }
+
+  /** Leaves those that wait: they aren't run. One being started isn't waited for longer than a moment. */
+  async stop(): Promise<void> {
+    this.#left.abort();
+    await Promise.race([Promise.all(this.#taken), Bun.sleep(1000)]);
+  }
+
+  async #run(push: Push, say: (line: string) => void): Promise<string> {
+    const { folder, self, start, arrivesMs, lookMs } = this.#o;
+    const { signal } = this.#left;
+    const clone = join(folder, createHash("sha256").update(push.repo).digest("hex").slice(0, 16));
+    const until = Date.now() + arrivesMs;
+    // Why it couldn't look, the last time: no network for a moment, say. The machine that pushed left it to this one.
+    let failed: string | undefined;
+    const arrived = async () => {
+      try {
+        const has = await this.#alone(clone, () => this.#fetched(clone, push));
+        failed = undefined;
+        return has;
+      } catch (error) {
+        const why = (error as Error).message;
+        if (failed === undefined) say(`${why}; trying again for ${Math.round(arrivesMs / 60_000)} minutes`);
+        failed = why;
+        return false;
+      }
+    };
+    while (!(await arrived())) {
+      if (signal.aborted) throw new Error("the agent stopped before its commit was on its remote");
+      if (Date.now() >= until) throw new Error(failed ?? "its commit never reached its remote: the push didn't happen");
+      await new Promise<void>((resolve) => {
+        const over = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", over);
+          resolve();
+        };
+        const timer = setTimeout(over, lookMs);
+        signal.addEventListener("abort", over);
+      });
+    }
+    const ran = await start(
+      [
+        ...self,
+        "run",
+        "--detach",
+        ...(push.report ? ["--report"] : []),
+        ...(push.replace === undefined ? [] : [push.replace === "running" ? "--replace=running" : "--replace"]),
+        "--project",
+        push.project,
+        ...(push.set === undefined ? ["--job", push.job as string] : ["--set", push.set]),
+        "--commit",
+        push.commit,
+        ...(push.branch === undefined ? [] : ["--branch", push.branch]),
+        "--repo",
+        push.repo,
+      ],
+      clone,
+    );
+    if (ran.code !== 0) throw new Error(lastLine(ran.err) || `exit ${ran.code}`);
+    return `queued (${ran.out.trim()})`;
+  }
+
+  async #alone<T>(clone: string, work: () => Promise<T>): Promise<T> {
+    const mine = (this.#busy.get(clone) ?? Promise.resolve()).catch(() => {}).then(work);
+    this.#busy.set(clone, mine);
+    try {
+      return await mine;
+    } finally {
+      if (this.#busy.get(clone) === mine) this.#busy.delete(clone);
+    }
+  }
+
+  /** Fetches the repository, made with no file checked out when it isn't there. Whether it has the commit. */
+  async #fetched(clone: string, { repo, commit }: Push): Promise<boolean> {
+    const git = async (args: readonly string[]) => {
+      const said = await this.#o.git(args, clone);
+      if (said.code !== 0) throw new Error(`\`git ${args[0]}\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
+    };
+    mkdirSync(clone, { recursive: true, mode: 0o700 });
+    if (!existsSync(join(clone, ".git", "config"))) await git(["init", "-q"]);
+    await this.#o.git(["config", "remote.origin.url", repo], clone);
+    const fetch = ["fetch", "-q", "--no-write-fetch-head", "--prune", "origin"];
+    await git([...fetch, "+refs/heads/*:refs/remotes/origin/*"]);
+    const has = async () => (await this.#o.git(["cat-file", "-e", `${commit}^{commit}`], clone)).code === 0;
+    // A commit on no branch any more (another push came right after) is asked for by its id: a remote may refuse.
+    if (!(await has())) await this.#o.git([...fetch, commit], clone);
+    return has();
+  }
+}

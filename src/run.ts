@@ -18,13 +18,17 @@ import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
+import { readConfig } from "./config.ts";
 import type { Value } from "./expressions.ts";
 import { githubContext, jobPlan, jobsOf, misplacement, queuesMore, runJobs } from "./jobs.ts";
 import { withoutKeys } from "./keys.ts";
+import { PUSH_WAIT_MS } from "./link.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
+import type { Pushed } from "./network.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
+import type { Push } from "./pushes.ts";
 import { isStepsResult } from "./remote.ts";
 import { HERE_VAR, LOCAL, machineOf, SET_NAME, TARGET_VAR } from "./routing.ts";
 import { starter } from "./service.ts";
@@ -428,13 +432,26 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       io.err(`towerline run: ${keys.why}\n`);
       return keys.code;
     }
-    const noted = new Set<string>();
+    const plans = [];
     for (const key of keys) {
       const found = await jobPlan({ ...options, job: key }, sys, made.commit);
       if ("why" in found) {
         io.err(`towerline run: ${found.why}\n`);
         return found.code;
       }
+      plans.push(found);
+    }
+    // They are right: a runner that may have its router run them does. Where each goes is then the router's to say.
+    const pushed = await handOver(options, made, dir, sys);
+    if ("router" in pushed) {
+      io.err(
+        `towerline run: pushed to the router ${pushed.router}, which runs ${options.set ?? options.job} at ${made.commit.slice(0, 12)} once that commit is on its remote (\`towerline ls\` there shows it)\n`,
+      );
+      return 0;
+    }
+    if (pushed.why !== undefined) io.err(`towerline run: queued here, not on the router: ${pushed.why}\n`);
+    const noted = new Set<string>();
+    for (const found of plans) {
       // Said once, whatever number of its jobs it is true of.
       const misplaced = await misplacement(found, options, dir, sys, (text) => {
         if (!noted.has(text)) io.err(`towerline run: ${text}\n`);
@@ -518,6 +535,41 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     `towerline run: queued ${answer.title} at ${made.commit.slice(0, 12)}: it runs in the background (\`towerline status ${answer.id}\`, \`towerline logs ${answer.id}\`)${more ? `; the rest of ${options.job ?? options.set} is queued with it, each job once those it needs ended` : ""}\n`,
   );
   return 0;
+}
+
+/**
+ * Has this machine's router run the project's jobs a background run asks for, when it has one and may (docs/PLAN.md › A
+ * push from a runner): as they are, with nothing more than a push's hook says. Nothing on a machine with no router.
+ */
+async function handOver(
+  options: Options,
+  made: Pick<JobRequest, "commit" | "branch" | "repo">,
+  dir: string,
+  sys: System,
+): Promise<Pushed> {
+  const { set, job, project, report, replace, detach: _, command: __, ...more } = options;
+  const own = Object.keys(more).some((name) => !["commit", "branch", "repo"].includes(name));
+  if (own || made.repo === undefined) return {};
+  try {
+    if (readConfig(paths(dir)).router === undefined) return {};
+    await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    const push: Push = {
+      project: project ?? projectOf(sys.cwd),
+      ...(set === undefined ? {} : { set }),
+      ...(job === undefined ? {} : { job }),
+      commit: made.commit as string,
+      ...(made.branch === undefined ? {} : { branch: made.branch }),
+      repo: made.repo,
+      report: report === true,
+      ...(replace === undefined ? {} : { replace }),
+    };
+    const signal = AbortSignal.timeout(PUSH_WAIT_MS + 5_000);
+    const res = await new AgentClient(paths(dir).socket).request("POST", "/v1/push", push, signal);
+    // An agent from before this has no such path.
+    return res.ok ? ((await res.json()) as Pushed) : {};
+  } catch (error) {
+    return { why: (error as Error).message };
+  }
 }
 
 /** Waits for a slot and runs the command: here, or (the background run of `--detach`, `ready`) in a checkout. */

@@ -38,6 +38,8 @@ export interface MachineView {
   /** Null when it isn't connected: what it runs now isn't known. */
   used: number | null;
   running: { project: string; name: string }[];
+  /** Whether its pushes run on the router; null for the router itself, and when a runner hasn't heard yet. */
+  mayPush: boolean | null;
 }
 
 /** The machines, as `towerline machines --json` says them: the router first. */
@@ -100,6 +102,8 @@ interface Kept {
   key: string;
   seenAt: number | null;
   about: Pick<About, "version" | "system" | "arch" | "slots"> | null;
+  /** Whether it may have the router run what it pushes: not, unless it says so. */
+  mayPush?: boolean;
 }
 
 /** How long a code to join is good for. */
@@ -124,7 +128,7 @@ export class Machines {
   readonly #now: () => number;
   #kept: Kept[];
   #written = 0;
-  readonly #codes = new Map<string, { name: string; until: number }>();
+  readonly #codes = new Map<string, { name: string; until: number; mayPush: boolean }>();
   /** What each machine heard lately said of what it runs. */
   readonly #live = new Map<string, About>();
 
@@ -134,8 +138,8 @@ export class Machines {
     this.#kept = readKept(file);
   }
 
-  /** A code for a machine to join as `name`. A later one for the same name replaces it. */
-  code(name: string): { code: string; until: number } {
+  /** A code for a machine to join as `name`, with what it may do. A later one for the same name replaces it. */
+  code(name: string, mayPush = false): { code: string; until: number } {
     if (!MACHINE_NAME.test(name))
       throw new Error(`a machine's name is 1 to 32 letters, digits and \`-\`: not \`${name}\``);
     if (this.#find(name) !== undefined) {
@@ -145,7 +149,7 @@ export class Machines {
       if (same(other, name) || until < this.#now()) this.#codes.delete(code);
     }
     const [code, until] = [secret(), this.#now() + CODE_MS];
-    this.#codes.set(hash(code), { name, until });
+    this.#codes.set(hash(code), { name, until, mayPush });
     return { code, until };
   }
 
@@ -155,7 +159,7 @@ export class Machines {
     const found = this.#codes.get(id);
     if (found === undefined || found.until < this.#now()) return undefined;
     const key = secret() + secret();
-    this.#kept.push({ name: found.name, key: hash(key), seenAt: null, about: null });
+    this.#kept.push({ name: found.name, key: hash(key), seenAt: null, about: null, mayPush: found.mayPush });
     try {
       this.#seen(this.#kept.at(-1) as Kept, about, true);
     } catch (error) {
@@ -173,6 +177,11 @@ export class Machines {
   of(key: string): string | undefined {
     const given = Buffer.from(hash(key));
     return this.#kept.find((m) => timingSafeEqual(Buffer.from(m.key), given))?.name;
+  }
+
+  /** Whether a machine's pushes run here. */
+  mayPush(name: string): boolean {
+    return this.#find(name)?.mayPush === true;
   }
 
   /** A machine was heard, and said this of itself. */
@@ -203,9 +212,15 @@ export class Machines {
     const now = this.#now();
     return this.#kept
       .toSorted((a, b) => a.name.localeCompare(b.name))
-      .map(({ name, seenAt, about }) => {
+      .map(({ name, seenAt, about, mayPush }) => {
         const connected = seenAt !== null && now - seenAt <= CONNECTED_MS && this.#live.has(name);
-        return viewOf(name, { router: false, runner: true }, { seenAt, connected }, this.#live.get(name) ?? about);
+        return viewOf(
+          name,
+          { router: false, runner: true },
+          { seenAt, connected },
+          this.#live.get(name) ?? about,
+          mayPush === true,
+        );
       });
   }
 
@@ -265,6 +280,7 @@ export function viewOf(
   role: Role,
   { here = false, connected, seenAt }: { here?: boolean; connected: boolean; seenAt: number | null },
   about: (Pick<About, "version" | "system" | "arch" | "slots"> & Partial<About>) | null,
+  mayPush: boolean | null = null,
 ): MachineView {
   return {
     name,
@@ -278,12 +294,18 @@ export function viewOf(
     slots: about?.slots ?? null,
     used: connected ? (about?.used ?? null) : null,
     running: connected ? (about?.running ?? []) : [],
+    mayPush,
   };
 }
 
 /** A role in two or three words. */
 export function roleName({ router, runner }: Role): string {
   return router && runner ? "router and runner" : router ? "router" : "runner";
+}
+
+/** What a machine of the list is, in words: one whose pushes run on the router says so. */
+export function machineRole({ role, mayPush }: Pick<MachineView, "role" | "mayPush">): string {
+  return `${roleName(role)}${mayPush === true ? ", may push" : ""}`;
 }
 
 /** Whether version `a` is before `b`, by their numbers. */
@@ -311,7 +333,7 @@ export function machinesText(view: MachinesView, now: number): string {
   const router = view.machines.find((m) => m.role.router);
   const rows = view.machines.map((m) => [
     `${m.name}${m.here ? " (here)" : ""}`,
-    roleName(m.role),
+    machineRole(m),
     m.system === null ? "-" : `${m.system} ${m.arch}`,
     m.version ?? "-",
     m.slots === null ? "-" : m.used === null ? `${m.slots}` : `${m.used} of ${m.slots}`,

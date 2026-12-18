@@ -1,10 +1,11 @@
 import { networkInterfaces } from "node:os";
 import { type Certificate, keptCertificate } from "./certificate.ts";
 import { DEFAULT_PORT } from "./config.ts";
-import { Link, lineOf, type RouterFile, readRouter, routerSide } from "./link.ts";
+import { Link, lineOf, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
 import type { Paths } from "./paths.ts";
+import type { Push } from "./pushes.ts";
 import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
 
@@ -21,6 +22,9 @@ export interface NetworkConfig {
   listen?: string;
   router?: string;
 }
+
+/** What came of a push: the router that took it, or why none did (nothing when it was never to go to one). */
+export type Pushed = { router: string } | { why?: string };
 
 /** A runner's jobs, for as long as it has one router (`Worker`). */
 export interface RunnerWork {
@@ -60,6 +64,10 @@ export class Network {
   readonly #work: RunnersWork & { removed(name: string): void };
   /** This machine's slots that no job uses or waits for, its router's included (`Ask.free`). */
   readonly #free: (worker: RunnerWork) => number;
+  /** Takes a push of one of its runners: whether it did. */
+  readonly #push: (name: string, push: Push) => boolean;
+  /** The commits its router took, with their repository: run there, not here again (a watched branch). */
+  readonly #pushed = new Set<string>();
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
   #config: NetworkConfig = {};
   #machines: Machines | undefined;
@@ -78,18 +86,20 @@ export class Network {
     say: (line: string) => void;
     work: RunnersWork & { removed(name: string): void };
     free: (worker: RunnerWork) => number;
+    push: (name: string, push: Push) => boolean;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
   }) {
-    const { paths, name, about, say, work, free, worker, listenAgainMs = 30_000, ...rest } = options;
+    const { paths, name, about, say, work, free, push, worker, listenAgainMs = 30_000, ...rest } = options;
     this.#p = paths;
     this.#name = name;
     this.#about = about;
     this.#say = say;
     this.#work = work;
     this.#free = free;
+    this.#push = push;
     this.#worker = worker;
     this.#options = { ...rest, listenAgainMs };
   }
@@ -137,6 +147,35 @@ export class Network {
     await Promise.all(this.#unlinking);
   }
 
+  /**
+   * Has its router run what was pushed here, when this machine may: said within seconds, since the push waits for it.
+   * An agent just started is given that time to connect. A `push` that is a text says why it can't be sent.
+   */
+  async push(push: Push | string, waitMs = PUSH_WAIT_MS): Promise<Pushed> {
+    const joined = this.#link;
+    const router = readRouter(this.#p.router);
+    if (joined === undefined || router === undefined) return {};
+    const signal = AbortSignal.timeout(waitMs);
+    while (joined.link.state.why === "connecting" && !signal.aborted) await Bun.sleep(20);
+    const { connected, why, mayPush, router: says } = joined.link.state;
+    if (mayPush === false) return {};
+    const name = says?.name ?? router.address;
+    if (!connected) return { why: `not connected to the router ${name}: ${why}` };
+    if (typeof push === "string") return { why: push };
+    try {
+      await pushTo(router, push, signal);
+    } catch (error) {
+      return { why: `the router ${name} didn't take it: ${(error as Error).message}` };
+    }
+    this.#pushed.add(`${push.repo}\n${push.commit}`);
+    return { router: name };
+  }
+
+  /** Whether its router took a push of this commit. */
+  pushed(commit: string, repo: string): boolean {
+    return this.#pushed.has(`${repo}\n${commit}`);
+  }
+
   /** What this machine runs changed: its router is told at once. */
   changed(): void {
     this.#link?.link.changed();
@@ -170,6 +209,7 @@ export class Network {
         certificate: this.#certificate,
         machines: this.#machines,
         work: this.#work,
+        push: this.#push,
         router: () => ({ name: this.#name, about: this.#about() }),
         ...(holdMs === undefined ? {} : { holdMs }),
       });
@@ -225,6 +265,7 @@ export class Network {
       roleOf(about.slots, router),
       { here: true, connected: true, seenAt: null },
       about,
+      router === undefined ? null : (this.#link?.link.state.mayPush ?? null),
     );
     if (router === undefined) {
       // Those it knows are listed even while it listens nowhere.
@@ -242,7 +283,7 @@ export class Network {
   }
 
   /** A line for another machine to join this one with, as `name`. */
-  add(name: string): { line: string; until: number } {
+  add(name: string, mayPush = false): { line: string; until: number } {
     const { listen, router } = this.#config;
     if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: add the other one there`);
     if (listen === undefined) {
@@ -254,7 +295,7 @@ export class Network {
       throw new Error(`can't listen on ${listen} now: ${this.#listenWhy}`);
     }
     if (name.toLowerCase() === this.#name.toLowerCase()) throw new Error(`\`${name}\` is this machine's own name`);
-    const { code, until } = this.#machines.code(name);
+    const { code, until } = this.#machines.code(name, mayPush);
     const { host, port } = hostPort(listen);
     // Every network's address is no address to reach it by: one of this machine's own is.
     const reach = host === "0.0.0.0" || host === "[::]" ? (ownAddress() ?? host) : host;

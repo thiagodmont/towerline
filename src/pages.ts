@@ -18,7 +18,7 @@ import {
   waitedMs,
 } from "./history.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
-import { type MachinesView, type MachineView, machineNow, roleName } from "./machines.ts";
+import { type MachinesView, type MachineView, machineNow, machineRole } from "./machines.ts";
 import type { Job } from "./model.ts";
 import { type NetworkStatus, networkText } from "./network.ts";
 import { roleText } from "./role.ts";
@@ -979,7 +979,7 @@ export function machinesPage(view: MachinesView, now: number): Html {
   const router = view.machines.find((m) => m.role.router);
   const here = view.machines.find((m) => m.here);
   const row = (m: MachineView) =>
-    html`<tr${m.connected ? "" : html` class="quiet"`}><td><b>${m.name}</b>${m.here ? html` <span class="sub">this machine</span>` : ""}</td><td>${roleName(m.role)}</td><td>${
+    html`<tr${m.connected ? "" : html` class="quiet"`}><td><b>${m.name}</b>${m.here ? html` <span class="sub">this machine</span>` : ""}</td><td>${machineRole(m)}</td><td>${
       m.system === null ? "-" : `${SYSTEM_NAMES[m.system] ?? m.system} ${m.arch}`
     }</td><td>${m.version ?? "-"}</td><td>${
       m.slots === null ? "-" : m.used === null ? m.slots : `${m.used} of ${m.slots}`

@@ -1,6 +1,7 @@
 import type { Certificate } from "./certificate.ts";
 import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
 import { type About, type Machines, parseAbout } from "./machines.ts";
+import { type Push, parsePush } from "./pushes.ts";
 
 /*
  * What the router's runners ask it (docs/PLAN.md › Your machines): a server of its own, on the address the user chose,
@@ -38,11 +39,13 @@ export function serveRunners(options: {
   machines: Machines;
   /** The jobs it gives them. */
   work: RunnersWork;
+  /** Takes a push of a machine that may: whether it did. */
+  push: (name: string, push: Push) => boolean;
   /** The router itself. */
   router: () => RouterSays;
   holdMs?: number;
 }): RunnersServer {
-  const { hostname, port, certificate, machines, work, router, holdMs = HOLD_MS } = options;
+  const { hostname, port, certificate, machines, work, push, router, holdMs = HOLD_MS } = options;
   const ending = new AbortController();
   const server = Bun.serve({
     hostname,
@@ -53,14 +56,16 @@ export function serveRunners(options: {
     idleTimeout: Math.ceil(holdMs / 1000) + 15,
     async fetch(req) {
       const { pathname } = new URL(req.url);
-      const [join, next] = [pathname === `${RUNNER_API}/join`, pathname === `${RUNNER_API}/next`];
+      const [join, next, pushes] = ["join", "next", "push"].map((path) => pathname === `${RUNNER_API}/${path}`);
       const [, id, what] = JOB.exec(pathname) ?? [];
-      if (!join && !next && id === undefined) return says(404, { error: "no such path" });
+      if (!join && !next && !pushes && id === undefined) return says(404, { error: "no such path" });
       if (req.method !== "POST") return says(405, { error: "use POST" });
       // Its key first: whoever has none is told nothing of what a body should be.
       const key = /^Bearer ([0-9a-f]{1,128})$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
       const name = join ? undefined : machines.of(key);
       if (!join && name === undefined) return says(401, { error: "no machine has this key" });
+      // One that may not push is told of no such path.
+      if (pushes && !machines.mayPush(name as string)) return says(404, { error: "no such path" });
       // A job that isn't this machine's is one there isn't, as far as it is told.
       if (what === "bundle") {
         const file = work.bundle(name as string, id as string);
@@ -79,6 +84,11 @@ export function serveRunners(options: {
         if (typeof report === "string") return says(400, { error: report });
         return says(200, work.report(name as string, id as string, report));
       }
+      if (pushes) {
+        const asked = parsePush(body);
+        if (typeof asked === "string") return says(400, { error: asked });
+        return push(name as string, asked) ? says(202, {}) : says(503, { error: "its agent is stopping" });
+      }
       const about = parseAbout(body.about);
       if (join) {
         if (typeof body.code !== "string") return says(401, { error: "no such code" });
@@ -96,7 +106,11 @@ export function serveRunners(options: {
       const job = await work.next(name as string, ask, over);
       // Removed while it waited.
       if (machines.of(key) === undefined) return says(401, { error: "no machine has this key" });
-      return says(200, { router: router(), ...(job === undefined ? {} : { job }) });
+      return says(200, {
+        router: router(),
+        mayPush: machines.mayPush(name as string),
+        ...(job === undefined ? {} : { job }),
+      });
     },
     error: () => says(500, { error: "the router failed" }),
   });
