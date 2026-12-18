@@ -6,6 +6,7 @@ import { BadChange, changeConfig, readConfig } from "./config.ts";
 import { type ConfigView, configView } from "./configure.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
+import { withoutKeys } from "./keys.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
@@ -382,6 +383,9 @@ export function startAgent({
       const watcher = new Watcher({
         dir,
         ...rest,
+        // Without the providers' keys it started with: a run leaves out those config.json names when it runs, and the
+        // file may name other variables by then.
+        env: withoutKeys(dir, rest.env ?? process.env),
         ranCommit: (commit, repo) => !closed && opened.hasCommit(commit, repo),
         say: (line) => console.error(`towerline agent: ${line}`),
       });
