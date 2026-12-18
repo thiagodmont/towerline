@@ -6,6 +6,7 @@
 //                                                  calling towerline as TOWERLINE…; in place of the icon PID, which
 //                                                  it stops once it runs
 //   towerline-menubar --describe NOW FILE…         the menus of the `ls --json` answers in the files, as text, at NOW
+//   towerline-menubar --is-helper PID              whether a process is a menu bar helper, by its exit code
 import AppKit
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -18,6 +19,10 @@ if arguments.count >= 3, arguments[0] == "--describe", let now = Double(argument
     FileHandle.standardError.write(Data("towerline-menubar: \(error)\n".utf8))
     exit(1)
   }
+}
+
+if arguments.count == 2, arguments[0] == "--is-helper", let pid = Int32(arguments[1]) {
+  exit(isMenuBarHelper(pid) ? 0 : 1)
 }
 
 var rest = arguments.count >= 4 ? Array(arguments.dropFirst(4)) : []

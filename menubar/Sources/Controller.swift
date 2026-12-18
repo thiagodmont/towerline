@@ -307,10 +307,15 @@ func say(_ text: String) {
 
 /// Whether a process is a menu bar helper: its program's name is this one's.
 func isMenuBarHelper(_ pid: Int32) -> Bool {
-  var path = [CChar](repeating: 0, count: 4096)
-  guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
-  let own = Bundle.main.executablePath ?? CommandLine.arguments[0]
-  return URL(fileURLWithPath: String(cString: path)).lastPathComponent == URL(fileURLWithPath: own).lastPathComponent
+  guard let name = programName(pid) else { return false }
+  return name == programName(getpid())
+}
+
+/// A process's program, by name, as the system keeps it while it runs. Not by its path (`proc_pidpath`), which is
+/// gone once its file is: an upgrade deletes the old version's while its icon still draws.
+func programName(_ pid: Int32) -> String? {
+  var name = [CChar](repeating: 0, count: 256)
+  return proc_name(pid, &name, UInt32(name.count)) > 0 ? String(cString: name) : nil
 }
 
 /// Runs a program to its end, its output to this one's log (never a pipe: it outlives this one when it stops it), and
