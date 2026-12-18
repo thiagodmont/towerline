@@ -92,7 +92,7 @@ jobs:
           python-version: ${{ fromJSON(env.TOOLS).python3.version }}
           python-version-file: ${{ fromJSON(env.TOOLS).python3.file }}
       - if: fromJSON(env.TOOLS).go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ fromJSON(env.TOOLS).go.version }}
           go-version-file: ${{ fromJSON(env.TOOLS).go.file }}
@@ -256,7 +256,7 @@ jobs:
           python-version: ${{ fromJSON(env.TOOLS).python3.version }}
           python-version-file: ${{ fromJSON(env.TOOLS).python3.file }}
       - if: fromJSON(env.TOOLS).go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ fromJSON(env.TOOLS).go.version }}
           go-version-file: ${{ fromJSON(env.TOOLS).go.file }}
