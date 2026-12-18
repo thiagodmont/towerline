@@ -1,6 +1,6 @@
 {
   "name": "towerline",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "One queue for every project's CI jobs: run them on this machine or in the cloud, and see what's running from the CLI and the menu bar.",
   "license": "MIT",
   "repository": "github:thiagodmont/towerline",
