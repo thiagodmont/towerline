@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "machines": [
+    {
+      "name": "mac",
+      "role": { "router": true, "runner": true },
+      "here": true,
+      "connected": true,
+      "seenAt": null,
+      "system": "macos",
+      "arch": "arm64",
+      "version": "0.18.0",
+      "slots": 2,
+      "used": 1,
+      "running": [{ "project": "web", "name": "e2e" }]
+    },
+    {
+      "name": "old-mac",
+      "role": { "router": false, "runner": true },
+      "here": false,
+      "connected": false,
+      "seenAt": 1799989200000,
+      "system": "macos",
+      "arch": "x64",
+      "version": "0.18.0",
+      "slots": 2,
+      "used": null,
+      "running": []
+    },
+    {
+      "name": "phone",
+      "role": { "router": false, "runner": true },
+      "here": false,
+      "connected": true,
+      "seenAt": 1799999995000,
+      "system": "linux",
+      "arch": "arm64",
+      "version": "0.17.0",
+      "slots": 1,
+      "used": 0,
+      "running": []
+    }
+  ]
+}

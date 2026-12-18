@@ -76,7 +76,7 @@ describe("towerline config", () => {
     expect(code).toBe(EXIT.ok);
     expect(out).toBe(
       "role: router and runner: it decides where jobs go, and runs some itself\nslots: 1 (the default)\ntargets: github (the default)\nkeys.instabox: CI_INSTABOX_KEY (the default)\n" +
-        `keys.boat: CI_BOAT_KEY (the default)\nfile: ${paths(dir).config}\n`,
+        `keys.boat: CI_BOAT_KEY (the default)\nlisten: none (the default)\nrouter: none (the default)\nfile: ${paths(dir).config}\n`,
     );
     expect(err).toBe("");
     expect(existsSync(paths(dir).socket)).toBe(false);
@@ -96,6 +96,8 @@ describe("towerline config", () => {
         instabox: { value: "CI_INSTABOX_KEY", set: false, running: null },
         boat: { value: "CI_BOAT_KEY", set: false, running: null },
       },
+      listen: { value: null, set: false, running: null },
+      router: { value: null, set: false, running: null },
       targetsOver: null,
       restart: true,
     });
@@ -122,7 +124,7 @@ describe("towerline config", () => {
       expect(err).toContain("usage: towerline config");
     }
     expect((await config("set", "slot", "2")).err).toContain(
-      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat)",
+      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, listen, router)",
     );
     expect((await config("set", "slots", "two")).code).toBe(EXIT.usage);
     const { code, err } = await config("set", "targets", "mars");
@@ -301,8 +303,15 @@ describe("the dashboard's settings page", () => {
 describe("the settings' view", () => {
   it("is what docs/samples shows: scripts read it", () => {
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "config.json"), "utf8"));
-    writeFileSync(paths(dir).config, '{"slots": 3, "targets": ["github", "boat"], "keys": {"boat": "MY_BOAT_KEY"}}');
-    const info = { slots: 3, targets: [{ name: "local", slots: 3 }, { name: "github" }] } as AgentInfo;
+    writeFileSync(
+      paths(dir).config,
+      '{"slots": 3, "targets": ["github", "boat"], "keys": {"boat": "MY_BOAT_KEY"}, "listen": "192.168.1.10:7433"}',
+    );
+    const info = {
+      slots: 3,
+      targets: [{ name: "local", slots: 3 }, { name: "github" }],
+      listen: { address: "192.168.1.10:7433" },
+    } as AgentInfo;
     expect({ ...configView(paths(dir), info), file: sample.file }).toEqual(sample);
   });
 

@@ -2,7 +2,7 @@ import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { forgetSignIns, signInHome } from "./boat.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
-import { command, dashboard, report } from "./commands.ts";
+import { command, dashboard, machines, report } from "./commands.ts";
 import { readConfig } from "./config.ts";
 import { configure } from "./configure.ts";
 import { importWorkflow } from "./import.ts";
@@ -11,6 +11,7 @@ import { keyVars } from "./keys.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
+import { networkText } from "./network.ts";
 import { folder, ownFolder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
 import { roleOf, roleText } from "./role.ts";
@@ -72,7 +73,15 @@ Usage:
   towerline config set slots 2                          change one: slots (taken at once), targets (a list:
                                                         github,boat; none) or keys.<provider> (a variable's
                                                         name); targets and keys need an agent restart
+  towerline config set listen 192.168.1.10:7433         let other machines of yours connect here, to run this
+                                                        one's jobs
+  towerline config set router '<line>'                  run the jobs of the router that printed this line
   towerline config unset <setting>                      back to its default
+  towerline machines [--json]                           every machine connected: which is the router, which are
+                                                        runners, and what each does
+  towerline machines add <name>                         a line for another machine to join this one with, good
+                                                        once, for 15 minutes
+  towerline machines remove <name>                      that machine may connect no more
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
@@ -108,6 +117,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   }
   if (first === "history" || first === "stats" || first === "signals") return report(first, args.slice(1), io, sys);
   if (first === "dashboard") return dashboard(args.slice(1), io, sys);
+  if (first === "machines") return machines(args.slice(1), io, sys);
   if (first === "config") return configure(args.slice(1), io, sys);
   if (first === "agent") return agent(args.slice(1), io, sys);
   if (first === "menu") return menu(args.slice(1), io, sys);
@@ -333,7 +343,10 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
     io.out(
       `running: pid ${info.pid}, Towerline ${info.version} (API v${info.api}), ${info.running} running, ` +
         `${info.queued} waiting, ${info.slots} slot${info.slots === 1 ? "" : "s"}\n` +
-        `role: ${roleText(roleOf(info.slots))}\n` +
+        `role: ${roleText(info.role ?? roleOf(info.slots))}\n` +
+        networkText(info)
+          .map((line) => `${line}\n`)
+          .join("") +
         `slots: ${slotsFrom(info)}\n` +
         targetsText(info, sys.env) +
         `socket: ${socket}\n`,

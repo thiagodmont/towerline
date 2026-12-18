@@ -1,14 +1,17 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
+import { hostname } from "node:os";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
-import { changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
-import { type ConfigView, configView } from "./configure.ts";
+import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
+import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
+import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
+import { Network } from "./network.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
@@ -66,6 +69,8 @@ export interface AgentOptions {
    * commits, and how often their heads are asked after (`WATCH_MS`). None watched without it.
    */
   branches?: Pick<WatcherOptions, "self" | "env" | "git" | "start"> & { everyMs?: number };
+  /** This machine's name in the list of machines (its host's, by default), and its times, for tests. */
+  network?: { name?: string; holdMs?: number; retryMs?: number; listenAgainMs?: number };
 }
 
 /**
@@ -175,6 +180,7 @@ export function startAgent({
   followMs,
   checkTargetsMs,
   branches,
+  network: { name = machineName(hostname()), ...networkTimes } = {},
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -186,7 +192,7 @@ export function startAgent({
   let store: Store | undefined;
   try {
     // A configuration it can't follow, and the agent doesn't start: it lets go of the lock (below) and says why.
-    const config = slots === undefined ? readConfig(p) : { slots, slotsFrom: "option" };
+    const config: Config = slots === undefined ? readConfig(p) : { slots, slotsFrom: "option" };
     // A socket left by an agent that ended without removing it: only the lock's holder may remove it.
     rmSync(p.socket, { force: true });
     // A logs folder it can't use costs the logs, not the queue: jobs run, without one.
@@ -273,6 +279,22 @@ export function startAgent({
       }
     };
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
+    // The other machines: those that run its jobs, or the router it runs jobs for.
+    const network = new Network({
+      paths: p,
+      name,
+      about: () => {
+        const running = queue.list("running").filter((job) => job.target === queue.local.name);
+        return aboutNow({
+          slots: queue.local.slots,
+          used: running.reduce((used, job) => used + job.weight, 0),
+          running: running.map(({ project, name }) => ({ project, name })),
+        });
+      },
+      say: (line) => console.error(`towerline agent: ${line}`),
+      ...networkTimes,
+    });
+    let routed = config.router;
     const info = (): AgentInfo => {
       // Only those that run and wait: not every job kept (60 days of them).
       const jobs = queue.list("queued", "running");
@@ -281,7 +303,8 @@ export function startAgent({
         version: VERSION,
         pid: process.pid,
         startedAt,
-        role: roleOf(queue.local.slots),
+        role: roleOf(queue.local.slots, routed),
+        ...network.status(),
         slots: queue.local.slots,
         slotsFrom,
         ...(targetsFrom === undefined ? {} : { targetsFrom }),
@@ -296,10 +319,10 @@ export function startAgent({
       };
     };
     // A change to config.json, made here while the agent runs: its slots are taken at once, the rest by the next agent.
-    const configure = (change: unknown): ConfigView => {
-      const { config: next, write } = changeConfig(p, change);
-      const slotsAsked = (change as { slots?: unknown }).slots !== undefined;
-      if (slotsAsked) {
+    const configure = async (asked: unknown): Promise<ConfigView> => {
+      const slotsAsked = Object(asked).slots !== undefined;
+      const refuseStranding = (next: Config) => {
+        if (!slotsAsked) return;
         const [stranded, ...more] = queue.stranded(next.slots);
         if (stranded !== undefined) {
           throw new Stranded(
@@ -307,12 +330,18 @@ export function startAgent({
               `waits for ${stranded.weight} slot${stranded.weight === 1 ? "" : "s"}: it would never start with ${next.slots}. Cancel it, or let it run first`,
           );
         }
-      }
+      };
+      const { change, keep } = await joining(p, asked, aboutNow({ slots: queue.local.slots }), refuseStranding);
+      const { config: next, write } = changeConfig(p, change);
+      refuseStranding(next);
       write();
+      keep();
+      routed = next.router;
       if (slotsAsked) {
         slotsFrom = next.slotsFrom;
         queue.resize(next.slots);
       }
+      await network.follow(next, (change as { router?: unknown }).router !== undefined);
       return configView(p, info());
     };
     // A job's pull request is looked for after it is queued, never holding it up; no answer leaves it without one.
@@ -343,7 +372,8 @@ export function startAgent({
             const live = queue.list("queued", "running");
             return lsView(info(), live, { usual: usualOf(queue, live, now) }, now);
           },
-          settings: () => ({ config: configView(p, info()), targets: queue.targets() }),
+          settings: () => ({ config: configView(p, info()), targets: queue.targets(), network: network.status() }),
+          machines: () => network.view(),
           configure,
         },
         { port: dashboardPort },
@@ -366,12 +396,14 @@ export function startAgent({
           stop: (restart) => leaveWhenEmpty({ why: "asked", restart }),
           dashboard: openDashboard,
           configure,
+          network,
           logs,
         }),
       error: (error) => json(500, { error: error.message }),
     });
     chmodSync(p.socket, 0o600);
     const opened = store;
+    void network.follow(config);
     // Once a day from here, once nothing can fail its start any more (a failed start leaves no timer behind).
     pruning = setInterval(prune, PRUNE_EVERY_MS);
     pruning.unref?.();
@@ -410,6 +442,7 @@ export function startAgent({
         clearInterval(branchLooks);
         load.stop();
         watching?.stop();
+        await network.stop();
         await queue.close();
         // The runs still connected are about to lose their connection: end their jobs now, as their leaving would
         // (queued ones canceled, running ones lost), rather than at the next start, which may never come here. Those a
@@ -515,7 +548,9 @@ interface Context {
   /** The dashboard's address, with its key, and one with a new ticket to open it at: started on the first call. */
   dashboard: () => { url: string; open: string };
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
-  configure: (change: unknown) => ConfigView;
+  configure: (change: unknown) => Promise<ConfigView>;
+  /** The machines that share this queue (`/v1/machines`). */
+  network: { view(): MachinesView } & Pick<Network, "add" | "remove">;
   /** The logs folder, when it has one. */
   logs: string | undefined;
 }
@@ -524,6 +559,7 @@ interface Context {
 export const KEEP_MS = 60 * 24 * 3600_000;
 const PRUNE_EVERY_MS = 24 * 3600_000;
 
+const MACHINE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
@@ -544,10 +580,29 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/config") {
     if (method !== "POST") return notAllowed("POST");
     try {
-      return json(200, ctx.configure(await body(req)));
+      return json(200, await ctx.configure(await body(req)));
     } catch (error) {
       return json(changeStatus(error), { error: (error as Error).message });
     }
+  }
+  if (path === "/v1/machines") {
+    if (method === "GET") return json(200, ctx.network.view());
+    if (method !== "POST") return notAllowed("GET, POST");
+    const { name } = Object(await body(req)) as { name?: unknown };
+    if (typeof name !== "string") return json(400, { error: "`name` is a string" });
+    try {
+      return json(200, ctx.network.add(name));
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
+  }
+  const machine = MACHINE.exec(path);
+  if (machine !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const name = decodeURIComponent(machine[1] as string);
+    return ctx.network.remove(name)
+      ? json(200, ctx.network.view())
+      : json(404, { error: `no machine is called \`${name}\`` });
   }
   if (path === "/v1/dashboard") {
     if (method !== "POST") return notAllowed("POST");

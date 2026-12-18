@@ -36,6 +36,14 @@ description: The machine's own Towerline settings in config.json, slots, cloud t
       description: "Per provider (instabox, boat), the name of the environment variable its API key is in. The value is a variable's name (capitals, digits and _), never the key itself. github can't be set here: its token is in GH_TOKEN or GITHUB_TOKEN. Since 0.13.0.",
       default: '{"instabox": "CI_INSTABOX_KEY", "boat": "CI_BOAT_KEY"}',
     },
+    listen: {
+      type: "string",
+      description: "Where this machine listens for your other machines, which run its jobs: its address as they reach it, and a port (192.168.1.10:7433). Nowhere by default. 0.0.0.0 is every network the machine is on. Since 0.18.0.",
+    },
+    router: {
+      type: "string",
+      description: "The router this machine runs jobs for (https://192.168.1.10:7433). towerline config set router writes it, with the key it needs in a file of its own. It can't be set with listen, or with 0 slots. Since 0.18.0.",
+    },
   }}
 />
 
@@ -79,10 +87,11 @@ The agent doesn't start on a configuration it can't follow. It says why, and `to
 
 - it can't be read, or isn't JSON;
 - it isn't a JSON object;
-- it has a key other than `slots`, `targets` and `keys` (a typo);
+- it has a key other than `slots`, `targets`, `keys`, `listen` and `router` (a typo);
 - `slots` isn't a whole number, 0 or more;
 - `targets` isn't a list of names (lowercase letters, digits and `-`), each once;
-- `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name.
+- `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name;
+- `listen` isn't a host and a port, `router` isn't an `https://` address with a port, both are set, or `router` is set with 0 slots.
 
 ## What's in Towerline's folder
 
@@ -97,6 +106,9 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
     <File name="state.db" />
     <File name="detached.log" />
     <File name="watched.json" />
+    <File name="certificate.pem" />
+    <File name="machines.json" />
+    <File name="router.json" />
     <File name="menubar.json" />
     <File name="menubar.log" />
     <File name="menubar.lock" />
@@ -120,6 +132,9 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `watched.json` | The heads of watched branches the agent has seen (`watch:`). |
 | `mirrors/` | Bare repositories a cloud target such as `instabox` sends a job's commit from, one per repository URL. |
 | `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
+| `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. |
+| `machines.json` | On a router: the machines that may connect, each key only as a hash. |
+| `router.json` | On a runner (`router`): its router's address and certificate, and this machine's key there. |
 | `menubar.json` | The menu bar helper that runs: its pid and version (`towerline menu`). |
 | `menubar.log` | What the menu bar helper says. |
 | `menubar.lock` | Held by the one menu bar helper that runs. |

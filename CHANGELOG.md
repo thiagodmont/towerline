@@ -4,6 +4,11 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **Your machines can connect to each other.** On one, `towerline config set listen <its address>`, then `towerline
+  machines add phone` prints a line to run on the other, which works once, for 15 minutes. The other connects, and opens
+  no port of its own. Only TLS, with a certificate the first one makes and the other checks before it sends anything.
+- **`towerline machines`, and the dashboard's Machines page, list them all**: which is the router and which are runners,
+  each with its system, version, slots, what it runs, and whether it is connected. `--json` for scripts.
 - **An upgrade goes through when the folder the agent was started from is gone** (a deleted git worktree). The agent kept
   that folder as its own, couldn't run the new version from it, and stayed on the old one. It now works from Towerline's
   own folder. An agent of 0.17.0 or before that stayed behind: `towerline agent restart`, from any folder that exists.

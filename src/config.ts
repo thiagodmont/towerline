@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { DEFAULT_PORT } from "./network.ts";
 import { ownFolder, type Paths } from "./paths.ts";
 import { GITHUB, KEY_VARS, LOCAL, TARGET_NAMES } from "./routing.ts";
 
@@ -15,6 +16,10 @@ export interface Config {
   targets?: string[];
   /** The variable a provider's API key is in, by target, where it isn't the default one (`KEY_VARS`). */
   keys?: Record<string, string>;
+  /** Where this machine listens for others that run its jobs, as a host and a port; nowhere when the file doesn't say. */
+  listen?: string;
+  /** The router this machine runs jobs for (`https://192.168.1.10:7433`); none when the file doesn't say. */
+  router?: string;
 }
 
 const DEFAULTS: Config = { slots: 1, slotsFrom: "default" };
@@ -49,7 +54,7 @@ function checked(value: unknown, p: Paths): Config {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`\`${p.config}\` is a JSON object, such as {"slots": 2}`);
   }
-  const { slots, targets, keys, ...rest } = value as Record<string, unknown>;
+  const { slots, targets, keys, listen, router, ...rest } = value as Record<string, unknown>;
   const unknown = Object.keys(rest)[0];
   if (unknown !== undefined) throw new Error(`\`${p.config}\` has a setting Towerline doesn't know: \`${unknown}\``);
   if (
@@ -64,7 +69,11 @@ function checked(value: unknown, p: Paths): Config {
   }
   const wrong = keysProblem(keys);
   if (wrong !== undefined) throw new Error(`\`${p.config}\`: ${wrong}`);
+  const among = networkProblem(slots, listen, router);
+  if (among !== undefined) throw new Error(`\`${p.config}\`: ${among}`);
   const named = {
+    ...(listen === undefined ? {} : { listen: listen as string }),
+    ...(router === undefined ? {} : { router: router as string }),
     ...(targets === undefined ? {} : { targets: [...(targets as string[])] }),
     ...(keys === undefined ? {} : { keys: { ...(keys as Record<string, string>) } }),
   };
@@ -73,6 +82,27 @@ function checked(value: unknown, p: Paths): Config {
     throw new Error(`\`${p.config}\`: \`slots\` is a whole number, 0 or more`);
   }
   return { slots, slotsFrom: p.config, ...named };
+}
+
+const HOST = String.raw`(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)`;
+const LISTEN = new RegExp(`^${HOST}:([0-9]{1,5})$`);
+const ROUTER = new RegExp(`^https://${HOST}:([0-9]{1,5})$`);
+
+/** What is wrong with `listen` and `router`, or with one beside another setting, or nothing. */
+function networkProblem(slots: unknown, listen: unknown, router: unknown): string | undefined {
+  const port = (pattern: RegExp, value: unknown) =>
+    typeof value === "string" ? Number(pattern.exec(value)?.[2] ?? 0) : 0;
+  const good = (n: number) => n >= 1 && n <= 65_535;
+  if (listen !== undefined && !good(port(LISTEN, listen))) {
+    return '`listen` is this machine\'s address as others reach it, and a port, such as "192.168.1.10:7433"';
+  }
+  if (router === undefined) return undefined;
+  if (!good(port(ROUTER, router))) return '`router` is the router\'s address, such as "https://192.168.1.10:7433"';
+  if (listen !== undefined) {
+    return "`router` and `listen` don't go together: a machine that runs another's jobs has none run its own (unset one of them)";
+  }
+  if (slots === 0) return "`router` with 0 slots: a machine that only runs jobs needs a slot";
+  return undefined;
 }
 
 /** What is wrong with `keys`, or nothing. A value is never repeated: it may be a key, put where its variable's name goes. */
@@ -102,6 +132,10 @@ export interface ConfigChange {
   slots?: number | null;
   targets?: string[] | null;
   keys?: Record<string, string | null> | null;
+  /** Without a port, `DEFAULT_PORT`. */
+  listen?: string | null;
+  /** The whole line `towerline machines add` prints on the router (`joining`). */
+  router?: string | null;
 }
 
 /** A change that can't be made, as asked: nothing was written. */
@@ -142,6 +176,8 @@ export function changeConfig(p: Paths, change: unknown): { config: Config; write
       const left = Object.entries(keys).filter(([, variable]) => variable !== null);
       if (left.length === 0) delete after.keys;
       else after.keys = Object.fromEntries(left);
+    } else if (name === "listen" && typeof value === "string" && !/:[0-9]+$/.test(value)) {
+      after.listen = `${value}:${DEFAULT_PORT}`;
     } else after[name] = value;
   }
   let config: Config;

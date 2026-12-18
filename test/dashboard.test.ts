@@ -44,6 +44,7 @@ function source(jobs: readonly Job[] = history): DashboardSource {
     configure: () => {
       throw new Error("no settings here");
     },
+    machines: () => ({ schema: 1, machines: [] }),
     queue: {
       get: (id) => jobs.find((job) => job.id === id),
       list: live,

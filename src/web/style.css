@@ -1225,6 +1225,18 @@ details ul {
   border-bottom: 1px solid var(--rule);
 }
 
+/* An address is long, and the line that joins a router longer: its field takes the room there is. */
+.setting form.address {
+  flex-wrap: nowrap;
+  align-items: end;
+}
+
+.address .key {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 620px;
+}
+
 .turn {
   display: flex;
   gap: 10px;

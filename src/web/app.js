@@ -12,6 +12,7 @@ const PAGES = {
   "/queue": "queue",
   "/performance": "performance",
   "/signals": "signals",
+  "/machines": "machines",
   "/settings": "settings",
 };
 const LOG_MS = 1000;
@@ -293,6 +294,7 @@ function changeIn(form) {
     if (field.type === "checkbox" || !differs(field)) continue;
     const value = field.value.trim();
     if (field.name === "slots") change.slots = Number(value);
+    else if (field.name === "listen" || field.name === "router") change[field.name] = value === "" ? null : value;
     else {
       change.keys ??= {};
       change.keys[field.name.slice("keys.".length)] = value === "" || value === field.dataset.usual ? null : value;

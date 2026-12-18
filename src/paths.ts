@@ -52,6 +52,12 @@ export interface Paths {
   detachedLog: string;
   /** The heads the agent saw of the watched branches (`watch:`). */
   watched: string;
+  /** A router's certificate, with its private key (`listen`). */
+  certificate: string;
+  /** The machines a router knows, each key only as a hash. */
+  machines: string;
+  /** What a runner keeps of its router: its address, its certificate and this machine's key there. */
+  router: string;
 }
 
 export function paths(dir: string): Paths {
@@ -71,6 +77,9 @@ export function paths(dir: string): Paths {
     boat: join(dir, "boat"),
     detachedLog: join(dir, "detached.log"),
     watched: join(dir, "watched.json"),
+    certificate: join(dir, "certificate.pem"),
+    machines: join(dir, "machines.json"),
+    router: join(dir, "router.json"),
   };
 }
 
@@ -99,6 +108,7 @@ export function ownFolder(p: Paths): void {
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
   ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config, p.watched]);
+  ownFiles([p.certificate, p.machines, p.router]);
 }
 
 /** Checks that each of `files` there is a file of the user's, and not a link: it may be opened. */

@@ -1,0 +1,331 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { writeSecret } from "./certificate.ts";
+import { ago, title } from "./history.ts";
+import type { Role } from "./role.ts";
+import { printable } from "./run.ts";
+
+/*
+ * The machines that share one queue (docs/PLAN.md › Your machines): those this router knows, each with a key of its own,
+ * and all of them in one list, which `towerline machines` and the dashboard show.
+ */
+
+/** What a machine says of itself each time it asks. */
+export interface About {
+  version: string;
+  /** `macos` or `linux`. */
+  system: string;
+  arch: string;
+  slots: number;
+  /** The slots in use, and the jobs that use them. */
+  used: number;
+  running: { project: string; name: string }[];
+}
+
+/** One machine, as the list says it. What isn't known of one that never connected is null. */
+export interface MachineView {
+  name: string;
+  role: Role;
+  /** Whether it is the one that was asked. */
+  here: boolean;
+  connected: boolean;
+  /** When it was last heard, for another machine. */
+  seenAt: number | null;
+  system: string | null;
+  arch: string | null;
+  version: string | null;
+  slots: number | null;
+  /** Null when it isn't connected: what it runs now isn't known. */
+  used: number | null;
+  running: { project: string; name: string }[];
+}
+
+/** The machines, as `towerline machines --json` says them: the router first. */
+export interface MachinesView {
+  schema: 1;
+  machines: MachineView[];
+}
+
+/** How a machine is named: letters, digits and `-`. */
+export const MACHINE_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
+
+/** This machine's name, from its host's: without its domain, and what a name can't have as `-`. */
+export function machineName(host: string): string {
+  const name = (host.split(".")[0] as string)
+    .replace(/[^A-Za-z0-9-]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 32);
+  return name === "" ? "this-machine" : name;
+}
+
+/** How many running jobs a machine says, at most. */
+export const MOST_RUNNING = 20;
+
+/** A short text with nothing a terminal would act on. */
+function isWord(value: unknown, most: number): value is string {
+  return (
+    typeof value === "string" && value !== "" && value.length <= most && !/[\u0000-\u001f\u007f-\u009f]/.test(value)
+  );
+}
+
+/** The jobs a machine says it runs: the first few, each name cut, and with nothing a terminal would act on. */
+export function runningJobs(jobs: readonly { project: string; name: string }[]): About["running"] {
+  const word = (text: string) => printable(text.slice(0, 200));
+  return jobs.slice(0, MOST_RUNNING).map(({ project, name }) => ({ project: word(project), name: word(name) }));
+}
+
+/** What another machine says of itself, checked: it is shown here, and goes on to the dashboard. */
+export function parseAbout(value: unknown): About | string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "a machine says what it is";
+  const { version, system, arch, slots, used, running } = value as Record<string, unknown>;
+  if (!isWord(version, 40) || !isWord(system, 20) || !isWord(arch, 20)) {
+    return "a machine says its `version`, `system` and `arch`";
+  }
+  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+  if (!count(slots) || !count(used)) return "`slots` and `used` are whole numbers, 0 or more";
+  // A job is named as its user likes, over several lines even: shown safely, never a reason to refuse the machine.
+  const named = (job: unknown): job is { project: string; name: string } => {
+    const { project, name } = Object(job) as Record<string, unknown>;
+    return typeof project === "string" && typeof name === "string";
+  };
+  if (!Array.isArray(running) || !running.every(named))
+    return "`running` is a list of jobs, each with a `project` and a `name`";
+  return { version, system, arch, slots, used, running: runningJobs(running) };
+}
+
+/** A machine the router knows, as it keeps it: its key only as a hash. */
+interface Kept {
+  name: string;
+  /** The SHA-256 of its key, in hex. */
+  key: string;
+  seenAt: number | null;
+  about: Pick<About, "version" | "system" | "arch" | "slots"> | null;
+}
+
+/** How long a code to join is good for. */
+export const CODE_MS = 15 * 60_000;
+
+/** How long after it was last heard a machine is still said to be connected. */
+export const CONNECTED_MS = 60_000;
+
+/** How often, at most, the file is written only because a machine was heard. */
+const KEEP_SEEN_MS = 60_000;
+
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+/** 128 random bits, in hex. */
+const secret = () => randomBytes(16).toString("hex");
+
+/**
+ * The machines this router knows, kept in a file only its user can read. A code to join is kept in memory alone: it
+ * works once, for `CODE_MS`, and an agent that starts again has none.
+ */
+export class Machines {
+  readonly #file: string;
+  readonly #now: () => number;
+  #kept: Kept[];
+  #written = 0;
+  readonly #codes = new Map<string, { name: string; until: number }>();
+  /** What each machine heard lately said of what it runs. */
+  readonly #live = new Map<string, About>();
+
+  constructor(file: string, now: () => number = Date.now) {
+    this.#file = file;
+    this.#now = now;
+    this.#kept = readKept(file);
+  }
+
+  /** A code for a machine to join as `name`. A later one for the same name replaces it. */
+  code(name: string): { code: string; until: number } {
+    if (!MACHINE_NAME.test(name))
+      throw new Error(`a machine's name is 1 to 32 letters, digits and \`-\`: not \`${name}\``);
+    if (this.#find(name) !== undefined) {
+      throw new Error(`there is a machine called \`${name}\` already: \`towerline machines remove ${name}\` first`);
+    }
+    for (const [code, { name: other, until }] of this.#codes) {
+      if (same(other, name) || until < this.#now()) this.#codes.delete(code);
+    }
+    const [code, until] = [secret(), this.#now() + CODE_MS];
+    this.#codes.set(hash(code), { name, until });
+    return { code, until };
+  }
+
+  /** Takes a code, once: the machine's name and its new key, or nothing when the code isn't good. */
+  join(code: string, about: About): { name: string; key: string } | undefined {
+    const id = hash(code);
+    const found = this.#codes.get(id);
+    if (found === undefined || found.until < this.#now()) return undefined;
+    const key = secret() + secret();
+    this.#kept.push({ name: found.name, key: hash(key), seenAt: null, about: null });
+    try {
+      this.#seen(this.#kept.at(-1) as Kept, about, true);
+    } catch (error) {
+      // Not kept: the code is still good.
+      this.#kept.pop();
+      throw error;
+    }
+    this.#codes.delete(id);
+    // It joined, which a command does: it is connected once its agent asks.
+    this.#live.delete(found.name);
+    return { name: found.name, key };
+  }
+
+  /** The machine whose key this is, or nothing. */
+  of(key: string): string | undefined {
+    const given = Buffer.from(hash(key));
+    return this.#kept.find((m) => timingSafeEqual(Buffer.from(m.key), given))?.name;
+  }
+
+  /** A machine was heard, and said this of itself. */
+  heard(name: string, about: About): void {
+    const found = this.#find(name);
+    if (found !== undefined) this.#seen(found, about, this.#now() - this.#written >= KEEP_SEEN_MS);
+  }
+
+  /** Forgets a machine: its key opens nothing more. Says whether there was one. */
+  remove(name: string): boolean {
+    const found = this.#find(name);
+    for (const [code, asked] of this.#codes) if (same(asked.name, name)) this.#codes.delete(code);
+    if (found === undefined) return false;
+    const before = this.#kept;
+    this.#kept = before.filter((m) => m !== found);
+    try {
+      this.#write();
+    } catch (error) {
+      this.#kept = before;
+      throw error;
+    }
+    this.#live.delete(found.name);
+    return true;
+  }
+
+  /** The machines known, by name. */
+  views(): MachineView[] {
+    const now = this.#now();
+    return this.#kept
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+      .map(({ name, seenAt, about }) => {
+        const connected = seenAt !== null && now - seenAt <= CONNECTED_MS && this.#live.has(name);
+        return viewOf(name, { router: false, runner: true }, { seenAt, connected }, this.#live.get(name) ?? about);
+      });
+  }
+
+  #find(name: string): Kept | undefined {
+    return this.#kept.find((m) => same(m.name, name));
+  }
+
+  #seen(machine: Kept, about: About, write: boolean): void {
+    const { version, system, arch, slots } = about;
+    const before = { seenAt: machine.seenAt, about: machine.about };
+    const changed = JSON.stringify(machine.about) !== JSON.stringify({ version, system, arch, slots });
+    machine.seenAt = this.#now();
+    machine.about = { version, system, arch, slots };
+    if (write || changed) {
+      try {
+        this.#write();
+      } catch (error) {
+        Object.assign(machine, before);
+        throw error;
+      }
+    }
+    this.#live.set(machine.name, about);
+  }
+
+  #write(): void {
+    writeSecret(this.#file, `${JSON.stringify({ machines: this.#kept }, null, 2)}\n`);
+    this.#written = this.#now();
+  }
+}
+
+/** Two names of one machine: a list with `Phone` and `phone` would only mislead. */
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** The machines a router's file keeps: none without a file. One that can't be read is said, never written over. */
+function readKept(file: string): Kept[] {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "ENOENT") return [];
+    throw error;
+  }
+  try {
+    const { machines } = JSON.parse(text) as { machines: Kept[] };
+    if (!machines.every((m) => MACHINE_NAME.test(m.name) && /^[0-9a-f]{64}$/.test(m.key))) throw new Error();
+    return machines;
+  } catch {
+    throw new Error(
+      `\`${file}\` isn't the list of machines it was: remove it to start again (every runner joins again)`,
+    );
+  }
+}
+
+/** One machine of the list. What it runs is only said while it is connected. */
+export function viewOf(
+  name: string,
+  role: Role,
+  { here = false, connected, seenAt }: { here?: boolean; connected: boolean; seenAt: number | null },
+  about: (Pick<About, "version" | "system" | "arch" | "slots"> & Partial<About>) | null,
+): MachineView {
+  return {
+    name,
+    role,
+    here,
+    connected,
+    seenAt,
+    system: about?.system ?? null,
+    arch: about?.arch ?? null,
+    version: about?.version ?? null,
+    slots: about?.slots ?? null,
+    used: connected ? (about?.used ?? null) : null,
+    running: connected ? (about?.running ?? []) : [],
+  };
+}
+
+/** A role in two or three words. */
+export function roleName({ router, runner }: Role): string {
+  return router && runner ? "router and runner" : router ? "router" : "runner";
+}
+
+/** Whether version `a` is before `b`, by their numbers. */
+function before(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split(/[-+]/)[0]?.split(".").map(Number) ?? []) as [number[], number[]];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  return false;
+}
+
+/** What a machine does now, in words: a runner of another version than its router is given no job, and why is said. */
+export function machineNow(machine: MachineView, router: MachineView | undefined, now: number): string {
+  if (!machine.connected) {
+    return machine.seenAt === null ? "not connected" : `not connected, last seen ${ago(now - machine.seenAt)} ago`;
+  }
+  const [first, ...more] = machine.running;
+  const doing = first === undefined ? "idle" : `${title(first)}${more.length === 0 ? "" : ` and ${more.length} more`}`;
+  const theirs = router?.version ?? null;
+  if (machine === router || machine.version === null || theirs === null || machine.version === theirs) return doing;
+  const which = before(machine.version, theirs) ? `it to ${theirs}` : `the router to ${machine.version}`;
+  return `${doing}; gets no job: upgrade ${which}`;
+}
+
+/** The machines as a table. */
+export function machinesText(view: MachinesView, now: number): string {
+  const router = view.machines.find((m) => m.role.router);
+  const rows = view.machines.map((m) => [
+    `${m.name}${m.here ? " (here)" : ""}`,
+    roleName(m.role),
+    m.system === null ? "-" : `${m.system} ${m.arch}`,
+    m.version ?? "-",
+    m.slots === null ? "-" : m.used === null ? `${m.slots}` : `${m.used} of ${m.slots}`,
+    machineNow(m, router, now),
+  ]);
+  const table = [["NAME", "ROLE", "SYSTEM", "VERSION", "SLOTS", "NOW"], ...rows];
+  const widths = (table[0] as string[]).map((_, i) => Math.max(...table.map((row) => (row[i] as string).length)));
+  return table
+    .map(
+      (row) =>
+        `${row
+          .map((cell, i) => cell.padEnd(widths[i] as number))
+          .join("  ")
+          .trimEnd()}\n`,
+    )
+    .join("");
+}
