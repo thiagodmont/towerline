@@ -9,12 +9,13 @@ This page explains the model behind Towerline: what a job is, how the queue deci
 
 - **Job**: one thing to run, such as "web: browser tests at commit abc123". It belongs to a project and has a name, a commit, a command or a workflow job, a weight and a list of targets. It also says what it was run for, when there is one: its branch, its repository and its pull request.
 - **Target**: a place a job can run. `local` is this machine; `github`, `instabox` and `boat` are cloud targets. Every target answers the same questions: is there room for this job, start it, how is it doing, its log, cancel it.
-- **Slot**: room on a target. The local target has 1 slot unless `config.json` gives it more.
+- **Slot**: room on a target. The local target has 1 slot unless `config.json` says another number.
 - **Weight**: how many slots a job takes, 1 by default. A test suite that loads every core can take 2.
 - **Queue**: the jobs that wait, in the order they came.
 - **Lock**: a name for something two jobs can't use at once, such as a port or a database (`port:5432`, `web:db`). A job runs only when no running job holds any lock it names.
 - **Set**: jobs that run together, named in `.towerline/towerline.yml` (`towerline run --set pre-push`).
 - **Agent**: the one process on a machine that owns the queue.
+- **Router** and **runner**: what a machine is to Towerline. A router decides where each job goes; a runner runs some of them. Your computer is both, unless you give it [0 slots](/docs/guides/slots-and-locks#no-slots-a-router-only).
 - **Watched branch**: a branch on the code host that the agent checks for new commits, running a set for each (`watch:`).
 
 ## Job states
@@ -34,7 +35,7 @@ A job waits as `queued`, runs as `running`, and ends in one of four states. `los
 - **Its settings** are in `config.json` in Towerline's folder. `towerline config` shows and changes them. New slots are taken at once; other changes need `towerline agent restart`, which restarts it once its jobs end.
 - **Upgrades** need nothing from you: after `brew upgrade towerline`, the agent restarts into the new version once nothing runs or waits.
 
-`towerline agent status` says whether it runs, how many slots it has and where that number came from, and whether each cloud target is ready.
+`towerline agent status` says whether it runs, the machine's role, how many slots it has and where that number came from, and whether each cloud target is ready.
 
 ## How a job gets its place
 

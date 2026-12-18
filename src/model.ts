@@ -1,4 +1,5 @@
 import type { PullRequest } from "./codehost.ts";
+import { NO_SLOTS } from "./role.ts";
 
 /** A job's states. `queued` waits for a slot; the last four are final. */
 export const STATES = ["queued", "running", "passed", "failed", "canceled", "lost"] as const;
@@ -218,8 +219,8 @@ export interface LocalHooks {
 const LOST: Status = { state: "lost", exitCode: null };
 
 function slotCount(slots: number): number {
-  if (!Number.isInteger(slots) || slots < 1)
-    throw new RangeError("the local target's slots are a whole number, at least 1");
+  if (!Number.isInteger(slots) || slots < 0)
+    throw new RangeError("the local target's slots are a whole number, 0 or more");
   return slots;
 }
 
@@ -256,6 +257,11 @@ export class LocalTarget implements Target {
   /** Gives it another number of slots. With fewer, what runs goes on: nothing more starts until there is room. */
   resize(slots: number): void {
     this.#slots = slotCount(slots);
+  }
+
+  /** With no slots, this machine only routes: it takes no job, and those that list other targets go there. */
+  unavailable(): string | undefined {
+    return this.slots === 0 ? NO_SLOTS : undefined;
   }
 
   fits(job: Pick<Job, "weight">): boolean {
@@ -367,8 +373,11 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
   // A command is its run's to run, here; a target may refuse a job, or run none now: one of its targets must take it.
   const takers = request.targets.filter((name) => takes(targets.find((t) => t.name === name) as Target, request));
   if (takers.length === 0) {
-    const first = request.targets[0] as string;
-    return `\`${first}\` doesn't take it: ${whyNot(targets.find((t) => t.name === first) as Target, request)}`;
+    // The first says why; for a workflow job, one elsewhere before a machine that runs none by its settings.
+    const listed = request.targets.map((name) => targets.find((t) => t.name === name) as Target);
+    const elsewhere = request.steps === undefined ? undefined : listed.find((t) => t.runsJobs === true);
+    const first = elsewhere ?? (listed[0] as Target);
+    return `\`${first.name}\` doesn't take it: ${whyNot(first, request)}`;
   }
   if (!takers.some((name) => targets.find((t) => t.name === name)?.fits(request))) {
     return `no target it lists has room for a job of weight ${request.weight}`;

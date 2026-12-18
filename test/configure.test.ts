@@ -75,7 +75,7 @@ describe("towerline config", () => {
     const { code, out, err } = await config();
     expect(code).toBe(EXIT.ok);
     expect(out).toBe(
-      "slots: 1 (the default)\ntargets: github (the default)\nkeys.instabox: CI_INSTABOX_KEY (the default)\n" +
+      "role: router and runner: it decides where jobs go, and runs some itself\nslots: 1 (the default)\ntargets: github (the default)\nkeys.instabox: CI_INSTABOX_KEY (the default)\n" +
         `keys.boat: CI_BOAT_KEY (the default)\nfile: ${paths(dir).config}\n`,
     );
     expect(err).toBe("");
@@ -89,6 +89,7 @@ describe("towerline config", () => {
     expect(JSON.parse(out)).toEqual({
       schema: 1,
       file: paths(dir).config,
+      role: { router: true, runner: true },
       slots: { value: 1, set: false, running: 1 },
       targets: { value: ["github"], set: false, running: [] },
       keys: {
@@ -178,6 +179,40 @@ describe("towerline config", () => {
     expect((await config("set", "targets", "github")).code).toBe(EXIT.ok);
   });
 
+  it("makes this machine a router only with 0 slots, at once, and a runner again with some", async () => {
+    agent = startAgent({ dir, targets: [cloud("github")] });
+    const running = await hold({ name: "a" }, "started");
+    const only = await hold({ name: "only here" }, "queued");
+    const refused = await config("set", "slots", "0");
+    expect(refused.code).toBe(EXIT.error);
+    expect(refused.err).toContain("(p only here) waits for 1 slot: it would never start with 0");
+    only.leave();
+    for (let i = 0; i < 400 && agent.queue.list("queued").length > 0; i++) await Bun.sleep(5);
+    const { code, out, err } = await config("set", "slots", "0");
+    expect({ code, err }).toEqual({ code: EXIT.ok, err: "" });
+    expect(out).toStartWith("role: router only: it decides where jobs go, and runs none itself\nslots: 0\n");
+    // What runs goes on; a job only for here is refused, and one with another target waits for that one.
+    expect(await client().info()).toMatchObject({ slots: 0, running: 1, role: { router: true, runner: false } });
+    const job = { project: "p", name: "n", command: ["true"], weight: 1 };
+    const no = await client().request("POST", "/v1/jobs", { ...job, targets: ["local"] });
+    expect(no.status).toBe(400);
+    expect(((await no.json()) as { error: string }).error).toContain(
+      "`local` doesn't take it: this machine runs no jobs",
+    );
+    const steps = { spec: {}, runsOn: ["ubuntu-latest"] };
+    const elsewhere = await hold({ name: "c", targets: ["local", "github"], steps }, "queued");
+    running.leave();
+    for (let i = 0; i < 400 && agent.queue.list("running").length > 0; i++) await Bun.sleep(5);
+    expect(agent.queue.list("queued").map((j) => j.name)).toEqual(["c"]);
+    let status = "";
+    const sys = { ...realSystem(), env: { TOWERLINE_HOME: dir } };
+    await cli(["agent", "status"], { out: (text) => (status += text), err: () => {} }, sys);
+    expect(status).toContain("role: router only: it decides where jobs go, and runs none itself\n");
+    // With a slot again, the one that waits runs here.
+    expect((await config("unset", "slots")).out).toContain("role: router and runner");
+    await elsewhere.next("started");
+  });
+
   it("says when the agent takes a change only once restarted", async () => {
     agent = startAgent({ dir, targets: [cloud("github"), cloud("boat", { variable: "CI_BOAT_KEY", set: false })] });
     expect((await config("set", "targets", "boat,github")).err).toBe("");
@@ -233,7 +268,7 @@ describe("the agent's /v1/config", () => {
     agent = startAgent({ dir });
     expect((await client().request("GET", "/v1/config")).status).toBe(405);
     expect((await client().request("POST", "/v1/config")).status).toBe(400);
-    expect((await client().request("POST", "/v1/config", { slots: 0 })).status).toBe(400);
+    expect((await client().request("POST", "/v1/config", { slots: -1 })).status).toBe(400);
     writeFileSync(paths(dir).config, "{");
     expect((await client().request("POST", "/v1/config", { slots: 2 })).status).toBe(500);
   });

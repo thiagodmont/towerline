@@ -563,6 +563,7 @@ describe("the settings page", () => {
   const view = (over: Partial<ConfigView> = {}): ConfigView => ({
     schema: 1,
     file: "/t/<config>.json",
+    role: { router: true, runner: true },
     slots: setting(3),
     targets: setting(["github", "boat"]),
     keys: { instabox: setting("CI_INSTABOX_KEY"), boat: setting("MY_BOAT_KEY") },
@@ -571,6 +572,15 @@ describe("the settings page", () => {
     ...over,
   });
   const row = (page: string, name: string) => page.split("<li>").find((li) => li.includes(`value="${name}"`)) as string;
+
+  it("says what this machine is, and with 0 slots that nothing runs here, or goes on to its end", () => {
+    expect(settingsPage(view(), [], 0).text).toContain("Now: router and runner");
+    const router = view({ role: { router: true, runner: false }, slots: setting(0, 0) });
+    const page = settingsPage(router, [], 0).text;
+    expect(page).toContain("Now: router only: it decides where jobs go, and runs none itself");
+    expect(page).toContain("Nothing runs here");
+    expect(settingsPage(router, [], 1).text).toContain("What ran here goes on to its end");
+  });
 
   it("shows the slots, each cloud target and the variable its key is in", () => {
     const page = settingsPage(view(), [{ name: "github", room: 20 }], 1).text;

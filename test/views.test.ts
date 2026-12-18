@@ -31,6 +31,10 @@ describe("ls", () => {
     expect(lsView({ ...info, running: 0, queued: 0 }, [], { towerline: "0.1.0" })).toEqual(
       sample("ls-idle.json") as ReturnType<typeof lsView>,
     );
+    // A machine that only routes: no slots.
+    expect(lsView({ ...info, slots: 0, running: 0, queued: 0 }, [], { towerline: "0.1.0" })).toEqual(
+      sample("ls-router.json") as ReturnType<typeof lsView>,
+    );
     expect(lsView(undefined, [], { towerline: "0.1.0" })).toEqual(
       sample("ls-no-agent.json") as ReturnType<typeof lsView>,
     );
@@ -70,6 +74,7 @@ describe("ls", () => {
       ].join("\n"),
     );
     expect(lsText(lsView({ ...info, slots: 1 }, []), now)).toBe("local: 0 of 1 slot in use\n  nothing runs or waits\n");
+    expect(lsText(lsView({ ...info, slots: 0 }, []), now)).toBe("local: no slots\n  nothing runs or waits\n");
     expect(lsText(lsView(undefined, []), now)).toBe("no agent runs: nothing runs or waits\n");
   });
 

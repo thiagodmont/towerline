@@ -662,6 +662,53 @@ sets:
     expect(only.err).toContain("`boat` can't run jobs now: it isn't signed in (`CI_BOAT_KEY` is set here");
   });
 
+  it("runs none of them here on a machine with 0 slots: elsewhere when it can, else refused before any is queued", async () => {
+    const boat = new FakeTarget("boat", 2);
+    workflow(CI);
+    settings(`jobs:
+  ci/changes: { targets: [local, boat] }
+  checks/lint: { run: 'true', targets: [local, boat] }
+sets:
+  both: [ci/changes, checks/lint]
+`);
+    const { TOWERLINE_TARGETS: _, ...env } = machine().sys.env;
+    const { sys } = machine({ env });
+    const why = "`local` can't run jobs now: this machine runs no jobs itself: it has 0 slots";
+    const listed = async () => (await towerline(sys, "jobs")).out;
+    // The same with no agent, from config.json, and with one.
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "config.json"), '{"slots": 0, "targets": ["boat"]}');
+    expect(await listed()).toMatch(/ci\/changes +runs elsewhere · on local, boat\n/);
+    expect(await listed()).toContain(`can't run here: ${why}`);
+    agent = startAgent({ dir: home, targets: [boat], followMs: 5 });
+    expect(await listed()).toMatch(/ci\/changes +runs elsewhere · on local, boat\n/);
+    expect(await listed()).toContain(`can't run here: ${why}`);
+    const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+    expect(json.jobs.find((j: { key: string }) => j.key === "ci/changes").runsHere).toBe(false);
+    expect(await towerline(sys, "run", "--set", "both")).toMatchObject({ code: 2, err: expect.stringContaining(why) });
+    expect(await towerline(sys, "run", "--", "true")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("`local` doesn't take it: this machine runs no jobs itself"),
+    });
+    // With its other target unable too, that one says why.
+    boat.unavailable = () => "it isn't signed in";
+    const neither = await towerline(sys, "run", "--job", "ci/changes");
+    expect(neither).toMatchObject({ code: 2, err: expect.stringContaining("`boat` can't run jobs now: it isn't") });
+    boat.unavailable = () => undefined;
+    expect(agent.queue.list()).toEqual([]);
+    const ran = towerline(sys, "run", "--job", "ci/changes");
+    for (let i = 0; i < 1000 && boat.started.length < 1; i++) await Bun.sleep(5);
+    boat.end(boat.started[0]?.id as string, {
+      state: "passed",
+      exitCode: 0,
+      result: { result: "success", outputs: {} },
+    });
+    const { code, err } = await ran;
+    expect(code).toBe(0);
+    // Its own settings say so: no warning at each run.
+    expect(err).not.toContain("passed over");
+  });
+
   it("says each target in the agent's status: ready and with what sign-in, or why not, and those not turned on", async () => {
     const boat = new FakeTarget("boat", 2);
     boat.key = { variable: "CI_BOAT_KEY", set: true };

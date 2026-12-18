@@ -42,10 +42,25 @@ It restarts once its jobs end; new runs wait for the next agent meanwhile. `towe
 
 ```text
 running: pid 64626, Towerline 0.16.0 (API v1), 0 running, 0 waiting, 2 slots
+role: router and runner: it decides where jobs go, and runs some itself
 slots: from /Users/you/Library/Application Support/towerline/config.json
 ```
 
 A file the agent can't follow (not JSON, a setting it doesn't know, a wrong value) and the agent doesn't start, saying why. `TOWERLINE_HOME` puts Towerline's folder elsewhere. Every key is in the [config.json reference](/docs/reference/config-json).
+
+### No slots: a router only
+
+With 0 slots, a machine runs no jobs itself and only decides where they go. Since 0.17.0.
+
+```sh
+towerline config set slots 0
+```
+
+- A job with other targets goes to them: `targets: [local, github]` runs on GitHub's machines.
+- A job that can only run here is refused at once (exit code 2): one that lists only `local`, or any command (`towerline run -- …`, a `run:` job).
+- What runs goes on to its end. The change is refused while a job waits that can only run here.
+
+`towerline config unset slots` puts it back to 1.
 
 ## Weights
 

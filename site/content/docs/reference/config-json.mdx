@@ -23,7 +23,7 @@ description: The machine's own Towerline settings in config.json, slots, cloud t
   type={{
     slots: {
       type: "integer",
-      description: "The local target's slots: how many weight-1 jobs run on this machine at once. A whole number, at least 1.",
+      description: "The local target's slots: how many weight-1 jobs run on this machine at once. A whole number, 0 or more. With 0 it runs none itself, and only decides where they go (since 0.17.0).",
       default: "1",
     },
     targets: {
@@ -80,7 +80,7 @@ The agent doesn't start on a configuration it can't follow. It says why, and `to
 - it can't be read, or isn't JSON;
 - it isn't a JSON object;
 - it has a key other than `slots`, `targets` and `keys` (a typo);
-- `slots` isn't a whole number, at least 1;
+- `slots` isn't a whole number, 0 or more;
 - `targets` isn't a list of names (lowercase letters, digits and `-`), each once;
 - `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name.
 

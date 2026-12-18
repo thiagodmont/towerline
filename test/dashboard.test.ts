@@ -187,7 +187,7 @@ describe("the dashboard's server", () => {
     it("say why a change isn't made, and that the file is wrong", async () => {
       const said = async (res: Response) => [res.status, await res.text()] as const;
       expect(await said(await post("{"))).toEqual([400, "a change is JSON"]);
-      expect((await said(await post('{"slots": 0}')))[1]).toContain("`slots` is a whole number, at least 1");
+      expect((await said(await post('{"slots": -1}')))[1]).toContain("`slots` is a whole number, 0 or more");
       const waits: DashboardSource = {
         ...settings(),
         configure: () => {

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.1.0",
+    "api": 1
+  },
+  "running": 0,
+  "queued": 0,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 0,
+      "used": 0,
+      "running": [],
+      "queued": []
+    }
+  ],
+  "recent": [],
+  "towerline": {
+    "version": "0.1.0"
+  }
+}

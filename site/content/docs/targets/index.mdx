@@ -9,7 +9,7 @@ A target is a place a job can run. This page explains how a project lists a job'
 
 | Target     | Where the job runs                                     | What it uses                                           | Turned on                      |
 | ---------- | ------------------------------------------------------ | ------------------------------------------------------ | ------------------------------ |
-| `local`    | This machine: your working tree, or a checkout of the commit (`--detach`) | Your machine's CPU and memory, shared through `slots`  | Always                         |
+| `local`    | This machine: your working tree, or a checkout of the commit (`--detach`) | Your machine's CPU and memory, shared through `slots`  | Always, unless it has 0 slots  |
 | `github`   | GitHub's hosted machines, through the dispatcher       | GitHub Actions minutes and limits of the repository    | By default                     |
 | `instabox` | A new [Instabox](https://instabox.sh) Linux box per job | Your Instabox account and its plan                     | When the machine says so       |
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job        | Your Boat account and its plan                         | When the machine says so       |

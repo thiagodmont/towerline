@@ -3,6 +3,7 @@ import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
 import { type ConfigChange, changeConfig, readConfig } from "./config.ts";
 import { folder, type Paths, paths } from "./paths.ts";
+import { type Role, roleOf, roleText } from "./role.ts";
 import { cloudTargetNames, KEY_VARS, LOCAL, TARGET_NAMES } from "./routing.ts";
 import type { System } from "./system.ts";
 
@@ -19,6 +20,8 @@ export interface ConfigView {
   schema: 1;
   /** Where `config.json` is, there or not. */
   file: string;
+  /** What this machine is now: by the slots its agent runs with, or the file's when none runs. */
+  role: Role;
   slots: Setting<number>;
   targets: Setting<string[]>;
   /** The variable each provider's key is in, by provider: its name, never the key. */
@@ -56,7 +59,16 @@ export function configView(p: Paths, info?: AgentInfo): ConfigView {
     differs(slots) ||
     (targetsOver === null && targets.running !== null && !sameNames(wanted, targets.running)) ||
     Object.values(keys).some(differs);
-  return { schema: 1, file: p.config, slots, targets, keys, targetsOver, restart };
+  return {
+    schema: 1,
+    file: p.config,
+    role: roleOf(slots.running ?? slots.value),
+    slots,
+    targets,
+    keys,
+    targetsOver,
+    restart,
+  };
 }
 
 function differs<T>({ value, running }: Setting<T>): boolean {
@@ -75,6 +87,7 @@ export function configText(view: ConfigView): string {
   };
   const names = (list: string[]) => (list.length === 0 ? "none" : list.join(","));
   return (
+    `role: ${roleText(view.role)}\n` +
     line("slots", view.slots, String) +
     line("targets", view.targets, names, view.targetsOver !== null) +
     Object.entries(view.keys)
@@ -92,7 +105,7 @@ function changeOf(setting: string, value: string | undefined): ConfigChange | st
   if (!SETTINGS.includes(setting)) return `no setting is called \`${setting}\` (${SETTINGS.join(", ")})`;
   if (setting === "slots") {
     if (value === undefined) return { slots: null };
-    return /^[0-9]+$/.test(value) ? { slots: Number(value) } : "`slots` is a whole number, at least 1";
+    return /^[0-9]+$/.test(value) ? { slots: Number(value) } : "`slots` is a whole number, 0 or more";
   }
   if (setting === "targets") {
     if (value === undefined) return { targets: null };

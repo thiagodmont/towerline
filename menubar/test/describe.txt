@@ -17,6 +17,18 @@ icon: - · Towerline: no agent runs
   Quit Towerline's menu bar icon
   (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
 
+## ls-router.json
+icon: - · Towerline: nothing runs or waits
+  Towerline 0.1.0
+  ---
+  local: no slots
+  Nothing runs or waits
+  ---
+  Open dashboard → towerline dashboard --no-start
+  ---
+  Quit Towerline's menu bar icon
+  (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
+
 ## ls.json
 icon: "1·2" · Towerline: 1 running, 2 waiting
   Towerline 0.1.0

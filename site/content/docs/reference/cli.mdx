@@ -242,7 +242,7 @@ towerline dashboard --no-open
 
 ## config
 
-This machine's settings ([config.json](/docs/reference/config-json)): each one's value, whether it is the default, and what the agent runs with when that differs. With `set` or `unset`, changes one and prints them all. It starts no agent. Since 0.15.0.
+This machine's role (a router, or a router and runner) and its settings ([config.json](/docs/reference/config-json)): each one's value, whether it is the default, and what the agent runs with when that differs. With `set` or `unset`, changes one and prints them all. It starts no agent. Since 0.15.0.
 
 ```sh
 towerline config [--json]
@@ -252,7 +252,7 @@ towerline config unset <setting>
 
 | Setting | Value | Taken |
 | ------- | ----- | ----- |
-| `slots` | A whole number, at least 1. | At once, by the agent that runs |
+| `slots` | A whole number, 0 or more. With 0, this machine [only routes jobs](/docs/guides/slots-and-locks#no-slots-a-router-only) (since 0.17.0). | At once, by the agent that runs |
 | `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list. | Once the agent restarts |
 | `keys.instabox`, `keys.boat` | The name of the variable the provider's API key is in, never the key. | Once the agent restarts |
 
@@ -272,7 +272,7 @@ towerline agent
 
 ## agent status
 
-Whether the agent runs: its pid, version, running and waiting jobs, slots and where their count came from, each cloud target (ready, or why it can't run jobs now), and its socket. On macOS, whether the launchd service is installed. Exits 1 when no agent runs.
+Whether the agent runs: its pid, version, running and waiting jobs, role, slots and where their count came from, each cloud target (ready, or why it can't run jobs now), and its socket. On macOS, whether the launchd service is installed. Exits 1 when no agent runs.
 
 ```sh
 towerline agent status [--json]

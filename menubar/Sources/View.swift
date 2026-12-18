@@ -180,7 +180,7 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
     list.append(.info("Towerline \(printable(agent.version))"))
     for target in view.targets {
       list.append(.separator)
-      let slots = target.slots.map { ": \(target.used) of \($0) slot\($0 == 1 ? "" : "s") in use" } ?? ""
+      let slots = target.slots.map { $0 == 0 ? ": no slots" : ": \(target.used) of \($0) slot\($0 == 1 ? "" : "s") in use" } ?? ""
       list.append(.info("\(printable(target.name))\(slots)"))
       if target.running.isEmpty && target.queued.isEmpty { list.append(.info("Nothing runs or waits")) }
       for job in target.running + target.queued { list.append(.job(row(job, now: now))) }

@@ -19,6 +19,7 @@ import {
 import { starter } from "./launchd.ts";
 import { type Job, lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
+import { NO_SLOTS } from "./role.ts";
 import {
   awayNotes,
   cloudTargetNames,
@@ -147,9 +148,14 @@ export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): 
   };
 }
 
-/** Whether a job runs on this machine: nothing keeps it from it, and its targets have `local`. */
-export function runsHereNow(job: ProjectJob): boolean {
-  return job.blockers.length === 0 && job.targets.includes(LOCAL);
+/** Whether this machine runs jobs itself, as its targets say it: not with 0 slots. */
+export function runsJobsHere(known: readonly KnownTarget[]): boolean {
+  return known.find((k) => k.name === LOCAL)?.unavailable === undefined;
+}
+
+/** Whether a job runs on this machine (one that runs jobs: `here`): nothing keeps it from it, and it lists `local`. */
+export function runsHereNow(job: ProjectJob, here = true): boolean {
+  return here && job.blockers.length === 0 && job.targets.includes(LOCAL);
 }
 
 /** `towerline jobs [--json]`: the project's jobs, whether each runs here, and why not. */
@@ -174,7 +180,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const watch = typeof settings === "string" ? {} : (settings.watch ?? {});
   const maxJobs = typeof settings === "string" ? {} : (settings.routing.maxJobs ?? {});
   if (json) {
-    const listed = found.map((j) => ({ ...j, runsHere: runsHereNow(j) }));
+    const listed = found.map((j) => ({ ...j, runsHere: runsHereNow(j, runsJobsHere(known)) }));
     io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
   } else {
     for (const problem of problems) io.err(`towerline jobs: ${problem}\n`);
@@ -183,7 +189,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
         `towerline jobs: no jobs: a project's are the jobs of its workflows in ${WORKFLOWS_DIR} (GitHub Actions' syntax)\n`,
       );
     }
-    listJobs(found, io);
+    listJobs(found, io, runsJobsHere(known));
     for (const [name, keys] of Object.entries(sets)) io.out(`set ${name}: ${keys.join(", ")}\n`);
     for (const [branch, set] of Object.entries(watch)) {
       io.out(`watch ${branch}: its new commits run the set ${set} (while the agent runs)\n`);
@@ -197,10 +203,10 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
 }
 
 /** Jobs as `towerline jobs` lists them: one a line, its key padded, then whether it runs here, its needs and notes. */
-export function listJobs(found: readonly ProjectJob[], io: Io): void {
+export function listJobs(found: readonly ProjectJob[], io: Io, here = true): void {
   const width = Math.max(0, ...found.map((j) => j.key.length));
   for (const job of found) {
-    const local = job.targets.includes(LOCAL);
+    const local = here && job.targets.includes(LOCAL);
     const said = [
       job.blockers.length > 0
         ? `can't run here: ${job.blockers.join("; ")}`
@@ -1004,6 +1010,11 @@ function targetsOf(options: Options, routing: JobRouting): string[] {
   return options.on === undefined ? routing.targets : [options.on];
 }
 
+/** Where a command (`run:`) may go, of the targets it lists: only here, where its run is, when they have `local`. */
+function commandTargets(targets: string[]): string[] {
+  return targets.includes(LOCAL) ? [LOCAL] : targets;
+}
+
 /**
  * Says, as a blocker, where a job can't go against the agent's targets (this machine's slots when none runs): what
  * `run` checks before it queues anything, so a listing never says "runs here" of a job a run refuses. With no agent,
@@ -1013,9 +1024,10 @@ function targetsOf(options: Options, routing: JobRouting): string[] {
 export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<KnownTarget[]> {
   const known = await knownTargets(sys);
   for (const job of found) {
-    // A command (`run:`) runs only here, where its run is.
+    // A command whose targets don't have `local` is said as such by the listing.
     const here = job.run === undefined || job.targets.includes(LOCAL);
-    const problem = here ? placementProblem(job.key, job.targets, job.weight, known) : undefined;
+    const targets = job.run === undefined ? job.targets : commandTargets(job.targets);
+    const problem = here ? placementProblem(job.key, targets, job.weight, known) : undefined;
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length + 2));
     else if (job.run === undefined) job.notes.push(...awayNotes(job.targets, known));
   }
@@ -1042,7 +1054,12 @@ async function knownTargets(sys: System): Promise<KnownTarget[]> {
     const kind = cloudTargetKind(name);
     return kind === undefined ? [] : [{ name, systems: [...kind.systems] }];
   });
-  return [config === undefined ? { name: LOCAL } : { name: LOCAL, slots: config.slots }, ...cloud];
+  return [
+    config === undefined
+      ? { name: LOCAL }
+      : { name: LOCAL, slots: config.slots, ...(config.slots === 0 ? { unavailable: NO_SLOTS } : {}) },
+    ...cloud,
+  ];
 }
 
 /**
@@ -1070,7 +1087,8 @@ export async function misplacement(
   for (const text of roomNotes(found.settings.routing.maxJobs, known)) once(text);
   for (const key of keys) {
     const routing = jobRouting(found.settings.routing, key);
-    const targets = options.on === undefined ? routing.targets : [options.on];
+    const listed = targetsOf(options, routing);
+    const targets = found.command === undefined ? listed : commandTargets(listed);
     const problem = placementProblem(key, targets, options.weight ?? routing.weight, known);
     if (problem !== undefined) return problem;
     // A command runs only here, whatever else its targets list.

@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "file": "/Users/me/Library/Application Support/towerline/config.json",
+  "role": { "router": true, "runner": true },
   "slots": { "value": 3, "set": true, "running": 3 },
   "targets": { "value": ["github", "boat"], "set": true, "running": ["github"] },
   "keys": {

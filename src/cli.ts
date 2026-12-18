@@ -13,6 +13,7 @@ import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
+import { roleOf, roleText } from "./role.ts";
 import { cloudTargetNames, keysHere, LOCAL, TARGET_NAMES } from "./routing.ts";
 import { run } from "./run.ts";
 import { steps } from "./steps.ts";
@@ -326,6 +327,7 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
     io.out(
       `running: pid ${info.pid}, Towerline ${info.version} (API v${info.api}), ${info.running} running, ` +
         `${info.queued} waiting, ${info.slots} slot${info.slots === 1 ? "" : "s"}\n` +
+        `role: ${roleText(roleOf(info.slots))}\n` +
         `slots: ${slotsFrom(info)}\n` +
         targetsText(info, sys.env) +
         `socket: ${socket}\n`,
