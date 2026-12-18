@@ -93,9 +93,9 @@ export function routeDiagram() {
   const qx2 = 900;
   const y = 300;
   const projects = [
-    { name: "web", color: LINES[0], y: 120 },
-    { name: "api", color: LINES[1], y: 300 },
-    { name: "mobile · agent", color: LINES[2], y: 480 },
+    { name: "storefront", color: LINES[0], y: 120 },
+    { name: "mobile-app", color: LINES[1], y: 300 },
+    { name: "billing", color: LINES[2], y: 480 },
   ];
   const targets = [
     { name: "local", note: "this machine", color: BRANCHES[0], y: 75 },

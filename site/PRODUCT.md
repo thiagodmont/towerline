@@ -36,7 +36,7 @@ command or queues their pre-push checks with it, and sees the queue in the menu 
 
 ## Positioning
 
-One queue, any machine. Not another CI service: a local agent that owns one queue for all of a developer's projects
+Every project, one queue, any machine. Not another CI service: a local agent that owns one queue for all of a developer's projects
 and routes each job where it fits: this machine, GitHub's runners, or a Linux box on Instabox or Boat, chosen per job,
 with a second target for when the first is full. Not tied to GitHub Actions, and every job is in view wherever it runs. Workflows are written in GitHub Actions' syntax (`.towerline/workflows`), so an
 existing workflow is imported, not rewritten. Open source (MIT), general-purpose: no project, language, test runner

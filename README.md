@@ -1,8 +1,8 @@
 # Towerline
 
-**One queue, any machine.** Towerline sends each CI job where it fits: this machine, GitHub's runners, or a Linux box on
-Instabox or Boat. One project can use all of them at once; each result lands on the pull request, and the command line
-and the macOS menu bar show every job, wherever it runs.
+**Every project, one queue, any machine.** All your projects share one queue, and each CI job runs where it fits: this
+machine, GitHub's runners, or a Linux box on Instabox or Boat. Each result lands on its pull request, and the command
+line and the macOS menu bar show every project's jobs, wherever they run.
 
 [![Latest release](https://img.shields.io/github/v/release/thiagodmont/towerline?color=111111&label=release)](https://github.com/thiagodmont/towerline/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
