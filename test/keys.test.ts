@@ -79,10 +79,10 @@ describe("a target that can't run jobs", () => {
   it("says when its key is set here and the agent started without it", () => {
     const unset = away({ variable: "CI_BOAT_KEY", set: false });
     const env = { CI_BOAT_KEY: "k" };
-    expect(keysHere([unset], env, false)[0]?.unavailable).toBe(
+    expect(keysHere([unset], env, undefined)[0]?.unavailable).toBe(
       "it isn't signed in (`CI_BOAT_KEY` is set here, but the agent started without it: `towerline agent restart` gives it)",
     );
-    expect(keysHere([unset], env, true)[0]?.unavailable).toBe(
+    expect(keysHere([unset], env, "launchd")[0]?.unavailable).toBe(
       "it isn't signed in (`CI_BOAT_KEY` is set here, but launchd starts the agent, without it)",
     );
     // Nothing to add: not set here, the agent's already, a target with no key, or one that is ready.
@@ -93,7 +93,7 @@ describe("a target that can't run jobs", () => {
       [away(), env],
       [{ name: "boat", key: { variable: "CI_BOAT_KEY", set: false } }, env],
     ];
-    for (const [target, given] of same) expect(keysHere([target], given, false)).toEqual([target]);
+    for (const [target, given] of same) expect(keysHere([target], given, undefined)).toEqual([target]);
   });
 
   it("is warned of while another takes the job, and not when none does or it isn't turned on", () => {

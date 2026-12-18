@@ -32,9 +32,9 @@ How the agent was started decides which variables it has.
 
 | Started by | It gets |
 | ---------- | ------- |
-| You, with `towerline agent`, or a service you run (systemd with an environment file) | Its whole environment. |
+| You, with `towerline agent`, or a service manager of yours | Its whole environment. |
 | The CLI, on demand (any `run`, `history`, `dashboard`…) | Only `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`, `TOWERLINE_HOME`, and the provider key variables (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`, or those `keys` names) by name. Not the secrets a hook was given for its command, and not `TOWERLINE_TARGETS` or `GH_TOKEN`. |
-| launchd (`towerline agent install`, macOS) | launchd's own environment, plus `TOWERLINE_HOME` when it was set at install. No keys: sign the providers' CLIs in instead (`gh auth login`, `instabox login`, `boat login`). |
+| Its service (`towerline agent install`: launchd on macOS, systemd on Linux) | The service manager's own environment, with the `PATH` of the shell it was installed from, plus `TOWERLINE_HOME`, the folder it was installed for. No keys: sign the providers' CLIs in instead (`gh auth login`, `instabox login`, `boat login`), or on Linux [give the service a file of them](/docs/targets/keys#how-the-agent-gets-the-key). |
 
 For a lasting setting that every agent gets, use [config.json](/docs/reference/config-json) (`targets`, `keys`) rather than `TOWERLINE_TARGETS`. The jobs of a [watched branch](/docs/guides/watched-branches) run with the agent's environment, not a shell's: what they need goes in `env:` in towerline.yml.
 
@@ -88,6 +88,6 @@ Towerline sets these for itself. Don't set them.
 | Variable | Purpose |
 | -------- | ------- |
 | `TOWERLINE_DETACHED` | Tells the background run of `run --detach` where to say that its job was queued. |
-| `TOWERLINE_LAUNCHD` | `1` in the launchd service, so the agent knows launchd started it. |
+| `TOWERLINE_LAUNCHD`, `TOWERLINE_SYSTEMD` | `1` in the agent's service, so the agent knows which one started it. |
 | `TOWERLINE_HERE` | In the dispatcher's run on GitHub, tells a job it runs on `github`. |
 | `GITHUB_EVENT_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_ACTIONS` | Read by `towerline pull-request` in the dispatcher's run on GitHub. |

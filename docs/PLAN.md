@@ -59,8 +59,8 @@ why: whether anything ran there is unknown, so it is never asked again.
   (`~/Library/Application Support/towerline` on macOS, `$XDG_STATE_HOME/towerline` elsewhere): HTTP with JSON, its API
   versioned from the first release.
 - Its state is a SQLite file in the same folder: the jobs, their states and times, and where their logs are.
-- The CLI starts it when it isn't running. `towerline agent install` makes it a launchd service, so it starts with
-  the session.
+- The CLI starts it when it isn't running. `towerline agent install` makes it a service of launchd
+  (macOS) or systemd (Linux), so it starts by itself.
 - Started on demand, it gets only what it needs from the caller's environment (`HOME`, `PATH`, the locale and
   Towerline's own variables), not the secrets a hook was given for its command.
 - However it is started, it works from Towerline's own folder, not from the one it was started in: that one may be a git
@@ -69,7 +69,7 @@ why: whether anything ran there is unknown, so it is never asked again.
 - On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
   connected to the agent before it). When it stops, it does the same for the runs still connected to it.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
-  process ends. A second agent finds it held and leaves, without failing (so launchd doesn't restart it).
+  process ends. A second agent finds it held and leaves, without failing (so its service doesn't restart it).
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.
 - This machine's settings are in `config.json` in that folder, read when the agent starts (by hand, on demand or by
   launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file; with 0 it only routes), and
@@ -87,8 +87,8 @@ why: whether anything ran there is unknown, so it is never asked again.
 - **Leaving.** An agent leaves only once nothing runs or waits: it decides that and stops taking jobs in one step, so
   no job comes in that its stop would lose. A run that comes after is refused (503), and waits for the next agent.
   Asked to leave (`POST /v1/agent/stop`: `towerline agent restart`, `install`, `uninstall`), it drains: it takes no
-  new job, and the runs that come wait, while the jobs it has end. To be started again, it exits with 75: launchd
-  starts its service again on any exit but 0 (after a second: `ThrottleInterval`, 10 s by default, would keep the
+  new job, and the runs that come wait, while the jobs it has end. To be started again, it exits with 75: its
+  service starts it again on any exit but 0 (after a second: launchd's `ThrottleInterval`, 10 s by default, would keep the
   runs waiting); started on demand, the next run starts the next one.
 - **Upgrades.** A compiled agent watches its program (the path it is started again with, Homebrew's `opt` link for
   one) every 30 s. Once that changed and says another version (`--version`), the agent restarts into it when nothing
@@ -96,12 +96,20 @@ why: whether anything ran there is unknown, so it is never asked again.
   installed, or that macOS checks on its first start, runs a moment later), then left until it changes again (half
   copied, or not for this machine); the agent's log then says to run `towerline agent restart` once it runs.
   `towerline agent status` says when the agent is leaving, and when it is another version than the CLI.
-- **launchd's agent serves.** `towerline agent install` hands over first (the agent serving leaves once its jobs end;
+- **The service's agent serves.** `towerline agent install` hands over first (the agent serving leaves once its jobs end;
   the service's file is out of the way meanwhile, so a run that comes starts an agent of its own, not the service's,
-  which the bootout would stop), loads the service, and checks that the agent serving is launchd's (`AgentInfo.launchd`): one a run started in
+  which unloading it would stop), loads the service, and checks that the agent serving is the service's (`AgentInfo.service`): one a run started in
   between hands over too. A service whose agent doesn't answer is taken out again, and the one installed before put
-  back, checked the same way. Once installed, the CLI starts the agent through launchd (`launchctl kickstart`), so the
-  agent serving is the service's.
+  back, checked the same way. Once installed, the CLI starts the agent through its service (`launchctl kickstart`,
+  `systemctl --user start`), so the agent serving is the service's.
+- **What the service has.** One interface, `Manager` (`src/manager.ts`), with launchd's and systemd's own in a file each. The
+  service has the `PATH` of the shell it was installed from (its whole folders), as a manager's own is short and a
+  runner's jobs find their tools there; no other variable, as one may be a secret. systemd's is a unit of the user's with
+  no limit on how often it starts again (systemd gives up after five quick ones, launchd never does), and is stopped
+  by telling the agent first, then killing what is left. So is what an agent that crashed had started, even a process that
+  left its job's group: launchd leaves that one. Lingering keeps it running with nobody signed in: asked for at
+  install, and left on at uninstall, since other services may use it. Tried on 2026-12-18 on Debian 12 (arm64): killed
+  eight times in a row, restarted, upgraded, stopped as a job ran, and the machine restarted.
 
 ### The agent's API, v1
 
@@ -946,8 +954,8 @@ is seen, not missing. Asked on a runner, it says its router and itself, which is
 #### Running without anyone there
 
 A runner's agent starts by itself and comes back after a crash or an upgrade. `towerline agent install` does so on a Mac
-(launchd, at sign-in: a Mac runner signs in by itself and doesn't sleep) and, with this task, on Linux (a systemd user
-service, with lingering, so it runs with nobody signed in). Under another service manager, `towerline agent` runs in the
+(launchd, at sign-in: a Mac runner signs in by itself and doesn't sleep) and on Linux (a systemd user service, with
+lingering, so it runs with nobody signed in). Under another service manager, `towerline agent` runs in the
 foreground and stops on SIGTERM. Android works inside a Debian in Termux, and isn't officially supported.
 
 #### A push from a runner
@@ -968,7 +976,8 @@ than none.
 3. Seeing which machine ran a job: `ls`, a run's page and the queue on the dashboard, the status on the commit, the menu
    bar.
 4. Linux: `towerline agent install` with systemd. On both systems it keeps the `PATH` of the shell it is run in: a service
-   starts with a short one, and a runner's jobs find their tools there. Until then they get Homebrew's folders besides.
+   starts with a short one, and a runner's jobs find their tools there. They get Homebrew's folders besides, as a service
+   installed before has launchd's.
 5. A push from a runner, with its permission.
 
 ### Providers' keys, and what a machine says of its targets (TOW-40)
@@ -985,10 +994,10 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   isn't set. `config.json` names another variable: `{"keys": {"boat": "MY_BOAT_KEY"}}`. Its value is a variable's
   name (capitals, digits and `_`), never the key itself, which a config file would keep in the open: one that looks
   like a key is refused, without repeating it.
-- **The key is the agent's**: it reads it as it starts. An agent run as a service (`towerline agent` under systemd,
-  with an environment file) has its service's variables. One the CLI starts on demand is given only a short list of
-  its caller's variables (not the secrets a hook was given), and the keys' variables by name; one launchd starts has
-  none, so a Mac signs the CLIs in instead. A key set in a shell after the agent started reaches it with `towerline
+- **The key is the agent's**: it reads it as it starts. An agent under a service manager of the user's own has the
+  variables that one gives it. One the CLI starts on demand is given only a short list of
+  its caller's variables (not the secrets a hook was given), and the keys' variables by name; one its service starts has
+  none, so a Mac signs the CLIs in instead, and on Linux the user may give the service a file of them. A key set in a shell after the agent started reaches it with `towerline
   agent restart`; the CLI says so when it sees a key the agent lacks.
 - **Instabox's** goes to its CLI in its own variable (`INSTABOX_API_KEY`). **Boat's** goes over stdin to `boat login
   --key-stdin` (boat reads none from the environment), run in a home of the agent process's own (`boat/<pid>` in

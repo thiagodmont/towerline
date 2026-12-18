@@ -109,7 +109,7 @@ The menu bar shows how many jobs run and wait, each job's log, and a cancel. The
 
 ### Keep the agent running
 
-The agent starts on demand. On macOS, you can make it a launchd service that starts with your session:
+The agent starts on demand. You can make it a service instead (launchd on macOS, systemd on Linux), so it starts by itself and comes back after a crash or an upgrade:
 
 ```sh
 towerline agent install

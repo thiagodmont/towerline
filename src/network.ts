@@ -1,5 +1,6 @@
 import { networkInterfaces } from "node:os";
 import { type Certificate, keptCertificate } from "./certificate.ts";
+import { DEFAULT_PORT } from "./config.ts";
 import { Link, lineOf, type RouterFile, readRouter, routerSide } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
@@ -30,9 +31,6 @@ export interface RunnerWork {
   take(job: GivenJob): void;
   stop(): Promise<void>;
 }
-
-/** The port of an address that says none. */
-export const DEFAULT_PORT = 7433;
 
 /** This machine's first address on a network, for a line other machines can reach it by. */
 export function ownAddress(interfaces = networkInterfaces()): string | undefined {

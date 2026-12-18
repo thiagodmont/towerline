@@ -92,7 +92,7 @@ The agent notices the new version and restarts into it once nothing runs or wait
 <Accordion title="How do I uninstall it?">
 
 1. Stop the menu bar: `towerline menu --stop`.
-2. On macOS, remove the launchd service, if you installed it: `towerline agent uninstall`.
+2. Remove the agent's service, if you installed it: `towerline agent uninstall`.
 3. Stop an agent that is still running, once `towerline ls` shows nothing runs or waits (a stopped agent ends its running jobs as `lost`): `towerline agent status` shows its pid, then `kill <pid>`.
 4. Remove the binary: `brew uninstall towerline`, or delete the one you downloaded.
 5. Remove Towerline's folder: `~/Library/Application Support/towerline` on macOS, `$XDG_STATE_HOME/towerline` on Linux (`~/.local/state/towerline` when it is unset), or `TOWERLINE_HOME`.

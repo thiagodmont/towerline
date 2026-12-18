@@ -13,6 +13,10 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Your machines connect to each other.** On one, `towerline config set listen <its address>`, then `towerline
   machines add phone` prints a line to run on the other, which works once, for 15 minutes. The other connects, and opens
   no port of its own. Only TLS, with a certificate the first one makes and the other checks before it sends anything.
+- **`towerline agent install` works on Linux**, as a systemd service of your user: the agent starts with the machine, with
+  nobody signed in, and comes back after a crash or an upgrade. `agent status --json` says which service as `service`.
+- **The agent's service finds your tools.** On a Mac too, it keeps the `PATH` of the shell you run `towerline agent install`
+  in, and no other variable. One installed before has launchd's short `PATH` until you install it again.
 - **`towerline machines`, and the dashboard's Machines page, list them all**: which is the router and which are runners,
   each with its system, version, slots, what it runs, and whether it is connected. `--json` for scripts.
 - **An upgrade goes through when the folder the agent was started from is gone** (a deleted git worktree). The agent kept

@@ -29,9 +29,18 @@ The value is a variable's name (capital letters, digits and `_`), never the key 
 
 The agent reads its keys as it starts. Which variables it has depends on how it was started:
 
-- **As a service you run** (`towerline agent` under systemd, with an environment file): it has the service's variables, the keys among them. This is the setup for a server.
+- **Under a service manager of your own** (`towerline agent`, in the foreground): it has the variables that one gives it, the keys among them.
 - **Started on demand by the CLI**: it gets a short list of the caller's variables (`HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`) and the keys' variables by name. It never gets the other secrets a hook or a shell was given, and not `GH_TOKEN`.
-- **Started by launchd** (`towerline agent install`, on a Mac): it has none of your shell's variables. Sign the CLIs in instead.
+- **Started by its service** (`towerline agent install`): of your shell's variables it has `PATH` only, as it was when you installed it. On a Mac, sign the CLIs in instead. On Linux, give the service an environment file of your own, readable by you alone:
+
+  ```sh
+  mkdir -p ~/.config/systemd/user/towerline-agent.service.d
+  printf '[Service]\nEnvironmentFile=%%h/.config/towerline-keys\n' > ~/.config/systemd/user/towerline-agent.service.d/keys.conf
+  systemctl --user daemon-reload
+  towerline agent restart
+  ```
+
+  The file has a line for each key (`CI_BOAT_KEY=…`). Installing again keeps it.
 
 A key you set in a shell after the agent started reaches it with:
 

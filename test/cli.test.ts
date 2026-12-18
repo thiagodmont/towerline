@@ -145,7 +145,13 @@ describe("towerline agent", () => {
     expect(res.code).toBe(EXIT.error);
     expect(res.out).toBe(`not running (${paths(dir).socket})\nlaunchd: not installed (\`towerline agent install\`)\n`);
     res = await agentCall(sys, "status", "--json");
-    expect(JSON.parse(res.out)).toEqual({ running: false, socket: paths(dir).socket, launchd: false, agent: null });
+    expect(JSON.parse(res.out)).toEqual({
+      running: false,
+      socket: paths(dir).socket,
+      launchd: false,
+      service: null,
+      agent: null,
+    });
     running = startAgent({ dir, slots: 2 });
     res = await agentCall({ ...sys, platform: "linux" }, "status");
     expect(res.code).toBe(EXIT.ok);
@@ -312,10 +318,10 @@ describe("towerline agent", () => {
     expect(res.out).toContain("uninstalled");
   });
 
-  it("refuses to install a launchd service off macOS", async () => {
-    const { code, err } = await agentCall(machine("linux").sys, "install");
+  it("refuses to install a service where there is no manager of them it knows", async () => {
+    const { code, err } = await agentCall(machine("freebsd").sys, "install");
     expect(code).toBe(EXIT.error);
-    expect(err).toContain("which is macOS's");
+    expect(err).toContain("there is none Towerline knows on freebsd");
   });
 
   it("refuses an unknown command or option", async () => {

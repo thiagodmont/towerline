@@ -11,6 +11,9 @@ import { DISPATCHER } from "./settings.ts";
  */
 export const API = 1;
 
+/** What may start the agent by itself (`towerline agent install`). */
+export type ServiceName = "launchd" | "systemd";
+
 /** What `GET /v1/agent` says about the agent. */
 export interface AgentInfo {
   api: number;
@@ -37,6 +40,8 @@ export interface AgentInfo {
   queued: number;
   /** Whether its launchd service started it (`towerline agent install`). An agent from before 0.2.0 doesn't say. */
   launchd?: boolean;
+  /** The service that started it; none by a run or by hand. An agent from before 0.18.0 doesn't say. */
+  service?: ServiceName | null;
   /**
    * When it is leaving: it stops once nothing runs or waits (`Leaving`). Null while it isn't; an agent from before
    * 0.2.0 doesn't say, and never leaves on its own.

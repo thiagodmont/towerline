@@ -21,13 +21,13 @@ import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.
 import type { Value } from "./expressions.ts";
 import { githubContext, jobPlan, jobsOf, misplacement, queuesMore, runJobs } from "./jobs.ts";
 import { withoutKeys } from "./keys.ts";
-import { starter } from "./launchd.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import { isStepsResult } from "./remote.ts";
 import { HERE_VAR, LOCAL, machineOf, SET_NAME, TARGET_VAR } from "./routing.ts";
+import { starter } from "./service.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
 

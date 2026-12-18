@@ -1,7 +1,9 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { DEFAULT_PORT } from "./network.ts";
 import { ownFolder, type Paths } from "./paths.ts";
 import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
+
+/** The port of an address that says none. */
+export const DEFAULT_PORT = 7433;
 
 /** This machine's settings, from `config.json` in Towerline's folder, and where each came from. */
 export interface Config {

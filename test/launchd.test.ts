@@ -4,20 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { AgentClient } from "../src/client.ts";
-import {
-  install,
-  installed,
-  LABEL,
-  LAUNCHD_ENV,
-  marked,
-  plist,
-  plistPath,
-  serves,
-  starter,
-  Unsupported,
-  uninstall,
-} from "../src/launchd.ts";
+import { LABEL, LAUNCHD_ENV, plist, plistPath } from "../src/launchd.ts";
 import { paths } from "../src/paths.ts";
+import { install, installed, marked, serves, starter, Unsupported, uninstall } from "../src/service.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { fakeLaunchd, holdJob } from "./fixtures/launchd.ts";
 
@@ -91,11 +80,11 @@ describe("the launchd service", () => {
 
   it("is installed in the user's LaunchAgents and loaded into their session", async () => {
     const { sys, ran } = mac();
-    expect(installed(sys)).toBe(false);
+    expect(installed(sys)).toBeUndefined();
     expect(await install(sys, folder())).toContain("installed: the agent starts with your session");
     // launchd opens the agent's log there before starting it.
     expect(statSync(folder()).mode & 0o777).toBe(0o700);
-    expect(installed(sys)).toBe(true);
+    expect(installed(sys)).toBe("launchd");
     expect(plistPath(home)).toBe(join(home, "Library", "LaunchAgents", "dev.towerline.agent.plist"));
     expect(readFileSync(plistPath(home), "utf8")).toContain("<string>/opt/towerline/bin/towerline</string>");
     expect(readFileSync(plistPath(home), "utf8")).toContain(`<key>${LAUNCHD_ENV}</key>\n    <string>1</string>`);
@@ -434,11 +423,21 @@ describe("the launchd service", () => {
     expect(spawned).toEqual([]);
   });
 
-  it("is macOS's only", async () => {
+  it("keeps the PATH of the shell it is installed from, its whole folders once, and no other variable", async () => {
+    const { sys } = mac(0, { PATH: "/a b/bin:node_modules/.bin:/usr/bin:/a b/bin:", CI_BOAT_KEY: "k3y" });
+    await install(sys, folder());
+    const text = readFileSync(plistPath(home), "utf8");
+    expect(text).toContain("<key>PATH</key>\n    <string>/a b/bin:/usr/bin</string>");
+    expect(text).not.toContain("k3y");
+  });
+
+  it("is none on a system whose services Towerline doesn't know", async () => {
     const { sys } = mac();
-    const linux = { ...sys, platform: "linux" };
-    await expect(install(linux, folder())).rejects.toThrow(Unsupported);
-    await expect(uninstall(linux, folder())).rejects.toThrow("which is macOS's");
-    expect(installed(linux)).toBe(false);
+    const other = { ...sys, platform: "freebsd" };
+    await expect(install(other, folder())).rejects.toThrow(Unsupported);
+    await expect(install(other, folder())).rejects.toThrow("there is none Towerline knows on freebsd");
+    expect(await uninstall(other, folder())).toBe("not installed: nothing to do");
+    expect(installed(other)).toBeUndefined();
+    expect(serves(other, folder())).toBe(false);
   });
 });

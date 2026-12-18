@@ -8,7 +8,6 @@ import { configure } from "./configure.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { keyVars } from "./keys.ts";
-import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
 import { networkText } from "./network.ts";
@@ -17,6 +16,7 @@ import { pullRequest } from "./pulls.ts";
 import { roleOf, roleText } from "./role.ts";
 import { CLOUD_NAMES, cloudTargetNames, keysHere, LOCAL } from "./routing.ts";
 import { run } from "./run.ts";
+import { install, installed, managerOf, marked, serves, serviceOf, startedBy, starter, uninstall } from "./service.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
 import { CLOUD_TARGETS, type CloudTargetKind, cloudTargetKind } from "./targets.ts";
@@ -30,7 +30,7 @@ export interface Io {
 
 /**
  * Exit codes: 0 ok, 1 an error, 2 a mistake in how it was called. 75 (`EX_TEMPFAIL`) is the agent's when it stops to
- * be started again: launchd starts its service again on any exit but 0.
+ * be started again: its service starts it again on any exit but 0.
  */
 export const EXIT = { ok: 0, error: 1, usage: 2, restart: 75 } as const;
 
@@ -87,7 +87,7 @@ Usage:
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
   towerline agent restart                               restart the agent once its jobs end (new runs wait for
                                                         it): after a change to its cloud targets, for instance
-  towerline agent install | uninstall                   start the agent with your session, or stop (macOS)
+  towerline agent install | uninstall                   keep the agent running, as a service, or stop
   towerline menu [--stop]                               Towerline's icon in the menu bar: what runs and waits,
                                                         each job's log, cancel (macOS)
   towerline --version                                   this version
@@ -201,7 +201,7 @@ function targetsFrom(env: System["env"], dir: string): string {
 
 /**
  * `towerline agent`: serves the queue until this process is asked to stop, or the agent leaves (`Leaving`): exit code
- * 75 then when it is to be started again, so its launchd service is.
+ * 75 then when it is to be started again, so its service is.
  */
 async function serve(dir: string, io: Io, caller: System): Promise<number> {
   // Towerline's folder is its own from here: the one it was started from may be deleted (a worktree), and a program
@@ -221,7 +221,7 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
       targetsFrom: targetsFrom(sys.env, dir),
       self: sys.self,
       env: sys.env,
-      launchd: sys.env[LAUNCHD_ENV] === "1",
+      service: startedBy(sys.env),
       // The watched branches' new commits run as a `towerline run --detach` of this program.
       branches: { self: sys.self, env: sys.env },
       // A compiled binary is watched for an upgrade; Bun running the source isn't (it changes as it's worked on).
@@ -232,7 +232,7 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
   } catch (error) {
     forgetSignIns(paths(dir).boat, undefined, signIn);
     if (!(error instanceof AlreadyRunning)) throw error;
-    // Not a failure: the queue is served. launchd, too, leaves it there (it restarts the agent only on a failure).
+    // Not a failure: the queue is served. Its service, too, leaves it there (the agent is started again only on a failure).
     const info = await new AgentClient(paths(dir).socket).info();
     io.err(`towerline agent: already running${info === undefined ? "" : ` (pid ${info.pid})`}, on ${dir}\n`);
     return EXIT.ok;
@@ -255,7 +255,7 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
 
 /**
  * `towerline agent restart`: the agent leaves once its jobs end, taking no new one meanwhile, and the next is
- * started: by launchd when its service serves this folder, else here.
+ * started: by its service when it serves this folder, else here.
  */
 async function restart(dir: string, io: Io, sys: System): Promise<number> {
   const before = await stopAgent(new AgentClient(paths(dir).socket), {
@@ -284,7 +284,7 @@ function slotsFrom(info: AgentInfo): string {
  */
 function targetsText(info: AgentInfo, env: System["env"]): string {
   if (info.targets === undefined) return "";
-  const cloud = keysHere(info.targets, env, info.launchd === true).filter((t) => t.name !== LOCAL);
+  const cloud = keysHere(info.targets, env, serviceOf(info)).filter((t) => t.name !== LOCAL);
   const lines = cloud.map((t) => {
     if (t.unavailable !== undefined) return `target ${t.name}: can't run jobs now: ${t.unavailable}\n`;
     const by =
@@ -321,24 +321,27 @@ function versionText(info: AgentInfo): string | undefined {
   return `this is Towerline ${VERSION}, the agent ${info.version}: \`towerline agent restart\` starts this one`;
 }
 
-function launchdText(sys: System, dir: string, info: AgentInfo | undefined): string {
+function serviceText(sys: System, dir: string, info: AgentInfo | undefined): string {
   if (!installed(sys)) return "not installed (`towerline agent install`)";
-  // Its agent can't tell it was launchd's, and an upgrade doesn't change the service: installing again does.
+  // Its agent can't tell it was the service's, and an upgrade doesn't change the service: installing again does.
   if (!marked(sys)) return "installed by Towerline 0.1.0: `towerline agent install` again, to update it";
   if (!serves(sys, dir)) return "installed for another Towerline folder, not this one (`towerline agent install` here)";
   if (info === undefined || info.launchd === undefined) return "installed";
-  return info.launchd
+  const name = installed(sys);
+  return serviceOf(info) === name
     ? "installed, and serving"
-    : "installed, but the agent serving was started by a run (`towerline agent restart` hands over to launchd's)";
+    : `installed, but the agent serving was started by a run (\`towerline agent restart\` hands over to ${name}'s)`;
 }
 
 /** `towerline agent status`: whether an agent answers, and what it says. Exit code 1 when none does. */
 async function status(dir: string, json: boolean, io: Io, sys: System): Promise<number> {
   const socket = paths(dir).socket;
   const info = await new AgentClient(socket).info();
-  const launchd = installed(sys);
+  const service = installed(sys) ?? null;
   if (json) {
-    io.out(`${JSON.stringify({ running: info !== undefined, socket, launchd, agent: info ?? null })}\n`);
+    io.out(
+      `${JSON.stringify({ running: info !== undefined, socket, launchd: service === "launchd", service, agent: info ?? null })}\n`,
+    );
   } else if (info === undefined) {
     io.out(`not running (${socket})\n`);
   } else {
@@ -356,8 +359,8 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
     const version = versionText(info);
     if (version !== undefined) io.out(`${version}\n`);
   }
-  if (!json && sys.platform === "darwin") {
-    io.out(`launchd: ${launchdText(sys, dir, info)}\n`);
-  }
+  // On Linux only once it is installed: not every machine there has systemd.
+  const manager = managerOf(sys)?.name;
+  if (!json && (manager === "launchd" || service !== null)) io.out(`${manager}: ${serviceText(sys, dir, info)}\n`);
   return info === undefined ? EXIT.error : EXIT.ok;
 }
