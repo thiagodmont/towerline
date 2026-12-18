@@ -7,30 +7,26 @@ import { repoUrl } from "@/lib/shared";
 export const metadata: Metadata = {
   title: "Why Towerline exists",
   description:
-    "Local CI is fast and free until several projects or coding agents run it at once, and cloud CI minutes run out. Why Towerline puts every job in one queue.",
+    "GitHub Actions minutes ran out, so the checks moved to a pre-push hook, and then several projects jammed one laptop. Why Towerline coordinates local and cloud CI in one queue.",
   alternates: { canonical: "/why" },
 };
 
 const PRINCIPLES: { title: string; body: ReactNode }[] = [
   {
     title: "Local first",
-    body: "The machine you already have runs a job when it has room. The cloud is for overflow, for when minutes run out, and for what this machine can't do.",
+    body: "The machine you already have runs a job when it has room. The cloud is for overflow, and for what this machine can't do.",
   },
   {
     title: "One queue",
-    body: "Every project and every agent on a machine takes turns in the same queue, instead of starting at once and slowing each other down until they fail.",
+    body: "Every project and every coding agent takes turns, instead of starting at once and failing each other.",
+  },
+  {
+    title: "Always in view",
+    body: "What runs, what waits and why, in a terminal, the menu bar or the browser, with how long it usually takes.",
   },
   {
     title: "Nothing built in",
-    body: "A project's jobs come from its own configuration. No project, language, test runner or provider is part of the core: each target and code host sits behind one interface, so another can be added.",
-  },
-  {
-    title: "Show what's happening",
-    body: "What runs, what waits and why is always one command or one glance at the menu bar away, with how long it usually takes.",
-  },
-  {
-    title: "Push first, check after",
-    body: "You keep working while your checks run. They report on the pull request, where a reviewer looks for them anyway.",
+    body: "A project's jobs come from its own configuration. Each provider sits behind one interface, so more can be added.",
   },
 ];
 
@@ -46,55 +42,52 @@ export default function WhyPage() {
           Why Towerline exists
         </h1>
         <p className="mt-8 max-w-[60ch] text-xl leading-relaxed">
-          Towerline started with one laptop, several projects, and a pre-push hook that kept failing for no reason that
-          had anything to do with the code being pushed.
+          Towerline started with private repositories, GitHub Actions minutes that ran out before the month did, and a
+          laptop that had to take over.
         </p>
 
-        <Part title="Local CI is fast and free, until it isn't">
+        <Part title="First, the minutes ran out">
           <p>
-            Running a project's checks on your own machine before a push is the fastest feedback you can get, and it
-            costs nothing. So you do it for every project, and so do the coding agents working beside you, each in its
-            own worktree.
+            Actions minutes for private repositories are billed. We cut them every way we could: only the jobs a change
+            touches, caches that survive a dependency bump, no run after a merge. The budget still ran out, and CI
+            failed on every pull request.
           </p>
-          <p>Nothing coordinates them. On a 12-core laptop, this is what it looked like:</p>
+          <p>
+            So the checks moved to a pre-push hook, on the laptop: the fastest feedback there is, and free. It worked,
+            for one project at a time.
+          </p>
+        </Part>
+
+        <Part title="Then the laptop ran out">
+          <p>
+            Every project got the same hook, and the coding agents working beside it pushed too. Nothing coordinated
+            them. On a 12-core laptop:
+          </p>
           <ol className="list-decimal space-y-3 pl-6 marker:font-bold">
-            <li>
-              A pre-push hook takes about 13 minutes on a quiet machine: browser tests, API fuzzing, a database in a
-              container.
-            </li>
-            <li>Another project's test suite starts on every core.</li>
-            <li>The load goes past 20. The slowest steps take six times as long, and the browser tests time out.</li>
-            <li>The push fails. Nothing was wrong with the code.</li>
+            <li>A pre-push hook that takes 13 minutes on a quiet machine starts its browser tests.</li>
+            <li>Another project's test suite starts on every core. The load passes 20.</li>
+            <li>The slowest steps take six times as long, the browser tests time out, and the push fails.</li>
           </ol>
           <p>
-            Checking the load before starting doesn't help: the other run can start a second later. What's missing is a
-            queue: a heavy run waits its turn instead of colliding.
+            Nothing was wrong with the code, and checking the load first doesn't help: the other run can start a second
+            later. What was missing is a queue.
           </p>
         </Part>
 
-        <Part title="Cloud CI runs out">
+        <Part title="Coordinate local and cloud">
           <p>
-            Moving everything to a hosted CI service trades the collisions for a bill and a wait. Minutes cost money,
-            free tiers run out, and when they do, CI stops.
+            Towerline is one queue for every project's CI jobs. A job waits for a slot, then runs on the first of its
+            targets with room: this machine first, then GitHub's machines or a fresh Linux box on Instabox or Boat, in
+            the order you choose. Its result posts on the pull request.
           </p>
           <p>
-            So the queue also needs somewhere else to send a job: GitHub's machines, or a fresh Linux box on Instabox or
-            Boat, when this machine is busy or when a job asks for it. You choose which providers a job may use and in
-            what order, so when GitHub's minutes run out, its jobs can go to Instabox or Boat instead.
-          </p>
-        </Part>
-
-        <Part title="What Towerline does">
-          <p>
-            Towerline is one queue for every project's CI jobs on a machine. A job is a command, or a job of a workflow
-            written in GitHub Actions' syntax. It waits for a slot, then runs on the first of its targets with room:
-            this machine first, then the cloud providers you turned on. Its result posts on the commit and its pull
-            request. The command line, the menu bar and a local dashboard show what runs and waits, and its history says
-            what cost you time.
+            That buys two things. <strong>Cost:</strong> the free machine does what it has room for, and cloud minutes
+            go to the jobs it can't take or that you send there. <strong>Visibility:</strong> the command line, the menu
+            bar and a local dashboard show what runs, what waits and for what, and the history says what cost you time.
           </p>
           <p>
-            It is not a hosted CI service. It runs on your machine, as a small agent, and sends jobs only to the
-            providers you configure. It's open source under the MIT license.
+            It is not a hosted CI service: a small agent on your machine owns the queue. It's open source under the MIT
+            license.
           </p>
         </Part>
 
@@ -112,9 +105,9 @@ export default function WhyPage() {
         <Part title="Put it in your project">
           <p>
             Start small: put <code className="bg-wash px-1.5 font-mono text-[0.88em]">towerline run --</code> in front
-            of your heaviest command, and it takes turns. When that works, describe the project's jobs in{" "}
-            <code className="bg-wash px-1.5 font-mono text-[0.88em]">.towerline/towerline.yml</code>, queue them from
-            your pre-push hook, and let them report on your pull requests.
+            of your heaviest command, and it takes turns. Then describe the project's jobs in{" "}
+            <code className="bg-wash px-1.5 font-mono text-[0.88em]">.towerline/towerline.yml</code> and queue them from
+            your pre-push hook.
           </p>
           <InstallCommand className="mt-8" />
           <div className="mt-6 flex flex-wrap gap-x-8 gap-y-2 text-lg font-semibold">

@@ -16,14 +16,15 @@ the macOS menu bar show what runs and waits.
 
 ## Why
 
-Running checks on your own machine before a push is fast and free, until several projects, or several coding agents,
-do it at once. Nothing coordinates them: on a 12-core laptop, a 13-minute pre-push hook meets another project's test
-suite on every core, the load passes 20, the slowest steps take six times as long, and the browser tests time out. And
-when a CI provider's minutes run out, CI stops.
+GitHub Actions minutes for private repositories ran out, so the checks moved to a pre-push hook on the laptop: fast and
+free, for one project at a time. Then several projects and coding agents pushed at once: on a 12-core laptop, a
+13-minute pre-push hook met another project's test suite on every core, the browser tests timed out, and pushes failed
+with nothing wrong in the code.
 
-Towerline gives every job one queue, and a list of places it may run, in order: this machine first, a cloud provider
-when it's busy or when the job asks for it. It is not a hosted CI service: a small agent on your machine owns the
-queue, and sends a job only to the places its settings list.
+Towerline coordinates local and cloud in one queue. Each job lists the places it may run, in order: this machine first,
+a cloud provider when it's busy or when the job asks for it. Cloud minutes go to what your machine can't take, and the
+command line and the menu bar show what runs and waits. It is not a hosted CI service: a small agent on your machine
+owns the queue. [Why Towerline exists](https://towerline.dev/why).
 
 ## Install
 
@@ -90,8 +91,8 @@ Towerline's own setup as the example ([`.towerline/towerline.yml`](.towerline/to
 | `instabox` | A new [Instabox](https://instabox.sh) Linux box per job, deleted when it ends.                     | [Instabox](https://towerline.dev/docs/targets/instabox)              |
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job, with none of your stored secrets.                | [Boat](https://towerline.dev/docs/targets/boat)                      |
 
-A job lists its targets in order, and the first with room takes it; with no list (in the job or `defaults:`), it runs here. `github` is on by
-default, Instabox and Boat once a machine turns them on. [Targets and routing](https://towerline.dev/docs/targets).
+A job lists its targets in order, and the first with room takes it; with no list (in the job or `defaults:`), it runs
+here. `github` is on by default, Instabox and Boat once a machine turns them on, and more providers are coming. [Targets and routing](https://towerline.dev/docs/targets).
 
 ## Status
 
