@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
-import { BadChange, changeConfig, readConfig } from "./config.ts";
+import { changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { type ConfigView, configView } from "./configure.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
@@ -28,9 +28,6 @@ export class AlreadyRunning extends Error {
     this.name = "AlreadyRunning";
   }
 }
-
-/** Fewer slots than a waiting job needs: the change isn't made. */
-class Stranded extends Error {}
 
 export interface AgentOptions {
   /** Towerline's folder (`folder()`). */
@@ -344,6 +341,8 @@ export function startAgent({
             const live = queue.list("queued", "running");
             return lsView(info(), live, { usual: usualOf(queue, live, now) }, now);
           },
+          settings: () => ({ config: configView(p, info()), targets: queue.targets() }),
+          configure,
         },
         { port: dashboardPort },
       );
@@ -545,8 +544,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     try {
       return json(200, ctx.configure(await body(req)));
     } catch (error) {
-      if (error instanceof BadChange) return json(400, { error: error.message });
-      return json(error instanceof Stranded ? 409 : 500, { error: (error as Error).message });
+      return json(changeStatus(error), { error: (error as Error).message });
     }
   }
   if (path === "/v1/dashboard") {

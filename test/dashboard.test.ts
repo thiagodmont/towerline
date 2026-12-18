@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
+import { changeConfig, Stranded } from "../src/config.ts";
+import { configView } from "../src/configure.ts";
 import {
   Access,
   type DashboardSource,
@@ -15,6 +17,7 @@ import {
 } from "../src/dashboard.ts";
 import type { Job, JobState } from "../src/model.ts";
 import { ticks } from "../src/pages.ts";
+import { paths } from "../src/paths.ts";
 import { lsView } from "../src/views.ts";
 import { history, historyAt, info, passed } from "./fixtures/jobs.ts";
 
@@ -35,6 +38,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function source(jobs: readonly Job[] = history): DashboardSource {
   const live = (...states: JobState[]) => jobs.filter((job) => states.includes(job.state));
   return {
+    settings: () => {
+      throw new Error("no settings here");
+    },
+    configure: () => {
+      throw new Error("no settings here");
+    },
     queue: {
       get: (id) => jobs.find((job) => job.id === id),
       list: live,
@@ -134,10 +143,65 @@ describe("the dashboard's server", () => {
     expect((await serve(ask("/", { host: `localhost:${PORT}` }), source(), ACCESS, PORT)).status).toBe(200);
   });
 
-  it("only reads", async () => {
+  it("only reads, but for its settings", async () => {
     const res = await serve(ask("/api/runs", { method: "POST" }), source(), ACCESS, PORT);
     expect(res.status).toBe(405);
     expect(res.headers.get("allow")).toBe("GET");
+    const put = await serve(ask("/api/settings", { method: "PUT" }), source(), ACCESS, PORT);
+    expect([put.status, put.headers.get("allow")]).toEqual([405, "GET, POST"]);
+  });
+
+  describe("its settings", () => {
+    const at = `http://127.0.0.1:${PORT}`;
+    /** A source whose settings are a real `config.json`, for an agent with one slot. */
+    const settings = (): DashboardSource => ({
+      ...source(),
+      settings: () => ({ config: configView(paths(dir), info), targets: [] }),
+      configure: (change) => {
+        changeConfig(paths(dir), change).write();
+        return configView(paths(dir), info);
+      },
+    });
+    const post = (body: string, init: Parameters<typeof ask>[1] = {}) =>
+      serve(ask("/api/settings", { method: "POST", body, headers: { origin: at }, ...init }), settings(), ACCESS, PORT);
+
+    it("are a page, and are changed with its key, answering with the page as it is then", async () => {
+      const before = await (await serve(ask("/api/settings"), settings(), ACCESS, PORT)).text();
+      expect(before).toContain('name="slots" value="1"');
+      const res = await post('{"slots": 3}');
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('name="slots" value="3"');
+      expect(JSON.parse(readFileSync(paths(dir).config, "utf8"))).toEqual({ slots: 3 });
+    });
+
+    it("aren't changed without the key, nor from another site's page, nor by one that says no origin", async () => {
+      expect((await post('{"slots": 3}', { key: null })).status).toBe(401);
+      for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"]) {
+        expect((await post('{"slots": 3}', { headers: { origin } })).status).toBe(403);
+      }
+      expect((await post('{"slots": 3}', { headers: {} })).status).toBe(403);
+      expect((await post('{"slots": 3}', { host: "evil.example" })).status).toBe(403);
+      expect(existsSync(paths(dir).config)).toBe(false);
+    });
+
+    it("say why a change isn't made, and that the file is wrong", async () => {
+      const said = async (res: Response) => [res.status, await res.text()] as const;
+      expect(await said(await post("{"))).toEqual([400, "a change is JSON"]);
+      expect((await said(await post('{"slots": 0}')))[1]).toContain("`slots` is a whole number, at least 1");
+      const waits: DashboardSource = {
+        ...settings(),
+        configure: () => {
+          throw new Stranded("a job waits");
+        },
+      };
+      const request = ask("/api/settings", { method: "POST", body: "{}", headers: { origin: at } });
+      expect(await said(await serve(request, waits, ACCESS, PORT))).toEqual([409, "a job waits"]);
+      writeFileSync(paths(dir).config, '{"slot": 2}');
+      expect((await post('{"slots": 3}')).status).toBe(500);
+      const page = await (await serve(ask("/api/settings"), settings(), ACCESS, PORT)).text();
+      expect(page).toContain("a setting Towerline doesn&#39;t know: <code>slot</code>");
+      expect(page).not.toContain("<form");
+    });
   });
 
   it("serves its page, script and style to anyone at its address, with a strict policy", async () => {

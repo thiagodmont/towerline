@@ -67,7 +67,7 @@ Ask it:
 towerline agent status   # exits with 1 when no agent runs
 ```
 
-You don't need to start it: `towerline run` starts one when none runs. To restart it, after a change to `config.json` for instance:
+You don't need to start it: `towerline run` starts one when none runs. To restart it, after a change to its cloud targets for instance:
 
 ```sh
 towerline agent restart   # restarts it once its jobs end; new runs wait for it
@@ -106,7 +106,7 @@ In a project, remove `.towerline/` and the hook, and `git config --unset core.ho
 
 Run `towerline ls`. For a waiting job, it says whether it waits for a slot or for a lock, and which job holds or reserved it.
 
-- **A slot**: other jobs are ahead of it. Let them end, cancel one (`towerline cancel <job>`), or give the machine more slots (`{"slots": 2}` in `config.json`, then `towerline agent restart`).
+- **A slot**: other jobs are ahead of it. Let them end, cancel one (`towerline cancel <job>`), or give the machine more slots (`towerline config set slots 2`).
 - **A lock**: a running job holds a lock it names, or an earlier waiting job reserved it. More slots don't help: it starts once that job ends.
 - **A cloud target**: the project's `max_jobs` there, or the provider's own limit (an Instabox or Boat plan's boxes), may be full.
 

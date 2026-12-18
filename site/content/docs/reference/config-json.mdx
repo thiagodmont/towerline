@@ -53,7 +53,13 @@ See [Slots and locks](/docs/guides/slots-and-locks) for choosing a slot count, [
 
 ## After a change
 
-The agent reads `config.json` once, when it starts. After you edit it, restart the agent:
+The easiest way to change a setting is [`towerline config`](/docs/reference/cli#config), or the dashboard's Settings page: both check the change, and the agent that runs takes new slots at once.
+
+```sh
+towerline config set slots 3
+```
+
+The agent reads the file itself only when it starts. After you edit it by hand, or change `targets` or `keys`, restart the agent:
 
 ```sh
 towerline agent restart

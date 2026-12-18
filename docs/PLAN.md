@@ -69,8 +69,16 @@ why: whether anything ran there is unknown, so it is never asked again.
 - This machine's settings are in `config.json` in that folder, read when the agent starts (by hand, on demand or by
   launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file), and `"targets": ["github",
   "instabox"]` names its cloud targets (`TOWERLINE_TARGETS` first, `github` when neither says). A file the agent can't follow (not
-  JSON, a setting it doesn't know, a wrong value) and it doesn't start, saying why. A change needs the agent restarted
-  (`towerline agent restart`). `towerline agent status` says where the count came from.
+  JSON, a setting it doesn't know, a wrong value) and it doesn't start, saying why. `towerline agent status` says where
+  the count came from.
+- **Changing them** (TOW-45): `towerline config set` and the dashboard's Settings page make one change the same way. The
+  agent that runs makes it (`POST /v1/config`); with none, or one from before it, the CLI does. The whole file is
+  checked as the agent reads it, then put in place in one step; one that is wrong already is never written over. The
+  agent takes new slots at once: more start what waits, fewer let what runs go on. Fewer than a waiting job needs, with
+  no other target to take it, are refused, saying the job: it would never start. The targets and their keys are made as
+  the agent starts, so a change to them, or to the file by hand, needs `towerline agent restart`, which is said. The
+  agent leaves its providers' keys out of the environment of the runs it starts, by the names it started with: the file
+  may name others by then.
 - **Leaving.** An agent leaves only once nothing runs or waits: it decides that and stops taking jobs in one step, so
   no job comes in that its stop would lose. A run that comes after is refused (503), and waits for the next agent.
   Asked to leave (`POST /v1/agent/stop`: `towerline agent restart`, `install`, `uninstall`), it drains: it takes no
@@ -109,6 +117,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
 | `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                         |
 | `GET /v1/jobs/{id}/log`      | its log's end, or from byte `?from=N`; headers `x-log-from`, `x-log-next`, `x-log-done`         |
+| `POST /v1/config`            | change this machine's settings: `{"slots": 3, "keys": {"boat": null}}`, null for the default    |
 | `POST /v1/dashboard`         | start the dashboard (once); its address with its key (`url`), and with a new ticket (`open`)    |
 
 The stream of `POST /v1/jobs` says `queued` (with the jobs ahead, and the lock it waits for), `waiting` when those
@@ -859,6 +868,7 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |
+| `towerline config [--json]` / `config set\|unset …`        | this machine's settings, and a change to one         |
 | `towerline menu [--stop]`                                  | Towerline's icon in the macOS menu bar               |
 | `towerline dashboard [--no-open] [--no-start]`             | the dashboard, in the browser                        |
 
@@ -894,7 +904,8 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   then, and the pages that had it must be opened again. `towerline dashboard` never opens the browser with the key. The
   page itself, its script and style need no key; what the agent keeps does. The agent answers only requests for its own
   address (the `Host` 127.0.0.1 or localhost and its port: no other site's name that resolves here), and only reads
-  (GET): it starts, ends and cancels nothing, and has no route of the socket's. Its answers allow no script but its own,
+  (GET), but for this machine's settings: it starts, ends and cancels nothing, and has no route of the socket's. A change
+  to the settings (`POST /api/settings`) takes the key and this page's own `Origin`. Its answers allow no script but its own,
   no frame, no referrer, nothing kept.
 - **Pages made by the agent.** Each page is HTML the agent makes from the same views as the CLI's `--json` (history,
   `ls`, `status`): every value escaped there (a project, a branch, a command are anyone's text), put in place by the
@@ -935,6 +946,10 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, with the
   runs it counts, by branch and time, each leading to its page, and the `towerline history` command), then those that
   didn't.
+- **Settings**: `towerline config` as a page: the slots, the cloud targets with how each is, and the variable each
+  provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its own, and says under
+  it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard
+  is the agent's, and would go with it; it says the command.
 - **Later**, with cloud targets: what they cost, by target and project, and what a job would cost there.
 
 ## The menu bar

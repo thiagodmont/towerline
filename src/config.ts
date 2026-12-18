@@ -105,7 +105,25 @@ export interface ConfigChange {
 }
 
 /** A change that can't be made, as asked: nothing was written. */
-export class BadChange extends Error {}
+export class BadChange extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BadChange";
+  }
+}
+
+/** Fewer slots than a waiting job needs: the change isn't made. */
+export class Stranded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "Stranded";
+  }
+}
+
+/** The HTTP status that says a change failed so: as asked, for a job that waits, or here (the file). */
+export function changeStatus(error: unknown): 400 | 409 | 500 {
+  return error instanceof BadChange ? 400 : error instanceof Stranded ? 409 : 500;
+}
 
 /**
  * The settings `config.json` would have with `change`, checked as the agent checks them, and the function that writes

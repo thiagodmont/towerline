@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
+import { changeStatus } from "./config.ts";
+import type { ConfigView } from "./configure.ts";
 import { asks, choicesOf, type Made, pushOf, withPulls } from "./filter.ts";
 import {
   ended,
@@ -27,9 +29,12 @@ import {
   runPage,
   runsPage,
   STATE_CHOICES,
+  settingsPage,
   signalsPage,
+  wrongSettingsPage,
 } from "./pages.ts";
 import type { Queue } from "./queue.ts";
+import { type KnownTarget, LOCAL } from "./routing.ts";
 import { lockWaits } from "./scheduler.ts";
 import { signalsView } from "./signals.ts";
 import { type LsView, NO_LOG, statusView } from "./views.ts";
@@ -44,7 +49,8 @@ import style from "./web/style.css" with { type: "text" };
 /*
  * The dashboard: pages of what the agent keeps, served on 127.0.0.1 only, behind a key (docs/PLAN.md › The
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
- * opens it for listens on no port. It only reads: it starts, ends and cancels nothing.
+ * opens it for listens on no port. It starts, ends and cancels nothing: it only reads, but for this machine's settings
+ * (`POST /api/settings`), changed with its key and from its own page.
  */
 
 /** What the dashboard reads: the agent's queue, what runs and waits as `ls` says it, and where logs are. */
@@ -52,6 +58,10 @@ export interface DashboardSource {
   queue: Pick<Queue, "get" | "list" | "history">;
   /** What runs and waits now, with each job's usual time and when a waiting one starts (`ls --json`). */
   ls(now: number): LsView;
+  /** This machine's settings, and the agent's targets. Throws when `config.json` is wrong. */
+  settings(): { config: ConfigView; targets: readonly KnownTarget[] };
+  /** Changes `config.json` (`changeConfig`), or throws why it can't be. */
+  configure(change: unknown): ConfigView;
   /** The logs folder: a job's log is served only from there. */
   logs: string | undefined;
   now?: () => number;
@@ -186,9 +196,13 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   // Only for this address: a page of another site's name that resolves here (DNS rebinding) is refused.
   const host = req.headers.get("host");
   if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return text(403, "not this address");
-  if (req.method !== "GET" && req.method !== "HEAD")
-    return text(405, "the dashboard only reads", undefined, { allow: "GET" });
   const url = new URL(req.url);
+  const settings = url.pathname === "/api/settings";
+  const changes = settings && req.method === "POST";
+  if (req.method !== "GET" && req.method !== "HEAD" && !changes)
+    return text(405, "the dashboard only reads, but for its settings", undefined, {
+      allow: settings ? "GET, POST" : "GET",
+    });
   const file = FILES[url.pathname];
   if (file !== undefined) return text(200, file[0], file[1]);
   const font = FONTS[url.pathname];
@@ -205,6 +219,12 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   if (!access.keyed(req))
     return text(401, "this page's key is not the agent's: open it again with `towerline dashboard`");
   const now = (source.now ?? Date.now)();
+  if (changes) {
+    // From this page alone: a browser says whose page asks, and another's hasn't the key either.
+    if (req.headers.get("origin") !== `http://${host}`) return text(403, "not from this page");
+    return change(await req.text(), source, now);
+  }
+  if (settings) return page(settingsOf(source, now));
   if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now));
   if (url.pathname === "/api/queue") return page(queue(url.searchParams, source, now));
   if (url.pathname === "/api/performance") return page(performance(url.searchParams, source, now));
@@ -428,6 +448,33 @@ function signals(query: URLSearchParams, source: DashboardSource, now: number): 
   });
   const byId = new Map(jobs.map((job) => [job.id, job]));
   return signalsPage(view, filter, projectsOf(jobs), byId, clockOf(now, source.timeZone)).text;
+}
+
+/** This machine's settings, or why `config.json` can't be followed. */
+function settingsOf(source: DashboardSource, now: number): string {
+  try {
+    const { config, targets } = source.settings();
+    const local = source.ls(now).targets.find((t) => t.name === LOCAL);
+    return settingsPage(config, targets, local?.used ?? 0).text;
+  } catch (error) {
+    return wrongSettingsPage((error as Error).message).text;
+  }
+}
+
+/** Changes the settings as the page asks: the page with them changed, or why they weren't, in words. */
+function change(body: string, source: DashboardSource, now: number): Response {
+  let asked: unknown;
+  try {
+    asked = JSON.parse(body);
+  } catch {
+    return text(400, "a change is JSON");
+  }
+  try {
+    source.configure(asked);
+  } catch (error) {
+    return text(changeStatus(error), (error as Error).message);
+  }
+  return page(settingsOf(source, now));
 }
 
 function runOf(kept: Job, source: DashboardSource, now: number): string {

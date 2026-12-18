@@ -31,12 +31,15 @@ On a machine with no browser, put an API key in `CI_BOAT_KEY` instead. Make one 
 
 ### Turn it on for this machine
 
-```json title="config.json"
-{ "targets": ["github", "boat"] }
+```sh
+towerline config set targets github,boat
+towerline agent restart
 ```
 
-```sh
-towerline agent restart
+That writes `config.json`:
+
+```json title="config.json"
+{ "targets": ["github", "boat"] }
 ```
 
 `TOWERLINE_TARGETS=github,boat` in the agent's own environment does the same and comes first, for an agent you start yourself (`towerline agent`).

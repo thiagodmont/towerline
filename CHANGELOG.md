@@ -2,6 +2,22 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+This machine's settings without looking for their file: a command, and a page of the dashboard.
+
+- `towerline config` says this machine's settings (its slots, its cloud targets, the variables its providers' keys are
+  in) and what the agent runs with; `towerline config set slots 3` changes one, `towerline config unset slots` puts it
+  back to its default. `--json` for scripts. A change is checked first, and `config.json` is written whole or not at all.
+- The slots are taken by the agent that runs, at once: no restart. Fewer than a waiting job needs is refused, saying
+  which job. The cloud targets and the keys' variables still need `towerline agent restart`, and the command says so.
+- The dashboard has a Settings page, which shows the same settings and changes them. It is the one thing the dashboard
+  changes: with its key, and from its own page only.
+- `towerline agent status --json` says where the cloud targets' names came from (`targetsFrom`).
+- A run of a watched branch never gets a provider's API key from the agent's environment, even when `config.json` names
+  another variable for it while the agent runs.
+- The dashboard no longer goes back to a filter that was being typed when its page is left.
+
 ## 0.14.0
 
 The dashboard, redesigned: towerline.dev's design, and filters to find the runs of a branch, a pull request or a job.

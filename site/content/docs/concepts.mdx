@@ -31,7 +31,7 @@ A job waits as `queued`, runs as `running`, and ends in one of four states. `los
 - **One per user and machine.** It serves the queue over a Unix socket in Towerline's folder, and keeps its state in a SQLite file there: the jobs, their states and times, and where their logs are.
 - **Started on demand.** `towerline run` starts it when none runs, as do `history`, `dashboard` and the other commands that need it; `towerline ls` and the menu bar don't. It gets only what it needs from the caller's environment (`HOME`, `PATH`, the locale and Towerline's own variables), not the secrets a hook gave its command.
 - **Or as a service.** On macOS, `towerline agent install` makes it a launchd service that starts with your session.
-- **Its settings** are in `config.json` in Towerline's folder, read when it starts. After a change, run `towerline agent restart`: it restarts once its jobs end.
+- **Its settings** are in `config.json` in Towerline's folder. `towerline config` shows and changes them. New slots are taken at once; other changes need `towerline agent restart`, which restarts it once its jobs end.
 - **Upgrades** need nothing from you: after `brew upgrade towerline`, the agent restarts into the new version once nothing runs or waits.
 
 `towerline agent status` says whether it runs, how many slots it has and where that number came from, and whether each cloud target is ready.

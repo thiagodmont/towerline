@@ -233,7 +233,38 @@ describe("the agent's /v1/config", () => {
   });
 });
 
+describe("the dashboard's settings page", () => {
+  it("shows the agent's settings, and gives it what is saved there: its slots at once", async () => {
+    agent = startAgent({ dir, targets: [cloud("github")] });
+    const { url } = (await (await client().request("POST", "/v1/dashboard")).json()) as { url: string };
+    const [at, key] = url.split("/#key=") as [string, string];
+    const ask = (init: RequestInit = {}) =>
+      fetch(`${at}/api/settings`, { ...init, headers: { authorization: `Bearer ${key}`, origin: at } });
+    const page = await (await ask()).text();
+    expect(page).toContain("0 of 1 slot in use now");
+    expect(page).toContain(paths(dir).config);
+    const saved = await ask({ method: "POST", body: '{"slots": 2}' });
+    expect(saved.status).toBe(200);
+    expect(await saved.text()).toContain("0 of 2 slots in use now");
+    expect(await client().info()).toMatchObject({ slots: 2 });
+    expect(file()).toEqual({ slots: 2 });
+    // A job that waits keeps its slots, here too.
+    await hold({ name: "a" }, "started");
+    await hold({ name: "b", weight: 2 }, "queued");
+    const refused = await ask({ method: "POST", body: '{"slots": 1}' });
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain("it would never start with 1");
+  });
+});
+
 describe("the settings' view", () => {
+  it("is what docs/samples shows: scripts read it", () => {
+    const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "config.json"), "utf8"));
+    writeFileSync(paths(dir).config, '{"slots": 3, "targets": ["github", "boat"], "keys": {"boat": "MY_BOAT_KEY"}}');
+    const info = { slots: 3, targets: [{ name: "local", slots: 3 }, { name: "github" }] } as AgentInfo;
+    expect({ ...configView(paths(dir), info), file: sample.file }).toEqual(sample);
+  });
+
   it("doesn't ask for a restart over a target no agent has", () => {
     writeFileSync(paths(dir).config, '{"targets": ["github", "mars"]}');
     const info = { slots: 1, targets: [{ name: "local", slots: 1 }, { name: "github" }] } as AgentInfo;
