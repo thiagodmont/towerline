@@ -600,6 +600,24 @@ describe("two machines", () => {
     expect(await ended).toMatchObject({ job: { state: "passed" } });
   }, 30_000);
 
+  it("start a job though one before it waits for a lock", async () => {
+    const of = repository("true");
+    const mac = await router();
+    await runner();
+    await connected(mac);
+    let token = "";
+    const local: JobRequest = { project: "web", name: "db", command: ["true"], weight: 1, targets: ["local"] };
+    const holder = mac.queue.submit({ ...local, locks: ["db"] }, (event) => {
+      if (event.event === "queued") token = event.token as string;
+    });
+    await until("the lock to be held", () => mac.queue.get(holder.id)?.state === "running");
+    const first = queued(mac, request(of, { name: "first", locks: ["db"] }));
+    expect(await queued(mac, request(of)).ended).toMatchObject({ job: { state: "passed" } });
+    expect(mac.queue.get(first.id)?.state).toBe("queued");
+    mac.queue.end(holder.id, 0, token);
+    expect(await first.ended).toMatchObject({ job: { state: "passed" } });
+  }, 30_000);
+
   it("lose a job when the runner stops, is removed, or is gone", async () => {
     const of = repository("echo started; sleep 600");
     const mac = await router();
