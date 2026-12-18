@@ -1,0 +1,83 @@
+src/launchd.ts
+  s_41ec7ef0ede7ac::t_9b785437255643 2,62-63,65-79
+site/content/docs/targets/index.mdx
+  s_41ec7ef0ede7ac::t_553e8502fe6e41 90
+src/network.ts
+  s_41ec7ef0ede7ac::t_40dcca3cb1fa13 3
+test/cli.test.ts
+  s_41ec7ef0ede7ac::t_ef322a6ed3a23c 148-154,321-322,324
+site/content/docs/faq.mdx
+  s_41ec7ef0ede7ac::t_8d934c90c44ebd 95
+src/systemd.ts
+  s_41ec7ef0ede7ac::t_f320755570f102 1-100
+site/content/docs/concepts.mdx
+  s_41ec7ef0ede7ac::t_9b9f7e6954973c 34
+site/content/docs/targets/keys.mdx
+  s_41ec7ef0ede7ac::t_53bb291ceac465 32,34-43
+src/run.ts
+  s_41ec7ef0ede7ac::t_302143fa2f477a 30
+src/jobs.ts
+  s_41ec7ef0ede7ac::t_9159909a4b1813 45,1046,1108
+src/routing.ts
+  s_41ec7ef0ede7ac::t_9897f4b35e5367 357,361-364
+src/commands.ts
+  s_41ec7ef0ede7ac::t_e8a2100283ad38 9
+src/cli.ts
+  s_41ec7ef0ede7ac::t_3a2e8fabdfabce 19,33,90,204,224,235,258,287,324,326,330-331,333,340,342-344,362-364
+test/keys.test.ts
+  s_41ec7ef0ede7ac::t_f0ebf040924514 82,85,96
+site/content/docs/quickstart.mdx
+  s_41ec7ef0ede7ac::t_4d9b261dd6ac6d 112
+src/pages.ts
+  s_41ec7ef0ede7ac::t_b7c181267660cd 1,23
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_23d113210cabfa 62-63,72,90-91,99,101,103-111,956-957,978-979,996-999
+src/api.ts
+  s_41ec7ef0ede7ac::t_2d400b7c95f543 14-16,43-44
+src/agent.ts
+  s_41ec7ef0ede7ac::t_764e9531074d8b 4-13,62-63,193,323,393-394
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_d405fda8abcb8e 81-85,99
+site/content/docs/targets/instabox.mdx
+  s_41ec7ef0ede7ac::t_7b17c01ef18fa4 45
+site/content/docs/targets/github.mdx
+  s_41ec7ef0ede7ac::t_c6ee2f80f29773 44
+test/systemd.test.ts
+  s_41ec7ef0ede7ac::t_7a0ab5f56d8ac6 1-266
+src/service.ts
+  s_41ec7ef0ede7ac::t_7cd53c3787b850 1-327
+site/content/docs/reference/environment.mdx
+  s_41ec7ef0ede7ac::t_4ac7a2c9d3b421 35,37,91
+test/launchd.test.ts
+  s_41ec7ef0ede7ac::t_9cd99a51d4f19e 7,9,83,87,426-434,436-441
+src/config.ts
+  s_41ec7ef0ede7ac::t_656c9d8023aec7 5-7
+site/content/docs/guides/watched-branches.mdx
+  s_41ec7ef0ede7ac::t_6208c95c9fbb2b 80
+site/content/docs/reference/json-output.mdx
+  s_41ec7ef0ede7ac::t_b67c9db9731c7f 931-932,934
+test/fixtures/launchd.ts
+  s_41ec7ef0ede7ac::t_a2404f0eccd5ab 18
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_9a999dc0d399f9 16-19
+site/content/docs/reference/cli.mdx
+  s_41ec7ef0ede7ac::t_def1b11388a6b1 26,293,301,317-319
+site/content/docs/reference/config-json.mdx
+  s_41ec7ef0ede7ac::t_be20ecc53756e6 128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "56aa50a5359e2062b64b33b753cffb3efaf07199",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
