@@ -8,6 +8,8 @@ Each release's notes are its section here; the release workflow publishes them.
   any computer of yours that is connected and has a free slot, then on a box. It needs no SSH, no open port and no copy of
   the project: it asks for a job, gets its commit from this machine, runs it in a new folder that is deleted after, and
   sends its log as it comes. How to set it up: https://towerline.dev/docs/targets/machine.
+- **Where a job ran is said by the machine's name**: `passed on phone` on the commit, and `phone` in `towerline ls` and
+  `status`, on the dashboard and in the menu bar. Their `--json` has it as `machine`, beside `target`.
 - **Your machines connect to each other.** On one, `towerline config set listen <its address>`, then `towerline
   machines add phone` prints a line to run on the other, which works once, for 15 minutes. The other connects, and opens
   no port of its own. Only TLS, with a certificate the first one makes and the other checks before it sends anything.

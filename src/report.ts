@@ -1,17 +1,18 @@
 import { type CodeHost, type CommitStatus, hostOf as codeHostOf } from "./codehost.ts";
 import { FINAL, type Job } from "./model.ts";
+import { machineOf } from "./routing.ts";
 import { duration } from "./run.ts";
 import type { Store } from "./store.ts";
 
 /**
  * What a job's status says on its commit, at the code host: its state there, its name, and a line of words, which say
- * the target that runs it (`passed on github in 1 min 41 s`). The name never does: the code host keys a status by its
+ * the target that runs it (`passed on github in 1 min 41 s`), or which of the user's machines (`passed on phone`). The name never does: the code host keys a status by its
  * name, and a job's target is known only once it has a slot, so a name with it would leave its pending status behind.
  */
 export function statusOf(job: Job): CommitStatus {
   const context = `towerline/${job.name}`.slice(0, 200);
   const took = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
-  const on = job.target === null ? "" : ` on ${job.target}`;
+  const on = job.target === null ? "" : ` on ${machineOf(job) ?? job.target}`;
   const [state, description]: [CommitStatus["state"], string] = (() => {
     switch (job.state) {
       case "queued":

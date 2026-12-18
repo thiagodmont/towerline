@@ -4,7 +4,7 @@
  * workflows there are (`routingProblems`), and resolved for one job (`jobRouting`): nothing here asks the machine.
  */
 
-import { badLock, lockList, MAX_LOCKS } from "./model.ts";
+import { badLock, type Job, lockList, MAX_LOCKS } from "./model.ts";
 
 /** What the settings may say of a job. */
 export interface JobSettings {
@@ -75,6 +75,11 @@ export const BOAT = "boat";
 
 /** The user's other machines, those that run jobs for this one (TOW-41): there while this one listens for them. */
 export const MACHINE = "machine";
+
+/** Which of the user's machines ran a job of `machine`, by its name at the router; null for any other target. */
+export function machineOf({ target, remote }: Pick<Job, "target" | "remote">): string | null {
+  return target === MACHINE ? (remote?.id ?? null) : null;
+}
 
 /** The variable each provider's key is in, by name. */
 export type KeyVars = Readonly<Record<string, string>>;

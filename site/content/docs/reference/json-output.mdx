@@ -48,6 +48,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `agent` | object or `null` | The agent that answered (`pid`, `version`, `api`); `null` when none runs. |
 | `running`, `queued` | number | How many jobs run and wait. |
 | `targets[]` | array | Each target: `name`, `slots` (`null` when not known), `used`, and its `running` and `queued` jobs. |
+| `targets[].running[].machine` | string or `null` | The machine that runs it, by name, when its target is `machine`; `null` elsewhere. Since 0.18.0. |
 | `targets[].queued[].position` | number | A waiting job's place in its target's line, from 1. |
 | `targets[].queued[].waitsFor` | object or `null` | The `lock` it waits for and the `job` holding it; `null` when it waits for a slot. |
 | `…usualMs` | number or `null` | The job's usual time: the median of its passed runs lately. |
@@ -78,6 +79,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "name": "e2e",
           "state": "running",
           "target": "local",
+          "machine": null,
           "targets": [
             "local"
           ],
@@ -110,6 +112,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "name": "unit",
           "state": "queued",
           "target": null,
+          "machine": null,
           "targets": [
             "local"
           ],
@@ -135,6 +138,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "name": "test",
           "state": "queued",
           "target": null,
+          "machine": null,
           "targets": [
             "local"
           ],
@@ -262,6 +266,7 @@ One job, under `job`.
 | `job.id`, `project`, `name` | string | Who it is. |
 | `job.state` | string | Its state. |
 | `job.target` | string or `null` | The target it runs or ran on; `null` while it waits. |
+| `job.machine` | string or `null` | The machine it runs or ran on, by name, when its target is `machine`; `null` elsewhere. Since 0.18.0. |
 | `job.targets` | string[] | The targets it may run on, in order. |
 | `job.command` | string[] | The command, word for word. |
 | `job.commit`, `branch`, `repo`, `pr` | | What it was run for. `pr` is `{ number, url }` or `null`. |
@@ -307,6 +312,7 @@ One job, under `job`.
     ],
     "state": "passed",
     "target": "local",
+    "machine": null,
     "createdAt": 1800000060000,
     "startedAt": 1800000061000,
     "endedAt": 1800000300000,
@@ -334,6 +340,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
 | `jobs[].usualMs`, `slow` | | Its usual time, and whether this run was slow against it. |
 | `jobs[].meanwhile` | array | The jobs that ran on its target while it waited. |
 | `jobs[].target` | string or `null` | The target it ran on; `null` when it never started. |
+| `jobs[].machine` | string or `null` | The machine it ran on, by name, when its target is `machine`; `null` elsewhere. Since 0.18.0. |
 | `jobs[].replacedBy` | string or `null` | The newer job that replaced it. |
 
 ```json title="docs/samples/history.json"
@@ -356,6 +363,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "state": "failed",
       "exitCode": 1,
       "target": "local",
+      "machine": null,
       "replacedBy": null,
       "commit": "9f8e7d6c5b4a",
       "dirty": false,
@@ -385,6 +393,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "state": "canceled",
       "exitCode": null,
       "target": null,
+      "machine": null,
       "replacedBy": "jmxm8fcot0cce706e",
       "commit": null,
       "dirty": false,
@@ -418,6 +427,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "state": "passed",
       "exitCode": 0,
       "target": "local",
+      "machine": null,
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
       "dirty": false,
@@ -444,6 +454,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "state": "passed",
       "exitCode": 0,
       "target": "local",
+      "machine": null,
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
       "dirty": false,
@@ -470,6 +481,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "state": "passed",
       "exitCode": 0,
       "target": "local",
+      "machine": null,
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
       "dirty": false,

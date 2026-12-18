@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "agent": { "pid": 4242, "version": "0.18.0", "api": 1 },
+  "running": 1,
+  "queued": 0,
+  "targets": [
+    {
+      "name": "machine",
+      "slots": null,
+      "used": 1,
+      "running": [
+        {
+          "id": "j1",
+          "project": "web",
+          "name": "ci/check",
+          "state": "running",
+          "target": "machine",
+          "machine": "phone",
+          "targets": ["local", "machine"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000000000,
+          "startedAt": 1800000000000,
+          "since": 1800000000000,
+          "position": null
+        }
+      ],
+      "queued": []
+    }
+  ]
+}

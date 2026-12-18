@@ -14,7 +14,7 @@ import {
   takes,
   type Usage,
 } from "./model.ts";
-import { type KnownTarget, noTargetHere, targetsHere } from "./routing.ts";
+import { type KnownTarget, machineOf, noTargetHere, targetsHere } from "./routing.ts";
 import { type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
@@ -684,7 +684,8 @@ export class Queue {
     }
     if (started.log !== null) {
       // What `towerline logs` shows until it ends: where it runs. Its log there is added then.
-      const where = remote.url === undefined ? "" : `: ${remote.url}`;
+      const machine = machineOf(started);
+      const where = machine !== null ? `: ${machine}` : remote.url === undefined ? "" : `: ${remote.url}`;
       const log = target.liveLog === true ? "" : "; its log comes here when it ends";
       this.#write(started, `towerline: it runs on \`${target.name}\`${where}${log}\n`);
     }

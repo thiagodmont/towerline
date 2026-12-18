@@ -34,6 +34,8 @@ struct LsView: Decodable {
     let name: String
     let state: String
     let target: String?
+    /// The machine that runs it, by name, when its target is `machine` (nil from a Towerline before 0.18.0).
+    let machine: String?
     /// Since when it is in its state (ms since the epoch).
     let since: Double
     /// A queued job's place in its target's line.
@@ -203,7 +205,7 @@ func row(_ job: LsView.Job, now: Double) -> JobRow {
   let time = duration(now - job.since)
   let detail =
     running
-    ? "running for \(time)\(job.target.map { " on \(printable($0))" } ?? "")\(estimate(job, now: now))"
+    ? "running for \(time)\((job.machine ?? job.target).map { " on \(printable($0))" } ?? "")\(estimate(job, now: now))"
     : "waiting for \(time)\(estimate(job, now: now))\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.waitsFor.map(lockWait) ?? "")"
   let madeFor = [job.branch.map { printable($0, max: 40) }, job.pr.map { "#\($0.number)" }].compactMap { $0 }
   return JobRow(

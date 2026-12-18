@@ -120,11 +120,11 @@ function targetClass(target: string): string {
   return `t-${target in TARGETS ? target : "other"}`;
 }
 
-/** Where a job ran: its target's colour beside its name. */
-function onTarget(target: string | null): Html | string {
+/** Where a job ran: its target's colour beside its name, or beside its machine's when it is one of the user's. */
+function onTarget({ target, machine }: Pick<HistoryJob, "target" | "machine">): Html | string {
   return target === null
     ? "-"
-    : html`<span class="on-target"><span class="dot ${targetClass(target)}"></span>${targetName(target)}</span>`;
+    : html`<span class="on-target"><span class="dot ${targetClass(target)}"></span>${machine ?? targetName(target)}</span>`;
 }
 
 const CHECK = html`<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6.5 4.6 9.5 10.5 2.5"></path></svg>`;
@@ -430,7 +430,7 @@ function runningItem(job: LsJob, since: string, now: number): Html {
     left === null
       ? ""
       : html`<svg class="meter" role="img" aria-label="${percent(share)} of its usual time">${bar(1, ' class="track"')}${bar(share, ' class="fill"')}</svg>`
-  }<div class="time">${span(ran)}${left === null ? "" : html`, <span class="quiet">${left}</span>`}</div></li>`;
+  }<div class="time">${job.machine === null ? "" : `on ${job.machine}, `}${span(ran)}${left === null ? "" : html`, <span class="quiet">${left}</span>`}</div></li>`;
 }
 
 /**
@@ -465,7 +465,7 @@ function endedRow(job: HistoryJob, clock: Clock): Html {
       : job.slow
         ? html`<span class="slow">${span(job.ranMs)}<span class="sr">, slow</span></span>`
         : span(job.ranMs);
-  return html`<tr><td>${badge(job)}</td><td><a class="job" href="${runRoute(job.id)}">${job.name}</a></td><td class="wide">${onTarget(job.target)}</td><td class="n wide">${clock(job.endedAt)}</td><td class="n wide quiet">${span(job.waitedMs)}</td><td class="n">${ran}</td><td class="n wide quiet">${
+  return html`<tr><td>${badge(job)}</td><td><a class="job" href="${runRoute(job.id)}">${job.name}</a></td><td class="wide">${onTarget(job)}</td><td class="n wide">${clock(job.endedAt)}</td><td class="n wide quiet">${span(job.waitedMs)}</td><td class="n">${ran}</td><td class="n wide quiet">${
     job.usualMs === null ? "-" : span(job.usualMs)
   }</td><td class="n wide quiet">${job.cpuP95 === null ? "-" : percent(job.cpuP95)}</td><td class="n wide quiet">${
     job.peakRss === null ? "-" : bytes(job.peakRss)
@@ -549,7 +549,10 @@ function cpuText(job: StatusJob): string | null {
  * and ran, in about the shares of its time they took. One that didn't end says what comes next instead.
  */
 export function trip(
-  job: Pick<StatusJob, "createdAt" | "startedAt" | "endedAt" | "state" | "exitCode" | "replacedBy" | "target"> &
+  job: Pick<
+    StatusJob,
+    "createdAt" | "startedAt" | "endedAt" | "state" | "exitCode" | "replacedBy" | "target" | "machine"
+  > &
     Pick<StatusJob, "waitsFor" | "targets" | "startsAt" | "endsAt" | "usualMs">,
   now: number,
   clock: Clock,
@@ -571,7 +574,7 @@ export function trip(
   return html`<ol class="trip ${share}"><li><em><b>waited ${span(waited)}</b></em><b>Queued</b>${time(job.createdAt)}</li>${
     ran === null || job.startedAt === null
       ? ""
-      : html`<li class="${targetClass(job.target ?? "")}"><em><b>ran ${span(ran)}</b>${usually}</em><b>Started on ${targetName(job.target ?? "?")}</b>${time(job.startedAt)}</li>`
+      : html`<li class="${targetClass(job.target ?? "")}"><em><b>ran ${span(ran)}</b>${usually}</em><b>Started on ${job.machine ?? targetName(job.target ?? "?")}</b>${time(job.startedAt)}</li>`
   }${last}</ol>`;
 }
 

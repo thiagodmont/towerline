@@ -106,7 +106,8 @@ A job runs as the user who runs the runner's agent, and can read what that user 
 
 ## While a job runs
 
-- `towerline ls` on the router shows it as running on `machine`; on the runner, it is a job of its own queue, in its slots.
+- `towerline ls` on the router says which machine runs it (`on phone`), and so do `towerline status`, the dashboard and the menu bar. On the runner, it is a job of its own queue, in its slots.
+- With `--report`, its status on the commit names the machine: `passed on phone in 1 min 41 s`. Anyone who sees the commit sees that name: it is the one you gave in `towerline machines add`.
 - Its log reaches the router every 10 seconds: `towerline logs -f <job>` follows it.
 - `towerline cancel` stops it within about 10 seconds.
 - The runner's own runs come first: the router only counts the slots it has free.
