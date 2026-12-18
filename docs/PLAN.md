@@ -868,7 +868,7 @@ when it has room, and the question waits there until there is one.
    router with `listen` has the `machine` target. An address the machine doesn't have now (another Wi-Fi) is said and tried
    again; the agent serves everything else meanwhile.
 2. **The router makes a code**: `towerline machines add phone` prints one line for the other machine. It holds the address,
-   the fingerprint of the router's certificate, and a code that works once, for 15 minutes.
+   the fingerprint of the router's certificate, and a code (128 random bits) that works once, for 15 minutes.
 3. **The runner takes it**: `towerline config set router <that line>`. It checks the certificate against the fingerprint
    before it sends anything, gives the code, and gets a key of its own. `towerline config unset router` ends it.
 
@@ -913,11 +913,13 @@ The line may stay in a shell's history: once used, or after 15 minutes, it opens
 
 - **The runner reports every 10 seconds**: the log since the last time, or only that it is there. The answer says whether to
   stop (a cancel, a newer push).
-- **A runner not heard from for 2 minutes** ends its job `lost`. The time counts only while the router is awake: one that
-  slept first listens for as long again.
 - **A router that doesn't answer** (asleep, out of reach) doesn't stop the job: the runner goes on and reports once it is
-  back. After 10 minutes it stops the job, as a box does. A router whose agent restarted ends its jobs `lost`, as for every
-  target, and the runner hears so and stops.
+  back. After 10 minutes without an answer it stops the job, as a box does.
+- **A runner not heard from for 12 minutes** ends its job `lost`: later than the runner stops it, so the router never gives
+  up on a job that still runs. The time counts only while the router is awake: one that slept first listens for as long
+  again. The list of machines says it isn't connected after 1 minute, so its silence is seen before that.
+- **A job the router ended is over**: a report on it is answered with stop. So after the router's agent restarted, which
+  ends its jobs `lost` as for every target, the runner stops what it ran for it.
 - **Its status on the commit names the machine**: `passed on phone`.
 
 #### The machines, in one list
