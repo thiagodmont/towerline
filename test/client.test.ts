@@ -170,6 +170,38 @@ describe("the client", () => {
   );
 
   it(
+    "still hears an upgrade's version once the folder it was started from is deleted",
+    async () => {
+      const from = join(dir, "worktree");
+      mkdirSync(from);
+      // As a compiled Towerline, it doesn't run from a folder that is gone.
+      const program = join(dir, "program");
+      writeFileSync(program, "#!/bin/sh\n/bin/pwd > /dev/null && echo 1.2.3\n", { mode: 0o755 });
+      const script = join(dir, "agent.ts");
+      const src = (file: string) => JSON.stringify(join(import.meta.dir, "..", "src", file));
+      writeFileSync(
+        script,
+        `import { rmSync } from "node:fs";
+         import { programVersion } from ${src("agent.ts")};
+         import { cli } from ${src("cli.ts")};
+         import { ensureAgent } from ${src("client.ts")};
+         const ended = cli(["agent"], { out: () => {}, err: () => {} });
+         await ensureAgent(${JSON.stringify(join(dir, "home"))}, { start: () => {} });
+         rmSync(${JSON.stringify(from)}, { recursive: true });
+         console.log(await programVersion(${JSON.stringify(program)}));
+         process.kill(process.pid, "SIGTERM");
+         process.exit(await ended);`,
+      );
+      // Towerline's folder given from there (`../home`): the same one once the agent has left that folder.
+      const env = { ...process.env, TOWERLINE_HOME: join("..", "home") };
+      const agent = Bun.spawn([process.execPath, script], { cwd: from, env, stdout: "pipe", stderr: "inherit" });
+      expect((await new Response(agent.stdout).text()).trim()).toBe("1.2.3");
+      expect(await agent.exited).toBe(0);
+    },
+    { timeout: 10_000 },
+  );
+
+  it(
     "doesn't keep its caller's output open: a hook that started the agent ends",
     async () => {
       const script = join(dir, "hook.ts");

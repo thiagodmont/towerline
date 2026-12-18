@@ -18,6 +18,8 @@ export interface System {
   stopped(): Promise<void>;
   /** The folder this process runs in. */
   cwd: string;
+  /** Makes `dir` this process's own folder: the agent's, which outlives the one it was started from. */
+  enter(dir: string): void;
   /** The space free for this user on the filesystem of `path`, in bytes. */
   freeBytes(path: string): number;
   /**
@@ -174,6 +176,7 @@ export function realSystem(): System {
       return { code, out, err };
     },
     cwd: process.cwd(),
+    enter: (dir) => process.chdir(dir),
     freeBytes(path) {
       const { bavail, bsize } = statfsSync(path);
       return Number(bavail) * Number(bsize);

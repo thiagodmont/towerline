@@ -2,6 +2,12 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **An upgrade goes through when the folder the agent was started from is gone** (a deleted git worktree). The agent kept
+  that folder as its own, couldn't run the new version from it, and stayed on the old one. It now works from Towerline's
+  own folder. An agent of 0.17.0 or before that stayed behind: `towerline agent restart`, from any folder that exists.
+
 ## 0.17.0
 
 A machine that only decides where jobs go: the first step to several machines sharing one queue.

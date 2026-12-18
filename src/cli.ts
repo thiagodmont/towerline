@@ -11,7 +11,7 @@ import { keyVars } from "./keys.ts";
 import { install, installed, LAUNCHD_ENV, marked, serves, starter, uninstall } from "./launchd.ts";
 import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
-import { folder, paths } from "./paths.ts";
+import { folder, ownFolder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
 import { roleOf, roleText } from "./role.ts";
 import { cloudTargetNames, keysHere, LOCAL, TARGET_NAMES } from "./routing.ts";
@@ -193,7 +193,13 @@ function targetsFrom(env: System["env"], dir: string): string {
  * `towerline agent`: serves the queue until this process is asked to stop, or the agent leaves (`Leaving`): exit code
  * 75 then when it is to be started again, so its launchd service is.
  */
-async function serve(dir: string, io: Io, sys: System): Promise<number> {
+async function serve(dir: string, io: Io, caller: System): Promise<number> {
+  // Towerline's folder is its own from here: the one it was started from may be deleted (a worktree), and a program
+  // started from a folder that is gone may not run (an upgrade's binary doesn't). Those it starts are told where
+  // Towerline's folder is by its whole path: one given from the caller's folder would lead elsewhere now.
+  ownFolder(paths(dir));
+  caller.enter(dir);
+  const sys: System = { ...caller, cwd: dir, env: { ...caller.env, TOWERLINE_HOME: dir } };
   let running: Agent;
   // Boat's sign-in with a key, this process's alone: kept while it serves, deleted when it leaves.
   const signIn = signInHome(paths(dir).boat);

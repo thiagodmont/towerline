@@ -84,6 +84,8 @@ describe("towerline agent", () => {
       self: ["/opt/towerline"],
       exec: launchd.exec,
       stopped: () => stopped,
+      // The agent runs in the tests' own process here, which stays where it is.
+      enter: () => {},
     };
     return { sys, stop, ran: launchd.ran };
   }
