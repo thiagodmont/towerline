@@ -27,7 +27,7 @@ import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Steps, ty
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import { isStepsResult } from "./remote.ts";
-import { HERE_VAR, LOCAL, SET_NAME, TARGET_VAR } from "./routing.ts";
+import { HERE_VAR, LOCAL, machineOf, SET_NAME, TARGET_VAR } from "./routing.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
 
@@ -861,7 +861,8 @@ async function followThere(
   sys: System,
 ): Promise<number> {
   const { job } = held;
-  io.err(`towerline run: it runs on \`${job.target}\`${job.remote?.url ? `: ${job.remote.url}` : ""}\n`);
+  const where = machineOf(job) ?? job.remote?.url;
+  io.err(`towerline run: it runs on \`${job.target}\`${where ? `: ${printable(where)}` : ""}\n`);
   let left: StopSignal | undefined;
   const off = sys.onSignal((signal) => {
     left = signal;

@@ -3,6 +3,7 @@ import type { PullRequest } from "./codehost.ts";
 import { ago, bytes, percent, usageOf } from "./history.ts";
 import type { Job } from "./model.ts";
 import { LocalTarget } from "./model.ts";
+import { machineOf } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
 
@@ -26,6 +27,8 @@ export interface LsJob {
   state: "running" | "queued";
   /** The target it runs on; for a queued job, nothing yet. */
   target: string | null;
+  /** The machine that runs it, by name, when its target is `machine`; nothing elsewhere. */
+  machine: string | null;
   /** The targets it may run on, in the order it prefers them. */
   targets: string[];
   weight: number;
@@ -206,6 +209,7 @@ function lsJob(
     name: job.name,
     state: running ? "running" : "queued",
     target: running ? job.target : null,
+    machine: running ? machineOf(job) : null,
     targets: [...job.targets],
     weight: job.weight,
     commit: job.commit ?? null,
@@ -255,6 +259,7 @@ export function lsText(view: LsView, now: number): string {
     for (const j of rows) {
       const state = j.state === "running" ? "running" : "waiting";
       const line =
+        (j.machine === null ? "" : ` on ${printable(j.machine)}`) +
         estimateText(j, now) +
         (j.position === null ? "" : `, ${ordinal(j.position)} in line`) +
         (j.waitsFor === null ? "" : `, ${waitText(j.waitsFor)}`);
@@ -332,6 +337,8 @@ export type StatusJob = Omit<
   branch: string | null;
   repo: string | null;
   pr: PullRequest | null;
+  /** The machine it runs or ran on, by name, when its target is `machine`; nothing elsewhere. */
+  machine: string | null;
 };
 
 /** What `status` knows of a running or queued job's times: its usual time, and when a queued one starts, about. */
@@ -373,6 +380,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       targets: [...job.targets],
       state: job.state,
       target: job.target,
+      machine: machineOf(job),
       createdAt: job.createdAt,
       startedAt: job.startedAt,
       endedAt: job.endedAt,
@@ -413,7 +421,9 @@ export function statusText(job: Job, now: number, wait?: LockWait, estimate: Sta
   if (job.weight !== 1) rows.push(["weight", String(job.weight)]);
   if (job.locks !== undefined) rows.push(["locks", job.locks.map(printable).join(", ")]);
   rows.push(["queued", ago(job.createdAt)]);
-  if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${job.target}`]);
+  const machine = machineOf(job);
+  const on = machine === null ? job.target : `${printable(machine)} (${job.target})`;
+  if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${on}`]);
   if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
   if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);
   const cpu = [

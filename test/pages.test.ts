@@ -83,6 +83,11 @@ describe("the runs page", () => {
     expect(elsewhere).toContain('<div class="branch t-other"><h3>mars<span>1 running</span></h3>');
     expect(elsewhere).toContain("Waits for GitHub</div>");
     expect(elsewhere).not.toContain("of its usual time");
+    // On one of the user's machines: which.
+    const phone = { ...away("jp", "machine", "running"), remote: { id: "phone<" } };
+    const there = shown({ ls: lsView(info, [phone], {}, historyAt) });
+    expect(there).toContain('<div class="branch t-machine"><h3>Other machines<span>1 running</span></h3>');
+    expect(there).toContain('<div class="time">on phone&lt;, ');
     // With nothing waiting there is no such side.
     expect(shown({ ls: lsView(info, [running], {}, historyAt) })).toContain(
       '<div class="now none-wait"><div class="line">',
@@ -290,6 +295,9 @@ describe("a run's page", () => {
     );
     expect(ended).toContain(
       '<li class="t-local"><em><b>ran 3 s</b></em><b>Started on Local</b><span class="quiet">00:00:01</span></li>',
+    );
+    expect(trip({ ...at, target: "machine", machine: "phone" }, 9000, clock).text).toContain(
+      '<li class="t-machine"><em><b>ran 3 s</b></em><b>Started on phone</b>',
     );
     expect(ended).toContain(
       '<li class="end"><b>Passed</b><span class="quiet">00:00:04</span><span class="quiet">, 5 s ago</span></li>',

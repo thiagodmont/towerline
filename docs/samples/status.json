@@ -21,6 +21,7 @@
     "targets": ["local"],
     "state": "passed",
     "target": "local",
+    "machine": null,
     "createdAt": 1800000060000,
     "startedAt": 1800000061000,
     "endedAt": 1800000300000,

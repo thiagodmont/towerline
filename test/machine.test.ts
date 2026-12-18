@@ -577,7 +577,7 @@ describe("two machines", () => {
     });
     expect(events.find((e) => e.event === "started")).toMatchObject({ remote: true });
     const text = log();
-    expect(text).toContain("towerline: it runs on `machine`\n");
+    expect(text).toContain("towerline: it runs on `machine`: phone\n");
     expect(text).toContain(`towerline: on phone, ${process.platform} ${process.arch}, commit ${of.commit}\n`);
     expect(text).toMatch(/target machine in \/.*\/runs\/[^/]+\/job\n/);
     expect(text.match(/x{400000}\nthe end\n/)).not.toBeNull();

@@ -42,6 +42,18 @@ describe("ls", () => {
     expect(lsView(undefined, [])).not.toHaveProperty("towerline");
   });
 
+  it("names the machine that runs a job of `machine`, there and in its status", () => {
+    const there = { ...running, target: "machine", targets: ["local", "machine"], remote: { id: "phone" } };
+    const view = lsView(info, [there], {}, lsAt);
+    expect(view.targets[1]).toMatchObject({ name: "machine", slots: null, running: [{ machine: "phone" }] });
+    expect(lsText(view, lsAt)).toContain("machine\n  running  web › e2e  jmxm8fcg7613925b0  for 1 min 59 s on phone");
+    expect(statusText(there, lsAt)).toContain("started    1 min 59 s ago, on phone (machine)\n");
+    expect(statusView(there).job).toMatchObject({ target: "machine", machine: "phone" });
+    // A provider's id is no machine's name; nor has a job one before a machine took it.
+    expect(statusView({ ...there, target: "boat" }).job.machine).toBeNull();
+    expect(statusView({ ...running, target: "machine" }).job.machine).toBeNull();
+  });
+
   it("groups what runs and waits by target, each waiting job under the target it wants first", () => {
     const view = lsView(info, [
       ...jobs,

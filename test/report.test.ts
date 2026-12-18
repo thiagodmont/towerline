@@ -101,6 +101,12 @@ describe("a job's status", () => {
       state: "pending",
       description: "running on github",
     });
+    // One of the user's machines by its name, once one has it; with no link: it has no page.
+    const there = { target: "machine", remote: { id: "phone" } };
+    expect(statusOf(job({ state: "running", target: "machine", startedAt: 1 })).description).toBe("running on machine");
+    expect(statusOf(job({ state: "running", ...there, startedAt: 1 })).description).toBe("running on phone");
+    expect(statusOf(job({ state: "passed", ...there, ...ran })).description).toStartWith("passed on phone in ");
+    expect(statusOf(job({ state: "passed", ...there, ...ran }))).not.toHaveProperty("url");
     expect(statusOf(job({ state: "passed", target: "local", ...ran }))).toMatchObject({
       state: "success",
       description: "passed on local in 6 min 12 s",

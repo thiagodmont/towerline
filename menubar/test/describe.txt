@@ -63,6 +63,20 @@ icon: "1·2" · Towerline: 1 running, 2 waiting
   Quit Towerline's menu bar icon
   (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
 
+## another-machine.json
+icon: "1" · Towerline: 1 running, 0 waiting
+  Towerline 0.18.0
+  ---
+  machine
+  web › ci/check
+      running for 3 min 0 s on phone
+      (no log)
+      Cancel… (asks first) → towerline cancel j1
+  ---
+  Open dashboard → towerline dashboard --no-start
+  ---
+  Quit Towerline's menu bar icon
+
 ## newer-schema.json
 icon: - · Towerline: This Towerline is newer than its menu bar icon: run `towerline menu` again
   This Towerline is newer than its menu bar icon: run `towerline menu` again

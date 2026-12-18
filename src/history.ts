@@ -1,6 +1,7 @@
 import type { Ahead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import { FINAL, type Job, type JobState } from "./model.ts";
+import { machineOf } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { SCHEMA } from "./views.ts";
 
@@ -156,6 +157,8 @@ export interface HistoryJob {
   exitCode: number | null;
   /** The target it ran on; nothing when it never started. */
   target: string | null;
+  /** The machine it ran on, by name, when its target is `machine`; nothing elsewhere. */
+  machine: string | null;
   /** The newer job that replaced it (`run --replace`): it ended `canceled`. */
   replacedBy: string | null;
   commit: string | null;
@@ -246,6 +249,7 @@ export function historyView(jobs: readonly Job[], now: number, filter: HistoryFi
         state: job.state,
         exitCode: job.exitCode,
         target: job.target,
+        machine: machineOf(job),
         replacedBy: job.replacedBy ?? null,
         commit: job.commit ?? null,
         dirty: job.dirty === true,
