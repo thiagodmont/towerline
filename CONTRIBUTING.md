@@ -37,14 +37,27 @@ draws what `towerline ls --json` says.
 - Messages say what happened and what to do about it, in plain words.
 - A user-visible change gets a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
 
+## The website and docs
+
+towerline.dev lives in [`site/`](site): Next.js with Tailwind CSS and [Fumadocs](https://fumadocs.dev), exported as a
+static site. The docs are MDX files in `site/content/docs`; a change to how the CLI behaves updates them in the same
+pull request.
+
+```sh
+cd site
+pnpm install
+pnpm dev     # http://localhost:3000
+pnpm check   # typecheck, lint, and the static build
+```
+
 ## Pull requests
 
 Work on a branch and open a pull request against `main`. Keep it to one change, and say what it changes and why.
 
 Your pushes are checked by Towerline itself: with Towerline 0.11.0 or later installed, the pre-push hook queues the
 set `pre-push` of [.towerline/towerline.yml](.towerline/towerline.yml) and the push goes at once. Its checks run on
-your machine and on GitHub's, and post `towerline/checks/check`, `towerline/checks/menubar` and `towerline/ci/check` on
-the commit. Without Towerline, the hook runs `pnpm check` before the push instead. A pull request from a fork gets
+your machine and on GitHub's, and post `towerline/checks/check`, `towerline/checks/menubar`, `towerline/site/check` and
+`towerline/ci/check` on the commit. Without Towerline, the hook runs `pnpm check` before the push instead. A pull request from a fork gets
 its checks from GitHub's machines.
 
 ## License

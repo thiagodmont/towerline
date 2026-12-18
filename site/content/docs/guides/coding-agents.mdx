@@ -1,0 +1,113 @@
+---
+title: With coding agents
+description: Let Claude Code, Codex and other coding agents run tests in parallel worktrees without slowing each other down, by putting heavy commands in one queue.
+---
+
+Coding agents in parallel worktrees run several test suites at once, and on one machine those runs compete for the same cores until their tests time out. This page shows how to put the agents' heavy commands in Towerline's queue, so they take turns, and how an agent can read what runs and waits.
+
+## Tell your agents
+
+Agents read the project's instructions file (`AGENTS.md`, `CLAUDE.md` or the one your agent uses). Add a section like this one, with your project's name and commands:
+
+```md title="AGENTS.md"
+## Running checks
+
+This machine runs heavy commands through Towerline's queue, so parallel sessions take turns
+instead of slowing each other down.
+
+- Run test suites, builds and browser tests through the queue:
+  `towerline run --project web --name test --log -- pnpm test`
+  It waits for a slot, runs the command here and exits with its code.
+- Use the same `--name` for the same check every time (`test`, `lint`, `e2e`).
+- A command that uses the dev database or port 5432 adds `--lock web:db` or `--lock port:5432`.
+- Exit code 125: Towerline couldn't run the command. 143: it was canceled, or a newer run replaced it.
+- `towerline ls` shows what runs and waits; `towerline logs <job>` shows what a run printed.
+```
+
+`towerline run --` runs the command in the same folder, with the same environment, input and output, and exits with the command's code, so an agent reads the result as it would without Towerline. A run that gets its slot at once prints nothing of its own; one that waits says, on stderr, who it waits behind.
+
+## Name the runs
+
+- **`--name`** is the job's name in `ls`, `history` and `stats`. Without it the name is the whole command, so `pnpm test` and `pnpm test -- src/login` count as two jobs. With a name, an agent's runs of one check group together, get a usual time, and show in `stats`.
+- **`--project`** keeps every worktree in one project. By default the project is the name of the folder the git repository or worktree is in, so worktrees in folders such as `web-login` and `web-search` would each be a project of their own, with their own history.
+
+## Replace an agent's older run
+
+An agent that changes code and runs the tests again doesn't need its previous run, still waiting, to run first.
+
+```sh
+towerline run --project web --name test --replace -- pnpm test
+```
+
+`--replace` cancels the older runs of the same repository, project, name and branch that still wait. Each worktree is on its own branch, so an agent replaces only its own runs. `--replace=running` stops the running ones too.
+
+`--replace` needs a branch and a repository with a remote, and the run is refused without them (exit code 2). On a detached `HEAD`, say them with `--branch` and `--repo`.
+
+## Keep the output
+
+```sh
+towerline run --name test --log -- pnpm test
+```
+
+`--log` keeps the command's output as the job's log, for `towerline logs <job>`, while it still goes where it was going. An output that is a terminal is left as it is and isn't kept; an agent's shell usually isn't a terminal, so its runs keep everything. Logs are kept 7 days, the newest 100.
+
+## Let agents read the queue
+
+Every command writes results to stdout and messages to stderr. `--json` is stable: each shape carries a `schema` number, and fields are only added within one.
+
+```sh
+towerline ls --json                    # what runs and waits, by target
+towerline status <job> --json          # one job: state, times, commit, what it waits for
+towerline logs <job> --follow          # its log, until it ends
+towerline history --project web --name test --json  # the runs that ended
+towerline jobs --json                  # the project's jobs, and whether each runs here
+```
+
+`ls --json` lists each target's jobs under `targets[].running` and `targets[].queued`; `status --json` gives one job under `job`. Useful fields of a job:
+
+| Field | In | What it says |
+| --- | --- | --- |
+| `state` | `ls`, `status` | `queued` or `running` in `ls`; `status` also says how it ended: `passed`, `failed`, `canceled` or `lost` |
+| `position` | `ls` | A waiting job's place in its target's line |
+| `waitsFor` | `ls`, `status` | The lock a waiting job waits for, and the job that holds it; `null` when it waits for a slot |
+| `startsAt`, `endsAt` | `ls`, `status` | About when a waiting job starts and a running one ends, from usual times |
+| `exitCode` | `status` | The command's exit code, once it ended |
+| `log` | `ls`, `status` | Where its log is, when it keeps one |
+
+A job is named by its id, or the start of it when only one id starts so. See the [JSON output reference](/docs/reference/json-output) for every field.
+
+## Share ports and databases
+
+Two worktrees of one project usually share its ports and its database. Name them as locks, and the runs that use them take turns while other runs use the free slots:
+
+```sh
+towerline run --project web --name e2e --lock port:8787 --lock web:db -- pnpm test:e2e
+```
+
+See [Slots, weights and locks](/docs/guides/slots-and-locks) for how to name locks.
+
+## Push without waiting
+
+With a push-first pre-push hook, an agent's `git push` returns at once. Its checks run in a checkout of the commit pushed, take turns with the other agents' runs, and post their statuses on the pull request. See [Push first, check after](/docs/guides/push-first).
+
+A push from a worktree runs the hook in that worktree, so give the hook's `towerline run` a `--project` too (`--project web`), for its runs to share one history.
+
+## Scripts that call Towerline
+
+A command run through the queue gets `TOWERLINE_JOB`, its job's id. A `towerline run` inside it runs at once, in the slot its job already holds, instead of waiting behind itself. So an agent can wrap a script that already uses `towerline run`.
+
+## Exit codes
+
+| Code | Means |
+| --- | --- |
+| The command's own | The command ran and ended with it. |
+| 128 + the signal | A signal stopped the command. |
+| 143 | Canceled while it waited, or its command stopped by SIGTERM: `towerline cancel`, or a newer run that replaced it. |
+| 125 | Towerline couldn't run it: no agent, a full disk. |
+| 126 | The command couldn't be started. |
+| 127 | No such command. |
+| 2 | A mistake in the arguments, or a job the agent refuses. |
+
+<Callout type="info" title="Nothing specific to one agent">
+Towerline doesn't know which agent ran a command: it sees a shell command, as from a person or a git hook. Any agent that runs shell commands can use it.
+</Callout>

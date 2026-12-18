@@ -1,0 +1,121 @@
+---
+title: config.json
+description: The machine's own Towerline settings in config.json, slots, cloud targets and key variables, and the files in Towerline's folder.
+---
+
+`config.json` holds this machine's settings: how many slots it has, which cloud targets its agent turns on, and where provider keys come from. It is never in a repository. Use this page to look up a key, its default, and what else lives in Towerline's folder.
+
+## Where it is
+
+`config.json` is in Towerline's folder:
+
+| System | Folder |
+| ------ | ------ |
+| macOS | `~/Library/Application Support/towerline` |
+| Linux and others | `$XDG_STATE_HOME/towerline`, or `~/.local/state/towerline` when `XDG_STATE_HOME` isn't set |
+| Any, with `TOWERLINE_HOME` set | That folder (a relative path is resolved from the current folder) |
+
+`towerline agent status` prints the agent's socket path, which is in the same folder. With no `config.json`, every setting has its default.
+
+## Keys
+
+<TypeTable
+  type={{
+    slots: {
+      type: "integer",
+      description: "The local target's slots: how many weight-1 jobs run on this machine at once. A whole number, at least 1.",
+      default: "1",
+    },
+    targets: {
+      type: "string[]",
+      description: "The cloud targets the agent turns on, by name (github, instabox, boat), each once. [] turns none on. TOWERLINE_TARGETS, when set where the agent starts, comes first. A name Towerline has no target of is left out, and the agent says so. Since 0.12.0.",
+      default: '["github"]',
+    },
+    keys: {
+      type: "object",
+      description: "Per provider (instabox, boat), the name of the environment variable its API key is in. The value is a variable's name (capitals, digits and _), never the key itself. github can't be set here: its token is in GH_TOKEN or GITHUB_TOKEN. Since 0.13.0.",
+      default: '{"instabox": "CI_INSTABOX_KEY", "boat": "CI_BOAT_KEY"}',
+    },
+  }}
+/>
+
+These are the only keys. Anything else is refused.
+
+```json title="config.json"
+{
+  "slots": 2,
+  "targets": ["github", "instabox", "boat"],
+  "keys": { "boat": "MY_BOAT_KEY" }
+}
+```
+
+See [Slots and locks](/docs/guides/slots-and-locks) for choosing a slot count, [Targets and routing](/docs/targets) for turning targets on, and [Provider keys](/docs/targets/keys) for keys.
+
+## After a change
+
+The agent reads `config.json` once, when it starts. After you edit it, restart the agent:
+
+```sh
+towerline agent restart
+```
+
+It restarts once its running jobs end; new runs wait for the next agent. Then check what it read:
+
+```sh
+towerline agent status
+```
+
+`slots:` says where the count came from (this file, or the default), and each `target` line says whether that target is ready and with which sign-in. The targets this machine didn't turn on are listed as `not turned on`.
+
+## When the file is wrong
+
+The agent doesn't start on a configuration it can't follow. It says why, and `towerline agent install` refuses it too. It is refused when:
+
+- it can't be read, or isn't JSON;
+- it isn't a JSON object;
+- it has a key other than `slots`, `targets` and `keys` (a typo);
+- `slots` isn't a whole number, at least 1;
+- `targets` isn't a list of names (lowercase letters, digits and `-`), each once;
+- `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name.
+
+## What's in Towerline's folder
+
+The folder must be yours alone: Towerline creates it with mode `700`, refuses one that belongs to another user or that others can write to, and closes one that others can read. If the socket's path is longer than 103 bytes, set `TOWERLINE_HOME` to a shorter folder.
+
+<Files>
+  <Folder name="towerline" defaultOpen>
+    <File name="config.json" />
+    <File name="agent.sock" />
+    <File name="agent.lock" />
+    <File name="agent.log" />
+    <File name="state.db" />
+    <File name="detached.log" />
+    <File name="watched.json" />
+    <File name="menubar.json" />
+    <File name="menubar.log" />
+    <File name="menubar.lock" />
+    <Folder name="logs" />
+    <Folder name="checkouts" />
+    <Folder name="mirrors" />
+    <Folder name="boat" />
+  </Folder>
+</Files>
+
+| Path | What it is |
+| ---- | ---------- |
+| `config.json` | This machine's settings (this page). |
+| `agent.sock` | The Unix socket the agent serves the queue on. |
+| `agent.lock` | Held by the one agent that runs; a second agent finds it held and leaves. |
+| `agent.log` | What the agent says, when started on demand or by launchd. |
+| `state.db` | The queue's state (SQLite, with `-wal` and `-shm` files beside it): jobs, their states, times and log paths. Jobs that ended more than 60 days ago are deleted. |
+| `logs/` | The jobs' logs, one file each (`towerline run --log`, and every `--detach` run). |
+| `checkouts/` | The checkouts `--detach` runs use, by project (`<project>-<hash>/1`, `2`…): git worktrees of the repository. They show in `git worktree list`. |
+| `detached.log` | What the background runs of `towerline run --detach` say. |
+| `watched.json` | The heads of watched branches the agent has seen (`watch:`). |
+| `mirrors/` | Bare repositories a cloud target such as `instabox` sends a job's commit from, one per repository URL. |
+| `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
+| `menubar.json` | The menu bar helper that runs: its pid and version (`towerline menu`). |
+| `menubar.log` | What the menu bar helper says. |
+| `menubar.lock` | Held by the one menu bar helper that runs. |
+
+Each Towerline folder has its own agent, queue and locks.

@@ -1,0 +1,120 @@
+---
+title: Boat boxes
+description: Run workflow jobs on a new Boat Linux box per job, erased when it ends or when no agent keeps it alive. Set up, limits and what each box is sent.
+---
+
+The `boat` target runs each workflow job on a new [Boat](https://boat.dev) box, a Linux VM that is erased when the job ends. This page shows how to turn it on and exactly what the box receives. Since 0.13.0.
+
+## Why use it
+
+Like [Instabox boxes](/docs/targets/instabox), Boat uses nothing of GitHub's: a job still runs when your GitHub minutes are spent or Actions is down, and when this machine's slots are full. It runs the same recipe as every cloud target, with `on: { boat: … }` for its settings and `TOWERLINE_TARGET=boat` in its steps.
+
+What runs a job on a box is the same for both box providers: the commit sent as a bundle, the script and its watchdog, the job's label, how a job is followed, canceled and cleaned up. This page says where Boat differs.
+
+## Set it up
+
+<Steps>
+<Step>
+
+### Install and sign in the `boat` CLI
+
+The agent uses the `boat` CLI, found on its `PATH` or in `~/.local/bin`. It runs it with `BOAT_NO_UPDATE=1`, so the CLI never updates itself under a running job. Sign it in with your Boat account:
+
+```sh
+boat login
+```
+
+On a machine with no browser, put an API key in `CI_BOAT_KEY` instead. Make one with `boat api-key create NAME`, with the sandbox permissions Towerline uses: make, run, files, extend, delete, list and limits. See [Keys on a machine without a browser](/docs/targets/keys).
+
+</Step>
+<Step>
+
+### Turn it on for this machine
+
+```json title="config.json"
+{ "targets": ["github", "boat"] }
+```
+
+```sh
+towerline agent restart
+```
+
+`TOWERLINE_TARGETS=github,boat` in the agent's own environment does the same and comes first, for an agent you start yourself (`towerline agent`).
+
+</Step>
+<Step>
+
+### List it in a job's targets
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/test:
+    targets: [local, boat] # this machine first, a box when its slots are full
+```
+
+</Step>
+<Step>
+
+### Check that it is ready
+
+```sh
+towerline agent status
+```
+
+```text
+target boat: ready, with the key in `CI_BOAT_KEY`, at most 2 at a time
+```
+
+The target is ready when `boat limits` answers.
+
+</Step>
+</Steps>
+
+## What the box receives
+
+- **The box is made without your stored secrets and snapshots**: `boat new --no-env --no-snapshots`. No repository, credential or environment of your Boat account goes to it, and stopping it erases it.
+- **The commit goes as a git bundle**, from the agent's mirror of the repository (`mirrors/` in Towerline's folder, fetched with this machine's git access), with its history and the remote's branches. The box never fetches from your remote, so a private repository needs nothing more.
+- **Beside the bundle**: the script that runs the job, the job's recipe (`spec.json`: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs), the tools its setup steps ask for, the Towerline version, the commit's id, and the remote's address (with any password taken out, and over HTTPS the user name too; an SSH address keeps its `git@`). That is all that leaves this machine: none of its environment variables, files or credentials.
+- **Files go through Boat's API** (`boat files put`), not `boat push`, which uses SSH with a key it makes on this machine.
+- **The box downloads Towerline** at the agent's version from Towerline's GitHub releases, and checks it against the release's checksums.
+- **No key.** The Boat key stays with the agent, which gives it only to the `boat` CLI on this machine.
+
+## A box lives only while it is kept
+
+A Boat box is made with a 10-minute lifetime (`--ttl`). While the agent asks after the job, it sets the lifetime to 10 minutes from then, once a minute (`boat extend`). When the job ends, the agent reads its log and deletes the box.
+
+An agent that stops or crashes stops extending: Boat erases the box at most 10 minutes later. So a box can't outlive its agent by more than that, and there is no fixed delete time to wait for. The script's watchdog still stops the steps after 120 minutes.
+
+Each box is labeled with its job (`towerline-job`), and only a box with that label, for that job, is ever deleted.
+
+## Sign-in per agent
+
+`boat` reads no variable for a key. With `CI_BOAT_KEY` set, the agent signs `boat` in with `boat login --key-stdin`, over stdin, in a home of its own: `boat/<pid>` in Towerline's folder, readable by your user alone. So your own `boat` sign-in, the agent's, and that of another agent starting beside it never mix.
+
+The agent that serves deletes every other one of these homes: those of agents gone, of a key no longer given, or of `boat` no longer turned on. Its own goes when it stops.
+
+Without a key, the agent uses your own `boat login`.
+
+## Limits
+
+- **A run lasts at most 120 minutes**, stopped by the script's watchdog, and it fails.
+- **As many boxes at once as your plan runs**: `currentLimits.activeSandboxes` in `boat limits`, read as the target is checked. The trial runs two. A project's `max_jobs` can lower this, never raise it.
+- **Boat limits how many boxes start a minute, an hour and a day.** A start past one fails the job. It is not tried again, and not moved to the job's next target.
+- **Tools are the box's own.** The box isn't given the versions your setup steps ask for: its log says which each step asked for and which the box has.
+- **Linux only** (Ubuntu on x86-64). A job whose `runs-on` names macOS never goes there.
+- **Only a pushed commit runs there**, as on Instabox: a run in the foreground needs its commit pushed already; a `--detach` run waits up to 10 minutes for it.
+
+## When it can't run jobs
+
+| Message                                                                                         | What to do                                              |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `` its CLI, `boat`, isn't installed (https://boat.dev) ``                                       | Install it, in `PATH` or `~/.local/bin`                 |
+| `` it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login` `` | Sign in, or give the agent a key                        |
+| `` Boat refused the key in `CI_BOAT_KEY`: it is mistyped, revoked or expired ``                  | Make a new key                                          |
+| `Boat couldn't be asked: …`                                                                     | What the CLI said; the agent asks again every 5 minutes |
+
+## Read more
+
+- [Targets and routing](/docs/targets)
+- [Instabox boxes](/docs/targets/instabox): the other box provider.
+- [docs/PLAN.md › Boat's boxes](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#boats-boxes-boat-tow-34)

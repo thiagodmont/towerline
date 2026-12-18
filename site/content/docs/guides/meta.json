@@ -1,0 +1,12 @@
+{
+  "title": "Guides",
+  "pages": [
+    "push-first",
+    "workflow-jobs",
+    "slots-and-locks",
+    "coding-agents",
+    "watched-branches",
+    "history-stats-signals",
+    "menu-bar-and-dashboard"
+  ]
+}

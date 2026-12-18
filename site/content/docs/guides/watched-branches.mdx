@@ -1,0 +1,93 @@
+---
+title: Watch a branch
+description: Have the Towerline agent check a branch such as main on the code host and run a set of jobs for each new commit there, merges included.
+---
+
+A merge happens on the code host, where no git hook on your machine sees it. `watch:` has the agent check a branch and run a set of jobs for each new commit there (since 0.11.0).
+
+## Why
+
+Once your CI's jobs run through Towerline, the CI that ran on every push to `main` is gone. A watched branch brings it back: the merge's commit runs the same set your pre-push hook runs, through the same queue.
+
+## Set it up
+
+<Steps>
+<Step>
+### Name the set and the branch
+
+In `.towerline/towerline.yml`, map the branch to a set of `sets:`:
+
+```yaml title=".towerline/towerline.yml"
+sets:
+  pre-push: [ci/test, checks/lint]
+watch:
+  main: pre-push # what GitHub's push CI did for main
+```
+
+A Towerline older than 0.11.0 refuses settings with `watch:`.
+</Step>
+<Step>
+### Run the repository in the background once
+
+The agent watches the repositories its background runs have checkouts of. A repository is watched from its first `--detach` run with 0.11.0 or later, such as a push through a [push-first hook](/docs/guides/push-first).
+
+```sh
+towerline run --detach --set pre-push
+```
+</Step>
+<Step>
+### Check
+
+```sh
+towerline jobs
+```
+
+It lists what is watched, for example:
+
+```text
+set pre-push: ci/test, checks/lint
+watch main: its new commits run the set pre-push (while the agent runs)
+```
+</Step>
+</Steps>
+
+## What the agent does
+
+Every 2 minutes, and as it starts, the agent asks the repository's `origin` for each watched branch's head (`git ls-remote`, with your own git access, so any code host works).
+
+When the head is a commit it hasn't seen, and no job here ran that commit (a push from this machine already queued its own), the agent:
+
+1. fetches the commit by its id (`origin/<branch>` and `FETCH_HEAD` don't move);
+2. reads the set from that commit's own settings;
+3. runs it as a pre-push hook would:
+
+```sh
+towerline run --detach --report --replace --set <set> --commit <head> --branch <branch> --repo <origin>
+```
+
+The jobs go through the queue like any other, show in `towerline ls` and `history`, and post their statuses on the commit where Towerline knows the code host (GitHub). A head whose settings no longer watch the branch runs nothing.
+
+## The newest head only
+
+The agent sees the branch's head, not every commit that came. After your laptop sleeps, three merges run once, for the last one. `--replace` cancels an older head's jobs that still wait; those running go on.
+
+## The first head is kept, not run
+
+The agent checks what changes once it watches, not what was there before. The first head it sees of a branch is kept, not run. It keeps the heads it saw in `watched.json` in Towerline's folder, so a restart starts from there. A head it couldn't queue (no agent to take it, a fetch that failed) is tried again on the next look.
+
+## Limits
+
+- **Only while an agent runs.** A machine asleep or with no agent running checks nothing, and catches up with the newest head when it is back. On macOS, `towerline agent install` keeps the agent running as a launchd service.
+- **Every machine that watches a branch runs it.** A team watches from one machine.
+- **The agent's environment.** A watched head's jobs get what the agent was started with (`HOME`, `PATH`, the locale), not your shell's or a hook's. Put what they need in their settings (`env:`).
+- **Only `origin`'s branches,** run with this machine's access, as your own pushes are.
+- **A settings error** is said in the agent's log, once per repository.
+
+## Next
+
+<Cards>
+  <Card title="Push first, check after" href="/docs/guides/push-first" description="The hook that queues the same set for your own pushes." />
+  <Card title="History, stats and signals" href="/docs/guides/history-stats-signals" description="See the watched runs among the others." />
+</Cards>
+
+For the design details, see [PLAN › Watched branches](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#watched-branches).

@@ -1,0 +1,122 @@
+---
+title: Menu bar and dashboard
+description: See what runs and waits from the terminal, the macOS menu bar or a local dashboard in your browser, then open a job's log or cancel it in one step.
+---
+
+Towerline shows the queue in three places: `towerline ls` in the terminal, an icon in the macOS menu bar, and a dashboard in your browser that the agent serves on your machine. This page shows what each one shows and how to use it.
+
+## In the terminal
+
+```sh
+towerline ls               # what runs and waits, by target
+towerline status <job>     # one job: what it runs for, its state, times, CPU and memory
+towerline logs <job>       # its log (--follow until it ends)
+towerline cancel <job>     # cancel a waiting job, or stop a running one
+```
+
+For example:
+
+```text
+local: 1 of 2 slots in use
+  running  web › e2e   jmxm8fcg7613925b0  for 1 min 29 s, about 41 s left  fix/login #12
+  waiting  api › unit  jmxm8fcot0cce706e  for 30 s, starts in about 41 s, 1st in line
+  waiting  cli › test  jmxm8fd1a2b3c4d5e  for 20 s, starts in about 2 min, 2nd in line, for the lock port:8787, held by web › e2e
+```
+
+Each target has its slots in use, its running jobs (for how long, about how long is left, the branch and pull request), then its waiting jobs (their place in line, about when they start, and the lock one waits for). The estimates come from each job's usual time. A waiting job shows under the first target it lists.
+
+`ls` doesn't start an agent: with none, nothing runs or waits, and it says so. A job is named by its id, or the start of it when only one id starts so. `cancel` waits up to 10 s for a running job to stop, and says how it ended.
+
+## The menu bar
+
+```sh
+towerline menu
+```
+
+On macOS 13 or later, this puts Towerline's icon in the menu bar. The icon is a stack, with how many jobs run, then how many wait (`2·3`). It shows a warning sign when `towerline ls` fails.
+
+The menu lists each target with its jobs, then the jobs that ended lately. For the queue above it shows, for example:
+
+```text
+Towerline 0.13.0
+---
+local: 1 of 2 slots in use
+web › e2e
+    running for 1 min 29 s on local, about 41 s left · fix/login #12
+    Open its log
+    Cancel…
+api › unit
+    waiting for 30 s, starts in about 41 s, 1st in line
+    (no log)
+    Cancel
+cli › test
+    waiting for 20 s, starts in about 2 min, 2nd in line, for the lock port:8787, held by web › e2e
+    (no log)
+    Cancel
+---
+Lately
+web › e2e
+    failed (exit 1) 1 h ago, ran 5 min 0 s
+    Open its log
+api › unit
+    replaced 1 h ago
+    (no log)
+---
+Open dashboard
+---
+Quit Towerline's menu bar icon
+```
+
+- **Open its log** opens the job's log in your text editor, for a job that keeps one.
+- **Cancel** runs `towerline cancel`. For a running job it asks first, with Don't cancel as the default.
+- **Lately** lists the last 5 jobs that ended, with how they ended and their logs.
+- **Open dashboard** opens the dashboard while an agent runs.
+
+The icon only draws what `towerline ls --json` says. It asks again when Towerline's state changes, when you open the menu, and every 15 s. It never starts an agent: with none, it says so and waits.
+
+Nothing starts the icon but `towerline menu`: not a run, not the agent, not a login item. To take it out:
+
+```sh
+towerline menu --stop
+```
+
+The menu's Quit does the same. After an upgrade, the icon gives way to the new version's on its own.
+
+## The dashboard
+
+```sh
+towerline dashboard
+```
+
+This asks the agent for the dashboard, prints its address, and opens it in your browser. It works on macOS and Linux.
+
+| Option | What it does |
+| --- | --- |
+| `--no-open` | Prints the address without opening the browser. |
+| `--no-start` | Starts no agent: with none, it says so and exits with 1. The menu bar's Open dashboard uses it. |
+
+### Its pages
+
+- **Runs**: what runs and waits, with when each ends or starts, then the jobs that ended, newest first (200 at most). Filter by project, job, state and stretch (24 hours, 7 or 30 days), with the passed runs' p50, p90 and slowest.
+- **A run**: its fields, as `towerline status` shows them, its wait and its run on one timeline, what ran on its target while it waited, and its log, followed while it runs.
+- **Queue**: each target's slots as lanes over a stretch (1 hour to 7 days, a day by default), each job on as many lanes as its weight takes, colored by project, and below them how many jobs waited at once.
+- **Performance**: `towerline stats` as a table, each job leading to its runs, with a line of each job's run times over the stretch, then each project's minutes.
+- **Signals**: `towerline signals` as a page, each signal with its jobs and the runs it counts, each leading to its page.
+
+The pages ask the agent again every 3 s while the tab is visible.
+
+### Private to you
+
+- The agent serves the dashboard on `127.0.0.1` only, on a free port, from the first time it is asked until it stops.
+- It needs a key: 32 random bytes, new each time the agent starts, kept in its memory only. The address `towerline dashboard` prints carries it after `#`, which a browser never sends to a server. The page sends it in a header.
+- The browser is opened with a ticket instead of the key, good once and for a minute, which the page trades for the key. A ticket used twice means someone else had it: the key is replaced, and open pages need to be opened again.
+- The dashboard only reads. It starts, ends and cancels nothing.
+
+## Next
+
+<Cards>
+  <Card title="History, stats and signals" href="/docs/guides/history-stats-signals" description="What the numbers on the Performance and Signals pages mean." />
+  <Card title="CLI reference" href="/docs/reference/cli" description="Every command and option." />
+</Cards>
+
+For the design details, see [PLAN › The dashboard](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#the-dashboard) and [The menu bar](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#the-menu-bar).

@@ -1,0 +1,39 @@
+{
+  "name": "towerline-site",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "serve out",
+    "typecheck": "next typegen && tsc --noEmit",
+    "lint": "biome check",
+    "format": "biome check --write",
+    "check": "pnpm -s typecheck && pnpm -s lint && pnpm -s build",
+    "site:deploy": "sh scripts/deploy.sh"
+  },
+  "dependencies": {
+    "cn": "^0.5.2",
+    "fumadocs-core": "17.0.1",
+    "fumadocs-mdx": "16.1.4",
+    "fumadocs-ui": "17.0.1",
+    "next": "16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/mdx": "^2.0.14",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "postcss": "^8.5.34",
+    "serve": "^14.2.8",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "wrangler": "4.176.0"
+  },
+  "description": "towerline.dev: the Towerline website and docs (Next.js static export on Cloudflare).",
+  "packageManager": "pnpm@11.25.0"
+}

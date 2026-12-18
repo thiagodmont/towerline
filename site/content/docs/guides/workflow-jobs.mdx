@@ -1,0 +1,168 @@
+---
+title: Run your GitHub Actions workflows
+description: Move your CI workflows to .towerline/workflows and run their jobs through the queue on your machine, in GitHub Actions syntax, with no new job language.
+---
+
+Towerline has no job language of its own: a project's jobs are the jobs of its workflows, written as GitHub Actions workflows. This page shows how to move a workflow over, run its jobs, and what runs on your machine and what doesn't.
+
+## Why the workflow moves
+
+Towerline reads workflows from `.towerline/workflows`, not `.github/workflows`.
+
+- GitHub starts only the workflows in `.github/workflows`, so it never starts the ones in `.towerline/workflows`. A job you move needs no workflow disabled on GitHub to keep it from running there too.
+- Towerline never runs a workflow from `.github/workflows`. That folder stays GitHub's, for releases and deploys.
+- Towerline starts the jobs in `.towerline/workflows` and decides where each runs: on your machine, or on a cloud target such as GitHub's machines (see [Targets and routing](/docs/targets)).
+
+## Move a workflow
+
+<Steps>
+<Step>
+### Import it
+
+```sh
+towerline import .github/workflows/ci.yml
+```
+
+It copies the file into `.towerline/workflows` as it is, then lists its jobs and what keeps any of them from running here. It copies nothing GitHub's parser refuses, and it never overwrites a workflow (nor one with the same name: `ci.yaml` beside `ci.yml` would be a second `ci`).
+</Step>
+<Step>
+### Check its jobs
+
+```sh
+towerline jobs
+```
+
+Each job of the project, where it may run, and whether it runs here, or why not. Fix what it says with the settings below, or leave a step out on your machine.
+</Step>
+<Step>
+### Run one
+
+```sh
+towerline run --job ci/test
+```
+</Step>
+<Step>
+### Remove the original
+
+Once its jobs run through Towerline, remove the copy in `.github/workflows`. GitHub goes on starting it otherwise, and the jobs run in both places.
+
+```sh
+git rm .github/workflows/ci.yml
+```
+</Step>
+</Steps>
+
+## Run a job
+
+A job is named `<workflow>/<job>`: the workflow file's name without `.yml`, then the job's id.
+
+```sh
+towerline run --job ci/test           # test of ci.yml, after the jobs it needs
+towerline run --detach --job ci/test  # the same for HEAD, in the background, in a checkout of HEAD
+towerline run --set pre-push          # the jobs of a set in .towerline/towerline.yml, each in turn
+towerline run --on local --job ci/x   # here this once, whatever its settings' targets
+```
+
+- **`needs` first.** The jobs it needs run before it, in order, and their outputs are handed on. A job whose needed job didn't pass is skipped, unless its `if:` says otherwise (`always()`, `!cancelled()`).
+- **Each matrix entry is a job of the queue.** It is named with its values, such as `ci/test (macos-latest, 20)`, waits for a slot like any run, then runs its steps. A matrix stops at its first failure unless `fail-fast: false`.
+- **One at a time.** The queue decides what runs together.
+- **Exit code.** The first failing entry's code, or 0 when the job was skipped.
+
+With `--detach`, the plan is checked against the commit's own workflows and settings (read with git, not your working tree), and each entry runs in a checkout of the commit, as in [Push first, check after](/docs/guides/push-first).
+
+## What runs on your machine
+
+A job's steps run on this machine, in the repository's root, never in a container. The workflow is read with GitHub's own parser and expression evaluator, so a workflow GitHub would refuse is refused, and `${{ }}` means what it means on GitHub.
+
+- **`run:` steps** in order, with their shell as GitHub runs it. No shell said is `bash -e` (`sh -e` without bash); `bash` is `bash --noprofile --norc -eo pipefail`; `sh` is `sh -e`; `python` runs the script with `python` or `python3`.
+- **`working-directory`, `defaults.run`, `env`** (the workflow's, the job's and the step's), **`if:`**, **`continue-on-error`** and **`timeout-minutes`**.
+- **`GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH` and `GITHUB_STEP_SUMMARY`** are files read back after each step. The summary is printed at the end.
+- **`GITHUB_WORKSPACE`, `GITHUB_SHA`, `GITHUB_REF`, `RUNNER_OS`** and the like are set. `GITHUB_ACTIONS` and `CI` are not.
+- **Contexts**: `github` (the commit, branch and repository the run is for), `inputs` (a dispatch's defaults), `matrix`, `strategy`, `needs`, `steps`, `env`, `runner` (this machine's system and architecture) and `job`. `github.event_name` is `workflow_dispatch` where the workflow has that trigger, else `push`. `vars` is empty, as GitHub's are when none are set.
+- **`success()`, `failure()`, `cancelled()`, `always()` and `hashFiles`**. `hashFiles` works in steps only, as on GitHub.
+- **`runs-on`** is a notice here: the job runs on this machine and says what it asked for. When `runs-on` changes with the matrix, the entries for this machine's system run (`macos-*` on a Mac, `ubuntu-*` on Linux).
+
+### Actions
+
+Actions are never run here. Each known action is either skipped or uses a tool you have installed:
+
+| Action | Here |
+| --- | --- |
+| `actions/checkout` | Skipped: the job runs in this folder, at this commit. |
+| `actions/cache` (and `/restore`, `/save`), `Swatinem/rust-cache` | Skipped: nothing is cached between runs here. |
+| `actions/upload-artifact`, `actions/download-artifact` | Skipped: Towerline keeps no artifacts. |
+| `actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv` | Uses the installed `node`, `pnpm`, `python3`, `go`, `java`, `bun`, `deno`, `ruby` or `uv`, and says when its version isn't the one asked for. |
+| `dtolnay/rust-toolchain`, `actions-rust-lang/setup-rust-toolchain` | Uses the installed `cargo`. |
+
+Map an action of your own in `.towerline/towerline.yml`:
+
+```yaml title=".towerline/towerline.yml"
+actions:
+  acme/setup-thing: tool thing # use the installed `thing`
+  acme/notify: skip
+```
+
+### What doesn't run
+
+A job that uses one of these doesn't run here, and says which. `towerline jobs` says it before you run anything, and a step the job reaches fails it with exit code 125.
+
+- `services` and `container` (Towerline runs no containers)
+- a reusable workflow
+- a Docker action (`docker://…`) or an action in the repository (`./…`)
+- an action the table doesn't have and `actions:` doesn't map
+- a secret (`secrets` is not given to steps)
+- a step that runs `sudo`, unless the job's settings allow it (`sudo: true`)
+
+Not in this version: composite actions, artifacts between jobs, and `concurrency`.
+
+Nothing is pretended: what was skipped or mapped is said in the job's output, so a pass here isn't taken for a pass on GitHub.
+
+## Tell your machine from CI
+
+Every step sees `TOWERLINE=1`, and `TOWERLINE_TARGET` set to the target that runs it (`local` on your machine, `github` on GitHub's machines). Use them to leave a step out:
+
+```yaml title=".towerline/workflows/ci.yml"
+steps:
+  - run: pnpm test
+  - name: Upload coverage
+    if: ${{ !env.TOWERLINE }}          # never through Towerline
+    run: ./upload-coverage.sh
+  - name: Start the database
+    if: env.TOWERLINE_TARGET != 'local' # everywhere but this machine
+    run: docker compose up -d db
+```
+
+## Settings per job
+
+`.towerline/towerline.yml` says where each job may run and how, beside the workflows. It never holds steps, `needs`, a matrix or expressions: those stay in the workflow.
+
+```yaml title=".towerline/towerline.yml"
+defaults: { targets: [local] } # every job's, under its own
+jobs:
+  ci/test: { weight: 2 } # takes two slots
+  ci/e2e:
+    env: { DATABASE_URL: postgres://localhost/e2e } # over the workflow's, the job's and the step's
+    skip: [upload-report] # a step left out, by its id or name
+  ci/system: { sudo: true } # its steps may run sudo
+  ci/database: { locks: ["web:db", "port:5432"] } # what it needs alone
+  checks/lint: { run: pnpm lint } # a job of one command, with no workflow
+sets:
+  pre-push: [ci/test, checks/lint] # towerline run --set pre-push
+```
+
+- **`env`** adds variables your machine needs. **`skip`** leaves steps out without changing the workflow. **`sudo: true`** lets steps run `sudo` (refused here by default, allowed on the cloud targets).
+- **`weight`** and **`locks`**: see [Slots, weights and locks](/docs/guides/slots-and-locks). **`targets`** and **`on:`** (settings for one target only): see [Targets and routing](/docs/targets).
+- **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own. It runs with `sh -c` in the repository's root, with its `env` and `TOWERLINE=1`.
+- **Sets** run each job in turn, a job several of them need once, and go on after a failure. The run exits with the first failure's code.
+- **Checked against the workflows.** A name that names no job (and has no `run:`), a step to skip that isn't there, or a key Towerline doesn't know is an error that names it, and every run refuses until you fix it. Renaming a job or a step can't silently drop its settings.
+
+Every key is in the [towerline.yml reference](/docs/reference/towerline-yml).
+
+## Next
+
+<Cards>
+  <Card title="Push first, check after" href="/docs/guides/push-first" description="Queue a set of these jobs from your pre-push hook." />
+  <Card title="GitHub's machines" href="/docs/targets/github" description="Run the same jobs on GitHub when your machine is busy." />
+</Cards>
+
+For the design details, see [PLAN › Workflow jobs](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#workflow-jobs).

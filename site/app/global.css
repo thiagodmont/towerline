@@ -1,0 +1,336 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+/* Towerline's world: a transit route on white. The queue is a thick black line; projects enter on coloured lines,
+   and jobs leave on the targets' coloured branches, each always named in words beside its colour. */
+@theme {
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-overpass-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --color-ink: #111111;
+  --color-paper: #ffffff;
+  --color-quiet: #4d4d4d;
+  --color-rule: #e4e4e0;
+  --color-wash: #f5f5f2;
+
+  --color-line-web: #8e44ad;
+  --color-line-api: #d81b60;
+  --color-line-agent: #00879a;
+
+  --color-local: #f2b90f;
+  --color-github: #3a6fd8;
+  --color-instabox: #2e9e62;
+  --color-boat: #e0522b;
+
+  /* Fumadocs, in the same world: white ground, black ink, quiet rules. */
+  --color-fd-background: #ffffff;
+  --color-fd-foreground: #111111;
+  --color-fd-muted: #f5f5f2;
+  --color-fd-muted-foreground: #4d4d4d;
+  --color-fd-popover: #ffffff;
+  --color-fd-popover-foreground: #111111;
+  --color-fd-card: #ffffff;
+  --color-fd-card-foreground: #111111;
+  --color-fd-border: #e4e4e0;
+  --color-fd-primary: #111111;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-secondary: #f5f5f2;
+  --color-fd-secondary-foreground: #111111;
+  --color-fd-accent: #f5f5f2;
+  --color-fd-accent-foreground: #111111;
+  --color-fd-ring: #3a6fd8;
+  --color-fd-overlay: rgb(17 17 17 / 0.3);
+  --radius-fd: 0;
+
+  /* Square corners everywhere; rounded-full (the stations) doesn't use these. */
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
+}
+
+:root {
+  --paper: #ffffff;
+  --ink: #111111;
+  /* Where the queue line runs on the home page, from the page's left edge. */
+  --line-x: 2.25rem;
+  --line-w: 14px;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --line-x: 8.5rem;
+    --line-w: 28px;
+  }
+}
+
+@media (min-width: 1280px) {
+  :root {
+    --line-x: 18rem;
+    --line-w: 40px;
+  }
+}
+
+html {
+  scrollbar-gutter: stable;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+html > body[data-scroll-locked] {
+  margin-right: 0px !important;
+  --removed-body-scroll-bar-size: 0px !important;
+}
+
+body {
+  font-feature-settings: "kern", "liga";
+}
+
+::selection {
+  background: var(--color-local);
+  color: var(--color-ink);
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-github);
+  outline-offset: 2px;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  font-weight: 850;
+  font-stretch: 100%;
+  letter-spacing: -0.035em;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Links in running text: underlined, the underline below the descenders. */
+.prose-link {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
+}
+.prose-link:hover {
+  text-decoration-color: var(--color-local);
+}
+
+/* ---- Docs: the sidebar is a line with a station on the page you're on ---- */
+#nd-sidebar {
+  --color-fd-muted: #ffffff;
+}
+
+/* Each group of pages is a stretch of line; the page you're on is a station on it. */
+#nd-sidebar a {
+  margin-left: 0.5rem;
+  border-radius: 0;
+}
+
+/* The links to the rest of the site sit off the line. */
+#nd-sidebar a:is([href="/why"], [href="/changelog"], [href="/"]) {
+  margin-left: 0;
+}
+
+#nd-sidebar a:not([href="/why"], [href="/changelog"], [href="/"])::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -3px;
+  bottom: -3px;
+  width: 3px;
+  translate: -50% 0;
+  background: var(--color-ink);
+}
+
+#nd-sidebar a[aria-current="page"] {
+  font-weight: 700;
+  color: var(--color-ink);
+  background: transparent;
+  padding-left: 1rem;
+}
+
+#nd-sidebar a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 0.95rem;
+  height: 0.95rem;
+  translate: -50% -50%;
+  border-radius: 9999px;
+  background: var(--paper);
+  border: 3px solid var(--color-ink);
+  z-index: 1;
+}
+
+/* The docs' boxes (search, buttons, file trees, type tables, callouts, code) take the world's black rules. */
+#nd-docs-layout :is(button[data-search-full], figure.shiki, .fd-codeblock),
+#nd-page :is(figure, [role="tablist"]),
+#nd-page .not-prose :is(.border, [class*="border"]) {
+  border-color: var(--color-ink);
+}
+
+#nd-sidebar button[data-search-full] {
+  border: 2px solid var(--color-ink);
+  background: var(--paper);
+}
+
+#nd-page figure.shiki,
+#nd-page .fd-codeblock {
+  border-width: 2px;
+}
+
+#nd-docs-layout article h1,
+#nd-page h1 {
+  font-family: var(--font-display);
+  font-weight: 850;
+  letter-spacing: -0.03em;
+}
+
+.prose :where(h2, h3) {
+  letter-spacing: -0.015em;
+}
+
+.prose :where(code):not(:where(pre code)) {
+  font-size: 0.875em;
+  background: var(--color-wash);
+  border: 1px solid var(--color-rule);
+  padding: 0.1em 0.35em;
+}
+
+.prose :where(a):not(:where(.not-prose a)) {
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
+}
+
+figure.shiki,
+.prose figure {
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- Home: where the project lines merge into the queue line ---- */
+:root {
+  --merge-top: 3.25rem;
+  --merge-scale: 0.62;
+  --merge-y: calc(1rem + 52px);
+  /* The queue line ends at the last branch: its distance from the bottom of the branches section. */
+  --last-branch: 4.75rem;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --merge-top: 2.5rem;
+    --merge-y: calc(var(--merge-top) + 180px * var(--merge-scale));
+  }
+}
+
+@media (min-width: 1280px) {
+  :root {
+    --merge-top: 2.5rem;
+    --merge-scale: 1;
+  }
+}
+
+.rider {
+  left: 0;
+  animation: ride 7s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+
+@keyframes ride {
+  0% {
+    left: 0;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  85% {
+    left: calc(100% - 2rem);
+    opacity: 1;
+  }
+  100% {
+    left: calc(100% - 2rem);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rider {
+    animation: none;
+    left: 30%;
+  }
+}
+
+/* ---- Changelog: each release a station ---- */
+.changelog {
+  font-size: 1.0625rem;
+  line-height: 1.7;
+}
+.changelog h2 {
+  font-family: var(--font-display);
+  font-weight: 850;
+  letter-spacing: -0.03em;
+  font-size: 2rem;
+  line-height: 1;
+  margin-top: 4.5rem;
+  padding-top: 1.25rem;
+  border-top: 3px solid var(--color-ink);
+}
+.changelog h2:first-child {
+  margin-top: 0;
+}
+.changelog h3 {
+  font-weight: 800;
+  font-size: 1.2rem;
+  margin-top: 2rem;
+}
+.changelog p,
+.changelog ul {
+  margin-top: 1rem;
+}
+.changelog ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.changelog li + li {
+  margin-top: 0.6rem;
+}
+.changelog a {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
+}
+.changelog code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--color-wash);
+  padding: 0.05em 0.3em;
+}
+
+/* On the yellow band, focus and hover turn ink: blue and yellow don't show on yellow. */
+.bg-local :focus-visible {
+  outline-color: var(--color-ink);
+}
+.bg-local .prose-link:hover {
+  text-decoration-color: var(--color-ink);
+  text-decoration-thickness: 4px;
+}

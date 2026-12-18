@@ -1,0 +1,200 @@
+---
+title: Add it to your project
+description: "Wire a repository into Towerline: describe its checks in .towerline/towerline.yml, group them in a set, and queue them from a pre-push hook."
+---
+
+This page wires a real repository into Towerline, step by step: its checks in the queue, queued by a pre-push hook so the push goes at once, and their results on the pull request. The example is Towerline's own repository, which runs its checks this way.
+
+## What ends up in the repository
+
+<Files>
+  <Folder name=".githooks" defaultOpen>
+    <File name="pre-push" />
+  </Folder>
+  <Folder name=".towerline" defaultOpen>
+    <File name="towerline.yml" />
+    <Folder name="workflows" defaultOpen>
+      <File name="ci.yml" />
+    </Folder>
+  </Folder>
+  <Folder name=".github" defaultOpen>
+    <Folder name="workflows" defaultOpen>
+      <File name="towerline.yml" />
+    </Folder>
+  </Folder>
+</Files>
+
+- `.towerline/towerline.yml`: the project's jobs, where each may run, and the sets that run together.
+- `.towerline/workflows/`: workflow files in GitHub Actions' syntax, run by Towerline. GitHub never starts these.
+- `.githooks/pre-push`: the hook that queues the checks when you push.
+- `.github/workflows/towerline.yml`: the dispatcher, needed only for jobs that run on GitHub's machines (step 5).
+
+<Steps>
+
+<Step>
+
+### Put the heavy commands through the queue
+
+The smallest change: put `towerline run --` in front of the commands that load the machine, wherever they run (a script, a hook, a coding agent's instructions).
+
+```sh
+towerline run -- pnpm test
+```
+
+Each waits for a slot, runs here, and exits with its command's code. You can stop here, or describe the project's checks so Towerline can run them for any commit.
+
+</Step>
+
+<Step>
+
+### Describe the jobs
+
+Jobs live in `.towerline/towerline.yml`, committed with the project. A job is either one command (`run:`) or a job of a workflow in `.towerline/workflows`.
+
+To reuse the CI you have, copy its workflow there:
+
+```sh
+towerline import .github/workflows/ci.yml
+```
+
+It copies the file to `.towerline/workflows/ci.yml` and lists what can't run on this machine. Its job `check` is now the job `ci/check`. Once its jobs run through Towerline, remove the original from `.github/workflows`: GitHub goes on starting it otherwise.
+
+Then say how each job runs. Towerline's own settings, trimmed to this machine:
+
+```yaml title=".towerline/towerline.yml"
+defaults:
+  targets: [local] # this machine, unless a job says otherwise
+
+jobs:
+  # One command, run in a checkout of the commit: it installs first.
+  checks/check: { run: pnpm install --frozen-lockfile --silent && pnpm -s check }
+```
+
+A workflow job needs no entry: `ci/check` runs here by the defaults. Give it one only to change its targets, weight, environment or steps.
+
+Check what Towerline reads:
+
+```sh
+towerline jobs
+```
+
+It lists each job, where it may run and whether it runs here, such as:
+
+```text
+checks/check    runs here · runs `pnpm install --frozen-lockfile --silent && pnpm -s check`
+```
+
+<Callout type="info" title="A background job starts from a clean checkout">
+
+A job queued by the hook runs in a checkout of the commit pushed, not in your working tree. Files git ignores, such as `node_modules` or a `.env`, aren't there the first time, so the job installs what it needs, as `checks/check` does above.
+
+</Callout>
+
+[Workflow jobs](/docs/guides/workflow-jobs) says which steps and actions run on this machine, and how to skip or map the others.
+
+</Step>
+
+<Step>
+
+### Group them in a set
+
+A set names jobs that run together:
+
+```yaml title=".towerline/towerline.yml"
+sets:
+  pre-push: [checks/check, ci/check]
+```
+
+Run it once by hand to see it pass:
+
+```sh
+towerline run --set pre-push
+```
+
+Each job goes through the queue in turn. The rest still run after one fails, and the run exits with the first failure's code.
+
+</Step>
+
+<Step>
+
+### Queue the set from a pre-push hook
+
+With `--detach`, the hook queues the set for the commit being pushed and returns, so the push goes at once. Each job runs when it has a slot, in a checkout of that commit. `--report` posts each job's status on the commit as `towerline/<name>`, which its pull request shows. `--replace` cancels the jobs of an older push of the branch that still wait.
+
+```sh title=".githooks/pre-push"
+#!/bin/sh
+# Queue the set pre-push for each branch pushed, and let the push go.
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac # branches only, not tags
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac        # a deleted branch has nothing to check
+  towerline run --detach --report --replace --set pre-push \
+    --commit "$local_sha" --branch "${remote_ref#refs/heads/}" --repo "$2" \
+    >/dev/null || exit 1 # a set that can't be queued stops the push, saying why
+done
+```
+
+Turn it on:
+
+```sh
+chmod +x .githooks/pre-push
+git config core.hooksPath .githooks
+```
+
+`--report` posts through the GitHub CLI with your own login: install `gh` and run `gh auth login`. Towerline holds no token. A job that doesn't pass also shows a desktop notification on macOS.
+
+To hold the push until the checks pass instead, leave out `--detach`. The hook then waits, and still reports. Towerline's own hook, [`.githooks/pre-push`](https://github.com/thiagodmont/towerline/blob/main/.githooks/pre-push), also runs the checks before the push when the installed Towerline is too old to queue them. [Push first, check after](/docs/guides/push-first) covers the details.
+
+</Step>
+
+<Step>
+
+### Optional: send jobs to the cloud, and watch main
+
+A job's `targets` are where it may run, in order: the queue gives it the first with room. A workflow job can list `github` to run on GitHub's machines, or `instabox` or `boat` for a new Linux box. A `run:` job runs only on this machine.
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/check: { targets: [local, github] } # here first, GitHub's machines when the slots are full
+```
+
+A job on `github` runs through the dispatcher, `.github/workflows/towerline.yml`: copy [Towerline's own](https://github.com/thiagodmont/towerline/blob/main/.github/workflows/towerline.yml) onto your default branch, and comment out its `pull_request` trigger unless you want pull requests from forks checked there. A cloud target runs only a pushed commit, so a job there suits the hook's background run.
+
+Towerline's own repository runs `ci/check` with `targets: [github]` only, as its CI on Linux, and `towerline jobs` says so:
+
+```text
+ci/check        runs elsewhere · on github
+```
+
+[Targets and routing](/docs/targets) says what each target needs.
+
+A merge happens on the code host, where no hook sees it. `watch:` (since 0.11.0) has the agent check a branch every 2 minutes and run a set for a new commit there:
+
+```yaml title=".towerline/towerline.yml"
+watch:
+  main: pre-push
+```
+
+[Watched branches](/docs/guides/watched-branches) says which repositories are watched and when.
+
+</Step>
+
+</Steps>
+
+## Check that it works
+
+Push a branch, then:
+
+```sh
+towerline ls        # the set's jobs, running or waiting
+towerline history   # how they ended
+```
+
+The pull request shows a `towerline/<name>` check for each job, pending while it waits and runs, then its result.
+
+## Next
+
+<Cards>
+  <Card title="Push first, check after" href="/docs/guides/push-first" description="What the hook's run does, step by step." />
+  <Card title="Slots and locks" href="/docs/guides/slots-and-locks" description="Run more at once, and keep jobs that share a port apart." />
+  <Card title="towerline.yml reference" href="/docs/reference/towerline-yml" description="Every key of the project's settings." />
+</Cards>
