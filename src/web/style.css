@@ -1124,6 +1124,19 @@ details ul {
   font-size: 18px;
 }
 
+/* A running job on its own row, its meter and times under it. */
+@media (max-width: 1100px) {
+  .branch li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .branch li > :first-child {
+    grid-column: 1 / -1;
+  }
+  .branch .time {
+    grid-column: 2;
+  }
+}
+
 @media (max-width: 1000px) {
   main.run {
     grid-template-columns: minmax(0, 1fr);
