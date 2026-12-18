@@ -99,7 +99,7 @@ jobs:
           for pkg in dist/npm/*/; do (cd "$pkg" && npm pack --silent --pack-destination ../../release/npm); done
           ls dist/release/npm
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release
           path: |
