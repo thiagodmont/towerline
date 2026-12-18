@@ -83,7 +83,7 @@ describe("the runs page", () => {
     expect(page).toContain('<span class="badge canceled">replaced</span>');
     // A branch and a pull request lead to their runs; a job says where it ran, or that it never did.
     expect(page).toContain(
-      '<a href="#/?project=web&amp;branch=fix%2Flogin">fix/login</a> <a href="#/?project=web&amp;pr=12">#12</a> <code>9f8e7d6</code></td><td>local</td>',
+      '<a href="#/?project=web&amp;branch=fix%2Flogin&amp;since=7d">fix/login</a> <a href="#/?project=web&amp;pr=12&amp;since=7d">#12</a> <code>9f8e7d6</code></td><td>local</td>',
     );
     expect(page).toContain("</a> </td><td>-</td>");
     expect(page).toContain("<td>60%</td><td>1.1 GB</td>");

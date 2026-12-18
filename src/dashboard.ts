@@ -222,9 +222,15 @@ function projectsOf(jobs: readonly Job[]): string[] {
   return [...new Set(jobs.map((job) => job.project))].sort();
 }
 
-/** Every project whose jobs are kept, the first to have one first: their colours, whatever a page shows. */
-function projectOrder(source: DashboardSource): string[] {
-  return [...new Set(source.queue.history(0).map((job) => job.project))];
+/** Each queue's projects, in the order they first came: read from every job kept once, then told of new ones. */
+const ORDERS = new WeakMap<DashboardSource["queue"], readonly string[]>();
+
+/** Every project whose jobs are kept, the first to have one first: their colours, whatever a page shows (`jobs`). */
+function projectOrder({ queue }: DashboardSource, jobs: readonly Job[]): readonly string[] {
+  const known = ORDERS.get(queue) ?? queue.history(0).map((job) => job.project);
+  const order = [...new Set([...known, ...jobs.map((job) => job.project)])];
+  ORDERS.set(queue, order);
+  return order;
 }
 
 function runs(query: URLSearchParams, source: DashboardSource, now: number): string {
@@ -249,6 +255,7 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number): str
   const counts: Record<string, number> = {};
   for (const job of done) counts[stateOf(job)] = (counts[stateOf(job)] ?? 0) + 1;
   const [first] = done;
+  // One job's runs: then their times are said, against that job's alone before (others may have matched then).
   const one = first !== undefined && done.every((job) => key(job) === key(first));
   const ls = source.ls(now);
   const live = <T extends Made>(of: readonly T[]) => withPulls(of, jobs).filter(only);
@@ -258,7 +265,7 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number): str
       history: historyView(jobs, now, {
         stretch: ms,
         limit: 200,
-        only,
+        only: one ? (job) => only(job) && key(job) === key(first) : only,
         ...(states.length === 0 ? {} : { states }),
       }),
       ended: { all: done.length, states: counts },
@@ -292,7 +299,7 @@ function queue(query: URLSearchParams, source: DashboardSource, now: number): st
     projectsOf(jobs),
     (t) => format.format(t),
     (at) => zoneOffset(at, source.timeZone),
-    projectOrder(source),
+    projectOrder(source, jobs),
   ).text;
 }
 

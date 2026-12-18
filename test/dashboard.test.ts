@@ -209,6 +209,34 @@ describe("the dashboard's server", () => {
     expect(await at("/api/runs?branch=nope")).toContain("Nothing that matches runs or waits.");
   });
 
+  it("keeps the project asked for among those to choose, though it has no job in the stretch", async () => {
+    expect(await at("/api/runs?project=old&since=24h")).toContain('<option value="old" selected>old</option>');
+  });
+
+  it("compares one job's times with that job's alone before", async () => {
+    const HOUR = 3600_000;
+    const runs = (name: string, hoursAgo: number, ms: number) =>
+      Array.from({ length: 5 }, (_, i) => {
+        const endedAt = historyAt - hoursAgo * HOUR - i * 1000;
+        return {
+          ...passed,
+          id: `j${name}${hoursAgo}${i}`,
+          name,
+          createdAt: endedAt - ms,
+          startedAt: endedAt - ms,
+          endedAt,
+        };
+      }) as Job[];
+    // e2e twice as slow as the day before; unit, which didn't run today, was as slow then as e2e is now.
+    const jobs = [
+      ...runs("e2e", 30, 60_000),
+      ...runs("unit", 31, 120_000),
+      ...runs("unit", 32, 120_000),
+      ...runs("e2e", 2, 120_000),
+    ];
+    expect(await at("/api/runs?since=24h", jobs)).toContain("; p50 100% slower than before");
+  });
+
   it("knows a run's pull request from another run of its push", async () => {
     const pr = { number: 79, url: "https://x.test/79" };
     const { pr: _, ...bare } = passed;

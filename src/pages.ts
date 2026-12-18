@@ -95,11 +95,11 @@ function jobLink(job: { id: string; project: string; name: string }): Html {
   return html`<a href="${route(`/runs/${encodeURIComponent(job.id)}`)}">${title(job)}</a>`;
 }
 
-/** What a job ran for: its branch and pull request, each a link to its runs, and its commit. */
-function madeFor(job: Pick<LsJob, "project" | "branch" | "pr" | "commit">): Html {
+/** What a job ran for: its branch and pull request, each a link to its runs in the page's stretch, and its commit. */
+function madeFor(job: Pick<LsJob, "project" | "branch" | "pr" | "commit">, since: string): Html {
   const { project, branch, pr, commit } = job;
-  return html`${branch === null ? "" : html`<a href="${route("/", { project, branch })}">${branch}</a> `}${
-    pr === null ? "" : html`<a href="${route("/", { project, pr: String(pr.number) })}">#${pr.number}</a> `
+  return html`${branch === null ? "" : html`<a href="${route("/", { project, branch, since })}">${branch}</a> `}${
+    pr === null ? "" : html`<a href="${route("/", { project, pr: String(pr.number), since })}">#${pr.number}</a> `
   }${commit === null ? "" : html`<code>${commit.slice(0, 7)}</code>`}`;
 }
 
@@ -156,11 +156,12 @@ function filtered(path: string, kept: Record<string, string | undefined>, fields
 <div id="live">${live}</div>`;
 }
 
-/** The projects, as a select: every one by default. */
+/** The projects, as a select: every one by default. The one chosen is among them even with no job in the stretch. */
 function projectField(projects: readonly string[], chosen: string | undefined): Html {
   const option = (value: string, label = value) =>
     html`<option value="${value}"${value === (chosen ?? "") ? html` selected` : ""}>${label}</option>`;
-  return html`<label>Project <select name="project">${option("", "All projects")}${projects.map((p) => option(p))}</select></label>`;
+  const listed = [...new Set([...projects, ...(chosen === undefined ? [] : [chosen])])].sort((a, b) => a.localeCompare(b));
+  return html`<label>Project <select name="project">${option("", "All projects")}${listed.map((p) => option(p))}</select></label>`;
 }
 
 /** A field that suggests values, and takes a part of one too. */
@@ -250,7 +251,7 @@ ${
   live.length === 0
     ? html`<p>${asked ? "Nothing that matches runs or waits." : "Nothing runs or waits."}</p>`
     : html`<table><thead><tr><th>state</th><th>job</th><th>for</th><th>since</th><th></th></tr></thead><tbody>${live.map(
-        (job) => liveRow(job, now),
+        (job) => liveRow(job, now, filter.since),
       )}</tbody></table>`
 }
 </section>
@@ -263,7 +264,7 @@ ${
     ? html`<p>${asked || filter.state !== undefined ? html`No job that ended then matches. ${clear}` : "No job ended then."}</p>`
     : html`<p class="quiet">${endedText(total, history, view.job)}</p>
 <table><thead><tr><th>state</th><th>job</th><th>for</th><th>ran on</th><th>ended</th><th>waited</th><th>ran</th><th>cpu p95</th><th>memory</th></tr></thead><tbody>${history.jobs.map(
-        (job) => endedRow(job, now),
+        (job) => endedRow(job, now, filter.since),
       )}</tbody></table>`
 }
 </section>`,
@@ -289,7 +290,7 @@ function endedText(total: number, history: HistoryView, job: RunsView["job"]): s
   return `${count} · ${title(job)}, ${p.runs} passed: ${times}${trend}`;
 }
 
-function liveRow(job: LsJob, now: number): Html {
+function liveRow(job: LsJob, now: number, pageSince: string): Html {
   const since = duration(now - job.since);
   const estimate =
     job.state === "running"
@@ -301,7 +302,7 @@ function liveRow(job: LsJob, now: number): Html {
       : job.startsAt === null
         ? `${job.position === null ? "" : `#${job.position} in line`}`
         : `starts in about ${duration(Math.max(0, job.startsAt - now))}`;
-  return html`<tr><td>${badge({ state: job.state, exitCode: null })}</td><td>${jobLink(job)}</td><td>${madeFor(job)}</td><td>${since}</td><td class="quiet">${estimate}${
+  return html`<tr><td>${badge({ state: job.state, exitCode: null })}</td><td>${jobLink(job)}</td><td>${madeFor(job, pageSince)}</td><td>${since}</td><td class="quiet">${estimate}${
     job.waitsFor === null ? "" : ` · ${lockText(job.waitsFor)}`
   }</td></tr>`;
 }
@@ -311,12 +312,12 @@ function lockText(wait: { lock: string; job: { project: string; name: string; st
   return `for the lock ${wait.lock}, ${wait.job.state === "running" ? "held by" : "after"} ${title(wait.job)}`;
 }
 
-function endedRow(job: HistoryJob, now: number): Html {
+function endedRow(job: HistoryJob, now: number, pageSince: string): Html {
   const ran =
     job.ranMs === null
       ? "-"
       : html`${duration(job.ranMs)}${job.slow ? html` <span class="badge failed">slow</span>` : ""}`;
-  return html`<tr><td>${badge(job)}</td><td>${jobLink(job)}</td><td>${madeFor(job)}</td><td>${job.target ?? "-"}</td><td>${ago(now - job.endedAt)} ago</td><td>${duration(job.waitedMs)}</td><td>${ran}</td><td>${
+  return html`<tr><td>${badge(job)}</td><td>${jobLink(job)}</td><td>${madeFor(job, pageSince)}</td><td>${job.target ?? "-"}</td><td>${ago(now - job.endedAt)} ago</td><td>${duration(job.waitedMs)}</td><td>${ran}</td><td>${
     job.cpuP95 === null ? "-" : percent(job.cpuP95)
   }</td><td>${job.peakRss === null ? "-" : bytes(job.peakRss)}</td></tr>`;
 }
