@@ -2,9 +2,9 @@ import { createGetUrl } from "fumadocs-core/source";
 
 export const appName = "Towerline";
 export const siteUrl = "https://towerline.dev";
-export const tagline = "One queue for every project's CI jobs";
+export const tagline = "One queue for your CI jobs, on any machine";
 export const description =
-  "Towerline runs every project's CI jobs through one queue: on your machine first, then on GitHub, Instabox or Boat when it's busy. Open source.";
+  "Towerline sends each CI job where it fits: your machine, GitHub's runners, or a Linux box on Instabox or Boat, from one queue you can see. Open source.";
 export const installCommand = "brew install thiagodmont/tap/towerline";
 export const docsRoute = "/docs";
 export const docsImageRoute = "/og/docs";

@@ -1,14 +1,14 @@
 # Towerline
 
-**One queue for every project's CI jobs.** Towerline runs each job on your machine when it has room, and on GitHub's
-machines, an Instabox box or a Boat box when it's busy. The result lands on the pull request, and the command line and
-the macOS menu bar show what runs and waits.
+**One queue, any machine.** Towerline sends each CI job where it fits: this machine, GitHub's runners, or a Linux box on
+Instabox or Boat. One project can use all of them at once; each result lands on the pull request, and the command line
+and the macOS menu bar show every job, wherever it runs.
 
 [![Latest release](https://img.shields.io/github/v/release/thiagodmont/towerline?color=111111&label=release)](https://github.com/thiagodmont/towerline/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 [![macOS and Linux](https://img.shields.io/badge/runs%20on-macOS%20%7C%20Linux-111111)](https://towerline.dev/docs/quickstart)
 
-![Three projects' jobs merge into one queue, which sends each to the first place with room: this machine, GitHub's machines, an Instabox box or a Boat box.](.github/assets/route.png)
+![Three projects' jobs merge into one queue, which sends each where it fits: this machine, GitHub's machines, an Instabox box or a Boat box.](.github/assets/route.png)
 
 **[Website and docs](https://towerline.dev)** · [Quickstart](https://towerline.dev/docs/quickstart) ·
 [Add it to your project](https://towerline.dev/docs/add-to-your-project) · [Why](https://towerline.dev/why) ·
@@ -21,10 +21,11 @@ free, for one project at a time. Then several projects and coding agents pushed 
 13-minute pre-push hook met another project's test suite on every core, the browser tests timed out, and pushes failed
 with nothing wrong in the code.
 
-Towerline coordinates local and cloud in one queue. Each job lists the places it may run, in order: this machine first,
-a cloud provider when it's busy or when the job asks for it. Cloud minutes go to what your machine can't take, and the
-command line and the menu bar show what runs and waits. It is not a hosted CI service: a small agent on your machine
-owns the queue. [Why Towerline exists](https://towerline.dev/why).
+All on GitHub cost too much; all on the laptop jammed it. What works is choosing per job, without being tied to one
+provider: the quick checks here, the heavy ones on a Linux box, the macOS build on GitHub's runners. Towerline puts them
+in one queue: Actions minutes go only to the jobs you send to GitHub, and the command line and the menu bar show every
+job, wherever it runs. It is not a hosted CI service: a small agent on your machine owns the queue.
+[Why Towerline exists](https://towerline.dev/why).
 
 ## Install
 
@@ -84,15 +85,17 @@ Towerline's own setup as the example ([`.towerline/towerline.yml`](.towerline/to
 
 ## Where jobs run
 
-| Target     | What it is                                                                                         | Docs                                                                 |
-| ---------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `local`    | This machine: its slots, its tools, nothing to pay.                                                | [Slots and locks](https://towerline.dev/docs/guides/slots-and-locks) |
-| `github`   | GitHub's machines: a workflow job of a pushed commit, started through a small dispatcher workflow. | [GitHub](https://towerline.dev/docs/targets/github)                  |
-| `instabox` | A new [Instabox](https://instabox.sh) Linux box per job, deleted when it ends.                     | [Instabox](https://towerline.dev/docs/targets/instabox)              |
-| `boat`     | A new [Boat](https://boat.dev) Linux box per job, with none of your stored secrets.                | [Boat](https://towerline.dev/docs/targets/boat)                      |
+| Target     | What it is                                                                                      | Docs                                                                 |
+| ---------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `local`    | This machine: fast feedback with your own tools, and no bill.                                   | [Slots and locks](https://towerline.dev/docs/guides/slots-and-locks) |
+| `github`   | GitHub's Linux and macOS runners, started through a small dispatcher workflow, on your minutes. | [GitHub](https://towerline.dev/docs/targets/github)                  |
+| `instabox` | A new [Instabox](https://instabox.sh) Linux box per job, deleted when it ends.                  | [Instabox](https://towerline.dev/docs/targets/instabox)              |
+| `boat`     | A new [Boat](https://boat.dev) Linux box per job, with none of your stored secrets.             | [Boat](https://towerline.dev/docs/targets/boat)                      |
 
-A job lists its targets in order, and the first with room takes it; with no list (in the job or `defaults:`), it runs
-here. `github` is on by default, Instabox and Boat once a machine turns them on, and more providers are coming. [Targets and routing](https://towerline.dev/docs/targets).
+Each job lists its targets, and runs on the first with room: one target to pin it, a second for when the first is full;
+with no list (in the job or `defaults:`), it runs here. Cloud targets run workflow jobs; a `run:` command runs here.
+`github` is on by default, Instabox and Boat once a machine turns them on, and more providers are coming.
+[Targets and routing](https://towerline.dev/docs/targets).
 
 ## Status
 

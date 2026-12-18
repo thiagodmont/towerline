@@ -7,14 +7,14 @@ import { repoUrl } from "@/lib/shared";
 export const metadata: Metadata = {
   title: "Why Towerline exists",
   description:
-    "GitHub Actions minutes ran out, so the checks moved to a pre-push hook, and then several projects jammed one laptop. Why Towerline coordinates local and cloud CI in one queue.",
+    "GitHub Actions minutes ran out, so the checks moved to a pre-push hook, and then several projects jammed one laptop. Why Towerline lets each CI job run where it fits, from one queue.",
   alternates: { canonical: "/why" },
 };
 
 const PRINCIPLES: { title: string; body: ReactNode }[] = [
   {
-    title: "Local first",
-    body: "The machine you already have runs a job when it has room. The cloud is for overflow, and for what this machine can't do.",
+    title: "Your choice of machine",
+    body: "Each job runs where it fits best: this machine, GitHub's runners or a Linux box. No provider owns your CI.",
   },
   {
     title: "One queue",
@@ -74,20 +74,21 @@ export default function WhyPage() {
           </p>
         </Part>
 
-        <Part title="Coordinate local and cloud">
+        <Part title="Choose where each job runs">
           <p>
-            Towerline is one queue for every project's CI jobs. A job waits for a slot, then runs on the first of its
-            targets with room: this machine first, then GitHub's machines or a fresh Linux box on Instabox or Boat, in
-            the order you choose. Its result posts on the pull request.
+            All on GitHub cost too much; all on the laptop jammed it. What works is choosing per job: the quick checks
+            on the machine you have, the heavy ones on a Linux box from Instabox or Boat, the macOS build on GitHub's
+            runners. Each job lists where it may run; list a second place, and it takes the job when the first is full.
           </p>
           <p>
-            That buys two things. <strong>Cost:</strong> the free machine does what it has room for, and cloud minutes
-            go to the jobs it can't take or that you send there. <strong>Visibility:</strong> the command line, the menu
-            bar and a local dashboard show what runs, what waits and for what, and the history says what cost you time.
+            Towerline is one queue for all of them, and that buys two things. <strong>Cost:</strong> each job goes to
+            the place you picked for it, so Actions minutes go only to the jobs you send to GitHub.{" "}
+            <strong>Visibility:</strong> the command line, the menu bar and a local dashboard show every job, wherever
+            it runs: what runs, what waits and for what, and the history says what cost you time.
           </p>
           <p>
-            It is not a hosted CI service: a small agent on your machine owns the queue. It's open source under the MIT
-            license.
+            It is not a hosted CI service: a small agent on your machine owns the queue, and its results post on your
+            pull requests. It's open source under the MIT license.
           </p>
         </Part>
 

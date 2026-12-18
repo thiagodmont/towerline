@@ -1,13 +1,13 @@
 ---
 title: What is Towerline
-description: "Towerline is one queue for every project's CI jobs: they take turns on your machine, go to a cloud provider when you say so, and report on the pull request."
+description: "Towerline is one queue for your CI jobs on any machine: each job runs where you send it (your machine, GitHub's runners, Instabox or Boat), and reports on the pull request."
 ---
 
-Towerline is one queue for every project's CI jobs. This page says the problem it solves, what it does, and where to start.
+Towerline is one queue for your CI jobs, on any machine. This page says the problem it solves, what it does, and where to start.
 
 ## The problem
 
-Running CI on your own machine before a push is fast and free. It stops being either once several projects, or several coding agents working on them, run their test suites at the same time. Nothing coordinates them. When two heavy runs overlap, both slow down until their tests time out, and the push fails.
+Cloud CI minutes cost money, and when a private repository's run out, CI stops. Running the checks on your own machine before a push is fast and free instead. It stops being either once several projects, or several coding agents working on them, run their test suites at the same time. Nothing coordinates them. When two heavy runs overlap, both slow down until their tests time out, and the push fails.
 
 For example, on a 12-core laptop:
 
@@ -15,11 +15,11 @@ For example, on a 12-core laptop:
 - the load goes past 20, the slowest steps take six times as long, and the browser tests time out;
 - checking the load before starting doesn't help: the other run can start right after.
 
-Cloud CI has the opposite problem. Its minutes cost money, and when they run out, CI stops.
+So neither all in the cloud nor all on the laptop works: what fits is a choice per job.
 
 ## What Towerline does
 
-A local agent owns one queue for the machine. Every job waits there for a slot, then runs on the first of its targets with room: this machine first, then a cloud provider you list when its slots are full. A job doesn't depend on one provider: when GitHub's minutes run out, it can list another, such as Instabox or Boat. Its result is posted on the commit and its pull request, and the command line, the macOS menu bar and a local dashboard show what runs and what waits, for every project at once.
+A local agent owns one queue for the machine. Each job lists its targets, the places it may run: this machine, GitHub's runners, or a new Linux box on Instabox or Boat. One project can run its quick checks here, its browser tests on a box and its macOS build on GitHub. A job waits for a slot, then runs on the first of its targets with room, so a second target takes it when the first is full. No job depends on one provider. Its result is posted on the commit and its pull request, and the command line, the macOS menu bar and a local dashboard show what runs and what waits, for every project at once.
 
 ## How it fits your day
 

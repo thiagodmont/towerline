@@ -30,15 +30,15 @@ Towerline is one queue for every project's CI jobs. Each job waits for a slot, t
 provider (GitHub's machines, Instabox or Boat boxes), the first of its targets with room; its result is posted on the
 commit and its pull request. The command line, a macOS menu bar item and a local dashboard show what runs and waits.
 
-It exists because local CI is fast and free until several projects or agents do it at once, and because cloud CI
-minutes are expensive and run out. Success: a visitor installs it, puts `towerline run --` in front of a heavy
+It exists because GitHub Actions minutes for private repositories ran out, the checks moved to a pre-push hook on the
+laptop, and then several projects and agents jammed it: neither all-cloud nor all-local works, choosing per job does. Success: a visitor installs it, puts `towerline run --` in front of a heavy
 command or queues their pre-push checks with it, and sees the queue in the menu bar.
 
 ## Positioning
 
 One queue, any machine. Not another CI service: a local agent that owns one queue for all of a developer's projects
-and routes each job to the cheapest place with room: this machine first, a cloud provider when it's busy, out of
-minutes, or when the job asks for it. Workflows are written in GitHub Actions' syntax (`.towerline/workflows`), so an
+and routes each job where it fits: this machine, GitHub's runners, or a Linux box on Instabox or Boat, chosen per job,
+with a second target for when the first is full. Not tied to GitHub Actions, and every job is in view wherever it runs. Workflows are written in GitHub Actions' syntax (`.towerline/workflows`), so an
 existing workflow is imported, not rewritten. Open source (MIT), general-purpose: no project, language, test runner
 or provider is built in.
 
@@ -84,8 +84,8 @@ or provider is built in.
 
 ## Product Principles
 
-- Local first: the machine you already have runs the job when it has room; the cloud is for overflow and for what the
-  machine can't do.
+- Your choice of machine: each job runs where it fits best (this machine, GitHub's runners or a Linux box); no provider
+  owns the CI.
 - One queue: every project and every agent takes turns, instead of colliding.
 - Nothing built in: a project's jobs come from its own configuration; every provider is behind one interface.
 - Show, don't hide: what runs, waits and why is always one command or one glance at the menu bar away.

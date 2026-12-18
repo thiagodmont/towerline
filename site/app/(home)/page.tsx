@@ -26,29 +26,33 @@ const TARGETS: {
   href: string;
   link?: string;
   planned?: boolean;
+  /** The example push's job on this branch, and how far along it it's drawn. */
+  job?: { name: string; at: string };
 }[] = [
   {
     id: "local",
     name: "Local",
     what: "This machine",
     color: "var(--color-local)",
-    text: "Your slots, your tools, nothing to pay. Jobs from every project and every agent take turns here.",
+    text: "Fast feedback with your own tools, and no bill. Jobs from every project and agent take turns for its slots.",
     href: "/docs/guides/slots-and-locks",
+    job: { name: "web › ci/lint", at: "26%" },
   },
   {
     id: "github",
     name: "GitHub",
     what: "GitHub's machines",
     color: "var(--color-github)",
-    text: "A workflow job of a pushed commit, started by your agent through a small dispatcher workflow. It uses your Actions minutes.",
+    text: "Linux and macOS runners, for the jobs that need them. Your agent starts them through a small dispatcher workflow, on your Actions minutes.",
     href: "/docs/targets/github",
+    job: { name: "web › ci/macos", at: "22%" },
   },
   {
     id: "instabox",
     name: "Instabox",
     what: "A Linux box per job",
     color: "var(--color-instabox)",
-    text: "A new box for each job, deleted when it ends, given none of your credentials.",
+    text: "A new box for each job on your own Instabox plan, not GitHub's minutes. Deleted when it ends, given none of your credentials.",
     href: "/docs/targets/instabox",
   },
   {
@@ -56,8 +60,9 @@ const TARGETS: {
     name: "Boat",
     what: "A Linux box per job",
     color: "var(--color-boat)",
-    text: "A new box for each job, with none of your stored secrets, gone 10 minutes after its agent stops asking.",
+    text: "A new box for each job on your own Boat plan, not GitHub's minutes, with none of your stored secrets.",
     href: "/docs/targets/boat",
+    job: { name: "web › ci/e2e", at: "30%" },
   },
   {
     id: "next",
@@ -156,11 +161,11 @@ function Hero({ version }: { version: string }) {
           id="hero-title"
           className="font-display max-w-[13ch] text-[3.1rem] leading-[0.9] text-balance sm:text-[4.25rem] md:text-[5.25rem] xl:text-[6rem]"
         >
-          One queue for every project's CI jobs.
+          One queue, any machine.
         </h1>
         <p className="mt-7 max-w-[60ch] text-lg leading-relaxed md:text-xl">
-          Your projects and coding agents take turns on this machine, and go to GitHub, Instabox or Boat when it's busy.
-          You see what runs and waits, and spend cloud minutes only on what your machine can't take.
+          Send each CI job where it fits: this machine, GitHub's runners, or a Linux box on Instabox or Boat. One
+          project can use all of them at once, and you see every job, wherever it runs, in one place.
         </p>
         <InstallCommand className="mt-9" />
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -253,8 +258,9 @@ function WhySection() {
         suites shared every core, the browser tests timed out, and pushes failed with nothing wrong in the code.
       </p>
       <p>
-        Towerline coordinates local and cloud in one queue. This machine runs what it has room for, the cloud takes the
-        rest, and you can always see which is which.
+        All on GitHub cost too much; all on the laptop jammed it. What works is choosing per job, without being tied to
+        one provider: the quick checks here, the heavy ones on a Linux box, the macOS build on GitHub's runners.
+        Towerline puts them in one queue and shows each one, wherever it runs.
       </p>
       <p>
         <Link href="/why" className="prose-link font-semibold">
@@ -279,7 +285,7 @@ function HowSection() {
     },
     {
       title: "Wait for a slot",
-      body: "Every project's jobs wait in one queue. Each runs on the first of its targets with room: this machine's slots, then the cloud.",
+      body: "Every project's jobs wait in one queue. Each runs on the target you chose for it, or the next on its list when that one is full.",
     },
     {
       title: "Report",
@@ -308,10 +314,12 @@ function HowSection() {
 }
 
 const LS_EXAMPLE = `local: 1 of 2 slots in use
-  running  web › e2e   jmxm8fcg7613925b0  for 1 min 59 s, about 11 s left  fix/login #12
-  waiting  api › unit  jmxm8fcot0cce706e  for 1 min 0 s, starts in about 11 s, 1st in line
-  waiting  cli › test  jmxm8fd1a2b3c4d5e  for 50 s, starts in about 2 min, 2nd in line,
-                                          for the lock port:8787, held by web › e2e`;
+  running  web › ci/lint  jmxm8fcg7613925b0  for 25 s, about 10 s left  fix/login #12
+  waiting  api › ci/test  jmxm8fcot0cce706e  for 20 s, starts in about 10 s, 1st in line  main
+github
+  running  web › ci/macos  jmxm8fd1a2b3c4d5e  for 3 min 2 s, about 4 min left  fix/login #12
+boat
+  running  web › ci/e2e  jmxm8fd9k7h6g5f4e  for 2 min 40 s, about 5 min left  fix/login #12`;
 
 function SeeSection() {
   return (
@@ -319,12 +327,15 @@ function SeeSection() {
       <Prose>
         <p>
           <Code>towerline ls</Code> in a terminal, an icon in the macOS menu bar, and a dashboard in the browser served
-          by the agent on your machine. Each says what runs, what waits and for what, and how long it should take.
+          by the agent on your machine. Each shows every job by where it runs, here, on GitHub or on a box: what runs,
+          what waits and for what, and how long it should take.
         </p>
       </Prose>
       <figure className="mt-10 min-w-0">
         <Terminal prompt="towerline ls">{LS_EXAMPLE}</Terminal>
-        <figcaption className="mt-3 text-sm text-quiet">Example output of towerline ls</figcaption>
+        <figcaption className="mt-3 text-sm text-quiet">
+          Example output of towerline ls: one push of web, routed three ways
+        </figcaption>
       </figure>
       <div className="mt-12 grid gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:items-start lg:gap-12">
         <figure className="min-w-0">
@@ -356,18 +367,29 @@ function MenuBarExample() {
   return (
     <div className="border-[3px] border-ink bg-paper text-[0.95rem]">
       <div className="flex items-center justify-between border-b-[3px] border-ink bg-ink px-4 py-2 text-paper">
-        <span className="font-mono text-sm">Towerline: 1 running, 2 waiting</span>
-        <span className="font-mono text-sm tabular">1·2</span>
+        <span className="font-mono text-sm">Towerline: 3 running, 1 waiting</span>
+        <span className="font-mono text-sm tabular">3·1</span>
       </div>
       <div className="space-y-3 px-4 py-4">
         <div className="font-mono text-sm text-quiet">local: 1 of 2 slots in use</div>
         <MenuJob
-          name="web › e2e"
-          state="running for 1 min 59 s on local, about 11 s left · fix/login #12"
+          name="web › ci/lint"
+          state="running for 25 s on local, about 10 s left · fix/login #12"
           color="var(--color-local)"
         />
-        <MenuJob name="api › unit" state="waiting for 1 min 0 s, starts in about 11 s, 1st in line" />
-        <MenuJob name="cli › test" state="waiting for 50 s, 2nd in line, for the lock port:8787, held by web › e2e" />
+        <MenuJob name="api › ci/test" state="waiting for 20 s, starts in about 10 s, 1st in line · main" />
+        <div className="border-t border-rule pt-3 font-mono text-sm text-quiet">github</div>
+        <MenuJob
+          name="web › ci/macos"
+          state="running for 3 min 2 s on github, about 4 min left · fix/login #12"
+          color="var(--color-github)"
+        />
+        <div className="border-t border-rule pt-3 font-mono text-sm text-quiet">boat</div>
+        <MenuJob
+          name="web › ci/e2e"
+          state="running for 2 min 40 s on boat, about 5 min left · fix/login #12"
+          color="var(--color-boat)"
+        />
         <div className="border-t border-rule pt-3 font-semibold">Open dashboard</div>
       </div>
     </div>
@@ -389,6 +411,11 @@ function MenuJob({ name, state, color }: { name: string; state: string; color?: 
     </div>
   );
 }
+
+const ROUTE_EXAMPLE = `jobs:
+  ci/lint:  { targets: [local] }           # seconds, on the machine you have
+  ci/e2e:   { targets: [boat, instabox] }  # a Linux box, not your Actions minutes
+  ci/macos: { targets: [github] }          # needs macOS: GitHub's runners`;
 
 const YML_EXAMPLE = `jobs:
   checks/test: { run: pnpm i --frozen-lockfile && pnpm test }
@@ -473,12 +500,16 @@ function Branches() {
           id="where-title"
           className="font-display max-w-[18ch] text-[2.25rem] leading-[0.98] text-balance md:text-[3.25rem] xl:text-[4rem]"
         >
-          This machine first. The cloud when it's busy.
+          Each job where it fits.
         </h2>
         <p className="mt-8 max-w-[62ch] text-lg leading-relaxed">
-          A job lists where it may run, in order; the first with room takes it. GitHub is on by default; each machine
-          turns on the other providers it can use.
+          A job's <Code>targets</Code> say where it runs. One project can keep its quick checks here, send its browser
+          tests to a Linux box and its macOS build to GitHub. List a second target, and it takes the job when the first
+          is full. GitHub is on by default; each machine turns on the other providers it can use.
         </p>
+        <Terminal title=".towerline/towerline.yml" className="mt-8 max-w-3xl">
+          {ROUTE_EXAMPLE}
+        </Terminal>
       </div>
       <ul className="mt-12 pb-16 md:mt-16">
         {TARGETS.map((t, i) => (
@@ -517,11 +548,14 @@ function Branches() {
                 }}
               />
               <span className="absolute top-1/2 right-10 size-6 translate-x-1/2 -translate-y-1/2 rounded-full border-[5px] border-ink bg-paper md:size-8 md:border-[6px]" />
-              {t.id === "local" ? (
-                <span className="absolute top-1/2 left-[calc(var(--line-x)+38%)] -translate-y-1/2">
+              {t.job ? (
+                <span
+                  className="absolute top-1/2 -translate-y-1/2"
+                  style={{ left: `calc(var(--line-x) + ${t.job.at})` }}
+                >
                   <span className="block h-5 w-12 rounded-full border-[3px] border-paper bg-ink md:h-7 md:w-16" />
                   <span className="absolute top-[calc(100%+0.5rem)] left-0 font-mono text-sm font-bold whitespace-nowrap text-ink">
-                    web › e2e <span className="font-sans font-medium text-quiet">passed here</span>
+                    {t.job.name} <span className="font-sans font-medium text-quiet">running here</span>
                   </span>
                 </span>
               ) : null}
