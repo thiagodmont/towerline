@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.18.0
+
+Several machines, one queue: a push's jobs run on this computer, on your others, and on the clouds, wherever there is room.
 
 - **Your other computers run your jobs.** A new target, `machine`: `targets: [local, machine, boat]` runs a job here, then on
   any computer of yours that is connected and has a free slot, then on a box. It needs no SSH, no open port and no copy of
@@ -12,7 +14,8 @@ Each release's notes are its section here; the release workflow publishes them.
   `status`, on the dashboard and in the menu bar. Their `--json` has it as `machine`, beside `target`.
 - **Your machines connect to each other.** On one, `towerline config set listen <its address>`, then `towerline
   machines add phone` prints a line to run on the other, which works once, for 15 minutes. The other connects, and opens
-  no port of its own. Only TLS, with a certificate the first one makes and the other checks before it sends anything.
+  no port of its own. Only TLS, with a certificate the first one makes and the other checks before it sends anything. Both run the same version of
+  Towerline: one of another version stays connected, gets no job, and both machines say which to upgrade.
 - **Push from a laptop, and your router runs the checks.** `towerline machines add laptop --may-push` lets what that machine
   pushes run on this one's queue, over all its machines and clouds. Off by default: it lets that machine choose what runs
   here. When the router can't be reached, the checks run on the laptop as before, and the push says so.
