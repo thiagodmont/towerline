@@ -2,12 +2,12 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.17.0
 
 A machine that only decides where jobs go: the first step to several machines sharing one queue.
 
-- **A machine is a router, a runner, or both.** The router decides where each job goes; a runner runs some of them. One
-  computer is both, as before: nothing changes unless you say so.
+- **A machine has a role.** A router decides where each job goes; a runner runs some of them. One computer is both, as
+  before: nothing changes unless you say so. (A second computer as a runner of this one's queue comes next.)
 - `towerline config set slots 0`, or the dashboard's Settings page, makes a machine a router only: its jobs go to their
   other targets, and one that can only run here is refused at once, saying why. What runs goes on to its end.
 - `towerline config` and `towerline agent status` say the machine's role (`role` in their `--json`), as does the
