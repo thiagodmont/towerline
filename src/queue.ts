@@ -797,6 +797,7 @@ export class Queue {
       this.#unanswered.delete(job.id);
       this.#unstopped.delete(job.id);
       this.#unstarted.delete(job.id);
+      target.kept?.(job);
       this.#listeners.get(job.id)?.({
         event: "ended",
         job: ended,

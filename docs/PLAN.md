@@ -967,7 +967,8 @@ than none.
 2. Jobs: the `machine` target, the runner's side, cancel, loss, limits.
 3. Seeing which machine ran a job: `ls`, a run's page and the queue on the dashboard, the status on the commit, the menu
    bar.
-4. Linux: `towerline agent install` with systemd.
+4. Linux: `towerline agent install` with systemd. On both systems it keeps the `PATH` of the shell it is run in: a service
+   starts with a short one, and a runner's jobs find their tools there. Until then they get Homebrew's folders besides.
 5. A push from a runner, with its permission.
 
 ### Providers' keys, and what a machine says of its targets (TOW-40)

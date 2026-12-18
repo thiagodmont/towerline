@@ -155,6 +155,22 @@ describe("the router's side", () => {
     expect(schedule(any, [of])).toEqual([]);
   });
 
+  it("sends a job to the machine it was started for, not to one an earlier job waits for", async () => {
+    machines = [known("linux", { slots: 3 }), known("mac", { system: "macos" })];
+    const waiting = job({ id: "1", state: "queued", target: null, weight: 3 });
+    const any = job({ id: "2", steps: on("self-hosted") });
+    const of = target({ ahead: () => [waiting], now: Date.now });
+    const [linux, mac] = [asks(of, "linux", 2), asks(of, "mac", 1)];
+    expect(of.hasRoom(any, [], [waiting])).toBe(true);
+    const started = of.start(any);
+    expect((await mac.given)?.id).toBe("2");
+    // It leaves as it is given it: the other is better than none.
+    machines = [known("linux", { slots: 3 })];
+    expect((await linux.given)?.id).toBe("2");
+    asks(of, "linux", 1, ["2"]);
+    expect((await started).remote).toEqual({ id: "linux" });
+  });
+
   it("starts a job once a machine says it has it, giving it again when the answer was lost", async () => {
     const of = target();
     const first = asks(of, "phone", 1);
@@ -191,6 +207,7 @@ describe("the router's side", () => {
     expect(of.bundle("phone", "j1")).toBeUndefined();
     expect(await of.status(job())).toEqual({ state: "passed", ...said });
     expect(await of.logs(job())).toBeNull();
+    of.kept(job());
     expect(await of.status(job())).toEqual({ state: "lost", exitCode: null });
   });
 
@@ -299,7 +316,7 @@ describe("the router's side", () => {
     await take("j1");
     await of.next("phone", { free: 1, jobs: [] }, undefined);
     expect(await of.status(job())).toEqual({ state: "lost", exitCode: null });
-    await of.logs(job());
+    of.kept(job());
     await take("j2");
     of.removed("phone");
     expect(await of.status(job({ id: "j2" }))).toEqual({ state: "lost", exitCode: null });
@@ -480,6 +497,7 @@ describe("two machines", () => {
         'echo "target $TOWERLINE_TARGET in $PWD"',
         'echo "said=$(git log --format=%s -1) on $(git branch -r --list)" >> "$GITHUB_OUTPUT"',
         `env | sed 's/=.*//' | sort | tr '\\n' ' '`,
+        'echo "path $PATH"',
         "sleep 600 &",
         'echo "left $!"',
         `until [ -e '${go}' ]; do sleep 0.02; done`,
@@ -508,6 +526,8 @@ describe("two machines", () => {
     expect(text).toContain(`towerline: on phone, ${process.platform} ${process.arch}, commit ${of.commit}\n`);
     expect(text).toMatch(/target machine in \/.*\/runs\/[^/]+\/job\n/);
     expect(text.match(/x{400000}\nthe end\n/)).not.toBeNull();
+    // Homebrew's folders too: launchd starts an agent without them.
+    expect(text).toMatch(/path .*\/opt\/homebrew\/bin/);
     // Once, whole: nothing sent twice.
     expect(text.split("the end\n")).toHaveLength(2);
     // None of what its agent was started with but the few names an agent is given.

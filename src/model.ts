@@ -219,6 +219,8 @@ export interface Target {
    * lets go of what it held there (a box): `status` is never asked again. `cancel` when it has none.
    */
   abandon?(job: Job): Promise<void>;
+  /** A job's end is kept elsewhere: it is asked nothing more about it. */
+  kept?(job: Pick<Job, "id">): void;
 }
 
 /** What the local agent does when the local target starts or cancels a job: the target itself runs nothing. */

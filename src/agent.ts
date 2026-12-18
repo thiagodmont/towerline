@@ -20,7 +20,7 @@ import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
 import { roleOf } from "./role.ts";
-import { LOCAL } from "./routing.ts";
+import { LOCAL, MACHINE } from "./routing.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
@@ -227,6 +227,17 @@ export function startAgent({
     const others: MachineTarget = new MachineTarget({
       machines: () => network.machines(),
       listening: () => network.listening(),
+      ahead: (job) => {
+        const all = queue.list("queued", "running");
+        const before = all.slice(
+          0,
+          Math.max(
+            0,
+            all.findIndex((other) => other.id === job.id),
+          ),
+        );
+        return before.filter((other) => other.state === "queued" && other.targets.includes(MACHINE));
+      },
       commits: mirrorCommits(p.mirrors, gitWith(env)),
       version: VERSION,
       onRoom: () => queue.look(),
@@ -617,7 +628,7 @@ interface Context {
 export const KEEP_MS = 60 * 24 * 3600_000;
 const PRUNE_EVERY_MS = 24 * 3600_000;
 
-const MACHINE = /^\/v1\/machines\/([^/]+)\/remove$/;
+const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
@@ -654,7 +665,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       return json(409, { error: (error as Error).message });
     }
   }
-  const machine = MACHINE.exec(path);
+  const machine = REMOVE.exec(path);
   if (machine !== null) {
     if (method !== "POST") return notAllowed("POST");
     const name = decodeURIComponent(machine[1] as string);

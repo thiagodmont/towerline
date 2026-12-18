@@ -139,6 +139,8 @@ export interface MachineTargetOptions {
   machines: () => MachineView[];
   /** Whether the router listens for them, and why it can't now. */
   listening: () => { on: boolean; why?: string | undefined };
+  /** The jobs that wait for a machine since before this one: it leaves them the machines they wait for, if it can. */
+  ahead?: (job: Job) => readonly Placed[];
   commits: Commits;
   version: string;
   /** Hears that a runner has room, and that a job ended: the queue looks then, not at its next turn. */
@@ -264,7 +266,8 @@ export class MachineTarget implements Target, RunnersWork {
       const others = () => [...this.#handed.values()].filter((h) => h.ended === undefined).map((h) => h.job);
       while (!handed.taken) {
         if (now() >= until) throw new Error("no machine with room for it took it: is one still connected?");
-        const runner = this.#pick(job, others());
+        // The one the queue started it for; if that one is gone, any with room rather than none.
+        const runner = this.#pick(job, others(), this.#options.ahead?.(job)) ?? this.#pick(job, others());
         if (runner === undefined) {
           await this.#change(Math.min(1000, noTakerMs));
           continue;
@@ -398,10 +401,14 @@ export class MachineTarget implements Target, RunnersWork {
     return handed.ended ?? { state: "running" };
   }
 
-  /** Its log is in its file already, as it came. Asked once its end is being kept: nothing of it is needed after. */
-  async logs(job: Job): Promise<string | null> {
-    this.#drop(job.id);
+  /** Its log is in its file already, as it came. */
+  async logs(_job: Job): Promise<string | null> {
     return null;
+  }
+
+  /** Its end is kept: nothing of it is needed after. */
+  kept(job: Pick<Job, "id">): void {
+    this.#drop(job.id);
   }
 
   /** Its runner hears it at its next report. */

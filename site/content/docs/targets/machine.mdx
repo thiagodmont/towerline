@@ -92,7 +92,7 @@ So a runner sees the whole repository. Add only machines you trust with it.
 ## What a job gets there
 
 - **A new folder**, deleted when the job ends, also after a crash, when the runner's agent starts again.
-- **The runner's own tools.** The job's log says which version each setup step asked for and which the runner has.
+- **The runner's own tools**, found on its agent's `PATH` and in Homebrew's folders. An agent that launchd starts has a short `PATH`: for tools that are elsewhere (nvm's, for example), start `towerline agent` from a shell that has them. The job's log says which version each setup step asked for and which the runner has.
 - **A short environment**: `PATH`, `HOME`, the language and a few more, never the API keys or other variables the runner's agent has. Its steps see `TOWERLINE_TARGET=machine`, and `on: { machine: … }` holds its settings there.
 - **No `sudo`**, unless the job's settings allow it (`on: { machine: { sudo: true } }`): the machine is still yours after the job.
 

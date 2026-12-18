@@ -16,6 +16,7 @@ import { join } from "node:path";
 import type { Event } from "./api.ts";
 import { type Git, gitWith } from "./checkout.ts";
 import { agentEnv } from "./client.ts";
+import { morePath } from "./codehost.ts";
 import { LOG_CAP } from "./logs.ts";
 import type { Answer, Ask, GivenJob, SaidEnd } from "./machine.ts";
 import type { JobRequest } from "./model.ts";
@@ -115,7 +116,9 @@ export class Worker {
 
   /** A job's environment: what an agent is started with, and no more. None of this machine's keys. */
   #env(): Record<string, string> {
-    return { ...agentEnv(this.#o.dir, this.#o.env), [TARGET_VAR]: MACHINE };
+    const env = agentEnv(this.#o.dir, this.#o.env);
+    // An agent launchd started has a short PATH, without the folders a Mac's tools are in.
+    return { ...env, PATH: morePath(env.PATH), [TARGET_VAR]: MACHINE };
   }
 
   /** The jobs it has, as its router is told. */
