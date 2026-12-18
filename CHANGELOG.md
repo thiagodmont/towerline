@@ -2,7 +2,7 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.15.0
 
 This machine's settings without looking for their file: a command, and a page of the dashboard.
 
