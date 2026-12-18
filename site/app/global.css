@@ -264,11 +264,11 @@ figure.shiki,
     opacity: 1;
   }
   85% {
-    left: calc(100% - 2rem);
+    left: calc(100% - 1.25rem);
     opacity: 1;
   }
   100% {
-    left: calc(100% - 2rem);
+    left: calc(100% - 1.25rem);
     opacity: 0;
   }
 }
@@ -276,7 +276,7 @@ figure.shiki,
 @media (prefers-reduced-motion: reduce) {
   .rider {
     animation: none;
-    left: 30%;
+    left: var(--rest, 30%);
   }
 }
 

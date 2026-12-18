@@ -12,9 +12,9 @@ export const metadata: Metadata = { alternates: { canonical: "/" } };
    the page; every section is a station on it, and at the end it branches into the four places a job can run. */
 
 const PROJECTS = [
-  { name: "web", color: "var(--color-line-web)", y: 40 },
-  { name: "api", color: "var(--color-line-api)", y: 180 },
-  { name: "agent", color: "var(--color-line-agent)", y: 320 },
+  { name: "storefront", jobs: ["lint", "test", "e2e"], color: "var(--color-line-web)", y: 40 },
+  { name: "mobile-app", jobs: ["unit", "ios"], color: "var(--color-line-api)", y: 180 },
+  { name: "billing", jobs: ["test", "fuzz"], color: "var(--color-line-agent)", y: 320 },
 ];
 
 const TARGETS: {
@@ -26,7 +26,7 @@ const TARGETS: {
   href: string;
   link?: string;
   planned?: boolean;
-  /** The example push's job on this branch, and how far along it it's drawn. */
+  /** The example job on this branch (as in LS_EXAMPLE), and how far along it it's drawn. */
   job?: { name: string; at: string };
 }[] = [
   {
@@ -36,7 +36,7 @@ const TARGETS: {
     color: "var(--color-local)",
     text: "Fast feedback with your own tools, and no bill. Jobs from every project and agent take turns for its slots.",
     href: "/docs/guides/slots-and-locks",
-    job: { name: "web › ci/lint", at: "26%" },
+    job: { name: "storefront › ci/lint", at: "16%" },
   },
   {
     id: "github",
@@ -45,7 +45,7 @@ const TARGETS: {
     color: "var(--color-github)",
     text: "Linux and macOS runners, for the jobs that need them. Your agent starts them through a small dispatcher workflow, on your Actions minutes.",
     href: "/docs/targets/github",
-    job: { name: "web › ci/macos", at: "22%" },
+    job: { name: "mobile-app › ci/ios", at: "17%" },
   },
   {
     id: "instabox",
@@ -62,7 +62,7 @@ const TARGETS: {
     color: "var(--color-boat)",
     text: "A new box for each job on your own Boat plan, not GitHub's minutes, with none of your stored secrets.",
     href: "/docs/targets/boat",
-    job: { name: "web › ci/e2e", at: "30%" },
+    job: { name: "storefront › ci/e2e", at: "18%" },
   },
   {
     id: "next",
@@ -156,16 +156,16 @@ function Hero({ version }: { version: string }) {
       <LineSegment from="var(--merge-y)" />
       <ProjectLines />
       <MobileProjectLines />
-      <div className="relative z-[6] pr-5 pb-20 pl-[calc(var(--line-x)+2.25rem)] pt-[8.5rem] sm:pr-8 md:pt-14 md:pb-24 md:pl-[calc(var(--line-x)+4rem)] xl:pl-[calc(var(--line-x)+5.5rem)] xl:pt-16">
+      <div className="relative z-[6] pr-5 pb-20 pl-[calc(var(--line-x)+2.25rem)] pt-[9.25rem] sm:pr-8 md:pt-14 md:pb-24 md:pl-[calc(var(--line-x)+4rem)] xl:pl-[calc(var(--line-x)+5.5rem)] xl:pt-16">
         <h1
           id="hero-title"
           className="font-display max-w-[13ch] text-[3.1rem] leading-[0.9] text-balance sm:text-[4.25rem] md:text-[5.25rem] xl:text-[6rem]"
         >
-          One queue, any machine.
+          Every project, one queue, any machine.
         </h1>
         <p className="mt-7 max-w-[60ch] text-lg leading-relaxed md:text-xl">
-          Send each CI job where it fits: this machine, GitHub's runners, or a Linux box on Instabox or Boat. One
-          project can use all of them at once, and you see every job, wherever it runs, in one place.
+          All your projects share one queue, and each CI job runs where it fits: this machine, GitHub's runners, or a
+          Linux box on Instabox or Boat. You see every project's jobs, wherever they run, in one place.
         </p>
         <InstallCommand className="mt-9" />
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -190,11 +190,12 @@ function MobileProjectLines() {
         <path d="M-2 94 H6 L36 52" stroke={PROJECTS[2].color} strokeWidth="7" fill="none" />
         <circle cx="36" cy="52" r="13" fill="var(--paper)" stroke="var(--ink)" strokeWidth="6" />
       </svg>
-      <ul className="absolute top-0 left-[calc(var(--line-x)+2.25rem)] space-y-[1.42rem] text-xs font-extrabold tracking-[0.06em] uppercase">
+      <ul className="absolute top-[3px] left-[calc(var(--line-x)+2.25rem)] space-y-7 text-sm font-extrabold">
         {PROJECTS.map((p) => (
-          <li key={p.name} className="flex items-center gap-2 leading-none">
+          <li key={p.name} className="flex items-center gap-2 leading-none whitespace-nowrap">
             <span className="inline-block h-[6px] w-4" style={{ background: p.color }} />
             {p.name}
+            <span className="font-mono text-xs leading-none font-normal text-quiet">{p.jobs.join(" · ")}</span>
           </li>
         ))}
       </ul>
@@ -233,10 +234,20 @@ function ProjectLines() {
             background: p.color,
           }}
         >
-          <span className="absolute -top-7 left-4 text-xs font-extrabold tracking-[0.06em] whitespace-nowrap text-ink uppercase xl:-top-8 xl:left-5 xl:text-sm">
+          <span className="absolute bottom-[calc(100%+0.4rem)] left-3 text-xs leading-none font-extrabold whitespace-nowrap text-ink xl:left-5 xl:text-base">
             {p.name}
           </span>
-          <span className="rider absolute top-1/2 h-[calc(100%-4px)] w-8 -translate-y-1/2 rounded-full bg-ink" />
+          <span className="absolute top-[calc(100%+0.5rem)] left-5 hidden font-mono text-xs leading-none whitespace-nowrap text-quiet xl:block">
+            {p.jobs.join(" · ")}
+          </span>
+          {/* One marker per job, spread over the ride; at rest side by side (reduced motion). */}
+          {p.jobs.map((job, i) => (
+            <span
+              key={job}
+              className="rider absolute top-1/2 h-[calc(100%-4px)] w-5 -translate-y-1/2 rounded-full bg-ink"
+              style={{ animationDelay: `${i * -2.2}s`, ["--rest" as string]: `${12 + i * 30}%` }}
+            />
+          ))}
         </div>
       ))}
     </div>
@@ -313,13 +324,14 @@ function HowSection() {
   );
 }
 
-const LS_EXAMPLE = `local: 1 of 2 slots in use
-  running  web › ci/lint  jmxm8fcg7613925b0  for 25 s, about 10 s left  fix/login #12
-  waiting  api › ci/test  jmxm8fcot0cce706e  for 20 s, starts in about 10 s, 1st in line  main
+const LS_EXAMPLE = `local: 2 of 2 slots in use
+  running  storefront › ci/lint  jmxm8fcg7613925b0  for 25 s, about 10 s left  fix/login #12
+  running  billing › ci/test     jmxm8fcot0cce706e  for 1 min 5 s, about 40 s left  main
+  waiting  mobile-app › ci/unit  jmxm8fd1a2b3c4d5e  for 20 s, starts in about 10 s, 1st in line  feat/tabs #31
 github
-  running  web › ci/macos  jmxm8fd1a2b3c4d5e  for 3 min 2 s, about 4 min left  fix/login #12
+  running  mobile-app › ci/ios  jmxm8fd3b7c1e2f4a  for 3 min 2 s, about 4 min left  feat/tabs #31
 boat
-  running  web › ci/e2e  jmxm8fd9k7h6g5f4e  for 2 min 40 s, about 5 min left  fix/login #12`;
+  running  storefront › ci/e2e  jmxm8fd9k7h6g5f4e  for 2 min 40 s, about 5 min left  fix/login #12`;
 
 function SeeSection() {
   return (
@@ -334,7 +346,7 @@ function SeeSection() {
       <figure className="mt-10 min-w-0">
         <Terminal prompt="towerline ls">{LS_EXAMPLE}</Terminal>
         <figcaption className="mt-3 text-sm text-quiet">
-          Example output of towerline ls: one push of web, routed three ways
+          Example output of towerline ls: three projects' jobs, in three places
         </figcaption>
       </figure>
       <div className="mt-12 grid gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:items-start lg:gap-12">
@@ -367,26 +379,34 @@ function MenuBarExample() {
   return (
     <div className="border-[3px] border-ink bg-paper text-[0.95rem]">
       <div className="flex items-center justify-between border-b-[3px] border-ink bg-ink px-4 py-2 text-paper">
-        <span className="font-mono text-sm">Towerline: 3 running, 1 waiting</span>
-        <span className="font-mono text-sm tabular">3·1</span>
+        <span className="font-mono text-sm">Towerline: 4 running, 1 waiting</span>
+        <span className="font-mono text-sm tabular">4·1</span>
       </div>
       <div className="space-y-3 px-4 py-4">
-        <div className="font-mono text-sm text-quiet">local: 1 of 2 slots in use</div>
+        <div className="font-mono text-sm text-quiet">local: 2 of 2 slots in use</div>
         <MenuJob
-          name="web › ci/lint"
+          name="storefront › ci/lint"
           state="running for 25 s on local, about 10 s left · fix/login #12"
           color="var(--color-local)"
         />
-        <MenuJob name="api › ci/test" state="waiting for 20 s, starts in about 10 s, 1st in line · main" />
+        <MenuJob
+          name="billing › ci/test"
+          state="running for 1 min 5 s on local, about 40 s left · main"
+          color="var(--color-local)"
+        />
+        <MenuJob
+          name="mobile-app › ci/unit"
+          state="waiting for 20 s, starts in about 10 s, 1st in line · feat/tabs #31"
+        />
         <div className="border-t border-rule pt-3 font-mono text-sm text-quiet">github</div>
         <MenuJob
-          name="web › ci/macos"
-          state="running for 3 min 2 s on github, about 4 min left · fix/login #12"
+          name="mobile-app › ci/ios"
+          state="running for 3 min 2 s on github, about 4 min left · feat/tabs #31"
           color="var(--color-github)"
         />
         <div className="border-t border-rule pt-3 font-mono text-sm text-quiet">boat</div>
         <MenuJob
-          name="web › ci/e2e"
+          name="storefront › ci/e2e"
           state="running for 2 min 40 s on boat, about 5 min left · fix/login #12"
           color="var(--color-boat)"
         />
@@ -415,7 +435,7 @@ function MenuJob({ name, state, color }: { name: string; state: string; color?: 
 const ROUTE_EXAMPLE = `jobs:
   ci/lint:  { targets: [local] }           # seconds, on the machine you have
   ci/e2e:   { targets: [boat, instabox] }  # a Linux box, not your Actions minutes
-  ci/macos: { targets: [github] }          # needs macOS: GitHub's runners`;
+  ci/ios:   { targets: [github] }          # needs macOS: GitHub's runners`;
 
 const YML_EXAMPLE = `jobs:
   checks/test: { run: pnpm i --frozen-lockfile && pnpm test }
