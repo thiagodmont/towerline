@@ -160,6 +160,24 @@ describe("a push the router took", () => {
     expect(said).toContain(`web all at ${made.commit.slice(0, 12)}, pushed from laptop: queued (j1)`);
   });
 
+  it("is run all the same when its remote couldn't be read for a moment, which is said once", async () => {
+    const made = project();
+    arrive(made);
+    const own = gitWith(process.env);
+    let fetches = 0;
+    const router = pushes({
+      git: async (args, cwd) =>
+        args[0] === "fetch" && ++fetches <= 2 ? { code: 128, out: "", err: "fatal: no network" } : own(args, cwd),
+    });
+    router.take("laptop", of(made));
+    await until("it to be over", () => !router.busy);
+    const what = `web all at ${made.commit.slice(0, 12)}, pushed from laptop`;
+    expect(said).toEqual([
+      `${what}: \`git fetch\` failed: fatal: no network; trying again for 10 minutes`,
+      `${what}: queued (j1)`,
+    ]);
+  });
+
   it("isn't run when its commit never comes, its remote can't be read, or the agent stops", async () => {
     const made = project();
     const late = pushes({ arrivesMs: 50 });

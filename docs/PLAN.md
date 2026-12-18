@@ -972,7 +972,7 @@ has it, a phone needn't. Without it, a runner's push goes to its own queue, as b
   report and replace. Never a command, a variable, a target or a file.
 - **The router runs it as its own**: it answers at once that it took it, since the push waits for that answer and the commit
   isn't on the remote yet. It waits for the commit there (up to 10 minutes, as for a box; one that never comes means the
-  push didn't happen), then starts the run a watched branch's new commit starts. So `needs`, locks, targets, statuses and
+  push didn't happen, and a fetch that fails is tried again meanwhile), then starts the run a watched branch's new commit starts. So `needs`, locks, targets, statuses and
   replacing are the router's, as for a push made on it.
 - **Its repository** is a clone of the router's own (`pushed/` in Towerline's folder) with no files checked out, made and
   fetched with the router's git access: never a folder its user works in, and not one whose branches it watches. (Tried on

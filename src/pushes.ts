@@ -111,7 +111,7 @@ export class Pushes {
   /** Takes a push from a machine: its jobs are run once its commit is on its remote. What fails is said. */
   take(from: string, push: Push): void {
     const what = `${push.project} ${push.set ?? push.job} at ${push.commit.slice(0, 12)}, pushed from ${from}`;
-    const taken = this.#run(push)
+    const taken = this.#run(push, (line) => this.#o.say(`${what}: ${line}`))
       .then(
         (done) => this.#o.say(`${what}: ${done}`),
         (error: Error) => this.#o.say(`${what}: not run: ${error.message}`),
@@ -126,14 +126,28 @@ export class Pushes {
     await Promise.race([Promise.all(this.#taken), Bun.sleep(1000)]);
   }
 
-  async #run(push: Push): Promise<string> {
+  async #run(push: Push, say: (line: string) => void): Promise<string> {
     const { folder, self, start, arrivesMs, lookMs } = this.#o;
     const { signal } = this.#left;
     const clone = join(folder, createHash("sha256").update(push.repo).digest("hex").slice(0, 16));
     const until = Date.now() + arrivesMs;
-    while (!(await this.#alone(clone, () => this.#fetched(clone, push)))) {
+    // Why it couldn't look, the last time: no network for a moment, say. The machine that pushed left it to this one.
+    let failed: string | undefined;
+    const arrived = async () => {
+      try {
+        const has = await this.#alone(clone, () => this.#fetched(clone, push));
+        failed = undefined;
+        return has;
+      } catch (error) {
+        const why = (error as Error).message;
+        if (failed === undefined) say(`${why}; trying again for ${Math.round(arrivesMs / 60_000)} minutes`);
+        failed = why;
+        return false;
+      }
+    };
+    while (!(await arrived())) {
       if (signal.aborted) throw new Error("the agent stopped before its commit was on its remote");
-      if (Date.now() >= until) throw new Error("its commit never reached its remote: the push didn't happen");
+      if (Date.now() >= until) throw new Error(failed ?? "its commit never reached its remote: the push didn't happen");
       await new Promise<void>((resolve) => {
         const over = () => {
           clearTimeout(timer);
