@@ -1,0 +1,80 @@
+site/content/docs/reference/cli.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 228,243-264,291
+src/web/index.html
+  s_ff839e79d920dc::t_d100178b8b0e54 22
+src/web/style.css
+  s_ff839e79d920dc::t_c4d6ea4361daba 1168-1183,1328-1329
+  s_ff839e79d920dc::t_f249537db4da53 1127-1167,1184-1292,1349-1351
+  s_ff839e79d920dc::t_1bd9881711c1c2 1352
+docs/PLAN.md
+  s_ff839e79d920dc::t_f4cfdfec68722f 72-81,120,871,907-908,949-952
+site/content/docs/targets/keys.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 20
+docs/samples/config.json
+  s_ff839e79d920dc::t_f4cfdfec68722f 1-12
+site/content/docs/faq.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 70,109
+site/content/docs/quickstart.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 125
+src/dashboard.ts
+  s_ff839e79d920dc::t_d100178b8b0e54 4-5,32,34,37,52-53,61-64,200-205,222-227,453-478
+  s_ff839e79d920dc::t_a4b8fadae44bba 479
+src/pages.ts
+  s_ff839e79d920dc::t_f249537db4da53 949
+  s_ff839e79d920dc::t_c4d6ea4361daba 935,943
+  s_ff839e79d920dc::t_d100178b8b0e54 1,21,890-934,936-942,944-948,950-958
+site/content/docs/concepts.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 34
+site/content/docs/targets/instabox.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 35,39-42
+  s_ff839e79d920dc::t_f787debc4ff8ce 43-44
+site/content/docs/reference/json-output.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 18,813-840,851,853
+src/agent.ts
+  s_ff839e79d920dc::t_d100178b8b0e54 5,344-345,547
+CHANGELOG.md
+  s_ff839e79d920dc::t_f4cfdfec68722f 5-20
+test/configure.test.ts
+  s_ff839e79d920dc::t_f4cfdfec68722f 261-267
+  s_ff839e79d920dc::t_ef85aebd433997 236-259
+src/web/app.js
+  s_ff839e79d920dc::t_f249537db4da53 4,10-16,76-108,117-118,162,167-168,284-301,312-316,318-341,343-349,354-355,359-387,405-406,409-411
+  s_ff839e79d920dc::t_c4d6ea4361daba 73-75,128,130,302-311,317,342,358,398-399
+  s_ff839e79d920dc::t_df930e0b935d05 350-353,356-357
+  s_ff839e79d920dc::t_c9a1cf7c674262 388
+test/pages.test.ts
+  s_ff839e79d920dc::t_df930e0b935d05 2,18,560-612
+  s_ff839e79d920dc::t_cef467c8d54567 613
+site/content/docs/reference/config-json.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 56-62
+site/content/docs/targets/boat.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 35,39-42
+  s_ff839e79d920dc::t_919c332f5a2238 43-44
+site/content/docs/guides/slots-and-locks.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 10-18,35,45
+site/content/docs/guides/menu-bar-and-dashboard.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 105,129
+test/dashboard.test.ts
+  s_ff839e79d920dc::t_f249537db4da53 41-46
+  s_ff839e79d920dc::t_df930e0b935d05 2,5-6,20,146,150-204
+site/content/docs/targets/index.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 87,104
+src/config.ts
+  s_ff839e79d920dc::t_96b347561669f9 108-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ad377e78245a3dc29192085a296e73adcf536aaa",
+  "prompts": {},
+  "sessions": {
+    "s_ff839e79d920dc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d306ad8-a387-4b7d-9869-80fb719e74e1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
