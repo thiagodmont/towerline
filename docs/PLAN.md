@@ -963,7 +963,29 @@ foreground and stops on SIGTERM. Android works inside a Debian in Termux, and is
 Decided on 2026-12-18: it goes to the router, and to the runner's own queue when the router can't be reached, saying so.
 It asks for more than a runner's key may do: whoever can queue jobs on the router chooses what runs on every machine and
 cloud it has. So it is a permission of its own, off unless given (`towerline machines add laptop --may-push`): a laptop
-has it, a phone needn't. It comes last. Until then a runner's push goes to its own queue, as today.
+has it, a phone needn't. Without it, a runner's push goes to its own queue, as before.
+
+- **What goes to the router**: `towerline run --detach` of the project's jobs (`--set` or `--job`), as the pre-push hook runs
+  them. A command (`run -- …`) is the runner's own, and so is a run that asks for anything else (a lock, a weight, a
+  target). The runner checks the set against the commit first, as for a run of its own, so a mistake is said at the push.
+- **What is sent** is closed: the project, the set or the job, the commit, the branch, the repository's URL, and whether to
+  report and replace. Never a command, a variable, a target or a file.
+- **The router runs it as its own**: it answers at once that it took it, since the push waits for that answer and the commit
+  isn't on the remote yet. It waits for the commit there (up to 10 minutes, as for a box; one that never comes means the
+  push didn't happen), then starts the run a watched branch's new commit starts. So `needs`, locks, targets, statuses and
+  replacing are the router's, as for a push made on it.
+- **Its repository** is a clone of the router's own (`pushed/` in Towerline's folder) with no files checked out, made and
+  fetched with the router's git access: never a folder its user works in, and not one whose branches it watches. (Tried on
+  2026-12-18: a run needs a repository it can stand in, and a bare mirror isn't one.) The URL is `https` or `ssh` only.
+- **The permission is the router's**: it goes with the code, then with the machine's key, and the runner only hears whether
+  it has it. Without it the path answers as one that isn't there. `towerline machines` says who may.
+- **When the router can't take it** (not connected, no answer within 5 seconds, or a no), the runner queues it itself and
+  says why. The push never waits on a router asleep.
+- **A watched branch** the runner pushed isn't run again by the runner: it keeps the commits its router took.
+- **Where it went is said** at the push, with the router's name: its jobs are in the router's `ls`, history and logs.
+
+**A limit**: an answer lost after the router took the push has the runner queue it too, so it runs twice, with the same
+statuses. Telling the two apart would need both to agree on each push.
 
 #### In what order
 
