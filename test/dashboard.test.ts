@@ -43,6 +43,7 @@ function source(jobs: readonly Job[] = history): DashboardSource {
     ls: (now) => lsView(info, live("queued", "running"), {}, now),
     logs,
     now: () => historyAt,
+    timeZone: "UTC",
   };
 }
 
@@ -144,6 +145,10 @@ describe("the dashboard's server", () => {
       ["/", "text/html"],
       ["/app.js", "text/javascript"],
       ["/style.css", "text/css"],
+      ["/icon.svg", "image/svg+xml"],
+      ["/fonts/OFL.txt", "text/plain"],
+      ["/fonts/archivo.woff2", "font/woff2"],
+      ["/fonts/overpass-mono.woff2", "font/woff2"],
     ] as const) {
       const res = await serve(ask(path, { key: null }), source(), ACCESS, PORT);
       expect(res.status).toBe(200);
@@ -153,6 +158,9 @@ describe("the dashboard's server", () => {
       expect(res.headers.get("referrer-policy")).toBe("no-referrer");
       expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     }
+    // The fonts as they are, byte for byte: woff2 files start so.
+    const font = await (await serve(ask("/fonts/archivo.woff2", { key: null }), source(), ACCESS, PORT)).bytes();
+    expect(Buffer.from(font.subarray(0, 4)).toString()).toBe("wOF2");
     expect(await (await serve(ask("/", { key: null }), source(), ACCESS, PORT)).text()).toContain('src="/app.js"');
     expect((await serve(ask("/nothing"), source(), ACCESS, PORT)).status).toBe(404);
     expect((await serve(ask("/api/nothing"), source(), ACCESS, PORT)).status).toBe(404);
@@ -176,23 +184,23 @@ describe("the dashboard's server", () => {
     expect(all).toContain(">All <b>5</b></a>");
     const some = await at("/api/runs?project=web&state=failed&since=24h&name=e2e");
     expect(some).toContain('<option value="web" selected>web</option>');
-    expect(some).toContain('state=failed&amp;since=24h" aria-current="true">failed <b>1</b></a>');
+    expect(some).toContain('state=failed&amp;since=24h" aria-current="true">Failed <b>1</b></a>');
     expect(some).toContain('aria-current="true">24 hours</a>');
     expect(some).toContain('<input type="hidden" name="state" value="failed">');
-    expect(some).not.toContain('<span class="badge passed">');
+    expect(some).not.toContain("passed</span></td>");
     // One job's runs: their times, whatever the state shown.
-    expect(some).toContain("1 job · web › e2e, 3 passed: p50 2 min 10 s");
+    expect(some).toContain("1 job in 1 push. web › e2e, 3 passed: half under 2 min 10 s");
     // A stretch or state it doesn't know is the default.
     const odd = await at("/api/runs?since=2w&state=done");
     expect(odd).toContain('<a href="#/?since=7d" aria-current="true">7 days</a>');
     expect(odd).toContain('<a href="#/?since=7d" aria-current="true">All <b>5</b></a>');
     // Several states, with commas: those it knows, each once.
     const ended = await at("/api/runs?state=passed,failed,done,passed");
-    expect(ended).toContain('aria-current="true">passed or failed <b>4</b></a>');
-    expect(ended).toContain('<span class="badge failed">failed (exit 1)</span>');
-    expect(ended).toContain('<span class="badge passed">passed</span>');
-    expect(all).toContain('<span class="badge canceled">replaced</span>');
-    expect(ended).not.toContain('<span class="badge canceled">replaced</span>');
+    expect(ended).toContain('aria-current="true">Passed or failed <b>4</b></a>');
+    expect(ended).toContain('<span class="st failed">failed, exit 1</span>');
+    expect(ended).toContain("passed</span></td>");
+    expect(all).toContain("replaced</span></td>");
+    expect(ended).not.toContain("replaced</span></td>");
   });
 
   it("filters what runs and waits with what ended: by branch, pull request and a part of a job's name", async () => {
@@ -234,7 +242,7 @@ describe("the dashboard's server", () => {
       ...runs("unit", 32, 120_000),
       ...runs("e2e", 2, 120_000),
     ];
-    expect(await at("/api/runs?since=24h", jobs)).toContain("; p50 100% slower than before");
+    expect(await at("/api/runs?since=24h", jobs)).toContain("Half of them 100% slower than before");
   });
 
   it("knows a run's pull request from another run of its push", async () => {
@@ -245,21 +253,44 @@ describe("the dashboard's server", () => {
       { ...passed, id: "jlater", pr },
     ] as Job[];
     expect(await at("/api/runs?pr=79", jobs)).toContain("#/runs/jfirst");
-    expect(await at("/api/runs/jfirst", jobs)).toContain('<a href="https://x.test/79" rel="noreferrer">#79</a>');
+    expect(await at("/api/runs/jfirst", jobs)).toContain(
+      '<a href="https://x.test/79" rel="noreferrer">Open #79 on x.test</a>',
+    );
   });
 
-  it("says when it leaves older jobs out", async () => {
-    const many = Array.from({ length: 201 }, (_, i) => ({ ...passed, id: `j${i}` }));
-    expect(await at("/api/runs", many)).toContain("The newest 200 of 201 jobs: filter to see older ones");
+  it("lists whole pushes, about 200 jobs of them, and says when it leaves older ones out", async () => {
+    // 80 pushes of 3 jobs, then one of 300: what a push says of its jobs is true of them all.
+    const pushes = (n: number, jobs: number) =>
+      Array.from({ length: n * jobs }, (_, i) => ({
+        ...passed,
+        id: `j${n}-${i}`,
+        commit: `c${n}-${Math.floor(i / jobs)}`,
+        endedAt: historyAt - i * 1000,
+      })) as Job[];
+    const page = await at("/api/runs", pushes(80, 3));
+    expect(page).toContain("The newest 198 of 240 jobs, in 66 pushes: filter to see older ones.");
+    expect(page.match(/3 passed<\/span>/g)).toHaveLength(66);
+    expect(await at("/api/runs", pushes(1, 300))).toContain("300 jobs in 1 push.");
+  });
+
+  it("says a day with a time that isn't today's", async () => {
+    const page = await at("/api/runs", [
+      { ...passed, id: "jtoday", endedAt: historyAt - 1000 },
+      { ...passed, id: "jbefore", endedAt: historyAt - 48 * 3600_000 },
+    ] as Job[]);
+    expect(page).toMatch(/<td class="n wide">\d\d:\d\d<\/td>/);
+    expect(page).toMatch(/<td class="n wide">\d+ [A-Z][a-z]{2}, \d\d:\d\d<\/td>/);
   });
 
   it("gives a run's page: what it is, its estimate, its lock wait, and what ran meanwhile", async () => {
     const page = await (await serve(ask("/api/runs/jmxm7f00000000000"), source(), ACCESS, PORT)).text();
-    expect(page).toContain("<h2>web › e2e</h2>");
-    expect(page).toContain('<span class="badge failed">failed (exit 1)</span>');
+    expect(page).toContain(">web › e2e</h1>");
+    expect(page).toContain('<span class="st failed">failed, exit 1</span>');
+    // Its usual time, though it ended.
+    expect(page).toContain("usually 2 min 10 s");
     const waiting = await (await serve(ask("/api/runs/jmxm8fd1a2b3c4d5e"), source(), ACCESS, PORT)).text();
-    expect(waiting).toContain('<a href="#/runs/jmxm8fcg7613925b0">web › e2e</a>');
-    expect(waiting).toContain("<tr><th>waits</th><td>for the lock port:8787, held by web › e2e</td></tr>");
+    expect(waiting).toContain('<a class="job" href="#/runs/jmxm8fcg7613925b0">web › e2e</a>');
+    expect(waiting).toContain("waits for the lock port:8787, held by web › e2e</span>");
     const missing = await serve(ask("/api/runs/jnothere"), source(), ACCESS, PORT);
     expect(await missing.text()).toContain("No such run");
     // An escape that isn't one names no run.
@@ -283,46 +314,52 @@ describe("the dashboard's server", () => {
         ),
     };
     const page = await (await serve(ask(`/api/runs/${queued.id}`), withUsual, ACCESS, PORT)).text();
-    expect(page).toContain("<tr><th>usual time</th><td>1 min 0 s</td></tr>");
+    expect(page).toContain("<dt>Usual time</dt><dd>1 min 0 s</dd>");
+    expect(page).toMatch(/waits for a slot on Local, starts in about \d+ /);
   });
 });
 
 describe("the other pages", () => {
   const at = (path: string, jobs: readonly Job[] = history) =>
-    serve(ask(path), { ...source(jobs), timeZone: "UTC" }, ACCESS, PORT).then((res) => res.text());
+    serve(ask(path), source(jobs), ACCESS, PORT).then((res) => res.text());
 
-  it("give the queue over a stretch: a day by default, a project's jobs when asked", async () => {
-    const day = await at("/api/queue");
-    expect(day).toContain('<a href="#/queue?since=24h" aria-current="true">24 hours</a>');
-    expect(day).toContain("<h3>local: 2 lanes</h3>");
-    expect(day).toContain('<a href="#/runs/jmxm8fcg7613925b0">');
-    expect(day).toMatch(/<text class="tick" x="[0-9.]+" y="\d+">\d\d:00<\/text>/);
+  it("give the queue over a stretch: 6 hours by default, a project's jobs when asked", async () => {
+    const hours = await at("/api/queue");
+    expect(hours).toContain('<a href="#/queue?since=6h" aria-current="true">6 hours</a>');
+    expect(hours).toContain('Local</h3><span class="sub">2 lanes</span>');
+    expect(hours).toContain('<a href="#/runs/jmxm8fcg7613925b0"');
+    expect(hours).toMatch(/<text class="tick" x="[0-9.]+%" y="15">\d\d:00<\/text>/);
     const week = await at("/api/queue?since=7d&project=api");
-    expect(week).toMatch(/<text class="tick" x="[0-9.]+" y="\d+">[A-Z][a-z]{2} \d\d:00<\/text>/);
+    expect(week).toMatch(/<text class="tick" x="[0-9.]+%" y="15">\d+ [A-Z][a-z]{2}, 00:00<\/text>/);
     expect(week).not.toContain("#/runs/jmxm8fcg7613925b0");
-    expect(await at("/api/queue?since=nope")).toContain('aria-current="true">24 hours</a>');
+    expect(await at("/api/queue?since=nope")).toContain('aria-current="true">6 hours</a>');
     // A project keeps its colour whatever the stretch: api came first, long before this hour.
     const old = { ...passed, id: "jold", project: "api", startedAt: 1000, endedAt: 2000 } as Job;
     expect(await at("/api/queue?since=1h", [old, { ...passed, endedAt: historyAt - 1000 }])).toContain(
-      '<span class="swatch p1"></span> web',
+      '<span class="swatch p1"></span>web',
     );
     // A job on a target the agent doesn't list has one lane.
     const elsewhere = { ...passed, id: "jc", target: "cloud", endedAt: historyAt - 1000 } as Job;
-    expect(await at("/api/queue", [elsewhere])).toContain("<h3>cloud: 1 lane</h3>");
+    expect(await at("/api/queue", [elsewhere])).toContain('cloud</h3><span class="sub">1 lane</span>');
   });
 
   it("give each job's performance, with its run times over the stretch", async () => {
     const page = await at("/api/performance");
-    expect(page).toContain('<a href="#/?project=web&amp;name=e2e&amp;since=7d">web › e2e</a>');
-    expect(page).toMatch(/<svg class="spark"[^>]*><circle /);
+    // Too few passed runs here to compare: its runs, and the time they ran in all (the failed one's too).
+    expect(page).toMatch(
+      /name=e2e&amp;since=7d">web › e2e<\/a> <span class="sub">4 runs, .*>1<\/a> failed, 11 min \d+ s</,
+    );
     expect(await at("/api/performance?project=api")).not.toContain("web › e2e</a>");
+    // With enough, a line of their times.
+    const many = Array.from({ length: 6 }, (_, i) => ({ ...passed, id: `j${i}`, endedAt: historyAt - 1000 }) as Job);
+    expect(await at("/api/performance", many)).toMatch(/<svg class="spark"[^>]*><circle /);
   });
 
   it("give the signals", async () => {
     const page = await at("/api/signals?since=30d");
     expect(page).toContain('aria-current="true">30 days</a>');
-    expect(page).toContain("<h3>No sign of</h3>");
-    expect(await at("/api/signals?project=nothing")).toContain("No job ended then.");
+    expect(page).toContain("<h2>Nothing to report</h2>");
+    expect(await at("/api/signals?project=nothing")).toContain("No job ended in the last 7 days.");
   });
 });
 

@@ -898,29 +898,43 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   no frame, no referrer, nothing kept.
 - **Pages made by the agent.** Each page is HTML the agent makes from the same views as the CLI's `--json` (history,
   `ls`, `status`): every value escaped there (a project, a branch, a command are anyone's text), put in place by the
-  page's script, which asks again every 3 s while the tab is seen: a refresh keeps the focus, what is open,
-  text being selected and a filter being typed. The page, its script and style are built into the
-  binary; the agent reads its own state for the pages, and no file but a job's log.
-- **Runs**: what runs and waits (with when it ends or starts), then the jobs that ended and where each ran, newest
-  first (200 at most, said when there are more), by project, branch, pull request and job (those four for what runs and
-  waits too), state (or several, as a signal's link asks: `canceled,replaced`) and stretch (24 hours, 7 or 30 days). A
-  branch or a job is the one of exactly that name, else any with the text in it. A run queued before its pull request
-  was opened is shown with it once another run of its commit and branch knows it. The p50, p90 and slowest are said when
-  the runs are one job's: over several jobs they say nothing.
-- **A run**: what it is (the fields of `status`), its wait then its run on one scale, what ran on its target while it
-  waited (Towerline doesn't say which held it back), and its log, followed while it runs: its last 64 KB first, then
-  what it adds. Only a log in the logs folder is read (`GET /v1/jobs/{id}/log` on the socket says the same).
-- **The queue**: each target's slots as lanes over a stretch (1 hour to 7 days, a day by default), each job that ran on
-  as many lanes as its weight takes, a link to it, coloured by project (by the order the projects kept first came in, so a project keeps its colour whatever the page
-  shows; past eight, a grey); the times along them (on the round times of the
-  agent's time zone, a change of its clock in between included), and below them how many jobs waited at once. Jobs don't say which slot they had: each is laid on the first lanes free
-  when it started, which is what slots are in all but name. More ran at once than the slots now (they were more then)
-  takes more lanes.
-- **Performance**: `stats` as a table (runs, share passed, p50, p90, median wait, slowest, CPU p95, peak memory and
-  trend, each job leading to its runs), with a line of each job's run times over the stretch (the median of its passed
-  runs in each twelfth of it), then each project's minutes.
+  page's script, which asks again every 3 s while the tab is seen: a refresh keeps the focus, what is open, text being
+  selected and a filter being typed, and the header says when the agent last answered. Once it doesn't, a banner says
+  since when, that the page shows what it last said, and how to open it again. The page, its script, style, icon and
+  fonts are built into the binary (the fonts' licence too, at `/fonts/OFL.txt`); the agent reads its own state for the
+  pages, and no file but a job's log.
+- **The design is towerline.dev's** (`site/DESIGN.md`), for a tool: the queue as a line with a branch for each target
+  in its colour, square boxes, round stations only. Yellow is this machine, and what is chosen. Red is only what failed
+  or was lost. A project's colour is none of the targets'. Light and dark, as the system is; on a phone nothing scrolls
+  sideways but a table of numbers. The policy allows no inline style, so a share is an SVG's, and a colour a class.
+- **Runs**: what runs and waits, as a line: those that wait are its stations, in their order, with what each waits for
+  and about when it starts; each target in use is a branch, its jobs with how far they are of their usual time. Then
+  the jobs that ended, by push (a project's commit on a branch), newest first, in whole pushes of about 200 jobs (said
+  when there are more): a push says how its jobs went, and is folded unless one of them failed, was lost or was slow, a
+  state or a job is asked for, or it is the only one; what the reader opens or folds stays so. They are filtered by
+  project, branch, pull request and job (those four for what runs and waits too), state (or several, as a signal's link
+  asks: `canceled,replaced`) and stretch (24 hours, 7 or 30 days). A branch or a job is the one of exactly that name,
+  else any with the text in it. A run queued before its pull request was opened is shown with it once another run of its
+  commit and branch knows it. The p50, p90 and slowest are said when the runs are one job's: over several jobs they say
+  nothing.
+- **A run**: its trip, with a station when it was queued, started and ended, and between them how long it waited and
+  ran, in about the shares of its time (beside its usual time); its log, followed while it runs: its last 64 KB first,
+  then what it adds; what it is (the fields of `status`); and what ran on its target while it waited (Towerline doesn't
+  say which held it back). Only a log in the logs folder is read (`GET /v1/jobs/{id}/log` on the socket says the same).
+- **The queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), this machine's
+  first, each job that ran on as many lanes as its weight takes, a link to it, marked in red when it failed or was lost,
+  coloured by project (by the order the projects kept first came in, so a project keeps its colour whatever the page
+  shows; past five, a grey). With a project asked for, the others' jobs stay in grey: its jobs waited behind them. Below
+  them, how many jobs waited at once, and the times (on the round times of the agent's time zone, a change of its clock
+  in between included). Jobs don't say which slot they had: each is laid on the first lanes free when it started, which
+  is what slots are in all but name. More ran at once than the slots now (they were more then) takes more lanes.
+- **Performance**: each project's time, then `stats` as a table, the jobs that ran the longest in all first (runs,
+  failures, total, p50, p90, slowest, median wait, CPU p95, peak memory and trend, each job leading to its runs), with a
+  line of each job's run times over the stretch (the median of its passed runs in each twelfth of it). Jobs with too few
+  passed runs to compare are apart.
 - **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, with the
-  runs it counts, each leading to its page, and the `towerline history` command), then those that didn't.
+  runs it counts, by branch and time, each leading to its page, and the `towerline history` command), then those that
+  didn't.
 - **Later**, with cloud targets: what they cost, by target and project, and what a job would cost there.
 
 ## The menu bar

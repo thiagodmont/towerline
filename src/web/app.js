@@ -11,7 +11,11 @@ const PAGES = { "/": "runs", "/queue": "queue", "/performance": "performance", "
 const LOG_MS = 1000;
 
 const view = document.getElementById("view");
-const note = document.getElementById("status");
+const main = document.querySelector("main");
+const updated = document.getElementById("updated");
+const lost = document.getElementById("lost");
+const lostText = document.getElementById("lost-text");
+const tip = document.getElementById("tip");
 const logPart = document.getElementById("log-part");
 const logNote = document.getElementById("log-note");
 const log = document.getElementById("log");
@@ -30,25 +34,34 @@ function where() {
   return { path, query };
 }
 
+/** What an element is, whatever its page says around it now: a link's address, a filter's name, a push, a signal's job. */
+function sameAs(el) {
+  return JSON.stringify([
+    el.tagName,
+    el.name ?? null,
+    el.getAttribute("href"),
+    el.dataset.push ?? null,
+    el.parentElement?.dataset.key ?? null,
+  ]);
+}
+
 /** What has the focus in the view, as a way to find it again once the view is replaced. */
 function focused() {
   const at = document.activeElement;
   if (at === null || !view.contains(at)) return () => undefined;
-  if (at.name) return () => view.querySelector(`[name="${CSS.escape(at.name)}"]`);
-  const same = (root) => [...root.querySelectorAll(at.tagName)].filter((el) => el.outerHTML === at.outerHTML);
-  const nth = same(view).indexOf(at);
-  return () => same(view)[nth];
+  const key = sameAs(at);
+  const same = () => [...view.querySelectorAll(at.tagName)].filter((el) => sameAs(el) === key);
+  const nth = same().indexOf(at);
+  return () => same()[nth];
 }
 
-/** What is open in the view (a signal's runs), by what it says and its place among those that say the same. */
-function opened() {
-  const told = new Map();
-  return [...view.querySelectorAll("details")].map((el) => {
-    const text = el.textContent;
-    const nth = told.get(text) ?? 0;
-    told.set(text, nth + 1);
-    return { el, key: `${nth} ${text}` };
-  });
+/** The pushes the reader opened or closed, of the runs `chosenFor` asks for: other runs start as the agent says. */
+const chosen = new Map();
+let chosenFor = "";
+
+function fold(button, open) {
+  button.setAttribute("aria-expanded", String(open));
+  document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
 }
 
 /**
@@ -59,11 +72,7 @@ function put(body, refreshing) {
   const form = view.querySelector("form[data-route]");
   const live = document.getElementById("live");
   if (refreshing && view.contains(getSelection()?.anchorNode ?? null) && !getSelection().isCollapsed) return false;
-  const open = new Set(
-    opened()
-      .filter(({ el }) => el.open)
-      .map(({ key }) => key),
-  );
+  const open = new Set([...view.querySelectorAll("details[open]")].map((el) => el.dataset.key));
   const again = focused();
   if (refreshing && live !== null && form?.contains(document.activeElement)) {
     const next = document.createElement("template");
@@ -74,7 +83,11 @@ function put(body, refreshing) {
     // HTML the agent made, every value in it escaped there; and the page's policy runs no script but this one.
     view.innerHTML = body;
   }
-  for (const { el, key } of opened()) if (open.has(key)) el.open = true;
+  for (const el of view.querySelectorAll("details")) if (open.has(el.dataset.key)) el.open = true;
+  for (const el of view.querySelectorAll("button[data-push]")) {
+    const choice = chosen.get(el.dataset.push);
+    if (choice !== undefined) fold(el, choice);
+  }
   again()?.focus({ preventScroll: true });
   return true;
 }
@@ -88,12 +101,15 @@ async function show(force = false) {
   const run = /^\/runs\/([^/]+)$/.exec(path);
   const page = PAGES[path] ?? "runs";
   const api = run === null ? `/api/${page}?${query}` : `/api/runs/${run[1]}`;
-  for (const link of document.querySelectorAll("nav a")) {
-    const here = run === null && link.dataset.page === page;
-    link.classList.toggle("here", here);
-    // Said to a screen reader too.
-    if (here) link.setAttribute("aria-current", "page");
+  for (const link of document.querySelectorAll("header nav a")) {
+    // A run is one of the runs.
+    const here = link.dataset.page === (run === null ? page : "runs");
+    if (here) link.setAttribute("aria-current", run === null ? "page" : "true");
     else link.removeAttribute("aria-current");
+  }
+  if (run === null && page === "runs" && chosenFor !== query) {
+    chosen.clear();
+    chosenFor = query;
   }
   // A newer route may be asked meanwhile: then this answer is old, and that one shows.
   const asked = location.hash;
@@ -101,20 +117,106 @@ async function show(force = false) {
     const res = await ask(api);
     const body = await res.text();
     if (location.hash !== asked) return;
+    answered();
     if (res.status === 401) {
-      note.textContent = "";
-      view.textContent = body;
+      main.classList.remove("run");
+      follow(null);
+      say(body);
       return;
     }
-    note.textContent = "";
     if (body !== shown && put(body, !force)) shown = body;
+    // A run's page has its log beside its details.
+    main.classList.toggle("run", run !== null);
+    const title = view.querySelector("h1");
+    document.title = `${title?.dataset.title ?? title?.textContent ?? "Dashboard"} · Towerline`;
+    if (force) arrived(asked);
   } catch {
     if (location.hash !== asked) return;
-    note.textContent = "the agent doesn't answer: is it running?";
+    unanswered();
   }
   follow(run === null ? null : run[1]);
   refresh = setTimeout(show, REFRESH_MS);
 }
+
+/** Words alone in the view: there is no page to show. */
+function say(text) {
+  const p = document.createElement("p");
+  p.className = "empty";
+  p.textContent = text;
+  view.replaceChildren(p);
+  shown = "";
+}
+
+const clock = () => new Date().toLocaleTimeString("en-GB");
+let last = "";
+
+/** The agent answered: the header says when. */
+function answered() {
+  last = clock();
+  updated.textContent = `Updated ${last}`;
+  lost.hidden = true;
+}
+
+/** It didn't: what the page shows is old, and it says since when. Said once, not at every try. */
+function unanswered() {
+  if (!lost.hidden) return;
+  updated.textContent = "";
+  lostText.textContent =
+    last === ""
+      ? "The agent doesn't answer."
+      : `The agent stopped answering at ${clock()}. This page shows what it said at ${last}.`;
+  lost.hidden = false;
+}
+
+/** Where each route was scrolled to: going back finds it there again, a link starts at its page's top. */
+const scrolls = new Map();
+let linked = false;
+let from;
+history.scrollRestoration = "manual";
+
+/** A route's page is in place, asked for by a link, a filter or the browser's back and forward. */
+function arrived(hash) {
+  const path = (h) => h?.split("?")[0];
+  // The same page with another filter stays where it is, and keeps its focus.
+  if (from !== undefined && path(from) !== path(hash)) {
+    scrollTo(0, linked ? 0 : (scrolls.get(hash) ?? 0));
+    view.querySelector("h1")?.focus({ preventScroll: true });
+  }
+  from = hash;
+  linked = false;
+}
+
+document.addEventListener("click", (event) => {
+  if (event.target.closest("a[href^='#']") !== null) linked = true;
+});
+view.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-push]");
+  if (button === null) return;
+  const open = button.getAttribute("aria-expanded") !== "true";
+  chosen.set(button.dataset.push, open);
+  fold(button, open);
+});
+
+/** What a job of the queue is, beside it: under the pointer, or with the focus. */
+function tell(el, x, y) {
+  tip.hidden = el === null;
+  if (el === null) return;
+  tip.textContent = el.dataset.tip;
+  tip.style.left = `${Math.max(8, Math.min(x + 14, innerWidth - tip.offsetWidth - 8))}px`;
+  tip.style.top = `${Math.max(8, y - tip.offsetHeight - 12)}px`;
+}
+document.addEventListener("pointermove", (event) => {
+  tell(event.target.closest?.("[data-tip]") ?? null, event.clientX, event.clientY);
+});
+view.addEventListener("focusin", (event) => {
+  const el = event.target.closest("[data-tip]");
+  if (el === null || !el.matches(":focus-visible")) return;
+  const box = el.getBoundingClientRect();
+  tell(el, box.left, box.top);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") tip.hidden = true;
+});
 
 /** A filter form goes to its route with the values chosen, as each is: there is no button to press. */
 function filter(form) {
@@ -169,11 +271,11 @@ function follow(id) {
       if (state.next === null && res.headers.get("x-log-from") !== "0") {
         state.note = "Its last part: towerline logs shows all of it.";
       }
-      logNote.textContent = state.note;
       const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
       log.append(state.decoder.decode(new Uint8Array(await res.arrayBuffer()), { stream: true }));
       if (atEnd) log.scrollTop = log.scrollHeight;
       state.next = Number(res.headers.get("x-log-next") ?? state.next ?? 0);
+      logNote.textContent = log.textContent === "" ? "Nothing in it so far." : state.note;
       if (res.headers.get("x-log-done") === "1") {
         // What the decoder kept of a character the log ended in the middle of.
         log.append(state.decoder.decode());
@@ -200,14 +302,18 @@ async function arrive() {
   const res = await fetch("/api/key", { headers: { authorization: `Ticket ${ticket[1]}` }, cache: "no-store" });
   const body = await res.text();
   if (!res.ok) {
-    view.textContent = body;
+    say(body);
     return false;
   }
   localStorage.setItem(KEY, body);
   return true;
 }
 
-window.addEventListener("hashchange", () => show(true));
+window.addEventListener("hashchange", (event) => {
+  scrolls.set(new URL(event.oldURL).hash, scrollY);
+  tip.hidden = true;
+  show(true);
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") show();
 });
@@ -215,7 +321,5 @@ arrive().then(
   (ok) => {
     if (ok) show(true);
   },
-  () => {
-    note.textContent = "the agent doesn't answer: is it running?";
-  },
+  () => unanswered(),
 );

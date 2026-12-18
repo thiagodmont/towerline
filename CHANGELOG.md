@@ -4,6 +4,11 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- The dashboard has a new design, towerline.dev's. What runs and waits is drawn as a line with a branch for each target;
+  the jobs that ended are grouped by push, folded when they all passed, with failures as the only red; a run shows its
+  trip from the queue to its end with its log beside its details. The Queue page shows 6 hours by default (it was a
+  day), the Performance page puts the jobs that take the most time first, and Signals lists runs by branch and time. It
+  works on a phone's width, in light and dark, and with the keyboard, and says so when the agent stops answering.
 - The dashboard's Runs page filters by branch and pull request besides project, job, state and stretch, as they are
   chosen and for what runs and waits too. A job or a branch is found by a part of its name, and the filters suggest what
   there is. A run queued before its pull request was opened is found with it.

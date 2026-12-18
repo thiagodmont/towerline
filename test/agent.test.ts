@@ -105,9 +105,9 @@ describe("the agent", () => {
     const started = (await run.next()) as Extract<Event, { event: "started" }>;
     writeFileSync(started.job.log as string, "hello\n");
     const page = await fetch(`${base}/api/runs/${queued.id}`, { headers: { authorization: `Bearer ${key}` } });
-    expect(await page.text()).toContain("<h2>web › e2e</h2>");
+    expect(await page.text()).toContain(">web › e2e</h1>");
     const runs = await fetch(`${base}/api/runs`, { headers: { authorization: `Bearer ${key}` } });
-    expect(await runs.text()).toContain('<span class="badge running">running</span>');
+    expect(await runs.text()).toContain('<div class="branch t-local">');
     const log = await client.request("GET", `/v1/jobs/${queued.id}/log?from=0`);
     expect([log.status, await log.text(), log.headers.get("x-log-next")]).toEqual([200, "hello\n", "6"]);
     expect((await client.request("POST", `/v1/jobs/${queued.id}/log`)).status).toBe(405);

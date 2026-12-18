@@ -24,6 +24,11 @@ export interface Asked {
   name?: string | undefined;
 }
 
+/** The push a job is of, as a key: its project, branch and commit. A job that says no commit is alone. */
+export function pushOf(job: Made & { id: string }): string {
+  return JSON.stringify([job.project, job.branch ?? null, job.commit ?? { id: job.id }]);
+}
+
 /**
  * The jobs, each with the pull request of another run of its commit and branch (among `known`) when it has none of its
  * own: a push is often queued before its pull request is opened, so its first jobs don't know it.
