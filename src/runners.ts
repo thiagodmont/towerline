@@ -72,6 +72,8 @@ export function serveRunners(options: {
       } catch {
         return says(400, { error: "the body is JSON" });
       }
+      // Removed while its body came: its name may be another machine's by now.
+      if (!join && machines.of(key) !== name) return says(401, { error: "no machine has this key" });
       if (what === "report") {
         const report = parseReport(body);
         if (typeof report === "string") return says(400, { error: report });

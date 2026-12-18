@@ -508,6 +508,32 @@ describe("a router's address", () => {
     expect((await waiting).status).toBe(401);
   });
 
+  it("hears nothing of a machine removed while what it says comes", async () => {
+    const { address, line } = await router();
+    const { key, cert } = await joinRouter(line, about);
+    const removed = Promise.withResolvers<void>();
+    const body = new ReadableStream({
+      async start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"at": 0, '));
+        await removed.promise;
+        controller.enqueue(new TextEncoder().encode('"log": ""}'));
+        controller.close();
+      },
+    });
+    const said = fetch(`https://${address}/runner/v1/jobs/j1/report`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+      body,
+      tls: { ca: cert, checkServerIdentity: () => undefined },
+    });
+    await Bun.sleep(50);
+    await towerline("mac", "machines", "remove", "phone");
+    // Its name is another machine's now.
+    await joinRouter(await added("phone"), about);
+    removed.resolve();
+    expect((await said).status).toBe(401);
+  });
+
   it("says it failed, and no more, when it can't keep a machine", async () => {
     const { line } = await router();
     rmSync(home("mac"), { recursive: true });

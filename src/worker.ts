@@ -14,14 +14,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { Event } from "./api.ts";
-import { type Git, gitWith } from "./checkout.ts";
 import { agentEnv } from "./client.ts";
 import { morePath } from "./codehost.ts";
 import { LOG_CAP } from "./logs.ts";
 import type { Answer, Ask, GivenJob, SaidEnd } from "./machine.ts";
 import type { JobRequest } from "./model.ts";
 import type { Queue } from "./queue.ts";
-import { isStepsResult } from "./remote.ts";
+import { endOf, isStepsResult } from "./remote.ts";
 import { LOCAL, MACHINE, TARGET_VAR } from "./routing.ts";
 import { MIN_FREE_BYTES } from "./run.ts";
 
@@ -80,6 +79,8 @@ class Run {
   /** Asks for a report now, not at the next turn. */
   wake: () => void = () => {};
   sent = 0;
+  /** Whether it was stopped for its limit. */
+  late = false;
   ended: SaidEnd | undefined;
   /** Its id in this machine's queue, until its end is kept there. */
   here: string | undefined;
@@ -94,7 +95,6 @@ class Run {
 
 export class Worker {
   readonly #o: Required<Omit<WorkerOptions, "onIdle">> & Pick<WorkerOptions, "onIdle">;
-  readonly #git: Git;
   readonly #runs = new Map<string, Run>();
   readonly #done = new Set<Promise<void>>();
   #left = false;
@@ -111,7 +111,6 @@ export class Worker {
       },
       ...options,
     };
-    this.#git = gitWith(this.#env());
   }
 
   /** A job's environment: what an agent is started with, and no more. None of this machine's keys. */
@@ -208,12 +207,20 @@ export class Worker {
     if (stopping.signal.aborted) this.#stop(run);
     if (!(await turn.promise)) return { exitCode: null, state: this.#left ? "lost" : "canceled" };
     let ended: SaidEnd = { exitCode: null };
+    const { limitMs } = this.#o;
+    const limit = setTimeout(() => {
+      run.late = true;
+      this.#say(run, `it ran ${Math.round(limitMs / 60_000)} minutes, its limit: stopped`);
+      stopping.abort();
+    }, limitMs);
     try {
       ended = await this.#steps(run, here.id);
     } finally {
+      clearTimeout(limit);
       run.here = undefined;
       try {
-        this.#o.queue.end(here.id, ended.exitCode, token);
+        // As its router takes it: steps that ended with 0 may have failed all the same (the limit, their outputs).
+        this.#o.queue.end(here.id, endOf(ended).state === "passed" ? 0 : ended.exitCode || 1, token);
       } catch {
         // Its end couldn't be kept: its slot is let go all the same.
         this.#o.queue.leave(here.id);
@@ -226,7 +233,8 @@ export class Worker {
   async #steps(run: Run, here: string): Promise<SaidEnd> {
     const { job, folder, stopping } = run;
     const { signal } = stopping;
-    const over = (): SaidEnd => ({ exitCode: null, state: this.#left ? "lost" : "canceled" });
+    const over = (): SaidEnd =>
+      run.late ? { exitCode: null } : { exitCode: null, state: this.#left ? "lost" : "canceled" };
     this.#say(run, `on ${this.#o.name()}, ${process.platform} ${process.arch}, commit ${job.commit}`);
     if (!/^[0-9a-f]{40}$/.test(job.commit)) throw new Error(`a commit is a full id, not ${job.commit}`);
     const bundle = join(folder, "job.bundle");
@@ -249,14 +257,15 @@ export class Worker {
     ];
     for (const args of setUp) {
       if (signal.aborted) return over();
-      const { code, err } = await this.#git(args, folder);
-      if (code !== 0) throw new Error(`couldn't check out its commit: ${err.split("\n").at(-1) || `git exit ${code}`}`);
+      const code = await this.#spawn(run, ["git", ...args], folder, here);
+      // What git said is in the log.
+      if (code !== 0 && !signal.aborted) throw new Error(`couldn't check out its commit: git ended with ${code}`);
     }
     rmSync(bundle, { force: true });
     const [spec, result] = [join(folder, "spec.json"), join(folder, "result.json")];
     writeFileSync(spec, JSON.stringify({ ...job.spec, result }), { mode: 0o600 });
     if (signal.aborted) return over();
-    const { code, late } = await this.#spawn(run, [...this.#o.self, "steps", spec], work, here);
+    const code = await this.#spawn(run, [...this.#o.self, "steps", spec], work, here);
     if (this.#left) return { exitCode: code, state: "lost" };
     let said: unknown;
     try {
@@ -264,30 +273,26 @@ export class Worker {
     } catch {
       // Killed, or it never began.
     }
-    if (signal.aborted) return { exitCode: code, state: "canceled" };
+    if (signal.aborted && !run.late) return { exitCode: code, state: "canceled" };
     if (!isStepsResult(said)) return { exitCode: code };
     if (JSON.stringify(said.outputs).length > MOST_OUTPUTS) {
       this.#say(run, "its outputs are over 1 MB, more than a job may give: it failed");
       return { exitCode: code };
     }
     // Steps stopped at the limit failed, whatever they said as they stopped.
-    return { exitCode: code, result: late ? { ...said, result: "failure" } : said };
+    return { exitCode: code, result: run.late ? { ...said, result: "failure" } : said };
   }
 
   /**
-   * Runs its steps in a process group of their own, to their end or the limit's; what they left running is killed with
-   * them.
+   * Runs a command of a job in a process group of its own, to its end: stopped when the job is, and what it left running
+   * killed with it. Its exit code.
    */
-  async #spawn(
-    run: Run,
-    command: string[],
-    cwd: string,
-    here: string,
-  ): Promise<{ code: number | null; late: boolean }> {
-    const { limitMs, graceMs } = this.#o;
+  async #spawn(run: Run, command: string[], cwd: string, here: string): Promise<number | null> {
     const log = openSync(run.log, "a", 0o600);
     const [program, ...args] = command as [string, ...string[]];
-    let late = false;
+    const { signal } = run.stopping;
+    let killing: ReturnType<typeof setTimeout> | undefined;
+    let stop = () => {};
     try {
       const child = spawn(program, args, {
         cwd,
@@ -297,35 +302,26 @@ export class Worker {
       });
       const exited = new Promise<number | null>((resolve, reject) => {
         child.once("error", reject);
-        child.once("exit", (code, signal) =>
-          resolve(code ?? (signal === "SIGKILL" ? 137 : signal === null ? null : 143)),
-        );
+        child.once("exit", (code, by) => resolve(code ?? (by === "SIGKILL" ? 137 : by === null ? null : 143)));
       });
       const group = child.pid;
-      if (group === undefined) return { code: await exited, late };
-      writeFileSync(join(run.folder, "group"), String(group), { mode: 0o600 });
-      let killing: ReturnType<typeof setTimeout> | undefined;
-      const stop = () => {
+      if (group === undefined) return await exited;
+      stop = () => {
         signalGroup(group, "SIGTERM");
-        killing ??= setTimeout(() => signalGroup(group, "SIGKILL"), graceMs);
+        killing ??= setTimeout(() => signalGroup(group, "SIGKILL"), this.#o.graceMs);
       };
-      const limit = setTimeout(() => {
-        late = true;
-        this.#say(run, `it ran ${Math.round(limitMs / 60_000)} minutes, its limit: stopped`);
-        stop();
-      }, limitMs);
-      const { signal } = run.stopping;
       signal.addEventListener("abort", stop);
       if (signal.aborted) stop();
       try {
-        return { code: await exited, late };
+        writeFileSync(join(run.folder, "group"), String(group), { mode: 0o600 });
+        return await exited;
       } finally {
-        signal.removeEventListener("abort", stop);
-        clearTimeout(limit);
-        clearTimeout(killing);
         signalGroup(group, "SIGKILL");
+        await exited;
       }
     } finally {
+      signal.removeEventListener("abort", stop);
+      clearTimeout(killing);
       closeSync(log);
     }
   }
@@ -386,16 +382,15 @@ export class Worker {
     }
   }
 
-  /** The next bytes of its log to send, and whether there are more. Past the cap, none: its file is emptied. */
+  /** The next bytes of its log to send, and whether there are more. What goes past the cap is cut from its file. */
   #unsent(run: Run): { bytes: Uint8Array; more: boolean } {
     const none = { bytes: new Uint8Array(), more: false };
     try {
-      if (run.sent >= LOG_CAP) {
-        truncateSync(run.log, 0);
-        return none;
-      }
-      const left = Math.min(statSync(run.log).size, LOG_CAP) - run.sent;
-      const bytes = new Uint8Array(Math.max(0, Math.min(left, CHUNK)));
+      const { size } = statSync(run.log);
+      if (size > LOG_CAP) truncateSync(run.log, LOG_CAP);
+      const left = Math.min(size, LOG_CAP) - run.sent;
+      if (left <= 0) return none;
+      const bytes = new Uint8Array(Math.min(left, CHUNK));
       const fd = openSync(run.log, "r");
       try {
         const read = readSync(fd, bytes, 0, bytes.length, run.sent);
@@ -450,7 +445,7 @@ export function clearRuns(runs: string, say: (line: string) => void): void {
     try {
       const group = Number(readFileSync(join(folder, "group"), "utf8"));
       const { stdout } = Bun.spawnSync(["ps", "-ww", "-o", "command=", "-p", String(group)], { stderr: "ignore" });
-      if (Number.isSafeInteger(group) && group > 1 && stdout.toString().includes(join(folder, "spec.json"))) {
+      if (Number.isSafeInteger(group) && group > 1 && stdout.toString().includes(`${folder}/`)) {
         signalGroup(group, "SIGKILL");
       }
     } catch {

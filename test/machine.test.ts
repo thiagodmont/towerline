@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
@@ -8,7 +17,14 @@ import type { Commits } from "../src/boxes.ts";
 import { AgentClient } from "../src/client.ts";
 import { join as joinRouter, routerSide } from "../src/link.ts";
 import { LOG_CAP } from "../src/logs.ts";
-import { type Ask, MachineTarget, type MachineTargetOptions, parseAsk, parseReport } from "../src/machine.ts";
+import {
+  type Ask,
+  MachineTarget,
+  type MachineTargetOptions,
+  parseAsk,
+  parseReport,
+  type SaidEnd,
+} from "../src/machine.ts";
 import { type MachineView, viewOf } from "../src/machines.ts";
 import { type Job, type JobRequest, systemsOf } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
@@ -369,7 +385,12 @@ describe("a job's settings for `machine`", () => {
 
   it("are skipped where no other machine may connect, while another target remains", () => {
     expect(noTargetHere("ci/check", ["machine", "local"], ["local"])).toBeUndefined();
-    expect(noTargetHere("ci/check", ["machine"], ["local"])).toContain("this machine listens for no other");
+    expect(noTargetHere("ci/check", ["machine"], ["local"])).toBe(
+      "ci/check: none of its targets is on this machine: `machine` is on once this machine listens for others (`towerline config set listen`); there are: local",
+    );
+    const both = noTargetHere("ci/check", ["machine", "boat"], ["local"]);
+    expect(both).toContain("`boat` isn't turned on here (");
+    expect(both).toContain("; `machine` is on once this machine listens for others");
   });
 });
 
@@ -740,7 +761,6 @@ describe("a runner's job", () => {
 
   it("fails when its commit doesn't come, asked three times, and lets go of its slot", async () => {
     let asked = 0;
-    const { report } = { report: async () => ({ received: 0, stop: false, ended: false }) };
     const { made, said, idle } = worker({});
     made.take(given);
     // Twice the same, or one whose id is no folder's name: nothing more.
@@ -753,14 +773,19 @@ describe("a runner's job", () => {
     expect(made.jobs).toEqual([]);
     expect(existsSync(join(root, "up"))).toBe(false);
     // Not a commit's id: nothing is asked for.
+    const report = async (_: string, { at, ended }: { at: number; ended?: unknown }) => ({
+      received: at,
+      stop: false,
+      ended: ended !== undefined,
+    });
     const other = worker({ router: { report, bundle: async () => void asked++ } });
     other.made.take({ ...given, commit: "main" });
-    await Bun.sleep(50);
+    await other.idle;
     expect(asked).toBe(0);
-    const stopped = other.made.stop();
+    // Stopping, it takes no more.
+    await other.made.stop();
     other.made.take({ ...given, id: "j2" });
-    expect(other.made.jobs).not.toContain("j2");
-    await Promise.race([stopped, Bun.sleep(50)]);
+    expect(other.made.jobs).toEqual([]);
   });
 
   it("stops while its commit comes, even when its queue can't be told", async () => {
@@ -777,6 +802,91 @@ describe("a runner's job", () => {
     made.take(given);
     await idle;
     expect(said.ended).toEqual({ exitCode: null, state: "canceled" });
+  });
+});
+
+describe("a runner's job that git or its own output would hold up", () => {
+  /** A worker whose router gives a file that is no bundle, and whose `git` is this script. */
+  function withGit(script: string, more: Partial<WorkerOptions> = {}) {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "git"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const ends: unknown[] = [];
+    const said = { log: "", ended: undefined as SaidEnd | undefined, ends };
+    const idle = Promise.withResolvers<void>();
+    let tell: (event: Event) => void = () => {};
+    const queue = {
+      submit: (_: JobRequest, listen: (event: Event) => void) => {
+        tell = listen;
+        listen({ event: "queued", job: job(), ahead: [], token: "t" });
+        queueMicrotask(() => listen({ event: "started", job: job() }));
+        return job({ id: "here" });
+      },
+      end: (_id: string, code: number | null) => ends.push(code),
+      cancel: async () => tell({ event: "cancel" }),
+    } as unknown as WorkerOptions["queue"];
+    let away = false;
+    const made = new Worker({
+      runs: join(root, "runs"),
+      dir: root,
+      queue,
+      self: [process.execPath, MAIN],
+      env: { PATH: `${bin}:${process.env.PATH}` },
+      name: () => "phone",
+      router: {
+        async report(_id, { at, log, ended }) {
+          if (away) throw new Error("away");
+          const bytes = Buffer.from(log, "base64");
+          if (said.log.length < 1000) said.log += bytes.toString();
+          said.ended ??= ended;
+          return { received: at + bytes.length, stop: false, ended: ended !== undefined };
+        },
+        bundle: async (_id, to) => writeFileSync(to, ""),
+      },
+      say: () => {},
+      onIdle: idle.resolve,
+      reportMs: 10,
+      graceMs: 200,
+      ...more,
+    });
+    made.take({ id: "j1", project: "web", name: "ci/check", weight: 1, commit: COMMIT, repo: "r", spec: {} });
+    return { made, said, idle: idle.promise, leave: (gone: boolean) => (away = gone) };
+  }
+  const asleep = 'echo "git $$"; trap "" TERM; while :; do sleep 0.05; done';
+  const gone = (pid: number) =>
+    until("git to be gone", () => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+
+  it("is stopped with the git it waits for, even one that won't stop", async () => {
+    const { made, said } = withGit(asleep);
+    const pid = Number((await until("git to start", () => /git (\d+)/.exec(said.log) ?? undefined))[1]);
+    await made.stop();
+    await gone(pid);
+    expect(said.ended).toEqual({ exitCode: null, state: "lost" });
+  });
+
+  it("has its limit from when it has its slot, and fails here as it does at its router", async () => {
+    const { said, idle } = withGit(asleep, { limitMs: 300 });
+    await idle;
+    expect(said.ended).toEqual({ exitCode: null });
+    expect(said.ends).toEqual([1]);
+    expect(said.log).toContain("its limit: stopped\n");
+  });
+
+  it("keeps no more of its output than a log's most, though its router is away", async () => {
+    const log = join(root, "runs", "j1", "log");
+    const { made, leave } = withGit(`head -c ${LOG_CAP + 1_000_000} /dev/zero; echo full >> "${root}/full"; ${asleep}`);
+    leave(true);
+    await until("it to write too much", () => existsSync(join(root, "full")));
+    await until("its file to be cut", () => statSync(log).size <= LOG_CAP + 100);
+    expect(statSync(log).size).toBeGreaterThanOrEqual(LOG_CAP);
+    await made.stop();
   });
 });
 

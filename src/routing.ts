@@ -108,11 +108,12 @@ export function targetsHere(
 export function noTargetHere(key: string, targets: readonly string[], here: readonly string[]): string | undefined {
   const { targets: left, skipped } = targetsHere(targets, here);
   if (left.length > 0 || skipped.length === 0) return undefined;
-  if (skipped.every((name) => name === MACHINE)) {
-    return `${key}: it runs on \`${MACHINE}\` only, and this machine listens for no other (\`towerline config set listen\`; there are: ${here.join(", ")})`;
-  }
-  const list = skipped.map((name) => `\`${name}\``).join(", ");
-  return `${key}: none of its targets is on this machine: ${list} ${skipped.length === 1 ? "isn't" : "aren't"} turned on here (\`"targets"\` in config.json, or TOWERLINE_TARGETS; there are: ${here.join(", ")})`;
+  const there = `there are: ${here.join(", ")}`;
+  const listens = `\`${MACHINE}\` is on once this machine listens for others (\`towerline config set listen\`)`;
+  const cloud = skipped.filter((name) => name !== MACHINE);
+  if (cloud.length === 0) return `${key}: none of its targets is on this machine: ${listens}; ${there}`;
+  const list = cloud.map((name) => `\`${name}\``).join(", ");
+  return `${key}: none of its targets is on this machine: ${list} ${cloud.length === 1 ? "isn't" : "aren't"} turned on here (\`"targets"\` in config.json, or TOWERLINE_TARGETS; ${there})${cloud.length === skipped.length ? "" : `; ${listens}`}`;
 }
 
 /**
