@@ -1,0 +1,242 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, startAgent } from "../src/agent.ts";
+import type { AgentInfo, Event } from "../src/api.ts";
+import { cli, EXIT } from "../src/cli.ts";
+import { AgentClient, events } from "../src/client.ts";
+import { configView } from "../src/configure.ts";
+import type { Target } from "../src/model.ts";
+import { paths } from "../src/paths.ts";
+import { realSystem } from "../src/system.ts";
+
+let dir: string;
+let agent: Agent | undefined;
+let old: ReturnType<typeof Bun.serve> | undefined;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-"));
+});
+afterEach(async () => {
+  await agent?.stop();
+  agent = undefined;
+  await old?.stop(true);
+  old = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function config(...args: string[]) {
+  let out = "";
+  let err = "";
+  const sys = { ...realSystem(), env: { TOWERLINE_HOME: dir } };
+  const code = await cli(["config", ...args], { out: (t) => (out += t), err: (t) => (err += t) }, sys);
+  return { code, out, err };
+}
+const file = () => JSON.parse(readFileSync(paths(dir).config, "utf8"));
+const client = () => new AgentClient(paths(dir).socket);
+
+/** A cloud target that takes any job, and never starts one. */
+const cloud = (name: string, key?: Target["key"]): Target => ({
+  name,
+  runsJobs: true,
+  fits: () => true,
+  hasRoom: () => false,
+  start: () => Promise.reject(new Error("it starts none")),
+  status: async () => ({ state: "running" }),
+  cancel: async () => {},
+  logs: async () => null,
+  ...(key === undefined ? {} : { key }),
+});
+
+/** Queues a job and reads its events until one is `until`: the stream stays open, holding its place. */
+async function hold(body: Record<string, unknown>, until: Event["event"]) {
+  const left = new AbortController();
+  const res = await client().request(
+    "POST",
+    "/v1/jobs",
+    { project: "p", name: "n", command: ["true"], ...body },
+    left.signal,
+  );
+  expect(res.status).toBe(200);
+  const stream = events(res);
+  const next = async (event: Event["event"]) => {
+    for (;;) {
+      const { value, done } = await stream.next();
+      if (done) throw new Error(`the stream ended before \`${event}\``);
+      if (value.event === event) return value;
+    }
+  };
+  await next(until);
+  return { next, leave: () => left.abort() };
+}
+
+describe("towerline config", () => {
+  it("says each setting, its default when the file doesn't say it, and starts no agent", async () => {
+    const { code, out, err } = await config();
+    expect(code).toBe(EXIT.ok);
+    expect(out).toBe(
+      "slots: 1 (the default)\ntargets: github (the default)\nkeys.instabox: CI_INSTABOX_KEY (the default)\n" +
+        `keys.boat: CI_BOAT_KEY (the default)\nfile: ${paths(dir).config}\n`,
+    );
+    expect(err).toBe("");
+    expect(existsSync(paths(dir).socket)).toBe(false);
+    expect(existsSync(paths(dir).config)).toBe(false);
+  });
+
+  it("says them as JSON, with what the agent runs with", async () => {
+    agent = startAgent({ dir });
+    const { out } = await config("--json");
+    expect(JSON.parse(out)).toEqual({
+      schema: 1,
+      file: paths(dir).config,
+      slots: { value: 1, set: false, running: 1 },
+      targets: { value: ["github"], set: false, running: [] },
+      keys: {
+        instabox: { value: "CI_INSTABOX_KEY", set: false, running: null },
+        boat: { value: "CI_BOAT_KEY", set: false, running: null },
+      },
+      targetsOver: null,
+      restart: true,
+    });
+  });
+
+  it("changes the file when no agent runs", async () => {
+    expect((await config("set", "slots", "3")).out).toContain("slots: 3\n");
+    expect((await config("set", "targets", "github, boat")).out).toContain("targets: github,boat\n");
+    expect((await config("set", "keys.boat", "MY_BOAT_KEY")).err).toBe("");
+    expect(file()).toEqual({ slots: 3, targets: ["github", "boat"], keys: { boat: "MY_BOAT_KEY" } });
+    expect((await config("set", "targets", "none")).out).toContain("targets: none\n");
+    expect((await config("unset", "keys.boat")).out).toContain("keys.boat: CI_BOAT_KEY (the default)\n");
+    await config("unset", "targets");
+    expect(file()).toEqual({ slots: 3 });
+    await config("unset", "slots");
+    expect(file()).toEqual({});
+  });
+
+  it("refuses what it doesn't know, or can't be, changing nothing", async () => {
+    const usage: string[][] = [["get"], ["set", "slots"], ["unset"], ["set", "slots", "1", "2"]];
+    for (const args of usage) {
+      const { code, err } = await config(...args);
+      expect(code).toBe(EXIT.usage);
+      expect(err).toContain("usage: towerline config");
+    }
+    expect((await config("set", "slot", "2")).err).toContain(
+      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat)",
+    );
+    expect((await config("set", "slots", "two")).code).toBe(EXIT.usage);
+    const { code, err } = await config("set", "targets", "mars");
+    expect(code).toBe(EXIT.error);
+    expect(err).toContain("no cloud target is called `mars`");
+    // What may be a key, pasted where its variable's name goes, is never said again.
+    const pasted = await config("set", "keys.boat", "bk_abcdef234567");
+    expect(pasted.code).toBe(EXIT.error);
+    expect(pasted.err + pasted.out).not.toContain("abcdef");
+    expect(existsSync(paths(dir).config)).toBe(false);
+  });
+
+  it("says why a file is wrong, and doesn't write over it", async () => {
+    writeFileSync(paths(dir).config, '{"slot": 2}');
+    for (const args of [[], ["set", "slots", "3"]]) {
+      const { code, err } = await config(...args);
+      expect(code).toBe(EXIT.error);
+      expect(err).toContain("has a setting Towerline doesn't know: `slot`");
+    }
+    expect(file()).toEqual({ slot: 2 });
+  });
+
+  it("gives a running agent its slots at once: a job that waits for one starts", async () => {
+    agent = startAgent({ dir, targets: [cloud("github")] });
+    await hold({ name: "a" }, "started");
+    const waiting = await hold({ name: "b" }, "queued");
+    const { code, err } = await config("set", "slots", "2");
+    expect({ code, err }).toEqual({ code: EXIT.ok, err: "" });
+    await waiting.next("started");
+    expect(await client().info()).toMatchObject({ slots: 2, slotsFrom: paths(dir).config, running: 2 });
+    // Fewer: what runs goes on.
+    await config("unset", "slots");
+    expect(await client().info()).toMatchObject({ slots: 1, slotsFrom: "default", running: 2 });
+  });
+
+  it("keeps the slots a waiting job needs, saying which, unless another target takes it", async () => {
+    agent = startAgent({ dir, slots: 3, targets: [cloud("github")] });
+    await hold({ name: "a" }, "started");
+    const elsewhere = await hold(
+      { name: "c", weight: 3, targets: ["local", "github"], steps: { spec: {}, runsOn: ["ubuntu-latest"] } },
+      "queued",
+    );
+    expect((await config("set", "slots", "2")).code).toBe(EXIT.ok);
+    elsewhere.leave();
+    await config("set", "slots", "3");
+    await hold({ name: "b", weight: 3 }, "queued");
+    await hold({ name: "b", weight: 3 }, "queued");
+    const { code, err } = await config("set", "slots", "2");
+    expect(code).toBe(EXIT.error);
+    expect(err).toContain("(p b) and 1 more waits for 3 slots: it would never start with 2");
+    expect(file()).toEqual({ slots: 3 });
+    expect(await client().info()).toMatchObject({ slots: 3 });
+    // Another setting isn't held back by it.
+    expect((await config("set", "targets", "github")).code).toBe(EXIT.ok);
+  });
+
+  it("says when the agent takes a change only once restarted", async () => {
+    agent = startAgent({ dir, targets: [cloud("github"), cloud("boat", { variable: "CI_BOAT_KEY", set: false })] });
+    expect((await config("set", "targets", "boat,github")).err).toBe("");
+    const fewer = await config("set", "targets", "boat");
+    expect(fewer.out).toContain("targets: boat; the agent runs with github,boat\n");
+    expect(fewer.err).toContain("`towerline agent restart`");
+    await config("set", "targets", "github,boat");
+    const key = await config("set", "keys.boat", "MY_BOAT_KEY");
+    expect(key.out).toContain("keys.boat: MY_BOAT_KEY; the agent runs with CI_BOAT_KEY\n");
+    expect(key.err).toContain("`towerline agent restart`");
+  });
+
+  it("says when the agent's targets are its environment's, over the file: a restart isn't asked for", async () => {
+    agent = startAgent({ dir, targets: [cloud("boat")], targetsFrom: "TOWERLINE_TARGETS" });
+    const { out, err } = await config("set", "targets", "github");
+    expect(out).toContain("targets: github; the agent runs with boat, as TOWERLINE_TARGETS said where it started\n");
+    expect(err).toBe("");
+  });
+
+  it("changes the file itself for an agent from before it, which takes it once restarted", async () => {
+    const info = { api: 1, version: "0.14.0", pid: 1, startedAt: 1, slots: 1, running: 0, queued: 0 };
+    old = Bun.serve({
+      unix: paths(dir).socket,
+      fetch: (req) =>
+        new URL(req.url).pathname === "/v1/agent"
+          ? Response.json(info)
+          : Response.json({ error: "no such endpoint" }, { status: 404 }),
+    });
+    const { code, out, err } = await config("set", "slots", "2");
+    expect(code).toBe(EXIT.ok);
+    expect(out).toContain("slots: 2; the agent runs with 1\n");
+    expect(err).toContain("`towerline agent restart`");
+    expect(file()).toEqual({ slots: 2 });
+  });
+
+  it("changes nothing when the agent doesn't answer as one, or fails", async () => {
+    old = Bun.serve({ unix: paths(dir).socket, fetch: () => new Response("?", { status: 500 }) });
+    const { code, err } = await config("set", "slots", "2");
+    expect(code).toBe(EXIT.error);
+    expect(err).toContain("doesn't answer: nothing was changed");
+    expect(existsSync(paths(dir).config)).toBe(false);
+  });
+});
+
+describe("the agent's /v1/config", () => {
+  it("takes a change by POST only, and says what is wrong with one", async () => {
+    agent = startAgent({ dir });
+    expect((await client().request("GET", "/v1/config")).status).toBe(405);
+    expect((await client().request("POST", "/v1/config")).status).toBe(400);
+    expect((await client().request("POST", "/v1/config", { slots: 0 })).status).toBe(400);
+    writeFileSync(paths(dir).config, "{");
+    expect((await client().request("POST", "/v1/config", { slots: 2 })).status).toBe(500);
+  });
+});
+
+describe("the settings' view", () => {
+  it("doesn't ask for a restart over a target no agent has", () => {
+    writeFileSync(paths(dir).config, '{"targets": ["github", "mars"]}');
+    const info = { slots: 1, targets: [{ name: "local", slots: 1 }, { name: "github" }] } as AgentInfo;
+    expect(configView(paths(dir), info).restart).toBe(false);
+  });
+});

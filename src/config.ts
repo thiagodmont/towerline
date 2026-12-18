@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
-import type { Paths } from "./paths.ts";
-import { GITHUB, KEY_VARS } from "./routing.ts";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { ownFolder, type Paths } from "./paths.ts";
+import { GITHUB, KEY_VARS, LOCAL, TARGET_NAMES } from "./routing.ts";
 
 /** This machine's settings, from `config.json` in Towerline's folder, and where each came from. */
 export interface Config {
@@ -25,19 +25,27 @@ const DEFAULTS: Config = { slots: 1, slotsFrom: "default" };
  * typo) or a wrong value is refused, saying why: the agent doesn't start on a configuration it can't follow.
  */
 export function readConfig(p: Paths): Config {
+  return checked(readFile(p), p);
+}
+
+/** What `config.json` holds, not checked yet: no setting when there is no file. */
+function readFile(p: Paths): unknown {
   let text: string;
   try {
     text = readFileSync(p.config, "utf8");
   } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") return DEFAULTS;
+    if ((error as { code?: unknown }).code === "ENOENT") return {};
     throw new Error(`can't read \`${p.config}\`: ${(error as Error).message}`);
   }
-  let value: unknown;
   try {
-    value = JSON.parse(text);
+    return JSON.parse(text);
   } catch (error) {
     throw new Error(`\`${p.config}\` isn't JSON: ${(error as Error).message}`);
   }
+}
+
+/** The settings `value` gives, or what is wrong with them, thrown. */
+function checked(value: unknown, p: Paths): Config {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`\`${p.config}\` is a JSON object, such as {"slots": 2}`);
   }
@@ -84,4 +92,66 @@ function keysProblem(keys: unknown): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * A change to `config.json`: each setting it names takes its value, or goes back to its default with null. `keys` is
+ * by provider; the settings it doesn't name stay as they are.
+ */
+export interface ConfigChange {
+  slots?: number | null;
+  targets?: string[] | null;
+  keys?: Record<string, string | null> | null;
+}
+
+/** A change that can't be made, as asked: nothing was written. */
+export class BadChange extends Error {}
+
+/**
+ * The settings `config.json` would have with `change`, checked as the agent checks them, and the function that writes
+ * them: the whole file, or nothing of it. A file that is wrong already is refused, never written over. A cloud target
+ * must be one Towerline has: a typo in the file is only left out by the agent, but one asked for here is said.
+ */
+export function changeConfig(p: Paths, change: unknown): { config: Config; write: () => void } {
+  if (!isObject(change)) throw new BadChange('a change is a JSON object, such as {"slots": 2}');
+  const before = readFile(p);
+  checked(before, p);
+  const after: Record<string, unknown> = { ...(before as Record<string, unknown>) };
+  for (const [name, value] of Object.entries(change)) {
+    if (value === null) delete after[name];
+    else if (name === "keys" && isObject(value)) {
+      const keys = { ...(after.keys as Record<string, unknown> | undefined), ...value };
+      const left = Object.entries(keys).filter(([, variable]) => variable !== null);
+      if (left.length === 0) delete after.keys;
+      else after.keys = Object.fromEntries(left);
+    } else after[name] = value;
+  }
+  let config: Config;
+  try {
+    config = checked(after, p);
+  } catch (error) {
+    throw new BadChange((error as Error).message);
+  }
+  const cloud = TARGET_NAMES.filter((name) => name !== LOCAL);
+  const unknown = isObject(change) && change.targets != null && config.targets?.find((name) => !cloud.includes(name));
+  if (unknown === LOCAL) throw new BadChange("`targets` names the cloud targets: `local`, this machine, is always on");
+  if (unknown) throw new BadChange(`no cloud target is called \`${unknown}\` (${cloud.join(", ")})`);
+  return { config, write: () => writeConfig(p, after) };
+}
+
+/** Writes `config.json` beside itself, then puts it in place: a reader finds the old one or the new one, whole. */
+function writeConfig(p: Paths, value: Record<string, unknown>): void {
+  ownFolder(p);
+  const temporary = `${p.config}.${crypto.randomUUID()}`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(temporary, p.config);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw new Error(`can't write \`${p.config}\`: ${(error as Error).message}`);
+  }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

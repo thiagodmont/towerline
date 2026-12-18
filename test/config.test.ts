@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readConfig } from "../src/config.ts";
+import { BadChange, changeConfig, readConfig } from "../src/config.ts";
 import { paths } from "../src/paths.ts";
 
 let dir: string;
@@ -82,5 +91,77 @@ describe("the configuration", () => {
   it("says when the file can't be read", () => {
     mkdirSync(config());
     expect(() => readConfig(paths(dir))).toThrow(`can't read \`${config()}\``);
+  });
+});
+
+describe("a change to the configuration", () => {
+  const change = (asked: unknown) => {
+    changeConfig(paths(dir), asked).write();
+    return JSON.parse(readFileSync(config(), "utf8"));
+  };
+
+  it("changes the settings it names, and keeps the others", () => {
+    expect(change({ slots: 3 })).toEqual({ slots: 3 });
+    expect(change({ targets: ["github", "boat"], keys: { boat: "MY_BOAT_KEY" } })).toEqual({
+      slots: 3,
+      targets: ["github", "boat"],
+      keys: { boat: "MY_BOAT_KEY" },
+    });
+    expect(change({ keys: { instabox: "MY_INSTABOX_KEY" } }).keys).toEqual({
+      boat: "MY_BOAT_KEY",
+      instabox: "MY_INSTABOX_KEY",
+    });
+    expect(change({ targets: [] })).toMatchObject({ slots: 3, targets: [] });
+  });
+
+  it("puts a setting back to its default with null", () => {
+    write('{"slots": 3, "targets": [], "keys": {"boat": "B", "instabox": "I"}}');
+    expect(change({ slots: null, keys: { boat: null } })).toEqual({ targets: [], keys: { instabox: "I" } });
+    expect(change({ keys: { instabox: null }, targets: null })).toEqual({});
+  });
+
+  it("writes a file of the user's alone, and leaves no other behind", () => {
+    change({ slots: 2 });
+    expect(statSync(config()).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir)).toEqual(["config.json"]);
+  });
+
+  it("refuses what the agent couldn't follow, writing nothing", () => {
+    write('{"slots": 2}');
+    const cases: [unknown, string][] = [
+      [5, "a change is a JSON object"],
+      [{ slots: 0 }, "`slots` is a whole number, at least 1"],
+      [{ slot: 2 }, "a setting Towerline doesn't know: `slot`"],
+      [{ targets: "github" }, "`targets` is a list of target names"],
+      [{ targets: ["mars"] }, "no cloud target is called `mars` (github, instabox, boat)"],
+      [{ targets: ["local"] }, "`local`, this machine, is always on"],
+      [{ keys: { mars: "M" } }, "no provider with a key is called that"],
+      [{ keys: "B" }, "`keys` names the variable"],
+    ];
+    for (const [asked, why] of cases) {
+      expect(() => changeConfig(paths(dir), asked)).toThrow(why);
+      expect(() => changeConfig(paths(dir), asked)).toThrow(BadChange);
+    }
+    expect(readFileSync(config(), "utf8")).toBe('{"slots": 2}');
+  });
+
+  it("doesn't write over a file that is wrong already, nor through a link", () => {
+    write('{"slot": 2}');
+    expect(() => changeConfig(paths(dir), { slots: 3 })).toThrow("doesn't know: `slot`");
+    expect(readFileSync(config(), "utf8")).toBe('{"slot": 2}');
+    rmSync(config());
+    const elsewhere = join(dir, "elsewhere.json");
+    writeFileSync(elsewhere, "{}");
+    symlinkSync(elsewhere, config());
+    expect(() => change({ slots: 3 })).toThrow("isn't a file of yours");
+    expect(readFileSync(elsewhere, "utf8")).toBe("{}");
+  });
+
+  it("says when the file can't be put in place, leaving nothing behind", () => {
+    const { write: put } = changeConfig(paths(dir), { slots: 2 });
+    const over = { ...paths(dir), config: join(dir, "gone", "config.json") };
+    expect(() => changeConfig(over, { slots: 2 }).write()).toThrow("can't write");
+    put();
+    expect(readdirSync(dir)).toEqual(["config.json"]);
   });
 });

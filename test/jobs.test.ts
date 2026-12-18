@@ -674,7 +674,9 @@ sets:
     expect(said).toContain("target boat: ready, with the key in `CI_BOAT_KEY`, at most 2 at a time\n");
     expect(said).toContain("target instabox: ready, with its CLI's own sign-in, at most 1 at a time\n");
     expect(said).toContain("target cloud: ready, at most 3 at a time\n");
-    expect(said).toContain('not turned on: github (name it in "targets" in ');
+    expect(said).toContain(
+      "not turned on: github (name it with `towerline config set targets`, then restart the agent)\n",
+    );
     boat.away = "Boat refused the key in `CI_BOAT_KEY`";
     expect((await towerline(sys, "agent", "status")).out).toContain(
       "target boat: can't run jobs now: Boat refused the key in `CI_BOAT_KEY`\n",

@@ -165,14 +165,12 @@ describe("towerline agent", () => {
     running = startAgent({ dir: dir });
     // Started with no option: the slots come from the folder's config, here none.
     expect((await agentCall(sys, "status")).out).toContain(
-      `slots: the default (set "slots" in ${paths(dir).config}, then restart the agent)\n`,
+      "slots: the default (`towerline config set slots 2` changes it)\n",
     );
     await running.stop();
     writeFileSync(paths(dir).config, '{"slots": 2}');
     running = startAgent({ dir });
-    expect((await agentCall(sys, "status")).out).toContain(
-      `slots: from ${paths(dir).config} (read when the agent started)\n`,
-    );
+    expect((await agentCall(sys, "status")).out).toContain(`slots: from ${paths(dir).config}\n`);
     await running.stop();
     running = undefined;
     // An agent from before config.json, which doesn't say where its slots came from.
