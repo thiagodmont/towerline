@@ -162,8 +162,9 @@ they decide for the other:
   router never reaches into it, and never changes its settings.
 - **A computer's own runs stay its own.** `towerline run` in a terminal takes a slot of that computer through its own
   agent, with its router out of reach too. Its router gets the slots left.
-- **A push goes to the router**, which spreads its jobs. Out of reach, they go to the computer's own queue, and the push
-  says so: a push never goes unchecked. A commit's job the router finds already run or running elsewhere isn't run again.
+- **A push goes to the router**, which spreads its jobs, from a machine given that permission (› Your machines). Out of
+  reach, they go to the computer's own queue, and the push says so: a push never goes unchecked. A commit's job the
+  router finds already run or running elsewhere isn't run again.
 - **`local` is the machine the run was asked for on; `machine` is any other runner.** So `[local, machine, boat]` reads
   the same whichever machine is the router. For a run no one asked for (a watched branch), `local` is the router itself.
 - **The router's settings are the router's**: cloud targets, keys and `watch:` count there only. A runner that has some
@@ -846,6 +847,119 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
   120 minutes, as everywhere, by the script's watchdog.
 - **As many boxes at once as its plan runs** (`currentLimits.activeSandboxes` in `boat limits`: two on the trial).
   Boat also limits how many boxes start a minute, an hour and a day; a start past one fails.
+
+### Your machines (`machine`, TOW-41)
+
+Another computer of yours runs jobs of this one's queue: a Mac mini, a Linux box, a phone. It is a **runner**, and the
+machine it takes jobs from is its **router** (› Router and runner). To whoever queues a job it is a target like a box:
+a job there starts clean, from its commit, with the same recipe, settings rules (`on: { machine: … }`,
+`TOWERLINE_TARGET=machine`), result line, log and cancel, and leaves nothing behind.
+
+`machine` is one target, whatever number of runners there are: `targets: [local, machine, boat]` runs here first, then on
+any runner with room, then on Boat. A project never names someone's computer.
+
+**The runner connects, the router never does.** A runner opens no port and needs no SSH. It asks its router for a job
+when it has room, and the question waits there until there is one.
+
+#### Connecting them
+
+1. **The router listens**: `towerline config set listen 192.168.1.10:7433` (or the Settings page). Off by default, and the
+   address is always written out: `0.0.0.0` is every network the machine is on, and is only ever the user's own choice. A
+   router with `listen` has the `machine` target. An address the machine doesn't have now (another Wi-Fi) is said and tried
+   again; the agent serves everything else meanwhile.
+2. **The router makes a code**: `towerline machines add phone` prints one line for the other machine. It holds the address,
+   the fingerprint of the router's certificate, and a code that works once, for 15 minutes.
+3. **The runner takes it**: `towerline config set router <that line>`. It checks the certificate against the fingerprint
+   before it sends anything, gives the code, and gets a key of its own. `towerline config unset router` ends it.
+
+The line may stay in a shell's history: once used, or after 15 minutes, it opens nothing.
+
+#### What protects it
+
+- **Only TLS.** The router makes its own certificate (P-256, kept in Towerline's folder, the user's alone), with no tool to
+  install. A runner trusts that certificate only, by its fingerprint, the first time too: to any other it sends nothing and
+  says why. Plain HTTP isn't answered. (Tried on 2026-12-18 with Bun alone, compiled, on a Mac and on an ARM phone's Debian.)
+- **A key for each runner**, which the router keeps only as a hash, and the runner in a file of its own, never in
+  `config.json`. `towerline machines remove phone` ends that one alone: its next request is refused, and what it ran is
+  `lost`.
+- **A key does little**: it asks for a job, reads the commit of a job it was given, and reports on that job. It can't queue
+  or cancel a job, nor read the history, other jobs, other logs or the other machines. These few paths are a server of their
+  own on that address: the agent's API stays on its socket, and the dashboard on 127.0.0.1.
+- **A router decides what runs on its runners**, as their user. Join only a router you trust, and give a runner a user
+  account of its own. Pull requests from forks never go there (GitHub's machines only).
+- **A job gets none of the runner's secrets**: its environment is the short list an agent is given, without any provider's
+  key, or the runner's own.
+
+#### A job there
+
+- **Room is the runner's to say.** Each ask says the slots it has free, so its own runs come first, and the router never
+  guesses. A job takes its weight in slots there, as on `local`. With no runner asking, `machine` has no room, and the job
+  goes to its next target, or waits. With none ever added, the target can't run jobs, and says so.
+- **Which runner**: one that runs the system the job's `runs-on` names, with room for its weight; of several, the one with
+  the most free slots.
+- **On the runner**, the job takes its slots in the runner's own queue, so `towerline ls` there shows it. If a run of its own
+  took the slot in the same moment, the job waits there for the next.
+- **The commit comes from the router**, as a git bundle from its mirror, as for a box. The runner needs no clone, no
+  settings and no access to the code host. It needs Towerline, git, and the tools the job uses (its log says which were asked
+  for, and which it has).
+- **The same Towerline on both.** A runner of another version stays connected and is given no job: both machines say so, and
+  which one to upgrade. The recipe is one version's, read by the same version.
+- **A new folder for each job**, deleted when it ends, however it ended, and after a crash when the agent starts again. Every
+  process the job started is stopped with it. `sudo` is refused unless the settings allow it, as on `local`: the machine is
+  still someone's after the job.
+- **At most 120 minutes**, as everywhere.
+
+#### While it runs
+
+- **The runner reports every 10 seconds**: the log since the last time, or only that it is there. The answer says whether to
+  stop (a cancel, a newer push).
+- **A runner not heard from for 2 minutes** ends its job `lost`. The time counts only while the router is awake: one that
+  slept first listens for as long again.
+- **A router that doesn't answer** (asleep, out of reach) doesn't stop the job: the runner goes on and reports once it is
+  back. After 10 minutes it stops the job, as a box does. A router whose agent restarted ends its jobs `lost`, as for every
+  target, and the runner hears so and stops.
+- **Its status on the commit names the machine**: `passed on phone`.
+
+#### The machines, in one list
+
+`towerline machines` (and `--json`), and the dashboard's Machines page, from the same answer:
+
+```
+NAME      ROLE                SYSTEM        VERSION  SLOTS   NOW
+mac       router and runner   macos arm64   0.18.0   1 of 2  web › e2e
+phone     runner              linux arm64   0.18.0   0 of 1  connected
+old-mac   runner              macos x64     0.18.0   -       not connected, last seen 3 h ago
+```
+
+The router is first, and the machine it is asked on is marked. One that isn't connected stays in the list: a phone asleep
+is seen, not missing. Asked on a runner, it says its router and itself, which is all a runner knows.
+
+#### Running without anyone there
+
+A runner's agent starts by itself and comes back after a crash or an upgrade. `towerline agent install` does so on a Mac
+(launchd, at sign-in: a Mac runner signs in by itself and doesn't sleep) and, with this task, on Linux (a systemd user
+service, with lingering, so it runs with nobody signed in). Under another service manager, `towerline agent` runs in the
+foreground and stops on SIGTERM. Android works inside a Debian in Termux, and isn't officially supported.
+
+#### A push from a runner
+
+Decided on 2026-12-18: it goes to the router, and to the runner's own queue when the router can't be reached, saying so.
+It asks for more than a runner's key may do: whoever can queue jobs on the router chooses what runs on every machine and
+cloud it has. So it is a permission of its own, off unless given (`towerline machines add laptop --may-push`): a laptop
+has it, a phone needn't. It comes last. Until then a runner's push goes to its own queue, as today.
+
+#### In what order
+
+Each is a pull request. Nothing is released between 1 and 2: a setting the agent takes and doesn't follow would be worse
+than none.
+
+1. Connecting: `listen`, the certificate, the `router` setting, and the machines in one list, in the CLI (`towerline
+   machines`, `add`, `remove`) and on the dashboard (the Machines page, and both settings on the Settings page).
+2. Jobs: the `machine` target, the runner's side, cancel, loss, limits.
+3. Seeing which machine ran a job: `ls`, a run's page and the queue on the dashboard, the status on the commit, the menu
+   bar.
+4. Linux: `towerline agent install` with systemd.
+5. A push from a runner, with its permission.
 
 ### Providers' keys, and what a machine says of its targets (TOW-40)
 
