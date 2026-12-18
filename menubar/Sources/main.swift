@@ -7,6 +7,7 @@
 //                                                  it stops once it runs
 //   towerline-menubar --describe NOW FILE…         the menus of the `ls --json` answers in the files, as text, at NOW
 //   towerline-menubar --is-helper PID              whether a process is a menu bar helper, by its exit code
+//   towerline-menubar --wait                       says `waiting`, and runs for a minute: a helper for the check to know
 import AppKit
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -23,6 +24,12 @@ if arguments.count >= 3, arguments[0] == "--describe", let now = Double(argument
 
 if arguments.count == 2, arguments[0] == "--is-helper", let pid = Int32(arguments[1]) {
   exit(isMenuBarHelper(pid) ? 0 : 1)
+}
+
+if arguments == ["--wait"] {
+  FileHandle.standardOutput.write(Data("waiting\n".utf8))
+  sleep(60)
+  exit(0)
 }
 
 var rest = arguments.count >= 4 ? Array(arguments.dropFirst(4)) : []
