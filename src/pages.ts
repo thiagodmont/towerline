@@ -17,7 +17,9 @@ import {
   waitedMs,
 } from "./history.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
+import { type MachinesView, type MachineView, machineNow, roleName } from "./machines.ts";
 import type { Job } from "./model.ts";
+import { DEFAULT_PORT, type NetworkStatus, networkText } from "./network.ts";
 import { roleText } from "./role.ts";
 import { KEY_VARS, type KnownTarget, LOCAL, TARGET_NAMES } from "./routing.ts";
 import { duration } from "./run.ts";
@@ -914,8 +916,13 @@ function targetText(on: boolean, over: boolean, known: KnownTarget | undefined):
  * This machine's settings, each part a form the page's script sends when it is saved (`data-setting`). A refresh
  * replaces each `data-part` alone, but a form being changed; what a save said (`role="status"`) is no part: it stays.
  */
-export function settingsPage(view: ConfigView, known: readonly KnownTarget[], used: number): Html {
-  const { slots, targets, keys } = view;
+export function settingsPage(
+  view: ConfigView,
+  known: readonly KnownTarget[],
+  used: number,
+  network: NetworkStatus = {},
+): Html {
+  const { slots, targets, keys, listen, router } = view;
   const over = view.targetsOver !== null;
   const save = html`<button name="save" class="save" aria-disabled="true">Save</button>`;
   const row = (name: string) => {
@@ -952,8 +959,37 @@ ${
   }</p>
 <form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${TARGET_NAMES.filter((name) => name !== LOCAL).map(row)}</ul>${save}<p class="quiet">Name the variable, never the key: the key itself is not kept or shown here.</p></form>
 <p class="said" id="targets-said" role="status"></p></section>
+<section class="setting" aria-labelledby="among-title"><h2 id="among-title">Other machines</h2>
+<p class="quiet">Your other computers can run this one's jobs, or this one can run another's: not both. <a href="${route("/machines")}">See the machines</a></p>
+<p data-part="network">${networkText(network).map((line) => quoted(capital(line)))}</p>
+<form class="address" data-setting="listen" data-part="listen" aria-labelledby="listen-what"><label class="key"><span id="listen-what">Let them connect here, at this machine's address</span><input name="listen" value="${listen.value ?? ""}" placeholder="192.168.1.10:${DEFAULT_PORT}" aria-describedby="listen-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>${save}</form>
+<p class="said" id="listen-said" role="status"></p>
+<form class="address" data-setting="router" data-part="router" aria-labelledby="router-what"><label class="key"><span id="router-what">Run the jobs of this router: the line <code>towerline machines add</code> prints there</span><input name="router" value="${router.value ?? ""}" placeholder="https://192.168.1.10:${DEFAULT_PORT}/#…" aria-describedby="router-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>${save}</form>
+<p class="said" id="router-said" role="status"></p></section>
 <p class="quiet in-terminal">In a terminal: <code>towerline config set slots 3</code></p>`;
 }
+
+/** Every machine that shares this queue: the router first, each with its role and what it does now. */
+export function machinesPage(view: MachinesView, now: number): Html {
+  const router = view.machines.find((m) => m.role.router);
+  const here = view.machines.find((m) => m.here);
+  const row = (m: MachineView) =>
+    html`<tr${m.connected ? "" : html` class="quiet"`}><td><b>${m.name}</b>${m.here ? html` <span class="sub">this machine</span>` : ""}</td><td>${roleName(m.role)}</td><td>${
+      m.system === null ? "-" : `${SYSTEM_NAMES[m.system] ?? m.system} ${m.arch}`
+    }</td><td>${m.version ?? "-"}</td><td>${
+      m.slots === null ? "-" : m.used === null ? m.slots : `${m.used} of ${m.slots}`
+    }</td><td>${machineNow(m, router, now)}</td></tr>`;
+  return html`<div class="bar top"><h1 tabindex="-1">Machines</h1></div>
+<div class="scroll"><table class="rows"><thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">System</th><th scope="col">Version</th><th scope="col">Slots</th><th scope="col">Now</th></tr></thead><tbody>${view.machines.map(row)}</tbody></table></div>
+<p class="quiet in-terminal">${
+    here?.role.router === false
+      ? "A runner knows its router and itself. The router's own page shows every machine."
+      : html`To add one, in a terminal here: <code>towerline machines add phone</code>. Where this machine listens for them is in <a href="${route("/settings")}">Settings</a>.`
+  }</p>`;
+}
+
+/** The systems' names, in words. */
+const SYSTEM_NAMES: Readonly<Record<string, string>> = { macos: "macOS", linux: "Linux" };
 
 /** How many of this machine's slots are in use: with none, what still runs from when it had some. */
 function slotsUsed(used: number, slots: number): string {

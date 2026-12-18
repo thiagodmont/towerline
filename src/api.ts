@@ -1,5 +1,6 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
 import { type Job, type JobRequest, type JobState, lockList, type Steps, type Usage } from "./model.ts";
+import type { NetworkStatus } from "./network.ts";
 import type { Role } from "./role.ts";
 import type { KnownTarget } from "./routing.ts";
 import { DISPATCHER } from "./settings.ts";
@@ -41,6 +42,9 @@ export interface AgentInfo {
    * 0.2.0 doesn't say, and never leaves on its own.
    */
   leaving?: Leaving | null;
+  /** Where it listens for other machines, and its router: each only when its settings have it (since 0.18.0). */
+  listen?: NetworkStatus["listen"];
+  router?: NetworkStatus["router"];
 }
 
 /**

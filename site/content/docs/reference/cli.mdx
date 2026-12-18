@@ -254,12 +254,30 @@ towerline config unset <setting>
 | ------- | ----- | ----- |
 | `slots` | A whole number, 0 or more. With 0, this machine [only routes jobs](/docs/guides/slots-and-locks#no-slots-a-router-only) (since 0.17.0). | At once, by the agent that runs |
 | `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list. | Once the agent restarts |
+| `listen` | This machine's address, as your other machines reach it, and a port (`192.168.1.10:7433`; 7433 when you give none). They can then run its jobs. Since 0.18.0. | At once |
+| `router` | The line `towerline machines add` prints on another machine: this one then runs that one's jobs. It can't be set with `listen`, or with 0 slots. Since 0.18.0. | At once |
 | `keys.instabox`, `keys.boat` | The name of the variable the provider's API key is in, never the key. | Once the agent restarts |
 
 `unset` puts a setting back to its default. A change is refused, with nothing written, when the value is wrong, when `config.json` is wrong already, or when a waiting job needs more slots than you ask for. When the agent must restart to take a change, the command says so on stderr.
 
 ```sh
 towerline config set slots 3
+```
+
+## machines
+
+Every machine that shares this one's queue: which is the router, which are runners, and for each its system, version, slots, and what it runs now. One that isn't connected stays in the list, with when it was last seen. On a runner, the list is its router and itself. Since 0.18.0.
+
+```sh
+towerline machines [--json]
+towerline machines add <name>
+towerline machines remove <name>
+```
+
+`add` prints the command to run on the other machine. The line in it works once, for 15 minutes. This machine must listen first (`towerline config set listen`). `remove` ends that machine's key: it can't connect again until you add it again.
+
+```sh
+towerline machines add phone
 ```
 
 ## agent

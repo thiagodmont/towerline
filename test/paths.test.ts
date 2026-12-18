@@ -35,6 +35,9 @@ describe("Towerline's folder", () => {
       boat: "/d/boat",
       detachedLog: "/d/detached.log",
       watched: "/d/watched.json",
+      certificate: "/d/certificate.pem",
+      machines: "/d/machines.json",
+      router: "/d/router.json",
     });
   });
 

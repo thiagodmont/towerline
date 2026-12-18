@@ -567,6 +567,8 @@ describe("the settings page", () => {
     slots: setting(3),
     targets: setting(["github", "boat"]),
     keys: { instabox: setting("CI_INSTABOX_KEY"), boat: setting("MY_BOAT_KEY") },
+    listen: { value: null, set: false, running: null },
+    router: { value: null, set: false, running: null },
     targetsOver: null,
     restart: false,
     ...over,
@@ -575,6 +577,9 @@ describe("the settings page", () => {
 
   it("says what this machine is, and with 0 slots that nothing runs here, or goes on to its end", () => {
     expect(settingsPage(view(), [], 0).text).toContain("Now: router and runner");
+    expect(settingsPage(view(), [], 0, { listen: { address: "mac:1", why: "no" } }).text).toContain(
+      "Can&#39;t listen on mac:1 now: no",
+    );
     const router = view({ role: { router: true, runner: false }, slots: setting(0, 0) });
     const page = settingsPage(router, [], 0).text;
     expect(page).toContain("Now: router only: it decides where jobs go, and runs none itself");

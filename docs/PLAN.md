@@ -927,10 +927,10 @@ The line may stay in a shell's history: once used, or after 15 minutes, it opens
 `towerline machines` (and `--json`), and the dashboard's Machines page, from the same answer:
 
 ```
-NAME      ROLE                SYSTEM        VERSION  SLOTS   NOW
-mac       router and runner   macos arm64   0.18.0   1 of 2  web › e2e
-phone     runner              linux arm64   0.18.0   0 of 1  connected
-old-mac   runner              macos x64     0.18.0   -       not connected, last seen 3 h ago
+NAME        ROLE               SYSTEM       VERSION  SLOTS   NOW
+mac (here)  router and runner  macos arm64  0.18.0   1 of 2  web › e2e
+old-mac     runner             macos x64    0.18.0   2       not connected, last seen 3 h ago
+phone       runner             linux arm64  0.17.0   0 of 1  idle; gets no job: upgrade it to 0.18.0
 ```
 
 The router is first, and the machine it is asked on is marked. One that isn't connected stays in the list: a phone asleep
@@ -1141,6 +1141,7 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, with the
   runs it counts, by branch and time, each leading to its page, and the `towerline history` command), then those that
   didn't.
+- **Machines**: `towerline machines` as a page: every machine that shares this queue, the router first.
 - **Settings**: `towerline config` as a page: this machine's role, the slots, the cloud targets with how each is, and
   the variable each provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its
   own, and says under it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard

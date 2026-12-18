@@ -3,6 +3,7 @@ import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { HISTORY_STATES, historyText, historyView, parseStretch, readSince, statsText, statsView } from "./history.ts";
 import { starter } from "./launchd.ts";
+import { type MachinesView, machinesText } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { lockWaits } from "./scheduler.ts";
@@ -427,6 +428,52 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
     return EXIT.ok;
   } catch (error) {
     io.err(`towerline dashboard: ${(error as Error).message}\n`);
+    return EXIT.error;
+  }
+}
+
+const MACHINES_USAGE = "usage: towerline machines [--json] | machines add <name> | machines remove <name>";
+
+/** `towerline machines`: every machine that shares this queue, with its role; or one added, or removed. */
+export async function machines(
+  args: readonly string[],
+  io: Io,
+  sys: System,
+  now: () => number = Date.now,
+): Promise<number> {
+  const [what, name, ...rest] = args;
+  const list = what === undefined || (what === "--json" && name === undefined);
+  if (!list && (!["add", "remove"].includes(what) || name === undefined || name.startsWith("-") || rest.length > 0)) {
+    io.err(`towerline machines: ${MACHINES_USAGE}\n`);
+    return EXIT.usage;
+  }
+  const dir = folder(sys.env, sys.platform, sys.home);
+  try {
+    await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    const client = new AgentClient(paths(dir).socket);
+    const [method, path, body] = list
+      ? (["GET", "/v1/machines", undefined] as const)
+      : what === "add"
+        ? (["POST", "/v1/machines", { name }] as const)
+        : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
+    const res = await client.request(method, path, body, AbortSignal.timeout(10_000));
+    const said = (await res.json()) as MachinesView & { line: string; error?: string };
+    if (!res.ok) {
+      const old = res.status === 404 && said.error?.startsWith("no such endpoint");
+      throw new Error(
+        old
+          ? "the agent is from before this: `towerline agent restart`"
+          : (said.error ?? `the agent answered ${res.status}`),
+      );
+    }
+    if (list) io.out(what === "--json" ? `${JSON.stringify(said)}\n` : machinesText(said, now()));
+    else if (what === "add") {
+      io.err(`towerline machines: on ${name}, within 15 minutes (the line works once):\n`);
+      io.out(`towerline config set router '${said.line}'\n`);
+    } else io.err(`towerline machines: ${name} may connect no more\n`);
+    return EXIT.ok;
+  } catch (error) {
+    io.err(`towerline machines: ${(error as Error).message}\n`);
     return EXIT.error;
   }
 }

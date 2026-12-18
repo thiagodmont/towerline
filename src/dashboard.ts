@@ -19,10 +19,13 @@ import {
   usualTimes,
 } from "./history.ts";
 import { placeJobs, waitingSteps } from "./lanes.ts";
+import type { MachinesView } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
+import type { NetworkStatus } from "./network.ts";
 import {
   type Clock,
   type JobTimes,
+  machinesPage,
   noRunPage,
   performancePage,
   queuePage,
@@ -59,9 +62,11 @@ export interface DashboardSource {
   /** What runs and waits now, with each job's usual time and when a waiting one starts (`ls --json`). */
   ls(now: number): LsView;
   /** This machine's settings, and the agent's targets. Throws when `config.json` is wrong. */
-  settings(): { config: ConfigView; targets: readonly KnownTarget[] };
+  settings(): { config: ConfigView; targets: readonly KnownTarget[]; network?: NetworkStatus };
+  /** Every machine that shares this queue. */
+  machines(): MachinesView;
   /** Changes `config.json` (`changeConfig`), or throws why it can't be. */
-  configure(change: unknown): ConfigView;
+  configure(change: unknown): ConfigView | Promise<ConfigView>;
   /** The logs folder: a job's log is served only from there. */
   logs: string | undefined;
   now?: () => number;
@@ -228,6 +233,7 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now));
   if (url.pathname === "/api/queue") return page(queue(url.searchParams, source, now));
   if (url.pathname === "/api/performance") return page(performance(url.searchParams, source, now));
+  if (url.pathname === "/api/machines") return page(machinesPage(source.machines(), now).text);
   if (url.pathname === "/api/signals") return page(signals(url.searchParams, source, now));
   const log = LOG.exec(url.pathname);
   if (log !== null) return logPart(source, decoded(log[1] as string), url.searchParams.get("from"));
@@ -453,16 +459,16 @@ function signals(query: URLSearchParams, source: DashboardSource, now: number): 
 /** This machine's settings, or why `config.json` can't be followed. */
 function settingsOf(source: DashboardSource, now: number): string {
   try {
-    const { config, targets } = source.settings();
+    const { config, targets, network } = source.settings();
     const local = source.ls(now).targets.find((t) => t.name === LOCAL);
-    return settingsPage(config, targets, local?.used ?? 0).text;
+    return settingsPage(config, targets, local?.used ?? 0, network).text;
   } catch (error) {
     return wrongSettingsPage((error as Error).message).text;
   }
 }
 
 /** Changes the settings as the page asks: the page with them changed, or why they weren't, in words. */
-function change(body: string, source: DashboardSource, now: number): Response {
+async function change(body: string, source: DashboardSource, now: number): Promise<Response> {
   let asked: unknown;
   try {
     asked = JSON.parse(body);
@@ -470,7 +476,7 @@ function change(body: string, source: DashboardSource, now: number): Response {
     return text(400, "a change is JSON");
   }
   try {
-    source.configure(asked);
+    await source.configure(asked);
   } catch (error) {
     return text(changeStatus(error), (error as Error).message);
   }
