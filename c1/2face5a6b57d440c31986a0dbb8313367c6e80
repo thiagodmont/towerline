@@ -1,0 +1,24 @@
+site/app/(home)/why/page.tsx
+  s_add769891730b7::t_1c92874f723969 10,17,21,24-25,28-29,45-46,49,56-57,61,63-64,66-70,72-73,77-82,84-86,89-90,108-110
+  s_add769891730b7::t_c8c40f4d7e8b4e 51-53
+site/app/(home)/page.tsx
+  s_add769891730b7::t_c9bebdd67c362c 20-29,62-71,81,162-163,251-253,256-257,479-480,497-505,512-517
+README.md
+  s_add769891730b7::t_73e665324fab43 19-22,24-27,94-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c12face5a6b57d440c31986a0dbb8313367c6e80",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
