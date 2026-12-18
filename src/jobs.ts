@@ -380,6 +380,8 @@ interface Run {
   sys: System;
   dir: string;
   background: Background | undefined;
+  /** Whether it has several jobs in the queue: several jobs, or a matrix with several entries. */
+  several: boolean;
   /** What the run says, of itself or of its job `name`: named when the run has several. */
   io(name?: string): Io;
   say(line: string): void;
@@ -474,16 +476,15 @@ export async function runList(
   for (const text of notes) say(text);
   for (const { key, job } of planned.values()) for (const note of job?.notes ?? []) say(`${key}: note: ${note}`);
 
-  const several = planned.size > 1;
   let signal: StopSignal | undefined;
   const off = sys.onSignal((heard) => {
     signal ??= heard;
   });
   // The log of a job that ran elsewhere is shown once no job runs here: never in the middle of that one's output.
   let here: Planned | undefined;
-  const held: string[] = [];
+  const held: (() => void)[] = [];
   const show = () => {
-    for (const text of held.splice(0)) io.out(text);
+    for (const log of held.splice(0)) log();
   };
   const at = { ...sys, cwd: root };
   const contexts = new Map<string, Promise<WorkflowContext>>();
@@ -497,13 +498,20 @@ export async function runList(
       sys: at,
       dir,
       background,
+      several: planned.size > 1,
       io: (name) => ({
         out: (text) => {
-          if (here === undefined) io.out(text);
-          else held.push(text);
+          const log = () => {
+            if (run.several && name !== undefined && background === undefined) say(`${name}: its log:`);
+            io.out(text);
+          };
+          if (here === undefined) log();
+          else held.push(log);
         },
         err: (text) =>
-          io.err(several && name !== undefined ? text.replace(/^towerline run: /, `towerline run: ${name}: `) : text),
+          io.err(
+            run.several && name !== undefined ? text.replace(/^towerline run: /, `towerline run: ${name}: `) : text,
+          ),
       }),
       say,
       turn: turns(),
@@ -562,7 +570,8 @@ export async function runList(
     background?.failed(named.as, named.code);
     return first.code;
   }
-  if (signal !== undefined) return several || options.set !== undefined ? 128 + (constants.signals[signal] ?? 0) : 0;
+  if (signal !== undefined)
+    return planned.size > 1 || options.set !== undefined ? 128 + (constants.signals[signal] ?? 0) : 0;
   for (const its of asked) {
     const key = its.at(-1) as string;
     if (ended.get(key)?.result === "skipped") say(`${key} was skipped: nothing ran`);
@@ -739,6 +748,7 @@ async function runWorkflowJob(
     say(`${job.key}: skipped (its matrix's \`exclude\` leaves no entry)`);
     return { result: "skipped", outputs: {}, code: 0 };
   }
+  if (entries.length > 1) run.several = true;
   return runEntries(
     entries.map(({ entry, targets }) => {
       const name = `${job.key}${entryName(entry)}`;

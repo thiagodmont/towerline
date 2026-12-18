@@ -1101,6 +1101,23 @@ sets:
     expect((await ran).code).toBe(5);
   });
 
+  it("say which entry of a matrix each message and log is of: names each entry of a single job", async () => {
+    const target = new FakeTarget("cloud", 2);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    matrix("{ matrix: { n: [1, 2] } }");
+    settings("defaults: { targets: [cloud] }\n");
+    const ran = towerline(machine().sys, "run", "--job", "n/m");
+    await until(() => target.started.length === 2);
+    for (const { id, name } of target.started) target.end(id, passed, `the log of ${name}\n`);
+    const { code, out, err } = await ran;
+    expect(code).toBe(0);
+    for (const n of [1, 2]) {
+      expect(err).toContain(`towerline run: n/m (${n}): it runs on \`cloud\``);
+      expect(err).toContain(`towerline run: n/m (${n}): its log:\n`);
+      expect(out).toContain(`the log of n/m (${n})\n`);
+    }
+  });
+
   it("go on with a matrix's others when its user cancels one, which the job doesn't pass", async () => {
     const target = new FakeTarget("cloud", 2);
     agent = startAgent({ dir: home, targets: [target], followMs: 5 });
