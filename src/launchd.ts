@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Manager } from "./service.ts";
+import type { Manager } from "./manager.ts";
 import type { System } from "./system.ts";
 
 /** The agent's launchd label. */

@@ -34,7 +34,7 @@ How the agent was started decides which variables it has.
 | ---------- | ------- |
 | You, with `towerline agent`, or a service manager of yours | Its whole environment. |
 | The CLI, on demand (any `run`, `history`, `dashboard`…) | Only `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`, `TOWERLINE_HOME`, and the provider key variables (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`, or those `keys` names) by name. Not the secrets a hook was given for its command, and not `TOWERLINE_TARGETS` or `GH_TOKEN`. |
-| Its service (`towerline agent install`: launchd on macOS, systemd on Linux) | The service manager's own environment, with the `PATH` of the shell it was installed from, plus `TOWERLINE_HOME` when it was set then. No keys: sign the providers' CLIs in instead (`gh auth login`, `instabox login`, `boat login`), or on Linux [give the service a file of them](/docs/targets/keys#how-the-agent-gets-the-key). |
+| Its service (`towerline agent install`: launchd on macOS, systemd on Linux) | The service manager's own environment, with the `PATH` of the shell it was installed from, plus `TOWERLINE_HOME`, the folder it was installed for. No keys: sign the providers' CLIs in instead (`gh auth login`, `instabox login`, `boat login`), or on Linux [give the service a file of them](/docs/targets/keys#how-the-agent-gets-the-key). |
 
 For a lasting setting that every agent gets, use [config.json](/docs/reference/config-json) (`targets`, `keys`) rather than `TOWERLINE_TARGETS`. The jobs of a [watched branch](/docs/guides/watched-branches) run with the agent's environment, not a shell's: what they need goes in `env:` in towerline.yml.
 

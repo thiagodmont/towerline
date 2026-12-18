@@ -147,6 +147,12 @@ describe("the systemd service", () => {
     expect(await uninstall(sys, dir)).toBe("not installed: nothing to do");
   });
 
+  it("is told its folder, whatever variable of the shell it came from: systemd's own environment has none", async () => {
+    const { sys } = linux();
+    await install({ ...sys, env: { XDG_STATE_HOME: home } }, dir);
+    expect(readFileSync(unitPath(home), "utf8")).toContain(`Environment="TOWERLINE_HOME=${dir}"\n`);
+  });
+
   it("says how to keep it running when this user may not linger", async () => {
     const { sys } = linux((c) =>
       c.startsWith("loginctl enable-linger") ? { code: 1, err: "Access denied\n" } : undefined,
@@ -170,11 +176,13 @@ describe("the systemd service", () => {
       "systemd doesn't answer this user here (Executable not found in $PATH: systemctl). Without one, the CLI starts",
     );
     const away = linux(() => ({ code: 1, err: "Failed to connect to bus: No medium found" }));
-    await expect(install(away.sys, dir)).rejects.toThrow("Failed to connect to bus: No medium found");
+    await expect(install(away.sys, dir)).rejects.toThrow(
+      "(Failed to connect to bus: No medium found): sign in as this user, over ssh for example and not with `su`, or `sudo loginctl enable-linger $USER` and `export XDG_RUNTIME_DIR=/run/user/1000` first",
+    );
     expect(existsSync(join(home, ".config"))).toBe(false);
     // Installed while it answered: it can't be taken out now.
     await install(linux().sys, dir);
-    await expect(uninstall(away.sys, dir)).rejects.toThrow("No medium found): it is still installed (");
+    await expect(uninstall(away.sys, dir)).rejects.toThrow("first: it is still installed (");
     expect(serves(away.sys, dir)).toBe(true);
   });
 

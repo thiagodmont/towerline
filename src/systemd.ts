@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Manager, type Said, said } from "./service.ts";
+import { type Manager, type Said, said } from "./manager.ts";
 import type { System } from "./system.ts";
 
 /** The agent's unit. */
@@ -69,7 +69,12 @@ export function systemd(sys: Pick<System, "exec" | "home" | "uid">): Manager {
     serves: (text, log) => text.split("\n").includes(logsTo(log)),
     async missing() {
       const out = await ask("show", "--property=Version");
-      return out.code === 0 ? undefined : `systemd doesn't answer this user here (${said(out)})`;
+      if (out.code === 0) return undefined;
+      const why = `systemd doesn't answer this user here (${said(out)})`;
+      // It is there, and a shell that isn't of a sign-in (`su`, `sudo -u`) has no way to it.
+      return out.code === 127
+        ? why
+        : `${why}: sign in as this user, over ssh for example and not with \`su\`, or \`sudo loginctl enable-linger $USER\` and \`export XDG_RUNTIME_DIR=/run/user/${sys.uid}\` first`;
     },
     async load() {
       for (const words of [["daemon-reload"], ["enable", UNIT]]) {

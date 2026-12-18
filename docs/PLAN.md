@@ -102,11 +102,12 @@ why: whether anything ran there is unknown, so it is never asked again.
   between hands over too. A service whose agent doesn't answer is taken out again, and the one installed before put
   back, checked the same way. Once installed, the CLI starts the agent through its service (`launchctl kickstart`,
   `systemctl --user start`), so the agent serving is the service's.
-- **What the service has.** One interface, `Manager` (`src/service.ts`), with launchd's and systemd's own in a file each. The
+- **What the service has.** One interface, `Manager` (`src/manager.ts`), with launchd's and systemd's own in a file each. The
   service has the `PATH` of the shell it was installed from (its whole folders), as a manager's own is short and a
   runner's jobs find their tools there; no other variable, as one may be a secret. systemd's is a unit of the user's with
   no limit on how often it starts again (systemd gives up after five quick ones, launchd never does), and is stopped
-  by telling the agent first, then killing what is left. Lingering keeps it running with nobody signed in: asked for at
+  by telling the agent first, then killing what is left. So is what an agent that crashed had started, even a process that
+  left its job's group: launchd leaves that one. Lingering keeps it running with nobody signed in: asked for at
   install, and left on at uninstall, since other services may use it. Tried on 2026-12-18 on Debian 12 (arm64): killed
   eight times in a row, restarted, upgraded, stopped as a job ran, and the machine restarted.
 

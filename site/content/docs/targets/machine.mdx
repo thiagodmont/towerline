@@ -81,7 +81,7 @@ The dashboard's Machines page shows the same.
 The agent must run on the runner. `towerline agent install` makes it a service, which comes back after a crash or an upgrade:
 
 - **On a Mac** it starts when you sign in, so let the Mac sign in by itself and not sleep.
-- **On Linux** it is a systemd service of your user. It starts with the machine and runs with nobody signed in (systemd calls it lingering; `install` turns it on, or says the command to run when it isn't allowed to).
+- **On Linux** it is a systemd service of your user. It starts with the machine and runs with nobody signed in (systemd calls it lingering; `install` turns it on, or says the command to run when it isn't allowed to). Run `install` signed in as that user, over SSH for example: a shell from `su` or `sudo -u` can't reach the user's systemd.
 - **Without either**, run `towerline agent` under what starts that machine's programs. It stays in the foreground, and on SIGTERM it stops its jobs and leaves.
 
 A Debian inside Termux on an Android phone works too, and isn't officially supported.
