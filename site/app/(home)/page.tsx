@@ -17,7 +17,16 @@ const PROJECTS = [
   { name: "agent", color: "var(--color-line-agent)", y: 320 },
 ];
 
-const TARGETS = [
+const TARGETS: {
+  id: string;
+  name: string;
+  what: string;
+  color: string;
+  text: string;
+  href: string;
+  link?: string;
+  planned?: boolean;
+}[] = [
   {
     id: "local",
     name: "Local",
@@ -50,6 +59,16 @@ const TARGETS = [
     text: "A new box for each job, with none of your stored secrets, gone 10 minutes after its agent stops asking.",
     href: "/docs/targets/boat",
   },
+  {
+    id: "next",
+    name: "More to come",
+    what: "Next providers",
+    color: "var(--ink)",
+    text: "Each provider sits behind one interface in the core, so more are on the way. Tell us which one you'd use.",
+    href: `${repoUrl}/issues/new?template=feature_request.yml`,
+    link: "Ask for one",
+    planned: true,
+  },
 ];
 
 export default function HomePage() {
@@ -59,7 +78,7 @@ export default function HomePage() {
       <Hero version={version} />
       <div className="relative">
         <JobRider stations={["why", "how", "see", "add"]} />
-        <Station id="why" title="Two test suites, one laptop.">
+        <Station id="why" title="Out of minutes, then out of cores.">
           <WhySection />
         </Station>
         <Station id="how" title="Wait for a slot. Run. Report.">
@@ -140,8 +159,8 @@ function Hero({ version }: { version: string }) {
           One queue for every project's CI jobs.
         </h1>
         <p className="mt-7 max-w-[60ch] text-lg leading-relaxed md:text-xl">
-          Your projects and coding agents take turns on this machine, and overflow to GitHub, Instabox or Boat when it's
-          busy. Each result lands on its pull request.
+          Your projects and coding agents take turns on this machine, and go to GitHub, Instabox or Boat when it's busy.
+          You see what runs and waits, and spend cloud minutes only on what your machine can't take.
         </p>
         <InstallCommand className="mt-9" />
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -229,22 +248,13 @@ function WhySection() {
   return (
     <Prose>
       <p>
-        Running checks on your own machine before a push is fast and free, until several projects, or several coding
-        agents, do it at once. Nothing coordinates them. When two heavy runs overlap, both slow down until their tests
-        time out, and the push fails.
+        GitHub Actions minutes for private repositories ran out, so the checks moved to a pre-push hook on the laptop:
+        fast and free, for one project at a time. Then several projects and coding agents pushed at once. Their test
+        suites shared every core, the browser tests timed out, and pushes failed with nothing wrong in the code.
       </p>
-      <ol className="list-decimal space-y-3 pl-6 marker:font-bold">
-        <li>
-          A pre-push hook takes about 13 minutes on a quiet 12-core laptop: browser tests, API fuzzing, a database.
-        </li>
-        <li>Another project's test suite starts on every core.</li>
-        <li>The load passes 20. The slowest steps take six times as long, and the browser tests time out.</li>
-        <li>Checking the load first doesn't help: the other run can start right after.</li>
-      </ol>
       <p>
-        And when your CI provider's minutes run out, CI stops. Towerline gives every job one queue, and a list of places
-        it may run, in order: this machine first, a cloud provider when it's busy. You choose the providers, so GitHub's
-        minutes running out isn't the end of CI.
+        Towerline coordinates local and cloud in one queue. This machine runs what it has room for, the cloud takes the
+        rest, and you can always see which is which.
       </p>
       <p>
         <Link href="/why" className="prose-link font-semibold">
@@ -466,8 +476,8 @@ function Branches() {
           This machine first. The cloud when it's busy.
         </h2>
         <p className="mt-8 max-w-[62ch] text-lg leading-relaxed">
-          A job lists where it may run, in order; the first with room takes it. Cloud targets are optional, and each
-          machine turns on the ones it can use.
+          A job lists where it may run, in order; the first with room takes it. GitHub is on by default; each machine
+          turns on the other providers it can use.
         </p>
       </div>
       <ul className="mt-12 pb-16 md:mt-16">
@@ -484,16 +494,27 @@ function Branches() {
                   <span className="block text-base font-medium text-quiet">{t.what}</span>
                 </h3>
                 <p className="max-w-[56ch] text-lg leading-relaxed">{t.text}</p>
-                <Link href={t.href} className="prose-link font-semibold whitespace-nowrap">
-                  {t.name} docs
-                </Link>
+                {t.planned ? (
+                  <a href={t.href} className="prose-link font-semibold whitespace-nowrap">
+                    {t.link}
+                  </a>
+                ) : (
+                  <Link href={t.href} className="prose-link font-semibold whitespace-nowrap">
+                    {t.name} docs
+                  </Link>
+                )}
               </div>
             </div>
             {/* The branch: leaves the queue line to the right and runs to a terminal station at the page's edge. */}
             <div aria-hidden="true" className="relative mt-5 h-6">
               <div
                 className="absolute top-1/2 right-10 h-[10px] -translate-y-1/2 md:h-[14px] xl:h-4"
-                style={{ left: "var(--line-x)", background: t.color }}
+                style={{
+                  left: "var(--line-x)",
+                  background: t.planned
+                    ? "repeating-linear-gradient(90deg, var(--ink) 0 1.5rem, transparent 1.5rem 2.5rem)"
+                    : t.color,
+                }}
               />
               <span className="absolute top-1/2 right-10 size-6 translate-x-1/2 -translate-y-1/2 rounded-full border-[5px] border-ink bg-paper md:size-8 md:border-[6px]" />
               {t.id === "local" ? (
