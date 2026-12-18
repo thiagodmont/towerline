@@ -152,11 +152,28 @@ export function repositories(checkouts: string): Repository[] {
  * repository in `checkouts`: a free one already at the commit is taken first, then any free one, which is moved to
  * the commit; none free, and one more is made. Moving one keeps the files git ignores (installed dependencies, build
  * caches) and removes the others that aren't the commit's.
+ *
+ * One at a time in this process (a run's jobs start together): looking for a free one holds them all for a moment, and
+ * another job looking then would find none, and make one more than is needed.
  */
-export async function lease(
-  { checkouts, project, repo, commit }: { checkouts: string; project: string; repo: string; commit: string },
-  git: Git,
-): Promise<Lease> {
+export function lease(of: LeaseOf, git: Git): Promise<Lease> {
+  const mine = leasing.then(() => leaseNow(of, git));
+  leasing = mine.catch(() => {});
+  return mine;
+}
+
+/** What a checkout is asked for: the project and its repository's top folder, the commit, and where checkouts are. */
+interface LeaseOf {
+  checkouts: string;
+  project: string;
+  repo: string;
+  commit: string;
+}
+
+/** The last lease asked for in this process, whatever came of it. */
+let leasing: Promise<unknown> = Promise.resolve();
+
+async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git): Promise<Lease> {
   const base = checkoutsOf(checkouts, project, repo);
   mkdirSync(base, { recursive: true, mode: 0o700 });
   remember(base, { project, root: repo });

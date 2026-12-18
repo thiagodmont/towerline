@@ -31,7 +31,16 @@ import {
   roomNotes,
   routingProblems,
 } from "./routing.ts";
-import { type Background, isPushed, madeFor, type Options, RUN_EXIT, runHere, type Stopped } from "./run.ts";
+import {
+  type Background,
+  type BackgroundJob,
+  isPushed,
+  madeFor,
+  type Options,
+  RUN_EXIT,
+  runHere,
+  type Stopped,
+} from "./run.ts";
 import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
 import type { StopSignal, System } from "./system.ts";
@@ -248,10 +257,6 @@ interface Strategy {
 }
 
 /**
- * `towerline run --job <workflow>/<job>`: the job, and those it needs before it, each matrix entry a job of the queue
- * that runs the steps here (`towerline steps`), in the repository's root. Exits with the first failing one's code.
- */
-/**
  * The jobs `towerline run --job` runs, in order, as the project's `.towerline` files say them: the working tree's, or a
  * commit's (one run in a checkout of it). Or why not, with the exit code that says so.
  */
@@ -297,9 +302,6 @@ export async function jobPlan(
   return { root, settings, jobs: planned };
 }
 
-/** How a job of a set ended, by its key: one that several of the set's jobs need runs once. */
-export type Done = Map<string, Needs[string]>;
-
 /**
  * The jobs a run runs, by key: `--job`'s, or those of the set `--set` names in the settings (the working tree's, or
  * the commit's). Or why not, with the exit code that says so.
@@ -326,22 +328,101 @@ export async function jobsOf(
   };
 }
 
-/**
- * `towerline run --job J` or `--set S`: each job in order (`runJob`), all of them, a job that several need run once.
- * Exits with the first failing one's code; a run that left the queue or was canceled stops there.
- */
-export async function runJobs(options: Options, io: Io, sys: System, dir: string, background?: Background) {
+/** `towerline run --job J` or `--set S`: those jobs, and the ones they need, as `runList` runs them. */
+export async function runJobs(
+  options: Options,
+  io: Io,
+  sys: System,
+  dir: string,
+  background?: Background,
+): Promise<number> {
   const keys = await jobsOf(options, sys, background === undefined ? undefined : options.commit);
   if (!Array.isArray(keys)) {
     io.err(`towerline run: ${keys.why}\n`);
     return keys.code;
   }
-  // One job: its run, as it ends. The rest is a set's.
-  if (options.set === undefined) return runJob(options, io, sys, dir, background);
   return runList(keys, options, io, sys, dir, background);
 }
 
-/** Jobs run as a set is (`runJobs`), each in turn: those of a set, or those a pull request runs (`pulls.ts`). */
+/** A job of a run: a workflow's, or one command of the settings (`run:`). */
+interface Planned {
+  key: string;
+  /** The keys of the jobs it needs. */
+  needs: string[];
+  settings: Settings;
+  /** A workflow's job; none for a command. */
+  job?: WorkflowJob;
+  /** Whether it takes its turn with the run's others that may run here (`runList`). */
+  inTurn: boolean;
+}
+
+/** How a job of a run ended: its result and outputs, for those that need it, and the code a run of it exits with. */
+interface JobEnded {
+  result: JobResult;
+  outputs: Record<string, string>;
+  code: number;
+  /** The entry its code is of, in a background run. */
+  as?: BackgroundJob;
+}
+
+/** A place in the order a run queues its jobs: `ready` once those before it are queued, `done` once this one is. */
+interface Turn {
+  ready: Promise<unknown>;
+  done(): void;
+}
+
+/** What the jobs of one run share. */
+interface Run {
+  options: Options;
+  /** With the repository's root as its folder. */
+  sys: System;
+  dir: string;
+  background: Background | undefined;
+  /** What the run says, of itself or of its job `name`: named when the run has several. */
+  io(name?: string): Io;
+  say(line: string): void;
+  turn(): Turn;
+  /** The ids of its jobs in the queue. */
+  siblings: Set<string>;
+  /** The stop signal it heard. */
+  readonly signal: StopSignal | undefined;
+  /** The targets the agent has: the systems each runs. */
+  known: KnownTarget[] | undefined;
+  /** A folder of its own, for its jobs' recipes and results. */
+  temp: string;
+  /** What a workflow's jobs see of the run, worked out once for each workflow. */
+  contextOf(workflow: Workflow): Promise<WorkflowContext>;
+}
+
+interface WorkflowContext {
+  github: Record<string, Value>;
+  inputs: Record<string, Value>;
+  /** Whether its commit is pushed: a target that runs a commit needs it there (a pre-push hook's run holds it back). */
+  pushed: boolean;
+}
+
+/** Places in a run's order, each after the last: the queue is first come, first served, so it is the jobs' order. */
+function turns(): () => Turn {
+  let last: Promise<unknown> = Promise.resolve();
+  return () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const ready = last;
+    last = Promise.all([ready, promise]);
+    return { ready, done: resolve };
+  };
+}
+
+/**
+ * Jobs run together: those of a set or of `--job`, or those a pull request runs (`pulls.ts`), and the ones they need,
+ * each once (docs/PLAN.md › Routing › Sets). Every job is checked before the first is queued. Then each is queued as
+ * soon as those it needs ended, in the run's order, and the scheduler gives it the first of its targets with room.
+ *
+ * In the foreground, those that may run here take turns, in that order: they run in one folder, the working tree. So do
+ * all of a run started from a job, which runs in that job's slot. A background run's have a checkout each.
+ *
+ * Exits with the code of the first job, in the run's order, that didn't pass. One that fails or is canceled stops only
+ * those that need it; a stop signal, or a newer run that replaces one of them, and no other is queued.
+ */
 export async function runList(
   keys: readonly string[],
   options: Options,
@@ -350,221 +431,444 @@ export async function runList(
   dir: string,
   background?: Background,
 ): Promise<number> {
-  // Each job checked before the first is queued: a set never stops halfway for one it can't run.
+  const say = (line: string) => io.err(`towerline run: ${line}\n`);
   const commit = background === undefined ? undefined : options.commit;
-  // What its settings ask that a target doesn't give: said once for the set.
+  const planned = new Map<string, Planned>();
+  /** The jobs each key named runs, itself last. */
+  const asked: string[][] = [];
+  // What its settings ask that a target doesn't give: said once for the run.
   const notes = new Set<string>();
+  let root = sys.cwd;
   for (const key of keys) {
-    const found = await jobPlan({ ...options, job: key }, sys, commit);
-    const why =
-      "why" in found ? found : await misplacement(found, { ...options, job: key }, dir, sys, (text) => notes.add(text));
-    if (why !== undefined) {
-      io.err(`towerline run: ${typeof why === "string" ? why : why.why}\n`);
-      return typeof why === "string" ? 2 : why.code;
+    const of = { ...options, job: key };
+    const found = await jobPlan(of, sys, commit);
+    if ("why" in found) {
+      say(found.why);
+      return found.code;
     }
+    const misplaced = await misplacement(found, of, dir, sys, (text) => notes.add(text));
+    if (misplaced !== undefined) {
+      say(misplaced);
+      return 2;
+    }
+    root = found.root;
+    const { settings } = found;
+    const inTurn = (name: string) =>
+      background === undefined &&
+      (Boolean(sys.env.TOWERLINE_JOB) || targetsOf(options, jobRouting(settings.routing, name)).includes(LOCAL));
+    const its =
+      found.command === undefined
+        ? found.jobs.map((job) => ({
+            key: job.key,
+            needs: job.needs.map((id) => `${job.workflow.name}/${id}`),
+            settings,
+            job,
+            inTurn: inTurn(job.key),
+          }))
+        : [{ key: found.command, needs: [], settings, inTurn: inTurn(found.command) }];
+    for (const job of its) if (!planned.has(job.key)) planned.set(job.key, job);
+    asked.push(its.map((job) => job.key));
   }
-  for (const text of notes) io.err(`towerline run: ${text}\n`);
-  const done: Done = new Map();
-  // Stopped itself (Ctrl-C, SIGTERM): the job it runs stops as a run does, none is queued after, and the set stops
-  // there, however that job's command then exits. Its exit codes alone never stop it: a command may exit 143.
-  const stopped: Stopped = { yes: false };
+  for (const text of notes) say(text);
+  for (const { key, job } of planned.values()) for (const note of job?.notes ?? []) say(`${key}: note: ${note}`);
+
+  const several = planned.size > 1;
+  let signal: StopSignal | undefined;
   const off = sys.onSignal((heard) => {
-    stopped.signal ??= heard;
-    stopped.yes = true;
+    signal ??= heard;
   });
-  let failed: number | undefined;
+  // The log of a job that ran elsewhere is shown once no job runs here: never in the middle of that one's output.
+  let here: Planned | undefined;
+  const held: string[] = [];
+  const show = () => {
+    for (const text of held.splice(0)) io.out(text);
+  };
+  const at = { ...sys, cwd: root };
+  const contexts = new Map<Workflow, Promise<WorkflowContext>>();
+  const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
+  const ended = new Map<string, JobEnded>();
+  let replaced = false;
+  let broken: { error: unknown } | undefined;
   try {
-    for (const key of keys) {
-      const { set: _, ...rest } = options;
-      const code = await runJob({ ...rest, job: key, stopped }, io, sys, dir, background, done);
-      const { signal } = stopped;
-      if (signal !== undefined) return code === 0 ? 128 + (constants.signals[signal] ?? 0) : code;
-      if (stopped.yes) return code;
-      if (code !== 0) failed ??= code;
+    const run: Run = {
+      options,
+      sys: at,
+      dir,
+      background,
+      io: (name) => ({
+        out: (text) => {
+          if (here === undefined) io.out(text);
+          else held.push(text);
+        },
+        err: (text) =>
+          io.err(several && name !== undefined ? text.replace(/^towerline run: /, `towerline run: ${name}: `) : text),
+      }),
+      say,
+      turn: turns(),
+      siblings: new Set(),
+      get signal() {
+        return signal;
+      },
+      known: await agentTargets(dir, sys),
+      temp,
+      contextOf(workflow) {
+        const before = contexts.get(workflow);
+        if (before !== undefined) return before;
+        const context = workflowContext(workflow, options, at);
+        contexts.set(workflow, context);
+        return context;
+      },
+    };
+    const left = new Set(planned.values());
+    const live = new Set<Promise<void>>();
+    for (;;) {
+      for (const job of left) {
+        if (signal !== undefined || replaced || broken !== undefined) break;
+        if (!job.needs.every((key) => ended.has(key)) || (job.inTurn && here !== undefined)) continue;
+        left.delete(job);
+        if (job.inTurn) here = job;
+        const going = runPlanned(job, ended, run)
+          .then(({ replaced: newer, ...how }) => {
+            ended.set(job.key, how);
+            replaced ||= newer;
+          })
+          .catch((error) => {
+            broken ??= { error };
+          })
+          .finally(() => {
+            live.delete(going);
+            if (here !== job) return;
+            here = undefined;
+            show();
+          });
+        live.add(going);
+      }
+      if (live.size === 0) break;
+      await Promise.race(live);
     }
   } finally {
     off();
-  }
-  return failed ?? 0;
-}
-
-export async function runJob(options: Options, io: Io, sys: System, dir: string, background?: Background, done?: Done) {
-  const say = (line: string) => io.err(`towerline run: ${line}\n`);
-  // In the background (`--detach`), each job runs in a checkout of its commit: the commit's workflows say what it is.
-  const found = await jobPlan(options, sys, background === undefined ? undefined : options.commit);
-  if ("why" in found) {
-    say(found.why);
-    return found.code;
-  }
-  const { root, settings, jobs: planned } = found;
-  // A set's job: the set said what its settings ask that a target doesn't give.
-  const misplaced = await misplacement(found, options, dir, sys, done === undefined ? say : () => {});
-  if (misplaced !== undefined) {
-    say(misplaced);
-    return 2;
-  }
-  if (found.command !== undefined) {
-    return runCommandJob(
-      found.command,
-      jobRouting(settings.routing, found.command),
-      options,
-      io,
-      { ...sys, cwd: root },
-      dir,
-      background,
-    );
-  }
-  for (const job of planned) for (const note of job.notes) say(`${job.key}: note: ${note}`);
-  const at = { ...sys, cwd: root };
-  const workflow = (planned[0] as WorkflowJob).workflow;
-  const github = await githubContext(workflow, options, at);
-  const inputs = dispatchInputs(workflow);
-  // Whether its commit is pushed: a target that runs a commit needs it there (a run in a pre-push hook holds it back).
-  const branch = typeof github.ref_name === "string" && github.ref_name !== "" ? github.ref_name : undefined;
-  const pushed = typeof github.sha === "string" && github.sha !== "" && (await isPushed(github.sha, at, branch));
-  // The systems each target runs: each matrix entry goes where its runs-on is run.
-  const known = await agentTargets(dir, sys);
-  const systemsOfTarget = (name: string) => known?.find((k) => k.name === name)?.systems;
-  const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
-  const results: Needs = {};
-  let failed: number | undefined;
-  try {
-    for (const job of planned) {
-      // Run already, for a job of the set before this one: its result counts, it isn't run again.
-      const before = done?.get(job.key);
-      if (before !== undefined) {
-        results[job.id] = before;
-        continue;
-      }
-      const needs: Needs = Object.fromEntries(job.needs.map((id) => [id, results[id] as Needs[string]]));
-      const ended = Object.values(needs).map((n) => n.result);
-      const status: Status = ended.includes("cancelled")
-        ? "cancelled"
-        : ended.includes("failure")
-          ? "failure"
-          : ended.includes("skipped")
-            ? "skipped"
-            : "success";
-      const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
-      // No workspace: GitHub gives a job's if, matrix and strategy no `hashFiles` (and a detached run's isn't here).
-      const scope: Scope = { contexts, status };
-      let all: Entry[];
-      let entries: { entry: Entry; targets: string[] }[];
-      let strategy: Strategy;
-      let runsOnFor: (entry: Entry) => Value = () => null;
-      try {
-        // A needed job that didn't pass skips this one, as GitHub's default `if: success()` does.
-        if (!truthy(evaluate(condition(job.if), scope))) {
-          say(
-            `${job.key}: skipped (${job.if === undefined ? "a job it needs didn't pass" : `its if: ${job.if.trim()}`})`,
-          );
-          results[job.id] = { result: "skipped", outputs: {} };
-          continue;
-        }
-        const runsOn = field(job.token, "runs-on");
-        all = matrixOf(job, scope);
-        runsOnFor = (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } });
-        // Each entry's runs-on is read here: one that can't be fails the job before any entry is queued. This machine
-        // runs the entries `entriesHere` picks (runs-on a notice there, as ever); another target, those whose runs-on
-        // names a system it runs. A job only for this machine runs only its entries.
-        const targets = options.on === undefined ? jobRouting(settings.routing, job.key).targets : [options.on];
-        const here = entriesHere(all, runsOnFor, sys.platform);
-        const local = targets.length === 1 && targets[0] === LOCAL;
-        // A pull request's machine runs the entries its plan gave it, of the jobs it named.
-        const only = options.pull?.entries[job.key];
-        const mine = (local ? here : all).filter((entry) => only === undefined || only.includes(entryKey(entry)));
-        entries = mine.map((entry) => ({
-          entry,
-          targets: targets.filter((t) =>
-            t === LOCAL ? here.includes(entry) : runsOnSystems(runsOnFor(entry), systemsOfTarget(t)),
-          ),
-        }));
-        const given = field(job.token, "strategy");
-        strategy = {
-          failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),
-          maxParallel: Number(valueOf(field(given, "max-parallel"), scope) ?? entries.length) || entries.length,
-        };
-      } catch (error) {
-        if (!(error instanceof ExpressionFailure || error instanceof MatrixFailure)) throw error;
-        // Its if, matrix or strategy can't be read (a needed job's output that isn't there): it fails, saying why.
-        say(`${job.key}: can't run: ${(error as Error).message}`);
-        results[job.id] = { result: "failure", outputs: {} };
-        failed ??= 1;
-        continue;
-      }
-      if (entries.length === 0) {
-        say(`${job.key}: skipped (its matrix's \`exclude\` leaves no entry)`);
-        results[job.id] = { result: "skipped", outputs: {} };
-        continue;
-      }
-      const failFast = strategy.failFast;
-      let result: JobResult = "success";
-      let outputs: Record<string, string> = {};
-      for (const { entry, targets } of entries) {
-        const name = `${job.key}${entryName(entry)}`;
-        if (result !== "success" && failFast) {
-          say(`${name}: not run (fail-fast: an entry before it failed)`);
-          continue;
-        }
-        const routing = jobRouting(settings.routing, job.key);
-        if (targets.length === 0) {
-          // Never passed for not running: it fails, saying where it could have.
-          const wanted = options.on === undefined ? routing.targets : [options.on];
-          say(`${name}: can't run: none of its targets (${wanted.join(", ")}) runs ${text(runsOnFor(entry))}`);
-          failed ??= RUN_EXIT.failed;
-          result = "failure";
-          continue;
-        }
-        const ended = await runEntry(
-          job,
-          routing,
-          entry,
-          targets,
-          { ...ACTIONS, ...settings.actions },
-          labelsOf(runsOnFor(entry)),
-          { pushed, ...(settings.dispatcher === undefined ? {} : { dispatcher: settings.dispatcher }) },
-          // As GitHub numbers them: among all the job's entries, those for other systems too.
-          all.indexOf(entry),
-          all.length,
-          strategy,
-          needs,
-          github,
-          inputs,
-          temp,
-          options,
-          io,
-          at,
-          dir,
-          background,
-        );
-        // Canceled, or left the queue: nothing after it runs.
-        if (ended.result === "cancelled") return ended.code;
-        outputs = { ...outputs, ...ended.outputs };
-        if (ended.code === 0 && ended.result === "success") continue;
-        // The job's failure, not Towerline's: an entry the queue refused never ran, and fails the run all the same.
-        if (ended.unrun === undefined && continuesOnError(job, scope, entry)) {
-          say(`${name} failed; the job goes on (continue-on-error)`);
-          continue;
-        }
-        if (failed === undefined && ended.code !== 0) {
-          // The run's exit code is this entry's: a background run's notice names it.
-          failed = ended.code;
-          background?.failed();
-        }
-        result = "failure";
-      }
-      results[job.id] = { result, outputs };
-    }
-    for (const job of planned) {
-      const ended = results[job.id];
-      if (ended !== undefined) done?.set(job.key, ended);
-    }
-    const last = planned.at(-1) as WorkflowJob;
-    if (results[last.id]?.result === "skipped" && failed === undefined) say(`${last.key} was skipped: nothing ran`);
-    return failed ?? 0;
-  } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+  if (broken !== undefined) throw broken.error;
+  // In the run's order, whichever ended first: the same jobs failing is always the same code.
+  const failed = [...planned.keys()].flatMap((key) => ended.get(key) ?? []).filter((job) => job.code !== 0);
+  const first = failed[0];
+  if (first !== undefined) {
+    // What its user hears of: one that failed, rather than one canceled.
+    const named = failed.find((job) => job.result === "failure") ?? first;
+    background?.failed(named.as, named.code);
+    return first.code;
+  }
+  if (signal !== undefined) return several || options.set !== undefined ? 128 + (constants.signals[signal] ?? 0) : 0;
+  for (const its of asked) {
+    const key = its.at(-1) as string;
+    if (ended.get(key)?.result === "skipped") say(`${key} was skipped: nothing ran`);
+  }
+  return 0;
+}
+
+/** What a workflow's jobs see of the run: its commit, branch and event, and the inputs' defaults. */
+async function workflowContext(workflow: Workflow, options: Options, sys: System): Promise<WorkflowContext> {
+  const github = await githubContext(workflow, options, sys);
+  const branch = typeof github.ref_name === "string" && github.ref_name !== "" ? github.ref_name : undefined;
+  return {
+    github,
+    inputs: dispatchInputs(workflow),
+    pushed: typeof github.sha === "string" && github.sha !== "" && (await isPushed(github.sha, sys, branch)),
+  };
+}
+
+/** Runs one job of a run, those it needs ended: how it ended, and whether a newer run replaced it. */
+async function runPlanned(
+  planned: Planned,
+  ended: ReadonlyMap<string, JobEnded>,
+  run: Run,
+): Promise<JobEnded & { replaced: boolean }> {
+  // Its place in the queue's order is taken now, before anything is awaited.
+  const turn = run.turn();
+  const stopped: Stopped = {
+    yes: false,
+    get signal() {
+      return run.signal;
+    },
+  };
+  try {
+    const { job } = planned;
+    const how =
+      job === undefined
+        ? await runCommandJob(planned, run, turn, stopped)
+        : await runWorkflowJob(job, planned.settings, ended, run, turn, stopped);
+    return { ...how, replaced: stopped.replaced === true };
+  } finally {
+    turn.done();
+  }
+}
+
+/** One job of the queue, after those before it in the run's order: how its run exits, and its place in a background run. */
+async function queueJob(
+  options: Options,
+  routing: JobRouting,
+  env: System["env"],
+  run: Run,
+  turn: Turn,
+  stopped: Stopped,
+): Promise<{ code: number; as?: BackgroundJob }> {
+  const as = run.background?.job();
+  await turn.ready;
+  const code = await runHere(
+    { ...placed(run.options, routing), ...options, stopped, siblings: run.siblings, onQueued: turn.done },
+    run.io(options.name),
+    { ...run.sys, env },
+    run.dir,
+    as,
+  );
+  turn.done();
+  // Canceled, it didn't pass, however its command took it.
+  return {
+    code: stopped.yes && code === 0 ? 128 + constants.signals.SIGTERM : code,
+    ...(as === undefined ? {} : { as }),
+  };
+}
+
+/** A one-command job (`run:` in towerline.yml): its command, through the queue, with its env and `TOWERLINE=1`. */
+async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, stopped: Stopped): Promise<JobEnded> {
+  const routing = jobRouting(settings.routing, key);
+  const { code, as } = await queueJob(
+    { name: key, command: ["sh", "-c", routing.run as string] },
+    routing,
+    { ...run.sys.env, ...routing.env, TOWERLINE: "1" },
+    run,
+    turn,
+    stopped,
+  );
+  return {
+    result: stopped.yes ? "cancelled" : code === 0 ? "success" : "failure",
+    outputs: {},
+    code,
+    ...(as === undefined ? {} : { as }),
+  };
+}
+
+/**
+ * A workflow's job: each matrix entry a job of the queue that runs its steps (`towerline steps`), one after the other.
+ * Skipped when its `if` says so, or a job it needs didn't pass.
+ */
+async function runWorkflowJob(
+  job: WorkflowJob,
+  settings: Settings,
+  ended: ReadonlyMap<string, JobEnded>,
+  run: Run,
+  first: Turn,
+  stopped: Stopped,
+): Promise<JobEnded> {
+  const { say, options } = run;
+  const needs: Needs = Object.fromEntries(
+    job.needs.map((id) => {
+      const { result, outputs } = ended.get(`${job.workflow.name}/${id}`) as JobEnded;
+      return [id, { result, outputs }];
+    }),
+  );
+  const results = Object.values(needs).map((n) => n.result);
+  const status: Status = results.includes("cancelled")
+    ? "cancelled"
+    : results.includes("failure")
+      ? "failure"
+      : results.includes("skipped")
+        ? "skipped"
+        : "success";
+  const context = await run.contextOf(job.workflow);
+  const { github, inputs } = context;
+  const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
+  // No workspace: GitHub gives a job's if, matrix and strategy no `hashFiles` (and a detached run's isn't here).
+  const scope: Scope = { contexts, status };
+  const routing = jobRouting(settings.routing, job.key);
+  const wanted = targetsOf(options, routing);
+  let all: Entry[];
+  let entries: { entry: Entry; targets: string[] }[];
+  let strategy: Strategy;
+  let runsOnFor: (entry: Entry) => Value = () => null;
+  try {
+    // A needed job that didn't pass skips this one, as GitHub's default `if: success()` does.
+    if (!truthy(evaluate(condition(job.if), scope))) {
+      say(`${job.key}: skipped (${job.if === undefined ? "a job it needs didn't pass" : `its if: ${job.if.trim()}`})`);
+      return { result: "skipped", outputs: {}, code: 0 };
+    }
+    const runsOn = field(job.token, "runs-on");
+    all = matrixOf(job, scope);
+    runsOnFor = (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } });
+    // Each entry's runs-on is read here: one that can't be fails the job before any entry is queued. This machine
+    // runs the entries `entriesHere` picks (runs-on a notice there, as ever); another target, those whose runs-on
+    // names a system it runs. A job only for this machine runs only its entries.
+    const here = entriesHere(all, runsOnFor, run.sys.platform);
+    const local = wanted.length === 1 && wanted[0] === LOCAL;
+    // A pull request's machine runs the entries its plan gave it, of the jobs it named.
+    const only = options.pull?.entries[job.key];
+    const mine = (local ? here : all).filter((entry) => only === undefined || only.includes(entryKey(entry)));
+    const systemsOf = (name: string) => run.known?.find((k) => k.name === name)?.systems;
+    entries = mine.map((entry) => ({
+      entry,
+      targets: wanted.filter((t) =>
+        t === LOCAL ? here.includes(entry) : runsOnSystems(runsOnFor(entry), systemsOf(t)),
+      ),
+    }));
+    const given = field(job.token, "strategy");
+    strategy = {
+      failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),
+      maxParallel: Number(valueOf(field(given, "max-parallel"), scope) ?? entries.length) || entries.length,
+    };
+  } catch (error) {
+    if (!(error instanceof ExpressionFailure || error instanceof MatrixFailure)) throw error;
+    // Its if, matrix or strategy can't be read (a needed job's output that isn't there): it fails, saying why.
+    say(`${job.key}: can't run: ${(error as Error).message}`);
+    return { result: "failure", outputs: {}, code: 1 };
+  }
+  if (entries.length === 0) {
+    say(`${job.key}: skipped (its matrix's \`exclude\` leaves no entry)`);
+    return { result: "skipped", outputs: {}, code: 0 };
+  }
+  let how: JobEnded = { result: "success", outputs: {}, code: 0 };
+  for (const [i, { entry, targets }] of entries.entries()) {
+    const name = `${job.key}${entryName(entry)}`;
+    if (how.result !== "success" && strategy.failFast) {
+      say(`${name}: not run (fail-fast: an entry before it failed)`);
+      continue;
+    }
+    if (targets.length === 0) {
+      // Never passed for not running: it fails, saying where it could have.
+      say(`${name}: can't run: none of its targets (${wanted.join(", ")}) runs ${text(runsOnFor(entry))}`);
+      how = how.code === 0 ? { ...how, result: "failure", code: RUN_EXIT.failed } : how;
+      continue;
+    }
+    const entryEnded = await runEntry(
+      {
+        job,
+        settings,
+        entry,
+        targets,
+        runsOn: labelsOf(runsOnFor(entry)),
+        // As GitHub numbers them: among all the job's entries, those for other systems too.
+        index: all.indexOf(entry),
+        total: all.length,
+        strategy,
+        needs,
+        context,
+      },
+      run,
+      i === 0 ? first : run.turn(),
+      stopped,
+    );
+    const { result, outputs, code, unrun, as } = entryEnded;
+    const its = as === undefined ? {} : { as };
+    // Canceled, or left the queue: none of its entries after it runs.
+    if (result === "cancelled") return how.code === 0 ? { result, outputs: how.outputs, code, ...its } : how;
+    how = { ...how, outputs: { ...how.outputs, ...outputs } };
+    if (code === 0 && result === "success") continue;
+    // The job's failure, not Towerline's: an entry the queue refused never ran, and fails the run all the same.
+    if (unrun === undefined && continuesOnError(job, scope, entry)) {
+      say(`${name} failed; the job goes on (continue-on-error)`);
+      continue;
+    }
+    // The run's exit code is its first failing entry's: a background run's notice names it.
+    how = how.code === 0 ? { ...how, result: "failure", code: code === 0 ? 1 : code, ...its } : how;
+  }
+  return how;
+}
+
+/** One matrix entry of a workflow's job, as its run works it out. */
+interface EntryRun {
+  job: WorkflowJob;
+  settings: Settings;
+  entry: Entry;
+  targets: string[];
+  runsOn: string[];
+  index: number;
+  total: number;
+  strategy: Strategy;
+  needs: Needs;
+  context: WorkflowContext;
+}
+
+/** One matrix entry of a job, run through the queue: how it ended, from what its step runner wrote. */
+async function runEntry(
+  { job, settings, entry, targets, runsOn, index, total, strategy, needs, context }: EntryRun,
+  run: Run,
+  turn: Turn,
+  stopped: Stopped,
+): Promise<JobEnded & { unrun?: true }> {
+  const { github, inputs, pushed } = context;
+  const routing = jobRouting(settings.routing, job.key);
+  // By its workflow too: two of them may each have a `check`.
+  const file = join(run.temp, `${encodeURIComponent(job.key)}-${index}`);
+  const result = `${file}.result.json`;
+  const spec: StepsSpec = {
+    file: job.workflow.file,
+    job: job.id,
+    entry,
+    needs,
+    github: { ...github, job: job.id },
+    inputs,
+    strategy: {
+      "fail-fast": strategy.failFast,
+      "job-index": index,
+      "job-total": total,
+      "max-parallel": strategy.maxParallel,
+    },
+    result,
+  };
+  const specFile = `${file}.json`;
+  writeFileSync(specFile, JSON.stringify(spec), { mode: 0o600 });
+  // For a target that runs it itself: the same, but nothing of this machine's (its folder, its user, the result's
+  // path here), which its step runner there says for itself.
+  const { result: _, ...there } = spec;
+  // The tools to set up first, by name and version: each target installs them its own way.
+  const tools = toolsOf(
+    job,
+    { ...ACTIONS, ...settings.actions },
+    {
+      contexts: { github, inputs, needs, matrix: entry, strategy: spec.strategy, vars: {}, secrets: {} },
+      status: "success",
+    },
+    routing.env,
+  );
+  const request = {
+    spec: { ...there, github: { ...spec.github, workspace: "", actor: "" } },
+    runsOn,
+    ...(Object.keys(tools).length === 0 ? {} : { tools }),
+    ...(pushed ? { pushed: true } : {}),
+    ...(settings.dispatcher === undefined ? {} : { dispatcher: settings.dispatcher }),
+  };
+  const { code, as } = await queueJob(
+    {
+      name: `${job.key}${entryName(entry)}`,
+      command: [...run.sys.self, "steps", specFile],
+      targets,
+      steps: { request, result },
+    },
+    routing,
+    run.sys.env,
+    run,
+    turn,
+    stopped,
+  );
+  const its = as === undefined ? {} : { as };
+  if (existsSync(result)) {
+    const ended = JSON.parse(readFileSync(result, "utf8")) as { result: JobResult; outputs: Record<string, string> };
+    return { ...ended, ...(stopped.yes ? { result: "cancelled" as const } : {}), code, ...its };
+  }
+  // It never ran its steps: it left the queue, was canceled while it waited, or Towerline couldn't run it.
+  return {
+    result: stopped.yes || code === 130 || code === 143 ? "cancelled" : "failure",
+    outputs: {},
+    code: code === 0 ? 1 : code,
+    unrun: true,
+    ...its,
+  };
+}
+
+/** Where a job may go: `--on` this once, else its settings' targets. */
+function targetsOf(options: Options, routing: JobRouting): string[] {
+  return options.on === undefined ? routing.targets : [options.on];
 }
 
 /**
@@ -656,39 +960,16 @@ async function agentTargets(dir: string, sys: System): Promise<KnownTarget[] | u
 
 /** A queue job's options for a job of the project: the run's, with the job's weight and targets unless it says them. */
 function placed(options: Options, routing: JobRouting): Options {
-  const { job: _, on, ...rest } = options;
+  const { job: _, on: __, ...rest } = options;
   const locks = lockList([...(options.locks ?? []), ...routing.locks]);
   return {
     ...rest,
     weight: options.weight ?? routing.weight,
-    targets: on === undefined ? routing.targets : [on],
+    targets: targetsOf(options, routing),
     ...(locks.length === 0 ? {} : { locks }),
     // Its project's most jobs at once on its targets: `--on` runs it there this once, under the same limit.
     ...(routing.maxJobs === undefined ? {} : { maxJobs: routing.maxJobs }),
   };
-}
-
-/** A one-command job (`run:` in towerline.yml): its command, through the queue, with its env and `TOWERLINE=1`. */
-async function runCommandJob(
-  key: string,
-  routing: JobRouting,
-  options: Options,
-  io: Io,
-  sys: System,
-  dir: string,
-  background: Background | undefined,
-): Promise<number> {
-  background?.next();
-  const env = { ...sys.env, ...routing.env, TOWERLINE: "1" };
-  const code = await runHere(
-    { ...placed(options, routing), name: key, command: ["sh", "-c", routing.run as string] },
-    io,
-    { ...sys, env },
-    dir,
-    background,
-  );
-  if (code !== 0) background?.failed();
-  return code;
 }
 
 /** Whether a job's `continue-on-error` holds for an entry: its failure then fails neither the job nor the run. */
@@ -699,96 +980,6 @@ function continuesOnError(job: WorkflowJob, scope: Scope, entry: Entry): boolean
   } catch {
     return false;
   }
-}
-
-/** One matrix entry of a job, run through the queue: how it ended, from what its step runner wrote. */
-async function runEntry(
-  job: WorkflowJob,
-  routing: JobRouting,
-  entry: Entry,
-  targets: string[],
-  actions: Readonly<Record<string, ActionUse>>,
-  runsOn: string[],
-  given: { pushed: boolean; dispatcher?: string },
-  index: number,
-  total: number,
-  strategy: Strategy,
-  needs: Needs,
-  github: Record<string, Value>,
-  inputs: Record<string, Value>,
-  temp: string,
-  options: Options,
-  io: Io,
-  sys: System,
-  dir: string,
-  background: Background | undefined,
-): Promise<{ result: JobResult; outputs: Record<string, string>; code: number; unrun?: true }> {
-  const result = join(temp, `${job.id}-${index}.result.json`);
-  const spec: StepsSpec = {
-    file: job.workflow.file,
-    job: job.id,
-    entry,
-    needs,
-    github: { ...github, job: job.id },
-    inputs,
-    strategy: {
-      "fail-fast": strategy.failFast,
-      "job-index": index,
-      "job-total": total,
-      "max-parallel": strategy.maxParallel,
-    },
-    result,
-  };
-  const specFile = join(temp, `${job.id}-${index}.json`);
-  writeFileSync(specFile, JSON.stringify(spec), { mode: 0o600 });
-  background?.next();
-  // For a target that runs it itself: the same, but nothing of this machine's (its folder, its user, the result's
-  // path here), which its step runner there says for itself.
-  const { result: _, ...there } = spec;
-  // The tools to set up first, by name and version: each target installs them its own way.
-  const tools = toolsOf(
-    job,
-    actions,
-    {
-      contexts: { github, inputs, needs, matrix: entry, strategy: spec.strategy, vars: {}, secrets: {} },
-      status: "success",
-    },
-    routing.env,
-  );
-  const steps = {
-    request: {
-      spec: { ...there, github: { ...spec.github, workspace: "", actor: "" } },
-      runsOn,
-      ...(Object.keys(tools).length === 0 ? {} : { tools }),
-      ...(given.pushed ? { pushed: true } : {}),
-      ...(given.dispatcher === undefined ? {} : { dispatcher: given.dispatcher }),
-    },
-    result,
-  };
-  const code = await runHere(
-    {
-      ...placed(options, routing),
-      targets,
-      name: `${job.key}${entryName(entry)}`,
-      command: [...sys.self, "steps", specFile],
-      steps,
-    },
-    io,
-    sys,
-    dir,
-    background,
-  );
-  if (existsSync(result)) {
-    const ended = JSON.parse(readFileSync(result, "utf8")) as { result: JobResult; outputs: Record<string, string> };
-    return { ...ended, code };
-  }
-  // It never ran its steps: it left the queue, was canceled while it waited, or Towerline couldn't run it.
-  return {
-    result: code === 130 || code === 143 ? "cancelled" : "failure",
-    outputs: {},
-    code: code === 0 ? 1 : code,
-    unrun: true,
-  };
 }
 
 /** A `runs-on` as the labels of the runner it asks for: `{ group, labels }` names its runners by their labels. */

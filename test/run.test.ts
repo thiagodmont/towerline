@@ -1260,14 +1260,14 @@ describe("towerline run --detach", () => {
 });
 
 describe("a run in the background", () => {
-  it("tells the run that started it of its first job only, and takes a --job run's next one as its own", () => {
+  it("tells the run that started it of its first job only, and keeps apart the jobs it queues together", () => {
     const ready = join(dir, "ready");
     const background = new Background(ready, dir);
     const job = (id: string, name: string) => ({ id, project: "web", name }) as Job;
-    background.queued(job("a1", "ci/test (1)"));
-    background.queued(job("a2", "ci/test (1)"));
-    background.next();
-    background.queued(job("b1", "ci/test (2)"));
+    const [one, two] = [background.job(), background.job()];
+    one.queued(job("a1", "ci/test (1)"));
+    two.queued(job("b1", "ci/test (2)"));
+    one.queued(job("a2", "ci/test (1)"));
     background.close();
     const said = readFileSync(paths(dir).detachedLog, "utf8");
     expect(said).toContain("towerline run: queued web › ci/test (1) as a1\n");
@@ -1276,24 +1276,20 @@ describe("a run in the background", () => {
     expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({ id: "a1", title: "web › ci/test (1)" });
   });
 
-  it("names, in a --job run's notice, the entry that failed first, and none when no entry failed", async () => {
+  it("names, in the notice of a run of the project's jobs, the job it is told failed, and none when none did", async () => {
     const said: string[] = [];
     const sys = { ...realSystem(), notify: async (_: string, text: string) => void said.push(text) } as System;
     const job = (id: string, name: string) => ({ id, project: "web", name }) as Job;
     const background = new Background(join(dir, "ready"), dir);
-    background.next();
-    background.queued(job("a1", "ci/test (1)"));
-    background.failed();
-    background.next();
-    background.queued(job("b1", "ci/test (2)"));
-    background.failed();
-    await background.notify(3, sys, dir);
+    const [one, two] = [background.job(), background.job()];
+    one.queued(job("a1", "ci/test (1)"));
+    two.queued(job("b1", "ci/test (2)"));
+    background.failed(one, 3);
+    // With that job's own code: the run's may be another's (one canceled before it, in the run's order).
+    await background.notify(143, sys, dir, "ci/test");
     expect(said).toEqual(["web › ci/test (1) failed (exit 3): towerline logs a1"]);
     const none = new Background(join(dir, "ready2"), dir);
-    none.next();
-    none.queued(job("c1", "ci/test (1)"));
-    await none.notify(1, sys, dir);
-    expect(said).toHaveLength(1);
+    none.job().queued(job("c1", "ci/test (1)"));
     // Failed after an entry was queued, but by none of them (one the queue refused): said by the job's name.
     await none.notify(2, sys, dir, "ci/test");
     expect(said[1]).toBe(`ci/test failed (exit 2): ${paths(dir).detachedLog} says why`);

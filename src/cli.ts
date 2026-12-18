@@ -45,8 +45,9 @@ Usage:
                                                         .towerline/towerline.yml with \`run:\` (one command).
                                                         towerline.yml says its targets, weight and env (--on:
                                                         its targets, this once)
-  towerline run --set <name> [--detach] […]             the jobs of a set in .towerline/towerline.yml, each in
-                                                        turn: all of them, exiting with the first failure's code
+  towerline run --set <name> [--detach] […]             the jobs of a set in .towerline/towerline.yml, at the
+                                                        same time where there is room: all of them, exiting
+                                                        with the first failure's code
   towerline jobs [--json]                               the project's jobs, where each may run, and whether it
                                                         runs here
   towerline import <workflow file>                      copy a workflow (.github/workflows/ci.yml) into

@@ -10,7 +10,7 @@ import { AgentClient, events } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { queuesMore } from "../src/jobs.ts";
 import { paths } from "../src/paths.ts";
-import { MIN_FREE_BYTES, parseRun, RUN_EXIT, runHere } from "../src/run.ts";
+import { DETACHED_ENV, MIN_FREE_BYTES, parseRun, RUN_EXIT, runHere } from "../src/run.ts";
 import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
@@ -734,7 +734,7 @@ sets:
     ]);
   });
 
-  it("stops at a job canceled while it runs, however its command exits", async () => {
+  it("goes on when one of its jobs is canceled, however its command exits, without those that need it", async () => {
     agent = startAgent({ dir: home });
     workflow(CI);
     settings(
@@ -751,7 +751,26 @@ sets:
     expect(id).toBeDefined();
     await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${id}/cancel`);
     expect((await running).code).toBe(1);
-    expect(agent.queue.list().map((j) => [j.name, j.state])).toEqual([["checks/trap", "canceled"]]);
+    expect(agent.queue.list().map((j) => [j.name, j.state])).toEqual([
+      ["checks/trap", "canceled"],
+      ["checks/lint", "passed"],
+    ]);
+    // A workflow's job that needs it is skipped, and its command's 0 doesn't make a canceled job pass.
+    rmSync(join(repo, "trapped"));
+    workflow(
+      "on: push\njobs:\n  first:\n    runs-on: x\n    steps: [{run: \"trap 'exit 0' TERM; touch trapped; while :; do sleep 0.05; done\"}]\n  then:\n    needs: first\n    runs-on: x\n    steps: [{run: touch never}]\n  last:\n    runs-on: x\n    steps: [{run: touch last}]\n",
+      "c.yml",
+    );
+    settings("sets:\n  c: [c/then, c/last]\n");
+    const again = towerline(sys, "run", "--set", "c");
+    for (let i = 0; i < 400 && !existsSync(join(repo, "trapped")); i++) await Bun.sleep(5);
+    const first = agent.queue.list("running").find((j) => j.name === "c/first")?.id as string;
+    await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${first}/cancel`);
+    const ended = await again;
+    expect(ended.code).toBe(143);
+    expect(ended.err).toContain("c/then: skipped (a job it needs didn't pass)");
+    expect(existsSync(join(repo, "never"))).toBe(false);
+    expect(existsSync(join(repo, "last"))).toBe(true);
   });
 
   it("stops when it is stopped itself, however the job's command exits", async () => {
@@ -839,16 +858,227 @@ sets:
     const { code, err } = await towerline(sys, "run", "--detach", "--set", "pre-push");
     expect(code).toBe(0);
     expect(err).toContain(`ci/changes at ${sha.slice(0, 12)}`);
-    expect(err).toContain("the rest of pre-push is queued after it");
+    expect(err).toContain("the rest of pre-push is queued with it, each job once those it needs ended");
     for (let i = 0; i < 1500 && agent.queue.list().filter((j) => j.state === "passed").length < 4; i++)
       await Bun.sleep(10);
+    // The lint needs nothing: it is queued with the first, before the tests, which wait for what they need.
     expect(agent.queue.list().map((j) => [j.name, j.state, j.commit])).toEqual([
       ["ci/changes", "passed", sha],
+      ["checks/lint", "passed", sha],
       ["ci/test (1)", "passed", sha],
       ["ci/test (2)", "passed", sha],
-      ["checks/lint", "passed", sha],
     ]);
+    // It waited behind its run's own jobs only: nothing to say.
+    expect(readFileSync(paths(home).detachedLog, "utf8")).not.toContain("waiting for a slot");
     expect(await towerline(sys, "run", "--detach", "--set", "nope")).toMatchObject({ code: 2 });
+  });
+});
+
+describe("a run's jobs, together", () => {
+  const settings = (text: string) => writeFileSync(join(repo, ".towerline", "towerline.yml"), text);
+  const passed = { state: "passed" as const, exitCode: 0, result: { result: "success" as const, outputs: {} } };
+  const failed = (exitCode: number) => ({
+    state: "failed" as const,
+    exitCode,
+    result: { result: "failure" as const, outputs: {} },
+  });
+  /** Waits until `so`, which fails the test when it never is. */
+  async function until(so: () => boolean) {
+    for (let i = 0; i < 800 && !so(); i++) await Bun.sleep(5);
+    expect(so()).toBe(true);
+  }
+  const states = () => agent?.queue.list().map((j) => [j.name, j.state, j.target]);
+  const named = (name: string) => agent?.queue.list().find((j) => j.name === name);
+
+  /** The background run of `--detach`, in this process: its jobs run in checkouts of the commit. */
+  function background(...args: string[]) {
+    const { sys, signal } = machine();
+    const ready = join(home, `ready-${crypto.randomUUID()}`);
+    const there = { ...sys, env: { ...sys.env, [DETACHED_ENV]: ready } };
+    return { done: towerline(there, "run", ...args), signal, ready };
+  }
+
+  it("go to every target with room at once, here and elsewhere, and wait where there is none", async () => {
+    // This machine with 2 slots, another of 1, and two clouds of which one has no room.
+    const machineTarget = new FakeTarget("machine", 1);
+    const [instabox, boat] = [new FakeTarget("instabox", 1), new FakeTarget("boat", 1)];
+    agent = startAgent({ dir: home, slots: 2, targets: [machineTarget, instabox, boat], followMs: 5 });
+    const go = join(home, "go");
+    const step = `touch "${home}/ran-$GITHUB_JOB"; until [ -e "${go}" ]; do sleep 0.02; done`;
+    const job = (id: string) => `  ${id}:\n    runs-on: ubuntu-latest\n    steps: [{run: '${step}'}]\n`;
+    // Two workflows with a job of the same id: each its own recipe and result.
+    workflow(`on: push\njobs:\n${job("same")}${job("d")}`, "cloud.yml");
+    settings(`defaults: { targets: [local, machine] }
+jobs:
+  cloud/same: { targets: [instabox, boat] }
+  cloud/d: { targets: [instabox, boat] }
+  cloud2/e: { targets: [instabox, boat] }
+sets:
+  all: [ci/a, ci/b, ci/same, cloud/same, cloud/d, cloud2/e]
+`);
+    workflow(`on: push\njobs:\n${job("e")}`, "cloud2.yml");
+    const { sha } = committed(`on: push\njobs:\n${job("a")}${job("b")}${job("same")}`);
+    const { done } = background("--set", "all", "--commit", sha);
+    await until(() => agent?.queue.list().length === 6 && agent.queue.list("running").length === 5);
+    expect(states()).toEqual([
+      ["ci/a", "running", "local"],
+      ["ci/b", "running", "local"],
+      ["ci/same", "running", "machine"],
+      ["cloud/same", "running", "instabox"],
+      ["cloud/d", "running", "boat"],
+      // No room for it anywhere it may go.
+      ["cloud2/e", "queued", null],
+    ]);
+    await until(() => machineTarget.started.length === 1 && instabox.started.length === 1 && boat.started.length === 1);
+    expect((machineTarget.started[0]?.steps?.spec as { file: string }).file).toBe(join(WORKFLOWS_DIR, "ci.yml"));
+    expect((instabox.started[0]?.steps?.spec as { file: string }).file).toBe(join(WORKFLOWS_DIR, "cloud.yml"));
+    // The first with room takes it.
+    boat.end(boat.started[0]?.id as string, passed);
+    await until(() => boat.started.length === 2);
+    expect(boat.started[1]?.name).toBe("cloud2/e");
+    machineTarget.end(machineTarget.started[0]?.id as string, passed);
+    instabox.end(instabox.started[0]?.id as string, passed);
+    boat.end(boat.started[1]?.id as string, passed);
+    writeFileSync(go, "");
+    expect((await done).code).toBe(0);
+    expect(agent.queue.list().every((j) => j.state === "passed")).toBe(true);
+  });
+
+  it("queue a job that two of them need once, and each with its outputs", async () => {
+    const target = new FakeTarget("cloud", 3);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(
+      "on: push\njobs:\n  first:\n    runs-on: x\n    outputs: { v: '${{ steps.s.outputs.v }}' }\n    steps: [{id: s, run: echo}]\n  one:\n    needs: first\n    runs-on: x\n    steps: [{run: echo}]\n  two:\n    needs: first\n    runs-on: x\n    steps: [{run: echo}]\n",
+      "n.yml",
+    );
+    settings("defaults: { targets: [cloud] }\nsets:\n  both: [n/one, n/two]\n");
+    const ran = towerline(machine().sys, "run", "--set", "both");
+    await until(() => target.started.length === 1);
+    target.end(target.started[0]?.id as string, {
+      ...passed,
+      result: { result: "success", outputs: { v: "7" } },
+    });
+    // Both at once then, in the set's order.
+    await until(() => target.started.length === 3);
+    expect(target.started.map((j) => j.name)).toEqual(["n/first", "n/one", "n/two"]);
+    for (const job of target.started.slice(1)) {
+      expect((job.steps?.spec as { needs: unknown }).needs).toEqual({
+        first: { result: "success", outputs: { v: "7" } },
+      });
+      target.end(job.id, passed);
+    }
+    expect((await ran).code).toBe(0);
+  });
+
+  it("exit with the code of the first that failed in the set's order, whichever ended first", async () => {
+    const target = new FakeTarget("cloud", 2);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(
+      "on: push\njobs:\n  one:\n    runs-on: x\n    steps: [{run: echo}]\n  two:\n    runs-on: x\n    steps: [{run: echo}]\n",
+      "n.yml",
+    );
+    settings("defaults: { targets: [cloud] }\nsets:\n  both: [n/one, n/two]\n");
+    const ran = towerline(machine().sys, "run", "--set", "both");
+    await until(() => target.started.length === 2);
+    target.end(named("n/two")?.id as string, failed(7));
+    await until(() => named("n/two")?.state === "failed");
+    target.end(named("n/one")?.id as string, failed(4));
+    expect((await ran).code).toBe(4);
+  });
+
+  it("take turns on this machine in the foreground, whatever its slots, beside those elsewhere, whose logs wait", async () => {
+    const target = new FakeTarget("cloud", 1);
+    agent = startAgent({ dir: home, slots: 4, targets: [target], followMs: 5 });
+    workflow("on: push\njobs:\n  away:\n    runs-on: x\n    steps: [{run: echo}]\n", "n.yml");
+    // Each would fail if another ran in the working tree with it.
+    const alone = "mkdir alone && touch ran-$0 && until [ -e go ]; do sleep 0.02; done; rmdir alone";
+    settings(`jobs:
+  n/away: { targets: [cloud] }
+  checks/one: { run: '${alone.replace("$0", "one")}' }
+  checks/two: { run: '${alone.replace("$0", "two")}' }
+sets:
+  all: [checks/one, checks/two, n/away]
+`);
+    const { sys } = machine();
+    const out: string[] = [];
+    const ran = cli(["run", "--set", "all"], { out: (t) => void out.push(t), err: () => {} }, sys);
+    await until(() => target.started.length === 1 && existsSync(join(repo, "ran-one")));
+    expect(states()).toEqual([
+      ["checks/one", "running", "local"],
+      ["n/away", "running", "cloud"],
+    ]);
+    target.end(target.started[0]?.id as string, passed, "the log there\n");
+    await until(() => named("n/away")?.state === "passed");
+    expect(out).toEqual([]);
+    writeFileSync(join(repo, "go"), "");
+    expect(await ran).toBe(0);
+    expect(existsSync(join(repo, "ran-two"))).toBe(true);
+    expect(out.join("")).toEndWith("the log there\n");
+  });
+
+  it("take turns in the slot of the job that started them", async () => {
+    agent = startAgent({ dir: home, targets: [new FakeTarget("cloud", 4)] });
+    const step = "mkdir alone; sleep 0.05; rmdir alone";
+    workflow(
+      `on: push\njobs:\n  one:\n    runs-on: x\n    steps: [{run: ${step}}]\n  two:\n    runs-on: x\n    steps: [{run: ${step}}]\n`,
+      "n.yml",
+    );
+    settings("defaults: { targets: [cloud] }\nsets:\n  both: [n/one, n/two]\n");
+    const { sys } = machine();
+    const nested = [...sys.self, "run", "--set", "both"];
+    expect((await towerline(sys, "run", "--name", "outer", "--", ...nested)).code).toBe(0);
+    expect(states()).toEqual([["outer", "passed", "local"]]);
+  });
+
+  it("are no longer queued once a newer run replaced one of them", async () => {
+    agent = startAgent({ dir: home });
+    workflow(
+      "on: push\njobs:\n  first:\n    runs-on: x\n    steps: [{run: echo}]\n  always:\n    needs: first\n    if: always()\n    runs-on: x\n    steps: [{run: echo}]\n",
+      "n.yml",
+    );
+    const of = ["--replace", "--branch", "topic", "--repo", "https://github.com/o/r.git"];
+    // The only slot is held: the first job waits.
+    const hold = towerline(
+      machine().sys,
+      "run",
+      "--name",
+      "hold",
+      "--",
+      "sh",
+      "-c",
+      `until [ -e ${home}/go ]; do sleep 0.02; done`,
+    );
+    await until(() => named("hold")?.state === "running");
+    const old = towerline(machine().sys, "run", ...of, "--job", "n/always");
+    await until(() => agent?.queue.list().length === 2);
+    const newer = towerline(machine().sys, "run", ...of, "--job", "n/first");
+    const said = await old;
+    expect(said.code).toBe(143);
+    expect(said.err).toContain("replaced while it waited by a newer run of this job");
+    expect(named("n/always")).toBeUndefined();
+    writeFileSync(join(home, "go"), "");
+    expect((await newer).code).toBe(0);
+    expect((await hold).code).toBe(0);
+  });
+
+  it("all stop when their run is stopped, and no other is queued", async () => {
+    const target = new FakeTarget("cloud", 1);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    settings(`jobs:
+  ci/changes: { targets: [cloud] }
+  checks/wait: { run: 'touch ${home}/waits; while :; do sleep 0.02; done' }
+sets:
+  all: [ci/test, checks/wait]
+`);
+    const { sha } = committed(CI);
+    const { done, signal, ready } = background("--set", "all", "--commit", sha);
+    await until(() => target.started.length === 1 && existsSync(join(home, "waits")));
+    expect(JSON.parse(readFileSync(ready, "utf8")).id).toBe(named("ci/changes")?.id);
+    signal("SIGTERM");
+    expect((await done).code).toBe(143);
+    await until(() => agent?.queue.list("running").length === 0);
+    expect(target.canceled).toEqual([named("ci/changes")?.id as string]);
+    expect(agent.queue.list().map((j) => j.name)).toEqual(["ci/changes", "checks/wait"]);
   });
 });
 
@@ -863,7 +1093,7 @@ describe("towerline run --detach --job", () => {
     expect(code).toBe(0);
     const id = out.trim();
     expect(err).toContain(`queued ${repo.split("/").at(-1)} › ci/changes at ${sha.slice(0, 12)}`);
-    expect(err).toContain("the rest of ci/test is queued after it, as its turn comes");
+    expect(err).toContain("the rest of ci/test is queued with it, each job once those it needs ended");
     for (let i = 0; i < 1500 && agent.queue.list().filter((j) => j.state === "passed").length < 3; i++)
       await Bun.sleep(10);
     expect(agent.queue.list().map((j) => [j.name, j.state, j.commit])).toEqual([
@@ -1072,7 +1302,10 @@ describe("a workflow job on a target that runs it itself", () => {
     const done = await ran;
     expect(done.code).toBe(0);
     expect(done.out).toContain("the log there\n");
-    expect(done.err).toContain(`towerline run: it runs on \`cloud\`: https://cloud.example/runs/${there.id}\n`);
+    // Named, since the run has several jobs.
+    expect(done.err).toContain(
+      `towerline run: ci/changes: it runs on \`cloud\`: https://cloud.example/runs/${there.id}\n`,
+    );
     // The entries it was needed by ran here, with its outputs.
     expect(readFileSync(join(repo, "ran-1"), "utf8")).toBe("workflow_dispatch yes 0/2\n");
     expect(agent.queue.list().map((j) => [j.name, j.state, j.target])).toEqual([

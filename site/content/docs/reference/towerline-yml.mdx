@@ -77,7 +77,7 @@ A target Towerline knows but this machine didn't turn on (for example `instabox`
 
 ## sets
 
-A set's name maps to a list of jobs, run in order through the queue by `towerline run --set <name>`. A job that several of them need runs once.
+A set's name maps to a list of jobs, which `towerline run --set <name>` queues together, in that order. They run at the same time where their targets have room. A job that several of them need runs once.
 
 <TypeTable
   type={{

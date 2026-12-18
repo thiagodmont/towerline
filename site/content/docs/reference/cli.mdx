@@ -63,7 +63,7 @@ Everything after `--` is the command, word for word. Give exactly one of `-- <co
 | `--repo URL` | The repository it runs for. | The URL of the branch's remote, else `origin`'s |
 | `--pr N\|URL` | The pull request it runs for: a number (`12`, `#12`) or its page's URL. | Found by the agent |
 | `--job W/J` | Run a job of `.towerline/workflows` (`<workflow>/<job>`), after the jobs it needs, or a one-command job of towerline.yml (`run:`). Each matrix entry waits for a slot. Since 0.8.0. | None |
-| `--set NAME` | Run the jobs of a set in towerline.yml, each in turn. All of them run; it exits with the first failure's code. Since 0.8.0. | None |
+| `--set NAME` | Run the jobs of a set in towerline.yml, at the same time where there is room (without `--detach`, those that may run here take turns). All of them run; it exits with the code of the first in the set's order that failed. Since 0.8.0. | None |
 | `--on TARGET` | Run the job (and those it needs) on this target, this once, over what towerline.yml says. For `--job` and `--set`. Since 0.8.0. | The job's `targets` |
 
 ```sh

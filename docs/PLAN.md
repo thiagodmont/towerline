@@ -485,12 +485,13 @@ no job language of its own. Towerline is the only one that starts them, and rout
   runtime dependencies): a workflow GitHub would refuse is refused, and `${{ }}` means what it means there.
   `success()`, `failure()`, `cancelled()`, `always()` and `hashFiles` are Towerline's to give (`hashFiles` to steps
   only, as GitHub: a job's `if:` or matrix that uses it fails, saying so).
-- **`towerline run --job <workflow>/<job>`**: the job, after those it `needs` (and theirs), in order. Each matrix
+- **`towerline run --job <workflow>/<job>`**: the job, after those it `needs` (and theirs), each queued as soon as
+  those it needs ended (› Routing › Sets, whose jobs run the same way). Each matrix
   entry is a job of the queue, named `<workflow>/<job>` and its values (`ci/test (macos-latest, 20)`), which waits for
   a slot like any run, then runs `towerline steps` (its steps, here, in the repository's root) as its command: its
   log, signals, cancel and exit code are a run's. A job a needed one didn't pass is skipped, unless its `if:` says
   otherwise (`always()`, `!cancelled()`); a matrix stops at its first failure unless `fail-fast: false`. It exits with
-  the first failing entry's code, 0 when its job was skipped. One at a time: the queue decides what runs together.
+  the first failing entry's code, 0 when its job was skipped. A matrix's entries run one after the other.
 - **Steps**: `run:` steps in order, with their shell as GitHub runs it: none said is `bash -e` (`sh -e` without bash);
   `bash` is `bash --noprofile --norc -eo pipefail`; `sh` is `sh -e`; `python` runs the script with `python` (or
   `python3`); `pwsh` and `powershell` dot-source it; a command with `{0}` gets the script's file there; another shell
@@ -521,9 +522,9 @@ no job language of its own. Towerline is the only one that starts them, and rout
 - **Not in this version**: composite actions and reusable workflows, services and containers, secrets, artifacts
   between jobs, `concurrency`.
 - **`--detach` with `--job`**: the plan is checked against the commit's own files (its workflows and settings, read
-  with `git`, not the working tree), then a background run queues the entries one by one, each run in a checkout of
-  the commit, as a `--detach` command is. It returns with the first entry's id once it is queued, and says the rest
-  are queued as their turn comes; when it runs nothing (every job skipped), it says why and returns 0 with no id.
+  with `git`, not the working tree), then a background run queues the jobs, each run in a checkout of
+  the commit, as a `--detach` command is. It returns with the first job's id once it is queued, and says the rest
+  are queued with it; when it runs nothing (every job skipped), it says why and returns 0 with no id.
   `--report` and `--replace` apply to each entry, by its name.
 - **`towerline import <file>`**: copies a workflow (`.github/workflows/ci.yml`) into `.towerline/workflows` as it is,
   then lists its jobs as `towerline jobs` does. It copies none GitHub's parser refuses, never overwrites a workflow
@@ -598,13 +599,28 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   A job that needs one that doesn't run here is refused whole too. `towerline jobs` says the same, against this
   machine's slots when no agent runs.
 - **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings.
-- **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`): each in order, through the queue, a job
-  that several of them need run once. Every job is checked before the first is queued. The rest still run after one
-  fails (a command's own 130 or 143 too), and the run exits with the first failure's code; a job canceled, or the run
-  stopped (Ctrl-C, SIGTERM: no job is queued after), stops it there. A set's name is a word (letters, digits, `.`,
+- **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`), a job that several of them need once.
+  Every job is checked before the first is queued. A set's name is a word (letters, digits, `.`,
   `_`, `-`, starting with a letter or a digit), and its list names jobs as `jobs:` does (`<workflow>/<job>`), each
   once; an empty set, or one listing a name that is no job (no workflow's, no `run:`), is an error. `--detach --set`
   queues them for the commit, as `--job` does. `towerline jobs` lists them.
+- **A run's jobs at the same time** (TOW-46): those of a set, or of `--job`. Each is queued as soon as the jobs it
+  needs ended, the others waiting for none, and the scheduler gives it the first of its targets with room: five jobs
+  may run on this machine's two slots and three clouds at once. They are queued in the run's order (the set's, each
+  after those it needs), so with one slot they run in that order, as far as `needs` lets them.
+  - **What must not overlap says so**: a job that needs another's outcome is a workflow's, with `needs`; two that use
+    one port or database name a lock. A set's order alone promises nothing: a job may end before one listed first.
+  - **In the foreground, those that may run on this machine take turns**, whatever its slots: they run in the working
+    tree, where two installs at once would break each other. Those that only run elsewhere run beside them, and their
+    logs are shown once no job runs here. A background run's jobs have a checkout each, and all run together. Started
+    from a job, a run's jobs take turns in that job's slot.
+  - **One that fails, or is canceled, stops only those that need it.** The run exits with the code of the first, in
+    its order, that didn't pass, whichever ended first. `towerline cancel` is for one job: a run stopped (Ctrl-C,
+    SIGTERM) stops all of them, and queues no other.
+  - **A newer run that replaces one of its jobs** (`--replace`) ends it: no other is queued, since a job queued later
+    would replace the newer run's own. What runs goes on (`--replace=running` stops that too). One limit: an older
+    run whose first job still runs isn't told, so a job it queues after may replace the newer run's, waiting.
+  - A job doesn't say it waits behind its own run's jobs, only behind others'.
 - **`targets` says which provider, `runs-on` which system the job needs**: a `macos-latest` job never goes to a Linux
   cloud. On `local`, `runs-on` stays a notice (› Workflow jobs).
 - **Credentials and limits** of a provider are the machine's (`config.json`), never in the repository. A cloud target
@@ -825,7 +841,7 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
   with its own: a matrix of node 20 and 22 gets a machine for each (`linux`, `linux-2`), never one version for both.
   Then each machine (`towerline pull-request run --cell linux-2`) installs its tools and runs its entries through a
   queue of its own, as `towerline run --set` does: each after the jobs it needs, their outputs handed on, `if:` and
-  fail-fast as here, one at a time (each takes the machine whole, whatever its weight). The machine is `github` to
+  fail-fast as here, one at a time (they share its checkout, and each takes the machine whole, whatever its weight). The machine is `github` to
   them (`TOWERLINE_TARGET`, and their settings there), and they see the pull request's event (`github.event_name`,
   `github.event`, `head_ref`, `base_ref`). The jobs they need run on it too, first, whatever their `runs-on`: a job
   needed on two machines runs on both. It exits with the first failure's code.
@@ -860,7 +876,7 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
 | `towerline signals [--project P] [--since 7d] [--json]`    | the patterns that cost time, and the runs of each    |
 | `towerline run --job <workflow>/<job> …`                   | a workflow's job, after those it needs, through it   |
 | `towerline run --on TARGET …`                              | on that target, this once, over the settings         |
-| `towerline run --set NAME …`                               | the jobs of a set, each in turn                      |
+| `towerline run --set NAME …`                               | the jobs of a set, at once where there is room       |
 | `towerline jobs [--json]`                                  | the project's workflow jobs, and whether each runs   |
 | `towerline import <workflow file>`                         | copy a workflow into `.towerline/workflows`          |
 | `towerline pull-request plan [--json]`                     | on GitHub: a pull request's jobs, and where they run |
