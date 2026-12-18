@@ -1,0 +1,27 @@
+src/routing.ts
+  s_41ec7ef0ede7ac::t_844bc248157ab8 111-116
+src/runners.ts
+  s_41ec7ef0ede7ac::t_45f839f1dbc3de 75-76
+src/worker.ts
+  s_41ec7ef0ede7ac::t_bb72d005f65a54 23,82-83,210-215,219,222-223,236-237,260-262,268,276,283,287-288,290,293-295,305,308-309,311,316-317,320,323-324,385,389-393,448
+test/machine.test.ts
+  s_41ec7ef0ede7ac::t_c54c0f9f98b25a 2-11,20-27,388-393,776-780,783,785-786,788,808-892
+test/network.test.ts
+  s_41ec7ef0ede7ac::t_f70ad872a05aab 511-536
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bfb489a14eaf156a1a72e9dd9b5c1a67e18b0662",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
