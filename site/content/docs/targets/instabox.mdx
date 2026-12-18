@@ -31,12 +31,15 @@ On a machine with no browser, put an API key in `CI_INSTABOX_KEY` instead (make 
 
 Add it to `"targets"` in this machine's [config.json](/docs/reference/config-json), keeping `github` if you use it, then restart the agent:
 
-```json title="config.json"
-{ "targets": ["github", "instabox"] }
+```sh
+towerline config set targets github,instabox
+towerline agent restart
 ```
 
-```sh
-towerline agent restart
+That writes `config.json`:
+
+```json title="config.json"
+{ "targets": ["github", "instabox"] }
 ```
 
 `TOWERLINE_TARGETS=github,instabox` in the agent's own environment does the same and comes first. It only reaches an agent you start yourself (`towerline agent`), not one the CLI or launchd starts.

@@ -2,9 +2,11 @@ import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
-import { readConfig } from "./config.ts";
+import { changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
+import { type ConfigView, configView } from "./configure.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
+import { withoutKeys } from "./keys.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
@@ -52,6 +54,8 @@ export interface AgentOptions {
   dashboardPort?: number;
   /** Its targets besides this machine's (`local`): each runs its jobs itself. None by default. */
   targets?: readonly Target[];
+  /** Where those targets' names came from (`AgentInfo.targetsFrom`). */
+  targetsFrom?: string;
   /** How often the jobs those targets run are asked after, in milliseconds. */
   followMs?: number;
   /** How often those targets are asked whether they can run jobs, in milliseconds. */
@@ -166,6 +170,7 @@ export function startAgent({
   hostOf,
   dashboardPort = 0,
   targets,
+  targetsFrom,
   followMs,
   checkTargetsMs,
   branches,
@@ -227,6 +232,7 @@ export function startAgent({
     // No job runs now, but the run of one found running may: its command may write its log still.
     if (logs !== undefined) pruneLogs(logs, new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log]))));
     const startedAt = Date.now();
+    let { slotsFrom } = config;
     const streams = new Set<() => void>();
     let stopping = false;
     let leaving: (Leaving & Left) | undefined;
@@ -275,7 +281,8 @@ export function startAgent({
         pid: process.pid,
         startedAt,
         slots: queue.local.slots,
-        slotsFrom: config.slotsFrom,
+        slotsFrom,
+        ...(targetsFrom === undefined ? {} : { targetsFrom }),
         targets: queue.targets(),
         running: jobs.filter((j) => j.state === "running").length,
         queued: jobs.filter((j) => j.state === "queued").length,
@@ -285,6 +292,26 @@ export function startAgent({
             ? null
             : { why: leaving.why, ...(leaving.version === undefined ? {} : { version: leaving.version }) },
       };
+    };
+    // A change to config.json, made here while the agent runs: its slots are taken at once, the rest by the next agent.
+    const configure = (change: unknown): ConfigView => {
+      const { config: next, write } = changeConfig(p, change);
+      const slotsAsked = (change as { slots?: unknown }).slots !== undefined;
+      if (slotsAsked) {
+        const [stranded, ...more] = queue.stranded(next.slots);
+        if (stranded !== undefined) {
+          throw new Stranded(
+            `job \`${stranded.id}\` (${stranded.project} ${stranded.name})${more.length === 0 ? "" : ` and ${more.length} more`} ` +
+              `waits for ${stranded.weight} slots: it would never start with ${next.slots}. Cancel it, or let it run first`,
+          );
+        }
+      }
+      write();
+      if (slotsAsked) {
+        slotsFrom = next.slotsFrom;
+        queue.resize(next.slots);
+      }
+      return configView(p, info());
     };
     // A job's pull request is looked for after it is queued, never holding it up; no answer leaves it without one.
     // A stop waits a moment for the lookups still going, so a job that just ended keeps what they find.
@@ -314,6 +341,8 @@ export function startAgent({
             const live = queue.list("queued", "running");
             return lsView(info(), live, { usual: usualOf(queue, live, now) }, now);
           },
+          settings: () => ({ config: configView(p, info()), targets: queue.targets() }),
+          configure,
         },
         { port: dashboardPort },
       );
@@ -334,6 +363,7 @@ export function startAgent({
           findPullRequest,
           stop: (restart) => leaveWhenEmpty({ why: "asked", restart }),
           dashboard: openDashboard,
+          configure,
           logs,
         }),
       error: (error) => json(500, { error: error.message }),
@@ -352,6 +382,9 @@ export function startAgent({
       const watcher = new Watcher({
         dir,
         ...rest,
+        // Without the providers' keys it started with: a run leaves out those config.json names when it runs, and the
+        // file may name other variables by then.
+        env: withoutKeys(dir, rest.env ?? process.env),
         ranCommit: (commit, repo) => !closed && opened.hasCommit(commit, repo),
         say: (line) => console.error(`towerline agent: ${line}`),
       });
@@ -479,6 +512,8 @@ interface Context {
   findPullRequest: (job: Job) => void;
   /** The dashboard's address, with its key, and one with a new ticket to open it at: started on the first call. */
   dashboard: () => { url: string; open: string };
+  /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
+  configure: (change: unknown) => ConfigView;
   /** The logs folder, when it has one. */
   logs: string | undefined;
 }
@@ -503,6 +538,14 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (typeof request === "string") return json(400, { error: request });
     ctx.stop(request.restart);
     return json(202, ctx.info());
+  }
+  if (path === "/v1/config") {
+    if (method !== "POST") return notAllowed("POST");
+    try {
+      return json(200, ctx.configure(await body(req)));
+    } catch (error) {
+      return json(changeStatus(error), { error: (error as Error).message });
+    }
   }
   if (path === "/v1/dashboard") {
     if (method !== "POST") return notAllowed("POST");

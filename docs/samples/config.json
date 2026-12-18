@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "file": "/Users/me/Library/Application Support/towerline/config.json",
+  "slots": { "value": 3, "set": true, "running": 3 },
+  "targets": { "value": ["github", "boat"], "set": true, "running": ["github"] },
+  "keys": {
+    "instabox": { "value": "CI_INSTABOX_KEY", "set": false, "running": null },
+    "boat": { "value": "MY_BOAT_KEY", "set": true, "running": null }
+  },
+  "targetsOver": null,
+  "restart": true
+}

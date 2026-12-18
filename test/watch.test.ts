@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { checkoutsOf, gitWith, lease, REPOSITORY_FILE, repositories } from "../src/checkout.ts";
 import { PullRequests } from "../src/codehost.ts";
+import { changeConfig } from "../src/config.ts";
 import { paths } from "../src/paths.ts";
 import { readSettings, SETTINGS_FILE } from "../src/settings.ts";
 import { type Ran, readSeen, Watcher } from "../src/watch.ts";
@@ -29,7 +30,7 @@ let elsewhere: string;
 let agent: Agent | undefined;
 
 const SETTINGS = `jobs:
-  checks/x: { run: "echo checked > checked" }
+  checks/x: { run: "echo checked$MY_BOAT_KEY > checked" }
 sets:
   pre-push: [checks/x]
 watch:
@@ -393,6 +394,7 @@ describe("the agent", () => {
     await run(root, "remote", "set-url", "origin", url);
     await run(root, "config", `url.${origin}.insteadOf`, url);
     const posted: string[] = [];
+    writeFileSync(paths(home).config, '{"keys": {"boat": "MY_BOAT_KEY"}}');
     agent = startAgent({
       dir: home,
       pullRequests: new PullRequests({ hostOf: () => undefined }),
@@ -406,10 +408,12 @@ describe("the agent", () => {
       }),
       branches: {
         self: [process.execPath, main],
-        env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
+        env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0", MY_BOAT_KEY: "secret" },
         everyMs: 100,
       },
     });
+    // The key's variable is another now, while the agent still has the key under its old name.
+    changeConfig(paths(home), { keys: { boat: null } }).write();
     known();
     const first = await run(root, "rev-parse", "HEAD");
     for (let i = 0; i < 100 && readSeen(paths(home).watched)[`${root}\nmain`] === undefined; i++) await Bun.sleep(50);
@@ -432,6 +436,8 @@ describe("the agent", () => {
       existsSync(join(paths(home).checkouts, f, "1", "checked")),
     );
     expect(ranIn).toHaveLength(1);
+    // Without the provider's key the agent started with.
+    expect(readFileSync(join(paths(home).checkouts, ranIn[0] as string, "1", "checked"), "utf8")).toBe("checked\n");
     expect(repositories(paths(home).checkouts)).toContainEqual({ project: "web", root: realpathSync(root) });
     expect(readFileSync(paths(home).watched, "utf8")).toContain(merged);
   }, 30_000);

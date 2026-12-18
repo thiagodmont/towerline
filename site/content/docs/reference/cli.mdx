@@ -225,7 +225,7 @@ towerline signals --project web
 
 ## dashboard
 
-Opens the dashboard in the browser: what runs, a run's log and timeline, the queue over a stretch, performance and the signals. Its address, with its key after `#`, goes to stdout. Since 0.7.0.
+Opens the dashboard in the browser: what runs, a run's log and timeline, the queue over a stretch, performance, the signals and this machine's settings. Its address, with its key after `#`, goes to stdout. Since 0.7.0.
 
 ```sh
 towerline dashboard [--no-open] [--no-start]
@@ -238,6 +238,28 @@ towerline dashboard [--no-open] [--no-start]
 
 ```sh
 towerline dashboard --no-open
+```
+
+## config
+
+This machine's settings ([config.json](/docs/reference/config-json)): each one's value, whether it is the default, and what the agent runs with when that differs. With `set` or `unset`, changes one and prints them all. It starts no agent. Since 0.15.0.
+
+```sh
+towerline config [--json]
+towerline config set <setting> <value>
+towerline config unset <setting>
+```
+
+| Setting | Value | Taken |
+| ------- | ----- | ----- |
+| `slots` | A whole number, at least 1. | At once, by the agent that runs |
+| `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list. | Once the agent restarts |
+| `keys.instabox`, `keys.boat` | The name of the variable the provider's API key is in, never the key. | Once the agent restarts |
+
+`unset` puts a setting back to its default. A change is refused, with nothing written, when the value is wrong, when `config.json` is wrong already, or when a waiting job needs more slots than you ask for. When the agent must restart to take a change, the command says so on stderr.
+
+```sh
+towerline config set slots 3
 ```
 
 ## agent
@@ -266,7 +288,7 @@ towerline agent status
 
 ## agent restart
 
-Restarts the agent once its jobs end. It takes no new job meanwhile; new runs wait for the next agent. Use it after a change to [config.json](/docs/reference/config-json), or to give the agent a key you set in your shell. Prints the new pid and version.
+Restarts the agent once its jobs end. It takes no new job meanwhile; new runs wait for the next agent. Use it after a change to the cloud targets or their keys' variables ([config](#config)), after you edit [config.json](/docs/reference/config-json) by hand, or to give the agent a key you set in your shell. Prints the new pid and version.
 
 ```sh
 towerline agent restart

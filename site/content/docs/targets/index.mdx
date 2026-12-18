@@ -84,7 +84,7 @@ The project says where its jobs may run. Each machine says which cloud targets i
 { "targets": ["github", "instabox"] }
 ```
 
-`"targets"` lists the cloud targets this machine turns on, each once, and replaces the default: `["instabox"]` leaves `github` out, and `[]` turns every cloud target off. `local` is always there. The agent reads the list as it starts: run `towerline agent restart` after you change it.
+`"targets"` lists the cloud targets this machine turns on, each once, and replaces the default: `["instabox"]` leaves `github` out, and `[]` turns every cloud target off. `local` is always there. `towerline config set targets github,instabox` writes it for you. The agent reads the list as it starts: run `towerline agent restart` after you change it.
 
 `TOWERLINE_TARGETS` in the agent's own environment comes first when it is set: a comma-separated list (`TOWERLINE_TARGETS=github,boat`), empty for none (`TOWERLINE_TARGETS=`). An agent the CLI starts on demand, or launchd starts, doesn't get it from your shell: it is for an agent you start yourself (`towerline agent`, for instance under systemd). `config.json` is the lasting way.
 
@@ -101,7 +101,7 @@ A name Towerline has no target of (`instabx`) is refused as the typo it is.
 ```text
 target github: ready, at most 20 at a time
 target instabox: ready, with its CLI's own sign-in, at most 1 at a time
-not turned on: boat (name it in "targets" in ~/Library/Application Support/towerline/config.json, or TOWERLINE_TARGETS, then restart the agent)
+not turned on: boat (`towerline config set targets` takes the whole list of those to turn on, then restart the agent)
 ```
 
 ## What a job's steps see

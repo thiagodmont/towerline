@@ -17,7 +17,7 @@ A key that is set comes first. With none, the agent uses the CLI's own sign-in, 
 
 ## Name another variable
 
-When the key is in a variable of another name, say which in this machine's [config.json](/docs/reference/config-json):
+When the key is in a variable of another name, say which in this machine's [config.json](/docs/reference/config-json), by hand or with `towerline config set keys.boat MY_BOAT_KEY`:
 
 ```json title="config.json"
 { "targets": ["github", "boat"], "keys": { "boat": "MY_BOAT_KEY" } }

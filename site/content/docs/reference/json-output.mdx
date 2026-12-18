@@ -15,6 +15,7 @@ Several commands print JSON with `--json`, for scripts, the menu bar and coding 
 | `towerline stats --json` | Each project's job: runs, share passed, percentiles, trend. |
 | `towerline signals --json` | The patterns that cost time, with the runs of each. |
 | `towerline jobs --json` | The project's jobs, sets, watched branches and `max_jobs`. |
+| `towerline config --json` | This machine's settings, and what the agent runs with. |
 | `towerline agent status --json` | Whether the agent runs, and what it says of itself. |
 
 Each prints one JSON object on one line on stdout. Messages still go to stderr, and the exit code is the command's (see [Command line](/docs/reference/cli#exit-codes)).
@@ -810,6 +811,34 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
 ```
 
 </Accordion>
+<Accordion title="config --json">
+
+This machine's settings, as `towerline config` says them; `config set` and `config unset` print them too, with the change made. Since 0.15.0.
+
+| Field | Type | What it is |
+| ----- | ---- | ---------- |
+| `file` | string | Where `config.json` is, whether it is there or not. |
+| `slots`, `targets`, `keys.<provider>` | object | A setting: its `value`, whether the file says it (`set`; else it is the default), and what the agent runs with (`running`; `null` when none runs or it doesn't say). |
+| `keys.<provider>.value` | string | The name of the variable the key is in, never the key. |
+| `targetsOver` | string or `null` | `TOWERLINE_TARGETS` when the agent was started with it: its targets come from there, over the file. |
+| `restart` | boolean | Whether the agent takes these settings only once restarted. |
+
+```json title="docs/samples/config.json"
+{
+  "schema": 1,
+  "file": "/Users/me/Library/Application Support/towerline/config.json",
+  "slots": { "value": 3, "set": true, "running": 3 },
+  "targets": { "value": ["github", "boat"], "set": true, "running": ["github"] },
+  "keys": {
+    "instabox": { "value": "CI_INSTABOX_KEY", "set": false, "running": null },
+    "boat": { "value": "MY_BOAT_KEY", "set": true, "running": null }
+  },
+  "targetsOver": null,
+  "restart": true
+}
+```
+
+</Accordion>
 <Accordion title="agent status --json">
 
 Whether an agent answers, and what it says of itself. It has no `schema` field, and exits 1 when no agent runs.
@@ -819,8 +848,9 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `running` | boolean | Whether an agent answered. |
 | `socket` | string | The agent's socket path. |
 | `launchd` | boolean | Whether the launchd service is installed (macOS). |
-| `agent` | object or `null` | The agent: `api`, `version`, `pid`, `startedAt`, `slots`, `slotsFrom`, `targets`, `running`, `queued`, `launchd`, `leaving`. |
+| `agent` | object or `null` | The agent: `api`, `version`, `pid`, `startedAt`, `slots`, `slotsFrom`, `targetsFrom`, `targets`, `running`, `queued`, `launchd`, `leaving`. |
 | `agent.slotsFrom` | string | Where the slot count came from: config.json's path, `default`, or `option`. |
+| `agent.targetsFrom` | string | Where the cloud targets' names came from: config.json's path, `default`, or `TOWERLINE_TARGETS`. Since 0.15.0. |
 | `agent.targets[]` | array | Each target: `name`, `slots` (local), `systems`, `room` (how many it runs at once), `key` (`variable`, `set`), and `unavailable` (why it can't run jobs now) when it can't. |
 | `agent.leaving` | object or `null` | When it is leaving: `why` (`upgrade` or `asked`) and, for an upgrade, `version`. |
 

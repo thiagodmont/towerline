@@ -1,13 +1,19 @@
 // The dashboard's page: it asks the agent for each view as HTML (made and escaped there, src/pages.ts) and puts it
 // in place, again every few seconds; a run's log it follows on its own. The key comes once in the address, after
 // `#` (or a ticket for it, good once: what `towerline dashboard` opens), and is kept by the browser for this address
-// only: it goes in a header, never in an address.
+// only: it goes in a header, never in an address. It only reads, but for the settings, which it sends when one is saved.
 "use strict";
 
 const KEY = "towerline-key";
 const REFRESH_MS = 3000;
 /** Each route's page. */
-const PAGES = { "/": "runs", "/queue": "queue", "/performance": "performance", "/signals": "signals" };
+const PAGES = {
+  "/": "runs",
+  "/queue": "queue",
+  "/performance": "performance",
+  "/signals": "signals",
+  "/settings": "settings",
+};
 const LOG_MS = 1000;
 
 const view = document.getElementById("view");
@@ -64,6 +70,42 @@ function fold(button, open) {
   document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
 }
 
+/** Whether the view is being replaced, now. */
+let replacing = false;
+
+/** What a setting's field says now, beside what its page gave it: a form with one that differs is being changed. */
+function differs(field) {
+  if (field.type === "checkbox") return field.checked !== field.defaultChecked;
+  return field.tagName === "INPUT" && field.value.trim() !== field.defaultValue;
+}
+const changing = (form) => [...form.elements].some(differs);
+
+/** A setting's Save is there to press once something differs. It keeps the focus when nothing does: never `disabled`. */
+function savable(form) {
+  form.elements.save.setAttribute("aria-disabled", String(!changing(form)));
+}
+
+/**
+ * Puts the settings' parts in place, each alone: one being changed, or typed in, stays as it is for a later refresh.
+ * Says whether all of them were; nothing when the page isn't the settings, there or here.
+ */
+function putSettings(body) {
+  const next = document.createElement("template");
+  // HTML the agent made, as below.
+  next.innerHTML = body;
+  const parts = [...view.querySelectorAll("[data-part]")];
+  if (parts.length === 0 || next.content.querySelector("[data-part]") === null) return undefined;
+  const again = focused();
+  let all = true;
+  for (const part of parts) {
+    const typing = part.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+    if (part.matches("form") && (changing(part) || typing)) all = false;
+    else part.replaceWith(next.content.querySelector(`[data-part="${part.dataset.part}"]`) ?? part);
+  }
+  again()?.focus({ preventScroll: true });
+  return all;
+}
+
 /**
  * Puts a page in the view. A refresh keeps what the reader has there: what is open, the focus, and the filters being
  * typed in, whose form stays while the rest is replaced. Text being selected waits for the next refresh.
@@ -72,6 +114,8 @@ function put(body, refreshing) {
   const form = view.querySelector("form[data-route]");
   const live = document.getElementById("live");
   if (refreshing && view.contains(getSelection()?.anchorNode ?? null) && !getSelection().isCollapsed) return false;
+  const settings = refreshing ? putSettings(body) : undefined;
+  if (settings !== undefined) return settings;
   const open = new Set([...view.querySelectorAll("details[open]")].map((el) => el.dataset.key));
   const again = focused();
   if (refreshing && live !== null && form?.contains(document.activeElement)) {
@@ -81,7 +125,9 @@ function put(body, refreshing) {
     live.replaceWith(next.content.getElementById("live") ?? live);
   } else {
     // HTML the agent made, every value in it escaped there; and the page's policy runs no script but this one.
+    replacing = true;
     view.innerHTML = body;
+    replacing = false;
   }
   for (const el of view.querySelectorAll("details")) if (open.has(el.dataset.key)) el.open = true;
   for (const el of view.querySelectorAll("button[data-push]")) {
@@ -113,10 +159,13 @@ async function show(force = false) {
   }
   // A newer route may be asked meanwhile: then this answer is old, and that one shows.
   const asked = location.hash;
+  const before = saves;
   try {
     const res = await ask(api);
     const body = await res.text();
     if (location.hash !== asked) return;
+    // A setting was saved meanwhile: this is how they were, and the save asks again.
+    if (saves !== before) return;
     answered();
     if (res.status === 401) {
       main.classList.remove("run");
@@ -232,6 +281,115 @@ document.addEventListener("keydown", (event) => {
   closedFor = sameAs(document.activeElement);
 });
 
+/** How many times a save started or ended: a page asked for before one is old. */
+let saves = 0;
+
+/** The change a setting's form asks for, of what differs in it: the variable a key is in by default isn't kept. */
+function changeIn(form) {
+  const change = {};
+  const boxes = [...form.elements].filter((field) => field.type === "checkbox");
+  if (boxes.some(differs)) change.targets = boxes.filter((box) => box.checked).map((box) => box.value);
+  for (const field of form.elements) {
+    if (field.type === "checkbox" || !differs(field)) continue;
+    const value = field.value.trim();
+    if (field.name === "slots") change.slots = Number(value);
+    else {
+      change.keys ??= {};
+      change.keys[field.name.slice("keys.".length)] = value === "" || value === field.dataset.usual ? null : value;
+    }
+  }
+  return change;
+}
+
+/** Words with what they quote in backticks as code. */
+function quoted(text) {
+  return text.split("`").map((piece, i) => {
+    if (i % 2 === 0) return piece;
+    const code = document.createElement("code");
+    code.textContent = piece;
+    return code;
+  });
+}
+
+/** Says how a save went, under its form. A refused one is marked, with what was asked left there to be changed. */
+function saySaved(form, text, refused = false) {
+  const said = document.getElementById(`${form.dataset.setting}-said`);
+  said.replaceChildren(...quoted(text));
+  said.classList.toggle("refused", refused);
+  for (const field of form.elements) {
+    if (refused && field.type !== "checkbox" && differs(field)) field.setAttribute("aria-invalid", "true");
+    else field.removeAttribute("aria-invalid");
+  }
+}
+
+/** Saves a setting: the agent answers with the page as it is then, or with why it changed nothing. */
+async function save(form) {
+  if (!changing(form) || form.dataset.saving === "1") return;
+  form.dataset.saving = "1";
+  saves++;
+  const { hash } = location;
+  // What is asked for: a field may be changed again before the answer comes, and that isn't saved.
+  const sent = [...form.elements]
+    .filter((field) => field.tagName === "INPUT")
+    .map((field) => ({ field, value: field.value.trim(), checked: field.checked }));
+  let after = "";
+  try {
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: { authorization: `Bearer ${localStorage.getItem(KEY) ?? ""}`, "content-type": "application/json" },
+      body: JSON.stringify(changeIn(form)),
+      cache: "no-store",
+    });
+    after = await res.text();
+    if (location.hash !== hash) return;
+    if (!res.ok) {
+      saySaved(form, `Not saved: ${after}.`, true);
+      return;
+    }
+    // What was sent is what there is now: a form with nothing else changed takes the answer's.
+    for (const { field, value, checked } of sent) {
+      if (field.type === "checkbox") field.defaultChecked = checked;
+      else field.defaultValue = value;
+    }
+    putSettings(after);
+    savable(form);
+    const slots = Number(sent.find(({ field }) => field.name === "slots")?.value);
+    const restart = view.querySelector("[data-part='restart'] .note") !== null;
+    saySaved(
+      form,
+      form.dataset.setting === "slots"
+        ? `Saved. The agent has ${slots} slot${slots === 1 ? "" : "s"} now.`
+        : `Saved.${restart ? " The agent takes it once restarted: `towerline agent restart`." : ""}`,
+    );
+    // The parts still being changed, and what this one says, come with the next refresh.
+    shown = "";
+  } catch {
+    if (location.hash === hash) saySaved(form, "The agent didn't answer: it may not be saved.", true);
+  } finally {
+    saves++;
+    delete form.dataset.saving;
+    if (location.hash === hash) show();
+  }
+}
+
+/** A setting's form as it is being changed: what its last save said is over. */
+function edited(form) {
+  saySaved(form, "");
+  savable(form);
+}
+view.addEventListener("input", (event) => {
+  const form = event.target.closest("form[data-setting]");
+  if (form !== null) edited(form);
+});
+view.addEventListener("click", (event) => {
+  const step = event.target.closest("button[data-step]");
+  if (step === null) return;
+  const { slots } = step.form.elements;
+  const from = /^[0-9]+$/.test(slots.value.trim()) ? Number(slots.value) : Number(slots.defaultValue);
+  slots.value = String(Math.max(1, from + Number(step.dataset.step)));
+  edited(step.form);
+});
+
 /** A filter form goes to its route with the values chosen, as each is: there is no button to press. */
 function filter(form) {
   const query = new URLSearchParams();
@@ -241,15 +399,20 @@ function filter(form) {
 }
 
 view.addEventListener("change", (event) => {
+  // A field taken away with its page, while it has the focus, says it changed: that asks for nothing.
+  if (replacing) return;
   const form = event.target.closest("form[data-route]");
   if (form !== null) filter(form);
 });
 view.addEventListener("submit", (event) => {
   event.preventDefault();
-  filter(event.target);
+  if (event.target.matches("form[data-setting]")) save(event.target);
+  else filter(event.target);
 });
 view.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.target.tagName !== "INPUT") return;
+  // In a setting, Enter saves it, as a form's does.
+  if (event.key !== "Enter" || event.target.tagName !== "INPUT" || event.target.closest("form[data-route]") === null)
+    return;
   event.preventDefault();
   filter(event.target.form);
 });

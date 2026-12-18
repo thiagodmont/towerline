@@ -1,0 +1,155 @@
+import type { AgentInfo } from "./api.ts";
+import { EXIT, type Io } from "./cli.ts";
+import { AgentClient } from "./client.ts";
+import { type ConfigChange, changeConfig, readConfig } from "./config.ts";
+import { folder, type Paths, paths } from "./paths.ts";
+import { cloudTargetNames, KEY_VARS, LOCAL, TARGET_NAMES } from "./routing.ts";
+import type { System } from "./system.ts";
+
+/** One setting: its value, whether `config.json` says it (else its default), and the one the agent runs with. */
+export interface Setting<T> {
+  value: T;
+  set: boolean;
+  /** Null when no agent runs, or it doesn't say. */
+  running: T | null;
+}
+
+/** This machine's settings, as `towerline config --json` says them. */
+export interface ConfigView {
+  schema: 1;
+  /** Where `config.json` is, there or not. */
+  file: string;
+  slots: Setting<number>;
+  targets: Setting<string[]>;
+  /** The variable each provider's key is in, by provider: its name, never the key. */
+  keys: Record<string, Setting<string>>;
+  /** The variable that says the agent's targets over the file, when one does (`TOWERLINE_TARGETS`). */
+  targetsOver: string | null;
+  /** Whether the agent runs with other settings than these, and takes these once restarted. */
+  restart: boolean;
+}
+
+/** The settings in `config.json`, beside those the agent `info` is of runs with. A file that is wrong is thrown. */
+export function configView(p: Paths, info?: AgentInfo): ConfigView {
+  const config = readConfig(p);
+  const known = info?.targets;
+  const targets: Setting<string[]> = {
+    value: cloudTargetNames({}, config.targets),
+    set: config.targets !== undefined,
+    running: known?.map((t) => t.name).filter((name) => name !== LOCAL) ?? null,
+  };
+  const keys = Object.fromEntries(
+    Object.entries(KEY_VARS).map(([name, variable]): [string, Setting<string>] => [
+      name,
+      {
+        value: config.keys?.[name] ?? variable,
+        set: config.keys?.[name] !== undefined,
+        running: known?.find((t) => t.name === name)?.key?.variable ?? null,
+      },
+    ]),
+  );
+  const slots = { value: config.slots, set: config.slotsFrom !== "default", running: info?.slots ?? null };
+  const targetsOver = info?.targetsFrom === "TOWERLINE_TARGETS" ? info.targetsFrom : null;
+  // A name Towerline has no target of is left out by every agent: a restart changes nothing about it.
+  const wanted = targets.value.filter((name) => TARGET_NAMES.includes(name) && name !== LOCAL);
+  const restart =
+    differs(slots) ||
+    (targetsOver === null && targets.running !== null && !sameNames(wanted, targets.running)) ||
+    Object.values(keys).some(differs);
+  return { schema: 1, file: p.config, slots, targets, keys, targetsOver, restart };
+}
+
+function differs<T>({ value, running }: Setting<T>): boolean {
+  return running !== null && running !== value;
+}
+
+function sameNames(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((name) => b.includes(name));
+}
+
+/** The settings in words, a line each. */
+export function configText(view: ConfigView): string {
+  const line = <T>(name: string, { value, set, running }: Setting<T>, say: (v: T) => string, over = false) => {
+    const now = running !== null && say(running) !== say(value) ? `; the agent runs with ${say(running)}` : "";
+    return `${name}: ${say(value)}${set ? "" : " (the default)"}${now}${over ? ", as TOWERLINE_TARGETS said where it started" : ""}\n`;
+  };
+  const names = (list: string[]) => (list.length === 0 ? "none" : list.join(","));
+  return (
+    line("slots", view.slots, String) +
+    line("targets", view.targets, names, view.targetsOver !== null) +
+    Object.entries(view.keys)
+      .map(([name, key]) => line(`keys.${name}`, key, String))
+      .join("") +
+    `file: ${view.file}\n`
+  );
+}
+
+const USAGE = "usage: towerline config [--json] | config set <setting> <value> | config unset <setting>";
+const SETTINGS = ["slots", "targets", ...Object.keys(KEY_VARS).map((name) => `keys.${name}`)];
+
+/** The change `set <setting> <value>` or `unset <setting>` asks for (`value` undefined), or what is wrong with it. */
+function changeOf(setting: string, value: string | undefined): ConfigChange | string {
+  if (!SETTINGS.includes(setting)) return `no setting is called \`${setting}\` (${SETTINGS.join(", ")})`;
+  if (setting === "slots") {
+    if (value === undefined) return { slots: null };
+    return /^[0-9]+$/.test(value) ? { slots: Number(value) } : "`slots` is a whole number, at least 1";
+  }
+  if (setting === "targets") {
+    if (value === undefined) return { targets: null };
+    const names = value.split(",").map((name) => name.trim());
+    return { targets: value.trim() === "none" ? [] : names };
+  }
+  return { keys: { [setting.slice("keys.".length)]: value ?? null } };
+}
+
+/** `towerline config`: says this machine's settings, or changes one of them. It starts no agent. */
+export async function configure(args: readonly string[], io: Io, sys: System): Promise<number> {
+  const p = paths(folder(sys.env, sys.platform, sys.home));
+  const json = args.includes("--json");
+  const [what, ...rest] = args.filter((arg) => arg !== "--json");
+  const usage = (why: string) => {
+    io.err(`towerline config: ${why}\n`);
+    return EXIT.usage;
+  };
+  const client = new AgentClient(p.socket);
+  const show = (view: ConfigView) => io.out(json ? `${JSON.stringify(view)}\n` : configText(view));
+  const restart = (view: ConfigView) => {
+    if (view.restart) {
+      io.err("towerline config: the agent takes them once restarted: `towerline agent restart` (after its jobs end)\n");
+    }
+  };
+  try {
+    if (what === undefined) {
+      const view = configView(p, await client.info());
+      show(view);
+      restart(view);
+      return EXIT.ok;
+    }
+    const expected = what === "set" ? 2 : what === "unset" ? 1 : undefined;
+    if (expected === undefined || rest.length !== expected) return usage(USAGE);
+    const change = changeOf(rest[0] as string, rest[1]);
+    if (typeof change === "string") return usage(change);
+    const view = await apply(p, client, change);
+    show(view);
+    restart(view);
+    return EXIT.ok;
+  } catch (error) {
+    io.err(`towerline config: ${(error as Error).message}\n`);
+    return EXIT.error;
+  }
+}
+
+/** Makes a change through the agent that runs, which takes what it can at once; with none, in the file. */
+async function apply(p: Paths, client: AgentClient, change: ConfigChange): Promise<ConfigView> {
+  const agent = await client.probe();
+  if (agent === "unknown") throw new Error("the agent doesn't answer: nothing was changed; try again");
+  if (agent !== "absent") {
+    const res = await client.request("POST", "/v1/config", change, AbortSignal.timeout(5000));
+    const body = (await res.json()) as ConfigView & { error?: string };
+    if (res.ok) return body;
+    // An agent from before this: the file is changed here, and it takes it once restarted.
+    if (res.status !== 404) throw new Error(body.error ?? `the agent answered ${res.status}`);
+  }
+  changeConfig(p, change).write();
+  return configView(p, agent === "absent" ? undefined : agent);
+}

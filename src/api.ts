@@ -22,6 +22,11 @@ export interface AgentInfo {
    * from before `config.json` doesn't say.
    */
   slotsFrom?: string;
+  /**
+   * Where its cloud targets' names came from: the config file's path, "default", or "TOWERLINE_TARGETS" (set where it
+   * started, over the file). An agent from before `towerline config` doesn't say.
+   */
+  targetsFrom?: string;
   /** Its targets, by name, with the slots of those that have them (`local`). An agent before 0.8.0 doesn't say. */
   targets?: KnownTarget[];
   running: number;

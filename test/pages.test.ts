@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { ConfigView } from "../src/configure.ts";
 import { choicesOf } from "../src/filter.ts";
 import { historyView, statsView } from "../src/history.ts";
 import type { Job } from "../src/model.ts";
@@ -14,6 +15,7 @@ import {
   route,
   runPage,
   runsPage,
+  settingsPage,
   signalsPage,
   sparkline,
   ticks,
@@ -553,5 +555,59 @@ describe("the signals page", () => {
     expect(draw(quiet)).toContain("No signal shows.");
     const all = signalsView(signalJobs, signalsAt, { stretch: WEEK });
     expect(draw({ ...all, signals: all.signals.filter((s) => s.shown) })).not.toContain("Nothing to report");
+  });
+});
+
+describe("the settings page", () => {
+  const setting = <T>(value: T, running: T | null = value) => ({ value, set: true, running });
+  const view = (over: Partial<ConfigView> = {}): ConfigView => ({
+    schema: 1,
+    file: "/t/<config>.json",
+    slots: setting(3),
+    targets: setting(["github", "boat"]),
+    keys: { instabox: setting("CI_INSTABOX_KEY"), boat: setting("MY_BOAT_KEY") },
+    targetsOver: null,
+    restart: false,
+    ...over,
+  });
+  const row = (page: string, name: string) => page.split("<li>").find((li) => li.includes(`value="${name}"`)) as string;
+
+  it("shows the slots, each cloud target and the variable its key is in", () => {
+    const page = settingsPage(view(), [{ name: "github", room: 20 }], 1).text;
+    expect(page).toContain("<code>/t/&lt;config&gt;.json</code>");
+    expect(page).toContain("1 of 3 slots in use now");
+    expect(page).not.toContain('class="note"');
+    expect(row(page, "github")).toContain("checked");
+    expect(row(page, "github")).toContain("Ready, at most 20 jobs at a time</p>");
+    expect(row(page, "github")).toContain("GH_TOKEN");
+    expect(row(page, "instabox")).not.toContain("checked");
+    expect(row(page, "instabox")).toContain("Not turned on</p>");
+    expect(row(page, "boat")).toContain('name="keys.boat" value="MY_BOAT_KEY" data-usual="CI_BOAT_KEY"');
+    expect(page).not.toContain('value="local"');
+  });
+
+  it("says what the agent runs with until it restarts", () => {
+    const known = [
+      { name: "instabox", room: 1, key: { variable: "CI_INSTABOX_KEY", set: false } },
+      { name: "github", unavailable: "it isn't signed in: run `gh auth login`" },
+    ];
+    const page = settingsPage(view({ restart: true, slots: setting(3, null) }), known, 0).text;
+    expect(page).toContain("Run <code>towerline agent restart</code>");
+    expect(row(page, "boat")).toContain("On once the agent restarts");
+    expect(row(page, "instabox")).toContain(
+      "Ready, with its CLI&#39;s own sign-in, at most 1 job at a time. Off once the agent restarts",
+    );
+    expect(row(page, "github")).toContain("t run jobs now: it isn&#39;t signed in: run <code>gh auth login</code>");
+  });
+
+  it("says when the agent's environment says its targets, over the file", () => {
+    const page = settingsPage(
+      view({ targetsOver: "TOWERLINE_TARGETS" }),
+      [{ name: "instabox", key: { variable: "K", set: true } }],
+      0,
+    ).text;
+    expect(page).toContain("<code>TOWERLINE_TARGETS</code>, which says its targets over these");
+    expect(row(page, "boat")).toContain("Not turned on</p>");
+    expect(row(page, "instabox")).toContain("Ready, with the key in <code>K</code></p>");
   });
 });

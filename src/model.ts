@@ -217,6 +217,12 @@ export interface LocalHooks {
 
 const LOST: Status = { state: "lost", exitCode: null };
 
+function slotCount(slots: number): number {
+  if (!Number.isInteger(slots) || slots < 1)
+    throw new RangeError("the local target's slots are a whole number, at least 1");
+  return slots;
+}
+
 /**
  * This machine. It only gives out slots: a local job runs where it was asked for, in that terminal, and the run says
  * how it ended (`ended`) (docs/PLAN.md › Local jobs run where they were asked for). A job that asked to keep its log
@@ -224,8 +230,7 @@ const LOST: Status = { state: "lost", exitCode: null };
  */
 export class LocalTarget implements Target {
   readonly name: string;
-  /** How many slots it has: how many weight-1 jobs run at once. */
-  readonly slots: number;
+  #slots: number;
   /** This machine's system. */
   readonly systems: readonly string[];
   readonly #hooks: LocalHooks;
@@ -237,12 +242,20 @@ export class LocalTarget implements Target {
     platform = process.platform,
     ...hooks
   }: { name?: string; slots?: number; platform?: string } & LocalHooks = {}) {
-    if (!Number.isInteger(slots) || slots < 1)
-      throw new RangeError("the local target's slots are a whole number, at least 1");
     this.name = name;
-    this.slots = slots;
+    this.#slots = slotCount(slots);
     this.systems = systemsOf(platform);
     this.#hooks = hooks;
+  }
+
+  /** How many slots it has: how many weight-1 jobs run at once. */
+  get slots(): number {
+    return this.#slots;
+  }
+
+  /** Gives it another number of slots. With fewer, what runs goes on: nothing more starts until there is room. */
+  resize(slots: number): void {
+    this.#slots = slotCount(slots);
   }
 
   fits(job: Pick<Job, "weight">): boolean {

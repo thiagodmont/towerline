@@ -1,3 +1,4 @@
+import type { ConfigView } from "./configure.ts";
 import { type Asked, type Choices, pushOf } from "./filter.ts";
 import {
   ago,
@@ -17,6 +18,7 @@ import {
 } from "./history.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
 import type { Job } from "./model.ts";
+import { KEY_VARS, type KnownTarget, LOCAL, TARGET_NAMES } from "./routing.ts";
 import { duration } from "./run.ts";
 import {
   loadText,
@@ -884,4 +886,73 @@ ${
       )}</p></section>`
 }`,
   );
+}
+
+/** Words of the CLI's, with what they quote in backticks as code. */
+function quoted(text: string): Part {
+  return text.split("`").map((piece, i) => (i % 2 === 1 ? html`<code>${piece}</code>` : piece));
+}
+
+/** How a cloud target is: the agent's words for one it has, else what becomes of it once the agent restarts. */
+function targetText(on: boolean, over: boolean, known: KnownTarget | undefined): Part {
+  if (known === undefined) return on && !over ? "On once the agent restarts" : "Not turned on";
+  const last = on || over ? "" : ". Off once the agent restarts";
+  if (known.unavailable !== undefined) return ["Can't run jobs now: ", quoted(known.unavailable), last];
+  const by =
+    known.key === undefined
+      ? ""
+      : known.key.set
+        ? html`, with the key in <code>${known.key.variable}</code>`
+        : ", with its CLI's own sign-in";
+  return ["Ready", by, known.room === undefined ? "" : `, at most ${plural(known.room, "job")} at a time`, last];
+}
+
+/**
+ * This machine's settings, each part a form the page's script sends when it is saved (`data-setting`). A refresh
+ * replaces each `data-part` alone, but a form being changed; what a save said (`role="status"`) is no part: it stays.
+ */
+export function settingsPage(view: ConfigView, known: readonly KnownTarget[], used: number): Html {
+  const { slots, targets, keys } = view;
+  const over = view.targetsOver !== null;
+  const save = html`<button name="save" class="save" aria-disabled="true">Save</button>`;
+  const row = (name: string) => {
+    const on = targets.value.includes(name);
+    const key = keys[name];
+    const usual = KEY_VARS[name];
+    return html`<li><label class="turn"><input type="checkbox" name="targets" value="${name}"${on ? html` checked` : ""}><span class="dot ${targetClass(name)}"></span>${targetName(name)}</label>
+<p class="quiet">${targetText(
+      on,
+      over,
+      known.find((t) => t.name === name),
+    )}</p>
+${
+  key === undefined
+    ? html`<p class="sub">Its token is in <code>GH_TOKEN</code> or <code>GITHUB_TOKEN</code></p>`
+    : html`<label class="key">Variable its API key is in <input name="keys.${name}" value="${key.value}" data-usual="${usual}" placeholder="${usual}" aria-describedby="targets-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`
+}</li>`;
+  };
+  return html`<div class="bar top"><h1 tabindex="-1">Settings</h1></div>
+<p class="quiet where">This machine's, for every project. Kept in <code>${view.file}</code></p>
+<div data-part="restart">${
+    view.restart
+      ? html`<p class="note">Saved, but the agent still runs with the old settings. Run <code>towerline agent restart</code>: it restarts once its jobs end. Then open this page again with <code>towerline dashboard</code>.</p>`
+      : ""
+  }</div>
+<section class="setting" aria-labelledby="slots-title"><h2 id="slots-title">Local slots</h2>
+<p class="quiet" id="slots-what">How many jobs run on this machine at once. A job of weight 2 takes two.</p>
+<div class="slots"><form data-setting="slots" data-part="slots" aria-labelledby="slots-title"><div class="stepper"><button type="button" name="fewer" data-step="-1" aria-label="One slot fewer">−</button><input name="slots" value="${slots.value}" inputmode="numeric" pattern="0*[1-9][0-9]*" title="A whole number, at least 1" required aria-labelledby="slots-title" aria-describedby="slots-what slots-said" autocomplete="off"><button type="button" name="more" data-step="1" aria-label="One slot more">+</button></div>${save}</form><p class="quiet" data-part="use">${used} of ${plural(slots.running ?? slots.value, "slot")} in use now</p></div>
+<p class="said" id="slots-said" role="status"></p></section>
+<section class="setting" aria-labelledby="targets-title"><h2 id="targets-title">Cloud targets</h2>
+<p class="quiet">Where else this machine may send jobs. A change here needs an agent restart.${
+    over ? html` The agent was started with <code>${view.targetsOver}</code>, which says its targets over these.` : ""
+  }</p>
+<form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${TARGET_NAMES.filter((name) => name !== LOCAL).map(row)}</ul>${save}<p class="quiet">Name the variable, never the key: the key itself is not kept or shown here.</p></form>
+<p class="said" id="targets-said" role="status"></p></section>
+<p class="quiet in-terminal">In a terminal: <code>towerline config set slots 3</code></p>`;
+}
+
+/** The settings, when `config.json` can't be followed: why, and nothing to change. */
+export function wrongSettingsPage(why: string): Html {
+  return html`<div class="bar top"><h1 tabindex="-1">Settings</h1></div>
+<p class="empty">${quoted(why)}. Nothing can be changed here until the file is right, and the next agent won't start on it.</p>`;
 }

@@ -11,6 +11,7 @@ import {
   StartCanceled,
   type Status,
   type Target,
+  takes,
   type Usage,
 } from "./model.ts";
 import { type KnownTarget, noTargetHere, targetsHere } from "./routing.ts";
@@ -233,6 +234,28 @@ export class Queue {
         ...(t.key === undefined ? {} : { key: t.key }),
       };
     });
+  }
+
+  /**
+   * The waiting jobs that could never start with `slots` slots here: too heavy for them, and for every other target
+   * they list. Such a job is refused when it is queued, so the slots don't go under it while it waits.
+   */
+  stranded(slots: number): Job[] {
+    const others = this.#targets.filter((t) => t !== this.local);
+    return this.#store
+      .list("queued")
+      .filter(
+        (job) =>
+          job.targets.includes(this.local.name) &&
+          job.weight > slots &&
+          !others.some((t) => job.targets.includes(t.name) && takes(t, job) && t.fits(job)),
+      );
+  }
+
+  /** Gives this machine another number of slots, now: the jobs that wait for one start if there is room. */
+  resize(slots: number): void {
+    this.local.resize(slots);
+    this.#schedule();
   }
 
   /** Why the queue won't take `request`, or nothing. */

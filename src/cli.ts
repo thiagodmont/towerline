@@ -4,6 +4,7 @@ import { forgetSignIns, signInHome } from "./boat.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, report } from "./commands.ts";
 import { readConfig } from "./config.ts";
+import { configure } from "./configure.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { keyVars } from "./keys.ts";
@@ -63,11 +64,18 @@ Usage:
                                                         canceled (or replaced) after half their usual time
   towerline dashboard [--no-open] [--no-start]          the dashboard in the browser: runs, a run's log and
                                                         timeline (its address, with its key, on stdout)
+  towerline config [--json]                             this machine's settings (config.json): its slots, its
+                                                        cloud targets, and the variables its providers' keys
+                                                        are in
+  towerline config set slots 2                          change one: slots (taken at once), targets (a list:
+                                                        github,boat; none) or keys.<provider> (a variable's
+                                                        name); targets and keys need an agent restart
+  towerline config unset <setting>                      back to its default
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
   towerline agent restart                               restart the agent once its jobs end (new runs wait for
-                                                        it): after a change to config.json, for instance
+                                                        it): after a change to its cloud targets, for instance
   towerline agent install | uninstall                   start the agent with your session, or stop (macOS)
   towerline menu [--stop]                               Towerline's icon in the menu bar: what runs and waits,
                                                         each job's log, cancel (macOS)
@@ -98,6 +106,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   }
   if (first === "history" || first === "stats" || first === "signals") return report(first, args.slice(1), io, sys);
   if (first === "dashboard") return dashboard(args.slice(1), io, sys);
+  if (first === "config") return configure(args.slice(1), io, sys);
   if (first === "agent") return agent(args.slice(1), io, sys);
   if (first === "menu") return menu(args.slice(1), io, sys);
   io.err(`towerline: unknown command \`${first}\`: see \`towerline --help\`\n`);
@@ -172,6 +181,12 @@ export async function cloudTargets(
   return targets;
 }
 
+/** Where the cloud targets' names come from (`cloudTargets`), as the agent says it (`AgentInfo.targetsFrom`). */
+function targetsFrom(env: System["env"], dir: string): string {
+  if (env.TOWERLINE_TARGETS !== undefined) return "TOWERLINE_TARGETS";
+  return readConfig(paths(dir)).targets === undefined ? "default" : paths(dir).config;
+}
+
 /**
  * `towerline agent`: serves the queue until this process is asked to stop, or the agent leaves (`Leaving`): exit code
  * 75 then when it is to be started again, so its launchd service is.
@@ -185,6 +200,7 @@ async function serve(dir: string, io: Io, sys: System): Promise<number> {
     running = startAgent({
       dir,
       targets,
+      targetsFrom: targetsFrom(sys.env, dir),
       launchd: sys.env[LAUNCHD_ENV] === "1",
       // The watched branches' new commits run as a `towerline run --detach` of this program.
       branches: { self: sys.self, env: sys.env },
@@ -235,18 +251,18 @@ async function restart(dir: string, io: Io, sys: System): Promise<number> {
 }
 
 /** Where the agent's slot count came from, in words, with how to change it. */
-function slotsFrom(info: AgentInfo, config: string): string {
+function slotsFrom(info: AgentInfo): string {
   if (info.slotsFrom === undefined) return "not said by this agent (it is from before config.json: restart it)";
-  if (info.slotsFrom === "default") return `the default (set "slots" in ${config}, then restart the agent)`;
+  if (info.slotsFrom === "default") return "the default (`towerline config set slots 2` changes it)";
   if (info.slotsFrom === "option") return "given when the agent started";
-  return `from ${info.slotsFrom} (read when the agent started)`;
+  return `from ${info.slotsFrom}`;
 }
 
 /**
  * The agent's cloud targets, a line each: ready, and with what sign-in, or why it can't run jobs and what to do. Then
  * those Towerline has that this machine didn't turn on. Nothing for an agent that doesn't say its targets.
  */
-function targetsText(info: AgentInfo, config: string, env: System["env"]): string {
+function targetsText(info: AgentInfo, env: System["env"]): string {
   if (info.targets === undefined) return "";
   const cloud = keysHere(info.targets, env, info.launchd === true).filter((t) => t.name !== LOCAL);
   const lines = cloud.map((t) => {
@@ -257,9 +273,11 @@ function targetsText(info: AgentInfo, config: string, env: System["env"]): strin
   });
   const off = TARGET_NAMES.filter((name) => name !== LOCAL && !cloud.some((t) => t.name === name));
   if (off.length > 0) {
-    lines.push(
-      `not turned on: ${off.join(", ")} (name it in "targets" in ${config}, or TOWERLINE_TARGETS, then restart the agent)\n`,
-    );
+    const how =
+      info.targetsFrom === "TOWERLINE_TARGETS"
+        ? "the agent was started with TOWERLINE_TARGETS, which names those that are"
+        : "`towerline config set targets` takes the whole list of those to turn on, then restart the agent";
+    lines.push(`not turned on: ${off.join(", ")} (${how})\n`);
   }
   return lines.join("");
 }
@@ -307,8 +325,8 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
     io.out(
       `running: pid ${info.pid}, Towerline ${info.version} (API v${info.api}), ${info.running} running, ` +
         `${info.queued} waiting, ${info.slots} slot${info.slots === 1 ? "" : "s"}\n` +
-        `slots: ${slotsFrom(info, paths(dir).config)}\n` +
-        targetsText(info, paths(dir).config, sys.env) +
+        `slots: ${slotsFrom(info)}\n` +
+        targetsText(info, sys.env) +
         `socket: ${socket}\n`,
     );
     const version = versionText(info);

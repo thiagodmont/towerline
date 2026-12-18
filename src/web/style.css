@@ -1124,6 +1124,172 @@ details ul {
   font-size: 18px;
 }
 
+/* The settings: each a part with its own Save, what a save said under it. */
+.setting {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 3px solid var(--ink);
+}
+
+.setting h2 {
+  margin-bottom: 4px;
+}
+
+.setting form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.setting input:not([type="checkbox"]),
+.setting button {
+  height: 48px;
+  padding: 0 12px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  font:
+    700 16px / 1.2 Archivo,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.setting button {
+  cursor: pointer;
+}
+
+.setting input[aria-invalid] {
+  border-color: var(--fail);
+}
+
+.where {
+  margin-top: 8px;
+}
+
+.slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.slots form {
+  margin: 0;
+}
+
+.stepper {
+  display: flex;
+}
+
+.stepper button {
+  width: 48px;
+  font-size: 20px;
+}
+
+.setting .stepper input {
+  width: 72px;
+  border-right: 0;
+  border-left: 0;
+  font-size: 20px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.setting .save {
+  padding: 0 24px;
+  color: var(--paper);
+  background: var(--ink);
+}
+
+.setting .save[aria-disabled="true"] {
+  border-color: var(--quiet);
+  color: var(--quiet);
+  background: var(--wash);
+  cursor: default;
+}
+
+.targets {
+  width: 100%;
+}
+
+.targets li {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) 300px;
+  gap: 10px 32px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.turn {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.turn .dot {
+  margin-right: 0;
+}
+
+.turn input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.key {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.setting .key input {
+  width: 100%;
+  font-family: "Overpass Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 500;
+}
+
+.note {
+  margin-top: 20px;
+  padding: 12px 16px;
+  font-weight: 600;
+  color: #111111;
+  background: var(--signal);
+}
+
+.said {
+  max-width: 90ch;
+  margin-top: 16px;
+  padding: 12px 16px;
+  font-weight: 600;
+  background: var(--wash);
+}
+
+/* Kept in the page while it says nothing: what comes in it is then read out. */
+.said:empty {
+  margin: 0;
+  padding: 0;
+}
+
+.said.refused {
+  color: #ffffff;
+  background: var(--fail);
+}
+
+.in-terminal {
+  margin-top: 40px;
+}
+
 /* A running job on its own row, its meter and times under it. */
 @media (max-width: 1100px) {
   .branch li {
@@ -1159,7 +1325,8 @@ details ul {
   }
   header nav {
     order: 3;
-    gap: 20px;
+    flex-wrap: wrap;
+    gap: 0 16px;
     width: 100%;
   }
   header nav a {
@@ -1178,6 +1345,10 @@ details ul {
   }
   .bar .right {
     margin-left: 0;
+  }
+  .targets li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
   }
   /* The line on the left, what runs on its branches first, then what waits. */
   .now,
