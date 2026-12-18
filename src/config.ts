@@ -4,7 +4,7 @@ import { GITHUB, KEY_VARS, LOCAL, TARGET_NAMES } from "./routing.ts";
 
 /** This machine's settings, from `config.json` in Towerline's folder, and where each came from. */
 export interface Config {
-  /** The local target's slots: how many weight-1 jobs run here at once. */
+  /** The local target's slots: how many weight-1 jobs run here at once. With 0, this machine only routes (`role.ts`). */
   slots: number;
   /** Where `slots` came from: the config file's path, or "default". */
   slotsFrom: string;
@@ -69,8 +69,8 @@ function checked(value: unknown, p: Paths): Config {
     ...(keys === undefined ? {} : { keys: { ...(keys as Record<string, string>) } }),
   };
   if (slots === undefined) return { ...DEFAULTS, ...named };
-  if (typeof slots !== "number" || !Number.isInteger(slots) || slots < 1) {
-    throw new Error(`\`${p.config}\`: \`slots\` is a whole number, at least 1`);
+  if (typeof slots !== "number" || !Number.isInteger(slots) || slots < 0) {
+    throw new Error(`\`${p.config}\`: \`slots\` is a whole number, 0 or more`);
   }
   return { slots, slotsFrom: p.config, ...named };
 }

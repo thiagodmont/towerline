@@ -18,6 +18,7 @@ import {
 } from "./history.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
 import type { Job } from "./model.ts";
+import { roleText } from "./role.ts";
 import { KEY_VARS, type KnownTarget, LOCAL, TARGET_NAMES } from "./routing.ts";
 import { duration } from "./run.ts";
 import {
@@ -366,7 +367,7 @@ function endedText(total: number, history: HistoryView, pushes: number, job: Run
 /** What runs and waits, as the line it is: those that wait on it, in their order, and a branch for each target. */
 function nowPart(ls: LsView, asked: boolean, since: string, now: number): Html {
   const waiting = ls.targets.flatMap((t) => t.queued);
-  const used = ls.targets.filter((t) => t.running.length > 0 || t.slots !== null);
+  const used = ls.targets.filter((t) => t.running.length > 0 || (t.slots ?? 0) > 0);
   if (waiting.length === 0 && ls.targets.every((t) => t.running.length === 0)) {
     const slots = ls.targets.filter((t) => t.slots !== null).map((t) => `${targetName(t.name)}: ${slotsText(t)}`);
     return html`<section class="idle"><h2>Now</h2><span>${
@@ -390,7 +391,9 @@ function nowPart(ls: LsView, asked: boolean, since: string, now: number): Html {
 }
 
 function slotsText(t: LsTarget): string {
-  return t.slots === null ? `${t.running.length} running` : `${t.used} of ${t.slots} slots in use`;
+  if (t.slots === null) return `${t.running.length} running`;
+  if (t.slots === 0) return t.running.length === 0 ? "no slots" : `${t.running.length} running, no slots`;
+  return `${t.used} of ${t.slots} slots in use`;
 }
 
 /** What a waiting job waits for, and about when it starts. */
@@ -939,8 +942,9 @@ ${
       : ""
   }</div>
 <section class="setting" aria-labelledby="slots-title"><h2 id="slots-title">Local slots</h2>
-<p class="quiet" id="slots-what">How many jobs run on this machine at once. A job of weight 2 takes two.</p>
-<div class="slots"><form data-setting="slots" data-part="slots" aria-labelledby="slots-title"><div class="stepper"><button type="button" name="fewer" data-step="-1" aria-label="One slot fewer">−</button><input name="slots" value="${slots.value}" inputmode="numeric" pattern="0*[1-9][0-9]*" title="A whole number, at least 1" required aria-labelledby="slots-title" aria-describedby="slots-what slots-said" autocomplete="off"><button type="button" name="more" data-step="1" aria-label="One slot more">+</button></div>${save}</form><p class="quiet" data-part="use">${used} of ${plural(slots.running ?? slots.value, "slot")} in use now</p></div>
+<p class="quiet" id="slots-what">How many jobs run on this machine at once. A job of weight 2 takes two. With 0, it only sends jobs elsewhere.</p>
+<p class="quiet" data-part="role">Now: ${roleText(view.role)}</p>
+<div class="slots"><form data-setting="slots" data-part="slots" aria-labelledby="slots-title"><div class="stepper"><button type="button" name="fewer" data-step="-1" aria-label="One slot fewer">−</button><input name="slots" value="${slots.value}" inputmode="numeric" pattern="[0-9]+" title="A whole number, 0 or more" required aria-labelledby="slots-title" aria-describedby="slots-what slots-said" autocomplete="off"><button type="button" name="more" data-step="1" aria-label="One slot more">+</button></div>${save}</form><p class="quiet" data-part="use">${slotsUsed(used, slots.running ?? slots.value)}</p></div>
 <p class="said" id="slots-said" role="status"></p></section>
 <section class="setting" aria-labelledby="targets-title"><h2 id="targets-title">Cloud targets</h2>
 <p class="quiet">Where else this machine may send jobs. A change here needs an agent restart.${
@@ -949,6 +953,12 @@ ${
 <form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${TARGET_NAMES.filter((name) => name !== LOCAL).map(row)}</ul>${save}<p class="quiet">Name the variable, never the key: the key itself is not kept or shown here.</p></form>
 <p class="said" id="targets-said" role="status"></p></section>
 <p class="quiet in-terminal">In a terminal: <code>towerline config set slots 3</code></p>`;
+}
+
+/** How many of this machine's slots are in use: with none, what still runs from when it had some. */
+function slotsUsed(used: number, slots: number): string {
+  if (slots > 0) return `${used} of ${plural(slots, "slot")} in use now`;
+  return used === 0 ? "Nothing runs here" : "What ran here goes on to its end";
 }
 
 /** The settings, when `config.json` can't be followed: why, and nothing to change. */

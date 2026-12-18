@@ -372,9 +372,20 @@ async function save(form) {
   }
 }
 
+/** What the slots asked for would make of this machine, when that isn't what it is: said before it is saved. */
+function roleChange(form) {
+  const { slots } = form.elements;
+  if (slots === undefined || !/^[0-9]+$/.test(slots.value.trim())) return "";
+  const [before, after] = [Number(slots.defaultValue) > 0, Number(slots.value) > 0];
+  if (before === after) return "";
+  return after
+    ? "Once saved, this machine runs jobs itself again."
+    : "Once saved, this machine runs no jobs itself: they go to their other targets, and one with no other is refused. What runs here goes on to its end.";
+}
+
 /** A setting's form as it is being changed: what its last save said is over. */
 function edited(form) {
-  saySaved(form, "");
+  saySaved(form, roleChange(form));
   savable(form);
 }
 view.addEventListener("input", (event) => {
@@ -386,7 +397,7 @@ view.addEventListener("click", (event) => {
   if (step === null) return;
   const { slots } = step.form.elements;
   const from = /^[0-9]+$/.test(slots.value.trim()) ? Number(slots.value) : Number(slots.defaultValue);
-  slots.value = String(Math.max(1, from + Number(step.dataset.step)));
+  slots.value = String(Math.max(0, from + Number(step.dataset.step)));
   edited(step.form);
 });
 

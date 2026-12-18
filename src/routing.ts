@@ -352,13 +352,14 @@ export function keysHere(
 
 /**
  * What a run says of a job's targets that can't run jobs now, while another takes it: it goes on there, and why not
- * on the one its settings list. (One this machine didn't turn on isn't said: it was never to run there.)
+ * on the one its settings list. (One this machine didn't turn on isn't said: it was never to run there. Nor is a
+ * machine with no slots, which runs no job by its own settings.)
  */
 export function awayNotes(asked: readonly string[], known: readonly KnownTarget[]): string[] {
   const here = asked.flatMap((name) => known.find((k) => k.name === name) ?? []);
   if (here.every((k) => k.unavailable !== undefined)) return [];
   return here.flatMap((k) =>
-    k.unavailable === undefined
+    k.unavailable === undefined || k.name === LOCAL
       ? []
       : [`warning: \`${k.name}\` is passed over: it can't run jobs now: ${k.unavailable}`],
   );
@@ -384,9 +385,15 @@ export function placementProblem(
   if (missing !== undefined) {
     return `${key}: no target is called \`${missing}\` (there are: ${known.map((k) => k.name).join(", ")})`;
   }
-  // None of them can run jobs now: the first says why.
+  // None of them can run jobs now: the first says why, one elsewhere before a machine that runs none by its settings.
   const away = targets.map((name) => known.find((k) => k.name === name)?.unavailable);
-  if (away.every((why) => why !== undefined)) return `${key}: \`${targets[0]}\` can't run jobs now: ${away[0]}`;
+  if (away.every((why) => why !== undefined)) {
+    const first = Math.max(
+      0,
+      targets.findIndex((name) => name !== LOCAL),
+    );
+    return `${key}: \`${targets[first]}\` can't run jobs now: ${away[first]}`;
+  }
   // Of those that can: one takes it.
   const able = targets.filter((_, i) => away[i] === undefined);
   const room = able.map((name) => known.find((k) => k.name === name)?.slots);

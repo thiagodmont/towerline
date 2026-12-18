@@ -12,6 +12,7 @@ import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
+import { roleOf } from "./role.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
@@ -280,6 +281,7 @@ export function startAgent({
         version: VERSION,
         pid: process.pid,
         startedAt,
+        role: roleOf(queue.local.slots),
         slots: queue.local.slots,
         slotsFrom,
         ...(targetsFrom === undefined ? {} : { targetsFrom }),
@@ -302,7 +304,7 @@ export function startAgent({
         if (stranded !== undefined) {
           throw new Stranded(
             `job \`${stranded.id}\` (${stranded.project} ${stranded.name})${more.length === 0 ? "" : ` and ${more.length} more`} ` +
-              `waits for ${stranded.weight} slots: it would never start with ${next.slots}. Cancel it, or let it run first`,
+              `waits for ${stranded.weight} slot${stranded.weight === 1 ? "" : "s"}: it would never start with ${next.slots}. Cancel it, or let it run first`,
           );
         }
       }

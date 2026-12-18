@@ -1,5 +1,6 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
 import { type Job, type JobRequest, type JobState, lockList, type Steps, type Usage } from "./model.ts";
+import type { Role } from "./role.ts";
 import type { KnownTarget } from "./routing.ts";
 import { DISPATCHER } from "./settings.ts";
 
@@ -15,6 +16,8 @@ export interface AgentInfo {
   version: string;
   pid: number;
   startedAt: number;
+  /** Whether this machine routes jobs, and runs them. An agent before 0.17.0 doesn't say. */
+  role?: Role;
   /** The local target's slots. */
   slots: number;
   /**

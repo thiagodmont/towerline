@@ -74,9 +74,9 @@ describe("the configuration", () => {
       ["[2]", 'is a JSON object, such as {"slots": 2}'],
       ["null", 'is a JSON object, such as {"slots": 2}'],
       ['{"slot": 2}', "has a setting Towerline doesn't know: `slot`"],
-      ['{"slots": 0}', "`slots` is a whole number, at least 1"],
-      ['{"slots": 1.5}', "`slots` is a whole number, at least 1"],
-      ['{"slots": "2"}', "`slots` is a whole number, at least 1"],
+      ['{"slots": -1}', "`slots` is a whole number, 0 or more"],
+      ['{"slots": 1.5}', "`slots` is a whole number, 0 or more"],
+      ['{"slots": "2"}', "`slots` is a whole number, 0 or more"],
       ['{"targets": "github"}', "`targets` is a list of target names"],
       ['{"targets": ["github", "github"]}', "`targets` is a list of target names, each once"],
       ['{"targets": ["Git Hub"]}', "`targets` is a list of target names"],
@@ -130,7 +130,7 @@ describe("a change to the configuration", () => {
     write('{"slots": 2}');
     const cases: [unknown, string][] = [
       [5, "a change is a JSON object"],
-      [{ slots: 0 }, "`slots` is a whole number, at least 1"],
+      [{ slots: -1 }, "`slots` is a whole number, 0 or more"],
       [{ slot: 2 }, "a setting Towerline doesn't know: `slot`"],
       [{ targets: "github" }, "`targets` is a list of target names"],
       [{ targets: ["mars"] }, "no cloud target is called `mars` (github, instabox, boat)"],

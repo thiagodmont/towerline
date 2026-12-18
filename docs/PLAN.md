@@ -39,6 +39,8 @@ The fix is a queue: a heavy run waits its turn instead of colliding.
 - **Lock**: a name for something two jobs can't use at once, such as a port or a database (`towerline run --lock`).
   A job runs only when no running job holds any lock it names.
 - **Agent**: the one process on a machine that owns the queue (`towerline agent`).
+- **Router**, **runner**: what a machine is to Towerline. A router decides where each job goes; a runner runs some of
+  them. One computer is both unless its settings say otherwise (› Router and runner).
 
 ## Job states
 
@@ -67,10 +69,10 @@ why: whether anything ran there is unknown, so it is never asked again.
   process ends. A second agent finds it held and leaves, without failing (so launchd doesn't restart it).
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.
 - This machine's settings are in `config.json` in that folder, read when the agent starts (by hand, on demand or by
-  launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file), and `"targets": ["github",
-  "instabox"]` names its cloud targets (`TOWERLINE_TARGETS` first, `github` when neither says). A file the agent can't follow (not
-  JSON, a setting it doesn't know, a wrong value) and it doesn't start, saying why. `towerline agent status` says where
-  the count came from.
+  launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file; with 0 it only routes), and
+  `"targets": ["github", "instabox"]` names its cloud targets (`TOWERLINE_TARGETS` first, `github` when neither says).
+  A file the agent can't follow (not JSON, a setting it doesn't know, a wrong value) and it doesn't start, saying why.
+  `towerline agent status` says where the count came from.
 - **Changing them** (TOW-45): `towerline config set` and the dashboard's Settings page make one change the same way. The
   agent that runs makes it (`POST /v1/config`); with none, or one from before it, the CLI does. The whole file is
   checked as the agent reads it, then put in place in one step; one that is wrong already is never written over. The
@@ -133,6 +135,58 @@ A run that goes away instead, without reporting, leaves its job `lost`, as ever:
 
 The `queued` event carries a token that only the job's run gets: the end report must carry it, so no other client
 can end the job. A job is ended this way by its own run only; canceling one is another request (`towerline cancel`).
+
+## Router and runner
+
+Towerline does two things on a machine: it decides where each job goes, and it runs some of them. They are two roles of
+one program (TOW-47), and a machine has one or both:
+
+- **Router**: has the queue, gives each job a target, has the cloud targets and their keys, posts the statuses.
+- **Runner**: offers its slots, and runs the jobs it takes from its router.
+
+No machine is elected. Its settings say what it is, so it is the same after a restart, and two machines never both think
+they decide for the other:
+
+| Machine                                      | `config.json`                    | Routes         | Runs jobs |
+| -------------------------------------------- | -------------------------------- | -------------- | --------- |
+| one computer (the default)                   | nothing to say                   | yes, its own   | yes       |
+| a router only (in the cloud, a small server) | `"slots": 0`                     | yes            | no        |
+| a runner only (a second computer, a phone)   | `"router": "https://…"` (TOW-41) | no: it has one | yes       |
+
+- **The slots say whether a router runs jobs**: 0, or more. A runner needs at least one: `router` with `"slots": 0` is
+  refused, since such a machine would do nothing.
+- **A runner has one router, and is no one's router**: no chains. It connects, and asks for a job when it has room; the
+  router never reaches into it, and never changes its settings.
+- **A computer's own runs stay its own.** `towerline run` in a terminal takes a slot of that computer through its own
+  agent, with its router out of reach too. Its router gets the slots left.
+- **A push goes to the router**, which spreads its jobs. Out of reach, they go to the computer's own queue, and the push
+  says so: a push never goes unchecked. A commit's job the router finds already run or running elsewhere isn't run again.
+- **`local` is the machine the run was asked for on; `machine` is any other runner.** So `[local, machine, boat]` reads
+  the same whichever machine is the router. For a run no one asked for (a watched branch), `local` is the router itself.
+- **The router's settings are the router's**: cloud targets, keys and `watch:` count there only. A runner that has some
+  keeps them for its own queue, and `towerline config` says its router doesn't use them.
+
+### `slots: 0`
+
+- A job for `local` only is refused as it is queued, saying this machine runs no jobs itself: it would wait forever. With
+  other targets, `local` is passed over, with no warning: it is this machine's own setting. A command (`towerline run --
+  <command>`, a `run:` job) is refused whatever else it lists, since it runs only where its run is.
+- Going to 0 is a change of slots like another: taken at once, what runs goes on to its end, and it is refused while a
+  job waits that only `local` can run.
+
+### Where it is said and set
+
+- `towerline config` and the dashboard's Settings page say the role in words (`router only: it decides where jobs go,
+  and runs none itself`) and the settings that make it; `towerline agent status` too, and their `--json` as `role`:
+  `{"router": true, "runner": true}`.
+- The role said is the one now: by the slots the agent runs with, or the file's when none runs.
+- The Settings page says what a change of role does before it is saved. `towerline jobs` says "runs elsewhere" of what
+  a router only sends away, and `towerline ls`, the dashboard and the menu bar say it has no slots.
+
+### What comes when
+
+TOW-47: the roles, `slots: 0`, and saying the role everywhere. TOW-41: the `router` setting together with the connection
+it names, and what is said of it above. A setting the agent takes and doesn't follow would be worse than none.
 
 ## Local jobs run where they were asked for
 
@@ -966,9 +1020,9 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, with the
   runs it counts, by branch and time, each leading to its page, and the `towerline history` command), then those that
   didn't.
-- **Settings**: `towerline config` as a page: the slots, the cloud targets with how each is, and the variable each
-  provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its own, and says under
-  it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard
+- **Settings**: `towerline config` as a page: this machine's role, the slots, the cloud targets with how each is, and
+  the variable each provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its
+  own, and says under it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard
   is the agent's, and would go with it; it says the command.
 - **Later**, with cloud targets: what they cost, by target and project, and what a job would cost there.
 

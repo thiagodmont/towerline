@@ -242,7 +242,12 @@ export function lsText(view: LsView, now: number): string {
   if (view.agent === null) return "no agent runs: nothing runs or waits\n";
   const lines: string[] = [];
   for (const t of view.targets) {
-    const slots = t.slots === null ? "" : `: ${t.used} of ${t.slots} slot${t.slots === 1 ? "" : "s"} in use`;
+    const slots =
+      t.slots === null
+        ? ""
+        : t.slots === 0
+          ? ": no slots"
+          : `: ${t.used} of ${t.slots} slot${t.slots === 1 ? "" : "s"} in use`;
     lines.push(`${t.name}${slots}`);
     const rows = [...t.running, ...t.queued];
     if (rows.length === 0) lines.push("  nothing runs or waits");

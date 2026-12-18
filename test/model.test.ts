@@ -70,8 +70,24 @@ describe("the local target", () => {
     expect(new LocalTarget({ slots: 4 }).slots).toBe(4);
   });
 
-  it("refuses a number of slots that isn't a whole number, at least 1", () => {
-    for (const slots of [0, -1, 1.5, Number.NaN]) expect(() => new LocalTarget({ slots })).toThrow(RangeError);
+  it("refuses a number of slots that isn't a whole number, 0 or more", () => {
+    for (const slots of [-1, 1.5, Number.NaN]) expect(() => new LocalTarget({ slots })).toThrow(RangeError);
+  });
+
+  it("with no slots, leaves it to a workflow job's other target to say why none takes it", () => {
+    const local = new LocalTarget({ slots: 0 });
+    const cloud = { name: "cloud", runsJobs: true, fits: () => true, unavailable: () => "no sign-in" } as never;
+    const job = { project: "p", name: "n", command: ["true"], weight: 1, targets: ["local", "cloud"] };
+    const steps = { spec: {}, runsOn: ["ubuntu-latest"] } as never;
+    expect(invalid({ ...job, steps }, [local, cloud])).toBe("`cloud` doesn't take it: no sign-in");
+    expect(invalid(job, [local, cloud])).toContain("`local` doesn't take it: this machine runs no jobs itself");
+  });
+
+  it("takes no job with no slots, saying how it gets one, and takes them again with some", () => {
+    const local = new LocalTarget({ slots: 0 });
+    expect(local.unavailable()).toContain("runs no jobs itself: it has 0 slots (`towerline config set slots 1`");
+    local.resize(1);
+    expect(local.unavailable()).toBeUndefined();
   });
 
   it("fits a job no heavier than its slots, and has room while the running jobs leave enough", () => {
