@@ -116,6 +116,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
     <Folder name="checkouts" />
     <Folder name="mirrors" />
     <Folder name="runs" />
+    <Folder name="pushed" />
     <Folder name="boat" />
   </Folder>
 </Files>
@@ -133,6 +134,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `watched.json` | The heads of watched branches the agent has seen (`watch:`). |
 | `mirrors/` | Bare repositories a job's commit is sent from (`instabox`, `boat`, `machine`), one per repository URL. |
 | `runs/` | On a runner (`router`): a folder for each job it runs for its router, deleted when the job ends. |
+| `pushed/` | On a router: its own clones, with no files checked out, of the repositories your other machines push (`machines add --may-push`), one per repository URL. |
 | `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
 | `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. |
 | `machines.json` | On a router: the machines that may connect, each key only as a hash. |

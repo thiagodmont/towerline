@@ -58,6 +58,8 @@ export interface Paths {
   machines: string;
   /** The folders of the jobs a runner runs for its router, one each, for as long as it runs. */
   runs: string;
+  /** On a router: its clones of what its runners push (`Pushes`). */
+  pushed: string;
   /** What a runner keeps of its router: its address, its certificate and this machine's key there. */
   router: string;
 }
@@ -82,6 +84,7 @@ export function paths(dir: string): Paths {
     certificate: join(dir, "certificate.pem"),
     machines: join(dir, "machines.json"),
     runs: join(dir, "runs"),
+    pushed: join(dir, "pushed"),
     router: join(dir, "router.json"),
   };
 }

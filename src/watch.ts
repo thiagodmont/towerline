@@ -169,7 +169,8 @@ export class Watcher {
         continue;
       }
       keep();
-      this.#say(`${at}: queued the set ${set} (${ran.out.trim()})`);
+      // Its first job's id, or the router it went to (`handOver`).
+      this.#say(`${at}: queued the set ${set} (${ran.out.trim() || lastLine(ran.err)})`);
     }
   }
 
@@ -205,12 +206,12 @@ function writeSeen(file: string, seen: Record<string, string>): void {
   renameSync(next, file);
 }
 
-function lastLine(text: string): string {
+export function lastLine(text: string): string {
   return text.trim().split("\n").at(-1) ?? "";
 }
 
 /** Runs `command` in `cwd`, without git's variables for one repository, stopped after `START_MS`. */
-async function startCommand(
+export async function startCommand(
   command: readonly string[],
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,

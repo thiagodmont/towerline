@@ -870,6 +870,7 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
 | `machines[].system`, `arch`, `version` | string or `null` | `macos` or `linux`, `arm64` or `x64`, and its Towerline version. |
 | `machines[].slots`, `used` | number or `null` | Its slots, and those in use (`null` when it isn't connected). |
 | `machines[].running[]` | array | The jobs it runs: `project` and `name`. |
+| `machines[].mayPush` | boolean or `null` | Whether what is pushed from it runs on the router. `null` for the router itself, or when a runner hasn't heard yet. |
 
 ```json title="docs/samples/machines.json"
 {
@@ -886,7 +887,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "version": "0.18.0",
       "slots": 2,
       "used": 1,
-      "running": [{ "project": "web", "name": "e2e" }]
+      "running": [{ "project": "web", "name": "e2e" }],
+      "mayPush": null
     },
     {
       "name": "old-mac",
@@ -899,7 +901,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "version": "0.18.0",
       "slots": 2,
       "used": null,
-      "running": []
+      "running": [],
+      "mayPush": true
     },
     {
       "name": "phone",
@@ -912,7 +915,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "version": "0.17.0",
       "slots": 1,
       "used": 0,
-      "running": []
+      "running": [],
+      "mayPush": false
     }
   ]
 }

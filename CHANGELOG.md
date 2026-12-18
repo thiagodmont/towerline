@@ -13,6 +13,9 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Your machines connect to each other.** On one, `towerline config set listen <its address>`, then `towerline
   machines add phone` prints a line to run on the other, which works once, for 15 minutes. The other connects, and opens
   no port of its own. Only TLS, with a certificate the first one makes and the other checks before it sends anything.
+- **Push from a laptop, and your router runs the checks.** `towerline machines add laptop --may-push` lets what that machine
+  pushes run on this one's queue, over all its machines and clouds. Off by default: it lets that machine choose what runs
+  here. When the router can't be reached, the checks run on the laptop as before, and the push says so.
 - **`towerline agent install` works on Linux**, as a systemd service of your user: the agent starts with the machine, with
   nobody signed in, and comes back after a crash or an upgrade. `agent status --json` says which service as `service`.
 - **The agent's service finds your tools.** On a Mac too, it keeps the `PATH` of the shell you run `towerline agent install`

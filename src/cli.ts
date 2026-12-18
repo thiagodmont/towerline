@@ -81,6 +81,7 @@ Usage:
                                                         runners, and what each does
   towerline machines add <name>                         a line for another machine to join this one with, good
                                                         once, for 15 minutes
+  towerline machines add <name> --may-push              the same, for one whose pushes run on this machine too
   towerline machines remove <name>                      that machine may connect no more
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)

@@ -270,11 +270,13 @@ Every machine that shares this one's queue: which is the router, which are runne
 
 ```sh
 towerline machines [--json]
-towerline machines add <name>
+towerline machines add <name> [--may-push]
 towerline machines remove <name>
 ```
 
 `add` prints the command to run on the other machine. The line in it works once, for 15 minutes. This machine must listen first (`towerline config set listen`). `remove` ends that machine's key: it can't connect again until you add it again.
+
+With `--may-push`, what you push from that machine runs on this one's queue. It lets that machine choose what runs on this one, on its other runners and on its clouds: see [Push from another machine](/docs/targets/machine#push-from-another-machine). To change it later, remove the machine and add it again.
 
 ```sh
 towerline machines add phone

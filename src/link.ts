@@ -4,6 +4,7 @@ import { connect } from "node:tls";
 import { fingerprintOf } from "./certificate.ts";
 import type { Answer, Ask, GivenJob } from "./machine.ts";
 import { type About, MACHINE_NAME, parseAbout } from "./machines.ts";
+import type { Push } from "./pushes.ts";
 import { HOLD_MS, type RouterSays, RUNNER_API } from "./runners.ts";
 import type { RouterSide } from "./worker.ts";
 
@@ -95,6 +96,8 @@ function ask(
 
 /** How long the router has to answer a report. */
 const REPORT_WAIT_MS = 10_000;
+/** How long the router has to take a push: what pushes waits for it. */
+export const PUSH_WAIT_MS = 5_000;
 /** How long a job's commit has to come: a whole repository, over a slow network. */
 const BUNDLE_WAIT_MS = 10 * 60_000;
 
@@ -120,6 +123,21 @@ export function routerSide(router: RouterFile): RouterSide {
       await Bun.write(to, res);
     },
   };
+}
+
+/** What an answer says: nothing, when it isn't JSON. */
+async function saidIn(res: Response): Promise<{ name?: unknown; key?: unknown; error?: unknown }> {
+  return Object(await res.json().catch(() => undefined));
+}
+
+/** Asks the router to run what was pushed. Throws, saying why, when it didn't take it. */
+export async function pushTo(router: RouterFile, push: Push, signal: AbortSignal): Promise<void> {
+  const res = await ask(router, "/push", push, signal, router.key).catch((error: Error) => {
+    throw new Error(signal.aborted ? "it doesn't answer" : reason(error));
+  });
+  if (res.status === 202) return;
+  const { error } = await saidIn(res);
+  throw new Error(String(error ?? `it answered ${res.status}`).slice(0, 200));
 }
 
 /**
@@ -150,7 +168,7 @@ export async function join(line: string, about: About, timeoutMs = 10_000): Prom
   if (res.status === 401) {
     throw new Error("the router doesn't take this line any more: it works once, for 15 minutes. Make another there");
   }
-  const said = (await res.json().catch(() => ({}))) as { name?: unknown; key?: unknown; error?: unknown };
+  const said = await saidIn(res);
   if (!res.ok) throw new Error(`the router refused: ${String(said.error ?? res.status).slice(0, 200)}`);
   if (typeof said.name !== "string" || !MACHINE_NAME.test(said.name) || !/^[0-9a-f]{64}$/.test(String(said.key))) {
     throw new Error("the router's answer isn't one this Towerline knows: are both the same version?");
@@ -176,6 +194,8 @@ export interface LinkState {
   why?: string;
   /** What the router last said of itself, and when. */
   router?: RouterSays;
+  /** Whether the router runs what this machine pushes, as it last said. */
+  mayPush?: boolean;
   seenAt: number | null;
 }
 
@@ -267,9 +287,10 @@ export class Link {
     try {
       const res = await ask(this.#router, "/next", { ...JSON.parse(held.said), wait }, signal, this.#router.key);
       if (res.status === 401) return "it doesn't know this machine any more (removed there?): join it again";
-      const { router, job } = (await res.json()) as {
+      const { router, job, mayPush } = (await res.json()) as {
         router?: { name?: unknown; about?: unknown };
         job?: GivenJob;
+        mayPush?: unknown;
       };
       const about = parseAbout(router?.about);
       if (!res.ok || typeof about === "string" || !MACHINE_NAME.test(String(router?.name))) {
@@ -277,7 +298,7 @@ export class Link {
       }
       const name = String(router?.name);
       if (!this.#state.connected) this.#say(`connected to the router ${name}, at ${this.#router.address}`);
-      this.#state = { connected: true, router: { name, about }, seenAt: Date.now() };
+      this.#state = { connected: true, router: { name, about }, mayPush: mayPush === true, seenAt: Date.now() };
       if (job !== undefined) this.#work.take(job);
       return undefined;
     } catch (error) {

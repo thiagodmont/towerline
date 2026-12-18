@@ -944,7 +944,7 @@ The line may stay in a shell's history: once used, or after 15 minutes, it opens
 ```
 NAME        ROLE               SYSTEM       VERSION  SLOTS   NOW
 mac (here)  router and runner  macos arm64  0.18.0   1 of 2  web › e2e
-old-mac     runner             macos x64    0.18.0   2       not connected, last seen 3 h ago
+old-mac     runner, may push   macos x64    0.18.0   2       not connected, last seen 3 h ago
 phone       runner             linux arm64  0.17.0   0 of 1  idle; gets no job: upgrade it to 0.18.0
 ```
 
@@ -981,7 +981,8 @@ has it, a phone needn't. Without it, a runner's push goes to its own queue, as b
   it has it. Without it the path answers as one that isn't there. `towerline machines` says who may.
 - **When the router can't take it** (not connected, no answer within 5 seconds, or a no), the runner queues it itself and
   says why. The push never waits on a router asleep.
-- **A watched branch** the runner pushed isn't run again by the runner: it keeps the commits its router took.
+- **A watched branch** the runner pushed isn't run again by the runner: its agent knows the commits its router took,
+  for as long as it runs.
 - **Where it went is said** at the push, with the router's name: its jobs are in the router's `ls`, history and logs.
 
 **A limit**: an answer lost after the router took the push has the runner queue it too, so it runs twice, with the same

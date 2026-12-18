@@ -223,7 +223,7 @@ describe("the list of machines", () => {
       [
         "NAME        ROLE               SYSTEM       VERSION  SLOTS   NOW",
         "mac (here)  router and runner  macos arm64  0.18.0   1 of 2  web › e2e",
-        "old-mac     runner             macos x64    0.18.0   2       not connected, last seen 3 h ago",
+        "old-mac     runner, may push   macos x64    0.18.0   2       not connected, last seen 3 h ago",
         "phone       runner             linux arm64  0.17.0   0 of 1  idle; gets no job: upgrade it to 0.18.0",
         "",
       ].join("\n"),
@@ -474,6 +474,7 @@ describe("a runner that leaves its router", () => {
       say: () => {},
       work: { next: async () => undefined, report: () => ({}) as never, bundle: () => undefined, removed: () => {} },
       free: () => 1,
+      push: () => false,
       worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: () => told.promise }),
     });
     await network.follow({ router: address });
@@ -664,7 +665,7 @@ describe("towerline machines", () => {
       const { code, err } = await towerline("mac", "machines", ...args);
       expect({ code, err }).toEqual({
         code: 2,
-        err: "towerline machines: usage: towerline machines [--json] | machines add <name> | machines remove <name>\n",
+        err: "towerline machines: usage: towerline machines [--json] | machines add <name> [--may-push] | machines remove <name>\n",
       });
     }
     const none = await towerline("mac", "machines", "remove", "phone");
