@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.14.0
+
+The dashboard, redesigned: towerline.dev's design, and filters to find the runs of a branch, a pull request or a job.
 
 - The dashboard has a new design, towerline.dev's. What runs and waits is drawn as a line with a branch for each target;
   the jobs that ended are grouped by push, folded when they all passed, with failures as the only red; a run shows its
