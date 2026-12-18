@@ -41,7 +41,7 @@ gh auth login
 
 On a machine with no browser, give the agent a token in its own environment, `GH_TOKEN` or `GITHUB_TOKEN`. With a token it starts and follows jobs through GitHub's API over HTTPS, without `gh`. A fine-grained token needs **Actions: read and write** and **Contents: read** on the repository. Commit statuses (`--report`) are posted through `gh` alone, so a machine without `gh` posts none.
 
-An agent the CLI starts on demand, or one launchd starts, doesn't get `GH_TOKEN` from your shell. A token is for an agent you start yourself (`towerline agent`, for instance under systemd with an environment file). See [Keys on a machine without a browser](/docs/targets/keys).
+An agent the CLI starts on demand, or one its service starts, doesn't get `GH_TOKEN` from your shell. A token is for an agent you start yourself (`towerline agent`), or for systemd's service with an environment file. See [Keys on a machine without a browser](/docs/targets/keys).
 
 </Step>
 <Step>

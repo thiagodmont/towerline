@@ -78,7 +78,11 @@ The dashboard's Machines page shows the same.
 
 ## Keep it running
 
-The agent must run on the runner. On a Mac, `towerline agent install` starts it when you sign in, so let the Mac sign in by itself and not sleep. On Linux, run `towerline agent` under your service manager: it stays in the foreground, and stops its jobs and leaves on SIGTERM.
+The agent must run on the runner. `towerline agent install` makes it a service, which comes back after a crash or an upgrade:
+
+- **On a Mac** it starts when you sign in, so let the Mac sign in by itself and not sleep.
+- **On Linux** it is a systemd service of your user. It starts with the machine and runs with nobody signed in (systemd calls it lingering; `install` turns it on, or says the command to run when it isn't allowed to).
+- **Without either**, run `towerline agent` under what starts that machine's programs. It stays in the foreground, and on SIGTERM it stops its jobs and leaves.
 
 A Debian inside Termux on an Android phone works too, and isn't officially supported.
 
@@ -92,7 +96,7 @@ So a runner sees the whole repository. Add only machines you trust with it.
 ## What a job gets there
 
 - **A new folder**, deleted when the job ends, also after a crash, when the runner's agent starts again.
-- **The runner's own tools**, found on its agent's `PATH` and in Homebrew's folders. An agent that launchd starts has a short `PATH`: for tools that are elsewhere (nvm's, for example), start `towerline agent` from a shell that has them. The job's log says which version each setup step asked for and which the runner has.
+- **The runner's own tools**, found on its agent's `PATH` and in Homebrew's folders. A service keeps the `PATH` of the shell you ran `towerline agent install` in, so install it from one that finds the tools (nvm's, for example), and again when they move. The job's log says which version each setup step asked for and which the runner has.
 - **A short environment**: `PATH`, `HOME`, the language and a few more, never the API keys or other variables the runner's agent has. Its steps see `TOWERLINE_TARGET=machine`, and `on: { machine: … }` holds its settings there.
 - **No `sudo`**, unless the job's settings allow it (`on: { machine: { sudo: true } }`): the machine is still yours after the job.
 

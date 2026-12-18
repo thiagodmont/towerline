@@ -15,7 +15,7 @@ export function fakeLaunchd(dir: () => string, { bootstrap = 0, starts = true } 
   const launch = () => {
     if (!starts) return;
     try {
-      const agent = startAgent({ dir: dir(), launchd: true });
+      const agent = startAgent({ dir: dir(), service: "launchd" });
       agents.add(agent);
       void agent.left.then(() => (agents.delete(agent) ? agent.stop() : undefined));
     } catch {

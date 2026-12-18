@@ -16,7 +16,6 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { starter } from "./launchd.ts";
 import { type Job, lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { NO_SLOTS } from "./role.ts";
@@ -43,6 +42,7 @@ import {
   runHere,
   type Stopped,
 } from "./run.ts";
+import { serviceOf, starter } from "./service.ts";
 import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
 import type { StopSignal, System } from "./system.ts";
@@ -1043,7 +1043,7 @@ async function knownTargets(sys: System): Promise<KnownTarget[]> {
   const dir = folder(sys.env, sys.platform, sys.home);
   const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
   if (info !== undefined) {
-    return keysHere(info.targets ?? [{ name: LOCAL, slots: info.slots }], sys.env, info.launchd === true);
+    return keysHere(info.targets ?? [{ name: LOCAL, slots: info.slots }], sys.env, serviceOf(info));
   }
   let config: Config | undefined;
   try {
@@ -1105,7 +1105,7 @@ export async function misplacement(
 async function agentTargets(dir: string, sys: System): Promise<KnownTarget[] | undefined> {
   try {
     const info = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
-    return keysHere(info.targets ?? [{ name: LOCAL, slots: info.slots }], sys.env, info.launchd === true);
+    return keysHere(info.targets ?? [{ name: LOCAL, slots: info.slots }], sys.env, serviceOf(info));
   } catch {
     return undefined;
   }

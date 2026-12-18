@@ -77,7 +77,7 @@ The agent checks what changes once it watches, not what was there before. The fi
 
 ## Limits
 
-- **Only while an agent runs.** A machine asleep or with no agent running checks nothing, and catches up with the newest head when it is back. On macOS, `towerline agent install` keeps the agent running as a launchd service.
+- **Only while an agent runs.** A machine asleep or with no agent running checks nothing, and catches up with the newest head when it is back. `towerline agent install` keeps the agent running as a service.
 - **Every machine that watches a branch runs it.** A team watches from one machine.
 - **The agent's environment.** A watched head's jobs get what the agent was started with (`HOME`, `PATH`, the locale), not your shell's or a hook's. Put what they need in their settings (`env:`).
 - **Only `origin`'s branches,** run with this machine's access, as your own pushes are.

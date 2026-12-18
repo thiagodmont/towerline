@@ -87,7 +87,7 @@ The project says where its jobs may run. Each machine says which cloud targets i
 
 `"targets"` lists the cloud targets this machine turns on, each once, and replaces the default: `["instabox"]` leaves `github` out, and `[]` turns every cloud target off. `local` is always there. `towerline config set targets github,instabox` writes it for you. The agent reads the list as it starts: run `towerline agent restart` after you change it.
 
-`TOWERLINE_TARGETS` in the agent's own environment comes first when it is set: a comma-separated list (`TOWERLINE_TARGETS=github,boat`), empty for none (`TOWERLINE_TARGETS=`). An agent the CLI starts on demand, or launchd starts, doesn't get it from your shell: it is for an agent you start yourself (`towerline agent`, for instance under systemd). `config.json` is the lasting way.
+`TOWERLINE_TARGETS` in the agent's own environment comes first when it is set: a comma-separated list (`TOWERLINE_TARGETS=github,boat`), empty for none (`TOWERLINE_TARGETS=`). An agent the CLI starts on demand, or `towerline agent install`'s service, doesn't get it from your shell: it is for an agent you start yourself (`towerline agent`). `config.json` is the lasting way.
 
 A project may list a target that not every machine has. On a machine that didn't turn it on, that target is skipped while another of the job's targets remains, with no warning. When none remains, the job is refused, saying so:
 

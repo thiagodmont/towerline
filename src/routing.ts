@@ -354,13 +354,14 @@ export function roomNotes(
 export function keysHere(
   known: readonly KnownTarget[],
   env: Readonly<Record<string, string | undefined>>,
-  launchd: boolean,
+  service: string | undefined,
 ): KnownTarget[] {
   return known.map((t) => {
     if (t.unavailable === undefined || t.key === undefined || t.key.set || !env[t.key.variable]?.trim()) return t;
-    const how = launchd
-      ? "launchd starts the agent, without it"
-      : "the agent started without it: `towerline agent restart` gives it";
+    const how =
+      service !== undefined
+        ? `${service} starts the agent, without it`
+        : "the agent started without it: `towerline agent restart` gives it";
     return { ...t, unavailable: `${t.unavailable} (\`${t.key.variable}\` is set here, but ${how})` };
   });
 }

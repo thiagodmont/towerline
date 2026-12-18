@@ -928,8 +928,10 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `running` | boolean | Whether an agent answered. |
 | `socket` | string | The agent's socket path. |
 | `launchd` | boolean | Whether the launchd service is installed (macOS). |
-| `agent` | object or `null` | The agent: `api`, `version`, `pid`, `startedAt`, `role`, `slots`, `slotsFrom`, `targetsFrom`, `targets`, `running`, `queued`, `launchd`, `leaving`, `listen`, `router`. |
+| `service` | string or `null` | The service that is installed: `launchd`, `systemd`, or `null` with none. Since 0.18.0. |
+| `agent` | object or `null` | The agent: `api`, `version`, `pid`, `startedAt`, `role`, `slots`, `slotsFrom`, `targetsFrom`, `targets`, `running`, `queued`, `launchd`, `service`, `leaving`, `listen`, `router`. |
 | `agent.role` | object | What the machine is: `router` and `runner`, as in `config --json`. Since 0.17.0. |
+| `agent.service` | string or `null` | The service that started this agent: `launchd`, `systemd`, or `null` when a run or you did. Since 0.18.0. |
 | `agent.slotsFrom` | string | Where the slot count came from: config.json's path, `default`, or `option`. |
 | `agent.targetsFrom` | string | Where the cloud targets' names came from: config.json's path, `default`, or `TOWERLINE_TARGETS`. Since 0.15.0. |
 | `agent.targets[]` | array | Each target: `name`, `slots` (local), `systems`, `room` (how many it runs at once), `key` (`variable`, `set`), and `unavailable` (why it can't run jobs now) when it can't. |

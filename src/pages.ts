@@ -1,3 +1,4 @@
+import { DEFAULT_PORT } from "./config.ts";
 import type { ConfigView } from "./configure.ts";
 import { type Asked, type Choices, pushOf } from "./filter.ts";
 import {
@@ -19,7 +20,7 @@ import {
 import type { Step, TargetLanes } from "./lanes.ts";
 import { type MachinesView, type MachineView, machineNow, roleName } from "./machines.ts";
 import type { Job } from "./model.ts";
-import { DEFAULT_PORT, type NetworkStatus, networkText } from "./network.ts";
+import { type NetworkStatus, networkText } from "./network.ts";
 import { roleText } from "./role.ts";
 import { CLOUD_NAMES, KEY_VARS, type KnownTarget } from "./routing.ts";
 import { duration } from "./run.ts";

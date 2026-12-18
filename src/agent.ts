@@ -1,7 +1,16 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
-import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
+import {
+  type AgentInfo,
+  API,
+  type Event,
+  type Leaving,
+  parseEnd,
+  parseRequest,
+  parseStop,
+  type ServiceName,
+} from "./api.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { selfCommand } from "./client.ts";
@@ -50,8 +59,8 @@ export interface AgentOptions {
    * open for as long as the job runs).
    */
   heartbeatMs?: number;
-  /** Whether its launchd service started it: it says so (`AgentInfo.launchd`). */
-  launchd?: boolean;
+  /** The service that started it: it says so (`AgentInfo.service`). */
+  service?: ServiceName | undefined;
   /** The program to watch for an upgrade (`Watch`); none by default. */
   watch?: Watch;
   /** How often a leaving agent looks whether nothing runs or waits, in milliseconds. */
@@ -181,7 +190,7 @@ export function startAgent({
   dir,
   slots,
   heartbeatMs = 15_000,
-  launchd = false,
+  service,
   watch,
   checkMs = 250,
   pullRequests = new PullRequests(),
@@ -311,7 +320,7 @@ export function startAgent({
     clearRuns(p.runs, say);
     const abandoned = queue.recover();
     reporter.sweep();
-    // The jobs that ended too long ago, now and once a day: an agent of launchd's runs for weeks.
+    // The jobs that ended too long ago, now and once a day: a service's agent runs for weeks.
     const prune = () => {
       try {
         queue.prune(Date.now() - KEEP_MS);
@@ -381,7 +390,8 @@ export function startAgent({
         targets: queue.targets(),
         running: jobs.filter((j) => j.state === "running").length,
         queued: jobs.filter((j) => j.state === "queued").length,
-        launchd,
+        launchd: service === "launchd",
+        service: service ?? null,
         leaving:
           leaving === undefined
             ? null

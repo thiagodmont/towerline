@@ -125,7 +125,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `config.json` | This machine's settings (this page). |
 | `agent.sock` | The Unix socket the agent serves the queue on. |
 | `agent.lock` | Held by the one agent that runs; a second agent finds it held and leaves. |
-| `agent.log` | What the agent says, when started on demand or by launchd. |
+| `agent.log` | What the agent says, when started on demand or by its service. |
 | `state.db` | The queue's state (SQLite, with `-wal` and `-shm` files beside it): jobs, their states, times and log paths. Jobs that ended more than 60 days ago are deleted. |
 | `logs/` | The jobs' logs, one file each (`towerline run --log`, and every `--detach` run). |
 | `checkouts/` | The checkouts `--detach` runs use, by project (`<project>-<hash>/1`, `2`…): git worktrees of the repository. They show in `git worktree list`. |
