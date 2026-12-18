@@ -1,0 +1,51 @@
+src/pages.ts
+  s_add769891730b7::t_d9b241ce6a8f01 69-72,74,76,174
+  s_add769891730b7::t_7ed5aed0a19a5f 1,98-103,107,119-172,175-194,199-246,251,259-260,263-265,269-289,319,407-408,410-413,416-417,421,424-430,480-481,492,517,532-536,543-545,583-599,602-603,623-630,655-656
+  s_add769891730b7::t_52507a85a6c8e4 109
+test/pages.test.ts
+  s_add769891730b7::t_52507a85a6c8e4 2,11-12,47-55,58-65,73-81,84-88,92-114,117-122,129,134,138,140-141,144-145,151-154,258,277-283
+docs/samples/history.json
+  s_add769891730b7::t_d9b241ce6a8f01 14,40,66,92,118
+test/dashboard.test.ts
+  s_add769891730b7::t_52507a85a6c8e4 169-171,173,176-177,179-181,183-184,186-188,190-191,198-227,268,275-280,295
+CHANGELOG.md
+  s_add769891730b7::t_771bd63ea0aba0 5-15
+src/filter.ts
+  s_add769891730b7::t_52507a85a6c8e4 19-20,22,24
+  s_add769891730b7::t_1d4326f9365fa4 1-18,21,23,25-76,79-85
+  s_add769891730b7::t_7ed5aed0a19a5f 77-78
+src/history.ts
+  s_add769891730b7::t_1d4326f9365fa4 157-158,206-207,222-223,248
+site/content/docs/guides/menu-bar-and-dashboard.mdx
+  s_add769891730b7::t_771bd63ea0aba0 100,106-117
+site/content/docs/reference/json-output.mdx
+  s_add769891730b7::t_771bd63ea0aba0 335,357,386,419,445,471
+src/dashboard.ts
+  s_add769891730b7::t_7ed5aed0a19a5f 4-16,225-229,236,239-242,244-270,295,352-354
+src/web/style.css
+  s_add769891730b7::t_7ed5aed0a19a5f 135-141,145-159,299-302
+  s_add769891730b7::t_afdf3da455e225 303
+docs/PLAN.md
+  s_add769891730b7::t_771bd63ea0aba0 901-902,904-909,914-915
+src/web/app.js
+  s_add769891730b7::t_7ed5aed0a19a5f 33-34,36-40,43-82,110,119-124,127-139
+  s_add769891730b7::t_e2109344787a3a 140
+test/filter.test.ts
+  s_add769891730b7::t_52507a85a6c8e4 1-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f08dad5584152c58b337679d964e9a0ae3682df",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
