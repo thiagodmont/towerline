@@ -63,18 +63,17 @@ if [ "${1:-}" = --check ]; then
   fi
   echo "menubar: it draws every sample as test/describe.txt says" >&2
 
-  # A helper that runs (it waits for a file that says nothing), then its file deleted, as Homebrew does.
+  # A helper that runs, then its file deleted, as Homebrew does: only once it says it waits, as macOS kills a program
+  # whose file goes while it's still loading.
   old=$(mktemp -d)
-  mkfifo "$old/nothing"
+  mkfifo "$old/says"
   cp "$bin" "$old/towerline-menubar"
-  "$old/towerline-menubar" --describe "$now" "$old/nothing" >/dev/null 2>&1 &
+  "$old/towerline-menubar" --wait >"$old/says" &
   pid=$!
   disown "$pid"
   trap 'kill "$pid" 2>/dev/null || true; rm -rf "$old"' EXIT
-  for _ in $(seq 1 100); do
-    "$bin" --is-helper "$pid" && break
-    sleep 0.05
-  done
+  read -r -t 30 said <"$old/says" || said=
+  [ "$said" = waiting ] || { echo "menubar: the helper to know didn't start" >&2; exit 1; }
   "$bin" --is-helper "$pid" || { echo "menubar: it doesn't know a helper that runs" >&2; exit 1; }
   rm "$old/towerline-menubar"
   "$bin" --is-helper "$pid" || { echo "menubar: it doesn't know a helper whose file was deleted: an upgrade's icon wouldn't replace the old one" >&2; exit 1; }

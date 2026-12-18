@@ -96,20 +96,20 @@ describe("on npm", () => {
         const none = run("--version");
         expect(await none.exited).toBe(125);
         expect(await new Response(none.stderr).text()).toContain(`no binary for ${process.platform}-${process.arch}`);
-        // A binary that says its arguments, exits with the code it is given, and says the signal it got.
+        // A binary that says its arguments, exits with the code it is given, and says the signal it got (its loop ends
+        // by itself, so a launcher that left it behind fails the test, and leaves nothing running).
         const pkg = join(dir, "node_modules", "@towerline", `${process.platform}-${process.arch}`);
         mkdirSync(pkg, { recursive: true });
         writeFileSync(
           join(pkg, "towerline"),
-          '#!/bin/sh\ntrap \'echo "got TERM"; exit 7\' TERM\n[ "$1" = die ] && trap - TERM\necho "$# args"\nfor a in "$@"; do echo "[$a]"; done\nif [ "$1" = wait ] || [ "$1" = die ]; then while :; do sleep 0.05; done; fi\nexit "$1"\n',
+          '#!/bin/sh\ntrap \'echo "got TERM"; exit 7\' TERM\n[ "$1" = die ] && trap - TERM\necho "$# args"\nfor a in "$@"; do echo "[$a]"; done\nif [ "$1" = wait ] || [ "$1" = die ]; then for i in $(seq 1 60); do sleep 0.05; done; fi\nexit "$1"\n',
         );
         chmodSync(join(pkg, "towerline"), 0o755);
         const ran = run("3", "two words");
         expect(await ran.exited).toBe(3);
         expect(await new Response(ran.stdout).text()).toBe("2 args\n[3]\n[two words]\n");
         // Stopped once it has said its arguments (its loop runs): all it wrote, when it ended.
-        const stopped = async (mode: string) => {
-          const proc = run(mode);
+        const stopped = async (mode: string, proc = run(mode)) => {
           const reader = proc.stdout.getReader();
           let text = "";
           while (!text.includes(`[${mode}]\n`)) {
@@ -124,6 +124,17 @@ describe("on npm", () => {
         };
         // SIGTERM passed on: the binary hears it and says how it ended.
         expect(await stopped("wait")).toMatchObject({ code: 7, text: "1 args\n[wait]\ngot TERM\n" });
+        // So is one that comes just as the binary starts: here the launcher is held there for a while.
+        const held = join(dir, "held.cjs");
+        writeFileSync(
+          held,
+          'const cp = require("node:child_process");\nconst { spawn } = cp;\ncp.spawn = (...args) => {\n  const child = spawn(...args);\n  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);\n  return child;\n};\n',
+        );
+        const early = Bun.spawn([node as string, "--require", held, launcher, "wait"], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(await stopped("wait", early)).toMatchObject({ code: 7, text: "1 args\n[wait]\ngot TERM\n" });
         // A binary that SIGTERM stops: the launcher ends by it too, as the binary did.
         expect((await stopped("die")).signal).toBe("SIGTERM");
       } finally {
