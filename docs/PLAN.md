@@ -63,6 +63,9 @@ why: whether anything ran there is unknown, so it is never asked again.
   the session.
 - Started on demand, it gets only what it needs from the caller's environment (`HOME`, `PATH`, the locale and
   Towerline's own variables), not the secrets a hook was given for its command.
+- However it is started, it works from Towerline's own folder, not from the one it was started in: that one may be a git
+  worktree deleted later, and a program started from a folder that is gone may not run: Towerline's own binary doesn't,
+  so an agent left there never heard an upgrade's version (TOW-48).
 - On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
   connected to the agent before it). When it stops, it does the same for the runs still connected to it.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its

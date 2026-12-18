@@ -18,7 +18,7 @@ export function folder(
 ): string {
   if (env.TOWERLINE_HOME) return resolve(env.TOWERLINE_HOME);
   if (platform === "darwin") return join(home, "Library", "Application Support", "towerline");
-  return join(env.XDG_STATE_HOME || join(home, ".local", "state"), "towerline");
+  return resolve(env.XDG_STATE_HOME || join(home, ".local", "state"), "towerline");
 }
 
 /** The files in Towerline's folder. */
