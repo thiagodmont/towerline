@@ -258,7 +258,7 @@ describe("the dashboard's server", () => {
     );
   });
 
-  it("lists whole pushes, about 200 jobs of them, and says when it leaves older ones out", async () => {
+  it("lists whole pushes, 200 jobs of them at most, and says when it leaves older ones out", async () => {
     // 80 pushes of 3 jobs, then one of 300: what a push says of its jobs is true of them all.
     const pushes = (n: number, jobs: number) =>
       Array.from({ length: n * jobs }, (_, i) => ({
@@ -270,7 +270,10 @@ describe("the dashboard's server", () => {
     const page = await at("/api/runs", pushes(80, 3));
     expect(page).toContain("The newest 198 of 240 jobs, in 66 pushes: filter to see older ones.");
     expect(page.match(/3 passed<\/span>/g)).toHaveLength(66);
-    expect(await at("/api/runs", pushes(1, 300))).toContain("300 jobs in 1 push.");
+    // One of more alone (the same commit run again and again): its newest.
+    const one = await at("/api/runs", pushes(1, 300));
+    expect(one).toContain("The newest 200 of 300 jobs, in 1 push: filter to see older ones.");
+    expect(one.match(/<tr><td>/g)).toHaveLength(200);
   });
 
   it("says a day with a time that isn't today's", async () => {

@@ -909,8 +909,8 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   sideways but a table of numbers. The policy allows no inline style, so a share is an SVG's, and a colour a class.
 - **Runs**: what runs and waits, as a line: those that wait are its stations, in their order, with what each waits for
   and about when it starts; each target in use is a branch, its jobs with how far they are of their usual time. Then
-  the jobs that ended, by push (a project's commit on a branch), newest first, in whole pushes of about 200 jobs (said
-  when there are more): a push says how its jobs went, and is folded unless one of them failed, was lost or was slow, a
+  the jobs that ended, by push (a project's commit on a branch; runs of changes over it apart), newest first, in whole
+  pushes of 200 jobs at most (said when there are more): a push says how its jobs went, and is folded unless one of them failed, was lost or was slow, a
   state or a job is asked for, or it is the only one; what the reader opens or folds stays so. They are filtered by
   project, branch, pull request and job (those four for what runs and waits too), state (or several, as a signal's link
   asks: `canceled,replaced`) and stretch (24 hours, 7 or 30 days). A branch or a job is the one of exactly that name,

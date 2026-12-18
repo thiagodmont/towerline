@@ -274,10 +274,10 @@ function projectOrder({ queue }: DashboardSource, jobs: readonly Job[]): readonl
   return order;
 }
 
-/** About how many ended jobs the runs page lists: whole pushes, so that what a push says of its jobs is true. */
+/** The most ended jobs the runs page lists, in whole pushes: what a push says of its jobs is true of them all. */
 const LISTED = 200;
 
-/** The newest pushes of `jobs`, as many as have `LISTED` jobs at most (the newest always), and how many they have. */
+/** The newest pushes of `jobs`, as many as have `LISTED` jobs at most, and how many to list: the newest alone can have more. */
 function newestPushes(jobs: readonly Job[]): { pushes: ReadonlySet<string>; listed: number } {
   const counts = new Map<string, number>();
   for (const job of jobs) counts.set(pushOf(job), (counts.get(pushOf(job)) ?? 0) + 1);
@@ -291,7 +291,7 @@ function newestPushes(jobs: readonly Job[]): { pushes: ReadonlySet<string>; list
     pushes.add(push);
     listed += more;
   }
-  return { pushes, listed };
+  return { pushes, listed: Math.min(listed, LISTED) };
 }
 
 function runs(query: URLSearchParams, source: DashboardSource, now: number): string {

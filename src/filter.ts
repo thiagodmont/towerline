@@ -24,9 +24,12 @@ export interface Asked {
   name?: string | undefined;
 }
 
-/** The push a job is of, as a key: its project, branch and commit. A job that says no commit is alone. */
-export function pushOf(job: Made & { id: string }): string {
-  return JSON.stringify([job.project, job.branch ?? null, job.commit ?? { id: job.id }]);
+/**
+ * The push a job is of, as a key: its project, branch and commit. Those that ran a working tree with changes are apart:
+ * they say nothing of the commit. A job that says no commit is alone.
+ */
+export function pushOf(job: Made & { id: string; dirty?: boolean }): string {
+  return JSON.stringify([job.project, job.branch ?? null, job.commit ?? { id: job.id }, job.dirty === true]);
 }
 
 /**

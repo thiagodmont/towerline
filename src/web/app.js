@@ -197,6 +197,10 @@ view.addEventListener("click", (event) => {
   fold(button, open);
 });
 
+/** Whether the tip shown is the focus's, and what has the focus when its tip was closed: it stays closed there. */
+let tipOfFocus = false;
+let closedFor = null;
+
 /** What a job of the queue is, beside it: under the pointer, or with the focus. */
 function tell(el, x, y) {
   tip.hidden = el === null;
@@ -206,16 +210,26 @@ function tell(el, x, y) {
   tip.style.top = `${Math.max(8, y - tip.offsetHeight - 12)}px`;
 }
 document.addEventListener("pointermove", (event) => {
+  tipOfFocus = false;
   tell(event.target.closest?.("[data-tip]") ?? null, event.clientX, event.clientY);
 });
-view.addEventListener("focusin", (event) => {
+document.addEventListener("focusin", (event) => {
+  // A refresh gives the focus back to what had it: that isn't a new one.
+  if (closedFor === sameAs(event.target)) return;
+  closedFor = null;
   const el = event.target.closest("[data-tip]");
-  if (el === null || !el.matches(":focus-visible")) return;
+  if (el === null || !el.matches(":focus-visible")) {
+    if (tipOfFocus) tip.hidden = true;
+    return;
+  }
+  tipOfFocus = true;
   const box = el.getBoundingClientRect();
   tell(el, box.left, box.top);
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") tip.hidden = true;
+  if (event.key !== "Escape" || tip.hidden) return;
+  tip.hidden = true;
+  closedFor = sameAs(document.activeElement);
 });
 
 /** A filter form goes to its route with the values chosen, as each is: there is no button to press. */

@@ -260,7 +260,7 @@ function textField(
 export interface RunsView {
   /** What runs and waits now, of the runs asked for. */
   ls: LsView;
-  /** The jobs that ended, of the runs and states asked for: the newest, every one of each push shown. */
+  /** The jobs that ended, of the runs and states asked for: the newest, every one of each push shown (but of one with more than it lists). */
   history: HistoryView;
   /** How many ended in the stretch of the runs asked for, whatever their state, and by state. */
   ended: { all: number; states: Readonly<Record<string, number>> };
@@ -447,7 +447,7 @@ function push(
     const n = counts.get(state);
     return n === undefined ? [] : [stateMark(state, `${n} ${state}`)];
   });
-  return html`<tbody class="push"><tr><th colspan="9" scope="rowgroup"><div class="push-row"><button type="button" data-push="${key}" aria-expanded="${String(open)}" aria-controls="push-${at}">${newest.project}</button><span>${madeFor(newest, since)}</span><span class="sub names">${jobs.map((job) => job.name).join(", ")}</span><span class="sum">${sum}<span class="ago">${ago(now - newest.endedAt)} ago</span></span></div></th></tr></tbody><tbody class="push-jobs" id="push-${at}"${open ? "" : html` hidden`}>${jobs.map((job) => endedRow(job, clock))}</tbody>`;
+  return html`<tbody class="push"><tr><th colspan="9" scope="rowgroup"><div class="push-row"><button type="button" data-push="${key}" aria-expanded="${String(open)}" aria-controls="push-${at}">${newest.project}</button><span>${madeFor(newest, since)}</span>${newest.dirty ? html`<span class="sub">with changes</span>` : ""}<span class="sub names">${jobs.map((job) => job.name).join(", ")}</span><span class="sum">${sum}<span class="ago">${ago(now - newest.endedAt)} ago</span></span></div></th></tr></tbody><tbody class="push-jobs" id="push-${at}"${open ? "" : html` hidden`}>${jobs.map((job) => endedRow(job, clock))}</tbody>`;
 }
 
 function endedRow(job: HistoryJob, clock: Clock): Html {

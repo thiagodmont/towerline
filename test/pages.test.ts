@@ -142,6 +142,10 @@ describe("the runs page", () => {
     expect(page([job("lint")])).not.toContain(" hidden>");
     const { commit: _, ...none } = job("none");
     expect(page([none as Job, { ...none, id: "none2" } as Job]).match(/data-push=/g)).toHaveLength(2);
+    // Nor are those that ran changes over a commit of its push.
+    const changed = page([job("lint"), job("unit", { dirty: true })]);
+    expect(changed.match(/data-push=/g)).toHaveLength(2);
+    expect(changed.match(/<span class="sub">with changes<\/span>/g)).toHaveLength(1);
   });
 
   it("says one job's times only, and when older jobs are left out", () => {
