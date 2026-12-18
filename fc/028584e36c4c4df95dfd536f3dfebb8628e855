@@ -1,0 +1,22 @@
+menubar/build.sh
+  s_41ec7ef0ede7ac::t_0d14409b1e7437 66-67,69,71,75-76
+menubar/Sources/main.swift
+  s_41ec7ef0ede7ac::t_0d14409b1e7437 10,29-32
+  s_41ec7ef0ede7ac::t_465738063aa1ed 33-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fc028584e36c4c4df95dfd536f3dfebb8628e855",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
