@@ -1,0 +1,27 @@
+src/dashboard.ts
+  s_add769891730b7::t_3826f34b2d2099 225-233,258,268,302
+test/dashboard.test.ts
+  s_add769891730b7::t_3826f34b2d2099 212-234
+  s_add769891730b7::t_30e2fc7db83706 235-239
+test/pages.test.ts
+  s_add769891730b7::t_3826f34b2d2099 86
+src/pages.ts
+  s_add769891730b7::t_6d66c346b6e8a7 163
+  s_add769891730b7::t_3826f34b2d2099 98-99,101-102,159,164,254,267,293,305,315,320
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a0fbdfd762bc848eac84cd4774d668bde8b7f740",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
