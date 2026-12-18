@@ -1,0 +1,61 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_e4f3e97b7ce53a 16-18
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_ae6438cfa88c05 947,984-985
+docs/samples/machines.json
+  s_41ec7ef0ede7ac::t_c01c03017c1f62 15-16,29-30,43-44
+site/content/docs/reference/cli.mdx
+  s_41ec7ef0ede7ac::t_79f2d1aace7d6e 273,279-280
+site/content/docs/reference/config-json.mdx
+  s_41ec7ef0ede7ac::t_ccf9976de888cc 119,137
+site/content/docs/reference/json-output.mdx
+  s_41ec7ef0ede7ac::t_79257959f6bed3 873,890-891,904-905,918-919
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_89b5e69df1caf9 89-103
+src/agent.ts
+  s_41ec7ef0ede7ac::t_6bec45307e1799 29,95-96,212,285-293,318-322,366,521,545,653,691,693,695,700-704
+src/cli.ts
+  s_41ec7ef0ede7ac::t_d5dae90e6ef062 84
+src/commands.ts
+  s_41ec7ef0ede7ac::t_a9b852dfd848c6 435,444-445,458
+src/link.ts
+  s_41ec7ef0ede7ac::t_eabc0a8165307c 7,99-100,128-142,171,197-198,290,293,301
+src/machines.ts
+  s_41ec7ef0ede7ac::t_5d15e6d4886322 41-42,105-106,131,141-142,152,162,182-186,215,217-223,283,297,306-310,336
+src/network.ts
+  s_41ec7ef0ede7ac::t_e25cab7a5c1193 4,8,26-28,67-70,89,95,102,150-178,212,268,286,298
+src/pages.ts
+  s_41ec7ef0ede7ac::t_9e3b1759587de4 21,982
+src/paths.ts
+  s_41ec7ef0ede7ac::t_2dfcf6da888efd 61-62,87
+src/pushes.ts
+  s_41ec7ef0ede7ac::t_2a3270ccfdb9ac 1-195
+src/run.ts
+  s_41ec7ef0ede7ac::t_605dba25161a7c 21,25,28,31,435,442-454,540-574
+src/runners.ts
+  s_41ec7ef0ede7ac::t_26c91b8f8b0f2b 4,42-43,48,59,61,67-68,87-91,109-113
+src/watch.ts
+  s_41ec7ef0ede7ac::t_4d524cf569436e 172-173,209,214
+test/network.test.ts
+  s_41ec7ef0ede7ac::t_ddd95d8f30e41b 226,477,668
+test/paths.test.ts
+  s_41ec7ef0ede7ac::t_3dae0d5a5f447e 42
+test/pushes.test.ts
+  s_41ec7ef0ede7ac::t_8fee61293d45d3 1-323
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "54576a02260809ff37a586eceec6d68b06a93044",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
