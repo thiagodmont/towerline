@@ -366,7 +366,9 @@ header nav a[aria-current] {
   overflow-wrap: anywhere;
 }
 
-.runs .job {
+/* In a table a name breaks only where it must, so that its column keeps the room of its words. */
+.runs .job,
+.rows .job {
   overflow-wrap: break-word;
 }
 
@@ -696,6 +698,10 @@ thead th {
 
 .rows {
   margin-top: 8px;
+}
+
+.rows td:first-child {
+  min-width: 150px;
 }
 
 .rows td:last-child {
