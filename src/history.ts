@@ -154,6 +154,8 @@ export interface HistoryJob {
   name: string;
   state: JobState;
   exitCode: number | null;
+  /** The target it ran on; nothing when it never started. */
+  target: string | null;
   /** The newer job that replaced it (`run --replace`): it ended `canceled`. */
   replacedBy: string | null;
   commit: string | null;
@@ -201,6 +203,8 @@ export interface HistoryFilter {
   name?: string;
   /** The states shown: `replaced` for the canceled jobs a newer run replaced. Every one by default. */
   states?: readonly string[];
+  /** Any more asked of a job (the dashboard's filters). */
+  only?: (job: Job) => boolean;
   limit: number;
 }
 
@@ -215,7 +219,8 @@ export function historyView(jobs: readonly Job[], now: number, filter: HistoryFi
     (job) =>
       ended(job) &&
       (filter.project === undefined || job.project === filter.project) &&
-      (filter.name === undefined || job.name === filter.name),
+      (filter.name === undefined || job.name === filter.name) &&
+      (filter.only === undefined || filter.only(job)),
   );
   const shown = asked
     .filter((job) => (job.endedAt as number) >= since)
@@ -240,6 +245,7 @@ export function historyView(jobs: readonly Job[], now: number, filter: HistoryFi
         name: job.name,
         state: job.state,
         exitCode: job.exitCode,
+        target: job.target,
         replacedBy: job.replacedBy ?? null,
         commit: job.commit ?? null,
         dirty: job.dirty === true,

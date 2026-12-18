@@ -1,3 +1,4 @@
+import type { Asked, Choices } from "./filter.ts";
 import {
   ago,
   bytes,
@@ -65,10 +66,14 @@ export function html(strings: TemplateStringsArray, ...values: Part[]): Html {
   return new Html(strings.reduce((out, s, i) => out + s + (i < values.length ? part(values[i] as Part) : ""), ""));
 }
 
+/** What a page's query may say, in the order a link says it. */
+const QUERY = ["project", "branch", "pr", "name", "state", "since"] as const;
+type Query = { [K in (typeof QUERY)[number]]?: string | undefined };
+
 /** A link to a page of the dashboard: its route (after `#`), with a query of the values given. */
-export function route(path: string, query: Record<string, string | undefined> = {}): string {
+export function route(path: string, query: Query = {}): string {
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, value);
+  for (const key of QUERY) if (query[key] !== undefined && query[key] !== "") params.set(key, query[key]);
   const q = params.toString();
   return `#${path}${q === "" ? "" : `?${q}`}`;
 }
@@ -90,19 +95,18 @@ function jobLink(job: { id: string; project: string; name: string }): Html {
   return html`<a href="${route(`/runs/${encodeURIComponent(job.id)}`)}">${title(job)}</a>`;
 }
 
-/** What a job ran for, in a few words: its branch, pull request and commit. */
-function madeFor(job: { branch: string | null; pr: { number: number } | null; commit: string | null }): string {
-  return [job.branch, job.pr === null ? null : `#${job.pr.number}`, job.commit === null ? null : job.commit.slice(0, 7)]
-    .filter((s): s is string => s !== null)
-    .join(" ");
+/** What a job ran for: its branch and pull request, each a link to its runs, and its commit. */
+function madeFor(job: Pick<LsJob, "project" | "branch" | "pr" | "commit">): Html {
+  const { project, branch, pr, commit } = job;
+  return html`${branch === null ? "" : html`<a href="${route("/", { project, branch })}">${branch}</a> `}${
+    pr === null ? "" : html`<a href="${route("/", { project, pr: String(pr.number) })}">#${pr.number}</a> `
+  }${commit === null ? "" : html`<code>${commit.slice(0, 7)}</code>`}`;
 }
 
 /** The filters of the runs page, as its route's query says them. */
-export interface RunsFilter {
-  project?: string;
-  name?: string;
+export interface RunsFilter extends Asked {
   /** A state, or several with commas (`canceled,replaced`). */
-  state?: string;
+  state?: string | undefined;
   /** `--since`'s words: `24h`, `7d`, `30d`. */
   since: string;
 }
@@ -112,27 +116,139 @@ export const SINCE_CHOICES = ["24h", "7d", "30d"] as const;
 export const QUEUE_CHOICES = ["1h", "6h", "24h", "7d"] as const;
 export const STATE_CHOICES = ["passed", "failed", "canceled", "replaced", "lost"] as const;
 
-/** The runs page: what runs and waits now, then the jobs that ended, filtered. */
-export function runsPage(
-  ls: LsView,
-  history: HistoryView,
-  filter: RunsFilter,
-  projects: readonly string[],
-  now: number,
+/** A stretch's words, said in full: "24 hours", "7 days". */
+function stretchText(since: string): string {
+  const n = Number.parseInt(since, 10);
+  const unit = since.endsWith("h") ? "hour" : "day";
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** A choice among a few, as links to the same page with it: the chosen one is said so, to a screen reader too. */
+function tabs(label: string, choices: readonly { text: string; count?: number; to: string; chosen: boolean }[]): Html {
+  return html`<nav class="tabs" aria-label="${label}">${choices.map(
+    (c) =>
+      html`<a href="${c.to}"${c.chosen ? html` aria-current="true"` : ""}>${c.text}${
+        c.count === undefined ? "" : html` <b>${c.count}</b>`
+      }</a>`,
+  )}</nav>`;
+}
+
+/** The stretches a page can show, as links that keep its other filters. */
+function sinceTabs(path: string, filter: { since: string }, choices: readonly string[]): Html {
+  return tabs(
+    "how far back",
+    choices.map((since) => ({
+      text: stretchText(since),
+      to: route(path, { ...filter, since }),
+      chosen: since === filter.since,
+    })),
+  );
+}
+
+/**
+ * A page's filters: a form the page's script sends as they change. What isn't one of its fields (`kept`) goes along.
+ * The page's other part is `live`: a refresh replaces that one alone while a filter is being typed.
+ */
+function filtered(path: string, kept: Record<string, string | undefined>, fields: Part, live: Html): Html {
+  return html`<form class="filters" data-route="${path}">${fields}${Object.entries(kept).map(([name, value]) =>
+    value === undefined ? "" : html`<input type="hidden" name="${name}" value="${value}">`,
+  )}</form>
+<div id="live">${live}</div>`;
+}
+
+/** The projects, as a select: every one by default. */
+function projectField(projects: readonly string[], chosen: string | undefined): Html {
+  const option = (value: string, label = value) =>
+    html`<option value="${value}"${value === (chosen ?? "") ? html` selected` : ""}>${label}</option>`;
+  return html`<label>Project <select name="project">${option("", "All projects")}${projects.map((p) => option(p))}</select></label>`;
+}
+
+/** A field that suggests values, and takes a part of one too. */
+function textField(
+  name: string,
+  label: string,
+  value: string | undefined,
+  any: string,
+  suggested: readonly { value: string; text?: string }[],
 ): Html {
+  return html`<label>${label} <input name="${name}" list="${name}-choices" value="${value ?? ""}" placeholder="${any}" autocomplete="off" spellcheck="false"></label><datalist id="${name}-choices">${suggested.map(
+    (s) => html`<option value="${s.value}">${s.text}</option>`,
+  )}</datalist>`;
+}
+
+/** What the runs page shows: what runs and waits, the jobs that ended, and what there is of each. */
+export interface RunsView {
+  /** What runs and waits now, of the runs asked for. */
+  ls: LsView;
+  /** The jobs that ended, of the runs and states asked for: the newest. */
+  history: HistoryView;
+  /** How many ended in the stretch of the runs asked for, whatever their state, and by state. */
+  ended: { all: number; states: Readonly<Record<string, number>> };
+  /** The one job they all are runs of: only then do their times say something together. */
+  job?: { project: string; name: string };
+  choices: Choices;
+}
+
+/** The runs page: its filters, what runs and waits now, then the jobs that ended. */
+export function runsPage(view: RunsView, filter: RunsFilter, now: number): Html {
+  const { ls, history, ended, choices } = view;
   const live = ls.targets.flatMap((t) => [...t.running, ...t.queued]);
   const slots = ls.targets.map((t) =>
     t.slots === null ? `${t.name}: ${t.used} in use` : `${t.name}: ${t.used} of ${t.slots} slots in use`,
   );
-  const p = history.passed;
-  const option = (value: string, chosen: string | undefined, label = value) =>
-    html`<option value="${value}"${value === (chosen ?? "") ? html` selected` : ""}>${label}</option>`;
-  return html`<section>
+  const asked = [filter.project, filter.branch, filter.pr, filter.name].some((v) => v !== undefined);
+  const clear = html`<a href="${route("/", { since: filter.since })}">Clear filters</a>`;
+  const fields = html`${projectField(choices.projects, filter.project)}
+${textField(
+  "branch",
+  "Branch",
+  filter.branch,
+  "Any branch",
+  choices.branches.map((value) => ({ value })),
+)}
+${textField(
+  "pr",
+  "Pull request",
+  filter.pr,
+  "Any",
+  choices.pulls.map((p) => ({
+    value: `#${p.number}`,
+    text: [filter.project === undefined ? p.project : null, p.branch].filter((s) => s !== null).join(", "),
+  })),
+)}
+${textField(
+  "name",
+  "Job",
+  filter.name,
+  "Any job",
+  choices.names.map((value) => ({ value })),
+)}
+${asked ? clear : ""}`;
+  const states = [
+    {
+      text: "All",
+      count: ended.all,
+      to: route("/", { ...filter, state: undefined }),
+      chosen: filter.state === undefined,
+    },
+    ...[...STATE_CHOICES, ...(filter.state?.includes(",") ? [filter.state] : [])].map((state) => ({
+      text: state.split(",").join(" or "),
+      count: countOf(ended.states, state),
+      to: route("/", { ...filter, state }),
+      chosen: filter.state === state,
+    })),
+  ];
+  const total = filter.state === undefined ? ended.all : countOf(ended.states, filter.state);
+  return filtered(
+    "/",
+    { state: filter.state, since: filter.since },
+    fields,
+    html`<section>
 <h2>Now</h2>
 <p class="quiet">${slots.join(" · ") || "no agent"}</p>
 ${
   live.length === 0
-    ? html`<p>Nothing runs or waits.</p>`
+    ? html`<p>${asked ? "Nothing that matches runs or waits." : "Nothing runs or waits."}</p>`
     : html`<table><thead><tr><th>state</th><th>job</th><th>for</th><th>since</th><th></th></tr></thead><tbody>${live.map(
         (job) => liveRow(job, now),
       )}</tbody></table>`
@@ -140,30 +256,37 @@ ${
 </section>
 <section>
 <h2>Ended</h2>
-<form class="filters" data-route="/">
-<label>project <select name="project">${option("", filter.project, "any")}${projects.map((name) => option(name, filter.project))}</select></label>
-<label>job <input name="name" value="${filter.name ?? ""}" placeholder="any"></label>
-<label>state <select name="state">${option("", filter.state, "any")}${STATE_CHOICES.map((s) => option(s, filter.state))}${
-    filter.state?.includes(",") ? option(filter.state, filter.state, filter.state.split(",").join(" or ")) : ""
-  }</select></label>
-<label>since <select name="since">${SINCE_CHOICES.map((s) => option(s, filter.since))}</select></label>
-<button>Show</button>
-</form>
-<p class="quiet">${
-    p === null
-      ? "no passed run then"
-      : `${p.runs} passed: p50 ${duration(p.p50Ms)}, p90 ${duration(p.p90Ms)}, slowest ${duration(p.slowestMs)}${
-          history.trend === null ? "" : `; p50 ${trendText(history.trend)} before`
-        }`
-  }</p>
+${tabs("state", states)}
+${sinceTabs("/", filter, SINCE_CHOICES)}
 ${
   history.jobs.length === 0
-    ? html`<p>No job ended then.</p>`
-    : html`<table><thead><tr><th>state</th><th>job</th><th>for</th><th>ended</th><th>waited</th><th>ran</th><th>cpu p95</th><th>memory</th></tr></thead><tbody>${history.jobs.map(
+    ? html`<p>${asked || filter.state !== undefined ? html`No job that ended then matches. ${clear}` : "No job ended then."}</p>`
+    : html`<p class="quiet">${endedText(total, history, view.job)}</p>
+<table><thead><tr><th>state</th><th>job</th><th>for</th><th>ran on</th><th>ended</th><th>waited</th><th>ran</th><th>cpu p95</th><th>memory</th></tr></thead><tbody>${history.jobs.map(
         (job) => endedRow(job, now),
       )}</tbody></table>`
 }
-</section>`;
+</section>`,
+  );
+}
+
+/** How many of a state, or of several with commas. */
+function countOf(states: Readonly<Record<string, number>>, asked: string): number {
+  return asked.split(",").reduce((n, state) => n + (states[state] ?? 0), 0);
+}
+
+/** What the list of ended jobs is: how many, whether older ones are left out, and one job's times. */
+function endedText(total: number, history: HistoryView, job: RunsView["job"]): string {
+  const shown = history.jobs.length;
+  const count =
+    shown < total
+      ? `The newest ${shown} of ${total} jobs: filter to see older ones`
+      : `${total} job${total === 1 ? "" : "s"}`;
+  const p = history.passed;
+  if (job === undefined || p === null) return count;
+  const times = `p50 ${duration(p.p50Ms)}, p90 ${duration(p.p90Ms)}, slowest ${duration(p.slowestMs)}`;
+  const trend = history.trend === null ? "" : `; p50 ${trendText(history.trend)} before`;
+  return `${count} · ${title(job)}, ${p.runs} passed: ${times}${trend}`;
 }
 
 function liveRow(job: LsJob, now: number): Html {
@@ -193,7 +316,7 @@ function endedRow(job: HistoryJob, now: number): Html {
     job.ranMs === null
       ? "-"
       : html`${duration(job.ranMs)}${job.slow ? html` <span class="badge failed">slow</span>` : ""}`;
-  return html`<tr><td>${badge(job)}</td><td>${jobLink(job)}</td><td>${madeFor(job)}</td><td>${ago(now - job.endedAt)} ago</td><td>${duration(job.waitedMs)}</td><td>${ran}</td><td>${
+  return html`<tr><td>${badge(job)}</td><td>${jobLink(job)}</td><td>${madeFor(job)}</td><td>${job.target ?? "-"}</td><td>${ago(now - job.endedAt)} ago</td><td>${duration(job.waitedMs)}</td><td>${ran}</td><td>${
     job.cpuP95 === null ? "-" : percent(job.cpuP95)
   }</td><td>${job.peakRss === null ? "-" : bytes(job.peakRss)}</td></tr>`;
 }
@@ -281,30 +404,30 @@ export function noRunPage(id: string): Html {
   return html`<h2>No such run</h2><p>The agent keeps no job <code>${id}</code>: it keeps jobs 60 days after they end.</p>`;
 }
 
-/** The colour class of a project, by its place among the projects shown: eight, then again. */
-function colour(projects: readonly string[], project: string): string {
-  return `p${Math.max(0, projects.indexOf(project)) % 8}`;
+/** The project colours there are (`.p0`…): the projects after them share the last class, a grey. */
+const COLOURS = 8;
+
+/** The colour class of a project, by its place among every project kept: the same whatever the page shows. */
+function colour(order: readonly string[], project: string): string {
+  const at = order.indexOf(project);
+  return `p${at < 0 || at > COLOURS ? COLOURS : at}`;
 }
 
-/** A select of a filter: `any` first when it may be left out, the value chosen selected. */
-function select(name: string, values: readonly string[], chosen: string | undefined, any: boolean): Html {
-  const option = (value: string, label = value) =>
-    html`<option value="${value}"${value === (chosen ?? "") ? html` selected` : ""}>${label}</option>`;
-  return html`<select name="${name}">${any ? option("", "any") : ""}${values.map((v) => option(v))}</select>`;
-}
-
-/** The filters of a page that shows a stretch, and a project's jobs or all. */
-function stretchForm(
+/** A page that shows a stretch, of a project's jobs or all: its filters, then what it shows. */
+function stretchPage(
   path: string,
   filter: { project?: string; since: string },
   projects: readonly string[],
+  shown: Html,
   choices: readonly string[] = SINCE_CHOICES,
 ): Html {
-  return html`<form class="filters" data-route="${path}">
-<label>project ${select("project", projects, filter.project, true)}</label>
-<label>since ${select("since", choices, filter.since, false)}</label>
-<button>Show</button>
-</form>`;
+  return filtered(
+    path,
+    { since: filter.since },
+    projectField(projects, filter.project),
+    html`${sinceTabs(path, filter, choices)}
+${shown}`,
+  );
 }
 
 /** How far ahead of UTC a time zone is at a time, in ms. */
@@ -354,7 +477,8 @@ const AXIS = 22;
 
 /**
  * The queue over a stretch: each target's lanes, its jobs on them (a link to each), the times along them, and how
- * many jobs waited. `label` says a time in the agent's own time zone.
+ * many jobs waited. `label` says a time in the agent's own time zone; `order` is every project kept, whose places are
+ * their colours.
  */
 export function queuePage(
   targets: readonly TargetLanes[],
@@ -365,6 +489,7 @@ export function queuePage(
   projects: readonly string[],
   label: (ms: number) => string,
   offset: Offset = () => 0,
+  order: readonly string[] = projects,
 ): Html {
   const x = (ms: number) => ((Math.min(Math.max(ms, from), to) - from) / (to - from)) * WIDTH;
   const axis = (top: number) =>
@@ -389,7 +514,7 @@ ${target.placed
     const ran = duration(p.end - p.start);
     return html`<a href="${route(`/runs/${encodeURIComponent(p.job.id)}`)}">${p.lanes.map(
       (lane) =>
-        html`<rect class="job ${colour(projects, p.job.project)} ${p.job.state}" x="${left.toFixed(1)}" y="${lane * (LANE + GAP)}" width="${width.toFixed(1)}" height="${LANE}"><title>${title(p.job)}: ${p.job.state === "queued" ? "waiting" : p.job.state}, ran ${ran}</title></rect>`,
+        html`<rect class="job ${colour(order, p.job.project)} ${p.job.state}" x="${left.toFixed(1)}" y="${lane * (LANE + GAP)}" width="${width.toFixed(1)}" height="${LANE}"><title>${title(p.job)}: ${p.job.state === "queued" ? "waiting" : p.job.state}, ran ${ran}</title></rect>`,
     )}</a>`;
   })}
 </svg>`;
@@ -404,15 +529,20 @@ ${target.placed
     })
     .join(" ");
   const peak = Math.max(0, ...steps.map((s) => s.waiting));
-  return html`${stretchForm("/queue", filter, projects, QUEUE_CHOICES)}
-<p class="legend">${projects.map((p) => html`<span class="swatch ${colour(projects, p)}"></span> ${p} `)}</p>
+  return stretchPage(
+    "/queue",
+    filter,
+    projects,
+    html`<p class="legend">${projects.map((p) => html`<span class="swatch ${colour(order, p)}"></span> ${p} `)}</p>
 ${lanes.length === 0 ? html`<p>No job ran then.</p>` : lanes}
 <h3>Waiting</h3>
 <p class="quiet">${peak === 0 ? "No job waited then." : `At most ${peak} waiting at once.`}</p>
 <svg class="waiting" viewBox="0 0 ${WIDTH} ${height + AXIS}" role="img" aria-label="how many jobs waited">
 ${axis(height)}
 <polyline class="waiting" points="${points}"></polyline>
-</svg>`;
+</svg>`,
+    QUEUE_CHOICES,
+  );
 }
 
 /** A line of values (nothing where there is none) in a small box: how a time went over the stretch. */
@@ -450,23 +580,27 @@ export function performancePage(
         : trendText(r.trend)
             .replace(/ than$/, "")
             .replace("as fast as", "as fast");
-  return html`${stretchForm("/performance", filter, projects)}
-${
-  stats.rows.length === 0
-    ? html`<p>No job ended then.</p>`
-    : html`<table><thead><tr><th>job</th><th>runs</th><th>passed</th><th>p50</th><th>p90</th><th>wait</th><th>slowest</th><th>cpu p95</th><th>memory</th><th>trend</th><th>run times</th></tr></thead><tbody>${stats.rows.map(
-        (r) =>
-          html`<tr><td><a href="${route("/", { project: r.project, name: r.name, since: filter.since })}">${title(r)}</a></td><td>${r.runs}</td><td>${
-            r.sharePassed === null ? "-" : `${Math.round(r.sharePassed * 100)}%`
-          }</td><td>${time(r.p50Ms)}</td><td>${time(r.p90Ms)}</td><td>${time(r.waitP50Ms)}</td><td>${time(r.slowestMs)}</td><td>${
-            r.cpuP95 === null ? "-" : percent(r.cpuP95)
-          }</td><td>${r.peakRss === null ? "-" : bytes(r.peakRss)}</td><td>${trendOf(r)}</td><td>${sparkline(
-            sparks.get(JSON.stringify([r.project, r.name])) ?? [],
-          )}</td></tr>`,
-      )}</tbody></table>
+  return stretchPage(
+    "/performance",
+    filter,
+    projects,
+    html`${
+      stats.rows.length === 0
+        ? html`<p>No job ended then.</p>`
+        : html`<table><thead><tr><th>job</th><th>runs</th><th>passed</th><th>p50</th><th>p90</th><th>wait</th><th>slowest</th><th>cpu p95</th><th>memory</th><th>trend</th><th>run times</th></tr></thead><tbody>${stats.rows.map(
+            (r) =>
+              html`<tr><td><a href="${route("/", { project: r.project, name: r.name, since: filter.since })}">${title(r)}</a></td><td>${r.runs}</td><td>${
+                r.sharePassed === null ? "-" : `${Math.round(r.sharePassed * 100)}%`
+              }</td><td>${time(r.p50Ms)}</td><td>${time(r.p90Ms)}</td><td>${time(r.waitP50Ms)}</td><td>${time(r.slowestMs)}</td><td>${
+                r.cpuP95 === null ? "-" : percent(r.cpuP95)
+              }</td><td>${r.peakRss === null ? "-" : bytes(r.peakRss)}</td><td>${trendOf(r)}</td><td>${sparkline(
+                sparks.get(JSON.stringify([r.project, r.name])) ?? [],
+              )}</td></tr>`,
+          )}</tbody></table>
 <h3>Minutes</h3>
 <ul>${stats.projects.map((p) => html`<li>${p.project}: ran ${minutes(p.ranMs)}, waited ${minutes(p.waitedMs)}</li>`)}</ul>`
-}`;
+    }`,
+  );
 }
 
 /** The signals: each that shows, with its jobs and their runs, then those that didn't. */
@@ -486,11 +620,14 @@ export function signalsPage(
       since: filter.since,
     });
   };
-  return html`${stretchForm("/signals", filter, projects)}
-${
-  view.ended === 0
-    ? html`<p>No job ended then.</p>`
-    : html`<p class="quiet">${signalTime(view.ranMs)} run; a signal shows from ${signalTime(view.minMs)}.</p>
+  return stretchPage(
+    "/signals",
+    filter,
+    projects,
+    html`${
+      view.ended === 0
+        ? html`<p>No job ended then.</p>`
+        : html`<p class="quiet">${signalTime(view.ranMs)} run; a signal shows from ${signalTime(view.minMs)}.</p>
 ${
   shown.length === 0
     ? html`<p>No signal shows.</p>`
@@ -515,5 +652,6 @@ ${
           html`<li>${TITLES[s.kind]}${s.runs === 0 ? "" : `: ${s.runs} run${s.runs === 1 ? "" : "s"}, ${signalTime(s.ms)}`}</li>`,
       )}</ul>`
 }`
-}`;
+    }`,
+  );
 }

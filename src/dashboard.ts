@@ -1,7 +1,19 @@
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import { historyView, meanwhile, parseStretch, percentile, ranMs, readSince, statsView } from "./history.ts";
+import { asks, choicesOf, type Made, withPulls } from "./filter.ts";
+import {
+  ended,
+  historyView,
+  key,
+  meanwhile,
+  parseStretch,
+  percentile,
+  ranMs,
+  readSince,
+  stateOf,
+  statsView,
+} from "./history.ts";
 import { placeJobs, waitingSteps } from "./lanes.ts";
 import { FINAL, type Job } from "./model.ts";
 import { noRunPage, performancePage, queuePage, runPage, runsPage, STATE_CHOICES, signalsPage } from "./pages.ts";
@@ -210,26 +222,52 @@ function projectsOf(jobs: readonly Job[]): string[] {
   return [...new Set(jobs.map((job) => job.project))].sort();
 }
 
+/** Every project whose jobs are kept, the first to have one first: their colours, whatever a page shows. */
+function projectOrder(source: DashboardSource): string[] {
+  return [...new Set(source.queue.history(0).map((job) => job.project))];
+}
+
 function runs(query: URLSearchParams, source: DashboardSource, now: number): string {
   const { ms, ...stretch } = stretchOf(query, "7d");
   // One state, or several with commas (`canceled,replaced`); any that isn't one is left out.
   const states = [
     ...new Set((query.get("state") ?? "").split(",").filter((s) => (STATE_CHOICES as readonly string[]).includes(s))),
   ];
+  const given = (name: string) => query.get(name)?.trim() || undefined;
   const filter = {
     ...stretch,
-    ...(query.get("name") ? { name: query.get("name") as string } : {}),
-    ...(states.length === 0 ? {} : { state: states.join(",") }),
+    branch: given("branch"),
+    pr: given("pr"),
+    name: given("name"),
+    state: states.length === 0 ? undefined : states.join(","),
   };
-  const jobs = source.queue.history(readSince(now, ms));
-  const view = historyView(jobs, now, {
-    stretch: ms,
-    limit: 200,
-    ...(filter.project === undefined ? {} : { project: filter.project }),
-    ...(filter.name === undefined ? {} : { name: filter.name }),
-    ...(states.length === 0 ? {} : { states }),
-  });
-  return runsPage(source.ls(now), view, filter, projectsOf(jobs), now).text;
+  const jobs = withPulls(source.queue.history(readSince(now, ms)));
+  // Those to choose from: what runs and waits, and what ended in the stretch.
+  const recent = jobs.filter((job) => job.endedAt === null || job.endedAt >= now - ms);
+  const only = asks(filter, recent);
+  const done = recent.filter((job) => ended(job) && only(job));
+  const counts: Record<string, number> = {};
+  for (const job of done) counts[stateOf(job)] = (counts[stateOf(job)] ?? 0) + 1;
+  const [first] = done;
+  const one = first !== undefined && done.every((job) => key(job) === key(first));
+  const ls = source.ls(now);
+  const live = <T extends Made>(of: readonly T[]) => withPulls(of, jobs).filter(only);
+  return runsPage(
+    {
+      ls: { ...ls, targets: ls.targets.map((t) => ({ ...t, running: live(t.running), queued: live(t.queued) })) },
+      history: historyView(jobs, now, {
+        stretch: ms,
+        limit: 200,
+        only,
+        ...(states.length === 0 ? {} : { states }),
+      }),
+      ended: { all: done.length, states: counts },
+      ...(one ? { job: first } : {}),
+      choices: choicesOf(recent, filter.project),
+    },
+    filter,
+    now,
+  ).text;
 }
 
 /** The queue over the stretch (a day by default): each target's lanes, and how many jobs waited. */
@@ -254,6 +292,7 @@ function queue(query: URLSearchParams, source: DashboardSource, now: number): st
     projectsOf(jobs),
     (t) => format.format(t),
     (at) => zoneOffset(at, source.timeZone),
+    projectOrder(source),
   ).text;
 }
 
@@ -310,7 +349,9 @@ function signals(query: URLSearchParams, source: DashboardSource, now: number): 
   return signalsPage(view, filter, projectsOf(jobs)).text;
 }
 
-function runOf(job: Job, source: DashboardSource, now: number): string {
+function runOf(kept: Job, source: DashboardSource, now: number): string {
+  // Its pull request, from another run of its push when it was queued before the pull request was opened.
+  const [job = kept] = withPulls([kept], source.queue.history(kept.createdAt));
   const live = source.queue.list("queued", "running");
   const shown = source
     .ls(now)

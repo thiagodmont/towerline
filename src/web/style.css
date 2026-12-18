@@ -132,7 +132,29 @@ table.fields th {
   flex-wrap: wrap;
   gap: 12px;
   align-items: center;
+  margin: 16px 0 8px;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   margin: 8px 0;
+}
+
+.tabs a {
+  color: var(--quiet);
+  text-decoration: none;
+}
+
+.tabs a[aria-current] {
+  color: var(--fg);
+  font-weight: 600;
+  border-bottom: 2px solid var(--running);
+}
+
+.tabs b {
+  font-weight: inherit;
 }
 
 svg.timeline {
@@ -272,6 +294,11 @@ svg.spark circle {
 .p7 {
   fill: #9c755f;
   background: #9c755f;
+}
+
+.p8 {
+  fill: var(--other);
+  background: var(--other);
 }
 
 code {

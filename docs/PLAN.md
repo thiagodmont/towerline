@@ -898,15 +898,21 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   no frame, no referrer, nothing kept.
 - **Pages made by the agent.** Each page is HTML the agent makes from the same views as the CLI's `--json` (history,
   `ls`, `status`): every value escaped there (a project, a branch, a command are anyone's text), put in place by the
-  page's script, which asks again every 3 s while the tab is seen. The page, its script and style are built into the
+  page's script, which asks again every 3 s while the tab is seen: a refresh keeps the focus, what is open,
+  text being selected and a filter being typed. The page, its script and style are built into the
   binary; the agent reads its own state for the pages, and no file but a job's log.
-- **Runs**: what runs and waits (with when it ends or starts), then the jobs that ended, newest first (200 at most), by
-  project, job, state (or several, as a signal's link asks: `canceled,replaced`) and stretch (24 hours, 7 or 30 days), with the passed runs' p50, p90 and slowest.
+- **Runs**: what runs and waits (with when it ends or starts), then the jobs that ended and where each ran, newest
+  first (200 at most, said when there are more), by project, branch, pull request and job (those four for what runs and
+  waits too), state (or several, as a signal's link asks: `canceled,replaced`) and stretch (24 hours, 7 or 30 days). A
+  branch or a job is the one of exactly that name, else any with the text in it. A run queued before its pull request
+  was opened is shown with it once another run of its commit and branch knows it. The p50, p90 and slowest are said when
+  the runs are one job's: over several jobs they say nothing.
 - **A run**: what it is (the fields of `status`), its wait then its run on one scale, what ran on its target while it
   waited (Towerline doesn't say which held it back), and its log, followed while it runs: its last 64 KB first, then
   what it adds. Only a log in the logs folder is read (`GET /v1/jobs/{id}/log` on the socket says the same).
 - **The queue**: each target's slots as lanes over a stretch (1 hour to 7 days, a day by default), each job that ran on
-  as many lanes as its weight takes, a link to it, coloured by project; the times along them (on the round times of the
+  as many lanes as its weight takes, a link to it, coloured by project (by the order the projects kept first came in, so a project keeps its colour whatever the page
+  shows; past eight, a grey); the times along them (on the round times of the
   agent's time zone, a change of its clock in between included), and below them how many jobs waited at once. Jobs don't say which slot they had: each is laid on the first lanes free
   when it started, which is what slots are in all but name. More ran at once than the slots now (they were more then)
   takes more lanes.

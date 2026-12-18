@@ -332,6 +332,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
 | `jobs[].waitedMs`, `ranMs` | number | How long it waited and ran (`ranMs` is `null` when it never started, or was lost). |
 | `jobs[].usualMs`, `slow` | | Its usual time, and whether this run was slow against it. |
 | `jobs[].meanwhile` | array | The jobs that ran on its target while it waited. |
+| `jobs[].target` | string or `null` | The target it ran on; `null` when it never started. |
 | `jobs[].replacedBy` | string or `null` | The newer job that replaced it. |
 
 ```json title="docs/samples/history.json"
@@ -353,6 +354,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "name": "e2e",
       "state": "failed",
       "exitCode": 1,
+      "target": "local",
       "replacedBy": null,
       "commit": "9f8e7d6c5b4a",
       "dirty": false,
@@ -381,6 +383,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "name": "unit",
       "state": "canceled",
       "exitCode": null,
+      "target": null,
       "replacedBy": "jmxm8fcot0cce706e",
       "commit": null,
       "dirty": false,
@@ -413,6 +416,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "name": "e2e",
       "state": "passed",
       "exitCode": 0,
+      "target": "local",
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
       "dirty": false,
@@ -438,6 +442,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "name": "e2e",
       "state": "passed",
       "exitCode": 0,
+      "target": "local",
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
       "dirty": false,
@@ -463,6 +468,7 @@ The jobs that ended from `since` to `until`, newest first, filtered as asked.
       "name": "e2e",
       "state": "passed",
       "exitCode": 0,
+      "target": "local",
       "replacedBy": null,
       "commit": "1a2b3c4d5e6f",
       "dirty": false,

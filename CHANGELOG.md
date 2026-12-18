@@ -2,6 +2,17 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- The dashboard's Runs page filters by branch and pull request besides project, job, state and stretch, as they are
+  chosen and for what runs and waits too. A job or a branch is found by a part of its name, and the filters suggest what
+  there is. A run queued before its pull request was opened is found with it.
+- The Runs page says where each job ran, how many jobs each state has, and when older ones are left out; its p50 and p90
+  are one job's, no longer several jobs' together. A branch or a pull request there leads to its runs.
+- A dashboard refresh keeps what is open, the focus and the text being selected or typed, and a project keeps its colour
+  whatever the Queue page shows.
+- `towerline history --json` says the target each job ran on (`target`).
+
 ## 0.13.0
 
 Boat as a third cloud target, and API keys for the providers: a machine with no browser (a server, a CI runner) runs
