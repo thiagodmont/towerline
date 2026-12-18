@@ -64,7 +64,7 @@ towerline run --on local --job ci/x   # here this once, whatever its settings' t
 ```
 
 - **`needs` first.** A job is queued once the jobs it needs ended, and their outputs are handed on. A job whose needed job didn't pass is skipped, unless its `if:` says otherwise (`always()`, `!cancelled()`).
-- **Each matrix entry is a job of the queue.** It is named with its values, such as `ci/test (macos-latest, 20)`, waits for a slot like any run, then runs its steps. A matrix stops at its first failure unless `fail-fast: false`.
+- **Each matrix entry is a job of the queue.** It is named with its values, such as `ci/test (macos-latest, 20)`, waits for a slot like any run, then runs its steps. Entries run at the same time, as many as `max-parallel` says. The first that fails cancels the others, unless `fail-fast: false`.
 - **The rest at the same time.** Jobs that don't need each other are queued together, and each goes to the first of its targets with room: your machine's slots and the clouds at once.
 - **In your terminal, your machine's jobs take turns.** They share your working tree. With `--detach`, each has a checkout of its own, and they run together.
 - **Canceling one** (`towerline cancel`) stops that job and those that need it. Ctrl-C stops them all.

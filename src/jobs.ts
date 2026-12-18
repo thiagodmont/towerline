@@ -17,7 +17,7 @@ import {
   valueOf,
 } from "./expressions.ts";
 import { starter } from "./launchd.ts";
-import { lockList, MAX_LOCKS } from "./model.ts";
+import { type Job, lockList, MAX_LOCKS } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import {
   awayNotes,
@@ -369,6 +369,8 @@ interface JobEnded {
 interface Turn {
   ready: Promise<unknown>;
   done(): void;
+  /** Told the job it was queued as, for one that asks (`runEntries`), which then says it is done. */
+  queued?(job: Job): void;
 }
 
 /** What the jobs of one run share. */
@@ -484,7 +486,7 @@ export async function runList(
     for (const text of held.splice(0)) io.out(text);
   };
   const at = { ...sys, cwd: root };
-  const contexts = new Map<Workflow, Promise<WorkflowContext>>();
+  const contexts = new Map<string, Promise<WorkflowContext>>();
   const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
   const ended = new Map<string, JobEnded>();
   let replaced = false;
@@ -512,10 +514,10 @@ export async function runList(
       known: await agentTargets(dir, sys),
       temp,
       contextOf(workflow) {
-        const before = contexts.get(workflow);
+        const before = contexts.get(workflow.file);
         if (before !== undefined) return before;
         const context = workflowContext(workflow, options, at);
-        contexts.set(workflow, context);
+        contexts.set(workflow.file, context);
         return context;
       },
     };
@@ -593,13 +595,16 @@ async function runPlanned(
       return run.signal;
     },
   };
+  let newer = false;
   try {
     const { job } = planned;
     const how =
       job === undefined
         ? await runCommandJob(planned, run, turn, stopped)
-        : await runWorkflowJob(job, planned.settings, ended, run, turn, stopped);
-    return { ...how, replaced: stopped.replaced === true };
+        : await runWorkflowJob(job, planned, ended, run, turn, () => {
+            newer = true;
+          });
+    return { ...how, replaced: newer || stopped.replaced === true };
   } finally {
     turn.done();
   }
@@ -617,7 +622,13 @@ async function queueJob(
   const as = run.background?.job();
   await turn.ready;
   const code = await runHere(
-    { ...placed(run.options, routing), ...options, stopped, siblings: run.siblings, onQueued: turn.done },
+    {
+      ...placed(run.options, routing),
+      ...options,
+      stopped,
+      siblings: run.siblings,
+      onQueued: turn.queued ?? turn.done,
+    },
     run.io(options.name),
     { ...run.sys, env },
     run.dir,
@@ -651,18 +662,19 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
 }
 
 /**
- * A workflow's job: each matrix entry a job of the queue that runs its steps (`towerline steps`), one after the other.
+ * A workflow's job: each matrix entry a job of the queue that runs its steps (`towerline steps`), as `runEntries` says.
  * Skipped when its `if` says so, or a job it needs didn't pass.
  */
 async function runWorkflowJob(
   job: WorkflowJob,
-  settings: Settings,
+  planned: Planned,
   ended: ReadonlyMap<string, JobEnded>,
   run: Run,
   first: Turn,
-  stopped: Stopped,
+  replaced: () => void,
 ): Promise<JobEnded> {
   const { say, options } = run;
+  const { settings } = planned;
   const needs: Needs = Object.fromEntries(
     job.needs.map((id) => {
       const { result, outputs } = ended.get(`${job.workflow.name}/${id}`) as JobEnded;
@@ -727,56 +739,163 @@ async function runWorkflowJob(
     say(`${job.key}: skipped (its matrix's \`exclude\` leaves no entry)`);
     return { result: "skipped", outputs: {}, code: 0 };
   }
-  let how: JobEnded = { result: "success", outputs: {}, code: 0 };
-  for (const [i, { entry, targets }] of entries.entries()) {
-    const name = `${job.key}${entryName(entry)}`;
-    if (how.result !== "success" && strategy.failFast) {
-      say(`${name}: not run (fail-fast: an entry before it failed)`);
-      continue;
+  return runEntries(
+    entries.map(({ entry, targets }) => {
+      const name = `${job.key}${entryName(entry)}`;
+      return {
+        name,
+        // As the run's jobs do: in the working tree, or in the slot of the job that started the run.
+        inTurn: planned.inTurn && (Boolean(run.sys.env.TOWERLINE_JOB) || targets.includes(LOCAL)),
+        lenient: () => continuesOnError(job, scope, entry),
+        start: async (turn, stopped) => {
+          if (targets.length > 0) {
+            const runsOn = labelsOf(runsOnFor(entry));
+            // As GitHub numbers them: among all the job's entries, those for other systems too.
+            const [index, total] = [all.indexOf(entry), all.length];
+            const given = { job, settings, entry, targets, runsOn, index, total, strategy, needs, context };
+            return runEntry(given, run, turn, stopped);
+          }
+          // Never passed for not running: it fails, saying where it could have.
+          say(`${name}: can't run: none of its targets (${wanted.join(", ")}) runs ${text(runsOnFor(entry))}`);
+          return { result: "failure", outputs: {}, code: RUN_EXIT.failed, unrun: true };
+        },
+      };
+    }),
+    strategy,
+    run,
+    first,
+    replaced,
+  );
+}
+
+/** How one entry ended; `unrun` when its steps never ran. */
+type EntryEnded = JobEnded & { unrun?: true };
+
+/** A matrix entry to run (`runEntries`). */
+interface EntryToRun {
+  name: string;
+  /** Whether it takes its turn with the job's others that do. */
+  inTurn: boolean;
+  /** Whether the job goes on when it fails (`continue-on-error`). */
+  lenient(): boolean;
+  start(turn: Turn, stopped: Stopped): Promise<EntryEnded>;
+}
+
+/**
+ * A job's matrix entries, at the same time, in their order: as many as its `max-parallel` says, those that take turns
+ * one by one. With `fail-fast`, the first that fails cancels those that run or wait, and no other starts. One canceled
+ * by its user stops only itself. The job failed when an entry did, with the code of the first in their order that did.
+ */
+async function runEntries(
+  entries: readonly EntryToRun[],
+  { failFast, maxParallel }: Strategy,
+  run: Run,
+  first: Turn,
+  replaced: () => void,
+): Promise<JobEnded> {
+  const left = new Set(entries);
+  const ended = new Map<EntryToRun, EntryEnded>();
+  /** Those that run or wait, and how fail-fast cancels each. */
+  const live = new Map<EntryToRun, { going: Promise<void>; cut(): void }>();
+  let failedFirst: EntryToRun | undefined;
+  let newer = false;
+  let broken: { error: unknown } | undefined;
+  let next: Turn | undefined = first;
+  for (;;) {
+    for (const entry of left) {
+      if (run.signal !== undefined || newer || broken !== undefined || failedFirst !== undefined) break;
+      if (live.size >= maxParallel) break;
+      if (entry.inTurn && [...live.keys()].some((other) => other.inTurn)) continue;
+      left.delete(entry);
+      const turn = next ?? run.turn();
+      next = undefined;
+      // Canceled for another's failure: through the agent, as `towerline cancel` does, wherever it runs. One not in the
+      // queue yet doesn't come in, or is canceled as it does.
+      let cut = false;
+      let id: string | undefined;
+      const cancel = () => {
+        if (cut && id !== undefined) void cancelJob(run.dir, id);
+      };
+      const stopped: Stopped = {
+        yes: false,
+        get signal() {
+          return run.signal ?? (cut ? "SIGTERM" : undefined);
+        },
+      };
+      const queued = (job: Job) => {
+        id = job.id;
+        turn.done();
+        cancel();
+      };
+      const going = entry
+        .start({ ...turn, queued }, stopped)
+        .then((how) => {
+          if (stopped.replaced) {
+            newer = true;
+            replaced();
+          }
+          if (cut && how.result !== "success") return;
+          ended.set(entry, how);
+          if (how.result === "cancelled" || (how.result === "success" && how.code === 0)) return;
+          // The job's failure, not Towerline's: an entry that never ran fails the job all the same.
+          if (how.unrun === undefined && entry.lenient()) {
+            run.say(`${entry.name} failed; the job goes on (continue-on-error)`);
+            ended.set(entry, { ...how, result: "success", code: 0 });
+            return;
+          }
+          if (!failFast || failedFirst !== undefined) return;
+          failedFirst = entry;
+          for (const [other, { cut }] of live) if (other !== entry) cut();
+        })
+        .catch((error) => {
+          broken ??= { error };
+        })
+        .finally(() => {
+          turn.done();
+          live.delete(entry);
+        });
+      live.set(entry, {
+        going,
+        cut() {
+          cut = true;
+          run.say(`${entry.name}: canceled (fail-fast: ${failedFirst?.name} failed)`);
+          cancel();
+        },
+      });
     }
-    if (targets.length === 0) {
-      // Never passed for not running: it fails, saying where it could have.
-      say(`${name}: can't run: none of its targets (${wanted.join(", ")}) runs ${text(runsOnFor(entry))}`);
-      how = how.code === 0 ? { ...how, result: "failure", code: RUN_EXIT.failed } : how;
-      // It is never queued: the entries after it don't wait for that.
-      if (i === 0) first.done();
-      continue;
-    }
-    // Its place in the queue's order, given up however it ends: the jobs after it wait for that.
-    const turn = i === 0 ? first : run.turn();
-    const entryEnded = await runEntry(
-      {
-        job,
-        settings,
-        entry,
-        targets,
-        runsOn: labelsOf(runsOnFor(entry)),
-        // As GitHub numbers them: among all the job's entries, those for other systems too.
-        index: all.indexOf(entry),
-        total: all.length,
-        strategy,
-        needs,
-        context,
-      },
-      run,
-      turn,
-      stopped,
-    ).finally(turn.done);
-    const { result, outputs, code, unrun, as } = entryEnded;
-    const its = as === undefined ? {} : { as };
-    // Canceled, or left the queue: none of its entries after it runs.
-    if (result === "cancelled") return how.code === 0 ? { result, outputs: how.outputs, code, ...its } : how;
-    how = { ...how, outputs: { ...how.outputs, ...outputs } };
-    if (code === 0 && result === "success") continue;
-    // The job's failure, not Towerline's: an entry the queue refused never ran, and fails the run all the same.
-    if (unrun === undefined && continuesOnError(job, scope, entry)) {
-      say(`${name} failed; the job goes on (continue-on-error)`);
-      continue;
-    }
-    // The run's exit code is its first failing entry's: a background run's notice names it.
-    how = how.code === 0 ? { ...how, result: "failure", code: code === 0 ? 1 : code, ...its } : how;
+    if (live.size === 0) break;
+    await Promise.race([...live.values()].map(({ going }) => going));
   }
-  return how;
+  if (broken !== undefined) throw broken.error;
+  if (failedFirst !== undefined) {
+    for (const { name } of left) run.say(`${name}: not run (fail-fast: ${failedFirst.name} failed)`);
+  }
+  const all = entries.flatMap((entry) => ended.get(entry) ?? []);
+  const outputs: Record<string, string> = Object.assign({}, ...all.map((how) => how.outputs));
+  // One that failed says how the job ended, before one canceled.
+  const bad = all.filter((how) => how.result !== "success" || how.code !== 0);
+  const worst = bad.find((how) => how.result !== "cancelled") ?? bad[0];
+  if (worst !== undefined) {
+    return {
+      result: worst.result === "cancelled" ? "cancelled" : "failure",
+      outputs,
+      code: worst.code === 0 ? 1 : worst.code,
+      ...(worst.as === undefined ? {} : { as: worst.as }),
+    };
+  }
+  // Stopped before every entry ran: it didn't pass.
+  if (left.size > 0) return { result: "cancelled", outputs, code: 128 + constants.signals[run.signal ?? "SIGTERM"] };
+  return { result: "success", outputs, code: 0 };
+}
+
+/** Asks the agent to cancel a job of the run's: one that ended meanwhile, or an agent that went away, has none to. */
+async function cancelJob(dir: string, id: string): Promise<void> {
+  try {
+    const path = `/v1/jobs/${encodeURIComponent(id)}/cancel`;
+    await new AgentClient(paths(dir).socket).request("POST", path, undefined, AbortSignal.timeout(5000));
+  } catch {
+    // Its run goes on to its own end.
+  }
 }
 
 /** One matrix entry of a workflow's job, as its run works it out. */
@@ -799,7 +918,7 @@ async function runEntry(
   run: Run,
   turn: Turn,
   stopped: Stopped,
-): Promise<JobEnded & { unrun?: true }> {
+): Promise<EntryEnded> {
   const { github, inputs, pushed } = context;
   const routing = jobRouting(settings.routing, job.key);
   // By its workflow too: two of them may each have a `check`.

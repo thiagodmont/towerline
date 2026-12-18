@@ -121,7 +121,7 @@ export interface Options {
   /** The ids of its run's own jobs, each added once queued: it doesn't say it waits behind those. */
   siblings?: Set<string>;
   /** Told once its job is in the queue: the run's next job may be queued then, after it. */
-  onQueued?: () => void;
+  onQueued?: (job: Job) => void;
   /**
    * A workflow job's: its recipe, for a target that runs it itself (`JobRequest.steps`), and the file its result goes
    * to when one did (what its step runner writes here).
@@ -607,7 +607,7 @@ export async function runHere(
   const queued = (job: Job) => {
     options.siblings?.add(job.id);
     background?.queued(job);
-    options.onQueued?.();
+    options.onQueued?.(job);
   };
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
   let held = await hold(dir, request, io, sys, queued, options.siblings);

@@ -280,7 +280,7 @@ describe("towerline run --job", () => {
     const { sys } = machine();
     const flaky = await towerline(sys, "run", "--job", "ci/flaky");
     expect(flaky.code).toBe(5);
-    expect(flaky.err).toContain("ci/flaky (2): not run (fail-fast: an entry before it failed)");
+    expect(flaky.err).toContain("ci/flaky (2): not run (fail-fast: ci/flaky (1) failed)");
     const skipped = await towerline(sys, "run", "--job", "ci/pr-only");
     expect(skipped.code).toBe(0);
     expect(skipped.err).toContain("ci/pr-only: skipped (its if: github.event_name == 'pull_request')");
@@ -1028,6 +1028,102 @@ sets:
     const nested = [...sys.self, "run", "--set", "both"];
     expect((await towerline(sys, "run", "--name", "outer", "--", ...nested)).code).toBe(0);
     expect(states()).toEqual([["outer", "passed", "local"]]);
+  });
+
+  const matrix = (strategy: string, step = "echo") =>
+    workflow(
+      `on: push\njobs:\n  m:\n    runs-on: x\n    strategy: ${strategy}\n    steps: [{run: ${JSON.stringify(step)}}]\n  other:\n    runs-on: x\n    steps: [{run: echo}]\n`,
+      "n.yml",
+    );
+
+  it("run a matrix's entries together, as many as its max-parallel says", async () => {
+    const target = new FakeTarget("cloud", 4);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    matrix("{ max-parallel: 2, matrix: { n: [1, 2, 3] } }");
+    settings("defaults: { targets: [cloud] }\n");
+    const ran = towerline(machine().sys, "run", "--job", "n/m");
+    await until(() => target.started.length === 2);
+    // The target has room for the third: its job doesn't let it come yet.
+    expect(agent.queue.list().map((j) => j.name)).toEqual(["n/m (1)", "n/m (2)"]);
+    target.end(target.started[1]?.id as string, passed);
+    await until(() => target.started.length === 3);
+    for (const { id } of target.started) if (agent.queue.get(id)?.state === "running") target.end(id, passed);
+    expect((await ran).code).toBe(0);
+  });
+
+  it("cancel a matrix's other entries when one fails, wherever they run or wait, and go on with the rest", async () => {
+    const [mine, other] = process.platform === "darwin" ? ["macos", "ubuntu"] : ["ubuntu", "macos"];
+    const box = new FakeTarget("box", 2, [other === "macos" ? "macos" : "linux"]);
+    const cloud = new FakeTarget("cloud", 1);
+    agent = startAgent({ dir: home, targets: [box, cloud], followMs: 5 });
+    workflow(
+      `on: push\njobs:\n  m:\n    runs-on: "\${{ matrix.os }}-latest"\n    strategy:\n      matrix:\n        include: [{os: ${mine}, n: 1}, {os: ${other}, n: 2}, {os: ${other}, n: 3}, {os: ${other}, n: 4}]\n    steps: [{run: "touch here; while :; do sleep 0.02; done"}]\n  other:\n    runs-on: x\n    steps: [{run: echo}]\n`,
+      "n.yml",
+    );
+    settings(
+      "defaults: { targets: [box, local] }\njobs:\n  n/other: { targets: [cloud] }\nsets:\n  all: [n/m, n/other]\n",
+    );
+    const ran = towerline(machine().sys, "run", "--set", "all");
+    await until(
+      () =>
+        agent?.queue.list().length === 5 &&
+        box.started.length === 2 &&
+        cloud.started.length === 1 &&
+        existsSync(join(repo, "here")),
+    );
+    const entry = (n: number) => named(`n/m (${n === 1 ? mine : other}, ${n})`);
+    expect([1, 2, 3, 4].map((n) => entry(n)?.state)).toEqual(["running", "running", "running", "queued"]);
+    box.end(entry(3)?.id as string, failed(6));
+    await until(() => [1, 2, 4].every((n) => entry(n)?.state === "canceled"));
+    // The set's other job goes on.
+    expect(named("n/other")?.state).toBe("running");
+    cloud.end(named("n/other")?.id as string, passed);
+    const said = await ran;
+    expect(said.code).toBe(6);
+    expect(said.err).toContain(`n/m (${mine}, 1): canceled (fail-fast: n/m (${other}, 3) failed)`);
+    expect(entry(3)?.state).toBe("failed");
+    expect(named("n/other")?.state).toBe("passed");
+  });
+
+  it("run all of a matrix's entries with fail-fast off, and exit with the first's code in their order", async () => {
+    const target = new FakeTarget("cloud", 3);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    matrix("{ fail-fast: false, matrix: { n: [1, 2, 3] } }");
+    settings("defaults: { targets: [cloud] }\n");
+    const ran = towerline(machine().sys, "run", "--job", "n/m");
+    await until(() => target.started.length === 3);
+    target.end(named("n/m (3)")?.id as string, failed(7));
+    await until(() => named("n/m (3)")?.state === "failed");
+    target.end(named("n/m (2)")?.id as string, failed(5));
+    await until(() => named("n/m (2)")?.state === "failed");
+    expect(named("n/m (1)")?.state).toBe("running");
+    target.end(named("n/m (1)")?.id as string, passed);
+    expect((await ran).code).toBe(5);
+  });
+
+  it("go on with a matrix's others when its user cancels one, which the job doesn't pass", async () => {
+    const target = new FakeTarget("cloud", 2);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    matrix("{ matrix: { n: [1, 2] } }");
+    settings("defaults: { targets: [cloud] }\n");
+    const ran = towerline(machine().sys, "run", "--job", "n/m");
+    await until(() => target.started.length === 2);
+    await agent.queue.cancel(named("n/m (1)")?.id as string);
+    await until(() => named("n/m (1)")?.state === "canceled");
+    expect(named("n/m (2)")?.state).toBe("running");
+    target.end(named("n/m (2)")?.id as string, passed);
+    expect((await ran).code).toBe(143);
+  });
+
+  it("run a matrix's entries in turn in the working tree, and together in checkouts", async () => {
+    agent = startAgent({ dir: home, slots: 2 });
+    matrix("{ matrix: { n: [1, 2] } }", "mkdir alone; sleep 0.05; rmdir alone");
+    expect((await towerline(machine().sys, "run", "--job", "n/m")).code).toBe(0);
+    // Each waits for the other: they pass only together.
+    const meet = `touch "${home}/met-\${{ matrix.n }}"; until [ -e "${home}/met-1" ] && [ -e "${home}/met-2" ]; do sleep 0.02; done`;
+    matrix("{ matrix: { n: [1, 2] } }", meet);
+    const { sha } = committed(CI);
+    expect((await background("--job", "n/m", "--commit", sha).done).code).toBe(0);
   });
 
   it("go on past an entry that no target runs, the first of its matrix too", async () => {

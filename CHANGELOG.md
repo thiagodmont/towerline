@@ -11,6 +11,8 @@ file: a command, and a page of the dashboard.
   `needs` ended, and each goes to the first of its targets with room: this machine's slots and the clouds at once. A
   set's order is now only the order its jobs are queued in. Where one must not overlap another, name a lock both use,
   or make it a workflow's job with `needs`.
+- A matrix's entries run at the same time too, as many as its `max-parallel` says (it was read, and limited nothing).
+  With `fail-fast`, the first that fails cancels those that run or wait, as on GitHub.
 - In the foreground (no `--detach`), jobs that may run on this machine still take turns, since they share the working
   tree; those that run elsewhere run beside them.
 - `towerline cancel` on one of a run's jobs stops that job and those that need it; the rest of the run goes on (it
