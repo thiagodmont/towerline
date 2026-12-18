@@ -82,7 +82,7 @@ jobs:
         with:
           version: ${{ fromJSON(env.TOOLS).pnpm.version }}
       - if: fromJSON(env.TOOLS).node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ fromJSON(env.TOOLS).node.version }}
           node-version-file: ${{ fromJSON(env.TOOLS).node.file }}
@@ -246,7 +246,7 @@ jobs:
         with:
           version: ${{ fromJSON(env.TOOLS).pnpm.version }}
       - if: fromJSON(env.TOOLS).node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ fromJSON(env.TOOLS).node.version }}
           node-version-file: ${{ fromJSON(env.TOOLS).node.file }}
