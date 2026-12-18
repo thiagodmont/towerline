@@ -328,6 +328,10 @@ async function save(form) {
   form.dataset.saving = "1";
   saves++;
   const { hash } = location;
+  // What is asked for: a field may be changed again before the answer comes, and that isn't saved.
+  const sent = [...form.elements]
+    .filter((field) => field.tagName === "INPUT")
+    .map((field) => ({ field, value: field.value.trim(), checked: field.checked }));
   let after = "";
   try {
     const res = await fetch("/api/settings", {
@@ -342,14 +346,14 @@ async function save(form) {
       saySaved(form, `Not saved: ${after}.`, true);
       return;
     }
-    // What was asked is what there is now: the form takes the answer's.
-    for (const field of form.elements) {
-      if (field.type === "checkbox") field.defaultChecked = field.checked;
-      else if (field.tagName === "INPUT") field.defaultValue = field.value.trim();
+    // What was sent is what there is now: a form with nothing else changed takes the answer's.
+    for (const { field, value, checked } of sent) {
+      if (field.type === "checkbox") field.defaultChecked = checked;
+      else field.defaultValue = value;
     }
     putSettings(after);
     savable(form);
-    const slots = Number(form.elements.slots?.value);
+    const slots = Number(sent.find(({ field }) => field.name === "slots")?.value);
     const restart = view.querySelector("[data-part='restart'] .note") !== null;
     saySaved(
       form,

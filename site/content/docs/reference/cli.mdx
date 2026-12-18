@@ -253,7 +253,7 @@ towerline config unset <setting>
 | Setting | Value | Taken |
 | ------- | ----- | ----- |
 | `slots` | A whole number, at least 1. | At once, by the agent that runs |
-| `targets` | The cloud targets, with commas (`github,boat`), or `none`. | Once the agent restarts |
+| `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list. | Once the agent restarts |
 | `keys.instabox`, `keys.boat` | The name of the variable the provider's API key is in, never the key. | Once the agent restarts |
 
 `unset` puts a setting back to its default. A change is refused, with nothing written, when the value is wrong, when `config.json` is wrong already, or when a waiting job needs more slots than you ask for. When the agent must restart to take a change, the command says so on stderr.

@@ -195,6 +195,12 @@ describe("towerline config", () => {
     const { out, err } = await config("set", "targets", "github");
     expect(out).toContain("targets: github; the agent runs with boat, as TOWERLINE_TARGETS said where it started\n");
     expect(err).toBe("");
+    let status = "";
+    const sys = { ...realSystem(), env: { TOWERLINE_HOME: dir } };
+    await cli(["agent", "status"], { out: (text) => (status += text), err: () => {} }, sys);
+    expect(status).toContain(
+      "not turned on: github, instabox (the agent was started with TOWERLINE_TARGETS, which names those that are)\n",
+    );
   });
 
   it("changes the file itself for an agent from before it, which takes it once restarted", async () => {

@@ -273,9 +273,11 @@ function targetsText(info: AgentInfo, env: System["env"]): string {
   });
   const off = TARGET_NAMES.filter((name) => name !== LOCAL && !cloud.some((t) => t.name === name));
   if (off.length > 0) {
-    lines.push(
-      `not turned on: ${off.join(", ")} (name it with \`towerline config set targets\`, then restart the agent)\n`,
-    );
+    const how =
+      info.targetsFrom === "TOWERLINE_TARGETS"
+        ? "the agent was started with TOWERLINE_TARGETS, which names those that are"
+        : "`towerline config set targets` takes the whole list of those to turn on, then restart the agent";
+    lines.push(`not turned on: ${off.join(", ")} (${how})\n`);
   }
   return lines.join("");
 }
