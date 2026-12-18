@@ -87,7 +87,7 @@ jobs:
           node-version: ${{ fromJSON(env.TOOLS).node.version }}
           node-version-file: ${{ fromJSON(env.TOOLS).node.file }}
       - if: fromJSON(env.TOOLS).python3
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ fromJSON(env.TOOLS).python3.version }}
           python-version-file: ${{ fromJSON(env.TOOLS).python3.file }}
@@ -251,7 +251,7 @@ jobs:
           node-version: ${{ fromJSON(env.TOOLS).node.version }}
           node-version-file: ${{ fromJSON(env.TOOLS).node.file }}
       - if: fromJSON(env.TOOLS).python3
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ fromJSON(env.TOOLS).python3.version }}
           python-version-file: ${{ fromJSON(env.TOOLS).python3.file }}
