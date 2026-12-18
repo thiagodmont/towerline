@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { keptCertificate, makeCertificate } from "../src/certificate.ts";
 import { cli } from "../src/cli.ts";
+import { AgentClient } from "../src/client.ts";
 import { changeConfig, readConfig } from "../src/config.ts";
 import { joining } from "../src/configure.ts";
 import { join as joinRouter, lineOf, parseLine, readRouter } from "../src/link.ts";
@@ -196,11 +197,16 @@ describe("the machines a router knows", () => {
       { ...about, slots: -1 },
       { ...about, used: "1" },
       { ...about, running: {} },
-      { ...about, running: Array(21).fill({ project: "a", name: "b" }) },
       { ...about, running: [null] },
-      { ...about, running: [{ project: "a", name: "b\n" }] },
+      { ...about, running: [{ project: "a" }] },
     ];
     for (const value of wrong) expect(typeof parseAbout(value)).toBe("string");
+    // A job's name is its user's: over several lines, long, or among many, the machine is heard all the same.
+    const job = { project: "", name: `sh -c 'a\nb\u001b[2J'${"x".repeat(900)}` };
+    const heard = (parseAbout({ ...about, running: Array(21).fill(job) }) as About).running;
+    expect(heard).toHaveLength(20);
+    expect(heard[0]?.name).toStartWith("sh -c 'a?b?[2J'xxx");
+    expect(heard[0]?.name).toHaveLength(200);
   });
 
   it("are named after their host", () => {
@@ -320,6 +326,41 @@ describe("the line that joins a machine", () => {
   });
 });
 
+describe("a runner whose environment turns certificates' checks off", () => {
+  it("still sends its key to its router alone", async () => {
+    const [own, other] = [makeCertificate(), makeCertificate()];
+    let heard = 0;
+    const impostor = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert: other.cert, key: other.key },
+      fetch: () => {
+        heard++;
+        return Response.json({});
+      },
+    });
+    const script = join(root, "runner.ts");
+    const kept = { address: `https://127.0.0.1:${impostor.port}`, name: "phone", cert: own.cert, key: "c".repeat(64) };
+    writeFileSync(
+      script,
+      `import { Link } from ${JSON.stringify(join(import.meta.dir, "..", "src", "link.ts"))};
+       const said = Promise.withResolvers();
+       const link = new Link({ router: ${JSON.stringify(kept)}, about: () => (${JSON.stringify(about)}), say: said.resolve });
+       console.log(await said.promise);
+       await link.stop();`,
+    );
+    const env = { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0" };
+    const runner = Bun.spawn([process.execPath, script], { env, stdout: "pipe", stderr: "ignore" });
+    try {
+      expect(await new Response(runner.stdout).text()).toStartWith("not connected to the router at https://127.0.0.1");
+      expect(heard).toBe(0);
+    } finally {
+      runner.kill();
+      await impostor.stop(true);
+    }
+  });
+});
+
 describe("two machines", () => {
   it("connect: each lists both, with which is the router, and the runner's key is in a file of its own", async () => {
     const { address, line } = await router();
@@ -353,13 +394,16 @@ describe("two machines", () => {
     // What it runs of its own is seen there, for as long as it runs.
     const done = join(root, "done");
     const wait = ["sh", "-c", `until [ -e '${done}' ]; do sleep 0.02; done`];
-    const ran = towerline("other", "run", "--project", "web", "--name", "e2e", "--", ...wait);
+    const ran = towerline("other", "run", "--project", "web", "--name", "e2e\nall", "--", ...wait);
     const phone = async () => (await list("mac")).machines[1];
     await until("its job to be seen", async () => (await phone())?.used === 1);
-    expect((await phone())?.running).toEqual([{ project: "web", name: "e2e" }]);
+    expect((await phone())?.running).toEqual([{ project: "web", name: "e2e?all" }]);
     writeFileSync(done, "");
     expect((await ran).code).toBe(0);
     await until("its job to be over", async () => (await phone())?.running.length === 0);
+    // Each has what docs/samples shows: scripts read it.
+    for (const m of (await list("mac")).machines)
+      expect(Object.keys(m)).toEqual(Object.keys(sample.machines[0] as object));
     // Nothing anyone is shown has the key.
     for (const name of ["mac", "other"]) {
       for (const args of [
@@ -487,10 +531,27 @@ describe("a router's address", () => {
     const p = paths(root);
     const never = () => Promise.reject(new Error("the line was used"));
     const line = lineOf("https://mac:7433", "a".repeat(64), "b".repeat(32));
-    await expect(joining(p, { router: "https://mac:7433" }, about, never)).rejects.toThrow("takes the whole line");
-    await expect(joining(p, { router: line, slots: 0 }, about, never)).rejects.toThrow("needs a slot");
+    await expect(joining(p, { router: "https://mac:7433" }, about, undefined, never)).rejects.toThrow(
+      "takes the whole line",
+    );
+    await expect(joining(p, { router: line, slots: 0 }, about, undefined, never)).rejects.toThrow("needs a slot");
     const other = { slots: 2 };
-    expect((await joining(p, other, about, never)).change).toBe(other);
+    expect((await joining(p, other, about, undefined, never)).change).toBe(other);
+  });
+
+  it("isn't joined when a waiting job keeps the change from being made: the line is still good", async () => {
+    const { line } = await router();
+    const { queue } = machine("other");
+    const slots = (n: string) => towerline("other", "config", "set", "slots", n);
+    await slots("2");
+    for (const name of ["runs", "waits"]) {
+      queue.submit({ project: "p", name, command: ["true"], weight: 2, targets: ["local"] }, () => {});
+    }
+    const change = { router: line, slots: 1 };
+    const res = await new AgentClient(paths(home("other")).socket).request("POST", "/v1/config", change);
+    expect(res.status).toBe(409);
+    expect((await list("mac")).machines).toHaveLength(1);
+    expect((await towerline("other", "config", "set", "router", line)).code).toBe(0);
   });
 
   it("is this machine's on a network when it listens on all of them", async () => {

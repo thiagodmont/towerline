@@ -3,9 +3,9 @@ import type { AgentInfo } from "./api.ts";
 import { writeSecret } from "./certificate.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
-import { BadChange, type ConfigChange, changeConfig, readConfig } from "./config.ts";
+import { BadChange, type Config, type ConfigChange, changeConfig, readConfig } from "./config.ts";
 import { join, parseLine } from "./link.ts";
-import { type About, MOST_RUNNING } from "./machines.ts";
+import { type About, runningJobs } from "./machines.ts";
 import { systemsOf } from "./model.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
 import { type Role, roleOf, roleText } from "./role.ts";
@@ -202,12 +202,14 @@ async function apply(p: Paths, client: AgentClient, change: ConfigChange): Promi
 /**
  * A change whose `router` is a line to join one, made ready: the router is joined with it, and the change then names its
  * address alone, for `config.json`. `keep` writes the key it gave, or forgets the one of a router unset. Checked before
- * the router is asked: a line is good once, and isn't used for a change that can't be made.
+ * the router is asked (`check` too, what the agent has against it): a line is good once, and isn't used for a change that
+ * can't be made.
  */
 export async function joining(
   p: Paths,
   change: unknown,
   about: About,
+  check: (next: Config) => void = () => {},
   ask: typeof join = join,
 ): Promise<{ change: unknown; keep: () => void }> {
   const router = (change as { router?: unknown } | undefined | null)?.router;
@@ -218,7 +220,7 @@ export async function joining(
     throw new BadChange("`router` takes the whole line that `towerline machines add <name>` prints on the router");
   }
   const named = { ...(change as object), router: line.address };
-  changeConfig(p, named);
+  check(changeConfig(p, named).config);
   ownFolder(p);
   const kept = await ask(router, about);
   return { change: named, keep: () => writeSecret(p.router, `${JSON.stringify(kept, null, 2)}\n`) };
@@ -227,5 +229,5 @@ export async function joining(
 /** What this machine says of itself to another. */
 export function aboutNow({ slots, used = 0, running = [] }: Pick<About, "slots"> & Partial<About>): About {
   const system = systemsOf(process.platform)[0] ?? process.platform;
-  return { version: VERSION, system, arch: process.arch, slots, used, running: running.slice(0, MOST_RUNNING) };
+  return { version: VERSION, system, arch: process.arch, slots, used, running: runningJobs(running) };
 }

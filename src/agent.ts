@@ -320,10 +320,9 @@ export function startAgent({
     };
     // A change to config.json, made here while the agent runs: its slots are taken at once, the rest by the next agent.
     const configure = async (asked: unknown): Promise<ConfigView> => {
-      const { change, keep } = await joining(p, asked, aboutNow({ slots: queue.local.slots }));
-      const { config: next, write } = changeConfig(p, change);
-      const slotsAsked = (change as { slots?: unknown }).slots !== undefined;
-      if (slotsAsked) {
+      const slotsAsked = Object(asked).slots !== undefined;
+      const refuseStranding = (next: Config) => {
+        if (!slotsAsked) return;
         const [stranded, ...more] = queue.stranded(next.slots);
         if (stranded !== undefined) {
           throw new Stranded(
@@ -331,15 +330,18 @@ export function startAgent({
               `waits for ${stranded.weight} slot${stranded.weight === 1 ? "" : "s"}: it would never start with ${next.slots}. Cancel it, or let it run first`,
           );
         }
-      }
+      };
+      const { change, keep } = await joining(p, asked, aboutNow({ slots: queue.local.slots }), refuseStranding);
+      const { config: next, write } = changeConfig(p, change);
+      refuseStranding(next);
       write();
       keep();
       routed = next.router;
-      await network.follow(next, (change as { router?: unknown }).router !== undefined);
       if (slotsAsked) {
         slotsFrom = next.slotsFrom;
         queue.resize(next.slots);
       }
+      await network.follow(next, (change as { router?: unknown }).router !== undefined);
       return configView(p, info());
     };
     // A job's pull request is looked for after it is queued, never holding it up; no answer leaves it without one.

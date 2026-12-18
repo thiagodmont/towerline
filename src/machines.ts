@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { writeSecret } from "./certificate.ts";
 import { ago, title } from "./history.ts";
 import type { Role } from "./role.ts";
+import { printable } from "./run.ts";
 
 /*
  * The machines that share one queue (docs/PLAN.md › Your machines): those this router knows, each with a key of its own,
@@ -67,6 +68,12 @@ function isWord(value: unknown, most: number): value is string {
   );
 }
 
+/** The jobs a machine says it runs: the first few, each name cut, and with nothing a terminal would act on. */
+export function runningJobs(jobs: readonly { project: string; name: string }[]): About["running"] {
+  const word = (text: string) => printable(text.slice(0, 200));
+  return jobs.slice(0, MOST_RUNNING).map(({ project, name }) => ({ project: word(project), name: word(name) }));
+}
+
 /** What another machine says of itself, checked: it is shown here, and goes on to the dashboard. */
 export function parseAbout(value: unknown): About | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "a machine says what it is";
@@ -76,15 +83,14 @@ export function parseAbout(value: unknown): About | string {
   }
   const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
   if (!count(slots) || !count(used)) return "`slots` and `used` are whole numbers, 0 or more";
-  if (!Array.isArray(running) || running.length > MOST_RUNNING)
-    return `\`running\` is a list of ${MOST_RUNNING} at most`;
-  const jobs: About["running"] = [];
-  for (const job of running) {
-    const { project, name } = (job ?? {}) as Record<string, unknown>;
-    if (!isWord(project, 200) || !isWord(name, 400)) return "a running job has a `project` and a `name`";
-    jobs.push({ project, name });
-  }
-  return { version, system, arch, slots, used, running: jobs };
+  // A job is named as its user likes, over several lines even: shown safely, never a reason to refuse the machine.
+  const named = (job: unknown): job is { project: string; name: string } => {
+    const { project, name } = Object(job) as Record<string, unknown>;
+    return typeof project === "string" && typeof name === "string";
+  };
+  if (!Array.isArray(running) || !running.every(named))
+    return "`running` is a list of jobs, each with a `project` and a `name`";
+  return { version, system, arch, slots, used, running: runningJobs(running) };
 }
 
 /** A machine the router knows, as it keeps it: its key only as a hash. */

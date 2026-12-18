@@ -86,7 +86,8 @@ function ask(
     // A connection kept open isn't checked again: each ask makes its own.
     keepalive: false,
     // With `ca`, no other authority is trusted. Its name isn't checked: the fingerprint says whose it is, and it has none.
-    tls: { ca: router.cert, checkServerIdentity: () => undefined },
+    // `rejectUnauthorized` is said: NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
+    tls: { ca: router.cert, checkServerIdentity: () => undefined, rejectUnauthorized: true },
   });
 }
 
@@ -187,8 +188,13 @@ export class Link {
       if (this.#state.why !== why) this.#say(`not connected to the router at ${this.#router.address}: ${why}`);
       this.#state = { ...this.#state, connected: false, why };
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, retry);
-        signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+        const over = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", over);
+          resolve();
+        };
+        const timer = setTimeout(over, retry);
+        signal.addEventListener("abort", over);
       });
       // Up to 30 times the first wait (30 s): a router asleep isn't asked every second all night.
       retry = Math.min(retry * 2, this.#retryMs * 30);
