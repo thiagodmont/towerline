@@ -1,4 +1,4 @@
-import { type Job, type Target, takes } from "./model.ts";
+import { type Job, type Placed, type Target, takes } from "./model.ts";
 
 /** A job the scheduler starts, and where. */
 export interface Start {
@@ -46,7 +46,8 @@ function locks(): Locks {
  *
  * A target is first come, first served: once a job waits for it, no later job takes its room, even a lighter one that
  * would fit, so a heavy job is never passed over. A waiting job holds each target it lists that could ever run it; a
- * target too small for it stays free for the jobs after it.
+ * target too small for it stays free for the jobs after it. Of a target that is several machines, it holds those that
+ * could run it: a job for Linux that waits for the one Linux machine holds up none for a Mac.
  *
  * Locks are first come, first served too, and all at once (docs/PLAN.md › Locks): a job takes every lock it names when
  * it starts, or none; a queued job reserves its locks, so a later job that names one waits behind it. A job that waits
@@ -63,14 +64,15 @@ function underItsMost(job: Job, target: string, running: readonly Pick<Job, "pro
 
 export function schedule(jobs: readonly Job[], targets: readonly Target[]): Start[] {
   const byName = new Map(targets.map((t) => [t.name, t]));
-  const running = new Map<string, Pick<Job, "weight" | "project">[]>(targets.map((t) => [t.name, []]));
+  const running = new Map<string, (Placed & Pick<Job, "project">)[]>(targets.map((t) => [t.name, []]));
   const taken = locks();
   for (const job of jobs) {
     if (job.state !== "running") continue;
     if (job.target !== null) running.get(job.target)?.push(job);
     taken.take(job);
   }
-  const held = new Set<string>();
+  /** The jobs that wait for each target. */
+  const ahead = new Map<string, Job[]>();
   const starts: Start[] = [];
   for (const job of jobs) {
     if (job.state !== "queued") continue;
@@ -81,18 +83,18 @@ export function schedule(jobs: readonly Job[], targets: readonly Target[]): Star
     const candidates = job.targets.flatMap((name) => {
       const target = byName.get(name);
       return target !== undefined &&
-        !held.has(name) &&
+        (target.severalMachines === true || !ahead.has(name)) &&
         takes(target, job) &&
         target.fits(job) &&
         underItsMost(job, name, running.get(name) ?? [])
         ? [target]
         : [];
     });
-    const target = candidates.find((t) => t.hasRoom(job, running.get(t.name) ?? []));
+    const target = candidates.find((t) => t.hasRoom(job, running.get(t.name) ?? [], ahead.get(t.name) ?? []));
     // Its locks are its own from here: taken to run with, or reserved while it waits for a slot.
     taken.take(job);
     if (target === undefined) {
-      for (const t of candidates) held.add(t.name);
+      for (const t of candidates) ahead.set(t.name, [...(ahead.get(t.name) ?? []), job]);
       continue;
     }
     running.get(target.name)?.push(job);

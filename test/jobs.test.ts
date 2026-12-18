@@ -946,16 +946,16 @@ describe("a run's jobs, together", () => {
   }
 
   it("go to every target with room at once, here and elsewhere, and wait where there is none", async () => {
-    // This machine with 2 slots, another of 1, and two clouds of which one has no room.
-    const machineTarget = new FakeTarget("machine", 1);
+    // This machine with 2 slots, and three clouds of 1, which have no room for the last.
+    const github = new FakeTarget("github", 1);
     const [instabox, boat] = [new FakeTarget("instabox", 1), new FakeTarget("boat", 1)];
-    agent = startAgent({ dir: home, slots: 2, targets: [machineTarget, instabox, boat], followMs: 5 });
+    agent = startAgent({ dir: home, slots: 2, targets: [github, instabox, boat], followMs: 5 });
     const go = join(home, "go");
     const step = `touch "${home}/ran-$GITHUB_JOB"; until [ -e "${go}" ]; do sleep 0.02; done`;
     const job = (id: string) => `  ${id}:\n    runs-on: ubuntu-latest\n    steps: [{run: '${step}'}]\n`;
     // Two workflows with a job of the same id: each its own recipe and result.
     workflow(`on: push\njobs:\n${job("same")}${job("d")}`, "cloud.yml");
-    settings(`defaults: { targets: [local, machine] }
+    settings(`defaults: { targets: [local, github] }
 jobs:
   cloud/same: { targets: [instabox, boat] }
   cloud/d: { targets: [instabox, boat] }
@@ -970,20 +970,20 @@ sets:
     expect(states()).toEqual([
       ["ci/a", "running", "local"],
       ["ci/b", "running", "local"],
-      ["ci/same", "running", "machine"],
+      ["ci/same", "running", "github"],
       ["cloud/same", "running", "instabox"],
       ["cloud/d", "running", "boat"],
       // No room for it anywhere it may go.
       ["cloud2/e", "queued", null],
     ]);
-    await until(() => machineTarget.started.length === 1 && instabox.started.length === 1 && boat.started.length === 1);
-    expect((machineTarget.started[0]?.steps?.spec as { file: string }).file).toBe(join(WORKFLOWS_DIR, "ci.yml"));
+    await until(() => github.started.length === 1 && instabox.started.length === 1 && boat.started.length === 1);
+    expect((github.started[0]?.steps?.spec as { file: string }).file).toBe(join(WORKFLOWS_DIR, "ci.yml"));
     expect((instabox.started[0]?.steps?.spec as { file: string }).file).toBe(join(WORKFLOWS_DIR, "cloud.yml"));
     // The first with room takes it.
     boat.end(boat.started[0]?.id as string, passed);
     await until(() => boat.started.length === 2);
     expect(boat.started[1]?.name).toBe("cloud2/e");
-    machineTarget.end(machineTarget.started[0]?.id as string, passed);
+    github.end(github.started[0]?.id as string, passed);
     instabox.end(instabox.started[0]?.id as string, passed);
     boat.end(boat.started[1]?.id as string, passed);
     writeFileSync(go, "");

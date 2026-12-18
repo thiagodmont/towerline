@@ -152,7 +152,7 @@ sets:
   pre-push: [ci/test, checks/lint] # towerline run --set pre-push
 ```
 
-- **`env`** adds variables your machine needs. **`skip`** leaves steps out without changing the workflow. **`sudo: true`** lets steps run `sudo` (refused here by default, allowed on the cloud targets).
+- **`env`** adds variables your machine needs. **`skip`** leaves steps out without changing the workflow. **`sudo: true`** lets steps run `sudo` (refused by default here and on your other machines, allowed on the cloud targets).
 - **`weight`** and **`locks`**: see [Slots, weights and locks](/docs/guides/slots-and-locks). **`targets`** and **`on:`** (settings for one target only): see [Targets and routing](/docs/targets).
 - **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own. It runs with `sh -c` in the repository's root, with its `env` and `TOWERLINE=1`.
 - **Sets** run their jobs at the same time where there is room, a job several of them need once, and go on after a failure. The run exits with the code of the first job in the set's order that failed. A set's order doesn't make one job wait for another: use `needs` in a workflow, or a [lock](/docs/guides/slots-and-locks) when two must not overlap.

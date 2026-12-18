@@ -345,7 +345,7 @@ describe("a runner whose environment turns certificates' checks off", () => {
       script,
       `import { Link } from ${JSON.stringify(join(import.meta.dir, "..", "src", "link.ts"))};
        const said = Promise.withResolvers();
-       const link = new Link({ router: ${JSON.stringify(kept)}, about: () => (${JSON.stringify(about)}), say: said.resolve });
+       const link = new Link({ router: ${JSON.stringify(kept)}, about: () => (${JSON.stringify(about)}), say: said.resolve, work: { ask: () => ({ free: 1, jobs: [] }), take() {} } });
        console.log(await said.promise);
        await link.stop();`,
     );
@@ -498,10 +498,11 @@ describe("a router's address", () => {
     expect(await status("/runner/v1/next", { about: {} })).toBe(400);
     expect(await status("/runner/v1/join", {}, null)).toBe(401);
     expect(await status("/runner/v1/join", { code: "0".repeat(32), about: {} }, null)).toBe(400);
-    expect(await status("/runner/v1/next", { about, wait: false })).toBe(200);
+    expect(await status("/runner/v1/next", { about, free: 1, jobs: [], wait: false })).toBe(200);
+    expect(await status("/runner/v1/next", { about, wait: false })).toBe(400);
     await expect(fetch(`http://${address}/runner/v1/next`)).rejects.toThrow();
     // Removed while its ask waits: it isn't answered as one of the machines.
-    const waiting = ask("/runner/v1/next", { about });
+    const waiting = ask("/runner/v1/next", { about, free: 1, jobs: [] });
     await Bun.sleep(20);
     await towerline("mac", "machines", "remove", "phone");
     expect((await waiting).status).toBe(401);

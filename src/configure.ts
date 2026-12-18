@@ -9,7 +9,7 @@ import { type About, runningJobs } from "./machines.ts";
 import { systemsOf } from "./model.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
 import { type Role, roleOf, roleText } from "./role.ts";
-import { cloudTargetNames, KEY_VARS, LOCAL, TARGET_NAMES } from "./routing.ts";
+import { CLOUD_NAMES, cloudTargetNames, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 
@@ -49,7 +49,7 @@ export function configView(p: Paths, info?: AgentInfo): ConfigView {
   const targets: Setting<string[]> = {
     value: cloudTargetNames({}, config.targets),
     set: config.targets !== undefined,
-    running: known?.map((t) => t.name).filter((name) => name !== LOCAL) ?? null,
+    running: known?.map((t) => t.name).filter((name) => name !== LOCAL && name !== MACHINE) ?? null,
   };
   const keys = Object.fromEntries(
     Object.entries(KEY_VARS).map(([name, variable]): [string, Setting<string>] => [
@@ -71,7 +71,7 @@ export function configView(p: Paths, info?: AgentInfo): ConfigView {
   const [listen, router] = [among("listen"), among("router")];
   const targetsOver = info?.targetsFrom === "TOWERLINE_TARGETS" ? info.targetsFrom : null;
   // A name Towerline has no target of is left out by every agent: a restart changes nothing about it.
-  const wanted = targets.value.filter((name) => TARGET_NAMES.includes(name) && name !== LOCAL);
+  const wanted = targets.value.filter((name) => CLOUD_NAMES.includes(name));
   const restart =
     differs(slots) ||
     (targetsOver === null && targets.running !== null && !sameNames(wanted, targets.running)) ||

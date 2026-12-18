@@ -1,0 +1,136 @@
+---
+title: Your other machines
+description: Run one machine's jobs on your other computers, a Mac mini, a Linux box or a phone. How to connect them, what each one receives, and what happens when one goes away.
+---
+
+The `machine` target runs a workflow job on another computer of yours. It asks for jobs itself: it needs no SSH, no open port and no copy of your project. Since 0.18.0.
+
+## Router and runners
+
+The machine whose queue it is, the one you push from, is the **router**: it decides where each job goes. The others are its **runners**. `machine` is one target however many runners there are: the queue gives a job to the one with the most free slots, among those that run its system and are connected. A project never names someone's computer.
+
+## Set it up
+
+<Steps>
+<Step>
+
+### Let the router listen
+
+On the machine whose jobs you want to spread, with its own address on your network:
+
+```sh
+towerline config set listen 192.168.1.10:7433
+```
+
+It takes effect at once. From then on this machine has the `machine` target; `towerline config unset listen` turns it off.
+
+</Step>
+<Step>
+
+### Add the other machine
+
+Still on the router:
+
+```sh
+towerline machines add phone
+```
+
+It prints one line. Run it on the other machine, which has Towerline (the same version) and `git`:
+
+```sh
+towerline config set router 'https://192.168.1.10:7433/#…'
+towerline config set slots 2 # how many jobs it runs at once; 1 when you don't say
+```
+
+The line works once, for 15 minutes. After that it opens nothing, so it may stay in your shell's history.
+
+</Step>
+<Step>
+
+### List it in a job's targets
+
+```yaml title=".towerline/towerline.yml"
+defaults:
+  targets: [local, machine, boat] # here first, then your other machines, then a box
+```
+
+On a machine that listens for no other, `machine` is skipped while another target remains. So the file stays the same for everyone.
+
+</Step>
+<Step>
+
+### Check that it is connected
+
+```sh
+towerline machines
+```
+
+```text
+NAME        ROLE               SYSTEM       VERSION  SLOTS   NOW
+mac (here)  router and runner  macos arm64  0.18.0   1 of 2  web › ci/e2e
+phone       runner             linux arm64  0.18.0   0 of 1  idle
+```
+
+The dashboard's Machines page shows the same.
+
+</Step>
+</Steps>
+
+## Keep it running
+
+The agent must run on the runner. On a Mac, `towerline agent install` starts it when you sign in, so let the Mac sign in by itself and not sleep. On Linux, run `towerline agent` under your service manager: it stays in the foreground, and stops its jobs and leaves on SIGTERM.
+
+A Debian inside Termux on an Android phone works too, and isn't officially supported.
+
+## What a runner receives
+
+- **The commit, as a git bundle** from the router, with its history and the remote's branches. The runner never asks your code host for anything and needs no access to it.
+- **The job's recipe**: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs. No environment variable, file or credential of the router.
+
+So a runner sees the whole repository. Add only machines you trust with it.
+
+## What a job gets there
+
+- **A new folder**, deleted when the job ends, also after a crash, when the runner's agent starts again.
+- **The runner's own tools.** The job's log says which version each setup step asked for and which the runner has.
+- **A short environment**: `PATH`, `HOME`, the language and a few more, never the API keys or other variables the runner's agent has. Its steps see `TOWERLINE_TARGET=machine`, and `on: { machine: … }` holds its settings there.
+- **No `sudo`**, unless the job's settings allow it (`on: { machine: { sudo: true } }`): the machine is still yours after the job.
+
+A job runs as the user who runs the runner's agent, and can read what that user can. Give it a user account of its own, and join only a router you trust: it decides what runs there.
+
+## How the connection is protected
+
+- **TLS only.** The router makes its own certificate. The line carries its fingerprint, and the runner sends nothing to a machine that shows another one.
+- **A key per runner**, kept by the router only as a hash. `towerline machines remove phone` ends that key alone, and what the phone ran is `lost`.
+- **A key does little**: it asks for a job, reads the commit of a job it was given, and reports on that job. It can't queue or cancel jobs, or read the history or other jobs' logs.
+
+## While a job runs
+
+- `towerline ls` on the router shows it as running on `machine`; on the runner, it is a job of its own queue, in its slots.
+- Its log reaches the router every 10 seconds: `towerline logs -f <job>` follows it.
+- `towerline cancel` stops it within about 10 seconds.
+- The runner's own runs come first: the router only counts the slots it has free.
+
+## Limits
+
+- **Workflow jobs of a pushed commit only**, from a clean tree, as on the cloud targets.
+- **A run lasts at most 120 minutes**, then it is stopped and fails.
+- **The same Towerline version on both.** A runner of another version stays connected and is given no job. `towerline machines` says which one to upgrade.
+- **When the router can't be reached**, the job goes on, and its log comes once the router is back. After 10 minutes the runner stops it.
+- **When a runner goes silent**, its job is `lost` after 12 minutes. It isn't run again somewhere else.
+- **A process that left the job's process group** (a daemon) may stay behind.
+
+## When it doesn't run
+
+| Message                                                                         | What to do                                                              |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `` no machine was added (`towerline machines add <name>`) ``                     | Add one, or unset `listen`                                              |
+| `it can't listen for other machines: …`                                         | The router doesn't have that address now; it tries again every 30 seconds |
+| `no machine with room for it took it: is one still connected?`                  | The runner left as the job was given to it: run the job again           |
+| `gets no job: upgrade it to …` (in `towerline machines`)                         | Put the same version on both                                            |
+
+## Read more
+
+- [Targets and routing](/docs/targets)
+- [Slots and locks](/docs/guides/slots-and-locks)
+- [docs/PLAN.md › Your machines](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#your-machines-machine-tow-41)

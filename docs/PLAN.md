@@ -572,8 +572,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   `setup-bun`, `setup-deno`, `setup-ruby`, `setup-uv` and the Rust toolchains use the tool installed here, and say
   when its version isn't the one asked for (an input, or a file it names). A project adds its own (`actions:`).
 - **What doesn't run, by name**: services, a container, a reusable workflow, a Docker action or one in the
-  repository, an action the table doesn't have, a secret, `sudo` (here, unless the settings allow it; on any other
-  target it runs: › Routing › Per target). `towerline jobs` says it before; a step the job
+  repository, an action the table doesn't have, a secret, `sudo` (here and on the user's other machines, unless the settings
+  allow it; on a cloud target it runs: › Routing › Per target). `towerline jobs` says it before; a step the job
   reaches says it and the job fails (125). Never pretended: what was skipped or mapped is said, so a pass here isn't
   taken for GitHub's.
 - **`runs-on`** removes nothing: the job runs here, and says what it asked for. When it changes with the matrix, the
@@ -645,8 +645,8 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env` and `sudo`. The settings are
   resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`: a run
   sets it to the target that gave it its slot, never one it inherited, and GitHub's dispatcher to `github`), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine
-  from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on every target but this
-  machine (each gives a job a fresh machine, thrown away after it) and refused by default here. `targets`, `weight` and `locks` say where
+  from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on the cloud targets
+  (each gives a job a fresh machine, thrown away after it) and refused by default here and on the user's other machines. `targets`, `weight` and `locks` say where
   a job is queued, before its target is known: they stay at the top level (per-target `locks` come with the
   scheduler's next step, TOW-10).
 - **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own (`sh -c` the command, in
@@ -853,7 +853,8 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
 Another computer of yours runs jobs of this one's queue: a Mac mini, a Linux box, a phone. It is a **runner**, and the
 machine it takes jobs from is its **router** (› Router and runner). To whoever queues a job it is a target like a box:
 a job there starts clean, from its commit, with the same recipe, settings rules (`on: { machine: … }`,
-`TOWERLINE_TARGET=machine`), result line, log and cancel, and leaves nothing behind.
+`TOWERLINE_TARGET=machine`), log and cancel, and leaves nothing behind. How its steps ended is in its runner's last
+report, so its log needs no result line.
 
 `machine` is one target, whatever number of runners there are: `targets: [local, machine, boat]` runs here first, then on
 any runner with room, then on Boat. A project never names someone's computer.
@@ -896,7 +897,11 @@ The line may stay in a shell's history: once used, or after 15 minutes, it opens
   guesses. A job takes its weight in slots there, as on `local`. With no runner asking, `machine` has no room, and the job
   goes to its next target, or waits. With none ever added, the target can't run jobs, and says so.
 - **Which runner**: one that runs the system the job's `runs-on` names, with room for its weight; of several, the one with
-  the most free slots.
+  the most free slots. A job that waits keeps its turn only on the runners that could run it: one for Linux that waits for
+  the one Linux runner holds up none for a Mac.
+- **A runner that leaves as it is given a job** hasn't said it has it: after 30 seconds the job goes to another, and after
+  2 minutes with none it fails. It doesn't go back to the queue, nor to its next target, as on every target. A runner that
+  took it after all, its answer lost, is told to stop it.
 - **On the runner**, the job takes its slots in the runner's own queue, so `towerline ls` there shows it. If a run of its own
   took the slot in the same moment, the job waits there for the next.
 - **The commit comes from the router**, as a git bundle from its mirror, as for a box. The runner needs no clone, no
@@ -905,13 +910,15 @@ The line may stay in a shell's history: once used, or after 15 minutes, it opens
 - **The same Towerline on both.** A runner of another version stays connected and is given no job: both machines say so, and
   which one to upgrade. The recipe is one version's, read by the same version.
 - **A new folder for each job**, deleted when it ends, however it ended, and after a crash when the agent starts again. Every
-  process the job started is stopped with it. `sudo` is refused unless the settings allow it, as on `local`: the machine is
+  process the job started is stopped with it: they are one process group, so one that left it (a daemon) isn't found. After
+  a crash, a group is killed only while its first process is still that job's. `sudo` is refused unless the settings allow it, as on `local`: the machine is
   still someone's after the job.
 - **At most 120 minutes**, as everywhere.
 
 #### While it runs
 
-- **The runner reports every 10 seconds**: the log since the last time, or only that it is there. The answer says whether to
+- **The runner reports every 10 seconds**, and at once when the job ends: the log since the last time, or only that it is
+  there. The log's parts say where they start, so one sent again is kept once. The answer says whether to
   stop (a cancel, a newer push).
 - **A router that doesn't answer** (asleep, out of reach) doesn't stop the job: the runner goes on and reports once it is
   back. After 10 minutes without an answer it stops the job, as a box does.

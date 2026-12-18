@@ -221,9 +221,14 @@ export class Queue {
     }
   }
 
+  /** The targets it has now: one this machine's settings turn off is as if it weren't there. */
+  #on(): Target[] {
+    return this.#targets.filter((t) => t.off?.() !== true);
+  }
+
   /** Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. */
   targets(): KnownTarget[] {
-    return this.#targets.map((t) => {
+    return this.#on().map((t) => {
       const unavailable = t.unavailable?.();
       return {
         name: t.name,
@@ -258,6 +263,18 @@ export class Queue {
     this.#schedule();
   }
 
+  /** A target has room it hadn't: a job that waits for it may start. */
+  look(): void {
+    this.#schedule();
+  }
+
+  /** A target says a job of its own ended: it is asked how at once, not at its next turn. */
+  async ended(id: string): Promise<void> {
+    const job = this.#store.get(id);
+    const target = this.#targets.find((t) => t.name === job?.target);
+    if (!this.#closed && job?.state === "running" && target?.runsJobs === true) await this.#ask(target, job);
+  }
+
   /** Why the queue won't take `request`, or nothing. */
   check(request: JobRequest): string | undefined {
     const here = this.#here(request);
@@ -269,7 +286,7 @@ export class Queue {
    * skipped while another remains. Why none remains, when none does.
    */
   #here(request: JobRequest): JobRequest | string {
-    const names = this.#targets.map((t) => t.name);
+    const names = this.#on().map((t) => t.name);
     const none = noTargetHere(request.name, request.targets, names);
     if (none !== undefined) return none;
     const { targets, skipped } = targetsHere(request.targets, names);
@@ -666,7 +683,8 @@ export class Queue {
     if (started.log !== null) {
       // What `towerline logs` shows until it ends: where it runs. Its log there is added then.
       const where = remote.url === undefined ? "" : `: ${remote.url}`;
-      this.#write(started, `towerline: it runs on \`${target.name}\`${where}; its log comes here when it ends\n`);
+      const log = target.liveLog === true ? "" : "; its log comes here when it ends";
+      this.#write(started, `towerline: it runs on \`${target.name}\`${where}${log}\n`);
     }
     if (this.#canceling.has(job.id)) await this.#stopThere(target, started);
     this.#listeners.get(job.id)?.({ event: "started", job: started, remote: true });

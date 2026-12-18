@@ -4,7 +4,11 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
-- **Your machines can connect to each other.** On one, `towerline config set listen <its address>`, then `towerline
+- **Your other computers run your jobs.** A new target, `machine`: `targets: [local, machine, boat]` runs a job here, then on
+  any computer of yours that is connected and has a free slot, then on a box. It needs no SSH, no open port and no copy of
+  the project: it asks for a job, gets its commit from this machine, runs it in a new folder that is deleted after, and
+  sends its log as it comes. How to set it up: https://towerline.dev/docs/targets/machine.
+- **Your machines connect to each other.** On one, `towerline config set listen <its address>`, then `towerline
   machines add phone` prints a line to run on the other, which works once, for 15 minutes. The other connects, and opens
   no port of its own. Only TLS, with a certificate the first one makes and the other checks before it sends anything.
 - **`towerline machines`, and the dashboard's Machines page, list them all**: which is the router and which are runners,

@@ -13,7 +13,7 @@ import {
   type Status,
   type Target,
 } from "./model.ts";
-import { resultIn } from "./remote.ts";
+import { endOf, resultIn } from "./remote.ts";
 
 /*
  * What every target that runs a job on a box of its own shares (docs/PLAN.md › Cloud targets): the box's client
@@ -121,6 +121,42 @@ export function mirrorCommits(mirrors: string, git: Git): Commits {
       return mine;
     },
   };
+}
+
+/** How long a start waits for its commit to reach its repository's remote, and how often it looks. */
+const PUSH_WAIT_MS = 10 * 60_000;
+const PUSH_POLL_MS = 5_000;
+
+/** Why a job can't run from its commit alone, in a clone made elsewhere (`where`), or nothing when it can. */
+export function notACommit(job: JobRequest, where: string): string | undefined {
+  if (job.commit === undefined) return `it has no commit: ${where} runs a commit`;
+  if (job.dirty === true) return `its working tree has changes: only a commit runs on ${where}`;
+  if (job.repo === undefined) return "it has no repository to send its commit from";
+  // A run in the foreground of a pre-push hook holds the push: its commit won't be there while it waits.
+  if (job.background !== true && job.steps?.pushed !== true) return "its commit isn't pushed yet";
+  return undefined;
+}
+
+/**
+ * Bundles a job's commit into a folder: a run in the background is queued as its push goes, so its commit is waited for.
+ * One that never comes means the push didn't happen: the job is canceled. A run in the foreground was pushed before it
+ * ran: a commit not there went to another remote, and fails the job at once.
+ */
+export async function commitInto(
+  commits: Commits,
+  job: Job,
+  into: string,
+  options: { pushWaitMs?: number; pushPollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> },
+): Promise<void> {
+  const { pushWaitMs = PUSH_WAIT_MS, pushPollMs = PUSH_POLL_MS, now = Date.now, sleep = Bun.sleep } = options;
+  const background = job.background === true;
+  const until = now() + (background ? pushWaitMs : 0);
+  for (;;) {
+    if (await commits.bundle(job.repo as string, job.commit as string, `job/${job.id}`, into)) return;
+    if (!background) throw new Error(`its commit isn't on ${job.repo}: pushed to another remote?`);
+    if (now() >= until) throw new StartCanceled("its commit never reached its remote: the push didn't happen");
+    await sleep(pushPollMs);
+  }
 }
 
 /**
@@ -326,8 +362,8 @@ export class BoxTarget implements Target {
     room = Number.POSITIVE_INFINITY,
     deleteAfter = "130m",
     keepEveryMs = 60_000,
-    pushWaitMs = 10 * 60_000,
-    pushPollMs = 5_000,
+    pushWaitMs = PUSH_WAIT_MS,
+    pushPollMs = PUSH_POLL_MS,
     now = Date.now,
     sleep = Bun.sleep,
   }: BoxTargetOptions) {
@@ -368,12 +404,7 @@ export class BoxTarget implements Target {
   }
 
   refuses(job: JobRequest): string | undefined {
-    if (job.commit === undefined) return `it has no commit: ${this.#provider} runs a commit`;
-    if (job.dirty === true) return `its working tree has changes: only a commit runs on ${this.#provider}`;
-    if (job.repo === undefined) return "it has no repository to send its commit from";
-    // A run in the foreground of a pre-push hook holds the push: its commit won't be there while it waits.
-    if (job.background !== true && job.steps?.pushed !== true) return "its commit isn't pushed yet";
-    return undefined;
+    return notACommit(job, this.#provider);
   }
 
   fits(): boolean {
@@ -389,7 +420,12 @@ export class BoxTarget implements Target {
     if (steps === undefined) throw new Error("it isn't a workflow job");
     const staged = mkdtempSync(join(tmpdir(), "towerline-box-"));
     try {
-      await this.#bundle(job, staged);
+      await commitInto(this.#commits, job, staged, {
+        pushWaitMs: this.#pushWaitMs,
+        pushPollMs: this.#pushPollMs,
+        now: this.#now,
+        sleep: this.#sleep,
+      });
       const files: Record<string, string> = {
         "job.sh": jobScript(this.#dir, this.name, this.#provider),
         "spec.json": JSON.stringify({ ...steps.spec, result: `${this.#dir}/result.json` }),
@@ -453,16 +489,7 @@ export class BoxTarget implements Target {
     // Its log is kept: the box goes. One that can't be deleted now is asked again (its delete time is the last word).
     await this.#remove(box, job.id);
     if (ended.gone) return { state: "lost", exitCode: null };
-    const end = ended.log === null ? undefined : resultIn(ended.log);
-    // Steps that didn't say how they ended passed nothing: their outputs are unknown.
-    if (end?.result === undefined) return { state: "failed", exitCode: end?.exitCode ?? null };
-    const state =
-      end.result.result === "success" && end.exitCode === 0
-        ? "passed"
-        : end.result.result === "cancelled"
-          ? "canceled"
-          : "failed";
-    return { state, exitCode: end.exitCode, result: end.result };
+    return endOf(ended.log === null ? undefined : resultIn(ended.log));
   }
 
   async logs(job: Job): Promise<string | null> {
@@ -486,22 +513,6 @@ export class BoxTarget implements Target {
   async abandon(job: Job): Promise<void> {
     this.#ended.delete(job.id);
     await this.#remove((job.remote as Remote).id, job.id);
-  }
-
-  /**
-   * Bundles the job's commit: a run in the background is queued as its push goes, so its commit is waited for. One
-   * that never comes means the push didn't happen: the job is canceled. A run in the foreground was pushed before it
-   * ran: a commit not there went to another remote, and fails the job at once.
-   */
-  async #bundle(job: Job, into: string): Promise<void> {
-    const background = job.background === true;
-    const until = this.#now() + (background ? this.#pushWaitMs : 0);
-    for (;;) {
-      if (await this.#commits.bundle(job.repo as string, job.commit as string, `job/${job.id}`, into)) return;
-      if (!background) throw new Error(`its commit isn't on ${job.repo}: pushed to another remote?`);
-      if (this.#now() >= until) throw new StartCanceled("its commit never reached its remote: the push didn't happen");
-      await this.#sleep(this.#pushPollMs);
-    }
   }
 
   /** A box's log, or nothing when it has none. */

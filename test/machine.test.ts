@@ -1,0 +1,767 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
+import type { Event } from "../src/api.ts";
+import type { Commits } from "../src/boxes.ts";
+import { AgentClient } from "../src/client.ts";
+import { join as joinRouter, routerSide } from "../src/link.ts";
+import { LOG_CAP } from "../src/logs.ts";
+import { type Ask, MachineTarget, type MachineTargetOptions, parseAsk, parseReport } from "../src/machine.ts";
+import { type MachineView, viewOf } from "../src/machines.ts";
+import { type Job, type JobRequest, systemsOf } from "../src/model.ts";
+import { paths } from "../src/paths.ts";
+import { jobRouting, noTargetHere } from "../src/routing.ts";
+import { schedule } from "../src/scheduler.ts";
+import { NO_SETTINGS } from "../src/settings.ts";
+import { VERSION } from "../src/version.ts";
+import { clearRuns, Worker, type WorkerOptions } from "../src/worker.ts";
+
+const COMMIT = "a".repeat(40);
+const MAIN = join(import.meta.dir, "..", "src", "main.ts");
+const HERE = systemsOf(process.platform)[0] as string;
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "tl-mac-"));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+async function until<T>(what: string, ask: () => Promise<T | undefined | false> | T | undefined | false): Promise<T> {
+  for (let i = 0; i < 1000; i++) {
+    const said = await ask();
+    if (said) return said;
+    await Bun.sleep(10);
+  }
+  throw new Error(`never: ${what}`);
+}
+
+const job = (more: Partial<Job> = {}): Job => ({
+  id: "j1",
+  project: "web",
+  name: "ci/check",
+  command: ["towerline", "steps", "spec.json"],
+  weight: 1,
+  targets: ["machine"],
+  commit: COMMIT,
+  repo: "https://example.com/acme/web.git",
+  steps: { spec: { job: "check" }, runsOn: ["ubuntu-latest"], pushed: true },
+  state: "running",
+  target: "machine",
+  createdAt: 0,
+  startedAt: 0,
+  endedAt: null,
+  exitCode: null,
+  log: null,
+  ...more,
+});
+const on = (label: string) => ({ spec: {}, runsOn: [label], pushed: true });
+
+describe("the router's side", () => {
+  const known = (name: string, more: Partial<MachineView> = {}): MachineView => ({
+    ...viewOf(name, { router: false, runner: true }, { connected: true, seenAt: 0 }, null),
+    system: "linux",
+    arch: "arm64",
+    version: "1.0.0",
+    slots: 1,
+    ...more,
+  });
+  let now: number;
+  let ended: string[];
+  let machines: MachineView[];
+  const commits: Commits = {
+    async bundle(_repo, _commit, _name, into) {
+      writeFileSync(join(into, "job.bundle"), "bundle");
+      return true;
+    },
+  };
+  const target = (more: Partial<MachineTargetOptions> = {}) =>
+    new MachineTarget({
+      machines: () => machines,
+      listening: () => ({ on: true }),
+      commits,
+      version: "1.0.0",
+      onEnd: (id) => ended.push(id),
+      takeMs: 50,
+      noTakerMs: 400,
+      now: () => now,
+      ...more,
+    });
+  /** A runner that asks with this room, its ask held until the test ends it. */
+  const asks = (of: MachineTarget, name: string, free: number, jobs: string[] = []) => {
+    const over = new AbortController();
+    return { given: of.next(name, { free, jobs }, over.signal), end: () => over.abort() };
+  };
+  const nothing = new Uint8Array();
+  beforeEach(() => {
+    now = 1_000_000;
+    ended = [];
+    machines = [known("phone")];
+  });
+
+  it("is there while the machine listens, and can run jobs once another was added", () => {
+    expect(target({ listening: () => ({ on: false }) }).off()).toBe(true);
+    expect(target().off()).toBe(false);
+    expect(target().unavailable()).toBeUndefined();
+    expect(target({ listening: () => ({ on: true, why: "taken" }) }).unavailable()).toBe(
+      "it can't listen for other machines: taken",
+    );
+    expect(target().systems).toEqual(["linux"]);
+    expect(target().refuses(job({ dirty: true }))).toContain("only a commit runs on another machine");
+    expect(target().refuses(job())).toBeUndefined();
+    machines = [];
+    expect(target().unavailable()).toBe("no machine was added (`towerline machines add <name>`)");
+    expect(target().systems).toBeUndefined();
+  });
+
+  it("gives a job to the machine with the most room, of its system and the router's version", async () => {
+    machines = [
+      known("a", { slots: 2 }),
+      known("b", { slots: 4 }),
+      known("mac", { system: "macos", slots: 8 }),
+      known("old", { version: "0.9.0", slots: 8 }),
+      known("away", { slots: 8 }),
+      known("new", { system: null, slots: null }),
+    ];
+    const of = target();
+    expect(of.hasRoom(job(), [])).toBe(false);
+    for (const { name, slots } of machines) if (name !== "away") asks(of, name, slots ?? 1);
+    expect(of.fits(job({ weight: 8 }))).toBe(true);
+    expect(of.fits(job({ weight: 9 }))).toBe(false);
+    expect(of.fits(job({ weight: 1, steps: on("windows-latest") }))).toBe(false);
+    expect(of.hasRoom(job({ weight: 4 }), [])).toBe(true);
+    // Only `away` and `old` have 8 slots for Linux: one isn't there, the other is of another version.
+    expect(of.hasRoom(job({ weight: 5 }), [])).toBe(false);
+    expect(of.hasRoom(job({ weight: 8, steps: on("macos-latest") }), [])).toBe(true);
+    // Those started that no machine has yet are counted where they will go: `b` twice, then `a`.
+    const two = (id: string) => job({ id, weight: 2 });
+    expect(of.hasRoom(two("3"), [two("1"), two("2")])).toBe(true);
+    expect(of.hasRoom(two("4"), [two("1"), two("2"), two("3")])).toBe(false);
+  });
+
+  it("holds a machine for the job that waits for it, and leaves the others to those after", () => {
+    machines = [known("phone"), known("mac", { system: "macos" })];
+    const of = target();
+    asks(of, "phone", 0);
+    asks(of, "mac", 1);
+    const queued = (id: string, label: string) =>
+      job({ id, state: "queued", target: null, startedAt: null, steps: on(label) });
+    const jobs = [queued("1", "ubuntu-latest"), queued("2", "macos-latest"), queued("3", "macos-latest")];
+    expect(schedule(jobs, [of])).toEqual([{ job: "2", target: "machine" }]);
+    // One for any system waits for both: none passes it.
+    asks(of, "mac", 0);
+    const any = [queued("1", "self-hosted"), queued("2", "macos-latest")];
+    expect(schedule(any, [of])).toEqual([]);
+  });
+
+  it("starts a job once a machine says it has it, giving it again when the answer was lost", async () => {
+    const of = target();
+    const first = asks(of, "phone", 1);
+    const started = of.start(job({ branch: "main" }));
+    const given = await first.given;
+    expect(given).toEqual({
+      id: "j1",
+      project: "web",
+      name: "ci/check",
+      weight: 1,
+      commit: COMMIT,
+      branch: "main",
+      repo: "https://example.com/acme/web.git",
+      spec: { job: "check" },
+    });
+    // It asks without it: it never heard.
+    expect(await of.next("phone", { free: 1, jobs: [] }, undefined)).toEqual(given);
+    expect(of.bundle("other", "j1")).toBeUndefined();
+    const second = asks(of, "phone", 0, ["j1"]);
+    expect(await started).toEqual({ log: null, remote: { id: "phone" } });
+    const bundle = of.bundle("phone", "j1") as string;
+    expect(readFileSync(bundle, "utf8")).toBe("bundle");
+    expect(await of.status(job())).toEqual({ state: "running" });
+    second.end();
+    expect(await second.given).toBeUndefined();
+    const said = { exitCode: 0, result: { result: "success" as const, outputs: { a: "b" } } };
+    expect(of.report("phone", "j1", { at: 0, log: nothing, ended: said })).toEqual({
+      received: 0,
+      stop: false,
+      ended: true,
+    });
+    expect(ended).toEqual(["j1"]);
+    expect(existsSync(bundle)).toBe(false);
+    expect(of.bundle("phone", "j1")).toBeUndefined();
+    expect(await of.status(job())).toEqual({ state: "passed", ...said });
+    expect(await of.logs(job())).toBeNull();
+    expect(await of.status(job())).toEqual({ state: "lost", exitCode: null });
+  });
+
+  it("asks another machine when the first never takes it, and fails when none does", async () => {
+    const clock = { now: Date.now };
+    machines = [known("a", { slots: 2 }), known("b")];
+    const of = target(clock);
+    const a = asks(of, "a", 2);
+    const started = of.start(job());
+    expect((await a.given)?.id).toBe("j1");
+    // It went away with it; the other has room.
+    const b = asks(of, "b", 1);
+    machines = [known("b")];
+    expect((await b.given)?.id).toBe("j1");
+    asks(of, "b", 0, ["j1"]);
+    expect((await started).remote).toEqual({ id: "b" });
+    // The first has it after all: it is told to stop.
+    expect(of.report("a", "j1", { at: 0, log: nothing })).toMatchObject({ stop: true, ended: true });
+    expect(await of.status(job())).toEqual({ state: "running" });
+
+    await expect(target(clock).start(job({ id: "j2" }))).rejects.toThrow("no machine with room for it took it");
+    const never: Commits = { bundle: async () => false };
+    await expect(target({ commits: never }).start(job())).rejects.toThrow("its commit isn't on https://example.com");
+  });
+
+  it("hears only from the machine that has a job, and only of that job", async () => {
+    machines = [known("phone"), known("other")];
+    const log = join(root, "j1.log");
+    const of = target();
+    asks(of, "phone", 1);
+    const started = of.start(job({ log }));
+    await until("it to be offered", () => of.bundle("phone", "j1"));
+    await started;
+    const text = Buffer.from("secret\n");
+    expect(of.bundle("other", "j1")).toBeUndefined();
+    const no = { received: 7, stop: true, ended: true };
+    const lies = { at: 0, log: text, ended: { exitCode: 0 } };
+    expect(of.report("other", "j1", lies)).toEqual(no);
+    expect(of.report("phone", "nothing", lies)).toEqual(no);
+    expect(existsSync(log)).toBe(false);
+    expect(await of.status(job())).toEqual({ state: "running" });
+    // An ask of the other's that names it changes nothing either.
+    await of.next("other", { free: 1, jobs: ["j1"] }, undefined);
+    expect(of.bundle("phone", "j1")).toBeDefined();
+  });
+
+  it("keeps a log as it comes, each part once, and no more than a log's most", async () => {
+    const log = join(root, "j1.log");
+    const of = target();
+    asks(of, "phone", 1);
+    const started = of.start(job({ log }));
+    await until("it to be offered", () => of.bundle("phone", "j1"));
+    await started;
+    const send = (at: number, text: string | Uint8Array) => of.report("phone", "j1", { at, log: Buffer.from(text) });
+    expect(send(0, "one\n")).toEqual({ received: 4, stop: false, ended: false });
+    // Sent again: its answer was lost.
+    expect(send(0, "one\n")).toEqual({ received: 4, stop: false, ended: false });
+    expect(send(4, "two\n").received).toBe(8);
+    expect(readFileSync(log, "utf8")).toBe("one\ntwo\n");
+    await of.cancel(job());
+    expect(send(8, new Uint8Array(LOG_CAP)).stop).toBe(true);
+    expect(readFileSync(log).length).toBe(LOG_CAP);
+    send(8 + LOG_CAP, "over");
+    expect(readFileSync(log).length).toBe(LOG_CAP);
+    // A log that can't be written costs the log only.
+    const said: string[] = [];
+    const other = target({ say: (line) => said.push(line) });
+    asks(other, "phone", 1);
+    const another = other.start(job({ log: join(root, "no", "log") }));
+    await until("it to be offered", () => other.bundle("phone", "j1"));
+    await another;
+    expect(other.report("phone", "j1", { at: 0, log: Buffer.from("x") }).received).toBe(1);
+    expect(said[0]).toStartWith("couldn't keep a job's log: ");
+  });
+
+  it("loses a job whose machine is silent for 12 minutes, counting none of those it slept itself", async () => {
+    const log = join(root, "j1.log");
+    const of = target();
+    asks(of, "phone", 1);
+    const started = of.start(job({ log }));
+    await until("it to be offered", () => of.bundle("phone", "j1"));
+    await started;
+    const look = (minutes: number) => {
+      now += minutes * 60_000;
+      return of.status(job());
+    };
+    // Asleep for an hour: one look.
+    expect((await look(60)).state).toBe("running");
+    for (let i = 0; i < 45; i++) expect((await look(0.25)).state).toBe("running");
+    // Heard: it starts again.
+    of.report("phone", "j1", { at: 0, log: nothing });
+    for (let i = 0; i < 47; i++) expect((await look(0.25)).state).toBe("running");
+    expect(await look(0.25)).toEqual({ state: "lost", exitCode: null });
+    expect(readFileSync(log, "utf8")).toContain("`phone` wasn't heard from for 12 minutes: the job is lost");
+    expect(of.report("phone", "j1", { at: 0, log: nothing })).toMatchObject({ stop: true, ended: true });
+  });
+
+  it("loses a job its machine doesn't have any more, or that was on a machine removed", async () => {
+    const of = target();
+    const take = async (id: string) => {
+      asks(of, "phone", 1);
+      const started = of.start(job({ id }));
+      await until("it to be offered", () => of.bundle("phone", id));
+      await started;
+    };
+    await take("j1");
+    await of.next("phone", { free: 1, jobs: [] }, undefined);
+    expect(await of.status(job())).toEqual({ state: "lost", exitCode: null });
+    await of.logs(job());
+    await take("j2");
+    of.removed("phone");
+    expect(await of.status(job({ id: "j2" }))).toEqual({ state: "lost", exitCode: null });
+    expect(ended).toEqual(["j1", "j2"]);
+    // Its name, given again, is another machine's.
+    expect(of.report("phone", "j2", { at: 0, log: nothing })).toMatchObject({ stop: true });
+    // Removed before it took it: it isn't its any more.
+    const ask = asks(of, "phone", 1);
+    const started = of.start(job({ id: "j3" }));
+    await ask.given;
+    of.removed("phone");
+    expect(of.bundle("phone", "j3")).toBeUndefined();
+    machines = [];
+    await expect(Promise.race([started, Bun.sleep(100).then(() => "waits")])).resolves.toBe("waits");
+    await of.abandon(job({ id: "j3" }));
+    started.catch(() => {});
+    now += 1_000_000;
+  });
+
+  it("takes only what a runner would say", () => {
+    for (const body of [{}, { free: 1 }, { free: "1", jobs: [] }, { free: 1, jobs: [1] }])
+      expect(typeof parseAsk(body)).toBe("string");
+    expect(parseAsk({ free: -1, jobs: ["a"] })).toEqual({ free: -1, jobs: ["a"] } satisfies Ask);
+    const report = { at: 0, log: "" };
+    const wrong: Record<string, unknown>[] = [
+      {},
+      { at: -1, log: "" },
+      { at: 0 },
+      { ...report, ended: {} },
+      { ...report, ended: { exitCode: 0, result: "success" } },
+      { ...report, ended: { exitCode: null, state: "passed" } },
+    ];
+    for (const body of wrong) expect(typeof parseReport(body)).toBe("string");
+    const end = { exitCode: null, state: "lost" };
+    expect(parseReport({ ...report, log: "aGk=", ended: end })).toEqual({
+      at: 0,
+      log: Buffer.from("hi"),
+      ended: end,
+    } as never);
+  });
+});
+
+describe("a job's settings for `machine`", () => {
+  it("allow no sudo unless they say so: the machine is someone's", () => {
+    const sudo = (target: string, defaults = {}) =>
+      jobRouting({ ...NO_SETTINGS.routing, defaults }, "ci/check", target).sudo;
+    expect([sudo("local"), sudo("machine"), sudo("boat")]).toEqual([false, false, true]);
+    expect(sudo("machine", { on: { machine: { sudo: true } } })).toBe(true);
+  });
+
+  it("are skipped where no other machine may connect, while another target remains", () => {
+    expect(noTargetHere("ci/check", ["machine", "local"], ["local"])).toBeUndefined();
+    expect(noTargetHere("ci/check", ["machine"], ["local"])).toContain("this machine listens for no other");
+  });
+});
+
+describe("two machines", () => {
+  let agents: Agent[];
+  let errors: typeof console.error;
+  beforeEach(() => {
+    agents = [];
+    errors = console.error;
+    console.error = () => {};
+  });
+  afterEach(async () => {
+    await Promise.all(agents.map((agent) => agent.stop()));
+    console.error = errors;
+  });
+
+  const home = (name: string) => join(root, name);
+  /** The environment a runner's agent has: only the first two names are a job's to see. */
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI_BOAT_KEY: "k3y", MY_SECRET: "s3cret" };
+  function machine(name: string, more: Partial<AgentOptions> = {}): Agent {
+    const agent = startAgent({
+      dir: home(name),
+      network: { name, holdMs: 1000, retryMs: 10, listenAgainMs: 20 },
+      followMs: 50,
+      checkMs: 10,
+      self: [process.execPath, MAIN],
+      env,
+      workerTimes: { reportMs: 30 },
+      ...more,
+    });
+    agents.push(agent);
+    return agent;
+  }
+  const post = async (name: string, path: string, body: unknown) => {
+    const res = await new AgentClient(paths(home(name)).socket).request("POST", path, body);
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+  };
+  let address: string;
+  let line: string;
+  /** A router with no slots of its own, and a line for a machine called `phone`. */
+  async function router(more: Partial<AgentOptions> = {}): Promise<Agent> {
+    const agent = machine("mac", more);
+    const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    address = `127.0.0.1:${free.port}`;
+    await free.stop(true);
+    await post("mac", "/v1/config", { listen: address });
+    line = ((await post("mac", "/v1/machines", { name: "phone" })) as { line: string }).line;
+    return agent;
+  }
+  async function runner(more: Partial<AgentOptions> = {}): Promise<Agent> {
+    const agent = machine("phone", more);
+    await post("phone", "/v1/config", { router: line });
+    return agent;
+  }
+  /** A repository whose workflow `ci` has a job `check` with this step, and its commit. */
+  function repository(run: string, more = ""): { repo: string; commit: string } {
+    const repo = join(root, "repo");
+    mkdirSync(join(repo, ".towerline", "workflows"), { recursive: true });
+    const script = run.replaceAll("\n", "\n          ");
+    writeFileSync(
+      join(repo, ".towerline", "workflows", "ci.yml"),
+      `on: push\njobs:\n  check:\n    runs-on: self-hosted\n    outputs:\n      said: \${{ steps.say.outputs.said }}\n${more}    steps:\n      - uses: actions/checkout@v4\n      - id: say\n        run: |\n          ${script}\n`,
+    );
+    const git = (...args: string[]) => {
+      const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+      const { stdout, exitCode } = Bun.spawnSync(["git", ...who, ...args], { cwd: repo });
+      if (exitCode !== 0) throw new Error(`git ${args.join(" ")}`);
+      return stdout.toString().trim();
+    };
+    git("init", "-q", "-b", "main");
+    git("add", ".");
+    git("commit", "-q", "-m", "one");
+    return { repo, commit: git("rev-parse", "HEAD") };
+  }
+  const request = (of: { repo: string; commit: string }, more: Partial<JobRequest> = {}): JobRequest => ({
+    project: "web",
+    name: "ci/check",
+    command: ["towerline", "steps", "spec.json"],
+    weight: 1,
+    targets: ["machine"],
+    commit: of.commit,
+    repo: of.repo,
+    branch: "main",
+    steps: {
+      spec: {
+        file: ".towerline/workflows/ci.yml",
+        job: "check",
+        entry: {},
+        needs: {},
+        github: {},
+        inputs: {},
+        strategy: { "fail-fast": true, "job-index": 0, "job-total": 1, "max-parallel": 1 },
+      },
+      runsOn: ["self-hosted"],
+      pushed: true,
+    },
+    ...more,
+  });
+  /** A job queued on an agent: its events, and the end it waits for. */
+  function queued(agent: Agent, of: JobRequest) {
+    const events: Event[] = [];
+    const { promise, resolve } = Promise.withResolvers<Extract<Event, { event: "ended" | "canceled" }>>();
+    const { id } = agent.queue.submit(of, (event) => {
+      events.push(event);
+      if (event.event === "ended" || event.event === "canceled") resolve(event);
+    });
+    const log = () => {
+      const path = agent.queue.get(id)?.log;
+      return path && existsSync(path) ? readFileSync(path, "utf8") : "";
+    };
+    return { id, events, ended: promise, log };
+  }
+  const left = (name: string) => {
+    const { runs } = paths(home(name));
+    return existsSync(runs) ? readdirSync(runs) : [];
+  };
+  const connected = (agent: Agent) =>
+    until("the runner to have room", () => agent.queue.targets().find((t) => t.name === "machine")?.systems);
+
+  it("run a job on the other, from its commit alone, with its log as it goes and nothing left behind", async () => {
+    const go = join(root, "go");
+    const of = repository(
+      [
+        'echo "target $TOWERLINE_TARGET in $PWD"',
+        'echo "said=$(git log --format=%s -1) on $(git branch -r --list)" >> "$GITHUB_OUTPUT"',
+        `env | sed 's/=.*//' | sort | tr '\\n' ' '`,
+        "sleep 600 &",
+        'echo "left $!"',
+        `until [ -e '${go}' ]; do sleep 0.02; done`,
+        // More than one report takes.
+        "head -c 400000 /dev/zero | tr '\\0' x; echo; echo the end",
+      ].join("\n"),
+    );
+    const mac = await router();
+    const phone = await runner();
+    await connected(mac);
+    const { ended, log, events, id } = queued(mac, request(of));
+    // Its log is there while it runs, and both machines say what runs.
+    const pid = Number((await until("its log to come", () => /left (\d+)\n/.exec(log()) ?? undefined))[1]);
+    expect(mac.queue.get(id)).toMatchObject({ state: "running", target: "machine", remote: { id: "phone" } });
+    expect(phone.queue.list("running")).toMatchObject([{ project: "web", name: "ci/check", target: "local" }]);
+    expect(left("phone")).toHaveLength(1);
+    writeFileSync(go, "");
+    expect(await ended).toMatchObject({
+      event: "ended",
+      job: { state: "passed", exitCode: 0 },
+      result: { result: "success", outputs: { said: "one on   origin/main" } },
+    });
+    expect(events.find((e) => e.event === "started")).toMatchObject({ remote: true });
+    const text = log();
+    expect(text).toContain("towerline: it runs on `machine`\n");
+    expect(text).toContain(`towerline: on phone, ${process.platform} ${process.arch}, commit ${of.commit}\n`);
+    expect(text).toMatch(/target machine in \/.*\/runs\/[^/]+\/job\n/);
+    expect(text.match(/x{400000}\nthe end\n/)).not.toBeNull();
+    // Once, whole: nothing sent twice.
+    expect(text.split("the end\n")).toHaveLength(2);
+    // None of what its agent was started with but the few names an agent is given.
+    expect(text).not.toContain("MY_SECRET");
+    expect(text).not.toContain("CI_BOAT_KEY");
+    await until("its folder to be gone", () => left("phone").length === 0);
+    await until("what it left running to be gone", () => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    expect(phone.queue.recent(1)).toMatchObject([{ name: "ci/check", state: "passed", exitCode: 0 }]);
+  }, 30_000);
+
+  it("say how it failed: its step's code, sudo refused, a commit that can't be had", async () => {
+    const of = repository("exit 7");
+    const mac = await router();
+    await runner();
+    await connected(mac);
+    expect(await queued(mac, request(of)).ended).toMatchObject({ job: { state: "failed", exitCode: 7 } });
+    rmSync(of.repo, { recursive: true });
+    const sudo = repository("sudo true");
+    const refused = queued(mac, request(sudo));
+    expect(await refused.ended).toMatchObject({ job: { state: "failed", exitCode: 125 } });
+    expect(refused.log()).toContain("it runs `sudo`, which Towerline doesn't on `machine` unless");
+    const missing = queued(mac, request({ repo: sudo.repo, commit: "b".repeat(40) }));
+    expect(await missing.ended).toMatchObject({ job: { state: "failed" }, why: expect.stringContaining("pushed to") });
+  }, 30_000);
+
+  it("stop a job canceled on the router, or on the runner", async () => {
+    const of = repository("echo started; sleep 600");
+    const mac = await router();
+    const phone = await runner();
+    await connected(mac);
+    for (const cancel of [
+      (id: string) => mac.queue.cancel(id),
+      () => phone.queue.cancel((phone.queue.list("running")[0] as Job).id),
+    ]) {
+      const { id, ended, log } = queued(mac, request(of));
+      await until("its step to start", () => log().includes("started\n"));
+      await cancel(id);
+      expect(await ended).toMatchObject({ job: { state: "canceled" } });
+      await until("its folder to be gone", () => left("phone").length === 0);
+      expect(phone.queue.recent(1)[0]?.state).toBe("canceled");
+    }
+  }, 30_000);
+
+  it("give a job its turn behind the runner's own, and cancel it there while it waits", async () => {
+    const of = repository("true");
+    const mac = await router();
+    const phone = await runner();
+    await connected(mac);
+    // Its slot is its own run's: the router has no room there.
+    let token = "";
+    const own = phone.queue.submit(
+      { project: "mine", name: "own", command: ["true"], weight: 1, targets: ["local"] },
+      (event) => {
+        if (event.event === "queued") token = event.token as string;
+      },
+    );
+    await until("its own to run", () => phone.queue.get(own.id)?.state === "running");
+    await Bun.sleep(100);
+    const { id, ended } = queued(mac, request(of));
+    await Bun.sleep(100);
+    expect(mac.queue.get(id)?.state).toBe("queued");
+    phone.queue.end(own.id, 0, token);
+    expect(await ended).toMatchObject({ job: { state: "passed" } });
+  }, 30_000);
+
+  it("lose a job when the runner stops, is removed, or is gone", async () => {
+    const of = repository("echo started; sleep 600");
+    const mac = await router();
+    const phone = await runner();
+    await connected(mac);
+    const first = queued(mac, request(of));
+    await until("its step to start", () => first.log().includes("started\n"));
+    await phone.stop();
+    agents = [mac];
+    expect(await first.ended).toMatchObject({ job: { state: "lost" } });
+    expect(left("phone")).toEqual([]);
+    // It connects again by itself, with what an agent that ended at once left cleared.
+    mkdirSync(join(paths(home("phone")).runs, "old"), { recursive: true });
+    const again = machine("phone");
+    expect(left("phone")).toEqual([]);
+    const second = queued(mac, request(of));
+    await until("its step to start", () => second.log().includes("started\n"));
+    await post("mac", "/v1/machines/phone/remove", undefined);
+    expect(await second.ended).toMatchObject({ job: { state: "lost" } });
+    expect(second.log()).toContain("`phone` was removed: the job is lost\n");
+    await until("the runner to stop it", () => left("phone").length === 0);
+    expect(again.queue.recent(1)[0]?.state).toBe("canceled");
+  }, 30_000);
+
+  it("stop a job whose router started again, or doesn't answer for too long, or that runs too long", async () => {
+    const of = repository("echo started; sleep 600");
+    const mac = await router();
+    const phone = await runner({ workerTimes: { reportMs: 30, aloneMs: 200, limitMs: 60_000 } });
+    await connected(mac);
+    const first = queued(mac, request(of));
+    await until("its step to start", () => first.log().includes("started\n"));
+    await mac.stop();
+    agents = [phone];
+    await until("the runner to stop it", () => left("phone").length === 0);
+    expect(phone.queue.recent(1)[0]?.state).toBe("canceled");
+    // Its router again, with the same machines.
+    const next = machine("mac");
+    await phone.stop();
+    agents = [next];
+    machine("phone", { workerTimes: { reportMs: 30, limitMs: 1500 } });
+    const late = queued(next, request(of));
+    expect(await late.ended).toMatchObject({ job: { state: "failed" }, result: { result: "failure" } });
+    expect(late.log()).toContain("its limit: stopped\n");
+  }, 30_000);
+
+  it("give no job to a machine whose disk is nearly full without saying why", async () => {
+    const of = repository("true");
+    const mac = await router();
+    await runner({ workerTimes: { reportMs: 30, freeBytes: () => 1024 ** 2 } });
+    await connected(mac);
+    const { ended, log } = queued(mac, request(of));
+    expect(await ended).toMatchObject({ job: { state: "failed", exitCode: null } });
+    expect(log()).toContain("it couldn't run on phone: its disk is nearly full (1 MB free");
+  }, 30_000);
+
+  it("tell a job's commit and take its report over the network only from the machine that has it", async () => {
+    const of = repository("echo started; sleep 600");
+    const mac = await router();
+    await runner();
+    await connected(mac);
+    const { id, log } = queued(mac, request(of));
+    await until("its step to start", () => log().includes("started\n"));
+    const { line } = (await post("mac", "/v1/machines", { name: "other" })) as { line: string };
+    const about = { version: VERSION, system: HERE, arch: "arm64", slots: 1, used: 0, running: [] };
+    const other = routerSide(await joinRouter(line, about));
+    const file = join(root, "stolen");
+    await expect(other.bundle(id, file, AbortSignal.timeout(5000))).rejects.toThrow("the router answered 404");
+    expect(existsSync(file)).toBe(false);
+    const lie = { at: 0, log: Buffer.from("lie").toString("base64"), ended: { exitCode: 0 } };
+    expect(await other.report(id, lie)).toMatchObject({ stop: true });
+    await expect(other.report(id, { ...lie, at: -1 })).rejects.toThrow("the router answered 400");
+    expect(log()).not.toContain("lie");
+    expect(mac.queue.get(id)?.state).toBe("running");
+    await mac.queue.cancel(id);
+  }, 30_000);
+});
+
+describe("a runner's job", () => {
+  /** A worker whose router takes every report, in a queue that gives each job its turn. */
+  function worker(more: Partial<WorkerOptions>) {
+    const said = { log: "", ended: undefined as unknown, left: [] as string[] };
+    const idle = Promise.withResolvers<void>();
+    const queue = {
+      submit: (_: JobRequest, listen: (event: Event) => void) => {
+        listen({ event: "queued", job: job(), ahead: [], token: "t" });
+        queueMicrotask(() => listen({ event: "started", job: job() }));
+        return job({ id: "here" });
+      },
+      // A store that fails: the job's slot and its stop don't wait for it.
+      end: () => {
+        throw new Error("disk full");
+      },
+      cancel: () => Promise.reject(new Error("disk full")),
+      leave: (id: string) => said.left.push(id),
+    } as unknown as WorkerOptions["queue"];
+    const made = new Worker({
+      runs: join(root, "runs"),
+      dir: root,
+      queue,
+      self: [process.execPath, MAIN],
+      env: { PATH: process.env.PATH },
+      name: () => "phone",
+      router: {
+        async report(_id, { at, log, ended }) {
+          const bytes = Buffer.from(log, "base64");
+          said.log += bytes.toString();
+          said.ended ??= ended;
+          return { received: at + bytes.length, stop: false, ended: ended !== undefined };
+        },
+        bundle: () => Promise.reject(new Error("no answer")),
+      },
+      say: () => {},
+      onIdle: idle.resolve,
+      reportMs: 10,
+      ...more,
+    });
+    return { made, said, idle: idle.promise };
+  }
+  const given = { id: "j1", project: "web", name: "ci/check", weight: 2, commit: COMMIT, repo: "r", spec: {} };
+
+  it("fails when its commit doesn't come, asked three times, and lets go of its slot", async () => {
+    let asked = 0;
+    const { report } = { report: async () => ({ received: 0, stop: false, ended: false }) };
+    const { made, said, idle } = worker({});
+    made.take(given);
+    // Twice the same, or one whose id is no folder's name: nothing more.
+    made.take(given);
+    made.take({ ...given, id: "../up" });
+    expect([made.jobs, made.weight, made.weightOver]).toEqual([["j1"], 2, 0]);
+    await idle;
+    expect(said).toMatchObject({ ended: { exitCode: null }, left: ["here"] });
+    expect(said.log).toContain("it couldn't run on phone: its commit didn't come: no answer\n");
+    expect(made.jobs).toEqual([]);
+    expect(existsSync(join(root, "up"))).toBe(false);
+    // Not a commit's id: nothing is asked for.
+    const other = worker({ router: { report, bundle: async () => void asked++ } });
+    other.made.take({ ...given, commit: "main" });
+    await Bun.sleep(50);
+    expect(asked).toBe(0);
+    const stopped = other.made.stop();
+    other.made.take({ ...given, id: "j2" });
+    expect(other.made.jobs).not.toContain("j2");
+    await Promise.race([stopped, Bun.sleep(50)]);
+  });
+
+  it("stops while its commit comes, even when its queue can't be told", async () => {
+    const { made, said, idle } = worker({
+      router: {
+        async report(_id, { at, ended }) {
+          said.ended ??= ended;
+          return { received: at, stop: true, ended: ended !== undefined };
+        },
+        bundle: (_id, _to, signal) =>
+          new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")))),
+      },
+    });
+    made.take(given);
+    await idle;
+    expect(said.ended).toEqual({ exitCode: null, state: "canceled" });
+  });
+});
+
+describe("what a runner's agent that ended at once left", () => {
+  it("is cleared: its folders, and the job still running in one, but no other process", async () => {
+    const runs = join(root, "runs");
+    const left = (name: string) => {
+      mkdirSync(join(runs, name), { recursive: true });
+      return join(runs, name, "spec.json");
+    };
+    const start = (...args: string[]) =>
+      Bun.spawn(["sh", "-c", "sleep 60; true", ...args], { detached: true } as never);
+    const [job, other] = [start(left("job")), start("another")];
+    writeFileSync(join(runs, "job", "group"), String(job.pid));
+    left("reused");
+    writeFileSync(join(runs, "reused", "group"), String(other.pid));
+    left("never");
+    clearRuns(runs, () => {});
+    expect(readdirSync(runs)).toEqual([]);
+    await job.exited;
+    expect(job.signalCode).toBe("SIGKILL");
+    expect(other.exitCode).toBeNull();
+    other.kill("SIGKILL");
+    clearRuns(join(root, "none"), () => {});
+  });
+});

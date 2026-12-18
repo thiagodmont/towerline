@@ -47,6 +47,7 @@ A job waits as `queued`, runs as `running`, and ends in one of four states. `los
 Where it then runs depends on the target:
 
 - **On `local`**, the agent only gives out the slot. `towerline run` runs the command itself, in the same terminal, with the same environment and folder, and exits with its code. The slot is tied to the run's connection to the agent: when the command ends, or the run is stopped or crashes, the slot is free.
+- **On another machine of yours** (`machine`), that machine asks for the job, runs it in a new folder, and sends its log and how it ended.
 - **On a cloud target**, the agent starts the job there, asks how it is doing every 10 seconds, keeps its log (`towerline logs <job>`), and tells its run how it ended. A cloud target takes workflow jobs only, of a pushed commit.
 
 `towerline ls` shows what runs and waits, by target, and for a waiting job whether it waits for a slot or a lock, and which job holds it.
@@ -81,7 +82,8 @@ Towerline's folder is the user's alone:
 | `checkouts/`   | the git worktrees background jobs run in, by project                          |
 | `detached.log` | what background runs (`--detach`) say                                        |
 | `watched.json` | the heads the agent saw of the watched branches                               |
-| `mirrors/`     | the repositories a box's commit is sent from (`instabox`, `boat`)             |
+| `mirrors/`     | the repositories a commit is sent from (`instabox`, `boat`, `machine`)        |
+| `runs/`        | on a runner: a folder for each job it runs for its router                     |
 | `certificate.pem`, `machines.json` | on a router: its certificate, and the machines that may connect        |
 | `router.json`  | on a runner: its router, and this machine's key there                         |
 | `menubar.*`    | the menu bar helper's pid, log and lock                                       |

@@ -160,6 +160,9 @@ export interface Started {
   remote?: Remote;
 }
 
+/** What a target is told of a job to say whether it has room for it. */
+export type Placed = Pick<Job, "id" | "weight" | "steps">;
+
 /**
  * A place a job can run: this machine, and later a cloud provider. Every target answers the same questions, so the
  * scheduler and the agent needn't know which one it is (docs/PLAN.md › Words).
@@ -168,9 +171,21 @@ export interface Target {
   /** Its name, as jobs list it ("local"). */
   readonly name: string;
   /** Whether it could ever run `job`, with nothing else running on it. */
-  fits(job: Pick<Job, "weight">): boolean;
-  /** Whether it has room for `job` now, while `running` (the jobs it was given that haven't ended) run on it. */
-  hasRoom(job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean;
+  fits(job: Pick<Job, "weight" | "steps">): boolean;
+  /**
+   * Whether it has room for `job` now, while `running` (the jobs it was given that haven't ended) run on it. `ahead`:
+   * the jobs that wait for it already, told only to a target of several machines (`severalMachines`).
+   */
+  hasRoom(job: Placed, running: readonly Placed[], ahead?: readonly Placed[]): boolean;
+  /**
+   * Whether its room is several machines', each its own: a job that waits for it holds back only those after it that
+   * could take the same machine, as `hasRoom` says, not every one.
+   */
+  readonly severalMachines?: boolean;
+  /** Whether it isn't there at all by this machine's settings, for now: the queue says it has no such target. */
+  off?(): boolean;
+  /** Whether a job's log is written to its file as it comes, rather than once it ended. */
+  readonly liveLog?: boolean;
   /**
    * Whether it runs jobs itself (a provider's machines), rather than handing a slot to the run that asked (`local`):
    * then the queue starts its jobs, follows them (`status`) and keeps their logs (`logs`).
@@ -186,7 +201,7 @@ export interface Target {
    * The systems it runs (of `SYSTEMS`: `linux`, `macos`, `windows`), when not every one: a job's matrix entry goes where
    * its `runs-on` is run.
    */
-  readonly systems?: readonly string[];
+  readonly systems?: readonly string[] | undefined;
   /** How many jobs it runs at once, when it runs them itself (its provider's limit, or its own): said, not obeyed. */
   readonly room?: number;
   /** The variable its provider's key comes from, and whether it is set (else its CLI's own sign-in is used). */

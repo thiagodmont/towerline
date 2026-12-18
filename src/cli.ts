@@ -15,7 +15,7 @@ import { networkText } from "./network.ts";
 import { folder, ownFolder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
 import { roleOf, roleText } from "./role.ts";
-import { cloudTargetNames, keysHere, LOCAL, TARGET_NAMES } from "./routing.ts";
+import { CLOUD_NAMES, cloudTargetNames, keysHere, LOCAL } from "./routing.ts";
 import { run } from "./run.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
@@ -219,6 +219,8 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
       dir,
       targets,
       targetsFrom: targetsFrom(sys.env, dir),
+      self: sys.self,
+      env: sys.env,
       launchd: sys.env[LAUNCHD_ENV] === "1",
       // The watched branches' new commits run as a `towerline run --detach` of this program.
       branches: { self: sys.self, env: sys.env },
@@ -289,7 +291,7 @@ function targetsText(info: AgentInfo, env: System["env"]): string {
       t.key === undefined ? "" : t.key.set ? `, with the key in \`${t.key.variable}\`` : ", with its CLI's own sign-in";
     return `target ${t.name}: ready${by}${t.room === undefined ? "" : `, at most ${t.room} at a time`}\n`;
   });
-  const off = TARGET_NAMES.filter((name) => name !== LOCAL && !cloud.some((t) => t.name === name));
+  const off = CLOUD_NAMES.filter((name) => !cloud.some((t) => t.name === name));
   if (off.length > 0) {
     const how =
       info.targetsFrom === "TOWERLINE_TARGETS"

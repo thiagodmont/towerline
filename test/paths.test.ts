@@ -38,6 +38,7 @@ describe("Towerline's folder", () => {
       certificate: "/d/certificate.pem",
       machines: "/d/machines.json",
       router: "/d/router.json",
+      runs: "/d/runs",
     });
   });
 

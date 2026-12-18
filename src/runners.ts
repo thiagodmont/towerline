@@ -1,4 +1,5 @@
 import type { Certificate } from "./certificate.ts";
+import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
 import { type About, type Machines, parseAbout } from "./machines.ts";
 
 /*
@@ -12,8 +13,11 @@ export const RUNNER_API = "/runner/v1";
 /** How long an ask waits for a job before it is answered with none. */
 export const HOLD_MS = 25_000;
 
-/** The largest body it reads: what a runner says of itself. */
-const MOST_BYTES = 256 * 1024;
+/** The largest body it reads: a part of a job's log, and its outputs. */
+const MOST_BYTES = 4 * 1024 * 1024;
+
+/** What a runner asks of a job it was given. */
+const JOB = new RegExp(`^${RUNNER_API}/jobs/([A-Za-z0-9-]{1,64})/(report|bundle)$`);
 
 /** What the router answers: who it is, as a runner's list of machines shows it. */
 export interface RouterSays {
@@ -32,12 +36,14 @@ export function serveRunners(options: {
   port: number;
   certificate: Certificate;
   machines: Machines;
+  /** The jobs it gives them. */
+  work: RunnersWork;
   /** The router itself. */
   router: () => RouterSays;
   holdMs?: number;
 }): RunnersServer {
-  const { hostname, port, certificate, machines, router, holdMs = HOLD_MS } = options;
-  const ending = Promise.withResolvers<void>();
+  const { hostname, port, certificate, machines, work, router, holdMs = HOLD_MS } = options;
+  const ending = new AbortController();
   const server = Bun.serve({
     hostname,
     port,
@@ -48,17 +54,28 @@ export function serveRunners(options: {
     async fetch(req) {
       const { pathname } = new URL(req.url);
       const [join, next] = [pathname === `${RUNNER_API}/join`, pathname === `${RUNNER_API}/next`];
-      if (!join && !next) return says(404, { error: "no such path" });
+      const [, id, what] = JOB.exec(pathname) ?? [];
+      if (!join && !next && id === undefined) return says(404, { error: "no such path" });
       if (req.method !== "POST") return says(405, { error: "use POST" });
       // Its key first: whoever has none is told nothing of what a body should be.
       const key = /^Bearer ([0-9a-f]{1,128})$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
-      const name = next ? machines.of(key) : undefined;
-      if (next && name === undefined) return says(401, { error: "no machine has this key" });
+      const name = join ? undefined : machines.of(key);
+      if (!join && name === undefined) return says(401, { error: "no machine has this key" });
+      // A job that isn't this machine's is one there isn't, as far as it is told.
+      if (what === "bundle") {
+        const file = work.bundle(name as string, id as string);
+        return file === undefined ? says(404, { error: "no such job" }) : new Response(Bun.file(file));
+      }
       let body: Record<string, unknown>;
       try {
         body = Object(await req.json()) as Record<string, unknown>;
       } catch {
         return says(400, { error: "the body is JSON" });
+      }
+      if (what === "report") {
+        const report = parseReport(body);
+        if (typeof report === "string") return says(400, { error: report });
+        return says(200, work.report(name as string, id as string, report));
       }
       const about = parseAbout(body.about);
       if (join) {
@@ -68,27 +85,23 @@ export function serveRunners(options: {
         return joined === undefined ? says(401, { error: "no such code" }) : says(200, { ...joined, router: router() });
       }
       if (typeof about === "string") return says(400, { error: about });
+      const ask = parseAsk(body);
+      if (typeof ask === "string") return says(400, { error: ask });
       machines.heard(name as string, about);
       // Its first ask is answered at once: it learns that it is connected.
-      if (body.wait !== false) {
-        const gone = new Promise<void>((resolve) =>
-          req.signal.addEventListener("abort", () => resolve(), { once: true }),
-        );
-        const held = Promise.withResolvers<void>();
-        const timer = setTimeout(held.resolve, holdMs);
-        await Promise.race([held.promise, gone, ending.promise]);
-        clearTimeout(timer);
-        // Removed while it waited.
-        if (machines.of(key) === undefined) return says(401, { error: "no machine has this key" });
-      }
-      return says(200, { router: router() });
+      const over =
+        body.wait === false ? undefined : AbortSignal.any([req.signal, ending.signal, AbortSignal.timeout(holdMs)]);
+      const job = await work.next(name as string, ask, over);
+      // Removed while it waited.
+      if (machines.of(key) === undefined) return says(401, { error: "no machine has this key" });
+      return says(200, { router: router(), ...(job === undefined ? {} : { job }) });
     },
     error: () => says(500, { error: "the router failed" }),
   });
   return {
     port: server.port as number,
     async stop() {
-      ending.resolve();
+      ending.abort();
       await server.stop(true);
     },
   };

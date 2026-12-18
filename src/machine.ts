@@ -1,0 +1,472 @@
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Commits, commitInto, notACommit } from "./boxes.ts";
+import { LOG_CAP } from "./logs.ts";
+import type { MachineView } from "./machines.ts";
+import type { EndState, Job, JobRequest, Placed, Started, Status, Target } from "./model.ts";
+import { endOf, isStepsResult, type StepsResult } from "./remote.ts";
+import { MACHINE } from "./routing.ts";
+import { runsOnSystems } from "./workflows.ts";
+
+/*
+ * The router's side of the jobs its runners run (docs/PLAN.md › Your machines): `machine`, one target whatever number of
+ * runners there are. It starts nothing itself: a runner asks, is given a job, and reports on it.
+ */
+
+/** A runner's silence after which its job is lost. Later than the runner stops it (`ALONE_MS`), so none runs on. */
+export const LOST_MS = 12 * 60_000;
+/** The most one look at a job adds to its runner's silence: a router that slept listens for as long again. */
+export const MOST_TICK_MS = 30_000;
+/** How long after its last ask was answered a runner is still there: it asks again at once. */
+const BETWEEN_ASKS_MS = 5_000;
+/** How long a runner has to say it has the job it was given, before another is asked. */
+const TAKE_MS = 30_000;
+/** How long a started job waits for a runner to take it. */
+const NO_TAKER_MS = 2 * 60_000;
+
+/** What a runner is given of a job: all it needs to run it, and no more. */
+export interface GivenJob {
+  id: string;
+  project: string;
+  name: string;
+  weight: number;
+  commit: string;
+  branch?: string;
+  /** The repository's URL: named as its `origin`, never asked for anything there. */
+  repo: string;
+  /** What `towerline steps` runs, without its result's path. */
+  spec: Record<string, unknown>;
+}
+
+/** What a runner says as it asks for a job, besides what it is. */
+export interface Ask {
+  /**
+   * Its slots that no job uses or waits for, those in `jobs` counted too: fewer than none when it has fewer slots than
+   * it had, or is about to stop.
+   */
+  free: number;
+  /** The router's jobs it has. */
+  jobs: string[];
+}
+
+/** How a runner says a job ended. */
+export interface SaidEnd {
+  exitCode: number | null;
+  result?: StepsResult;
+  /** It ended for another reason than its steps: canceled there, or the runner's agent stopped. */
+  state?: "canceled" | "lost";
+}
+
+/** A runner's word on a job: its log from `at`, and how it ended, once all of its log is sent. */
+export interface Report {
+  at: number;
+  log: Uint8Array;
+  ended?: SaidEnd;
+}
+
+/** The router's answer: how much of the log it has, whether to stop the job, and whether its end is kept. */
+export interface Answer {
+  received: number;
+  stop: boolean;
+  ended: boolean;
+}
+
+/** What the runners' server asks of the target (`serveRunners`). */
+export interface RunnersWork {
+  next(name: string, ask: Ask, over: AbortSignal | undefined): Promise<GivenJob | undefined>;
+  report(name: string, id: string, report: Report): Answer;
+  /** The file of a job's commit, for the runner that has the job. */
+  bundle(name: string, id: string): string | undefined;
+}
+
+/** What a body says as a runner asks, checked, or what is wrong with it. */
+export function parseAsk(body: Record<string, unknown>): Ask | string {
+  const { free, jobs } = body;
+  if (!Number.isSafeInteger(free)) return "`free` is a whole number";
+  if (!Array.isArray(jobs) || !jobs.every((id) => typeof id === "string")) return "`jobs` is a list of jobs' ids";
+  return { free: free as number, jobs };
+}
+
+/** A runner's report, checked, or what is wrong with it. */
+export function parseReport(body: Record<string, unknown>): Report | string {
+  const { at, log, ended } = body;
+  if (!Number.isSafeInteger(at) || (at as number) < 0) return "`at` is a whole number, 0 or more";
+  if (typeof log !== "string") return "`log` is the log's next bytes, in base64";
+  const report: Report = { at: at as number, log: Buffer.from(log, "base64") };
+  if (ended === undefined) return report;
+  const { exitCode, result, state } = Object(ended) as Record<string, unknown>;
+  if (exitCode !== null && !Number.isSafeInteger(exitCode)) return "`ended.exitCode` is a whole number or null";
+  if (result !== undefined && !isStepsResult(result)) return "`ended.result` is what `towerline steps` writes";
+  if (state !== undefined && state !== "canceled" && state !== "lost") return "`ended.state` is `canceled` or `lost`";
+  report.ended = {
+    exitCode: exitCode as number | null,
+    ...(result === undefined ? {} : { result }),
+    ...(state === undefined ? {} : { state }),
+  };
+  return report;
+}
+
+/** A job this target was given, until its end is kept. */
+interface Handed {
+  job: Job;
+  /** The runner it was offered to, or that has it. */
+  runner?: string;
+  /** Every runner it was ever offered to: one may have it, though its answer was lost. */
+  readonly offered: Set<string>;
+  /** Called once a runner said it has it. */
+  take: () => void;
+  taken: boolean;
+  /** The folder of its commit's bundle. */
+  folder: string;
+  received: number;
+  stop: boolean;
+  ended?: Exclude<Status, { state: "running" }>;
+  /** How long its runner hasn't been heard, as counted at each look (`status`). */
+  silent: number;
+  looked: number;
+}
+
+/** A runner as it last asked. */
+interface Asking extends Ask {
+  heard: number;
+  /** Answers the ask held now. */
+  answer?: (job: GivenJob | undefined) => void;
+}
+
+export interface MachineTargetOptions {
+  /** The machines the router knows (`Machines.views`). */
+  machines: () => MachineView[];
+  /** Whether the router listens for them, and why it can't now. */
+  listening: () => { on: boolean; why?: string | undefined };
+  commits: Commits;
+  version: string;
+  /** Hears that a runner has room, and that a job ended: the queue looks then, not at its next turn. */
+  onRoom?: () => void;
+  onEnd?: (id: string) => void;
+  say?: (line: string) => void;
+  pushWaitMs?: number;
+  pushPollMs?: number;
+  takeMs?: number;
+  noTakerMs?: number;
+  lostMs?: number;
+  now?: () => number;
+}
+
+export class MachineTarget implements Target, RunnersWork {
+  readonly name = MACHINE;
+  readonly runsJobs = true;
+  readonly liveLog = true;
+  /** A job that waits keeps its turn only on the runners that could run it: the others take the next. */
+  readonly severalMachines = true;
+  readonly #options: Required<Pick<MachineTargetOptions, "takeMs" | "noTakerMs" | "lostMs" | "now">> &
+    MachineTargetOptions;
+  readonly #handed = new Map<string, Handed>();
+  readonly #asking = new Map<string, Asking>();
+  /** Those waiting for a runner with room. */
+  readonly #changed = new Set<() => void>();
+
+  constructor(options: MachineTargetOptions) {
+    this.#options = { takeMs: TAKE_MS, noTakerMs: NO_TAKER_MS, lostMs: LOST_MS, now: Date.now, ...options };
+  }
+
+  /** A machine that listens for no other has no such target. */
+  off(): boolean {
+    return !this.#options.listening().on;
+  }
+
+  unavailable(): string | undefined {
+    const { why } = this.#options.listening();
+    if (why !== undefined) return `it can't listen for other machines: ${why}`;
+    if (this.#options.machines().length === 0) return "no machine was added (`towerline machines add <name>`)";
+    return undefined;
+  }
+
+  /** The systems its machines run, connected or not: any while none is known. */
+  get systems(): readonly string[] | undefined {
+    // While it can't listen, its list may be what can't be read.
+    if (this.#options.listening().why !== undefined) return undefined;
+    const systems = this.#options.machines().flatMap((m) => (m.system === null ? [] : [m.system]));
+    return systems.length === 0 ? undefined : [...new Set(systems)].sort();
+  }
+
+  refuses(job: JobRequest): string | undefined {
+    return notACommit(job, "another machine");
+  }
+
+  fits(job: Pick<Job, "weight" | "steps">): boolean {
+    return this.#options.machines().some((m) => could(m, job));
+  }
+
+  hasRoom(job: Placed, running: readonly Placed[], ahead: readonly Placed[] = []): boolean {
+    return this.#pick(job, running, ahead) !== undefined;
+  }
+
+  /**
+   * The runner a job goes to while `running` run: one there now, of this version, with room for it, and that no job
+   * `ahead` of it could be waiting for. Of several, the one with the most free slots, then by name.
+   */
+  #pick(job: Placed, running: readonly Placed[], ahead: readonly Placed[] = []): string | undefined {
+    const there = this.#options.machines().flatMap((machine) => {
+      const asking = this.#asking.get(machine.name);
+      if (asking === undefined || machine.version !== this.#options.version || !this.#isThere(asking)) return [];
+      // What it has of this router's is counted below, from what runs: an ask may be older than the last end.
+      const ours = asking.jobs.reduce((sum, id) => sum + (this.#handed.get(id)?.job.weight ?? 0), 0);
+      return [{ machine, free: asking.free + ours }];
+    });
+    const most = (of: Placed) =>
+      there
+        .filter(({ machine, free }) => free >= of.weight && could(machine, of))
+        .reduce<(typeof there)[number] | undefined>(
+          (best, one) => (best === undefined || one.free > best.free ? one : best),
+          undefined,
+        );
+    const unplaced: Placed[] = [];
+    for (const other of running) {
+      if (other.id === job.id) continue;
+      const runner = this.#handed.get(other.id)?.runner;
+      const its = there.find(({ machine }) => machine.name === runner);
+      if (its !== undefined) its.free -= other.weight;
+      else if (runner === undefined) unplaced.push(other);
+    }
+    // Those started that no runner has yet go as they will: each to the one with the most room.
+    for (const other of unplaced) {
+      const its = most(other);
+      if (its !== undefined) its.free -= other.weight;
+    }
+    for (const one of there) if (ahead.some((other) => could(one.machine, other))) one.free = 0;
+    return most(job)?.machine.name;
+  }
+
+  #isThere(asking: Asking): boolean {
+    return asking.answer !== undefined || this.#options.now() - asking.heard <= BETWEEN_ASKS_MS;
+  }
+
+  /** Bundles the job's commit and gives the job to a runner: started once the runner says it has it. */
+  async start(job: Job): Promise<Started> {
+    const { now, takeMs, noTakerMs, commits } = this.#options;
+    const folder = mkdtempSync(join(tmpdir(), "towerline-machine-"));
+    const handed: Handed = {
+      job,
+      offered: new Set(),
+      take: () => {},
+      taken: false,
+      folder,
+      received: 0,
+      stop: false,
+      silent: 0,
+      looked: now(),
+    };
+    this.#handed.set(job.id, handed);
+    try {
+      await commitInto(commits, job, folder, this.#options);
+      const until = now() + noTakerMs;
+      const others = () => [...this.#handed.values()].filter((h) => h.ended === undefined).map((h) => h.job);
+      while (!handed.taken) {
+        if (now() >= until) throw new Error("no machine with room for it took it: is one still connected?");
+        const runner = this.#pick(job, others());
+        if (runner === undefined) {
+          await this.#change(Math.min(1000, noTakerMs));
+          continue;
+        }
+        handed.runner = runner;
+        handed.offered.add(runner);
+        const taken = new Promise<void>((resolve) => {
+          handed.take = resolve;
+        });
+        this.#offer(runner);
+        await Promise.race([taken, sleep(takeMs)]);
+        if (!handed.taken) delete handed.runner;
+      }
+      handed.looked = now();
+      return { log: null, remote: { id: handed.runner as string } };
+    } catch (error) {
+      this.#drop(job.id);
+      throw error;
+    }
+  }
+
+  async #change(ms: number): Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#changed.add(resolve);
+    await Promise.race([promise, sleep(ms)]);
+    this.#changed.delete(resolve);
+  }
+
+  /** The job a runner was given and hasn't said it has. */
+  #due(name: string): GivenJob | undefined {
+    for (const { job, runner, taken, ended } of this.#handed.values()) {
+      if (runner === name && !taken && ended === undefined) return given(job);
+    }
+    return undefined;
+  }
+
+  #offer(name: string): void {
+    const asking = this.#asking.get(name);
+    const due = this.#due(name);
+    if (due !== undefined) asking?.answer?.(due);
+  }
+
+  /** A runner asks: what it has is noted, and it is given a job, or nothing once `over` (not held without it). */
+  async next(name: string, ask: Ask, over: AbortSignal | undefined): Promise<GivenJob | undefined> {
+    const { now, onRoom } = this.#options;
+    this.#asking.get(name)?.answer?.(undefined);
+    const asking: Asking = { ...ask, heard: now() };
+    this.#asking.set(name, asking);
+    for (const id of ask.jobs) this.#has(name, id);
+    // It had this one, and hasn't any more: its agent started again.
+    for (const [id, { runner, taken, ended }] of this.#handed) {
+      if (runner === name && taken && ended === undefined && !ask.jobs.includes(id)) {
+        this.#end(id, "lost", `\`${name}\` doesn't have it any more (its agent started again?)`);
+      }
+    }
+    // Given before, and the answer was lost.
+    const due = this.#due(name);
+    if (due !== undefined || over === undefined || over.aborted) return due;
+    const { promise, resolve } = Promise.withResolvers<GivenJob | undefined>();
+    asking.answer = resolve;
+    const end = () => resolve(undefined);
+    over.addEventListener("abort", end, { once: true });
+    for (const wake of this.#changed) wake();
+    onRoom?.();
+    const job = await promise;
+    over.removeEventListener("abort", end);
+    delete asking.answer;
+    asking.heard = now();
+    return job;
+  }
+
+  /** Notes that a runner has a job, when it was ever offered to it and no other has it. Says whether it is its own. */
+  #has(name: string, id: string): Handed | undefined {
+    const handed = this.#handed.get(id);
+    if (handed === undefined || !handed.offered.has(name)) return undefined;
+    if (!handed.taken) {
+      handed.runner = name;
+      handed.taken = true;
+      handed.take();
+    }
+    if (handed.runner !== name) return undefined;
+    handed.silent = 0;
+    return handed;
+  }
+
+  report(name: string, id: string, { at, log, ended }: Report): Answer {
+    const handed = this.#has(name, id);
+    // Not its own, or over here (the router's agent started again): it stops, and has nothing more to say.
+    if (handed === undefined || handed.ended !== undefined)
+      return { received: at + log.length, stop: true, ended: true };
+    const { received, job } = handed;
+    // From elsewhere than where the last ended (an answer was lost): told where to go on from.
+    if (at !== received) return { received, stop: handed.stop, ended: false };
+    if (job.log !== null && received < LOG_CAP && log.length > 0)
+      this.#write(job.log, log.subarray(0, LOG_CAP - received));
+    handed.received += log.length;
+    if (ended !== undefined) this.#endAs(handed, ended);
+    return { received: handed.received, stop: handed.stop, ended: handed.ended !== undefined };
+  }
+
+  bundle(name: string, id: string): string | undefined {
+    const handed = this.#has(name, id);
+    return handed === undefined || handed.ended !== undefined ? undefined : join(handed.folder, "job.bundle");
+  }
+
+  /** A machine was removed: what it ran is lost, and its name, given again, is another's. */
+  removed(name: string): void {
+    this.#asking.get(name)?.answer?.(undefined);
+    this.#asking.delete(name);
+    for (const [id, handed] of this.#handed) {
+      handed.offered.delete(name);
+      if (handed.runner !== name) continue;
+      if (handed.taken) this.#end(id, "lost", `\`${name}\` was removed`);
+      else delete handed.runner;
+    }
+  }
+
+  async status(job: Job): Promise<Status> {
+    const handed = this.#handed.get(job.id);
+    if (handed === undefined) return { state: "lost", exitCode: null };
+    const { now, lostMs } = this.#options;
+    if (handed.ended === undefined) {
+      const at = now();
+      handed.silent += Math.min(Math.max(0, at - handed.looked), MOST_TICK_MS);
+      handed.looked = at;
+      if (handed.silent >= lostMs) {
+        const minutes = Math.round(lostMs / 60_000);
+        this.#end(job.id, "lost", `\`${handed.runner}\` wasn't heard from for ${minutes} minutes`, false);
+      }
+    }
+    return handed.ended ?? { state: "running" };
+  }
+
+  /** Its log is in its file already, as it came. Asked once its end is being kept: nothing of it is needed after. */
+  async logs(job: Job): Promise<string | null> {
+    this.#drop(job.id);
+    return null;
+  }
+
+  /** Its runner hears it at its next report. */
+  async cancel(job: Job): Promise<void> {
+    const handed = this.#handed.get(job.id);
+    if (handed !== undefined) handed.stop = true;
+  }
+
+  /** No one follows it any more: its runner is told to stop it, as for any job the router doesn't know. */
+  async abandon(job: Job): Promise<void> {
+    this.#drop(job.id);
+  }
+
+  #drop(id: string): void {
+    const handed = this.#handed.get(id);
+    this.#handed.delete(id);
+    if (handed !== undefined) rmSync(handed.folder, { recursive: true, force: true });
+  }
+
+  #endAs(handed: Handed, { state, ...end }: SaidEnd): void {
+    const ended = state === undefined ? endOf(end) : { state, exitCode: end.exitCode };
+    handed.ended = ended;
+    rmSync(handed.folder, { recursive: true, force: true });
+    this.#options.onEnd?.(handed.job.id);
+  }
+
+  /** Ends a job its runner won't, saying why in its log. */
+  #end(id: string, state: EndState, why: string, tell = true): void {
+    const handed = this.#handed.get(id) as Handed;
+    handed.ended = { state, exitCode: null };
+    if (handed.job.log !== null) this.#write(handed.job.log, `\ntowerline: ${why}: the job is ${state}\n`);
+    rmSync(handed.folder, { recursive: true, force: true });
+    if (tell) this.#options.onEnd?.(id);
+  }
+
+  #write(path: string, text: string | Uint8Array): void {
+    try {
+      appendFileSync(path, text, { mode: 0o600 });
+    } catch (error) {
+      this.#options.say?.(`couldn't keep a job's log: ${(error as Error).message}`);
+    }
+  }
+}
+
+/** Whether a machine could ever run a job: it runs the system asked for, with slots enough. */
+function could(machine: MachineView, { weight, steps }: Pick<Job, "weight" | "steps">): boolean {
+  if (machine.system === null || machine.slots === null || machine.slots < weight) return false;
+  return runsOnSystems(steps?.runsOn ?? [], [machine.system]);
+}
+
+function given(job: Job): GivenJob {
+  const { id, project, name, weight, commit, branch, repo, steps } = job;
+  return {
+    id,
+    project,
+    name,
+    weight,
+    commit: commit as string,
+    ...(branch === undefined ? {} : { branch }),
+    repo: repo as string,
+    spec: steps?.spec ?? {},
+  };
+}
+
+/** A wait that keeps no process alive. */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref?.());
+}
