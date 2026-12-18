@@ -5,27 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Towerline</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <script src="/app.js" defer></script>
 </head>
 <body>
 <header>
-<h1><a href="#/">Towerline</a></h1>
-<nav>
+<div class="wrap">
+<a class="word" href="#/"><svg viewBox="0 0 30 18" aria-hidden="true"><rect y="6" width="30" height="6"></rect><circle cx="15" cy="9" r="6.5"></circle></svg>Towerline</a>
+<nav aria-label="Pages">
 <a href="#/" data-page="runs">Runs</a>
 <a href="#/queue" data-page="queue">Queue</a>
 <a href="#/performance" data-page="performance">Performance</a>
 <a href="#/signals" data-page="signals">Signals</a>
 </nav>
-<p id="status" class="quiet" role="status"></p>
+<p id="updated"></p>
+</div>
 </header>
-<main>
+<div id="lost" role="alert" hidden><p class="wrap"><span id="lost-text"></span> Open it again with <code>towerline dashboard</code>.</p></div>
+<main class="wrap">
 <div id="view"><p class="quiet">Loading…</p></div>
-<section id="log-part" hidden>
-<h3>Log</h3>
-<p id="log-note" class="quiet"></p>
-<pre id="log"></pre>
+<section id="log-part" aria-labelledby="log-title" hidden>
+<div class="bar"><h2 id="log-title">Log</h2><p id="log-note" class="quiet"></p></div>
+<pre id="log" tabindex="0" aria-labelledby="log-title"></pre>
 </section>
 </main>
+<div id="tip" hidden></div>
 </body>
 </html>

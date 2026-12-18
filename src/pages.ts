@@ -1,4 +1,4 @@
-import type { Asked, Choices } from "./filter.ts";
+import { type Asked, type Choices, pushOf } from "./filter.ts";
 import {
   ago,
   bytes,
@@ -7,10 +7,13 @@ import {
   MIN_TREND,
   minutes,
   percent,
+  ranMs,
   type StatsRow,
   type StatsView,
+  stateOf,
   title,
   trendText,
+  waitedMs,
 } from "./history.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
 import type { Job } from "./model.ts";
@@ -18,14 +21,14 @@ import { duration } from "./run.ts";
 import {
   loadText,
   type Signal,
+  type SignalKind,
   type SignalRow,
   type SignalsView,
   STATES,
   shellWord,
   time as signalTime,
-  TITLES,
 } from "./signals.ts";
-import type { LsJob, LsView, StatusJob } from "./views.ts";
+import type { LsJob, LsTarget, LsView, StatusJob } from "./views.ts";
 
 /*
  * The dashboard's pages, as HTML fragments the page puts in its main part (docs/PLAN.md › The dashboard). Pure: the
@@ -78,29 +81,97 @@ export function route(path: string, query: Query = {}): string {
   return `#${path}${q === "" ? "" : `?${q}`}`;
 }
 
-/** A job's state as a badge: "passed", "failed (exit 1)", "replaced", "running"… */
-function badge(job: { state: string; exitCode: number | null; replacedBy?: string | null }): Html {
-  const replaced = job.state === "canceled" && job.replacedBy !== undefined && job.replacedBy !== null;
-  const word = replaced
-    ? "replaced"
-    : job.state === "failed" && job.exitCode !== null
-      ? `failed (exit ${job.exitCode})`
-      : job.state === "queued"
-        ? "waiting"
-        : job.state;
-  return html`<span class="badge ${replaced ? "canceled" : job.state}">${word}</span>`;
+/** A time of day in the agent's time zone, with its day once it isn't today's; with its seconds when asked. */
+export type Clock = (ms: number, seconds?: boolean) => string;
+
+/** A time that went by, in words: as `duration`, in hours from one on ("6 min 42 s", "1 h 49 min"). */
+function span(ms: number): string {
+  return ms < 3600_000 ? duration(ms) : minutes(ms);
 }
 
+function plural(n: number, word: string, words = `${word}s`): string {
+  return `${n} ${n === 1 ? word : words}`;
+}
+
+/** A word with its first letter large: a label, or a sentence's start. */
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The targets there are, as they are named: any other goes by its own name, in grey. */
+const TARGETS: Readonly<Record<string, string>> = {
+  local: "Local",
+  github: "GitHub",
+  instabox: "Instabox",
+  boat: "Boat",
+};
+
+function targetName(target: string): string {
+  return TARGETS[target] ?? target;
+}
+
+function targetClass(target: string): string {
+  return `t-${target in TARGETS ? target : "other"}`;
+}
+
+/** Where a job ran: its target's colour beside its name. */
+function onTarget(target: string | null): Html | string {
+  return target === null
+    ? "-"
+    : html`<span class="on-target"><span class="dot ${targetClass(target)}"></span>${targetName(target)}</span>`;
+}
+
+const CHECK = html`<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6.5 4.6 9.5 10.5 2.5"></path></svg>`;
+const DASH = html`<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6H10"></path></svg>`;
+
+interface Ended {
+  state: Job["state"];
+  exitCode?: number | null;
+  replacedBy?: string | null;
+}
+
+/** A job's state in words: "passed", "failed, exit 1", "replaced", "running", "waiting". */
+function stateText(job: Ended): string {
+  const state = stateName(job);
+  if (state === "failed" && job.exitCode != null) return `failed, exit ${job.exitCode}`;
+  return state === "queued" ? "waiting" : state;
+}
+
+/** A state as the filters name it: a job a newer one replaced is `replaced`. */
+function stateName({ state, replacedBy }: Ended): string {
+  return stateOf({ state, ...(replacedBy == null ? {} : { replacedBy }) });
+}
+
+/** A state's words, with its mark: a failure is a solid block, anything else is quiet. */
+function stateMark(state: string, words: Part): Html {
+  const icon = state === "passed" ? CHECK : state === "canceled" || state === "replaced" ? DASH : "";
+  return html`<span class="st ${state}">${icon}${words}</span>`;
+}
+
+function badge(job: Ended): Html {
+  return stateMark(stateName(job), stateText(job));
+}
+
+const runRoute = (id: string) => route(`/runs/${encodeURIComponent(id)}`);
+
 function jobLink(job: { id: string; project: string; name: string }): Html {
-  return html`<a href="${route(`/runs/${encodeURIComponent(job.id)}`)}">${title(job)}</a>`;
+  return html`<a class="job" href="${runRoute(job.id)}">${title(job)}</a>`;
 }
 
 /** What a job ran for: its branch and pull request, each a link to its runs in the page's stretch, and its commit. */
 function madeFor(job: Pick<LsJob, "project" | "branch" | "pr" | "commit">, since: string): Html {
   const { project, branch, pr, commit } = job;
-  return html`${branch === null ? "" : html`<a href="${route("/", { project, branch, since })}">${branch}</a> `}${
-    pr === null ? "" : html`<a href="${route("/", { project, pr: String(pr.number), since })}">#${pr.number}</a> `
-  }${commit === null ? "" : html`<code>${commit.slice(0, 7)}</code>`}`;
+  const parts = [
+    branch === null ? "" : html`<a href="${route("/", { project, branch, since })}"><code>${branch}</code></a>`,
+    pr === null ? "" : html`<a href="${route("/", { project, pr: String(pr.number), since })}">#${pr.number}</a>`,
+    commit === null ? "" : html`<code class="quiet">${commit.slice(0, 7)}</code>`,
+  ];
+  return html`${parts.filter((p) => p !== "").map((p, i) => html`${i === 0 ? "" : " "}${p}`)}`;
+}
+
+/** A bar of a share (0 to 1) of its width: an SVG, as the page's policy allows no inline style. */
+function bar(share: number, rest = ""): Html {
+  return html`<rect width="${(Math.min(1, Math.max(0, share)) * 100).toFixed(1)}%" height="100%"${new Html(rest)}></rect>`;
 }
 
 /** The filters of the runs page, as its route's query says them. */
@@ -118,14 +189,16 @@ export const STATE_CHOICES = ["passed", "failed", "canceled", "replaced", "lost"
 
 /** A stretch's words, said in full: "24 hours", "7 days". */
 function stretchText(since: string): string {
-  const n = Number.parseInt(since, 10);
-  const unit = since.endsWith("h") ? "hour" : "day";
-  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+  return plural(Number.parseInt(since, 10), since.endsWith("h") ? "hour" : "day");
 }
 
 /** A choice among a few, as links to the same page with it: the chosen one is said so, to a screen reader too. */
-function tabs(label: string, choices: readonly { text: string; count?: number; to: string; chosen: boolean }[]): Html {
-  return html`<nav class="tabs" aria-label="${label}">${choices.map(
+function tabs(
+  label: string,
+  choices: readonly { text: string; count?: number; to: string; chosen: boolean }[],
+  more = "",
+): Html {
+  return html`<nav class="tabs${more}" aria-label="${label}">${choices.map(
     (c) =>
       html`<a href="${c.to}"${c.chosen ? html` aria-current="true"` : ""}>${c.text}${
         c.count === undefined ? "" : html` <b>${c.count}</b>`
@@ -136,12 +209,13 @@ function tabs(label: string, choices: readonly { text: string; count?: number; t
 /** The stretches a page can show, as links that keep its other filters. */
 function sinceTabs(path: string, filter: { since: string }, choices: readonly string[]): Html {
   return tabs(
-    "how far back",
+    "How far back",
     choices.map((since) => ({
       text: stretchText(since),
       to: route(path, { ...filter, since }),
       chosen: since === filter.since,
     })),
+    " right",
   );
 }
 
@@ -156,6 +230,9 @@ function filtered(path: string, kept: Record<string, string | undefined>, fields
 <div id="live">${live}</div>`;
 }
 
+/** A filter that is set is marked so. */
+const marked = (value: string | undefined) => (value === undefined ? "" : html` class="on"`);
+
 /** The projects, as a select: every one by default. The one chosen is among them even with no job in the stretch. */
 function projectField(projects: readonly string[], chosen: string | undefined): Html {
   const option = (value: string, label = value) =>
@@ -163,7 +240,7 @@ function projectField(projects: readonly string[], chosen: string | undefined): 
   const listed = [...new Set([...projects, ...(chosen === undefined ? [] : [chosen])])].sort((a, b) =>
     a.localeCompare(b),
   );
-  return html`<label>Project <select name="project">${option("", "All projects")}${listed.map((p) => option(p))}</select></label>`;
+  return html`<label${marked(chosen)}>Project <select name="project">${option("", "All projects")}${listed.map((p) => option(p))}</select></label>`;
 }
 
 /** A field that suggests values, and takes a part of one too. */
@@ -174,7 +251,7 @@ function textField(
   any: string,
   suggested: readonly { value: string; text?: string }[],
 ): Html {
-  return html`<label>${label} <input name="${name}" list="${name}-choices" value="${value ?? ""}" placeholder="${any}" autocomplete="off" spellcheck="false"></label><datalist id="${name}-choices">${suggested.map(
+  return html`<label${marked(value)}>${label} <input name="${name}" list="${name}-choices" value="${value ?? ""}" placeholder="${any}" autocomplete="off" spellcheck="false"></label><datalist id="${name}-choices">${suggested.map(
     (s) => html`<option value="${s.value}">${s.text}</option>`,
   )}</datalist>`;
 }
@@ -183,7 +260,7 @@ function textField(
 export interface RunsView {
   /** What runs and waits now, of the runs asked for. */
   ls: LsView;
-  /** The jobs that ended, of the runs and states asked for: the newest. */
+  /** The jobs that ended, of the runs and states asked for: the newest, every one of each push shown (but of one with more than it lists). */
   history: HistoryView;
   /** How many ended in the stretch of the runs asked for, whatever their state, and by state. */
   ended: { all: number; states: Readonly<Record<string, number>> };
@@ -192,13 +269,9 @@ export interface RunsView {
   choices: Choices;
 }
 
-/** The runs page: its filters, what runs and waits now, then the jobs that ended. */
-export function runsPage(view: RunsView, filter: RunsFilter, now: number): Html {
+/** The runs page: its filters, what runs and waits now, then the jobs that ended, by push. */
+export function runsPage(view: RunsView, filter: RunsFilter, now: number, clock: Clock): Html {
   const { ls, history, ended, choices } = view;
-  const live = ls.targets.flatMap((t) => [...t.running, ...t.queued]);
-  const slots = ls.targets.map((t) =>
-    t.slots === null ? `${t.name}: ${t.used} in use` : `${t.name}: ${t.used} of ${t.slots} slots in use`,
-  );
   const asked = [filter.project, filter.branch, filter.pr, filter.name].some((v) => v !== undefined);
   const clear = html`<a href="${route("/", { since: filter.since })}">Clear filters</a>`;
   const fields = html`${projectField(choices.projects, filter.project)}
@@ -235,39 +308,35 @@ ${asked ? clear : ""}`;
       chosen: filter.state === undefined,
     },
     ...[...STATE_CHOICES, ...(filter.state?.includes(",") ? [filter.state] : [])].map((state) => ({
-      text: state.split(",").join(" or "),
+      text: capital(state.split(",").join(" or ")),
       count: countOf(ended.states, state),
       to: route("/", { ...filter, state }),
       chosen: filter.state === state,
     })),
   ];
   const total = filter.state === undefined ? ended.all : countOf(ended.states, filter.state);
+  const pushes = Map.groupBy(history.jobs, pushOf);
+  // Asked for a state or a job, they are what's looked for; a push alone is too: nothing is folded.
+  const open = filter.state !== undefined || filter.name !== undefined || pushes.size === 1;
   return filtered(
     "/",
     { state: filter.state, since: filter.since },
     fields,
-    html`<section>
-<h2>Now</h2>
-<p class="quiet">${slots.join(" · ") || "no agent"}</p>
-${
-  live.length === 0
-    ? html`<p>${asked ? "Nothing that matches runs or waits." : "Nothing runs or waits."}</p>`
-    : html`<table><thead><tr><th>state</th><th>job</th><th>for</th><th>since</th><th></th></tr></thead><tbody>${live.map(
-        (job) => liveRow(job, now, filter.since),
-      )}</tbody></table>`
-}
-</section>
+    html`<h1 class="sr" tabindex="-1">Runs</h1>
+${nowPart(ls, asked, filter.since, now)}
 <section>
-<h2>Ended</h2>
-${tabs("state", states)}
-${sinceTabs("/", filter, SINCE_CHOICES)}
+<div class="bar"><h2>Ended</h2>${tabs("State", states)}${sinceTabs("/", filter, SINCE_CHOICES)}</div>
 ${
   history.jobs.length === 0
-    ? html`<p>${asked || filter.state !== undefined ? html`No job that ended then matches. ${clear}` : "No job ended then."}</p>`
-    : html`<p class="quiet">${endedText(total, history, view.job)}</p>
-<table><thead><tr><th>state</th><th>job</th><th>for</th><th>ran on</th><th>ended</th><th>waited</th><th>ran</th><th>cpu p95</th><th>memory</th></tr></thead><tbody>${history.jobs.map(
-        (job) => endedRow(job, now, filter.since),
-      )}</tbody></table>`
+    ? html`<p class="empty">${
+        asked || filter.state !== undefined
+          ? html`No job that ended in the last ${stretchText(filter.since)} matches. ${clear}`
+          : `No job ended in the last ${stretchText(filter.since)}.`
+      }</p>`
+    : html`<p class="quiet count">${endedText(total, history, pushes.size, view.job)}</p>
+<table class="runs"><thead><tr><th scope="col">State</th><th scope="col">Job</th><th scope="col" class="wide">Ran on</th><th scope="col" class="n wide">Ended</th><th scope="col" class="n wide">Waited</th><th scope="col" class="n">Ran</th><th scope="col" class="n wide">Usually</th><th scope="col" class="n wide">CPU p95</th><th scope="col" class="n wide">Memory</th></tr></thead>${[
+        ...pushes.entries(),
+      ].map(([key, jobs], i) => push(key, jobs, i, open, filter.since, now, clock))}</table>`
 }
 </section>`,
   );
@@ -279,34 +348,58 @@ function countOf(states: Readonly<Record<string, number>>, asked: string): numbe
 }
 
 /** What the list of ended jobs is: how many, whether older ones are left out, and one job's times. */
-function endedText(total: number, history: HistoryView, job: RunsView["job"]): string {
+function endedText(total: number, history: HistoryView, pushes: number, job: RunsView["job"]): string {
   const shown = history.jobs.length;
   const count =
     shown < total
-      ? `The newest ${shown} of ${total} jobs: filter to see older ones`
-      : `${total} job${total === 1 ? "" : "s"}`;
+      ? `The newest ${shown} of ${total} jobs, in ${plural(pushes, "push", "pushes")}: filter to see older ones`
+      : `${plural(total, "job")} in ${plural(pushes, "push", "pushes")}`;
   const p = history.passed;
-  if (job === undefined || p === null) return count;
-  const times = `p50 ${duration(p.p50Ms)}, p90 ${duration(p.p90Ms)}, slowest ${duration(p.slowestMs)}`;
-  const trend = history.trend === null ? "" : `; p50 ${trendText(history.trend)} before`;
-  return `${count} · ${title(job)}, ${p.runs} passed: ${times}${trend}`;
+  if (job === undefined || p === null) return `${count}.`;
+  const times = `half under ${span(p.p50Ms)}, nine in ten under ${span(p.p90Ms)}, slowest ${span(p.slowestMs)}`;
+  const trend = history.trend === null ? "" : `. Half of them ${trendText(history.trend)} before`;
+  return `${count}. ${title(job)}, ${p.runs} passed: ${times}${trend}.`;
 }
 
-function liveRow(job: LsJob, now: number, pageSince: string): Html {
-  const since = duration(now - job.since);
-  const estimate =
-    job.state === "running"
-      ? job.endsAt === null
-        ? ""
-        : job.endsAt > now
-          ? `about ${duration(job.endsAt - now)} left`
-          : "longer than usual"
-      : job.startsAt === null
-        ? `${job.position === null ? "" : `#${job.position} in line`}`
-        : `starts in about ${duration(Math.max(0, job.startsAt - now))}`;
-  return html`<tr><td>${badge({ state: job.state, exitCode: null })}</td><td>${jobLink(job)}</td><td>${madeFor(job, pageSince)}</td><td>${since}</td><td class="quiet">${estimate}${
-    job.waitsFor === null ? "" : ` · ${lockText(job.waitsFor)}`
-  }</td></tr>`;
+/** What runs and waits, as the line it is: those that wait on it, in their order, and a branch for each target. */
+function nowPart(ls: LsView, asked: boolean, since: string, now: number): Html {
+  const waiting = ls.targets.flatMap((t) => t.queued);
+  const used = ls.targets.filter((t) => t.running.length > 0 || t.slots !== null);
+  if (waiting.length === 0 && ls.targets.every((t) => t.running.length === 0)) {
+    const slots = ls.targets.filter((t) => t.slots !== null).map((t) => `${targetName(t.name)}: ${slotsText(t)}`);
+    return html`<section class="idle"><h2>Now</h2><span>${
+      asked ? "Nothing that matches runs or waits." : "Nothing runs or waits."
+    }</span><span class="quiet">${slots.join(" · ") || "No agent runs."}</span></section>`;
+  }
+  return html`<section><h2>Now</h2>
+<div class="now${waiting.length === 0 ? " none-wait" : ""}">${
+    waiting.length === 0
+      ? ""
+      : html`<div class="wait"><h3>${waiting.length} waiting</h3><ul>${waiting.map(
+          (job) =>
+            html`<li><span class="station">${job.position}</span>${jobLink(job)}<div class="sub">${madeFor(job, since)}</div><div class="sub">${capital(waitText(job, now))}</div></li>`,
+        )}</ul></div>`
+  }<div class="line"></div><div class="branches">${used.map(
+    (t) =>
+      html`<div class="branch ${targetClass(t.name)}"><h3>${targetName(t.name)}<span>${slotsText(t)}</span></h3><ul>${t.running.map(
+        (job) => runningItem(job, since, now),
+      )}</ul></div>`,
+  )}</div></div></section>`;
+}
+
+function slotsText(t: LsTarget): string {
+  return t.slots === null ? `${t.running.length} running` : `${t.used} of ${t.slots} slots in use`;
+}
+
+/** What a waiting job waits for, and about when it starts. */
+function waitText(job: Pick<LsJob, "waitsFor" | "startsAt"> & { targets: readonly string[] }, now: number): string {
+  const what =
+    job.waitsFor !== null
+      ? lockText(job.waitsFor)
+      : job.targets[0] === "local"
+        ? "for a slot on Local"
+        : `for ${targetName(job.targets[0] ?? "a target")}`;
+  return `waits ${what}${job.startsAt === null ? "" : `, starts in about ${span(Math.max(0, job.startsAt - now))}`}`;
 }
 
 /** The lock a job waits for, and who holds it or is ahead for it: "for the lock port:8787, held by web › e2e". */
@@ -314,67 +407,125 @@ function lockText(wait: { lock: string; job: { project: string; name: string; st
   return `for the lock ${wait.lock}, ${wait.job.state === "running" ? "held by" : "after"} ${title(wait.job)}`;
 }
 
-function endedRow(job: HistoryJob, now: number, pageSince: string): Html {
+/** About how long is left of a running job, against its usual time; nothing when it has none. */
+function leftText(job: Pick<LsJob, "endsAt" | "usualMs">, now: number): string | null {
+  if (job.endsAt === null || job.usualMs === null) return null;
+  return job.endsAt > now ? `about ${span(job.endsAt - now)} left` : `over its usual ${span(job.usualMs)}`;
+}
+
+/** A running job: how far it is of its usual time, and about how long is left. */
+function runningItem(job: LsJob, since: string, now: number): Html {
+  const ran = now - job.since;
+  const left = leftText(job, now);
+  const share = job.usualMs === null ? 0 : Math.min(1, ran / job.usualMs);
+  return html`<li><div>${jobLink(job)} <span class="sub made">${madeFor(job, since)}</span></div>${
+    left === null
+      ? ""
+      : html`<svg class="meter" role="img" aria-label="${percent(share)} of its usual time">${bar(1, ' class="track"')}${bar(share, ' class="fill"')}</svg>`
+  }<div class="time">${span(ran)}${left === null ? "" : html`, <span class="quiet">${left}</span>`}</div></li>`;
+}
+
+/**
+ * A push's jobs: a row that says what it is and how they went, and folds them. It starts open when one of them asks to
+ * be looked at (it failed, was lost or was slow); the page's script keeps what the reader chose since (`data-push`).
+ */
+function push(
+  key: string,
+  jobs: readonly HistoryJob[],
+  at: number,
+  asked: boolean,
+  since: string,
+  now: number,
+  clock: Clock,
+): Html {
+  const [newest] = jobs as [HistoryJob];
+  const counts = new Map<string, number>();
+  for (const job of jobs) counts.set(stateName(job), (counts.get(stateName(job)) ?? 0) + 1);
+  const bad = jobs.some((job) => job.state === "failed" || job.state === "lost" || job.slow);
+  const open = asked || bad;
+  const sum = ["failed", "lost", "passed", "canceled", "replaced"].flatMap((state) => {
+    const n = counts.get(state);
+    return n === undefined ? [] : [stateMark(state, `${n} ${state}`)];
+  });
+  return html`<tbody class="push"><tr><th colspan="9" scope="rowgroup"><div class="push-row"><button type="button" data-push="${key}" aria-expanded="${String(open)}" aria-controls="push-${at}">${newest.project}</button><span>${madeFor(newest, since)}</span>${newest.dirty ? html`<span class="sub">with changes</span>` : ""}<span class="sub names">${jobs.map((job) => job.name).join(", ")}</span><span class="sum">${sum}<span class="ago">${ago(now - newest.endedAt)} ago</span></span></div></th></tr></tbody><tbody class="push-jobs" id="push-${at}"${open ? "" : html` hidden`}>${jobs.map((job) => endedRow(job, clock))}</tbody>`;
+}
+
+function endedRow(job: HistoryJob, clock: Clock): Html {
   const ran =
     job.ranMs === null
       ? "-"
-      : html`${duration(job.ranMs)}${job.slow ? html` <span class="badge failed">slow</span>` : ""}`;
-  return html`<tr><td>${badge(job)}</td><td>${jobLink(job)}</td><td>${madeFor(job, pageSince)}</td><td>${job.target ?? "-"}</td><td>${ago(now - job.endedAt)} ago</td><td>${duration(job.waitedMs)}</td><td>${ran}</td><td>${
-    job.cpuP95 === null ? "-" : percent(job.cpuP95)
-  }</td><td>${job.peakRss === null ? "-" : bytes(job.peakRss)}</td></tr>`;
+      : job.slow
+        ? html`<span class="slow">${span(job.ranMs)}<span class="sr">, slow</span></span>`
+        : span(job.ranMs);
+  return html`<tr><td>${badge(job)}</td><td><a class="job" href="${runRoute(job.id)}">${job.name}</a></td><td class="wide">${onTarget(job.target)}</td><td class="n wide">${clock(job.endedAt)}</td><td class="n wide quiet">${span(job.waitedMs)}</td><td class="n">${ran}</td><td class="n wide quiet">${
+    job.usualMs === null ? "-" : span(job.usualMs)
+  }</td><td class="n wide quiet">${job.cpuP95 === null ? "-" : percent(job.cpuP95)}</td><td class="n wide quiet">${
+    job.peakRss === null ? "-" : bytes(job.peakRss)
+  }</td></tr>`;
 }
 
-/** A run's page: what it is, how it went, its times as a timeline, and what ran while it waited. Its log comes apart. */
+/**
+ * A run's page: what it is, how it went, its trip from the queue to its end, then its details, and what ran while it
+ * waited. Its log comes apart. `usualMs` is its job's usual time, of a run that ended too.
+ */
 export function runPage(
   job: StatusJob,
   meanwhile: readonly Pick<Job, "id" | "project" | "name" | "state">[],
   now: number,
+  clock: Clock,
+  usualMs: number | null = job.usualMs,
 ): Html {
+  const { project, branch, pr, name } = job;
   const rows: [string, Part][] = [
-    ["state", badge(job)],
-    ["command", job.command.join(" ")],
-    ["commit", job.commit === null ? null : `${job.commit}${job.dirty ? ", with changes to tracked files" : ""}`],
-    ["branch", job.branch],
-    ["pull request", job.pr === null ? null : prLink(job.pr)],
-    ["repository", job.repo],
-    ["locks", job.locks.length === 0 ? null : job.locks.join(", ")],
-    ["weight", job.weight === 1 ? null : String(job.weight)],
-    ["queued", `${ago(now - job.createdAt)} ago`],
-    ["started", job.startedAt === null ? null : `${ago(now - job.startedAt)} ago, on ${job.target ?? "?"}`],
-    ["ended", job.endedAt === null ? null : `${ago(now - job.endedAt)} ago`],
-    ["exit code", job.exitCode === null ? null : String(job.exitCode)],
-    ["waits", job.waitsFor === null ? null : lockText(job.waitsFor)],
-    ["usual time", job.usualMs === null ? null : duration(job.usualMs)],
-    ["cpu", cpuText(job)],
-    ["memory", job.peakRss === null ? null : `peak ${bytes(job.peakRss)}`],
-    ["machine", job.waitLoad === null ? null : `${percent(job.waitLoad)} busy while it waited`],
+    ["Command", html`<code>${job.command.join(" ")}</code>`],
     [
-      "replaced by",
-      job.replacedBy === null ? null : jobLink({ id: job.replacedBy, project: job.project, name: job.name }),
+      "Commit",
+      job.commit === null
+        ? null
+        : html`<code>${job.commit}</code>${job.dirty ? ", with changes to tracked files" : ""}`,
     ],
+    ["Repository", job.repo === null ? null : html`<code>${job.repo}</code>`],
+    ["Locks", job.locks.length === 0 ? null : html`<code>${job.locks.join(", ")}</code>`],
+    ["Weight", job.weight === 1 ? null : String(job.weight)],
+    // Said on its trip once it started.
+    ["Usual time", job.startedAt !== null || usualMs === null ? null : span(usualMs)],
+    ["CPU", cpuText(job)],
+    ["Memory", job.peakRss === null ? null : `peak ${bytes(job.peakRss)}`],
+    ["Machine", job.waitLoad === null ? null : `${percent(job.waitLoad)} busy while it waited`],
+    ["Replaced by", job.replacedBy === null ? null : jobLink({ id: job.replacedBy, project, name })],
+    ["Run", html`<code>${job.id}</code>`],
   ];
-  return html`<h2>${title(job)}</h2>
-<p class="quiet">${job.id}</p>
-<table class="fields"><tbody>${rows
-    .filter(([, value]) => value !== null && value !== undefined)
-    .map(([name, value]) => html`<tr><th>${name}</th><td>${value}</td></tr>`)}</tbody></table>
-<h3>Timeline</h3>
-${timeline(job, now)}
+  const links = [
+    branch === null ? null : html`<a href="${route("/", { project, branch })}"><code>${branch}</code></a>`,
+    pr === null ? null : html`<a href="${route("/", { project, pr: String(pr.number) })}">Runs of #${pr.number}</a>`,
+    // Only a web page's address is a link.
+    pr?.url != null && /^https?:\/\//.test(pr.url)
+      ? html`<a href="${pr.url}" rel="noreferrer">Open #${pr.number} on ${hostOf(pr.url)}</a>`
+      : null,
+    html`<a href="${route("/", { project, name })}">All runs of this job</a>`,
+  ];
+  return html`<div class="trip-part">
+<p class="crumb"><a href="${route("/")}">Runs</a></p>
+<div class="head"><h1 tabindex="-1" data-title="${stateText(job)}: ${title(job)}">${title(job)}</h1>${badge(job)}</div>
+<div class="meta">${links}</div>
+${trip(job, now, clock, usualMs)}
+</div>
+<aside class="details"><h2>Details</h2>
+<dl>${rows.filter(([, value]) => value !== null).map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>
 <h3>While it waited</h3>
 ${
   meanwhile.length === 0
-    ? html`<p class="quiet">Nothing ran on its target while it waited.</p>`
-    : html`<p class="quiet">What ran on its target meanwhile${
+    ? html`<p class="sub">Nothing ran on its target while it waited.</p>`
+    : html`<p class="sub">What ran on its target meanwhile${
         job.locks.length === 0 ? "" : ", among them the holders of its locks"
-      }:</p><ul>${meanwhile.map((other) => html`<li>${badge({ state: other.state, exitCode: null })} ${jobLink(other)}</li>`)}</ul>`
-}`;
+      }. Towerline doesn't say which one held it back.</p><ul>${meanwhile.map((other) => html`<li>${jobLink(other)} ${badge({ state: other.state })}</li>`)}</ul>`
+}</aside>`;
 }
 
-function prLink(pr: { number: number; url: string | null }): Html {
-  // Only a web page's address is a link: anything else stays text.
-  return pr.url !== null && /^https?:\/\//.test(pr.url)
-    ? html`<a href="${pr.url}" rel="noreferrer">#${pr.number}</a>`
-    : html`#${pr.number}`;
+/** The code host a pull request's address is at: GitHub by its name, any other by its address. */
+function hostOf(url: string): string {
+  const host = URL.canParse(url) ? new URL(url).hostname : "its host";
+  return host === "github.com" ? "GitHub" : host;
 }
 
 function cpuText(job: StatusJob): string | null {
@@ -385,30 +536,44 @@ function cpuText(job: StatusJob): string | null {
   return parts.length === 0 ? null : `${parts.join(", ")} of the machine`;
 }
 
-/** Its wait, then its run, as bars on one scale (an SVG: the page's policy allows no inline style). */
-export function timeline(job: Pick<StatusJob, "createdAt" | "startedAt" | "endedAt">, now: number): Html {
+/**
+ * A run's trip: a station when it was queued, when it started and when it ended, and between them how long it waited
+ * and ran, in about the shares of its time they took. One that didn't end says what comes next instead.
+ */
+export function trip(
+  job: Pick<StatusJob, "createdAt" | "startedAt" | "endedAt" | "state" | "exitCode" | "replacedBy" | "target"> &
+    Pick<StatusJob, "waitsFor" | "targets" | "startsAt" | "endsAt" | "usualMs">,
+  now: number,
+  clock: Clock,
+  usualMs: number | null = job.usualMs,
+): Html {
   const end = job.endedAt ?? now;
-  const started = job.startedAt ?? (job.endedAt === null ? null : job.endedAt);
-  const total = Math.max(1, end - job.createdAt);
-  const waited = (started ?? end) - job.createdAt;
-  const ran = started === null || job.startedAt === null ? 0 : end - started;
-  const x = (ms: number) => ((ms / total) * 1000).toFixed(1);
-  return html`<svg class="timeline" viewBox="0 0 1000 40" preserveAspectRatio="none" role="img" aria-label="waited ${duration(waited)}${job.startedAt === null ? "" : `, ran ${duration(ran)}`}">
-<rect class="waited" x="0" y="8" width="${x(waited)}" height="24"></rect>
-<rect class="ran" x="${x(waited)}" y="8" width="${x(ran)}" height="24"></rect>
-</svg>
-<p class="quiet"><span class="key waited"></span> waited ${duration(waited)}${
-    job.startedAt === null ? "" : html` · <span class="key ran"></span> ran ${duration(ran)}`
-  }${job.endedAt === null ? " · still going" : ""}</p>`;
+  const waited = (job.startedAt ?? end) - job.createdAt;
+  const ran = job.startedAt === null ? null : end - job.startedAt;
+  // In tenths, one at least of each: the parts' words need their room.
+  const share = ran === null ? "one" : `of${Math.min(9, Math.max(1, Math.round((waited / (waited + ran || 1)) * 10)))}`;
+  const time = (at: number) => html`<span class="quiet">${clock(at, true)}</span>`;
+  const usually = usualMs === null ? "" : html` <span class="quiet">usually ${span(usualMs)}</span>`;
+  const last =
+    job.endedAt !== null
+      ? html`<li class="${job.state === "failed" || job.state === "lost" ? "bad-end" : "end"}"><b>${capital(stateText(job))}</b>${time(job.endedAt)}<span class="quiet">, ${ago(now - job.endedAt)} ago</span></li>`
+      : html`<li class="going"><b>${job.state === "running" ? "Still running" : "Still waiting"}</b><span class="quiet">${
+          job.state === "running" ? leftText(job, now) : waitText(job, now)
+        }</span></li>`;
+  return html`<ol class="trip ${share}"><li><em><b>waited ${span(waited)}</b></em><b>Queued</b>${time(job.createdAt)}</li>${
+    ran === null || job.startedAt === null
+      ? ""
+      : html`<li class="${targetClass(job.target ?? "")}"><em><b>ran ${span(ran)}</b>${usually}</em><b>Started on ${targetName(job.target ?? "?")}</b>${time(job.startedAt)}</li>`
+  }${last}</ol>`;
 }
 
 /** The page when a run isn't there (any more): jobs are kept 60 days. */
 export function noRunPage(id: string): Html {
-  return html`<h2>No such run</h2><p>The agent keeps no job <code>${id}</code>: it keeps jobs 60 days after they end.</p>`;
+  return html`<div class="trip-part"><p class="crumb"><a href="${route("/")}">Runs</a></p><h1 tabindex="-1">No such run</h1><p class="empty">The agent keeps no job <code>${id}</code>: it keeps jobs 60 days after they end.</p></div>`;
 }
 
 /** The project colours there are (`.p0`…): the projects after them share the last class, a grey. */
-const COLOURS = 8;
+const COLOURS = 5;
 
 /** The colour class of a project, by its place among every project kept: the same whatever the page shows. */
 function colour(order: readonly string[], project: string): string {
@@ -416,21 +581,17 @@ function colour(order: readonly string[], project: string): string {
   return `p${at < 0 || at > COLOURS ? COLOURS : at}`;
 }
 
-/** A page that shows a stretch, of a project's jobs or all: its filters, then what it shows. */
+/** A page that shows a stretch, of a project's jobs or all: its title, its filters, then what it shows. */
 function stretchPage(
-  path: string,
+  name: string,
   filter: { project?: string; since: string },
   projects: readonly string[],
   shown: Html,
   choices: readonly string[] = SINCE_CHOICES,
 ): Html {
-  return filtered(
-    path,
-    { since: filter.since },
-    projectField(projects, filter.project),
-    html`${sinceTabs(path, filter, choices)}
-${shown}`,
-  );
+  const path = `/${name.toLowerCase()}`;
+  return html`<div class="bar top"><h1 tabindex="-1">${name}</h1>${sinceTabs(path, filter, choices)}</div>
+${filtered(path, { since: filter.since }, projectField(projects, filter.project), shown)}`;
 }
 
 /** How far ahead of UTC a time zone is at a time, in ms. */
@@ -473,15 +634,16 @@ export function ticks(from: number, to: number, offset: Offset = () => 0): numbe
   return out;
 }
 
-const WIDTH = 1000;
-const LANE = 20;
-const GAP = 4;
-const AXIS = 22;
+const LANE = 22;
+const GAP = 6;
+/** Above a target's lanes, and the least its row is high: its name and how many lanes it has, beside them. */
+const TOP = 14;
+const ROW = 74;
 
 /**
  * The queue over a stretch: each target's lanes, its jobs on them (a link to each), the times along them, and how
- * many jobs waited. `label` says a time in the agent's own time zone; `order` is every project kept, whose places are
- * their colours.
+ * many jobs waited. `clock` says a time in the agent's own time zone; `order` is every project kept, whose places are
+ * their colours. With a project asked for, the others' jobs stay, in grey: they are what its jobs waited behind.
  */
 export function queuePage(
   targets: readonly TargetLanes[],
@@ -490,171 +652,236 @@ export function queuePage(
   to: number,
   filter: { project?: string; since: string },
   projects: readonly string[],
-  label: (ms: number) => string,
+  clock: Clock,
   offset: Offset = () => 0,
   order: readonly string[] = projects,
 ): Html {
-  const x = (ms: number) => ((Math.min(Math.max(ms, from), to) - from) / (to - from)) * WIDTH;
-  const axis = (top: number) =>
-    ticks(from, to, offset).map(
-      (t) =>
-        html`<line class="tick" x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="0" y2="${top}"></line><text class="tick" x="${x(t).toFixed(1)}" y="${top + 15}">${label(t)}</text>`,
+  const x = (ms: number) => ((Math.min(Math.max(ms, from), to) - from) / (to - from)) * 100;
+  const marks = ticks(from, to, offset);
+  const grid = marks.map(
+    (t) => html`<line class="tick" x1="${x(t).toFixed(2)}%" x2="${x(t).toFixed(2)}%" y1="0" y2="100%"></line>`,
+  );
+  const asked = (job: Job) => filter.project === undefined || job.project === filter.project;
+  const place = (target: string) => {
+    const at = Object.keys(TARGETS).indexOf(target);
+    return at < 0 ? Number.MAX_SAFE_INTEGER : at;
+  };
+  // This machine first, then the others. A target none of the project's jobs ran on isn't drawn.
+  const lanes = [...targets]
+    .sort((a, b) => place(a.target) - place(b.target))
+    .filter((target) => target.placed.some((p) => asked(p.job)))
+    .map(
+      (target, i) =>
+        html`<div class="lanes${i === 0 ? " first" : ""}"><div><h3><span class="dot ${targetClass(target.target)}"></span>${targetName(target.target)}</h3><span class="sub">${plural(target.lanes, "lane")}</span></div>
+<svg height="${Math.max(ROW, TOP + target.lanes * (LANE + GAP) + TOP - GAP)}" role="group" aria-label="The jobs that ran on ${targetName(target.target)}">${grid}
+${target.placed.map((p) => {
+  // Wide enough to see, and to point at.
+  const width = Math.max(0.3, x(p.end) - x(p.start));
+  const left = Math.min(x(p.start), 100 - width);
+  const at = (lane: number, top: number, height: number) =>
+    html` x="${left.toFixed(2)}%" y="${TOP + lane * (LANE + GAP) + top}" width="${width.toFixed(2)}%" height="${height}"`;
+  const failed = p.job.state === "failed" || p.job.state === "lost";
+  const going = p.job.endedAt === null;
+  const tip = [
+    title(p.job),
+    [p.job.branch, stateText(p.job)].filter((s) => s != null).join(", "),
+    `${clock(p.job.startedAt ?? p.start)} to ${going ? "now" : clock(p.job.endedAt ?? p.end)}, ${going ? "for" : "ran"} ${span((p.job.endedAt ?? to) - (p.job.startedAt ?? p.start))}`,
+  ];
+  return html`<a href="${runRoute(p.job.id)}" aria-label="${tip.join(", ")}" data-tip="${tip.join("\n")}">${p.lanes.map(
+    (lane) =>
+      html`<rect class="job ${asked(p.job) ? colour(order, p.job.project) : "off"}"${at(lane, 0, LANE)}></rect>${
+        failed ? html`<rect class="failure"${at(lane, LANE - 7, 7)}></rect>` : ""
+      }`,
+  )}</a>`;
+})}</svg></div>`,
     );
-  const shown = (job: Job) => filter.project === undefined || job.project === filter.project;
-  // A target none of whose jobs are shown (another project's) isn't drawn.
-  const lanes = targets
-    .filter((target) => target.placed.some((p) => shown(p.job)))
-    .map((target) => {
-      const height = target.lanes * (LANE + GAP);
-      return html`<h3>${target.target}: ${target.lanes} lane${target.lanes === 1 ? "" : "s"}</h3>
-<svg class="lanes" viewBox="0 0 ${WIDTH} ${height + AXIS}" role="img" aria-label="the jobs that ran on ${target.target}">
-${axis(height)}
-${target.placed
-  .filter((p) => shown(p.job))
-  .map((p) => {
-    const left = x(p.start);
-    const width = Math.max(1, x(p.end) - left);
-    const ran = duration(p.end - p.start);
-    return html`<a href="${route(`/runs/${encodeURIComponent(p.job.id)}`)}">${p.lanes.map(
-      (lane) =>
-        html`<rect class="job ${colour(order, p.job.project)} ${p.job.state}" x="${left.toFixed(1)}" y="${lane * (LANE + GAP)}" width="${width.toFixed(1)}" height="${LANE}"><title>${title(p.job)}: ${p.job.state === "queued" ? "waiting" : p.job.state}, ran ${ran}</title></rect>`,
-    )}</a>`;
-  })}
-</svg>`;
-    });
-  const most = Math.max(1, ...steps.map((s) => s.waiting));
-  const height = 60;
-  const y = (n: number) => (height - (n / most) * height).toFixed(1);
-  const points = steps
-    .flatMap((s, i) => {
-      const next = steps[i + 1]?.at ?? to;
-      return [`${x(s.at).toFixed(1)},${y(s.waiting)}`, `${x(next).toFixed(1)},${y(s.waiting)}`];
-    })
-    .join(" ");
   const peak = Math.max(0, ...steps.map((s) => s.waiting));
+  const y = (n: number) => (ROW - (n / Math.max(1, peak)) * (ROW - TOP)).toFixed(1);
+  const points = steps.flatMap((s, i) => {
+    const next = steps[i + 1]?.at ?? to;
+    return [`${(x(s.at) * 10).toFixed(1)},${y(s.waiting)}`, `${(x(next) * 10).toFixed(1)},${y(s.waiting)}`];
+  });
+  const legend = projects.filter((p) => filter.project === undefined || p === filter.project);
   return stretchPage(
-    "/queue",
+    "Queue",
     filter,
     projects,
-    html`<p class="legend">${projects.map((p) => html`<span class="swatch ${colour(order, p)}"></span> ${p} `)}</p>
-${lanes.length === 0 ? html`<p>No job ran then.</p>` : lanes}
-<h3>Waiting</h3>
-<p class="quiet">${peak === 0 ? "No job waited then." : `At most ${peak} waiting at once.`}</p>
-<svg class="waiting" viewBox="0 0 ${WIDTH} ${height + AXIS}" role="img" aria-label="how many jobs waited">
-${axis(height)}
-<polyline class="waiting" points="${points}"></polyline>
-</svg>`,
+    html`${
+      lanes.length === 0
+        ? html`<p class="empty">No job ran in the last ${stretchText(filter.since)}.</p>`
+        : html`<p class="legend">${legend.map((p) => html`<span><span class="swatch ${colour(order, p)}"></span>${p}</span>`)}${
+            legend.length < projects.length ? html`<span><span class="swatch off"></span>other projects</span>` : ""
+          }<span><span class="swatch fails"></span>failed or lost</span></p>
+${lanes}`
+    }
+<div class="lanes${lanes.length === 0 ? " first" : ""}"><div><h3>Waiting</h3><span class="sub">${
+      peak === 0 ? "No job waited." : `At most ${peak} at once`
+    }</span></div>
+<svg height="${ROW}" role="img" aria-label="${peak === 0 ? "No job waited" : `Jobs waiting, at most ${peak} at once`}">${grid}<svg viewBox="0 0 1000 ${ROW}" preserveAspectRatio="none" width="100%" height="${ROW}"><polygon class="waiting" points="0,${ROW} ${points.join(" ")} 1000,${ROW}"></polygon></svg></svg></div>
+<div class="lanes axis"><div></div><svg height="24" aria-hidden="true">${marks.map(
+      (t) => html`<text class="tick" x="${x(t).toFixed(2)}%" y="15">${clock(t)}</text>`,
+    )}</svg></div>`,
     QUEUE_CHOICES,
   );
 }
 
-/** A line of values (nothing where there is none) in a small box: how a time went over the stretch. */
+/** A line of values (nothing where there is none) in a small box, its last one marked: how a time went. */
 export function sparkline(values: readonly (number | null)[]): Html {
   const known = values.filter((v): v is number => v !== null);
   if (known.length === 0) return html`<span class="quiet">-</span>`;
   const [low, high] = [Math.min(...known), Math.max(...known)];
   const w = 120;
   const h = 24;
-  const at = (i: number) => (values.length === 1 ? w / 2 : (i / (values.length - 1)) * w).toFixed(1);
-  const level = (v: number) => (high === low ? h / 2 : h - 2 - ((v - low) / (high - low)) * (h - 4)).toFixed(1);
-  const points = values.flatMap((v, i) => (v === null ? [] : [`${at(i)},${level(v)}`]));
-  return html`<svg class="spark" viewBox="0 0 ${w} ${h}" role="img" aria-label="from ${duration(low)} to ${duration(high)}">${
-    points.length === 1
-      ? html`<circle cx="${(points[0] as string).split(",")[0]}" cy="${(points[0] as string).split(",")[1]}" r="2"></circle>`
-      : html`<polyline points="${points.join(" ")}"></polyline>`
-  }</svg>`;
+  const at = (i: number) => (values.length === 1 ? w / 2 : 3 + (i / (values.length - 1)) * (w - 6)).toFixed(1);
+  const level = (v: number) => (high === low ? h / 2 : h - 3 - ((v - low) / (high - low)) * (h - 6)).toFixed(1);
+  const points = values.flatMap((v, i) => (v === null ? [] : [{ x: at(i), y: level(v) }]));
+  const last = points.at(-1);
+  return html`<svg class="spark" viewBox="0 0 ${w} ${h}" role="img" aria-label="from ${span(low)} to ${span(high)}">${
+    points.length === 1 ? "" : html`<polyline points="${points.map((p) => `${p.x},${p.y}`).join(" ")}"></polyline>`
+  }<circle cx="${last?.x}" cy="${last?.y}" r="3"></circle></svg>`;
 }
 
-/** Each project's jobs: runs, share passed, times and their trend, CPU and memory, and each project's minutes. */
+/** What the performance page says of a job beyond its stats: the time it ran in all, and its line of run times. */
+export interface JobTimes {
+  ranMs: number;
+  spark: readonly (number | null)[];
+}
+
+/** Where the time went: each project's, then its jobs, the longest total first, with their times and their trend. */
 export function performancePage(
   stats: StatsView,
-  sparks: ReadonlyMap<string, readonly (number | null)[]>,
+  times: ReadonlyMap<string, JobTimes>,
   filter: { project?: string; since: string },
   projects: readonly string[],
 ): Html {
-  const time = (ms: number | null) => (ms === null ? "-" : duration(ms));
-  const trendOf = (r: StatsRow) =>
-    r.tooFew
-      ? `only ${r.passed} passed run${r.passed === 1 ? "" : "s"}`
-      : r.trend === null
-        ? r.passedBefore < MIN_TREND
-          ? `only ${r.passedBefore} before`
-          : "-"
-        : trendText(r.trend)
-            .replace(/ than$/, "")
-            .replace("as fast as", "as fast");
+  const time = (ms: number | null) => (ms === null ? "-" : span(ms));
+  const ofJob = (r: StatsRow) => times.get(JSON.stringify([r.project, r.name])) ?? { ranMs: 0, spark: [] };
+  const rows = [...stats.rows].sort((a, b) => ofJob(b).ranMs - ofJob(a).ranMs);
+  const runsLink = (r: StatsRow) =>
+    html`<a class="job" href="${route("/", { project: r.project, name: r.name, since: filter.since })}">${title(r)}</a>`;
+  const failures = (r: StatsRow) =>
+    html`<a class="bad" href="${route("/", { project: r.project, name: r.name, state: "failed", since: filter.since })}">${r.failed}</a>`;
+  const trendOf = (r: StatsRow) => {
+    if (r.trend === null)
+      return html`<span class="quiet">${r.passedBefore < MIN_TREND ? (r.passedBefore === 0 ? "none before" : `only ${r.passedBefore} before`) : "-"}</span>`;
+    const text = trendText(r.trend)
+      .replace(/ than$/, "")
+      .replace("as fast as", "as fast");
+    return text === "as fast" ? html`<span class="quiet">${text}</span>` : text;
+  };
+  const compared = rows.filter((r) => !r.tooFew);
+  const few = rows.filter((r) => r.tooFew);
+  const byTime = [...stats.projects].sort((a, b) => b.ranMs - a.ranMs);
+  const most = Math.max(1, ...byTime.flatMap((p) => [p.ranMs, p.waitedMs]));
   return stretchPage(
-    "/performance",
+    "Performance",
     filter,
     projects,
-    html`${
-      stats.rows.length === 0
-        ? html`<p>No job ended then.</p>`
-        : html`<table><thead><tr><th>job</th><th>runs</th><th>passed</th><th>p50</th><th>p90</th><th>wait</th><th>slowest</th><th>cpu p95</th><th>memory</th><th>trend</th><th>run times</th></tr></thead><tbody>${stats.rows.map(
-            (r) =>
-              html`<tr><td><a href="${route("/", { project: r.project, name: r.name, since: filter.since })}">${title(r)}</a></td><td>${r.runs}</td><td>${
-                r.sharePassed === null ? "-" : `${Math.round(r.sharePassed * 100)}%`
-              }</td><td>${time(r.p50Ms)}</td><td>${time(r.p90Ms)}</td><td>${time(r.waitP50Ms)}</td><td>${time(r.slowestMs)}</td><td>${
-                r.cpuP95 === null ? "-" : percent(r.cpuP95)
-              }</td><td>${r.peakRss === null ? "-" : bytes(r.peakRss)}</td><td>${trendOf(r)}</td><td>${sparkline(
-                sparks.get(JSON.stringify([r.project, r.name])) ?? [],
-              )}</td></tr>`,
-          )}</tbody></table>
-<h3>Minutes</h3>
-<ul>${stats.projects.map((p) => html`<li>${p.project}: ran ${minutes(p.ranMs)}, waited ${minutes(p.waitedMs)}</li>`)}</ul>`
-    }`,
+    stats.rows.length === 0
+      ? html`<p class="empty">No job ended in the last ${stretchText(filter.since)}.</p>`
+      : html`<section><h2>Time by project</h2>
+<ul class="minutes">${byTime.map(
+          (p) =>
+            html`<li><b>${p.project}</b><svg aria-hidden="true"><rect class="ran" width="${((p.ranMs / most) * 100).toFixed(1)}%" height="12"></rect><rect class="waited" y="14" width="${((p.waitedMs / most) * 100).toFixed(1)}%" height="4"></rect></svg><span class="sub">ran ${minutes(p.ranMs)}<br>waited ${minutes(p.waitedMs)}</span></li>`,
+        )}</ul></section>
+<section class="part"><h2>Jobs, longest total first</h2>
+${
+  compared.length === 0
+    ? ""
+    : html`<div class="scroll"><table class="rows"><thead><tr><th scope="col">Job</th><th scope="col" class="n">Runs</th><th scope="col" class="n">Failed</th><th scope="col" class="n">Total</th><th scope="col" class="n">p50</th><th scope="col" class="n">p90</th><th scope="col" class="n">Slowest</th><th scope="col" class="n">Waited, p50</th><th scope="col" class="n">CPU p95</th><th scope="col" class="n">Memory</th><th scope="col" class="apart">Against the ${stretchText(filter.since)} before</th><th scope="col">Run times</th></tr></thead><tbody>${compared.map(
+        (r) =>
+          html`<tr><td>${runsLink(r)}</td><td class="n">${r.runs}</td><td class="n">${
+            r.failed === 0 ? html`<span class="quiet">0</span>` : failures(r)
+          }</td><td class="n">${span(ofJob(r).ranMs)}</td><td class="n">${time(r.p50Ms)}</td><td class="n">${time(r.p90Ms)}</td><td class="n">${time(r.slowestMs)}</td><td class="n quiet">${time(r.waitP50Ms)}</td><td class="n quiet">${
+            r.cpuP95 === null ? "-" : percent(r.cpuP95)
+          }</td><td class="n quiet">${r.peakRss === null ? "-" : bytes(r.peakRss)}</td><td class="apart">${trendOf(r)}</td><td>${sparkline(ofJob(r).spark)}</td></tr>`,
+      )}</tbody></table></div>`
+}${
+  few.length === 0
+    ? ""
+    : html`<div class="few"><h3>Too few passed runs to compare</h3><ul>${few.map(
+        (r) =>
+          html`<li>${runsLink(r)} <span class="sub">${plural(r.runs, "run")}, ${
+            r.failed === 0 ? "" : html`${failures(r)} failed, `
+          }${span(ofJob(r).ranMs)}</span></li>`,
+      )}</ul></div>`
+}</section>`,
   );
 }
 
-/** The signals: each that shows, with its jobs and their runs, then those that didn't. */
+/** Each signal on its page: its title, what it counts, and what it says of one of its runs. */
+const SIGNAL_TEXT: Record<SignalKind, { title: string; what: string; of: (job: Job) => string }> = {
+  "slot-wait": { title: "Waiting for a slot", what: "", of: (job) => `waited ${span(waitedMs(job) ?? 0)}` },
+  "lock-wait": {
+    title: "Waiting for a lock",
+    what: "A job that held the same lock ran meanwhile.",
+    of: (job) => `waited ${span(waitedMs(job) ?? 0)}`,
+  },
+  flaky: {
+    title: "Flaky runs",
+    what: "They failed on a commit that also passed.",
+    of: (job) => `failed after ${span(ranMs(job) ?? 0)}`,
+  },
+  rerun: {
+    title: "Passed again",
+    what: "The same commit had passed already.",
+    of: (job) => `ran ${span(ranMs(job) ?? 0)}`,
+  },
+  "canceled-late": {
+    title: "Canceled late",
+    what: "They were canceled after half their usual time or more.",
+    of: (job) => `canceled after ${span(ranMs(job) ?? 0)}`,
+  },
+};
+
+/** What cost time: each signal that shows, with its jobs and their runs (`jobs`, by id), then those that don't. */
 export function signalsPage(
   view: SignalsView,
   filter: { project?: string; since: string },
   projects: readonly string[],
+  jobs: ReadonlyMap<string, Job>,
+  clock: Clock,
 ): Html {
   const shown = view.signals.filter((s) => s.shown);
   const quiet = view.signals.filter((s) => !s.shown);
-  const runsOf = (s: Signal, row: SignalRow) => {
-    const states = STATES[s.kind];
-    return route("/", {
-      project: row.project,
-      name: row.name,
-      state: states?.join(","),
-      since: filter.since,
-    });
+  const runsOf = (s: Signal, { project, name }: SignalRow) =>
+    route("/", { project, name, state: STATES[s.kind]?.join(","), since: filter.since });
+  const runItem = (s: Signal, id: string) => {
+    const job = jobs.get(id);
+    return job === undefined
+      ? html`<li><a href="${runRoute(id)}"><code>${id}</code></a></li>`
+      : html`<li><a href="${runRoute(id)}">${job.branch === undefined ? "" : html`<code>${job.branch}</code>, `}${clock(job.startedAt ?? job.createdAt)}</a> <span class="quiet">${SIGNAL_TEXT[s.kind].of(job)}</span></li>`;
   };
   return stretchPage(
-    "/signals",
+    "Signals",
     filter,
     projects,
-    html`${
-      view.ended === 0
-        ? html`<p>No job ended then.</p>`
-        : html`<p class="quiet">${signalTime(view.ranMs)} run; a signal shows from ${signalTime(view.minMs)}.</p>
+    view.ended === 0
+      ? html`<p class="empty">No job ended in the last ${stretchText(filter.since)}.</p>`
+      : html`<p class="quiet">What cost you time, the most first, of ${signalTime(view.ranMs)} run. A signal shows from ${signalTime(view.minMs)}.</p>
 ${
   shown.length === 0
-    ? html`<p>No signal shows.</p>`
-    : shown.map(
-        (s) => html`<h3>${TITLES[s.kind]}: ${signalTime(s.ms)} over ${s.runs} run${s.runs === 1 ? "" : "s"}</h3>
-${s.kind === "slot-wait" ? html`<p>${loadText(s.load)}</p>` : ""}
-<table><tbody>${s.rows.map(
+    ? html`<p class="empty">No signal shows.</p>`
+    : shown.map((s) => {
+        const text = SIGNAL_TEXT[s.kind];
+        const most = Math.max(1, ...s.rows.map((row) => row.ms));
+        return html`<section class="signal"><div class="bar"><h2>${text.title}</h2><span>${signalTime(s.ms)} over ${plural(s.runs, "run")}</span></div>
+<p>${s.kind === "slot-wait" ? `${capital(loadText(s.load))}.` : text.what}</p>
+<ul class="cost">${s.rows.map(
           (row) =>
-            html`<tr><td>${signalTime(row.ms)}</td><td><a href="${runsOf(s, row)}">${title(row)}</a></td><td><details class="runs"><summary>${
-              row.runs
-            } run${row.runs === 1 ? "" : "s"}</summary>${row.ids.map(
-              (id) => html`<a href="${route(`/runs/${encodeURIComponent(id)}`)}"><code>${id}</code></a> `,
-            )}</details></td><td><code>${row.history.map(shellWord).join(" ")}</code></td></tr>`,
-        )}</tbody></table>`,
-      )
+            html`<li><b class="n">${signalTime(row.ms)}</b><svg aria-hidden="true">${bar(row.ms / most)}</svg><a class="job" href="${runsOf(s, row)}">${title(row)}</a><details data-key="${JSON.stringify([s.kind, row.project, row.name])}"><summary>${plural(row.runs, "run")}</summary><ul>${row.ids.map(
+              (id) => runItem(s, id),
+            )}</ul><p class="sub">In a terminal: <code>${row.history.map(shellWord).join(" ")}</code></p></details></li>`,
+        )}</ul></section>`;
+      })
 }
 ${
   quiet.length === 0
     ? ""
-    : html`<h3>No sign of</h3><ul>${quiet.map(
+    : html`<section class="signal nothing"><h2>Nothing to report</h2><p class="quiet">${quiet.map(
         (s) =>
-          html`<li>${TITLES[s.kind]}${s.runs === 0 ? "" : `: ${s.runs} run${s.runs === 1 ? "" : "s"}, ${signalTime(s.ms)}`}</li>`,
-      )}</ul>`
-}`
-    }`,
+          `${SIGNAL_TEXT[s.kind].title}${s.runs === 0 ? "" : ` (${plural(s.runs, "run")}, ${signalTime(s.ms)})`}. `,
+      )}</p></section>`
+}`,
   );
 }

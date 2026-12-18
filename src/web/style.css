@@ -1,76 +1,578 @@
+/*
+ * The dashboard's style: the design of towerline.dev (site/DESIGN.md), for a tool. Ink on paper, square boxes, round
+ * stations only; yellow for this machine and for what is chosen; red only for what failed. Light and dark.
+ */
+
+@font-face {
+  font-family: Archivo;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("/fonts/archivo.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Overpass Mono";
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("/fonts/overpass-mono.woff2") format("woff2");
+}
+
 :root {
   color-scheme: light dark;
-  --fg: #1d1f23;
-  --quiet: #6a6f78;
-  --line: #e3e5e8;
-  --bg: #ffffff;
-  --code: #f5f6f7;
-  --passed: #1a7f37;
-  --failed: #cf222e;
-  --running: #0969da;
-  --waiting: #9a6700;
-  --other: #6a6f78;
+  --ink: #111111;
+  --paper: #ffffff;
+  --quiet: #4d4d4d;
+  --rule: #e4e4e0;
+  --wash: #f5f5f2;
+  --signal: #f2b90f;
+  --fail: #c4161c;
+  --fail-text: #b01217;
+  --focus: #3a6fd8;
+  --log: #111111;
+  --log-text: #ffffff;
+  /* The targets, as on towerline.dev. */
+  --local: #f2b90f;
+  --github: #3a6fd8;
+  --instabox: #2e9e62;
+  --boat: #e0522b;
+  /* The projects: told apart from each other, from the targets' uses and from red, with any colour vision. */
+  --p0: #8e44ad;
+  --p1: #6f7d12;
+  --p2: #6b7fd7;
+  --p3: #b5651d;
+  --p4: #009191;
+  --p5: #7d7d78;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --fg: #e6e8eb;
-    --quiet: #9198a1;
-    --line: #30363d;
-    --bg: #0d1117;
-    --code: #161b22;
-    --passed: #3fb950;
-    --failed: #f85149;
-    --running: #58a6ff;
-    --waiting: #d29922;
-    --other: #9198a1;
+    --ink: #f1f1ed;
+    --paper: #141414;
+    --quiet: #b4b4ad;
+    --rule: #343430;
+    --wash: #1f1f1d;
+    --fail-text: #ff8a80;
+    --focus: #7ea6f5;
+    --log: #000000;
+    --log-text: #f1f1ed;
+    --github: #5b8cf0;
+    --instabox: #37b372;
+    --p0: #b26fd6;
+    --p1: #8a9a2b;
+    --p2: #7f93e8;
+    --p3: #c47a35;
+    --p4: #14a3a0;
+    --p5: #8a8a84;
   }
 }
 
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 body {
-  margin: 0 auto;
-  max-width: 1200px;
-  padding: 0 24px 48px;
+  margin: 0;
+  padding-bottom: 64px;
   font:
-    14px / 1.5 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
+    15px / 1.5 Archivo,
+    system-ui,
     sans-serif;
-  color: var(--fg);
-  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--paper);
 }
 
-header {
-  display: flex;
-  align-items: baseline;
-  gap: 24px;
-  border-bottom: 1px solid var(--line);
-}
-
-h1 {
-  font-size: 18px;
-}
-
-h1 a,
-nav a {
-  color: inherit;
-  text-decoration: none;
-}
-
-nav a {
-  margin-right: 16px;
-}
-
-#status {
-  margin-left: auto;
+::selection {
+  color: #111111;
+  background: var(--signal);
 }
 
 a {
-  color: var(--running);
+  color: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
 }
 
-.quiet {
+a:hover {
+  text-decoration: underline 2px var(--signal);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+h1:focus {
+  outline: none;
+}
+
+code,
+pre {
+  font-family: "Overpass Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-ligatures: none;
+}
+
+code {
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2 {
+  font-weight: 850;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+
+h1 {
+  font-size: 32px;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  font-size: 24px;
+}
+
+h3 {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.quiet,
+.sub {
   color: var(--quiet);
+}
+
+.sub {
+  font-size: 14px;
+}
+
+.wrap {
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 0 32px;
+}
+
+/* Said to a screen reader only. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The header: the wordmark, the pages, and when the agent last answered. */
+header {
+  border-bottom: 3px solid var(--ink);
+}
+
+header .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+  align-items: center;
+}
+
+.word {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 20px;
+  font-weight: 850;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+
+.word svg {
+  width: 30px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.word circle {
+  fill: var(--paper);
+  stroke: currentColor;
+  stroke-width: 3;
+}
+
+header nav {
+  display: flex;
+  gap: 24px;
+}
+
+header nav a {
+  padding: 19px 0 14px;
+  border-bottom: 5px solid transparent;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+header nav a:hover {
+  border-color: var(--rule);
+}
+
+header nav a[aria-current] {
+  border-color: var(--signal);
+}
+
+#updated {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--quiet);
+}
+
+#lost {
+  padding: 10px 0;
+  font-weight: 600;
+  color: #111111;
+  background: var(--signal);
+}
+
+/* A title, or a page's part, with the choices beside it. */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  align-items: baseline;
+}
+
+.bar .right {
+  margin-left: auto;
+}
+
+.top {
+  padding-top: 28px;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+
+.tabs a {
+  padding: 5px 0 3px;
+  border-bottom: 4px solid transparent;
+  color: var(--quiet);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tabs a:hover {
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+.tabs a[aria-current] {
+  border-color: var(--signal);
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.tabs b {
+  font-weight: inherit;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  padding: 20px 0;
+}
+
+.filters label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.filters input,
+.filters select {
+  width: 180px;
+  height: 38px;
+  padding: 0 10px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  font:
+    500 15px / 1.2 Archivo,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.filters [name="branch"] {
+  width: 240px;
+}
+
+.filters [name="pr"] {
+  width: 120px;
+}
+
+.filters ::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+
+.filters .on input,
+.filters .on select {
+  font-weight: 700;
+  background: var(--wash);
+  box-shadow: inset 0 -4px 0 var(--signal);
+}
+
+.filters a {
+  padding: 8px 4px;
+  font-weight: 600;
+}
+
+.empty {
+  padding: 32px 0;
+  max-width: 60ch;
+  font-size: 17px;
+}
+
+.job {
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+/* In a table a name breaks only where it must, so that its column keeps the room of its words. */
+.runs .job,
+.rows .job {
+  overflow-wrap: break-word;
+}
+
+/* A state: passed is quiet, failed is a solid block, the only red there is. */
+.st {
+  white-space: nowrap;
+}
+
+.st svg {
+  width: 12px;
+  height: 12px;
+  margin-right: 7px;
+  vertical-align: -1px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.st.passed,
+.st.canceled,
+.st.replaced {
+  color: var(--quiet);
+}
+
+.st.failed,
+.st.lost {
+  padding: 2px 8px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--fail);
+}
+
+.st.running,
+.st.queued {
+  font-weight: 700;
+}
+
+/* The targets' colours, and the projects': a mark beside the words, never the words'. */
+.t-local {
+  --c: var(--local);
+}
+.t-github {
+  --c: var(--github);
+}
+.t-instabox {
+  --c: var(--instabox);
+}
+.t-boat {
+  --c: var(--boat);
+}
+.t-other {
+  --c: var(--quiet);
+}
+.p0 {
+  --c: var(--p0);
+}
+.p1 {
+  --c: var(--p1);
+}
+.p2 {
+  --c: var(--p2);
+}
+.p3 {
+  --c: var(--p3);
+}
+.p4 {
+  --c: var(--p4);
+}
+.p5 {
+  --c: var(--p5);
+}
+.off {
+  --c: var(--rule);
+}
+
+.on-target {
+  white-space: nowrap;
+}
+
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+/* Now: the queue as the line it is. Those that wait are its stations; each target in use is a branch of it. */
+.idle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: baseline;
+  margin: 8px 0 36px;
+  padding: 12px 0;
+  border-top: 3px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+}
+
+.now {
+  display: grid;
+  grid-template-columns: minmax(240px, 380px) 14px minmax(0, 1fr);
+  margin: 14px 0 40px;
+}
+
+.now.none-wait {
+  grid-template-columns: 14px minmax(0, 1fr);
+}
+
+.line {
+  background: var(--ink);
+}
+
+.wait {
+  text-align: right;
+}
+
+.wait h3 {
+  height: 28px;
+  padding-right: 32px;
+}
+
+.wait li {
+  position: relative;
+  padding: 8px 32px 10px 0;
+}
+
+.station {
+  position: absolute;
+  top: 8px;
+  right: -21px;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  border: 5px solid var(--ink);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+  background: var(--paper);
+}
+
+.branch {
+  padding-bottom: 22px;
+}
+
+.branch h3 {
+  height: 28px;
+  padding-left: 32px;
+}
+
+.branch h3 span {
+  margin-left: 8px;
+  font-weight: 500;
+  color: var(--quiet);
+}
+
+.branch ul {
+  border-top: 8px solid var(--c);
+}
+
+.branch li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(120px, 0.8fr) 270px;
+  gap: 4px 24px;
+  align-items: center;
+  padding: 10px 0 0 32px;
+}
+
+.branch .time {
+  grid-column: 3;
+  font-size: 14px;
+  text-align: right;
+}
+
+.made {
+  margin-left: 8px;
+}
+
+.made > * + *,
+.push-row span > a + *,
+.wait .sub > a + * {
+  margin-left: 4px;
+}
+
+svg.meter {
+  display: block;
+  width: 100%;
+  height: 8px;
+}
+
+.meter .track {
+  fill: var(--rule);
+}
+
+.meter .fill {
+  fill: var(--c);
+}
+
+/* Tables. */
+.scroll {
+  overflow-x: auto;
 }
 
 table {
@@ -80,237 +582,707 @@ table {
 
 th,
 td {
-  padding: 6px 8px;
+  padding: 6px 14px 6px 0;
   text-align: left;
-  border-bottom: 1px solid var(--line);
-  vertical-align: top;
+  vertical-align: baseline;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 0;
 }
 
 thead th {
+  padding: 8px 14px 8px 0;
+  border-bottom: 3px solid var(--ink);
+  font-size: 13px;
   font-weight: 600;
   color: var(--quiet);
-}
-
-table.fields th {
-  width: 140px;
-  color: var(--quiet);
-  font-weight: normal;
-}
-
-.badge {
-  display: inline-block;
-  padding: 0 8px;
-  border-radius: 10px;
-  border: 1px solid currentColor;
-  font-size: 12px;
   white-space: nowrap;
 }
 
-.badge.passed {
-  color: var(--passed);
+.n {
+  text-align: right;
+  white-space: nowrap;
 }
 
-.badge.failed,
-.badge.lost {
-  color: var(--failed);
+.slow {
+  border-bottom: 3px solid var(--signal);
+  font-weight: 700;
 }
 
-.badge.running {
-  color: var(--running);
+.count {
+  margin: 8px 0 10px;
 }
 
-.badge.queued {
-  color: var(--waiting);
+/* A push's jobs: its row says how they went, and folds them. */
+.push th {
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+  font-weight: 500;
 }
 
-.badge.canceled {
-  color: var(--other);
+.push:first-of-type th {
+  border-top: 0;
 }
 
-.filters {
+.push-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  margin: 16px 0 8px;
+  gap: 4px 14px;
+  align-items: baseline;
 }
 
-.tabs {
+.push-row button {
+  display: inline-flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 2px 0;
+  border: 0;
+  font: inherit;
+  font-weight: 800;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.push-row button::before {
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border: solid var(--ink);
+  border-width: 0 2px 2px 0;
+  content: "";
+  transform: rotate(-45deg);
+}
+
+.push-row button[aria-expanded="true"]::before {
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+
+.push-row button[aria-expanded="true"] ~ .names {
+  display: none;
+}
+
+.sum {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 8px 0;
+  gap: 16px;
+  align-items: baseline;
+  margin-left: auto;
 }
 
-.tabs a {
+.ago {
+  min-width: 80px;
+  font-size: 14px;
+  text-align: right;
   color: var(--quiet);
-  text-decoration: none;
 }
 
-.tabs a[aria-current] {
-  color: var(--fg);
+.push-jobs td:first-child {
+  padding-left: 17px;
+}
+
+.push-jobs tr:last-child td {
+  padding-bottom: 14px;
+}
+
+.push-jobs tr:hover td {
+  background: var(--wash);
+}
+
+.rows td {
+  padding-top: 9px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.rows {
+  margin-top: 8px;
+}
+
+.rows td:first-child {
+  min-width: 150px;
+}
+
+.rows td:last-child {
+  vertical-align: middle;
+}
+
+.rows .apart {
+  padding-left: 14px;
+}
+
+.bad {
+  font-weight: 700;
+  color: var(--fail-text);
+}
+
+/* A run: its trip from the queue to its end, then its log, and its details beside it. */
+main.run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 0 40px;
+  align-items: start;
+}
+
+main.run #view {
+  display: contents;
+}
+
+.trip-part {
+  grid-column: 1 / -1;
+}
+
+#log-part {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.details {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.crumb {
+  padding: 20px 0 10px;
+  font-size: 14px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+}
+
+.head .st {
+  font-size: 16px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  align-items: baseline;
+  margin: 10px 0 28px;
+}
+
+.trip {
+  display: grid;
+  margin-bottom: 40px;
+}
+
+/* How its time was shared, in tenths: enough of each part to read what it says. */
+.trip.one {
+  grid-template-columns: minmax(200px, 1fr) minmax(150px, max-content);
+}
+.trip.of1 {
+  grid-template-columns: minmax(170px, 1fr) minmax(200px, 9fr) minmax(150px, max-content);
+}
+.trip.of2 {
+  grid-template-columns: minmax(170px, 2fr) minmax(200px, 8fr) minmax(150px, max-content);
+}
+.trip.of3 {
+  grid-template-columns: minmax(170px, 3fr) minmax(200px, 7fr) minmax(150px, max-content);
+}
+.trip.of4 {
+  grid-template-columns: minmax(170px, 4fr) minmax(200px, 6fr) minmax(150px, max-content);
+}
+.trip.of5 {
+  grid-template-columns: minmax(170px, 5fr) minmax(200px, 5fr) minmax(150px, max-content);
+}
+.trip.of6 {
+  grid-template-columns: minmax(170px, 6fr) minmax(200px, 4fr) minmax(150px, max-content);
+}
+.trip.of7 {
+  grid-template-columns: minmax(170px, 7fr) minmax(200px, 3fr) minmax(150px, max-content);
+}
+.trip.of8 {
+  grid-template-columns: minmax(170px, 8fr) minmax(200px, 2fr) minmax(150px, max-content);
+}
+.trip.of9 {
+  grid-template-columns: minmax(170px, 9fr) minmax(200px, 1fr) minmax(150px, max-content);
+}
+
+.trip li {
+  position: relative;
+  padding-top: 64px;
+  font-size: 14px;
+}
+
+.trip li::before {
+  position: absolute;
+  top: 37px;
+  right: -14px;
+  left: 14px;
+  height: 14px;
+  background: var(--c, var(--ink));
+  content: "";
+}
+
+.trip li:last-child::before {
+  display: none;
+}
+
+.trip li::after {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  border: 5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  content: "";
+}
+
+.trip li.bad-end::after {
+  background: var(--fail);
+}
+
+.trip li.going::after {
+  border-style: dashed;
+  border-width: 3px;
+}
+
+.trip em {
+  position: absolute;
+  top: 4px;
+  left: 34px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.trip b {
+  display: block;
   font-weight: 600;
-  border-bottom: 2px solid var(--running);
 }
 
-.tabs b {
-  font-weight: inherit;
+.trip em b {
+  display: inline;
+  font-weight: 800;
 }
 
-svg.timeline {
-  width: 100%;
-  height: 40px;
+#log-note::first-letter {
+  text-transform: uppercase;
 }
 
-svg .waited,
-.key.waited {
-  fill: var(--waiting);
-  background: var(--waiting);
-}
-
-svg .ran,
-.key.ran {
-  fill: var(--running);
-  background: var(--running);
-}
-
-.key {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
+pre#log:empty {
+  display: none;
 }
 
 pre#log {
   max-height: 70vh;
+  margin: 12px 0 0;
+  padding: 16px;
   overflow: auto;
-  padding: 12px;
-  background: var(--code);
-  border-radius: 6px;
+  border: 1px solid var(--rule);
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--log-text);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--log);
+}
+
+.details dl {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  margin: 12px 0 28px;
+  border-top: 3px solid var(--ink);
+}
+
+.details dt,
+.details dd {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--rule);
   overflow-wrap: anywhere;
 }
 
-nav a.here {
-  font-weight: 600;
-  border-bottom: 2px solid var(--running);
+.details dt {
+  color: var(--quiet);
 }
 
-svg.lanes,
-svg.waiting {
-  width: 100%;
-  height: auto;
-  overflow: visible;
+.details li {
+  margin-top: 6px;
 }
 
-line.tick {
-  stroke: var(--line);
-}
-
-text.tick {
-  fill: var(--quiet);
-  font-size: 12px;
-  text-anchor: middle;
-}
-
-rect.job {
-  stroke: var(--bg);
-  stroke-width: 1;
-}
-
-rect.job.failed,
-rect.job.lost {
-  stroke: var(--failed);
-  stroke-width: 2;
-}
-
-rect.job.canceled {
-  opacity: 0.5;
-}
-
-polyline.waiting {
-  fill: none;
-  stroke: var(--waiting);
-  stroke-width: 2;
-}
-
-svg.spark {
-  width: 120px;
-  height: 24px;
-}
-
-svg.spark polyline {
-  fill: none;
-  stroke: var(--running);
-  stroke-width: 1.5;
-}
-
-svg.spark circle {
-  fill: var(--running);
-}
-
+/* The queue: each target's slots as lanes over time. */
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  align-items: center;
+  gap: 6px 22px;
+  margin: 4px 0 18px;
 }
 
 .swatch {
   display: inline-block;
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
+  width: 14px;
+  height: 14px;
+  margin-right: 7px;
+  vertical-align: -2px;
+  background: var(--c);
 }
 
-.p0 {
-  fill: #4e79a7;
-  background: #4e79a7;
-}
-.p1 {
-  fill: #f28e2b;
-  background: #f28e2b;
-}
-.p2 {
-  fill: #59a14f;
-  background: #59a14f;
-}
-.p3 {
-  fill: #b07aa1;
-  background: #b07aa1;
-}
-.p4 {
-  fill: #76b7b2;
-  background: #76b7b2;
-}
-.p5 {
-  fill: #edc948;
-  background: #edc948;
-}
-.p6 {
-  fill: #ff9da7;
-  background: #ff9da7;
-}
-.p7 {
-  fill: #9c755f;
-  background: #9c755f;
+.swatch.fails {
+  background: linear-gradient(var(--quiet) 65%, var(--fail) 65%);
 }
 
-.p8 {
-  fill: var(--other);
-  background: var(--other);
+.lanes {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  border-top: 1px solid var(--rule);
 }
 
-code {
-  font-size: 12px;
+.lanes > div {
+  padding: 14px 0;
+}
+
+.lanes.first {
+  border-top: 3px solid var(--ink);
+}
+
+.lanes.axis {
+  border: 0;
+}
+
+.lanes.axis > div {
+  padding: 0;
+}
+
+.lanes svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.tick {
+  stroke: var(--rule);
+}
+
+text.tick {
+  fill: var(--quiet);
+  stroke: none;
+  font-size: 13px;
+  text-anchor: middle;
+}
+
+rect.job {
+  fill: var(--c);
+  stroke: var(--paper);
+}
+
+rect.failure {
+  fill: var(--fail);
+  pointer-events: none;
+}
+
+.lanes a:hover rect.job,
+.lanes a:focus rect.job {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.lanes a:focus-visible {
+  outline: none;
+}
+
+.lanes a:focus-visible rect.job {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+
+/* A wait too short for its width still shows: as its outline. */
+.waiting {
+  fill: var(--ink);
+  stroke: var(--ink);
+  vector-effect: non-scaling-stroke;
+}
+
+#tip {
+  position: fixed;
+  z-index: 9;
+  max-width: 320px;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--paper);
+  white-space: pre-line;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+#tip::first-line {
+  font-weight: 800;
+}
+
+/* Performance. */
+.part {
+  margin-top: 36px;
+}
+
+.minutes {
+  display: grid;
+  gap: 12px;
+  max-width: 900px;
+  margin: 14px 0 0;
+}
+
+.minutes li {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) 190px;
+  gap: 4px 20px;
+  align-items: center;
+}
+
+.minutes b {
   overflow-wrap: anywhere;
 }
 
-/* A signal's runs, each leading to its page: shown when asked. */
-details.runs summary {
-  cursor: pointer;
-  white-space: nowrap;
+.minutes svg {
+  display: block;
+  width: 100%;
+  height: 18px;
 }
-details.runs[open] {
-  max-width: 24em;
+
+.minutes .ran,
+.cost svg {
+  fill: var(--ink);
+}
+
+.minutes .waited {
+  fill: var(--quiet);
+}
+
+svg.spark {
+  display: block;
+  width: 120px;
+  height: 24px;
+  overflow: visible;
+}
+
+.spark polyline {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.spark circle {
+  fill: var(--ink);
+}
+
+.few {
+  margin-top: 18px;
+}
+
+.few ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  margin-top: 6px;
+}
+
+/* Signals. */
+.signal {
+  margin-top: 36px;
+}
+
+.signal > p {
+  max-width: 68ch;
+  margin: 4px 0 12px;
+}
+
+.cost > li {
+  display: grid;
+  grid-template-columns: 84px 220px minmax(0, 240px) minmax(0, 1fr);
+  gap: 4px 20px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.cost svg {
+  display: block;
+  align-self: center;
+  width: 100%;
+  height: 10px;
+}
+
+summary {
+  cursor: pointer;
+}
+
+details ul {
+  display: grid;
+  gap: 4px;
+  max-height: 320px;
+  margin: 8px 0;
+  overflow: auto;
+}
+
+.nothing h2 {
+  font-size: 18px;
+}
+
+/* A running job on its own row, its meter and times under it. */
+@media (max-width: 1100px) {
+  .branch li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .branch li > :first-child {
+    grid-column: 1 / -1;
+  }
+  .branch .time {
+    grid-column: 2;
+  }
+}
+
+@media (max-width: 1000px) {
+  main.run {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #log-part {
+    margin-bottom: 36px;
+  }
+  .details {
+    grid-column: 1;
+    grid-row: 3;
+  }
+}
+
+@media (max-width: 820px) {
+  .wrap {
+    padding: 0 20px;
+  }
+  header .wrap {
+    padding-top: 12px;
+  }
+  header nav {
+    order: 3;
+    gap: 20px;
+    width: 100%;
+  }
+  header nav a {
+    padding: 8px 0 5px;
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .filters input,
+  .filters select,
+  .filters [name="branch"],
+  .filters [name="pr"] {
+    width: 100%;
+    font-size: 16px;
+  }
+  .bar .right {
+    margin-left: 0;
+  }
+  /* The line on the left, what runs on its branches first, then what waits. */
+  .now,
+  .now.none-wait {
+    grid-template-columns: 10px minmax(0, 1fr);
+  }
+  .now .line {
+    grid-row: 1 / 3;
+    grid-column: 1;
+  }
+  .now .branches {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .now .wait {
+    grid-row: 2;
+    grid-column: 2;
+    text-align: left;
+  }
+  .wait h3,
+  .wait li {
+    padding-right: 0;
+    padding-left: 26px;
+  }
+  .station {
+    right: auto;
+    left: -19px;
+  }
+  .branch h3,
+  .branch li {
+    padding-left: 26px;
+  }
+  .branch li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .branch .time {
+    grid-column: 1;
+    text-align: left;
+  }
+  /* The rest of a job is on its page. */
+  .runs .wide {
+    display: none;
+  }
+  .sum {
+    width: 100%;
+    margin-left: 17px;
+  }
+  .ago {
+    margin-left: auto;
+  }
+  /* The trip goes down the page. */
+  .trip {
+    display: block;
+  }
+  .trip li {
+    min-height: 96px;
+    padding: 2px 0 0 40px;
+  }
+  .trip li:last-child {
+    min-height: 0;
+  }
+  .trip li::before {
+    top: 14px;
+    right: auto;
+    bottom: -14px;
+    left: 8px;
+    width: 12px;
+    height: auto;
+  }
+  .trip li::after {
+    top: 0;
+  }
+  .trip li:not(:last-child) {
+    display: flex;
+    flex-direction: column;
+  }
+  .trip em {
+    position: static;
+    order: 1;
+    margin-bottom: 12px;
+    white-space: normal;
+  }
+  .lanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lanes > div {
+    padding-bottom: 0;
+  }
+  /* As narrow as they get here, an outline would hide them. */
+  rect.job {
+    stroke: none;
+  }
+  .axis text:nth-child(even) {
+    display: none;
+  }
+  .minutes li {
+    grid-template-columns: 90px minmax(0, 1fr);
+  }
+  .minutes .sub {
+    grid-column: 2;
+  }
+  .cost > li {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+  .cost > li > :nth-child(n + 3) {
+    grid-column: 2;
+  }
 }

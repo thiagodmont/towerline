@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import { asks, choicesOf, type Made, withPulls } from "./filter.ts";
+import { asks, choicesOf, type Made, pushOf, withPulls } from "./filter.ts";
 import {
   ended,
   historyView,
@@ -13,15 +13,31 @@ import {
   readSince,
   stateOf,
   statsView,
+  USUAL_MS,
+  usualTimes,
 } from "./history.ts";
 import { placeJobs, waitingSteps } from "./lanes.ts";
 import { FINAL, type Job } from "./model.ts";
-import { noRunPage, performancePage, queuePage, runPage, runsPage, STATE_CHOICES, signalsPage } from "./pages.ts";
+import {
+  type Clock,
+  type JobTimes,
+  noRunPage,
+  performancePage,
+  queuePage,
+  runPage,
+  runsPage,
+  STATE_CHOICES,
+  signalsPage,
+} from "./pages.ts";
 import type { Queue } from "./queue.ts";
 import { lockWaits } from "./scheduler.ts";
 import { signalsView } from "./signals.ts";
 import { type LsView, NO_LOG, statusView } from "./views.ts";
 import app from "./web/app.js" with { type: "text" };
+import archivo from "./web/fonts/archivo.woff2" with { type: "file" };
+import fontsLicence from "./web/fonts/OFL.txt" with { type: "text" };
+import overpassMono from "./web/fonts/overpass-mono.woff2" with { type: "file" };
+import icon from "./web/icon.svg" with { type: "text" };
 import indexPage from "./web/index.html" with { type: "text" };
 import style from "./web/style.css" with { type: "text" };
 
@@ -133,7 +149,7 @@ export function startDashboard(source: DashboardSource, { port = 0, access = new
 /** The headers of every answer: nothing from elsewhere, no script but its own, never in a frame, nothing kept. */
 const HEADERS = {
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -152,6 +168,14 @@ const FILES: Record<string, [string, string]> = {
   "/": [index, "text/html; charset=utf-8"],
   "/app.js": [app, "text/javascript; charset=utf-8"],
   "/style.css": [style, "text/css; charset=utf-8"],
+  "/icon.svg": [icon, "image/svg+xml; charset=utf-8"],
+  "/fonts/OFL.txt": [fontsLicence, "text/plain; charset=utf-8"],
+};
+
+/** The page's fonts: files in the binary (beside this one, when it isn't built). */
+const FONTS: Record<string, string> = {
+  "/fonts/archivo.woff2": archivo,
+  "/fonts/overpass-mono.woff2": overpassMono,
 };
 
 const RUN = /^\/api\/runs\/([^/]+)$/;
@@ -167,6 +191,9 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   const url = new URL(req.url);
   const file = FILES[url.pathname];
   if (file !== undefined) return text(200, file[0], file[1]);
+  const font = FONTS[url.pathname];
+  if (font !== undefined)
+    return new Response(await Bun.file(font).bytes(), { headers: { ...HEADERS, "content-type": "font/woff2" } });
   if (!url.pathname.startsWith("/api/")) return text(404, "no such page");
   // A ticket, for the key: once.
   if (url.pathname === "/api/key") {
@@ -218,6 +245,20 @@ function stretchOf(query: URLSearchParams, fallback: string): { since: string; m
   };
 }
 
+/** Says times in the agent's time zone: "10:12", "10:12:04", and with its day when it isn't `now`'s, "17 Dec, 10:12". */
+function clockOf(now: number, timeZone?: string): Clock {
+  const zone = timeZone === undefined ? {} : { timeZone };
+  const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", ...zone });
+  const format = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", ...options, ...zone });
+  const [short, long] = [format({}), format({ second: "2-digit" })];
+  const today = day.format(now);
+  return (ms, seconds = false) => {
+    const on = day.format(ms);
+    return `${on === today ? "" : `${on}, `}${(seconds ? long : short).format(ms)}`;
+  };
+}
+
 function projectsOf(jobs: readonly Job[]): string[] {
   return [...new Set(jobs.map((job) => job.project))].sort();
 }
@@ -231,6 +272,26 @@ function projectOrder({ queue }: DashboardSource, jobs: readonly Job[]): readonl
   const order = [...new Set([...known, ...jobs.map((job) => job.project)])];
   ORDERS.set(queue, order);
   return order;
+}
+
+/** The most ended jobs the runs page lists, in whole pushes: what a push says of its jobs is true of them all. */
+const LISTED = 200;
+
+/** The newest pushes of `jobs`, as many as have `LISTED` jobs at most, and how many to list: the newest alone can have more. */
+function newestPushes(jobs: readonly Job[]): { pushes: ReadonlySet<string>; listed: number } {
+  const counts = new Map<string, number>();
+  for (const job of jobs) counts.set(pushOf(job), (counts.get(pushOf(job)) ?? 0) + 1);
+  const pushes = new Set<string>();
+  let listed = 0;
+  for (const job of jobs.toSorted((a, b) => (b.endedAt as number) - (a.endedAt as number))) {
+    const push = pushOf(job);
+    if (pushes.has(push)) continue;
+    const more = counts.get(push) as number;
+    if (listed > 0 && listed + more > LISTED) break;
+    pushes.add(push);
+    listed += more;
+  }
+  return { pushes, listed: Math.min(listed, LISTED) };
 }
 
 function runs(query: URLSearchParams, source: DashboardSource, now: number): string {
@@ -257,39 +318,43 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number): str
   const [first] = done;
   // One job's runs: then their times are said, against that job's alone before (others may have matched then).
   const one = first !== undefined && done.every((job) => key(job) === key(first));
+  const ofOne = one ? (job: Job) => only(job) && key(job) === key(first) : only;
+  const wanted = states.length === 0 ? {} : { states };
+  const { pushes, listed } = newestPushes(
+    states.length === 0 ? done : done.filter((job) => states.includes(stateOf(job))),
+  );
   const ls = source.ls(now);
   const live = <T extends Made>(of: readonly T[]) => withPulls(of, jobs).filter(only);
   return runsPage(
     {
       ls: { ...ls, targets: ls.targets.map((t) => ({ ...t, running: live(t.running), queued: live(t.queued) })) },
-      history: historyView(jobs, now, {
-        stretch: ms,
-        limit: 200,
-        only: one ? (job) => only(job) && key(job) === key(first) : only,
-        ...(states.length === 0 ? {} : { states }),
-      }),
+      history: {
+        // Their times, over every run asked for; then the runs listed.
+        ...historyView(jobs, now, { stretch: ms, limit: 0, only: ofOne }),
+        jobs: historyView(jobs, now, {
+          stretch: ms,
+          limit: listed,
+          only: (job) => only(job) && pushes.has(pushOf(job)),
+          ...wanted,
+        }).jobs,
+      },
       ended: { all: done.length, states: counts },
       ...(one ? { job: first } : {}),
       choices: choicesOf(recent, filter.project),
     },
     filter,
     now,
+    clockOf(now, source.timeZone),
   ).text;
 }
 
-/** The queue over the stretch (a day by default): each target's lanes, and how many jobs waited. */
+/** The queue over the stretch (6 hours by default): each target's lanes, and how many jobs waited. */
 function queue(query: URLSearchParams, source: DashboardSource, now: number): string {
-  const { ms, ...filter } = stretchOf(query, "24h");
+  const { ms, ...filter } = stretchOf(query, "6h");
   const from = now - ms;
   const jobs = source.queue.history(from);
   const slots = new Map(source.ls(now).targets.map((t) => [t.name, t.slots ?? 1]));
   const asked = jobs.filter((job) => filter.project === undefined || job.project === filter.project);
-  const format = new Intl.DateTimeFormat("en-GB", {
-    ...(ms > 24 * 3600_000 ? { weekday: "short" } : {}),
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(source.timeZone === undefined ? {} : { timeZone: source.timeZone }),
-  });
   return queuePage(
     placeJobs(jobs, from, now, (target) => slots.get(target) ?? 1),
     waitingSteps(asked, from, now),
@@ -297,7 +362,7 @@ function queue(query: URLSearchParams, source: DashboardSource, now: number): st
     now,
     filter,
     projectsOf(jobs),
-    (t) => format.format(t),
+    clockOf(now, source.timeZone),
     (at) => zoneOffset(at, source.timeZone),
     projectOrder(source, jobs),
   ).text;
@@ -333,16 +398,24 @@ function performance(query: URLSearchParams, source: DashboardSource, now: numbe
   });
   const from = now - ms;
   const parts = new Map<string, number[][]>();
+  const totals = new Map<string, number>();
   for (const job of jobs) {
     const ran = ranMs(job);
-    if (job.state !== "passed" || ran === null || (job.endedAt as number) < from) continue;
+    if (ran === null || (job.endedAt as number) < from) continue;
     const k = JSON.stringify([job.project, job.name]);
+    totals.set(k, (totals.get(k) ?? 0) + ran);
+    if (job.state !== "passed") continue;
     const list = parts.get(k) ?? Array.from({ length: SPARK_PARTS }, () => []);
     list[Math.min(SPARK_PARTS - 1, Math.floor((((job.endedAt as number) - from) / ms) * SPARK_PARTS))]?.push(ran);
     parts.set(k, list);
   }
-  const sparks = new Map([...parts].map(([k, list]) => [k, list.map((times) => percentile(times, 0.5))]));
-  return performancePage(stats, sparks, filter, projectsOf(jobs)).text;
+  const times = new Map<string, JobTimes>(
+    [...totals].map(([k, ran]) => [
+      k,
+      { ranMs: ran, spark: (parts.get(k) ?? []).map((list) => percentile(list, 0.5)) },
+    ]),
+  );
+  return performancePage(stats, times, filter, projectsOf(jobs)).text;
 }
 
 /** The signals over the stretch (a week by default). */
@@ -353,7 +426,8 @@ function signals(query: URLSearchParams, source: DashboardSource, now: number): 
     stretch: ms,
     ...(filter.project === undefined ? {} : { project: filter.project }),
   });
-  return signalsPage(view, filter, projectsOf(jobs)).text;
+  const byId = new Map(jobs.map((job) => [job.id, job]));
+  return signalsPage(view, filter, projectsOf(jobs), byId, clockOf(now, source.timeZone)).text;
 }
 
 function runOf(kept: Job, source: DashboardSource, now: number): string {
@@ -375,6 +449,8 @@ function runOf(kept: Job, source: DashboardSource, now: number): string {
     status.job,
     around.map(({ id, project, name, state }) => ({ id, project, name, state })),
     now,
+    clockOf(now, source.timeZone),
+    status.job.usualMs ?? usualTimes(source.queue.history(now - USUAL_MS), now).get(key(job)) ?? null,
   ).text;
 }
 

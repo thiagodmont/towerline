@@ -5,6 +5,7 @@ import type { Job } from "../src/model.ts";
 import {
   escape,
   html,
+  type JobTimes,
   noRunPage,
   performancePage,
   queuePage,
@@ -16,13 +17,16 @@ import {
   signalsPage,
   sparkline,
   ticks,
-  timeline,
+  trip,
 } from "../src/pages.ts";
-import { type Signal, signalsView } from "../src/signals.ts";
+import { type Signal, type SignalsView, signalsView } from "../src/signals.ts";
 import { lsView, statusView } from "../src/views.ts";
 import { history, historyAt, info, jobs, passed, signalJobs, signalsAt } from "./fixtures/jobs.ts";
 
 const WEEK = 7 * 24 * 3600_000;
+const H = 3600_000;
+/** Times as UTC's clock: what the agent's own says is tested with its server. */
+const clock = (ms: number, seconds = false) => new Date(ms).toISOString().slice(11, seconds ? 19 : 16);
 const HOSTILE = `<script>alert("x")</script>&'`;
 
 describe("HTML", () => {
@@ -52,9 +56,38 @@ describe("the runs page", () => {
       { ls, history: empty, ended: { all: 0, states: {} }, choices: none, ...view },
       { since: "7d", ...filter },
       historyAt,
+      clock,
     ).text;
 
-  it("shows what runs and waits, then the jobs that ended, with the filters chosen", () => {
+  it("shows what runs and waits on the line, with each target's branch", () => {
+    const page = shown({});
+    expect(page).toContain('<div class="branch t-local"><h3>Local<span>1 of 2 slots in use</span></h3>');
+    expect(page).toContain('<a class="job" href="#/runs/jmxm8fcg7613925b0">web › e2e</a>');
+    expect(page).toContain("over its usual 2 min 10 s");
+    expect(page).toContain('aria-label="100% of its usual time"');
+    expect(page).toContain("<h3>2 waiting</h3>");
+    expect(page).toContain(
+      '<span class="station">1</span><a class="job" href="#/runs/jmxm8fcot0cce706e">api › unit</a>',
+    );
+    expect(page).toContain("Waits for the lock port:8787, held by web › e2e");
+    expect(page).toContain("Waits for a slot on Local");
+    // Elsewhere too: a target with no slots to count, one that isn't known, and a job with no usual time.
+    const [running] = jobs as [Job];
+    const away = (id: string, target: string, state: Job["state"]) =>
+      ({ ...running, id, target: state === "queued" ? null : target, targets: [target], state, locks: [] }) as Job;
+    const cloud = [away("jb", "boat", "running"), away("jm", "mars", "running"), away("jg", "github", "queued")];
+    const elsewhere = shown({ ls: lsView(info, cloud, {}, historyAt) });
+    expect(elsewhere).toContain('<div class="branch t-boat"><h3>Boat<span>1 running</span></h3>');
+    expect(elsewhere).toContain('<div class="branch t-other"><h3>mars<span>1 running</span></h3>');
+    expect(elsewhere).toContain("Waits for GitHub</div>");
+    expect(elsewhere).not.toContain("of its usual time");
+    // With nothing waiting there is no such side.
+    expect(shown({ ls: lsView(info, [running], {}, historyAt) })).toContain(
+      '<div class="now none-wait"><div class="line">',
+    );
+  });
+
+  it("shows the jobs that ended, with the filters chosen", () => {
     const page = shown(
       {
         history: week,
@@ -63,63 +96,94 @@ describe("the runs page", () => {
       },
       { project: "web" },
     );
-    expect(page).toContain("local: 1 of 2 slots in use");
-    expect(page).toContain('<a href="#/runs/jmxm8fcg7613925b0">web › e2e</a>');
-    expect(page).toContain('<span class="badge running">running</span>');
-    expect(page).toContain('<span class="badge queued">waiting</span>');
-    expect(page).toContain("longer than usual");
-    expect(page).toContain(" · for the lock port:8787, held by web › e2e");
+    expect(page).toContain('<label class="on">Project <select name="project">');
+    expect(page).toContain("<label>Branch <input");
     expect(page).toContain('<option value="web" selected>web</option>');
     expect(page).toContain('<a href="#/?project=web&amp;since=7d" aria-current="true">7 days</a>');
     expect(page).toContain('<a href="#/?project=web&amp;since=24h">24 hours</a>');
     expect(page).toContain('<a href="#/?project=web&amp;since=7d" aria-current="true">All <b>5</b></a>');
-    expect(page).toContain('<a href="#/?project=web&amp;state=failed&amp;since=7d">failed <b>1</b></a>');
-    expect(page).toContain("lost <b>0</b>");
+    expect(page).toContain('<a href="#/?project=web&amp;state=failed&amp;since=7d">Failed <b>1</b></a>');
+    expect(page).toContain("Lost <b>0</b>");
     // What the filters suggest: a pull request says its branch.
     expect(page).toContain('<option value="fix/login"></option>');
     expect(page).toContain('<option value="#12">fix/login</option>');
     expect(page).toContain('<a href="#/?since=7d">Clear filters</a>');
-    expect(page).toContain('<span class="badge failed">failed (exit 1)</span>');
-    expect(page).toContain('<span class="badge canceled">replaced</span>');
+    expect(page).toContain('<span class="st failed">failed, exit 1</span>');
+    expect(page).toMatch(/<span class="st replaced"><svg .*<\/svg>replaced<\/span>/);
     // A branch and a pull request lead to their runs; a job says where it ran, or that it never did.
     expect(page).toContain(
-      '<a href="#/?project=web&amp;branch=fix%2Flogin&amp;since=7d">fix/login</a> <a href="#/?project=web&amp;pr=12&amp;since=7d">#12</a> <code>9f8e7d6</code></td><td>local</td>',
+      '<a href="#/?project=web&amp;branch=fix%2Flogin&amp;since=7d"><code>fix/login</code></a> <a href="#/?project=web&amp;pr=12&amp;since=7d">#12</a> <code class="quiet">9f8e7d6</code>',
     );
-    expect(page).toContain("</a> </td><td>-</td>");
-    expect(page).toContain("<td>60%</td><td>1.1 GB</td>");
+    expect(page).toContain('<span class="dot t-local"></span>Local</span></td>');
+    expect(page).toContain('<td class="wide">-</td>');
+    expect(page).toContain('<td class="n wide quiet">60%</td><td class="n wide quiet">1.1 GB</td>');
+  });
+
+  it("puts a push's jobs together, open when one of them asks to be looked at", () => {
+    const end = historyAt - 60_000;
+    const job = (id: string, fields: Partial<Job> = {}) =>
+      ({ ...passed, id, name: id, commit: "aaaaaaa1", endedAt: end, ...fields }) as Job;
+    const page = (of: Job[], filter: Partial<RunsFilter> = {}) =>
+      shown({ history: historyView(of, historyAt, { stretch: WEEK, limit: 200 }) }, filter);
+    const bad = job("bad", { commit: "bbbbbbb2", state: "failed", exitCode: 1, endedAt: end - 1000 });
+    const other = job("other", { commit: "bbbbbbb2", endedAt: end - 2000 });
+    const two = page([job("lint"), job("unit"), bad, other]);
+    expect(two.match(/data-push=/g)).toHaveLength(2);
+    expect(two).toContain('aria-expanded="false" aria-controls="push-0">web</button>');
+    expect(two).toContain('<tbody class="push-jobs" id="push-0" hidden>');
+    expect(two).toContain('<span class="sub names">unit, lint</span>');
+    expect(two).toContain("2 passed</span>");
+    expect(two).toContain('aria-expanded="true" aria-controls="push-1">web</button>');
+    expect(two).toContain('<tbody class="push-jobs" id="push-1">');
+    expect(two).toContain('<span class="st failed">1 failed</span><span class="st passed">');
+    expect(two).toContain('1 passed</span><span class="ago">1 min ago</span>');
+    // Asked for a state or a job, or alone: open. With no commit to say its push, a job is alone.
+    expect(page([job("lint"), bad], { state: "passed,failed" })).not.toContain(" hidden>");
+    expect(page([job("lint")])).not.toContain(" hidden>");
+    const { commit: _, ...none } = job("none");
+    expect(page([none as Job, { ...none, id: "none2" } as Job]).match(/data-push=/g)).toHaveLength(2);
+    // Nor are those that ran changes over a commit of its push.
+    const changed = page([job("lint"), job("unit", { dirty: true })]);
+    expect(changed.match(/data-push=/g)).toHaveLength(2);
+    expect(changed.match(/<span class="sub">with changes<\/span>/g)).toHaveLength(1);
   });
 
   it("says one job's times only, and when older jobs are left out", () => {
-    expect(shown({ history: week, ended: { all: 5, states: {} } })).toContain('<p class="quiet">5 jobs</p>');
+    expect(shown({ history: week, ended: { all: 5, states: {} } })).toMatch(
+      /<p class="quiet count">5 jobs in \d push(es)?\.<\/p>/,
+    );
     const job = { project: "web", name: "e2e" };
     expect(shown({ history: week, ended: { all: 5, states: {} }, job })).toContain(
-      "5 jobs · web › e2e, 3 passed: p50 2 min 10 s, p90 2 min 20 s, slowest 2 min 20 s</p>",
+      ". web › e2e, 3 passed: half under 2 min 10 s, nine in ten under 2 min 20 s, slowest 2 min 20 s.</p>",
     );
-    expect(shown({ history: week, ended: { all: 900, states: {} } })).toContain(
-      "The newest 5 of 900 jobs: filter to see older ones",
+    expect(shown({ history: week, ended: { all: 900, states: {} } })).toMatch(
+      /The newest 5 of 900 jobs, in \d pushes: filter to see older ones\./,
     );
     const one = { ...week, jobs: week.jobs.slice(0, 1) };
-    expect(shown({ history: one, ended: { all: 9, states: { failed: 1 } } }, { state: "failed" })).toContain(">1 job<");
+    expect(shown({ history: one, ended: { all: 9, states: { failed: 1 } } }, { state: "failed" })).toContain(
+      ">1 job in 1 push.<",
+    );
     // Several states, as a signal leads to: a choice of its own, counted together.
     const several = shown(
       { history: one, ended: { all: 9, states: { canceled: 1, replaced: 2 } } },
       { state: "canceled,replaced" },
     );
     expect(several).toContain(
-      '<a href="#/?state=canceled%2Creplaced&amp;since=7d" aria-current="true">canceled or replaced <b>3</b></a>',
+      '<a href="#/?state=canceled%2Creplaced&amp;since=7d" aria-current="true">Canceled or replaced <b>3</b></a>',
     );
   });
 
   it("says when nothing runs, waits or ended, or matches, and estimates a start", () => {
     const page = shown({ ls: lsView(undefined, [], {}, historyAt) });
-    expect(page).toContain("no agent");
+    expect(page).toContain("No agent runs.");
     expect(page).toContain("Nothing runs or waits.");
-    expect(page).toContain("<p>No job ended then.</p>");
+    expect(page).toContain("No job ended in the last 7 days.");
     expect(page).not.toContain("Clear filters");
-    const filtered = shown({ ls: lsView(undefined, [], {}, historyAt) }, { branch: "nope" });
+    const filtered = shown({ ls: lsView(info, [], {}, historyAt) }, { branch: "nope" });
     expect(filtered).toContain("Nothing that matches runs or waits.");
-    expect(filtered).toContain('No job that ended then matches. <a href="#/?since=7d">Clear filters</a>');
-    expect(shown({}, { state: "lost" })).toContain("No job that ended then matches.");
+    expect(filtered).toContain("Local: 0 of 2 slots in use");
+    expect(filtered).toContain('No job that ended in the last 7 days matches. <a href="#/?since=7d">Clear filters</a>');
+    expect(shown({}, { state: "lost", since: "24h" })).toContain("No job that ended in the last 24 hours matches.");
     const waiting = lsView(
       info,
       jobs,
@@ -128,10 +192,9 @@ describe("the runs page", () => {
     );
     const estimated = shown({ ls: waiting });
     // e2e started 59 min ago and usually takes 150 min; unit starts when it ends, then test (after unit's minute).
-    expect(estimated).toContain(">about 91 min 1 s left<");
-    expect(estimated).toContain(">starts in about 91 min 1 s<");
-    expect(estimated).toContain(">starts in about 92 min 1 s · for the lock port:8787, held by web › e2e<");
-    expect(shown({ ls: lsView(info, jobs, {}, historyAt) })).toContain("#2 in line");
+    expect(estimated).toContain("about 1 h 31 min left<");
+    expect(estimated).toContain(">Waits for a slot on Local, starts in about 1 h 31 min<");
+    expect(estimated).toContain(">Waits for the lock port:8787, held by web › e2e, starts in about 1 h 32 min<");
   });
 
   it("says a trend, and a slow run", () => {
@@ -139,10 +202,10 @@ describe("the runs page", () => {
     view.jobs = view.jobs.map((job) => ({ ...job, slow: true, ranMs: 600_000 }));
     const job = { project: "web", name: "e2e" };
     const page = shown({ history: view, job });
-    expect(page).toContain("; p50 25% faster than before");
-    expect(page).toContain('10 min 0 s <span class="badge failed">slow</span>');
+    expect(page).toContain(". Half of them 25% faster than before.");
+    expect(page).toContain('<span class="slow">10 min 0 s<span class="sr">, slow</span></span>');
     expect(shown({ history: { ...view, trend: 0.1 }, job })).toContain("10% slower");
-    expect(shown({ history: { ...view, trend: 0.004 }, job })).toContain("; p50 as fast as before");
+    expect(shown({ history: { ...view, trend: 0.004 }, job })).toContain("Half of them as fast as before");
   });
 
   it("escapes every name: a project's, a job's, a branch's", () => {
@@ -159,27 +222,30 @@ describe("the runs page", () => {
 
 describe("a run's page", () => {
   it("says what it is, how it went, and what ran while it waited", () => {
-    const job = statusView(
-      { ...passed, dirty: true, weight: 2, pr: { number: 12, url: "https://x.test/12" } },
-      undefined,
-      {
-        usualMs: 130_000,
-      },
-    ).job;
-    const page = runPage(job, [{ id: "jo", project: "api", name: "unit", state: "passed" }], historyAt).text;
-    expect(page).toContain("<h2>web › e2e</h2>");
-    expect(page).toContain("<tr><th>command</th><td>pnpm e2e</td></tr>");
-    expect(page).toContain("<tr><th>exit code</th><td>0</td></tr>");
-    expect(page).toContain("4e3f386b6521138b8ff3e3fc20ebdf1810c007f7, with changes to tracked files");
-    expect(page).toContain('<a href="https://x.test/12" rel="noreferrer">#12</a>');
-    expect(page).toContain("<tr><th>weight</th><td>2</td></tr>");
-    expect(page).toContain("<tr><th>locks</th><td>port:8787</td></tr>");
-    expect(page).toContain("<tr><th>usual time</th><td>2 min 10 s</td></tr>");
-    expect(page).toContain("<tr><th>cpu</th><td>p95 62%, average 41% of the machine</td></tr>");
-    expect(page).toContain("<tr><th>memory</th><td>peak 1.2 GB</td></tr>");
-    expect(page).toContain("<tr><th>machine</th><td>18% busy while it waited</td></tr>");
+    const job = statusView({
+      ...passed,
+      dirty: true,
+      weight: 2,
+      pr: { number: 12, url: "https://github.com/a/b/pull/12" },
+    }).job;
+    const meanwhile = [{ id: "jo", project: "api", name: "unit", state: "passed" as const }];
+    const page = runPage(job, meanwhile, historyAt, clock, 130_000).text;
+    expect(page).toContain('<h1 tabindex="-1" data-title="passed: web › e2e">web › e2e</h1>');
+    expect(page).toContain("<dt>Command</dt><dd><code>pnpm e2e</code></dd>");
+    expect(page).toContain("<code>4e3f386b6521138b8ff3e3fc20ebdf1810c007f7</code>, with changes to tracked files");
+    expect(page).toContain('<a href="#/?project=web&amp;pr=12">Runs of #12</a>');
+    expect(page).toContain('<a href="https://github.com/a/b/pull/12" rel="noreferrer">Open #12 on GitHub</a>');
+    expect(page).toContain('<a href="#/?project=web&amp;name=e2e">All runs of this job</a>');
+    expect(page).toContain("<dt>Weight</dt><dd>2</dd>");
+    expect(page).toContain("<dt>Locks</dt><dd><code>port:8787</code></dd>");
+    expect(page).toContain("usually 2 min 10 s");
+    expect(page).toContain("<dt>CPU</dt><dd>p95 62%, average 41% of the machine</dd>");
+    expect(page).toContain("<dt>Memory</dt><dd>peak 1.2 GB</dd>");
+    expect(page).toContain("<dt>Machine</dt><dd>18% busy while it waited</dd>");
     expect(page).toContain("among them the holders of its locks");
-    expect(page).toContain('<a href="#/runs/jo">api › unit</a>');
+    expect(page).toContain('<a class="job" href="#/runs/jo">api › unit</a>');
+    const elsewhere = statusView({ ...passed, pr: { number: 12, url: "https://x.test/12" } }).job;
+    expect(runPage(elsewhere, [], historyAt, clock).text).toContain("Open #12 on x.test</a>");
   });
 
   it("leaves out what it hasn't, and links no address that isn't a web page", () => {
@@ -191,38 +257,67 @@ describe("a run's page", () => {
       startedAt: null,
       endedAt: historyAt,
     } as Job;
-    const page = runPage(statusView(bare).job, [], historyAt).text;
-    expect(page).not.toContain("<th>commit</th>");
-    expect(page).not.toContain("<th>cpu</th>");
+    const page = runPage(statusView(bare).job, [], historyAt, clock).text;
+    expect(page).not.toContain("<dt>Commit</dt>");
+    expect(page).not.toContain("<dt>CPU</dt>");
     expect(page).not.toContain("javascript:");
-    expect(page).toContain("<td>#3</td>");
-    expect(page).toContain('<a href="#/runs/jnew">api › unit</a>');
+    expect(page).toContain(">Runs of #3</a>");
+    expect(page).not.toContain("Open #3");
+    expect(page).toContain('<a class="job" href="#/runs/jnew">api › unit</a>');
     expect(page).toContain("Nothing ran on its target while it waited.");
     expect(page).not.toContain("among them");
-    expect(runPage(statusView({ ...bare, pr: { number: 3, url: null } }).job, [], historyAt).text).toContain(
-      "<td>#3</td>",
-    );
+    const odd = statusView({ ...bare, pr: { number: 3, url: "https://" } }).job;
+    expect(runPage(odd, [], historyAt, clock).text).toContain("Open #3 on its host");
+    const none = statusView({ ...bare, pr: { number: 3, url: null } }).job;
+    expect(runPage(none, [], historyAt, clock).text).not.toContain("Open #3");
   });
 
   it("escapes its command and names", () => {
     const job = statusView({ ...passed, command: [HOSTILE], name: HOSTILE }).job;
-    const page = runPage(job, [], historyAt).text;
+    const page = runPage(job, [], historyAt, clock).text;
     expect(page).not.toContain("<script>");
-    expect(page).toContain("<h2>web › &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;</h2>");
-    expect(page).toContain("<td>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;</td>");
+    expect(page).toContain(">web › &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;</h1>");
+    expect(page).toContain("<code>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;</code>");
   });
 
-  it("draws its wait, then its run, on one scale", () => {
-    const at = { createdAt: 0, startedAt: 1000, endedAt: 4000 };
-    expect(timeline(at, 9000).text).toContain('<rect class="waited" x="0" y="8" width="250.0"');
-    expect(timeline(at, 9000).text).toContain('<rect class="ran" x="250.0" y="8" width="750.0"');
-    expect(timeline(at, 9000).text).not.toContain("still going");
-    // Still running: up to now. Still waiting: all wait. Canceled while it waited: its wait until then.
-    expect(timeline({ ...at, endedAt: null }, 5000).text).toContain("ran 4 s · still going");
-    const waiting = timeline({ createdAt: 0, startedAt: null, endedAt: null }, 2000).text;
-    expect(waiting).toContain('width="1000.0"');
+  it("goes from its queue to its end, a station for each, in about the shares of its time", () => {
+    const at = statusView({ ...passed, createdAt: 0, startedAt: 1000, endedAt: 4000 }).job;
+    const ended = trip(at, 9000, clock).text;
+    expect(ended).toContain(
+      '<ol class="trip of3"><li><em><b>waited 1 s</b></em><b>Queued</b><span class="quiet">00:00:00</span></li>',
+    );
+    expect(ended).toContain(
+      '<li class="t-local"><em><b>ran 3 s</b></em><b>Started on Local</b><span class="quiet">00:00:01</span></li>',
+    );
+    expect(ended).toContain(
+      '<li class="end"><b>Passed</b><span class="quiet">00:00:04</span><span class="quiet">, 5 s ago</span></li>',
+    );
+    expect(trip({ ...at, state: "failed", exitCode: 2 }, 9000, clock).text).toContain(
+      '<li class="bad-end"><b>Failed, exit 2</b>',
+    );
+    // Each part keeps its room, however short; both at once is one that took no time.
+    expect(trip({ ...at, startedAt: 0 }, 9000, clock).text).toContain("trip of1");
+    expect(trip({ ...at, startedAt: 4000 }, 9000, clock).text).toContain("trip of9");
+    expect(trip({ ...at, startedAt: 0, endedAt: 0 }, 9000, clock).text).toContain("trip of1");
+    // Still running: up to now, and about how long is left. Where, when its target isn't known.
+    const running = { ...at, state: "running" as const, endedAt: null, usualMs: 6000, endsAt: 7000, target: null };
+    const going = trip(running, 5000, clock).text;
+    expect(going).toContain("ran 4 s</b> <span");
+    expect(going).toContain("Started on ?");
+    expect(going).toContain('<li class="going"><b>Still running</b><span class="quiet">about 2 s left</span></li>');
+    expect(trip({ ...running, usualMs: null, endsAt: null }, 5000, clock).text).toContain(
+      '<span class="quiet"></span></li>',
+    );
+    // Still waiting: what for. Canceled while it waited: its wait until then.
+    const waits = { ...at, state: "queued" as const, startedAt: null, endedAt: null };
+    const waiting = trip(waits, 2000, clock).text;
+    expect(waiting).toContain("trip one");
+    expect(waiting).toContain('<b>Still waiting</b><span class="quiet">waits for a slot on Local</span>');
     expect(waiting).not.toContain("ran ");
-    expect(timeline({ createdAt: 0, startedAt: null, endedAt: 3000 }, 9000).text).toContain("waited 3 s</p>");
+    expect(trip({ ...waits, targets: [] }, 2000, clock).text).toContain("waits for a target");
+    const canceled = trip({ ...waits, state: "canceled", endedAt: 3000 }, 9000, clock).text;
+    expect(canceled).toContain("waited 3 s</b>");
+    expect(canceled).toContain('<li class="end"><b>Canceled</b>');
   });
 
   it("says when the run isn't kept", () => {
@@ -231,14 +326,21 @@ describe("a run's page", () => {
 });
 
 describe("the queue page", () => {
-  const H = 3600_000;
-  const at = (ms: number) => new Date(ms).toISOString().slice(11, 16);
   const jobOf = (fields: Partial<Job>): Job => ({ ...passed, ...fields }) as Job;
 
   it("draws each target's lanes with its jobs, each a link, and how many waited", () => {
     const run = jobOf({ id: "j1", project: "web", startedAt: 1 * H, endedAt: 2 * H });
     const failed = jobOf({ id: "j2", project: HOSTILE, state: "failed", startedAt: 2 * H, endedAt: 3 * H });
+    const going = jobOf({
+      id: "j3",
+      project: "web",
+      target: "boat",
+      state: "running",
+      startedAt: 3 * H,
+      endedAt: null,
+    });
     const targets = [
+      { target: "boat", lanes: 1, placed: [{ job: going, lanes: [0], start: 4 * H - 1000, end: 4 * H }] },
       {
         target: "local",
         lanes: 2,
@@ -253,44 +355,58 @@ describe("the queue page", () => {
       { at: H, waiting: 2 },
       { at: 2 * H, waiting: 0 },
     ];
-    const page = queuePage(targets, steps, 0, 4 * H, { since: "6h" }, [HOSTILE, "web"], at).text;
-    expect(page).toContain("<h3>local: 2 lanes</h3>");
+    const draw = (project: string | undefined, projects: string[], order?: string[]) =>
+      queuePage(
+        targets,
+        steps,
+        0,
+        4 * H,
+        { since: "6h", ...(project === undefined ? {} : { project }) },
+        projects,
+        clock,
+        () => 0,
+        order,
+      ).text;
+    const page = draw(undefined, [HOSTILE, "web"]);
+    // This machine first.
+    expect(page).toMatch(/Local<\/h3><span class="sub">2 lanes<\/span>[^]*Boat<\/h3><span class="sub">1 lane<\/span>/);
     expect(page).toContain('<a href="#/queue?since=6h" aria-current="true">6 hours</a>');
     expect(page).toContain(
-      '<a href="#/runs/j1"><rect class="job p1 passed" x="250.0" y="0" width="250.0" height="20">',
+      '<a href="#/runs/j1" aria-label="web › e2e, fix/login, passed, 01:00 to 02:00, ran 1 h 0 min" data-tip="web › e2e\nfix/login, passed\n01:00 to 02:00, ran 1 h 0 min"><rect class="job p1" x="25.00%" y="14" width="25.00%" height="22"></rect></a>',
     );
-    // A job of two lanes: a box in each, both in its link.
-    expect(page).toContain(
-      '<a href="#/runs/j2"><rect class="job p0 failed" x="500.0" y="0" width="250.0" height="20">',
+    // A job of two lanes: a box in each, both in its link, each marked as it failed.
+    expect(page).toMatch(
+      /<a href="#\/runs\/j2"[^>]*>(<rect class="job p0" [^>]*><\/rect><rect class="failure" [^>]*><\/rect>){2}<\/a>/,
     );
-    expect(page).toMatch(/<a href="#\/runs\/j2">(<rect [^>]*><title>[^<]*<\/title><\/rect>){2}<\/a>/);
-    expect(page).toContain('class="job p0 failed" x="500.0" y="24"');
-    expect(page).toContain("<title>web › e2e: passed, ran 60 min 0 s</title>");
+    expect(page).toContain('<rect class="failure" x="50.00%" y="57"');
+    // One that runs, said up to now; as short as it is, wide enough to see, and inside.
+    expect(page).toContain("03:00 to now, for 1 h 0 min");
+    expect(page).toContain('x="99.70%" y="14" width="0.30%"');
     expect(page).not.toContain("<script>");
-    expect(page).toContain('<text class="tick" x="250.0" y="63">01:00</text>');
-    expect(page).toContain("At most 2 waiting at once.");
-    expect(page).toContain('points="0.0,60.0 250.0,60.0 250.0,0.0 500.0,0.0 500.0,60.0 1000.0,60.0"');
-    // One project's jobs only.
-    const web = queuePage(targets, steps, 0, 4 * H, { since: "6h", project: "web" }, [HOSTILE, "web"], at).text;
-    expect(web).toContain("#/runs/j1");
-    expect(web).not.toContain("#/runs/j2");
+    expect(page).toContain('<text class="tick" x="25.00%" y="15">01:00</text>');
+    expect(page).toContain("At most 2 at once");
+    expect(page).toContain('points="0,74 0.0,74.0 250.0,74.0 250.0,14.0 500.0,14.0 500.0,74.0 1000.0,74.0 1000,74"');
+    // One project's jobs: the others' stay in grey, on the targets it ran on.
+    const hostile = draw(HOSTILE, [HOSTILE, "web"]);
+    expect(hostile).toContain('<rect class="job off" x="25.00%"');
+    expect(hostile).toContain("other projects</span>");
+    expect(hostile).not.toContain("Boat</h3>");
     // A project's colour is its place among every project kept, whatever the page shows; those past the last share one.
     const order = [...Array.from({ length: 8 }, (_, i) => `old${i}`), "web"];
-    const kept = queuePage(targets, steps, 0, 4 * H, { since: "6h" }, ["web"], at, () => 0, order).text;
-    expect(kept).toContain('<span class="swatch p8"></span> web');
-    expect(
-      queuePage(targets, steps, 0, 4 * H, { since: "6h" }, ["web"], at, () => 0, ["a", "b", "web"]).text,
-    ).toContain('class="job p2 passed"');
+    expect(draw(undefined, ["web"], order)).toContain('<span class="swatch p5"></span>web');
+    expect(draw(undefined, ["web"], ["a", "b", "web"])).toContain('class="job p2"');
     // A project none of whose jobs ran: no lanes, and it says so.
-    const none = queuePage(targets, steps, 0, 4 * H, { since: "6h", project: "api" }, [HOSTILE, "web"], at).text;
-    expect(none).toContain("No job ran then.");
-    expect(none).not.toContain("<h3>local");
+    const none = draw("api", [HOSTILE, "web"]);
+    expect(none).toContain("No job ran in the last 6 hours.");
+    expect(none).not.toContain("Local</h3>");
   });
 
   it("says when nothing ran or waited", () => {
-    const page = queuePage([], [{ at: 0, waiting: 0 }], 0, H, { since: "1h" }, [], at).text;
-    expect(page).toContain("No job ran then.");
-    expect(page).toContain("No job waited then.");
+    const page = queuePage([], [{ at: 0, waiting: 0 }], 0, H, { since: "1h" }, [], clock).text;
+    expect(page).toContain("No job ran in the last 1 hour.");
+    expect(page).toContain("No job waited.");
+    const other = [{ target: "mars", lanes: 1, placed: [{ job: passed, lanes: [0], start: 0, end: H }] }];
+    expect(queuePage(other, [], 0, H, { since: "1h" }, ["web"], clock).text).toContain('t-other"></span>mars</h3>');
   });
 
   it("ticks its axis by the stretch", () => {
@@ -320,90 +436,122 @@ describe("the queue page", () => {
 });
 
 describe("the performance page", () => {
-  it("says each job's runs, times, trend, CPU and memory, with a line of its run times", () => {
-    const stats = statsView(history, historyAt, { stretch: WEEK });
-    const sparks = new Map([[JSON.stringify(["web", "e2e"]), [null, 120_000, null, 140_000]]]);
-    const page = performancePage(stats, sparks, { since: "7d" }, ["api", "web"]).text;
-    expect(page).toContain('<a href="#/?project=web&amp;name=e2e&amp;since=7d">web › e2e</a>');
-    expect(page).toContain("<td>2 min 10 s</td>");
-    expect(page).toContain("only 3 passed runs");
-    expect(page).toContain("<td>60%</td><td>1.1 GB</td>");
-    expect(page).toContain('<polyline points="40.0,22.0 120.0,2.0"></polyline>');
-    expect(page).toContain("web: ran 12 min, waited 1 min");
+  const stats = statsView(history, historyAt, { stretch: WEEK });
+  const row = stats.rows[0] as (typeof stats.rows)[0];
+  const draw = (rows: Partial<typeof row>[], times: [string, JobTimes][] = []) =>
+    performancePage(
+      { ...stats, rows: rows.map((r) => ({ ...row, tooFew: false, ...r })) },
+      new Map(times.map(([name, t]) => [JSON.stringify(["web", name]), t])),
+      { since: "7d" },
+      ["api", "web"],
+    ).text;
+
+  it("says each project's time, then each job's, the longest total first", () => {
+    const e2e = stats.rows.find((r) => r.name === "e2e") as typeof row;
+    const page = draw(
+      [
+        { ...e2e, name: "lint", failed: 0, tooFew: false },
+        { ...e2e, tooFew: false },
+      ],
+      [
+        ["e2e", { ranMs: 7_200_000, spark: [null, 120_000, null, 140_000] }],
+        ["lint", { ranMs: 60_000, spark: [] }],
+      ],
+    );
+    expect(page).toContain("<li><b>web</b>");
+    expect(page).toContain("ran 12 min<br>waited 1 min");
+    expect(page.indexOf("web › e2e</a>")).toBeLessThan(page.indexOf("web › lint</a>"));
+    expect(page).toContain('<a class="job" href="#/?project=web&amp;name=e2e&amp;since=7d">web › e2e</a>');
+    expect(page).toContain('<a class="bad" href="#/?project=web&amp;name=e2e&amp;state=failed&amp;since=7d">1</a>');
+    expect(page).toContain('<td class="n"><span class="quiet">0</span></td>');
+    expect(page).toContain('<td class="n">2 h 0 min</td><td class="n">2 min 10 s</td>');
+    expect(page).toContain('<td class="n quiet">60%</td><td class="n quiet">1.1 GB</td>');
+    expect(page).toContain('<polyline points="41.0,21.0 117.0,3.0"></polyline><circle cx="117.0" cy="3.0" r="3">');
     // A job with no line, or one point of it.
-    expect(page).toContain('<span class="quiet">-</span>');
-    expect(sparkline([5000]).text).toContain('<circle cx="60.0" cy="12.0" r="2">');
+    expect(page).toContain('<span class="quiet">-</span></td></tr>');
+    expect(sparkline([5000]).text).toContain('aria-label="from 5 s to 5 s"><circle cx="60.0" cy="12.0" r="3">');
     expect(sparkline([null, null]).text).toContain("-");
   });
 
   it("says a trend, or why there is none", () => {
-    const stats = statsView(history, historyAt, { stretch: WEEK });
-    const row = stats.rows[0] as (typeof stats.rows)[0];
-    const page = (r: Partial<typeof row>) =>
-      performancePage({ ...stats, rows: [{ ...row, ...r }] }, new Map(), { since: "7d" }, []).text;
-    expect(page({ tooFew: false, trend: null, passedBefore: 2 })).toContain("only 2 before");
-    expect(page({ tooFew: false, trend: null, passedBefore: 9 })).toContain("<td>-</td><td>");
-    expect(page({ tooFew: false, trend: 0.2, passedBefore: 9 })).toContain("<td>20% slower</td>");
-    expect(page({ tooFew: false, trend: 0.001, passedBefore: 9 })).toContain("<td>as fast</td>");
-    expect(page({ passed: 1, tooFew: true, sharePassed: null, cpuP95: null, peakRss: null })).toContain(
-      "only 1 passed run<",
-    );
-    expect(performancePage({ ...stats, rows: [] }, new Map(), { since: "7d" }, []).text).toContain(
-      "No job ended then.",
-    );
+    const trend = (r: Partial<typeof row>) => draw([r]);
+    expect(trend({ trend: null, passedBefore: 2 })).toContain("only 2 before");
+    expect(trend({ trend: null, passedBefore: 0 })).toContain("none before");
+    expect(trend({ trend: null, passedBefore: 9 })).toContain('<td class="apart"><span class="quiet">-</span>');
+    expect(trend({ trend: 0.2, passedBefore: 9 })).toContain('<td class="apart">20% slower</td>');
+    expect(trend({ trend: 0.001, passedBefore: 9 })).toContain('<span class="quiet">as fast</span>');
+    expect(trend({ p50Ms: null, cpuP95: null, peakRss: null })).toContain('<td class="n quiet">-</td>');
+  });
+
+  it("puts apart the jobs of too few passed runs, and says when none ended", () => {
+    const page = draw([
+      { project: "web", name: "bench", tooFew: true, runs: 2, failed: 1 },
+      { name: "ok", tooFew: true, runs: 1, failed: 0 },
+    ]);
+    expect(page).toContain("<h3>Too few passed runs to compare</h3>");
+    expect(page).toMatch(/web › bench<\/a> <span class="sub">2 runs, <a class="bad" [^>]*>1<\/a> failed, 0 s<\/span>/);
+    expect(page).toContain('<span class="sub">1 run, 0 s</span>');
+    expect(page).not.toContain("<table");
+    expect(draw([{}])).not.toContain("Too few");
+    expect(draw([])).toContain("No job ended in the last 7 days.");
   });
 });
 
 describe("the signals page", () => {
+  const byId = new Map(signalJobs.map((job) => [job.id, job]));
+  const draw = (view: SignalsView, of: ReadonlyMap<string, Job> = byId) =>
+    signalsPage(view, { since: "7d" }, ["api", "cli", "web"], of, clock).text;
+
   it("shows each signal with its jobs, each leading to its runs, then those that didn't show", () => {
     const view = signalsView(signalJobs, signalsAt, { stretch: WEEK });
-    const page = signalsPage(view, { since: "7d" }, ["api", "cli", "web"]).text;
-    expect(page).toContain("1 h 49 min run; a signal shows from 10 min.");
-    expect(page).toContain("<h3>waiting for a slot: 42 min over 6 runs</h3>");
-    expect(page).toContain("another slot, or a lower weight, may help");
-    expect(page).toContain('<a href="#/?project=web&amp;name=e2e&amp;state=failed&amp;since=7d">web › e2e</a>');
+    const page = draw(view);
+    expect(page).toContain("of 1 h 49 min run. A signal shows from 10 min.");
+    expect(page).toContain("<h2>Waiting for a slot</h2><span>42 min over 6 runs</span>");
+    expect(page).toMatch(/<p>The machine was \d+% busy .*another slot, or a lower weight, may help\.<\/p>/);
+    expect(page).toContain(
+      '<a class="job" href="#/?project=web&amp;name=e2e&amp;state=failed&amp;since=7d">web › e2e</a>',
+    );
     expect(page).toContain("<code>towerline history --project web --name e2e --state failed --since 7d</code>");
-    expect(page).toContain("<h3>waiting for a lock: 12 min over 1 run</h3>");
-    expect(page).toContain('<a href="#/?project=cli&amp;name=test&amp;since=7d">cli › test</a>');
+    expect(page).toContain("<h2>Waiting for a lock</h2><span>12 min over 1 run</span>");
+    expect(page).toContain('<a class="job" href="#/?project=cli&amp;name=test&amp;since=7d">cli › test</a>');
     expect(page).toContain("<code>towerline history --project cli --name test --since 7d</code>");
-    // Each row's runs, each leading to its page: however many runs the job has after them.
+    // Each row's runs, each leading to its page, by its branch and when it started, with the time it counts.
     const [slot] = view.signals as [Signal];
-    expect(page).toContain('<details class="runs"><summary>6 runs</summary>');
-    for (const id of (slot.rows[0] as Signal["rows"][0]).ids)
-      expect(page).toContain(`<a href="#/runs/${id}"><code>${id}</code></a>`);
-    expect(page).toContain("<h3>No sign of</h3>");
-    expect(page).toContain("<li>the same commit passed again: 1 run, 8 min</li>");
-    expect(page).toContain("<li>canceled after half the usual time or more</li>");
+    expect(page).toContain("<summary>6 runs</summary>");
+    for (const id of (slot.rows[0] as Signal["rows"][0]).ids) expect(page).toContain(`<li><a href="#/runs/${id}">`);
+    expect(page).toMatch(/\d\d:\d\d<\/a> <span class="quiet">waited \d+ min \d+ s<\/span><\/li>/);
+    expect(page).toContain('<span class="quiet">failed after ');
+    expect(page).toContain("<h2>Nothing to report</h2>");
+    expect(page).toContain("Passed again (1 run, 8 min). ");
+    expect(page).toContain("Canceled late. ");
   });
 
   it("leads a signal of several states to their runs, and says when the machine's load wasn't read", () => {
     const view = signalsView(signalJobs, signalsAt, { stretch: WEEK });
     const [slot, , flaky] = view.signals as [Signal, Signal, Signal];
-    const page = signalsPage(
-      {
-        ...view,
-        signals: [
-          { ...slot, load: null },
-          { ...flaky, kind: "canceled-late" },
-        ],
-      },
-      { since: "7d" },
-      [],
-    ).text;
-    expect(page).toContain("how busy the machine was while they waited isn&#39;t known");
-    expect(page).toContain(
-      '<a href="#/?project=web&amp;name=e2e&amp;state=canceled%2Creplaced&amp;since=7d">web › e2e</a>',
-    );
+    const page = draw({
+      ...view,
+      signals: [
+        { ...slot, load: null },
+        { ...flaky, kind: "canceled-late" },
+        { ...flaky, kind: "rerun" },
+      ],
+    });
+    expect(page).toContain("How busy the machine was while they waited isn&#39;t known");
+    expect(page).toContain("state=canceled%2Creplaced&amp;since=7d");
+    expect(page).toContain('<span class="quiet">canceled after ');
+    expect(page).toContain('<span class="quiet">ran ');
+    // A run that isn't kept any more goes by its id; one with no branch, by its time.
+    expect(draw(view, new Map())).toMatch(/<li><a href="#\/runs\/[^"]+"><code>[^<]+<\/code><\/a><\/li>/);
+    const bare = new Map(signalJobs.map(({ branch: _, ...job }) => [job.id, job as Job]));
+    expect(draw(view, bare)).toMatch(/<li><a href="#\/runs\/[^"]+">\d\d:\d\d<\/a>/);
   });
 
   it("says when nothing ended, or no signal shows", () => {
-    expect(signalsPage(signalsView([], signalsAt, { stretch: WEEK }), { since: "7d" }, []).text).toContain(
-      "No job ended then.",
-    );
+    expect(draw(signalsView([], signalsAt, { stretch: WEEK }))).toContain("No job ended in the last 7 days.");
     const quiet = signalsView(signalJobs.slice(0, 2), signalsAt, { stretch: WEEK });
-    expect(signalsPage(quiet, { since: "7d" }, []).text).toContain("No signal shows.");
+    expect(draw(quiet)).toContain("No signal shows.");
     const all = signalsView(signalJobs, signalsAt, { stretch: WEEK });
-    const noneQuiet = { ...all, signals: all.signals.filter((s) => s.shown) };
-    expect(signalsPage(noneQuiet, { since: "7d" }, []).text).not.toContain("No sign of");
+    expect(draw({ ...all, signals: all.signals.filter((s) => s.shown) })).not.toContain("Nothing to report");
   });
 });

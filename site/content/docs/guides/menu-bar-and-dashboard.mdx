@@ -97,13 +97,17 @@ This asks the agent for the dashboard, prints its address, and opens it in your 
 
 ### Its pages
 
-- **Runs**: what runs and waits, with when each ends or starts, then the jobs that ended, newest first, with the target each ran on. It shows the newest 200 and says when there are more. With one job's runs, it gives their p50, p90 and slowest.
-- **A run**: its fields, as `towerline status` shows them, its wait and its run on one timeline, what ran on its target while it waited, and its log, followed while it runs.
-- **Queue**: each target's slots as lanes over a stretch (1 hour to 7 days, a day by default), each job on as many lanes as its weight takes, colored by project, and below them how many jobs waited at once.
-- **Performance**: `towerline stats` as a table, each job leading to its runs, with a line of each job's run times over the stretch, then each project's minutes.
-- **Signals**: `towerline signals` as a page, each signal with its jobs and the runs it counts, each leading to its page.
+- **Runs**: what runs and waits now, as a line. Waiting jobs are its stations, in their order, with what each one waits for and about when it starts. Each target in use is a branch in its own color, with how far each job is of its usual time. Below it are the jobs that ended, grouped by push.
+- **A run**: when it was queued, started and ended, how long it waited and ran next to its usual time, its log, followed while it runs, its fields as `towerline status` shows them, and what ran on its target while it waited.
+- **Queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), each job on as many lanes as its weight takes, colored by project and marked in red when it failed. Below them, how many jobs waited at once. Point at a job, or move to it with Tab, to read what it is.
+- **Performance**: each project's time, then each job's runs, failures, times and trend, the longest total first. Jobs with fewer than 5 passed runs are listed apart: too few to compare.
+- **Signals**: `towerline signals` as a page, the signal that cost the most time first, with its jobs and the runs it counts.
 
-The pages ask the agent again every 3 s while the tab is visible, and keep what you opened, selected or are typing.
+A push shows how its jobs went in one row. Runs of uncommitted changes have a row of their own. It starts folded when they all passed, and open when one failed, was lost or was slow. What you open or fold stays so.
+
+The pages ask the agent again every 3 s while the tab is visible, and keep what you opened, selected or are typing. The header says when they were last updated. If the agent stops answering, a banner says since when: run `towerline dashboard` to open it again.
+
+The dashboard follows your system's light or dark mode, and works on a narrow window too.
 
 ### Find a run
 
@@ -114,7 +118,7 @@ The filters apply as you choose them, to what runs and waits as well as to what 
 - A pull request finds every run of its pushes, also those queued before it was opened.
 - A branch or a pull request in the list leads to its runs.
 
-State (with how many runs each has) and stretch (24 hours, 7 or 30 days) apply to the jobs that ended. The filters are in the address, so you can bookmark a view.
+State (with how many runs each has) and stretch (24 hours, 7 or 30 days) apply to the jobs that ended. The list has up to 200 jobs, in whole pushes, and says when there are more. With one job's runs, it gives the times half and nine in ten of them were under, and the slowest. The filters are in the address, so you can bookmark a view.
 
 ### Private to you
 

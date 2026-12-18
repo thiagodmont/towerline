@@ -25,6 +25,14 @@ export interface Asked {
 }
 
 /**
+ * The push a job is of, as a key: its project, branch and commit. Those that ran a working tree with changes are apart:
+ * they say nothing of the commit. A job that says no commit is alone.
+ */
+export function pushOf(job: Made & { id: string; dirty?: boolean }): string {
+  return JSON.stringify([job.project, job.branch ?? null, job.commit ?? { id: job.id }, job.dirty === true]);
+}
+
+/**
  * The jobs, each with the pull request of another run of its commit and branch (among `known`) when it has none of its
  * own: a push is often queued before its pull request is opened, so its first jobs don't know it.
  */
