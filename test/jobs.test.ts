@@ -1030,6 +1030,51 @@ sets:
     expect(states()).toEqual([["outer", "passed", "local"]]);
   });
 
+  it("go on past an entry that no target runs, the first of its matrix too", async () => {
+    const target = new FakeTarget("cloud", 2, ["linux"]);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(
+      "on: push\njobs:\n  m:\n    runs-on: '${{ matrix.os }}'\n    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest] } }\n    steps: [{run: echo}]\n",
+      "n.yml",
+    );
+    settings("defaults: { targets: [cloud] }\n");
+    const ran = towerline(machine().sys, "run", "--job", "n/m");
+    await until(() => target.started.length === 1);
+    expect(target.started[0]?.name).toBe("n/m (ubuntu-latest)");
+    target.end(target.started[0]?.id as string, passed);
+    expect((await ran).code).toBe(RUN_EXIT.failed);
+  });
+
+  it("don't wait for one whose run broke before it was queued: the run ends, saying why", async () => {
+    const target = new FakeTarget("cloud", 2);
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    const job = (id: string) =>
+      `  ${id}:\n    runs-on: x\n    strategy: { max-parallel: 1, matrix: { n: [1, 2] } }\n    steps: [{run: echo}]\n`;
+    workflow(`on: push\njobs:\n${job("a")}${job("b")}`, "n.yml");
+    settings("defaults: { targets: [cloud] }\nsets:\n  both: [n/a, n/b]\n");
+    // Its own program is read as each entry's command is made: the third one's can't be.
+    const self = [process.execPath, main];
+    const entries = self[Symbol.iterator].bind(self);
+    let made = 0;
+    self[Symbol.iterator] = () => {
+      if (++made === 3) throw new Error("the third broke");
+      return entries();
+    };
+    const ran = towerline(machine({ self }).sys, "run", "--set", "both").then(
+      ({ err }) => err,
+      (error) => (error as Error).message,
+    );
+    await until(() => target.started.length === 2);
+    target.end(named("n/a (1)")?.id as string, passed);
+    await until(() => made === 3);
+    target.end(named("n/b (1)")?.id as string, passed);
+    // The other job's second entry isn't kept waiting behind it.
+    await until(() => target.started.length === 3);
+    expect(target.started[2]?.name).toBe("n/b (2)");
+    target.end(target.started[2]?.id as string, passed);
+    expect(await ran).toContain("the third broke");
+  });
+
   it("are no longer queued once a newer run replaced one of them", async () => {
     agent = startAgent({ dir: home });
     workflow(

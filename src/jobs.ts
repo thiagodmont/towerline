@@ -738,8 +738,12 @@ async function runWorkflowJob(
       // Never passed for not running: it fails, saying where it could have.
       say(`${name}: can't run: none of its targets (${wanted.join(", ")}) runs ${text(runsOnFor(entry))}`);
       how = how.code === 0 ? { ...how, result: "failure", code: RUN_EXIT.failed } : how;
+      // It is never queued: the entries after it don't wait for that.
+      if (i === 0) first.done();
       continue;
     }
+    // Its place in the queue's order, given up however it ends: the jobs after it wait for that.
+    const turn = i === 0 ? first : run.turn();
     const entryEnded = await runEntry(
       {
         job,
@@ -755,9 +759,9 @@ async function runWorkflowJob(
         context,
       },
       run,
-      i === 0 ? first : run.turn(),
+      turn,
       stopped,
-    );
+    ).finally(turn.done);
     const { result, outputs, code, unrun, as } = entryEnded;
     const its = as === undefined ? {} : { as };
     // Canceled, or left the queue: none of its entries after it runs.
