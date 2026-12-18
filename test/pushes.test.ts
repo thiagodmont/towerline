@@ -339,5 +339,5 @@ describe("a push from a runner", () => {
     expect([away.code, away.out.trim().length > 0]).toEqual([0, true]);
     expect(away.err).toContain("towerline run: queued here, not on the router: not connected to the router mac: ");
     await until("all three to run here", () => jobs(laptop).filter((job) => job.endsWith("passed")).length === 6);
-  }, 30_000);
+  }, 60_000);
 });

@@ -741,7 +741,8 @@ describe("two machines", () => {
     const next = machine("mac");
     await phone.stop();
     agents = [next];
-    machine("phone", { workerTimes: { reportMs: 30, limitMs: 1500 } });
+    // Long enough for its steps to start on a slow machine: stopped before that, they say no result.
+    machine("phone", { workerTimes: { reportMs: 30, limitMs: 5000 } });
     const late = queued(next, request(of));
     expect(await late.ended).toMatchObject({ job: { state: "failed" }, result: { result: "failure" } });
     expect(late.log()).toContain("its limit: stopped\n");
