@@ -19,10 +19,12 @@ try {
   process.exit(125);
 }
 
-const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
+// Before the binary starts: a signal that came in between would end this process alone and leave the binary running.
+// (A signal's listener only runs after all of this file did, so `child` is there.)
+for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
 // The terminal sends Ctrl-C to the whole group: the binary has it already, and says how it ended.
 process.on("SIGINT", () => {});
-for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
 child.on("error", (error) => {
   process.stderr.write(`towerline: can't run ${binary}: ${error.message}\n`);
   process.exit(125);
