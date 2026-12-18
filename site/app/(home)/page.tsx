@@ -542,8 +542,9 @@ function Branches() {
                 className="absolute top-1/2 right-10 h-[10px] -translate-y-1/2 md:h-[14px] xl:h-4"
                 style={{
                   left: "var(--line-x)",
+                  // Planned: solid out of the end station, then dashed.
                   background: t.planned
-                    ? "repeating-linear-gradient(90deg, var(--ink) 0 1.5rem, transparent 1.5rem 2.5rem)"
+                    ? "linear-gradient(90deg, var(--ink) 0 2.5rem, transparent 2.5rem), repeating-linear-gradient(90deg, var(--ink) 0 1.5rem, transparent 1.5rem 2.5rem)"
                     : t.color,
                 }}
               />
@@ -560,7 +561,7 @@ function Branches() {
                 </span>
               ) : null}
               {i === TARGETS.length - 1 ? (
-                <span className="absolute top-1/2 left-[var(--line-x)] size-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-[5px] border-ink bg-ink md:size-8" />
+                <span className="absolute top-1/2 left-[var(--line-x)] z-[1] size-7 -translate-x-1/2 -translate-y-1/2 rounded-full border-[5px] border-ink bg-paper md:size-10 md:border-[7px] xl:size-12" />
               ) : null}
             </div>
           </li>
