@@ -1,0 +1,29 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_b7746aae397f0d 14-15
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_b7d89fcec7a79f 493-495,624-626
+site/content/docs/guides/workflow-jobs.mdx
+  s_41ec7ef0ede7ac::t_fc5d17cee13088 67
+src/jobs.ts
+  s_41ec7ef0ede7ac::t_172b631a726fb3 20,372-373,489,517,520,598,604-607,625-631,665,670,674,677,742-864,866-897,921
+src/run.ts
+  s_41ec7ef0ede7ac::t_6881e453fbc219 124,610
+test/jobs.test.ts
+  s_41ec7ef0ede7ac::t_ee94dba6904ad2 283,1033-1128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e2d75c26b539ddf9ab319c29cd409f37e34522c5",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
