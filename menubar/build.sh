@@ -5,7 +5,8 @@
 #   menubar/build.sh               this Mac's architecture, into menubar/.build/towerline-menubar
 #   menubar/build.sh --universal   Apple silicon and Intel in one file (the release's)
 #   menubar/build.sh --check       build, then check it draws the CLI's samples (docs/samples/ls*.json, which a CLI
-#                                  test keeps, and test/*.json) as test/describe.txt says
+#                                  test keeps, and test/*.json) as test/describe.txt says, and knows another helper
+#                                  whose file is gone, as an upgrade leaves the one it replaces
 #
 # OUT=folder puts it elsewhere. It's signed ad hoc, as the CLI is.
 # To try it: TOWERLINE_MENUBAR=menubar/.build/towerline-menubar pnpm start menu
@@ -61,4 +62,22 @@ if [ "${1:-}" = --check ]; then
     exit 1
   fi
   echo "menubar: it draws every sample as test/describe.txt says" >&2
+
+  # A helper that runs (it waits for a file that says nothing), then its file deleted, as Homebrew does.
+  old=$(mktemp -d)
+  mkfifo "$old/nothing"
+  cp "$bin" "$old/towerline-menubar"
+  "$old/towerline-menubar" --describe "$now" "$old/nothing" >/dev/null 2>&1 &
+  pid=$!
+  disown "$pid"
+  trap 'kill "$pid" 2>/dev/null || true; rm -rf "$old"' EXIT
+  for _ in $(seq 1 100); do
+    "$bin" --is-helper "$pid" && break
+    sleep 0.05
+  done
+  "$bin" --is-helper "$pid" || { echo "menubar: it doesn't know a helper that runs" >&2; exit 1; }
+  rm "$old/towerline-menubar"
+  "$bin" --is-helper "$pid" || { echo "menubar: it doesn't know a helper whose file was deleted: an upgrade's icon wouldn't replace the old one" >&2; exit 1; }
+  if "$bin" --is-helper "$$"; then echo "menubar: it takes a shell for a helper" >&2; exit 1; fi
+  echo "menubar: it knows the helper it replaces, its file deleted or not" >&2
 fi
