@@ -490,8 +490,9 @@ no job language of its own. Towerline is the only one that starts them, and rout
   entry is a job of the queue, named `<workflow>/<job>` and its values (`ci/test (macos-latest, 20)`), which waits for
   a slot like any run, then runs `towerline steps` (its steps, here, in the repository's root) as its command: its
   log, signals, cancel and exit code are a run's. A job a needed one didn't pass is skipped, unless its `if:` says
-  otherwise (`always()`, `!cancelled()`); a matrix stops at its first failure unless `fail-fast: false`. It exits with
-  the first failing entry's code, 0 when its job was skipped. A matrix's entries run one after the other.
+  otherwise (`always()`, `!cancelled()`); a matrix's first failure cancels its other entries, unless `fail-fast: false`. It exits with
+  the first failing entry's code, 0 when its job was skipped. A matrix's entries run at the same time, as many as its
+  `max-parallel` says.
 - **Steps**: `run:` steps in order, with their shell as GitHub runs it: none said is `bash -e` (`sh -e` without bash);
   `bash` is `bash --noprofile --norc -eo pipefail`; `sh` is `sh -e`; `python` runs the script with `python` (or
   `python3`); `pwsh` and `powershell` dot-source it; a command with `{0}` gets the script's file there; another shell
@@ -620,6 +621,9 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   - **A newer run that replaces one of its jobs** (`--replace`) ends it: no other is queued, since a job queued later
     would replace the newer run's own. What runs goes on (`--replace=running` stops that too). One limit: an older
     run whose first job still runs isn't told, so a job it queues after may replace the newer run's, waiting.
+  - **A matrix's entries run together too**, as many as `max-parallel` says. With `fail-fast` (the default, as on
+    GitHub), the first that fails cancels the others, running or waiting, through the agent, as `towerline cancel`
+    does; the run's other jobs go on. The job's code is that of its first failing entry, in the matrix's order.
   - A job doesn't say it waits behind its own run's jobs, only behind others'.
 - **`targets` says which provider, `runs-on` which system the job needs**: a `macos-latest` job never goes to a Linux
   cloud. On `local`, `runs-on` stays a notice (› Workflow jobs).
