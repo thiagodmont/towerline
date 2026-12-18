@@ -203,6 +203,8 @@ describe("a push the router took", () => {
     await Bun.sleep(20);
     await stopped.stop();
     expect(stopped.busy).toBe(false);
+    // Stopped, it looks no more: a commit that came just then would be run by an agent that leaves.
+    expect(looks).toBe(2);
     expect(said.pop()).toEndWith("not run: the agent stopped before its commit was on its remote");
     arrive(made);
     const refused = pushes({ start: async () => ({ code: 2, out: "", err: "towerline run: no set `all`\n" }) });

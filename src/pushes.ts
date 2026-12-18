@@ -145,8 +145,11 @@ export class Pushes {
         return false;
       }
     };
-    while (!(await arrived())) {
+    const stopped = () => {
       if (signal.aborted) throw new Error("the agent stopped before its commit was on its remote");
+    };
+    while (!(await arrived())) {
+      stopped();
       if (Date.now() >= until) throw new Error(failed ?? "its commit never reached its remote: the push didn't happen");
       await new Promise<void>((resolve) => {
         const over = () => {
@@ -157,6 +160,7 @@ export class Pushes {
         const timer = setTimeout(over, lookMs);
         signal.addEventListener("abort", over);
       });
+      stopped();
     }
     const ran = await start(
       [
