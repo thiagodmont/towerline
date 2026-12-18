@@ -173,6 +173,8 @@ they decide for the other:
   <command>`, a `run:` job) is refused whatever else it lists, since it runs only where its run is.
 - Going to 0 is a change of slots like another: taken at once, what runs goes on to its end, and it is refused while a
   job waits that only `local` can run.
+- In the foreground, a run's jobs that list `local` still take turns: the machine may get a slot while they wait, and
+  two would then run in one working tree. A background run's (`--detach`) go to their other targets together.
 
 ### Where it is said and set
 
