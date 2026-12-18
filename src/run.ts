@@ -74,11 +74,14 @@ const VALUED = {
   "--set": "set",
 } as const;
 
-/** How a set's jobs say it stops (`Options.stopped`). */
+/** How a job of the project's says it was stopped (`Options.stopped`), and hears that its run was. */
 export interface Stopped {
+  /** It was canceled, or left the queue. */
   yes: boolean;
+  /** It was canceled for a newer run of the same job (`--replace`). */
+  replaced?: boolean;
   /** The stop signal the run heard. */
-  signal?: StopSignal;
+  readonly signal?: StopSignal | undefined;
 }
 
 export interface Options {
@@ -111,10 +114,14 @@ export interface Options {
   /** The most of its project's jobs that run at once on its targets, as its settings say (`targets:`). */
   maxJobs?: Record<string, number>;
   /**
-   * A set's: told when its job is canceled or leaves the queue, however its command then exits, and so the set stops
-   * there. Stopped already (the set heard a stop signal, `signal`), a job isn't queued.
+   * A job of the project's: told when it is canceled or leaves the queue, however its command then exits. Once its run
+   * heard a stop signal (`signal`), it isn't queued.
    */
   stopped?: Stopped;
+  /** The ids of its run's own jobs, each added once queued: it doesn't say it waits behind those. */
+  siblings?: Set<string>;
+  /** Told once its job is in the queue: the run's next job may be queued then, after it. */
+  onQueued?: () => void;
   /**
    * A workflow job's: its recipe, for a target that runs it itself (`JobRequest.steps`), and the file its result goes
    * to when one did (what its step runner writes here).
@@ -280,15 +287,15 @@ export class Background {
   readonly #fd: number | undefined;
   #told = false;
   #lastSaid = "it ended";
-  /** Its job, once queued. */
-  #job: Job | undefined;
-  /** A `--job` run's: its entries come one by one, and the one that failed first is the one said. */
-  #units = false;
-  #failed: Job | undefined;
+  /** Its job, once queued: a command's run. */
+  readonly #own: BackgroundJob;
+  /** A run of the project's jobs: the one that failed (its job, when it was queued), and with what code. */
+  #failed: { job: Job | undefined; code: number } | undefined;
   readonly io: Io;
 
   constructor(ready: string, dir: string) {
     this.#ready = ready;
+    this.#own = this.job();
     const p = paths(dir);
     try {
       ownFolder(p);
@@ -305,35 +312,44 @@ export class Background {
     };
   }
 
-  /** Its job is queued: said to the run that started it. */
+  /** A command's job is queued. */
   queued(job: Job): void {
-    // Queued again, after the agent it was queued with went away: the run that started it heard of the first only.
-    if (this.#job !== undefined) {
-      this.io.err(`towerline run: queued again as ${job.id}, after the agent restarted (it was ${this.#job.id})\n`);
-    } else this.io.err(`towerline run: queued ${title(job)} as ${job.id}\n`);
-    this.#job = job;
-    this.#tell({ id: job.id, title: title(job) });
+    this.#own.queued(job);
   }
 
-  /** The next job of a `--job` run comes: its queueing is its own, not the last one's queued again. */
-  next(): void {
-    this.#units = true;
-    this.#job = undefined;
+  /** One of the jobs it queues, several of them at once: each one's queueing is its own. */
+  job(): BackgroundJob {
+    let last: Job | undefined;
+    return {
+      get queuedAs() {
+        return last;
+      },
+      queued: (job) => {
+        // Queued again, after the agent it was queued with went away: the run that started it heard of the first only.
+        if (last !== undefined) {
+          this.io.err(`towerline run: queued again as ${job.id}, after the agent restarted (it was ${last.id})\n`);
+        } else this.io.err(`towerline run: queued ${title(job)} as ${job.id}\n`);
+        last = job;
+        // The first of them only: the run that started it left then.
+        this.#tell({ id: job.id, title: title(job) });
+      },
+    };
   }
 
-  /** The entry queued last failed: a `--job` run's exit code is its, so the notice names it. */
-  failed(): void {
-    this.#failed ??= this.#job;
+  /** The job of the project's that the notice names, and the code it ended with. */
+  failed(job: BackgroundJob | undefined, code: number): void {
+    this.#failed = { job: job?.queuedAs, code };
   }
 
-  /** Says on the desktop that its job, which was queued, didn't pass: it ended with `code`. */
-  async notify(code: number, sys: System, dir: string, what?: string): Promise<void> {
-    if (code === 0) return;
-    const job = this.#units ? this.#failed : this.#job;
+  /** Says on the desktop that its job, which was queued, didn't pass: it ended with `exit`. */
+  async notify(exit: number, sys: System, dir: string, what?: string): Promise<void> {
+    if (exit === 0) return;
+    const job = what === undefined ? this.#own.queuedAs : this.#failed?.job;
+    const code = this.#failed?.code ?? exit;
     if (job === undefined) {
-      // A `--job` run that failed before an entry did (one it couldn't read, or the queue refused): said by its name.
-      // One canceled or replaced (an entry stopped by SIGTERM, or left the queue on SIGINT) is no failure.
-      if (this.#units && what !== undefined && code !== 128 + signo("SIGTERM") && code !== 128 + signo("SIGINT")) {
+      // A run of the project's jobs that failed before one did (one it couldn't read, or the queue refused): said by
+      // its name. One canceled or replaced (a job stopped by SIGTERM, or left the queue on SIGINT) is no failure.
+      if (what !== undefined && code !== 128 + signo("SIGTERM") && code !== 128 + signo("SIGINT")) {
         await sys.notify("Towerline", `${what} failed (exit ${code}): ${paths(dir).detachedLog} says why`);
       }
       return;
@@ -364,6 +380,13 @@ export class Background {
   close(): void {
     if (this.#fd !== undefined) closeSync(this.#fd);
   }
+}
+
+/** A job a background run queues: told once it is (and again, when the agent it was queued with went away). */
+export interface BackgroundJob {
+  queued(job: Job): void;
+  /** The job it was queued as, last. */
+  readonly queuedAs: Job | undefined;
 }
 
 /**
@@ -492,7 +515,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
   }
   io.out(`${answer.id}\n`);
   io.err(
-    `towerline run: queued ${answer.title} at ${made.commit.slice(0, 12)}: it runs in the background (\`towerline status ${answer.id}\`, \`towerline logs ${answer.id}\`)${more ? `; the rest of ${options.job ?? options.set} is queued after it, as its turn comes` : ""}\n`,
+    `towerline run: queued ${answer.title} at ${made.commit.slice(0, 12)}: it runs in the background (\`towerline status ${answer.id}\`, \`towerline logs ${answer.id}\`)${more ? `; the rest of ${options.job ?? options.set} is queued with it, each job once those it needs ended` : ""}\n`,
   );
   return 0;
 }
@@ -503,7 +526,7 @@ export async function runHere(
   io: Io,
   sys: System,
   dir: string,
-  background?: Background,
+  background?: Pick<BackgroundJob, "queued">,
 ): Promise<number> {
   const { command } = options;
   const program = command[0] as string;
@@ -581,12 +604,16 @@ export async function runHere(
     io.err(`towerline run: stopped (${options.stopped.signal}): not queued\n`);
     return 128 + signo(options.stopped.signal);
   }
-  const queued = background === undefined ? undefined : (job: Job) => background.queued(job);
+  const queued = (job: Job) => {
+    options.siblings?.add(job.id);
+    background?.queued(job);
+    options.onQueued?.();
+  };
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
-  let held = await hold(dir, request, io, sys, queued);
+  let held = await hold(dir, request, io, sys, queued, options.siblings);
   if (held.kind === "lost") {
     io.err(`towerline run: the agent went away (${held.why}): asking again\n`);
-    held = await hold(dir, request, io, sys, queued);
+    held = await hold(dir, request, io, sys, queued, options.siblings);
   }
   switch (held.kind) {
     case "refused":
@@ -606,7 +633,10 @@ export async function runHere(
       return 128 + signo(held.signal);
     case "canceled":
       // As a command stopped by SIGTERM would: it was asked to stop before it started.
-      if (options.stopped) options.stopped.yes = true;
+      if (options.stopped) {
+        options.stopped.yes = true;
+        options.stopped.replaced = held.replacedBy !== undefined;
+      }
       io.err(
         held.replacedBy === undefined
           ? "towerline run: canceled while it waited (`towerline cancel`)\n"
@@ -735,7 +765,14 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Queues the job and waits for its slot, saying who it waits behind. A stop signal while it waits leaves the queue. */
-async function hold(dir: string, request: JobRequest, io: Io, sys: System, queued?: (job: Job) => void): Promise<Held> {
+async function hold(
+  dir: string,
+  request: JobRequest,
+  io: Io,
+  sys: System,
+  queued: (job: Job) => void,
+  siblings: ReadonlySet<string> = new Set(),
+): Promise<Held> {
   const abort = new AbortController();
   let left: StopSignal | undefined;
   const off = sys.onSignal((signal) => {
@@ -771,14 +808,18 @@ async function hold(dir: string, request: JobRequest, io: Io, sys: System, queue
             `towerline run: the agent (Towerline ${await agentVersion(dir)}) doesn't know \`max_jobs\`: this job runs under no limit of its project's (\`towerline agent restart\` once nothing runs or waits)\n`,
           );
         }
-        queued?.(event.job);
+        queued(event.job);
       }
       if (event.event === "queued" || event.event === "waiting") {
-        // Waiting for a lock, it says that: the slots don't matter until it has it.
+        // Waiting for a lock, it says that: the slots don't matter until it has it. Behind its run's own jobs, nothing:
+        // they were all queued together.
+        const others = event.ahead.filter((ahead) => !siblings.has(ahead.id));
         const behind =
           event.lock === undefined
-            ? describe(event.ahead)
-            : `the lock \`${printable(event.lock.name)}\`, behind ${describe([event.lock.by])}`;
+            ? describe(others)
+            : siblings.has(event.lock.by.id)
+              ? ""
+              : `the lock \`${printable(event.lock.name)}\`, behind ${describe([event.lock.by])}`;
         if (behind !== "" && behind !== told) {
           since ??= Date.now();
           io.err(`towerline run: waiting for ${event.lock === undefined ? `a slot, behind ${behind}` : behind}\n`);
@@ -831,7 +872,10 @@ async function followThere(
     for (let next = await held.rest.next(); !next.done; next = await held.rest.next()) {
       const event = next.value;
       if (event.event === "cancel") {
-        if (options.stopped) options.stopped.yes = true;
+        if (options.stopped) {
+          options.stopped.yes = true;
+          options.stopped.replaced = event.replacedBy !== undefined;
+        }
         io.err(
           event.replacedBy === undefined
             ? `towerline run: canceled (\`towerline cancel\`): stopping it on \`${job.target}\`\n`
@@ -904,8 +948,11 @@ async function runHeld(
       for (let next = await held.rest.next(); !next.done; next = await held.rest.next()) {
         if (next.value.event === "cancel" && !cancel.asked) {
           cancel.asked = true;
-          if (stopped) stopped.yes = true;
           const { replacedBy } = next.value;
+          if (stopped) {
+            stopped.yes = true;
+            stopped.replaced = replacedBy !== undefined;
+          }
           io.err(
             replacedBy === undefined
               ? "towerline run: canceled (`towerline cancel`): stopping the command\n"

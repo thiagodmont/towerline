@@ -25,8 +25,8 @@ jobs:
 
 sets:
   pre-push: [checks/check, checks/menubar, site/check, ci/check]
-  # A new commit of main: the same checks, and the website goes out (each job in turn; site/deploy checks the site
-  # itself, so a failed check of the site stops the deploy).
+  # A new commit of main: the same checks, and the website goes out beside them (site/deploy checks the site itself, so
+  # a failed check of the site stops the deploy).
   main: [checks/check, checks/menubar, site/check, ci/check, site/deploy]
 
 # A merge into main happens on GitHub, where no hook sees it: the agent checks main's new commits, and publishes the

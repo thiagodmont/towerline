@@ -30,7 +30,7 @@ A local agent owns one queue for the machine. Each job lists its targets, the pl
 
 ```sh
 towerline run -- pnpm test     # wait for a slot, run it here, exit with its code
-towerline run --set pre-push   # the project's checks, each in turn
+towerline run --set pre-push   # the project's checks, through the queue
 towerline ls                   # what runs and waits
 ```
 

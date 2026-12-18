@@ -59,13 +59,15 @@ A job is named `<workflow>/<job>`: the workflow file's name without `.yml`, then
 ```sh
 towerline run --job ci/test           # test of ci.yml, after the jobs it needs
 towerline run --detach --job ci/test  # the same for HEAD, in the background, in a checkout of HEAD
-towerline run --set pre-push          # the jobs of a set in .towerline/towerline.yml, each in turn
+towerline run --set pre-push          # the jobs of a set in .towerline/towerline.yml
 towerline run --on local --job ci/x   # here this once, whatever its settings' targets
 ```
 
-- **`needs` first.** The jobs it needs run before it, in order, and their outputs are handed on. A job whose needed job didn't pass is skipped, unless its `if:` says otherwise (`always()`, `!cancelled()`).
+- **`needs` first.** A job is queued once the jobs it needs ended, and their outputs are handed on. A job whose needed job didn't pass is skipped, unless its `if:` says otherwise (`always()`, `!cancelled()`).
 - **Each matrix entry is a job of the queue.** It is named with its values, such as `ci/test (macos-latest, 20)`, waits for a slot like any run, then runs its steps. A matrix stops at its first failure unless `fail-fast: false`.
-- **One at a time.** The queue decides what runs together.
+- **The rest at the same time.** Jobs that don't need each other are queued together, and each goes to the first of its targets with room: your machine's slots and the clouds at once.
+- **In your terminal, your machine's jobs take turns.** They share your working tree. With `--detach`, each has a checkout of its own, and they run together.
+- **Canceling one** (`towerline cancel`) stops that job and those that need it. Ctrl-C stops them all.
 - **Exit code.** The first failing entry's code, or 0 when the job was skipped.
 
 With `--detach`, the plan is checked against the commit's own workflows and settings (read with git, not your working tree), and each entry runs in a checkout of the commit, as in [Push first, check after](/docs/guides/push-first).
@@ -153,7 +155,7 @@ sets:
 - **`env`** adds variables your machine needs. **`skip`** leaves steps out without changing the workflow. **`sudo: true`** lets steps run `sudo` (refused here by default, allowed on the cloud targets).
 - **`weight`** and **`locks`**: see [Slots, weights and locks](/docs/guides/slots-and-locks). **`targets`** and **`on:`** (settings for one target only): see [Targets and routing](/docs/targets).
 - **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own. It runs with `sh -c` in the repository's root, with its `env` and `TOWERLINE=1`.
-- **Sets** run each job in turn, a job several of them need once, and go on after a failure. The run exits with the first failure's code.
+- **Sets** run their jobs at the same time where there is room, a job several of them need once, and go on after a failure. The run exits with the code of the first job in the set's order that failed. A set's order doesn't make one job wait for another: use `needs` in a workflow, or a [lock](/docs/guides/slots-and-locks) when two must not overlap.
 - **Checked against the workflows.** A name that names no job (and has no `run:`), a step to skip that isn't there, or a key Towerline doesn't know is an error that names it, and every run refuses until you fix it. Renaming a job or a step can't silently drop its settings.
 
 Every key is in the [towerline.yml reference](/docs/reference/towerline-yml).

@@ -111,7 +111,7 @@ Run it once by hand to see it pass:
 towerline run --set pre-push
 ```
 
-Each job goes through the queue in turn. The rest still run after one fails, and the run exits with the first failure's code.
+Each job goes through the queue. In your terminal, the jobs that run on your machine take turns, since they share your working tree; with `--detach`, as the hook below does, they run at the same time where there is room. The rest still run after one fails, and the run exits with the code of the first job in the set's order that failed.
 
 </Step>
 

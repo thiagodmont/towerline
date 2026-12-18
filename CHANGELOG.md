@@ -4,8 +4,17 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## 0.15.0
 
-This machine's settings without looking for their file: a command, and a page of the dashboard.
+A push's jobs run at the same time, on every target with room; and this machine's settings without looking for their
+file: a command, and a page of the dashboard.
 
+- **A run's jobs no longer wait for each other.** `towerline run --set` and `--job` queue each job as soon as those it
+  `needs` ended, and each goes to the first of its targets with room: this machine's slots and the clouds at once. A
+  set's order is now only the order its jobs are queued in. Where one must not overlap another, name a lock both use,
+  or make it a workflow's job with `needs`.
+- In the foreground (no `--detach`), jobs that may run on this machine still take turns, since they share the working
+  tree; those that run elsewhere run beside them.
+- `towerline cancel` on one of a run's jobs stops that job and those that need it; the rest of the run goes on (it
+  stopped there before). Its messages name the job they are about when the run has several.
 - `towerline config` says this machine's settings (its slots, its cloud targets, the variables its providers' keys are
   in) and what the agent runs with; `towerline config set slots 3` changes one, `towerline config unset slots` puts it
   back to its default. `--json` for scripts. A change is checked first, and `config.json` is written whole or not at all.

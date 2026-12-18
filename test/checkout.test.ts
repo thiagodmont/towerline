@@ -89,6 +89,22 @@ describe("a project's checkouts", () => {
     two.release();
   });
 
+  it("give jobs that start together one each, and make no more than they need", async () => {
+    const sha = await commit("a", "1");
+    const of = { checkouts, project: "web", repo, commit: sha };
+    const together = async () => {
+      const held = await Promise.all([lease(of, git), lease(of, git)]);
+      for (const one of held) one.release();
+      return held.map((one) => one.path.split("/").at(-1)).sort();
+    };
+    expect(await together()).toEqual(["1", "2"]);
+    // Both free now: each takes one of them.
+    expect(await together()).toEqual(["1", "2"]);
+    // One that can't be had keeps none from the next.
+    await expect(lease({ ...of, commit: "0".repeat(40) }, git)).rejects.toThrow("couldn't check out");
+    (await lease(of, git)).release();
+  });
+
   it("give each job its own while others hold theirs, and prefer a free one already at the commit", async () => {
     const first = await commit("a", "1");
     const second = await commit("a", "2");
