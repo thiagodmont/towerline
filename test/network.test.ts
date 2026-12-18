@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -20,7 +20,7 @@ import {
   machinesText,
   parseAbout,
 } from "../src/machines.ts";
-import { networkText, ownAddress } from "../src/network.ts";
+import { Network, networkText, ownAddress } from "../src/network.ts";
 import { machinesPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { realSystem } from "../src/system.ts";
@@ -345,7 +345,7 @@ describe("a runner whose environment turns certificates' checks off", () => {
       script,
       `import { Link } from ${JSON.stringify(join(import.meta.dir, "..", "src", "link.ts"))};
        const said = Promise.withResolvers();
-       const link = new Link({ router: ${JSON.stringify(kept)}, about: () => (${JSON.stringify(about)}), say: said.resolve });
+       const link = new Link({ router: ${JSON.stringify(kept)}, about: () => (${JSON.stringify(about)}), say: said.resolve, work: { ask: () => ({ free: 1, jobs: [] }), take() {} } });
        console.log(await said.promise);
        await link.stop();`,
     );
@@ -460,6 +460,35 @@ describe("two machines", () => {
   });
 });
 
+describe("a runner that leaves its router", () => {
+  it("is busy, and isn't stopped, until what it ran for it has ended there", async () => {
+    const p = paths(join(root, "runner"));
+    mkdirSync(p.dir, { recursive: true });
+    const address = "https://127.0.0.1:1";
+    writeFileSync(p.router, JSON.stringify({ address, name: "mac", cert: "c", key: "k" }));
+    const told = Promise.withResolvers<void>();
+    const network = new Network({
+      paths: p,
+      name: "phone",
+      about: () => about,
+      say: () => {},
+      work: { next: async () => undefined, report: () => ({}) as never, bundle: () => undefined, removed: () => {} },
+      free: () => 1,
+      worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: () => told.promise }),
+    });
+    await network.follow({ router: address });
+    expect(network.busy).toBe(false);
+    const left = network.follow({});
+    expect(network.busy).toBe(true);
+    const stopped = network.stop().then(() => "stopped");
+    expect(await Promise.race([stopped, Bun.sleep(50).then(() => "waits")])).toBe("waits");
+    told.resolve();
+    expect(await stopped).toBe("stopped");
+    await left;
+    expect(network.busy).toBe(false);
+  });
+});
+
 describe("a router's address", () => {
   it("isn't needed for the rest: one taken is said, and tried again", async () => {
     const taken = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
@@ -498,13 +527,40 @@ describe("a router's address", () => {
     expect(await status("/runner/v1/next", { about: {} })).toBe(400);
     expect(await status("/runner/v1/join", {}, null)).toBe(401);
     expect(await status("/runner/v1/join", { code: "0".repeat(32), about: {} }, null)).toBe(400);
-    expect(await status("/runner/v1/next", { about, wait: false })).toBe(200);
+    expect(await status("/runner/v1/next", { about, free: 1, jobs: [], wait: false })).toBe(200);
+    expect(await status("/runner/v1/next", { about, wait: false })).toBe(400);
     await expect(fetch(`http://${address}/runner/v1/next`)).rejects.toThrow();
     // Removed while its ask waits: it isn't answered as one of the machines.
-    const waiting = ask("/runner/v1/next", { about });
+    const waiting = ask("/runner/v1/next", { about, free: 1, jobs: [] });
     await Bun.sleep(20);
     await towerline("mac", "machines", "remove", "phone");
     expect((await waiting).status).toBe(401);
+  });
+
+  it("hears nothing of a machine removed while what it says comes", async () => {
+    const { address, line } = await router();
+    const { key, cert } = await joinRouter(line, about);
+    const removed = Promise.withResolvers<void>();
+    const body = new ReadableStream({
+      async start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"at": 0, '));
+        await removed.promise;
+        controller.enqueue(new TextEncoder().encode('"log": ""}'));
+        controller.close();
+      },
+    });
+    const said = fetch(`https://${address}/runner/v1/jobs/j1/report`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+      body,
+      tls: { ca: cert, checkServerIdentity: () => undefined },
+    });
+    await Bun.sleep(50);
+    await towerline("mac", "machines", "remove", "phone");
+    // Its name is another machine's now.
+    await joinRouter(await added("phone"), about);
+    removed.resolve();
+    expect((await said).status).toBe(401);
   });
 
   it("says it failed, and no more, when it can't keep a machine", async () => {

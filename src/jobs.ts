@@ -28,6 +28,7 @@ import {
   type KnownTarget,
   keysHere,
   LOCAL,
+  MACHINE,
   placementProblem,
   roomNotes,
   routingProblems,
@@ -1058,6 +1059,7 @@ async function knownTargets(sys: System): Promise<KnownTarget[]> {
     config === undefined
       ? { name: LOCAL }
       : { name: LOCAL, slots: config.slots, ...(config.slots === 0 ? { unavailable: NO_SLOTS } : {}) },
+    ...(config?.listen === undefined ? [] : [{ name: MACHINE }]),
     ...cloud,
   ];
 }

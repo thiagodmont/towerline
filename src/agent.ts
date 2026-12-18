@@ -2,6 +2,9 @@ import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { type AgentInfo, API, type Event, type Leaving, parseEnd, parseRequest, parseStop } from "./api.ts";
+import { mirrorCommits } from "./boxes.ts";
+import { gitWith } from "./checkout.ts";
+import { selfCommand } from "./client.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
@@ -9,6 +12,7 @@ import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
 import { ownLogs, pruneLogs } from "./logs.ts";
+import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { Network } from "./network.ts";
@@ -16,11 +20,13 @@ import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
 import { roleOf } from "./role.ts";
+import { LOCAL, MACHINE } from "./routing.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 import { lsView } from "./views.ts";
 import { WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
+import { clearRuns, Worker, type WorkerOptions } from "./worker.ts";
 
 /** How long a stopping agent waits for the pull request lookups still going. */
 const LOOKUP_GRACE_MS = 2000;
@@ -71,6 +77,12 @@ export interface AgentOptions {
   branches?: Pick<WatcherOptions, "self" | "env" | "git" | "start"> & { everyMs?: number };
   /** This machine's name in the list of machines (its host's, by default), and its times, for tests. */
   network?: { name?: string; holdMs?: number; retryMs?: number; listenAgainMs?: number };
+  /** How to start Towerline again (`selfCommand`), and its environment: for the jobs it runs for its router. */
+  self?: readonly string[];
+  env?: Readonly<Record<string, string | undefined>>;
+  /** The times of the jobs on other machines, for tests: as their router gives them, and as their runner runs them. */
+  machineTimes?: Pick<MachineTargetOptions, "pushWaitMs" | "pushPollMs" | "takeMs" | "noTakerMs" | "lostMs">;
+  workerTimes?: Pick<WorkerOptions, "reportMs" | "aloneMs" | "limitMs" | "graceMs" | "freeBytes">;
 }
 
 /**
@@ -181,6 +193,10 @@ export function startAgent({
   checkTargetsMs,
   branches,
   network: { name = machineName(hostname()), ...networkTimes } = {},
+  self = selfCommand(),
+  env = process.env,
+  machineTimes = {},
+  workerTimes = {},
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -206,11 +222,35 @@ export function startAgent({
     store = new Store(p.state);
     // How busy the machine is, kept for the jobs that wait: read from here, on a timer once the start can't fail.
     const load = new MachineLoad();
-    const queue = new Queue(store, {
+    const say = (line: string) => console.error(`towerline agent: ${line}`);
+    // The other machines that run its jobs: there while this one listens for them (`network`, below).
+    const others: MachineTarget = new MachineTarget({
+      machines: () => network.machines(),
+      listening: () => network.listening(),
+      ahead: (job) => {
+        const all = queue.list("queued", "running");
+        const before = all.slice(
+          0,
+          Math.max(
+            0,
+            all.findIndex((other) => other.id === job.id),
+          ),
+        );
+        return before.filter((other) => other.state === "queued" && other.targets.includes(MACHINE));
+      },
+      commits: mirrorCommits(p.mirrors, gitWith(env)),
+      version: VERSION,
+      onRoom: () => queue.look(),
+      onEnd: (id) =>
+        void queue.ended(id).catch((error: unknown) => say(`couldn't keep the end of job \`${id}\`: ${String(error)}`)),
+      say,
+      ...machineTimes,
+    });
+    const queue: Queue = new Queue(store, {
       slots: config.slots,
       load: (from, to) => load.mean(from, to),
       ...(logs === undefined ? {} : { logs }),
-      ...(targets === undefined ? {} : { targets }),
+      targets: [others, ...(targets ?? [])],
       ...(followMs === undefined ? {} : { followMs }),
       ...(checkTargetsMs === undefined ? {} : { checkMs: checkTargetsMs }),
     });
@@ -223,7 +263,52 @@ export function startAgent({
           console.error(`towerline agent: couldn't cancel job \`${id}\`: ${String(error)}`);
         }),
     });
-    store.onChange = (job) => reporter.changed(job);
+    store.onChange = (job) => {
+      reporter.changed(job);
+      // Its router hears what it runs, and how many slots are free, as that changes: once this change is over.
+      queueMicrotask(() => network.changed());
+    };
+    let routed = config.router;
+    let leaving: (Leaving & Left) | undefined;
+    let stopping = false;
+    // The other machines: those that run its jobs, or the router it runs jobs for.
+    const network: Network = new Network({
+      paths: p,
+      name,
+      about: () => {
+        const running = queue.list("running").filter((job) => job.target === queue.local.name);
+        return aboutNow({
+          slots: queue.local.slots,
+          used: running.reduce((used, job) => used + job.weight, 0),
+          running: running.map(({ project, name }) => ({ project, name })),
+        });
+      },
+      say,
+      work: others,
+      free: ({ weight, weightOver }) => {
+        // It stops once nothing runs: no room, whatever of its router's ends.
+        if (stopping || leaving !== undefined) return -weight;
+        const here = queue
+          .list("queued", "running")
+          .filter((job) => (job.target === null ? job.targets.includes(LOCAL) : job.target === LOCAL));
+        return queue.local.slots - here.reduce((sum, job) => sum + job.weight, 0) - weightOver;
+      },
+      worker: (router, name) =>
+        new Worker({
+          runs: p.runs,
+          dir: p.dir,
+          queue,
+          self,
+          env,
+          name,
+          router,
+          say,
+          onIdle: () => network.changed(),
+          ...workerTimes,
+        }),
+      ...networkTimes,
+    });
+    clearRuns(p.runs, say);
     const abandoned = queue.recover();
     reporter.sweep();
     // The jobs that ended too long ago, now and once a day: an agent of launchd's runs for weeks.
@@ -241,8 +326,6 @@ export function startAgent({
     const startedAt = Date.now();
     let { slotsFrom } = config;
     const streams = new Set<() => void>();
-    let stopping = false;
-    let leaving: (Leaving & Left) | undefined;
     let leave!: (left: Left) => void;
     const left = new Promise<Left>((resolve) => {
       leave = resolve;
@@ -253,7 +336,7 @@ export function startAgent({
     // The program an upgrade restarts into, as it was when the upgrade was seen.
     let upgradeSeen: string | undefined;
     const goIfEmpty = () => {
-      if (leaving === undefined || stopping || !queue.empty()) return;
+      if (leaving === undefined || stopping || network.busy || !queue.empty()) return;
       // Changed again since (the watcher hasn't looked yet): not into what may not run. The next look decides.
       if (leaving.why === "upgrade" && watch !== undefined && identity(watch.program) !== upgradeSeen) return;
       stopping = true;
@@ -265,6 +348,7 @@ export function startAgent({
       // but a later one replaces an earlier.
       if (leaving === undefined || how.why === "asked" || leaving.why === "upgrade") leaving = how;
       check ??= setInterval(goIfEmpty, checkMs);
+      network.changed();
       goIfEmpty();
     };
     // An upgrade there is restarted into; one that no longer runs, or is this version again, isn't: the agent stays.
@@ -276,25 +360,11 @@ export function startAgent({
         leaving = undefined;
         clearInterval(check);
         check = undefined;
+        // It has room again.
+        network.changed();
       }
     };
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
-    // The other machines: those that run its jobs, or the router it runs jobs for.
-    const network = new Network({
-      paths: p,
-      name,
-      about: () => {
-        const running = queue.list("running").filter((job) => job.target === queue.local.name);
-        return aboutNow({
-          slots: queue.local.slots,
-          used: running.reduce((used, job) => used + job.weight, 0),
-          running: running.map(({ project, name }) => ({ project, name })),
-        });
-      },
-      say: (line) => console.error(`towerline agent: ${line}`),
-      ...networkTimes,
-    });
-    let routed = config.router;
     const info = (): AgentInfo => {
       // Only those that run and wait: not every job kept (60 days of them).
       const jobs = queue.list("queued", "running");
@@ -340,6 +410,7 @@ export function startAgent({
       if (slotsAsked) {
         slotsFrom = next.slotsFrom;
         queue.resize(next.slots);
+        network.changed();
       }
       await network.follow(next, (change as { router?: unknown }).router !== undefined);
       return configView(p, info());
@@ -559,7 +630,7 @@ interface Context {
 export const KEEP_MS = 60 * 24 * 3600_000;
 const PRUNE_EVERY_MS = 24 * 3600_000;
 
-const MACHINE = /^\/v1\/machines\/([^/]+)\/remove$/;
+const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
@@ -596,7 +667,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       return json(409, { error: (error as Error).message });
     }
   }
-  const machine = MACHINE.exec(path);
+  const machine = REMOVE.exec(path);
   if (machine !== null) {
     if (method !== "POST") return notAllowed("POST");
     const name = decodeURIComponent(machine[1] as string);

@@ -1,7 +1,8 @@
 import { networkInterfaces } from "node:os";
 import { type Certificate, keptCertificate } from "./certificate.ts";
-import { Link, lineOf, readRouter } from "./link.ts";
-import { type About, Machines, type MachinesView, viewOf } from "./machines.ts";
+import { Link, lineOf, type RouterFile, readRouter, routerSide } from "./link.ts";
+import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
+import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
 import type { Paths } from "./paths.ts";
 import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
@@ -18,6 +19,16 @@ export interface NetworkStatus {
 export interface NetworkConfig {
   listen?: string;
   router?: string;
+}
+
+/** A runner's jobs, for as long as it has one router (`Worker`). */
+export interface RunnerWork {
+  readonly jobs: Ask["jobs"];
+  /** What all of them weigh, and those that have left this machine's queue: their end isn't told yet. */
+  readonly weight: number;
+  readonly weightOver: number;
+  take(job: GivenJob): void;
+  stop(): Promise<void>;
 }
 
 /** The port of an address that says none. */
@@ -47,28 +58,41 @@ export class Network {
   readonly #about: () => About;
   readonly #say: (line: string) => void;
   readonly #options: { holdMs?: number; retryMs?: number; listenAgainMs: number };
+  /** The router's jobs its runners run. */
+  readonly #work: RunnersWork & { removed(name: string): void };
+  /** This machine's slots that no job uses or waits for, its router's included (`Ask.free`). */
+  readonly #free: (worker: RunnerWork) => number;
+  readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
   #config: NetworkConfig = {};
   #machines: Machines | undefined;
   #certificate: Certificate | undefined;
   #server: RunnersServer | undefined;
   #listenWhy: string | undefined;
   #again: ReturnType<typeof setTimeout> | undefined;
-  #link: Link | undefined;
+  #link: { link: Link; worker: RunnerWork } | undefined;
+  /** The routers it is leaving: what ran for them is being stopped, and said so. */
+  readonly #unlinking = new Set<Promise<void>>();
 
   constructor(options: {
     paths: Paths;
     name: string;
     about: () => About;
     say: (line: string) => void;
+    work: RunnersWork & { removed(name: string): void };
+    free: (worker: RunnerWork) => number;
+    worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
   }) {
-    const { paths, name, about, say, listenAgainMs = 30_000, ...rest } = options;
+    const { paths, name, about, say, work, free, worker, listenAgainMs = 30_000, ...rest } = options;
     this.#p = paths;
     this.#name = name;
     this.#about = about;
     this.#say = say;
+    this.#work = work;
+    this.#free = free;
+    this.#worker = worker;
     this.#options = { ...rest, listenAgainMs };
   }
 
@@ -81,20 +105,59 @@ export class Network {
       if (listen !== undefined) this.#listen(listen);
     }
     if (before.router !== router || again) {
-      const link = this.#link;
-      this.#link = undefined;
-      await link?.stop();
+      await this.#unlink();
       const kept = readRouter(this.#p.router);
-      if (router !== undefined && kept?.address === router) {
-        const { retryMs } = this.#options;
-        this.#link = new Link({
-          router: kept,
-          about: this.#about,
-          say: this.#say,
-          ...(retryMs === undefined ? {} : { retryMs }),
-        });
-      }
+      if (router !== undefined && kept?.address === router) this.#connect(kept);
     }
+  }
+
+  /** Connects to the router, whose jobs run here from now. */
+  #connect(router: RouterFile): void {
+    const { retryMs } = this.#options;
+    const worker = this.#worker(routerSide(router), () => router.name);
+    const link = new Link({
+      router,
+      about: this.#about,
+      say: this.#say,
+      work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
+      ...(retryMs === undefined ? {} : { retryMs }),
+    });
+    this.#link = { link, worker };
+  }
+
+  /** Leaves the router: it is asked for nothing more, then what runs for it is stopped, and said so. */
+  async #unlink(): Promise<void> {
+    const joined = this.#link;
+    this.#link = undefined;
+    if (joined !== undefined) {
+      const left = joined.link
+        .stop()
+        .then(() => joined.worker.stop())
+        .finally(() => this.#unlinking.delete(left));
+      this.#unlinking.add(left);
+    }
+    await Promise.all(this.#unlinking);
+  }
+
+  /** What this machine runs changed: its router is told at once. */
+  changed(): void {
+    this.#link?.link.changed();
+  }
+
+  /** Whether it has a job of its router's, until the router has its end, or is leaving a router. */
+  get busy(): boolean {
+    return this.#unlinking.size > 0 || (this.#link?.worker.jobs.length ?? 0) > 0;
+  }
+
+  /** Whether it listens for other machines, and why it can't now. */
+  listening(): { on: boolean; why?: string | undefined } {
+    return { on: this.#config.listen !== undefined, why: this.#listenWhy };
+  }
+
+  /** The machines this router knows. */
+  machines(): MachineView[] {
+    this.#machines ??= new Machines(this.#p.machines);
+    return this.#machines.views();
   }
 
   #listen(address: string): void {
@@ -108,6 +171,7 @@ export class Network {
         port,
         certificate: this.#certificate,
         machines: this.#machines,
+        work: this.#work,
         router: () => ({ name: this.#name, about: this.#about() }),
         ...(holdMs === undefined ? {} : { holdMs }),
       });
@@ -132,7 +196,7 @@ export class Network {
 
   status(): NetworkStatus {
     const { listen, router } = this.#config;
-    const link = this.#link?.state;
+    const link = this.#link?.link.state;
     return {
       ...(listen === undefined
         ? {}
@@ -166,10 +230,9 @@ export class Network {
     );
     if (router === undefined) {
       // Those it knows are listed even while it listens nowhere.
-      this.#machines ??= new Machines(this.#p.machines);
-      return { schema: 1, machines: [here, ...this.#machines.views()] };
+      return { schema: 1, machines: [here, ...this.machines()] };
     }
-    const link = this.#link?.state;
+    const link = this.#link?.link.state;
     const said = link?.router;
     const its = viewOf(
       said?.name ?? router,
@@ -200,14 +263,16 @@ export class Network {
     return { line: lineOf(`https://${reach}:${port}`, this.#certificate.fingerprint, code), until };
   }
 
-  /** Forgets a machine: its key opens nothing more. */
+  /** Forgets a machine: its key opens nothing more, and what it runs is lost. */
   remove(name: string): boolean {
-    this.#machines ??= new Machines(this.#p.machines);
-    return this.#machines.remove(name);
+    const known = this.machines().find((m) => m.name.toLowerCase() === name.toLowerCase());
+    const removed = this.#machines?.remove(name) === true;
+    if (known !== undefined) this.#work.removed(known.name);
+    return removed;
   }
 
   async stop(): Promise<void> {
-    await Promise.all([this.#unlisten(), this.#link?.stop()]);
+    await Promise.all([this.#unlisten(), this.#unlink()]);
   }
 }
 

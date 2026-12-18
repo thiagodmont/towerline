@@ -14,7 +14,7 @@ The file never holds steps, `needs`, a matrix or expressions: those stay in the 
     defaults: { type: "mapping", description: "Settings every job gets, under its own: targets, weight, env, sudo, locks, on." },
     jobs: { type: "mapping", description: "Settings for one job, keyed <workflow>/<job>. A key with run: is a one-command job." },
     sets: { type: "mapping", description: "Named lists of jobs run together: towerline run --set <name>. Since 0.8.0." },
-    targets: { type: "mapping", description: "Per cloud target, the project's settings: max_jobs. Since 0.12.0." },
+    targets: { type: "mapping", description: "Per target other than local, the project's settings: max_jobs. Since 0.12.0." },
     watch: { type: "mapping", description: "Branches of origin the agent checks, each with the set a new commit there runs. Since 0.11.0." },
     actions: { type: "mapping", description: "The project's own action table: an action's name, then skip or tool <program>. Since 0.8.0." },
     pull_requests: { type: '"forks" | "all"', description: "Which pull requests GitHub's machines run the jobs of, when the dispatcher has the pull_request trigger. Since 0.9.0.", default: '"forks"' },
@@ -33,7 +33,7 @@ Applies to every job, under the job's own settings.
     targets: { type: "string[]", description: "The targets a job may run on, in the order it prefers them. At least one, each once.", default: "[local]" },
     weight: { type: "integer", description: "How much of a target a job takes (on local, its slots). At least 1.", default: "1" },
     env: { type: "mapping", description: "Variables a job's steps or command get. Values are strings, numbers or true/false." },
-    sudo: { type: "boolean", description: "Whether steps may run sudo.", default: "false on local, true on every other target" },
+    sudo: { type: "boolean", description: "Whether steps may run sudo.", default: "false on local and machine, true on the cloud targets" },
     locks: { type: "string[]", description: "Locks every job holds while it runs, added to its own and the run's --lock.", default: "[]" },
     on: { type: "mapping", description: "Per target, what applies there only: env and sudo. Each target must be one a job runs on." },
   }}
@@ -49,7 +49,7 @@ Keyed by the job's name as `towerline run --job` takes it: `<workflow>/<job>` fo
     weight: { type: "integer", description: "How much of a target it takes. towerline run --weight overrides it once.", default: "defaults' weight, else 1" },
     env: { type: "mapping", description: "Variables over the workflow's, the job's and the step's, and over defaults' env." },
     skip: { type: "string[]", description: "Steps left out, by their id or name. Not for a run: job." },
-    sudo: { type: "boolean", description: "Whether its steps may run sudo. Not for a run: job.", default: "defaults' sudo, else false on local, true elsewhere" },
+    sudo: { type: "boolean", description: "Whether its steps may run sudo. Not for a run: job.", default: "defaults' sudo, else false on local and machine, true elsewhere" },
     locks: { type: "string[]", description: "What it needs alone: it starts only when no running job holds any of these. With defaults', 16 at most." },
     run: { type: "string", description: "Makes this a one-command job: sh -c the command, in the repository's root, with its env and TOWERLINE=1. Runs on local only." },
     on: { type: "mapping", description: "Per target, what applies there only: env, skip, sudo. Each target must be one of the job's targets." },
@@ -68,7 +68,7 @@ On the target that runs it, as its steps start:
 | `weight` | The job's, else `defaults`', else `1`. `--weight` replaces it for one run. |
 | `env` | `defaults.env`, then `defaults.on.<target>.env`, then the job's `env`, then the job's `on.<target>.env`: each later one wins. |
 | `skip` | The job's `skip` plus its `on.<target>.skip`. |
-| `sudo` | The first set of: the job's `on.<target>.sudo`, the job's `sudo`, `defaults.on.<target>.sudo`, `defaults.sudo`. Else `false` on `local`, `true` elsewhere (each cloud target gives a job a fresh machine). |
+| `sudo` | The first set of: the job's `on.<target>.sudo`, the job's `sudo`, `defaults.on.<target>.sudo`, `defaults.sudo`. Else `false` on `local` and `machine`, `true` elsewhere (each cloud target gives a job a fresh machine). |
 | `locks` | `defaults`' plus the job's plus the run's `--lock`, each once. |
 
 `targets`, `weight` and `locks` decide where a job is queued, before its target is known, so they can't go under `on:`.
@@ -87,7 +87,7 @@ A set's name maps to a list of jobs, which `towerline run --set <name>` queues t
 
 ## targets
 
-Per cloud target, the project's settings. `local` takes none here: this machine's room is `slots` in [config.json](/docs/reference/config-json).
+Per target other than local, the project's settings. `local` takes none here: this machine's room is `slots` in [config.json](/docs/reference/config-json).
 
 <TypeTable
   type={{

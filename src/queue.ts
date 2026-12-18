@@ -59,7 +59,7 @@ export class Queue {
   readonly #departing = new Set<string>();
   readonly #onError: (error: unknown) => void;
   /** The jobs being started on a target that runs them itself: running already, holding their room meanwhile. */
-  readonly #dispatching = new Set<string>();
+  readonly #dispatching = new Map<string, Promise<void>>();
   /** The jobs whose end the queue is keeping (their log, then their state): each is ended once. */
   readonly #finishing = new Set<string>();
   /** Why each job a target couldn't start didn't, until its end is kept. */
@@ -221,9 +221,14 @@ export class Queue {
     }
   }
 
+  /** The targets it has now: one this machine's settings turn off is as if it weren't there. */
+  #on(): Target[] {
+    return this.#targets.filter((t) => t.off?.() !== true);
+  }
+
   /** Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. */
   targets(): KnownTarget[] {
-    return this.#targets.map((t) => {
+    return this.#on().map((t) => {
       const unavailable = t.unavailable?.();
       return {
         name: t.name,
@@ -258,6 +263,20 @@ export class Queue {
     this.#schedule();
   }
 
+  /** A target has room it hadn't: a job that waits for it may start. */
+  look(): void {
+    this.#schedule();
+  }
+
+  /** A target says a job of its own ended: it is asked how at once, not at its next turn. */
+  async ended(id: string): Promise<void> {
+    // It may end before its start is kept.
+    await this.#dispatching.get(id);
+    const job = this.#store.get(id);
+    const target = this.#targets.find((t) => t.name === job?.target);
+    if (!this.#closed && job?.state === "running" && target?.runsJobs === true) await this.#ask(target, job);
+  }
+
   /** Why the queue won't take `request`, or nothing. */
   check(request: JobRequest): string | undefined {
     const here = this.#here(request);
@@ -269,7 +288,7 @@ export class Queue {
    * skipped while another remains. Why none remains, when none does.
    */
   #here(request: JobRequest): JobRequest | string {
-    const names = this.#targets.map((t) => t.name);
+    const names = this.#on().map((t) => t.name);
     const none = noTargetHere(request.name, request.targets, names);
     if (none !== undefined) return none;
     const { targets, skipped } = targetsHere(request.targets, names);
@@ -567,7 +586,7 @@ export class Queue {
   /** Starts the jobs the scheduler gives a target now. Says whether one couldn't start, leaving room. */
   async #startDue(): Promise<boolean> {
     let freed = false;
-    for (const start of schedule(this.#store.list("queued", "running"), this.#targets)) {
+    for (const start of schedule(this.#store.list("queued", "running"), this.#on())) {
       const job = this.#store.get(start.job);
       const target = this.#targets.find((t) => t.name === start.target);
       if (job?.state !== "queued" || target === undefined) continue;
@@ -627,12 +646,12 @@ export class Queue {
       this.#load?.(job.createdAt, Date.now()) ?? null,
     );
     this.#told.delete(job.id);
-    this.#dispatching.add(job.id);
     // Followed from now: an end its start couldn't keep is kept again by the next poll.
     this.#startFollowing();
-    void this.#dispatch(target, running)
+    const dispatched = this.#dispatch(target, running)
       .catch(this.#onError)
       .finally(() => this.#dispatching.delete(job.id));
+    this.#dispatching.set(job.id, dispatched);
   }
 
   /**
@@ -666,7 +685,8 @@ export class Queue {
     if (started.log !== null) {
       // What `towerline logs` shows until it ends: where it runs. Its log there is added then.
       const where = remote.url === undefined ? "" : `: ${remote.url}`;
-      this.#write(started, `towerline: it runs on \`${target.name}\`${where}; its log comes here when it ends\n`);
+      const log = target.liveLog === true ? "" : "; its log comes here when it ends";
+      this.#write(started, `towerline: it runs on \`${target.name}\`${where}${log}\n`);
     }
     if (this.#canceling.has(job.id)) await this.#stopThere(target, started);
     this.#listeners.get(job.id)?.({ event: "started", job: started, remote: true });
@@ -779,6 +799,7 @@ export class Queue {
       this.#unanswered.delete(job.id);
       this.#unstopped.delete(job.id);
       this.#unstarted.delete(job.id);
+      target.kept?.(job);
       this.#listeners.get(job.id)?.({
         event: "ended",
         job: ended,

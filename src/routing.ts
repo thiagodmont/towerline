@@ -73,6 +73,9 @@ export const INSTABOX = "instabox";
 /** Boat's boxes (TOW-34). */
 export const BOAT = "boat";
 
+/** The user's other machines, those that run jobs for this one (TOW-41): there while this one listens for them. */
+export const MACHINE = "machine";
+
 /** The variable each provider's key is in, by name. */
 export type KeyVars = Readonly<Record<string, string>>;
 
@@ -82,8 +85,11 @@ export type KeyVars = Readonly<Record<string, string>>;
  */
 export const KEY_VARS: KeyVars = Object.freeze({ [INSTABOX]: "CI_INSTABOX_KEY", [BOAT]: "CI_BOAT_KEY" });
 
-/** The targets Towerline has: this machine, and the cloud targets a machine may turn on (`src/targets.ts`). */
-export const TARGET_NAMES: readonly string[] = Object.freeze([LOCAL, GITHUB, INSTABOX, BOAT]);
+/** The cloud targets a machine may turn on (`src/targets.ts`). */
+export const CLOUD_NAMES: readonly string[] = Object.freeze([GITHUB, INSTABOX, BOAT]);
+
+/** The targets Towerline has: this machine, the user's others, and the cloud targets. */
+export const TARGET_NAMES: readonly string[] = Object.freeze([LOCAL, MACHINE, ...CLOUD_NAMES]);
 
 /**
  * A job's targets on an agent: those it has, and a name Towerline has no target of (a typo, which is refused as one).
@@ -102,8 +108,12 @@ export function targetsHere(
 export function noTargetHere(key: string, targets: readonly string[], here: readonly string[]): string | undefined {
   const { targets: left, skipped } = targetsHere(targets, here);
   if (left.length > 0 || skipped.length === 0) return undefined;
-  const list = skipped.map((name) => `\`${name}\``).join(", ");
-  return `${key}: none of its targets is on this machine: ${list} ${skipped.length === 1 ? "isn't" : "aren't"} turned on here (\`"targets"\` in config.json, or TOWERLINE_TARGETS; there are: ${here.join(", ")})`;
+  const there = `there are: ${here.join(", ")}`;
+  const listens = `\`${MACHINE}\` is on once this machine listens for others (\`towerline config set listen\`)`;
+  const cloud = skipped.filter((name) => name !== MACHINE);
+  if (cloud.length === 0) return `${key}: none of its targets is on this machine: ${listens}; ${there}`;
+  const list = cloud.map((name) => `\`${name}\``).join(", ");
+  return `${key}: none of its targets is on this machine: ${list} ${cloud.length === 1 ? "isn't" : "aren't"} turned on here (\`"targets"\` in config.json, or TOWERLINE_TARGETS; ${there})${cloud.length === skipped.length ? "" : `; ${listens}`}`;
 }
 
 /**
@@ -245,19 +255,19 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
 /**
  * A job's routing on a target (this machine's unless said): its own settings over the defaults, over Towerline's
  * (`local`, weight 1). What `on:` says for that target goes over what applies on all: the env and the steps to skip
- * add, `sudo` replaces. `sudo` is allowed by default on every target but this machine: each gives a job a fresh machine,
- * thrown away after it.
+ * add, `sudo` replaces. `sudo` is allowed by default where a job is given a fresh machine, thrown away after it: not on
+ * this machine, nor on the user's others.
  */
 /** `targets:` as the settings give it: a cloud target to its settings (`max_jobs`), checked; or what is wrong. */
 function parseMaxJobs(targets: unknown): Record<string, number> | string {
   if (targets === undefined || targets === null) return {};
-  if (!isMapping(targets)) return "`targets:` maps a cloud target (`instabox`) to its settings (`{ max_jobs: 5 }`)";
+  if (!isMapping(targets)) return "`targets:` maps a target (`instabox`) to its settings (`{ max_jobs: 5 }`)";
   const most: [string, number][] = [];
   for (const [name, said] of Object.entries(targets)) {
     if (name === LOCAL)
       return "`targets: local`: this machine's room is its own (`slots` in config.json), not the project's";
     if (!TARGET_NAMES.includes(name)) {
-      return `\`targets: ${name}\`: Towerline has no cloud target called \`${name}\` (${TARGET_NAMES.filter((t) => t !== LOCAL).join(", ")})`;
+      return `\`targets: ${name}\`: Towerline has no other target called \`${name}\` (${TARGET_NAMES.filter((t) => t !== LOCAL).join(", ")})`;
     }
     if (!isMapping(said)) return `\`targets: ${name}\` is a mapping of settings (\`{ max_jobs: 5 }\`)`;
     const { max_jobs, ...rest } = said;
@@ -293,7 +303,7 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     weight: own.weight ?? defaults.weight ?? 1,
     env: { ...defaults.env, ...defaultsThere.env, ...own.env, ...ownThere.env },
     skip: [...(own.skip ?? []), ...(ownThere.skip ?? [])],
-    sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? target !== LOCAL,
+    sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? (target !== LOCAL && target !== MACHINE),
     locks: lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]),
     ...(own.run === undefined ? {} : { run: own.run }),
     ...maxJobsOf(routing, own.targets ?? defaults.targets ?? [LOCAL]),

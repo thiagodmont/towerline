@@ -1,3 +1,5 @@
+import type { Status } from "./model.ts";
+
 /**
  * What every target that runs jobs itself shares (docs/PLAN.md › Cloud targets): how a job run there says how it
  * ended. Its log's last word is one line, `towerline-result: ` and a JSON object, its contract's version first.
@@ -19,6 +21,17 @@ export interface StepsResult {
 export interface RemoteEnd {
   exitCode: number | null;
   result?: StepsResult;
+}
+
+/**
+ * How a job ended, from what its run said (`RemoteEnd`), if it said anything. Steps that didn't say how they ended
+ * passed nothing: their outputs are unknown.
+ */
+export function endOf(end: RemoteEnd | undefined): Exclude<Status, { state: "running" }> {
+  if (end?.result === undefined) return { state: "failed", exitCode: end?.exitCode ?? null };
+  const { exitCode, result } = end;
+  const passed = result.result === "success" && exitCode === 0;
+  return { state: passed ? "passed" : result.result === "cancelled" ? "canceled" : "failed", exitCode, result };
 }
 
 /** Whether a value is what `towerline steps` writes: `{ result, outputs }`. */

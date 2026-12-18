@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { DEFAULT_PORT } from "./network.ts";
 import { ownFolder, type Paths } from "./paths.ts";
-import { GITHUB, KEY_VARS, LOCAL, TARGET_NAMES } from "./routing.ts";
+import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
 
 /** This machine's settings, from `config.json` in Towerline's folder, and where each came from. */
 export interface Config {
@@ -186,10 +186,13 @@ export function changeConfig(p: Paths, change: unknown): { config: Config; write
   } catch (error) {
     throw new BadChange((error as Error).message);
   }
-  const cloud = TARGET_NAMES.filter((name) => name !== LOCAL);
-  const unknown = isObject(change) && change.targets != null && config.targets?.find((name) => !cloud.includes(name));
+  const unknown =
+    isObject(change) && change.targets != null && config.targets?.find((name) => !CLOUD_NAMES.includes(name));
   if (unknown === LOCAL) throw new BadChange("`targets` names the cloud targets: `local`, this machine, is always on");
-  if (unknown) throw new BadChange(`no cloud target is called \`${unknown}\` (${cloud.join(", ")})`);
+  if (unknown === MACHINE) {
+    throw new BadChange("`targets` names the cloud targets: `machine` is on while this machine listens (`listen`)");
+  }
+  if (unknown) throw new BadChange(`no cloud target is called \`${unknown}\` (${CLOUD_NAMES.join(", ")})`);
   return { config, write: () => writeConfig(p, after) };
 }
 

@@ -36,6 +36,7 @@
   --github: #3a6fd8;
   --instabox: #2e9e62;
   --boat: #e0522b;
+  --machine: #1ba3c6;
   /* The projects: told apart from each other, from the targets' uses and from red, with any colour vision. */
   --p0: #8e44ad;
   --p1: #6f7d12;
@@ -418,6 +419,9 @@ header nav a[aria-current] {
 }
 .t-boat {
   --c: var(--boat);
+}
+.t-machine {
+  --c: var(--machine);
 }
 .t-other {
   --c: var(--quiet);

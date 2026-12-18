@@ -40,6 +40,11 @@ export type Exec = (command: readonly string[], input?: string) => Promise<{ cod
  */
 const MORE_PATH = ["/opt/homebrew/bin", "/usr/local/bin"];
 
+/** A `PATH` with those folders too, after its own. */
+export function morePath(path: string | undefined): string {
+  return [...new Set([...(path ?? "").split(":").filter((p) => p !== ""), ...MORE_PATH])].join(":");
+}
+
 /** How long a code host's program may take to answer. */
 const EXEC_MS = 15_000;
 
@@ -56,7 +61,7 @@ export function execWith(
   timeoutMs = EXEC_MS,
   more: Readonly<Record<string, string>> = {},
 ): Exec {
-  const PATH = [...(path ?? "").split(":").filter((p) => p !== ""), ...MORE_PATH].join(":");
+  const PATH = morePath(path);
   return async (command, input) => {
     const program = Bun.which(command[0] as string, { PATH });
     if (program === null) return { code: 127, out: "" };

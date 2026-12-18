@@ -56,6 +56,8 @@ export interface Paths {
   certificate: string;
   /** The machines a router knows, each key only as a hash. */
   machines: string;
+  /** The folders of the jobs a runner runs for its router, one each, for as long as it runs. */
+  runs: string;
   /** What a runner keeps of its router: its address, its certificate and this machine's key there. */
   router: string;
 }
@@ -79,6 +81,7 @@ export function paths(dir: string): Paths {
     watched: join(dir, "watched.json"),
     certificate: join(dir, "certificate.pem"),
     machines: join(dir, "machines.json"),
+    runs: join(dir, "runs"),
     router: join(dir, "router.json"),
   };
 }

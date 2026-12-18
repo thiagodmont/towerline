@@ -21,7 +21,7 @@ import { type MachinesView, type MachineView, machineNow, roleName } from "./mac
 import type { Job } from "./model.ts";
 import { DEFAULT_PORT, type NetworkStatus, networkText } from "./network.ts";
 import { roleText } from "./role.ts";
-import { KEY_VARS, type KnownTarget, LOCAL, TARGET_NAMES } from "./routing.ts";
+import { CLOUD_NAMES, KEY_VARS, type KnownTarget } from "./routing.ts";
 import { duration } from "./run.ts";
 import {
   loadText,
@@ -106,6 +106,7 @@ function capital(text: string): string {
 /** The targets there are, as they are named: any other goes by its own name, in grey. */
 const TARGETS: Readonly<Record<string, string>> = {
   local: "Local",
+  machine: "Other machines",
   github: "GitHub",
   instabox: "Instabox",
   boat: "Boat",
@@ -957,7 +958,7 @@ ${
 <p class="quiet">Where else this machine may send jobs. A change here needs an agent restart.${
     over ? html` The agent was started with <code>${view.targetsOver}</code>, which says its targets over these.` : ""
   }</p>
-<form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${TARGET_NAMES.filter((name) => name !== LOCAL).map(row)}</ul>${save}<p class="quiet">Name the variable, never the key: the key itself is not kept or shown here.</p></form>
+<form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${CLOUD_NAMES.map(row)}</ul>${save}<p class="quiet">Name the variable, never the key: the key itself is not kept or shown here.</p></form>
 <p class="said" id="targets-said" role="status"></p></section>
 <section class="setting" aria-labelledby="among-title"><h2 id="among-title">Other machines</h2>
 <p class="quiet">Your other computers can run this one's jobs, or this one can run another's: not both. <a href="${route("/machines")}">See the machines</a></p>

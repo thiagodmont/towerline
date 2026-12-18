@@ -115,6 +115,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
     <Folder name="logs" />
     <Folder name="checkouts" />
     <Folder name="mirrors" />
+    <Folder name="runs" />
     <Folder name="boat" />
   </Folder>
 </Files>
@@ -130,7 +131,8 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `checkouts/` | The checkouts `--detach` runs use, by project (`<project>-<hash>/1`, `2`…): git worktrees of the repository. They show in `git worktree list`. |
 | `detached.log` | What the background runs of `towerline run --detach` say. |
 | `watched.json` | The heads of watched branches the agent has seen (`watch:`). |
-| `mirrors/` | Bare repositories a cloud target such as `instabox` sends a job's commit from, one per repository URL. |
+| `mirrors/` | Bare repositories a job's commit is sent from (`instabox`, `boat`, `machine`), one per repository URL. |
+| `runs/` | On a runner (`router`): a folder for each job it runs for its router, deleted when the job ends. |
 | `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
 | `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. |
 | `machines.json` | On a router: the machines that may connect, each key only as a hash. |

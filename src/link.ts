@@ -2,8 +2,10 @@ import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect } from "node:tls";
 import { fingerprintOf } from "./certificate.ts";
+import type { Answer, Ask, GivenJob } from "./machine.ts";
 import { type About, MACHINE_NAME, parseAbout } from "./machines.ts";
 import { HOLD_MS, type RouterSays, RUNNER_API } from "./runners.ts";
+import type { RouterSide } from "./worker.ts";
 
 /*
  * A runner's side of its router (docs/PLAN.md › Your machines): the line that joins it, and the connection it keeps. It
@@ -80,7 +82,7 @@ function ask(
   return fetch(`${router.address}${RUNNER_API}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...(key === undefined ? {} : { authorization: `Bearer ${key}` }) },
-    body: JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal,
     redirect: "error",
     // A connection kept open isn't checked again: each ask makes its own.
@@ -89,6 +91,35 @@ function ask(
     // `rejectUnauthorized` is said: NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
     tls: { ca: router.cert, checkServerIdentity: () => undefined, rejectUnauthorized: true },
   });
+}
+
+/** How long the router has to answer a report. */
+const REPORT_WAIT_MS = 10_000;
+/** How long a job's commit has to come: a whole repository, over a slow network. */
+const BUNDLE_WAIT_MS = 10 * 60_000;
+
+/** What a runner asks its router about the jobs it has. */
+export function routerSide(router: RouterFile): RouterSide {
+  const path = (id: string, what: string) => `/jobs/${encodeURIComponent(id)}/${what}`;
+  return {
+    async report(id, body) {
+      const signal = AbortSignal.timeout(REPORT_WAIT_MS);
+      const res = await ask(router, path(id, "report"), body, signal, router.key);
+      // Removed there: nothing of it is its router's any more.
+      if (res.status === 401) return { received: body.at, stop: true, ended: true };
+      const { received, stop, ended } = (await res.json()) as Partial<Answer>;
+      if (!res.ok || !Number.isSafeInteger(received) || typeof stop !== "boolean" || typeof ended !== "boolean") {
+        throw new Error(`the router answered ${res.status}`);
+      }
+      return { received: received as number, stop, ended };
+    },
+    async bundle(id, to, signal) {
+      const both = AbortSignal.any([signal, AbortSignal.timeout(BUNDLE_WAIT_MS)]);
+      const res = await ask(router, path(id, "bundle"), undefined, both, router.key);
+      if (!res.ok) throw new Error(`the router answered ${res.status}`);
+      await Bun.write(to, res);
+    },
+  };
 }
 
 /**
@@ -148,26 +179,52 @@ export interface LinkState {
   seenAt: number | null;
 }
 
+/** What a runner does with the jobs it is given: what it says as it asks, and how it takes one. */
+export interface LinkWork {
+  ask(): Ask;
+  take(job: GivenJob): void;
+}
+
 /** The connection a runner keeps to its router: it asks, again and again, and says when that starts or stops working. */
 export class Link {
   readonly #router: RouterFile;
   readonly #about: () => About;
   readonly #say: (line: string) => void;
   readonly #retryMs: number;
+  readonly #work: LinkWork;
+  /** What the ask held now said, and how to end it. */
+  #held: { said: string; end: AbortController } | undefined;
   readonly #left = new AbortController();
   #state: LinkState = { connected: false, why: "connecting", seenAt: null };
   readonly #ended: Promise<void>;
 
-  constructor(options: { router: RouterFile; about: () => About; say: (line: string) => void; retryMs?: number }) {
+  constructor(options: {
+    router: RouterFile;
+    about: () => About;
+    say: (line: string) => void;
+    work: LinkWork;
+    retryMs?: number;
+  }) {
     this.#router = options.router;
     this.#about = options.about;
     this.#say = options.say;
+    this.#work = options.work;
     this.#retryMs = options.retryMs ?? 1000;
     this.#ended = this.#run();
   }
 
   get state(): LinkState {
     return this.#state;
+  }
+
+  /** What this machine runs, or has room for, may have changed: an ask that says otherwise is ended, and made again. */
+  changed(): void {
+    if (this.#held !== undefined && this.#held.said !== this.#says()) this.#held.end.abort();
+  }
+
+  /** What it says as it asks. */
+  #says(): string {
+    return JSON.stringify({ about: this.#about(), ...this.#work.ask() });
   }
 
   async stop(): Promise<void> {
@@ -204,11 +261,16 @@ export class Link {
   /** One ask: why it failed, or nothing. `wait`: it may be held until there is a job. */
   async #ask(wait: boolean): Promise<string | undefined> {
     const timeout = AbortSignal.timeout(HOLD_MS + 10_000);
-    const signal = AbortSignal.any([this.#left.signal, timeout]);
+    const held = { said: this.#says(), end: new AbortController() };
+    const signal = AbortSignal.any([this.#left.signal, timeout, held.end.signal]);
+    this.#held = held;
     try {
-      const res = await ask(this.#router, "/next", { about: this.#about(), wait }, signal, this.#router.key);
+      const res = await ask(this.#router, "/next", { ...JSON.parse(held.said), wait }, signal, this.#router.key);
       if (res.status === 401) return "it doesn't know this machine any more (removed there?): join it again";
-      const { router } = (await res.json()) as { router?: { name?: unknown; about?: unknown } };
+      const { router, job } = (await res.json()) as {
+        router?: { name?: unknown; about?: unknown };
+        job?: GivenJob;
+      };
       const about = parseAbout(router?.about);
       if (!res.ok || typeof about === "string" || !MACHINE_NAME.test(String(router?.name))) {
         return "its answer isn't one this Towerline knows: are both the same version?";
@@ -216,10 +278,14 @@ export class Link {
       const name = String(router?.name);
       if (!this.#state.connected) this.#say(`connected to the router ${name}, at ${this.#router.address}`);
       this.#state = { connected: true, router: { name, about }, seenAt: Date.now() };
+      if (job !== undefined) this.#work.take(job);
       return undefined;
     } catch (error) {
+      if (held.end.signal.aborted) return undefined;
       if (timeout.aborted) return "it doesn't answer";
       return reason(error as Error);
+    } finally {
+      this.#held = undefined;
     }
   }
 }
