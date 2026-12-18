@@ -3,9 +3,10 @@ import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event } from "../src/api.ts";
-import type { JobRequest } from "../src/model.ts";
+import type { JobRequest, Target } from "../src/model.ts";
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { MoveRefused, Store } from "../src/store.ts";
+import { FakeTarget } from "./fixtures/target.ts";
 
 const request: JobRequest = { project: "web", name: "e2e", command: ["pnpm", "e2e"], weight: 1, targets: ["local"] };
 
@@ -197,6 +198,54 @@ describe("locks", () => {
     q.end(old.id, 143, older.token());
     await q.idle();
     expect(newer.kinds().at(-1)).toBe("started");
+  });
+});
+
+describe("a target that runs its jobs itself", () => {
+  const its: JobRequest = {
+    ...request,
+    targets: ["cloud"],
+    commit: "a".repeat(40),
+    repo: "https://example.com/acme/web.git",
+    steps: { spec: {}, runsOn: ["ubuntu-latest"], pushed: true },
+  };
+  const there = (): { target: FakeTarget & Pick<Target, "off">; q: Queue } => {
+    const target: FakeTarget & Pick<Target, "off"> = new FakeTarget("cloud");
+    return { target, q: new Queue(new Store(":memory:"), { targets: [target], followMs: 60_000 }) };
+  };
+
+  it("starts none of the jobs that wait for it while this machine's settings turn it off", async () => {
+    const { target, q } = there();
+    let off = false;
+    target.off = () => off;
+    q.submit(its, () => {});
+    // Before the pass that would have started it.
+    off = true;
+    await q.idle();
+    expect(target.started).toEqual([]);
+    expect(q.list("queued")).toHaveLength(1);
+    off = false;
+    q.look();
+    await q.idle();
+    expect(q.list("running")).toHaveLength(1);
+    await q.close();
+  });
+
+  it("ends a job at once when it says so while the job is still being started", async () => {
+    const { target, q } = there();
+    const start = target.start.bind(target);
+    const told = Promise.withResolvers<void>();
+    target.start = async (job) => {
+      const started = await start(job);
+      target.end(job.id, { state: "passed", exitCode: 0 });
+      q.ended(job.id).then(told.resolve, told.reject);
+      return started;
+    };
+    const { id } = q.submit(its, () => {});
+    await q.idle();
+    await told.promise;
+    expect(q.get(id)?.state).toBe("passed");
+    await q.close();
   });
 });
 

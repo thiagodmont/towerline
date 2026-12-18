@@ -360,6 +360,8 @@ export function startAgent({
         leaving = undefined;
         clearInterval(check);
         check = undefined;
+        // It has room again.
+        network.changed();
       }
     };
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);

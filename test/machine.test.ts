@@ -187,6 +187,39 @@ describe("the router's side", () => {
     expect((await started).remote).toEqual({ id: "linux" });
   });
 
+  it("sends a job where it was started for, though one started after it has no machine yet", async () => {
+    machines = [known("linux", { slots: 2 }), known("mac", { system: "macos" })];
+    const bundled = { "1": Promise.withResolvers<void>(), "2": Promise.withResolvers<void>() };
+    const slow: Commits = {
+      async bundle(_repo, _commit, name, into) {
+        await (name.endsWith("1") ? bundled["1"] : bundled["2"]).promise;
+        writeFileSync(join(into, "job.bundle"), "bundle");
+        return true;
+      },
+    };
+    const of = target({ commits: slow, now: Date.now });
+    const [linux, mac] = [asks(of, "linux", 2), asks(of, "mac", 1)];
+    const first = of.start(job({ id: "1", weight: 2 }));
+    const second = of.start(job({ id: "2", steps: on("self-hosted") }));
+    bundled["1"].resolve();
+    expect((await linux.given)?.id).toBe("1");
+    asks(of, "linux", 0, ["1"]);
+    expect((await first).remote).toEqual({ id: "linux" });
+    bundled["2"].resolve();
+    expect((await mac.given)?.id).toBe("2");
+    asks(of, "mac", 0, ["2"]);
+    expect((await second).remote).toEqual({ id: "mac" });
+  });
+
+  it("gives a started job up at once when the machine listens for no other any more", async () => {
+    let on = true;
+    const of = target({ listening: () => ({ on }), now: Date.now, noTakerMs: 60_000 });
+    const started = of.start(job());
+    await Bun.sleep(20);
+    on = false;
+    await expect(started).rejects.toThrow("this machine listens for no other any more");
+  });
+
   it("starts a job once a machine says it has it, giving it again when the answer was lost", async () => {
     const of = target();
     const first = asks(of, "phone", 1);
@@ -313,7 +346,8 @@ describe("the router's side", () => {
     // Asleep for an hour: one look.
     expect((await look(60)).state).toBe("running");
     for (let i = 0; i < 45; i++) expect((await look(0.25)).state).toBe("running");
-    // Heard: it starts again.
+    // Heard, between two looks: it starts again from there.
+    now += 15_000;
     of.report("phone", "j1", { at: 0, log: nothing });
     for (let i = 0; i < 47; i++) expect((await look(0.25)).state).toBe("running");
     expect(await look(0.25)).toEqual({ state: "lost", exitCode: null });
@@ -597,6 +631,35 @@ describe("two machines", () => {
       await until("its folder to be gone", () => left("phone").length === 0);
       expect(phone.queue.recent(1)[0]?.state).toBe("canceled");
     }
+  }, 30_000);
+
+  it("have room again at once when the runner's upgrade is taken back", async () => {
+    const of = repository("true");
+    // An ask is held for longer than this waits: only what the runner says at once is heard.
+    const mac = await router({ network: { name: "mac", holdMs: 25_000, retryMs: 10, listenAgainMs: 20 } });
+    const program = join(root, "towerline");
+    writeFileSync(program, "old");
+    let says = "9.9.9";
+    const phone = await runner({ watch: { program, everyMs: 5, version: async () => says } });
+    await post("phone", "/v1/config", { slots: 2 });
+    await connected(mac);
+    let token = "";
+    const local: JobRequest = { project: "mine", name: "own", command: ["true"], weight: 1, targets: ["local"] };
+    const own = phone.queue.submit(local, (event) => {
+      if (event.event === "queued") token = event.token as string;
+    });
+    const leaving = async () => (await new AgentClient(paths(home("phone")).socket).info())?.leaving;
+    writeFileSync(program, "upgraded");
+    await until("the upgrade to be seen", async () => (await leaving())?.why === "upgrade");
+    await Bun.sleep(100);
+    const { id, ended } = queued(mac, request(of));
+    await Bun.sleep(100);
+    expect(mac.queue.get(id)?.state).toBe("queued");
+    says = VERSION;
+    writeFileSync(program, "this version again");
+    const first = await Promise.race([ended, Bun.sleep(10_000).then(() => "waits")]);
+    expect(first).toMatchObject({ job: { state: "passed" } });
+    phone.queue.end(own.id, 0, token);
   }, 30_000);
 
   it("give a job its turn behind the runner's own, and cancel it there while it waits", async () => {

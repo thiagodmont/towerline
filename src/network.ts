@@ -70,6 +70,8 @@ export class Network {
   #listenWhy: string | undefined;
   #again: ReturnType<typeof setTimeout> | undefined;
   #link: { link: Link; worker: RunnerWork } | undefined;
+  /** The routers it is leaving: what ran for them is being stopped, and said so. */
+  readonly #unlinking = new Set<Promise<void>>();
 
   constructor(options: {
     paths: Paths;
@@ -127,8 +129,14 @@ export class Network {
   async #unlink(): Promise<void> {
     const joined = this.#link;
     this.#link = undefined;
-    await joined?.link.stop();
-    await joined?.worker.stop();
+    if (joined !== undefined) {
+      const left = joined.link
+        .stop()
+        .then(() => joined.worker.stop())
+        .finally(() => this.#unlinking.delete(left));
+      this.#unlinking.add(left);
+    }
+    await Promise.all(this.#unlinking);
   }
 
   /** What this machine runs changed: its router is told at once. */
@@ -136,9 +144,9 @@ export class Network {
     this.#link?.link.changed();
   }
 
-  /** Whether it has a job of its router's, until the router has its end. */
+  /** Whether it has a job of its router's, until the router has its end, or is leaving a router. */
   get busy(): boolean {
-    return (this.#link?.worker.jobs.length ?? 0) > 0;
+    return this.#unlinking.size > 0 || (this.#link?.worker.jobs.length ?? 0) > 0;
   }
 
   /** Whether it listens for other machines, and why it can't now. */

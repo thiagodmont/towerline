@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -20,7 +20,7 @@ import {
   machinesText,
   parseAbout,
 } from "../src/machines.ts";
-import { networkText, ownAddress } from "../src/network.ts";
+import { Network, networkText, ownAddress } from "../src/network.ts";
 import { machinesPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { realSystem } from "../src/system.ts";
@@ -457,6 +457,35 @@ describe("two machines", () => {
     machine("mac");
     await until("the runner to connect again", async () => (await list("other")).machines[0]?.connected);
     expect((await phone())?.connected).toBe(true);
+  });
+});
+
+describe("a runner that leaves its router", () => {
+  it("is busy, and isn't stopped, until what it ran for it has ended there", async () => {
+    const p = paths(join(root, "runner"));
+    mkdirSync(p.dir, { recursive: true });
+    const address = "https://127.0.0.1:1";
+    writeFileSync(p.router, JSON.stringify({ address, name: "mac", cert: "c", key: "k" }));
+    const told = Promise.withResolvers<void>();
+    const network = new Network({
+      paths: p,
+      name: "phone",
+      about: () => about,
+      say: () => {},
+      work: { next: async () => undefined, report: () => ({}) as never, bundle: () => undefined, removed: () => {} },
+      free: () => 1,
+      worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: () => told.promise }),
+    });
+    await network.follow({ router: address });
+    expect(network.busy).toBe(false);
+    const left = network.follow({});
+    expect(network.busy).toBe(true);
+    const stopped = network.stop().then(() => "stopped");
+    expect(await Promise.race([stopped, Bun.sleep(50).then(() => "waits")])).toBe("waits");
+    told.resolve();
+    expect(await stopped).toBe("stopped");
+    await left;
+    expect(network.busy).toBe(false);
   });
 });
 

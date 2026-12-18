@@ -263,8 +263,14 @@ export class MachineTarget implements Target, RunnersWork {
     try {
       await commitInto(commits, job, folder, this.#options);
       const until = now() + noTakerMs;
-      const others = () => [...this.#handed.values()].filter((h) => h.ended === undefined).map((h) => h.job);
+      // Of those no runner has yet, the ones started before it only: one started after leaves it the room it counted on.
+      const others = () => {
+        const all = [...this.#handed.values()];
+        const before = all.indexOf(handed);
+        return all.filter((h, i) => h.ended === undefined && (h.runner !== undefined || i < before)).map((h) => h.job);
+      };
       while (!handed.taken) {
+        if (this.off()) throw new Error("this machine listens for no other any more");
         if (now() >= until) throw new Error("no machine with room for it took it: is one still connected?");
         // The one the queue started it for; if that one is gone, any with room rather than none.
         const runner = this.#pick(job, others(), this.#options.ahead?.(job)) ?? this.#pick(job, others());
@@ -350,6 +356,7 @@ export class MachineTarget implements Target, RunnersWork {
     }
     if (handed.runner !== name) return undefined;
     handed.silent = 0;
+    handed.looked = this.#options.now();
     return handed;
   }
 
