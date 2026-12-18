@@ -23,7 +23,7 @@ when a CI provider's minutes run out, CI stops.
 
 Towerline gives every job one queue, and a list of places it may run, in order: this machine first, a cloud provider
 when it's busy or when the job asks for it. It is not a hosted CI service: a small agent on your machine owns the
-queue, and sends jobs only to the providers you turn on.
+queue, and sends a job only to the places its settings list.
 
 ## Install
 
@@ -64,8 +64,14 @@ Put `towerline run --` in front of a git hook's or a coding agent's heavy comman
 2. Queue the set from your pre-push hook, so the push goes at once:
 
    ```sh
-   towerline run --detach --report --replace --set pre-push \
-     --commit "$local_sha" --branch "${remote_ref#refs/heads/}" --repo "$2"
+   #!/bin/sh
+   # .githooks/pre-push (chmod +x it, and git config core.hooksPath .githooks)
+   while read -r _local_ref local_sha remote_ref _remote_sha; do
+     case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac # branches only, not tags
+     case "$local_sha" in *[!0]*) ;; *) continue ;; esac        # a deleted branch has nothing to check
+     towerline run --detach --report --replace --set pre-push \
+       --commit "$local_sha" --branch "${remote_ref#refs/heads/}" --repo "$2" >/dev/null || exit 1
+   done
    ```
 
 3. Push. Each check runs in a checkout of the commit when it has a slot, and posts `towerline/<name>` on the pull
@@ -84,8 +90,8 @@ Towerline's own setup as the example ([`.towerline/towerline.yml`](.towerline/to
 | `instabox` | A new [Instabox](https://instabox.sh) Linux box per job, deleted when it ends.                     | [Instabox](https://towerline.dev/docs/targets/instabox)              |
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job, with none of your stored secrets.                | [Boat](https://towerline.dev/docs/targets/boat)                      |
 
-A job lists its targets in order, and the first with room takes it. Cloud targets are off until a machine turns them
-on. [Targets and routing](https://towerline.dev/docs/targets).
+A job lists its targets in order, and the first with room takes it; with no list (in the job or `defaults:`), it runs here. `github` is on by
+default, Instabox and Boat once a machine turns them on. [Targets and routing](https://towerline.dev/docs/targets).
 
 ## Status
 
