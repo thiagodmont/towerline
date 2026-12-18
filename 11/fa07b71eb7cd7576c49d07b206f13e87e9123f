@@ -1,0 +1,19 @@
+src/web/style.css
+  s_add769891730b7::t_ce59b236bc35d1 369-371,703-706
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "11fa07b71eb7cd7576c49d07b206f13e87e9123f",
+  "prompts": {},
+  "sessions": {
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
