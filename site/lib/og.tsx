@@ -98,7 +98,7 @@ export function routeDiagram() {
     { name: "mobile · agent", color: LINES[2], y: 480 },
   ];
   const targets = [
-    { name: "local", note: "this machine, first", color: BRANCHES[0], y: 75 },
+    { name: "local", note: "this machine", color: BRANCHES[0], y: 75 },
     { name: "GitHub", note: "GitHub's machines", color: BRANCHES[1], y: 225 },
     { name: "Instabox", note: "a Linux box per job", color: BRANCHES[2], y: 375 },
     { name: "Boat", note: "a Linux box per job", color: BRANCHES[3], y: 525 },
@@ -157,7 +157,7 @@ export function routeDiagram() {
         </div>
       ))}
       <div style={{ ...label, left: qx1 + 70, top: y + 46, display: "flex" }}>one queue</div>
-      <div style={{ ...note, left: qx1 + 70, top: y + 88, display: "flex" }}>waits for a slot</div>
+      <div style={{ ...note, left: qx1 + 70, top: y + 88, display: "flex" }}>each job where it fits</div>
       {targets.map((t) => (
         <div
           key={t.name}

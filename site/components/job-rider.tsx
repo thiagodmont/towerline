@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 
 /** What the example job says at each station, in the words `towerline ls` uses. */
 const STATES: Record<string, { label: string; detail: string; fill: string }> = {
-  why: { label: "web › e2e", detail: "waiting, 2nd in line", fill: "bg-ink border-paper" },
-  how: { label: "web › e2e", detail: "waiting, 1st in line", fill: "bg-ink border-paper" },
-  see: { label: "web › e2e", detail: "running on local", fill: "bg-local border-ink" },
-  add: { label: "web › e2e", detail: "passed on local", fill: "bg-local border-ink" },
+  why: { label: "web › ci/e2e", detail: "waiting, 2nd in line", fill: "bg-ink border-paper" },
+  how: { label: "web › ci/e2e", detail: "waiting, 1st in line", fill: "bg-ink border-paper" },
+  see: { label: "web › ci/e2e", detail: "running on boat", fill: "bg-boat border-ink" },
+  add: { label: "web › ci/e2e", detail: "passed on boat", fill: "bg-boat border-ink" },
 };
 
 /**
