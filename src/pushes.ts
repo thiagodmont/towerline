@@ -120,7 +120,7 @@ export class Pushes {
     this.#taken.add(taken);
   }
 
-  /** Leaves those that wait: they aren't run. One being started isn't waited for longer than a moment. */
+  /** Leaves those that wait or are looked for: they aren't run. One being started isn't waited for longer than a moment. */
   async stop(): Promise<void> {
     this.#left.abort();
     await Promise.race([Promise.all(this.#taken), Bun.sleep(1000)]);
@@ -135,10 +135,12 @@ export class Pushes {
     let failed: string | undefined;
     const arrived = async () => {
       try {
-        const has = await this.#alone(clone, () => this.#fetched(clone, push));
+        // One whose turn in the clone comes once the agent stopped doesn't look.
+        const has = await this.#alone(clone, async () => !signal.aborted && (await this.#fetched(clone, push)));
         failed = undefined;
         return has;
       } catch (error) {
+        if (signal.aborted) return false;
         const why = (error as Error).message;
         if (failed === undefined) say(`${why}; trying again for ${Math.round(arrivesMs / 60_000)} minutes`);
         failed = why;
@@ -146,10 +148,13 @@ export class Pushes {
       }
     };
     const stopped = () => {
-      if (signal.aborted) throw new Error("the agent stopped before its commit was on its remote");
+      if (signal.aborted) throw new Error("the agent stopped before its jobs were queued");
     };
-    while (!(await arrived())) {
+    for (;;) {
+      const has = await arrived();
+      // Whatever it found: an agent that leaves starts nothing.
       stopped();
+      if (has) break;
       if (Date.now() >= until) throw new Error(failed ?? "its commit never reached its remote: the push didn't happen");
       await new Promise<void>((resolve) => {
         const over = () => {
@@ -194,20 +199,24 @@ export class Pushes {
     }
   }
 
-  /** Fetches the repository, made with no file checked out when it isn't there. Whether it has the commit. */
+  /**
+   * Fetches the repository, made with no file checked out when it isn't there. Whether it has the commit. A fetch is
+   * stopped with the agent: its remote may take long, or never answer.
+   */
   async #fetched(clone: string, { repo, commit }: Push): Promise<boolean> {
-    const git = async (args: readonly string[]) => {
-      const said = await this.#o.git(args, clone);
+    const { signal } = this.#left;
+    const git = async (args: readonly string[], until?: AbortSignal) => {
+      const said = await this.#o.git(args, clone, until);
       if (said.code !== 0) throw new Error(`\`git ${args[0]}\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
     };
     mkdirSync(clone, { recursive: true, mode: 0o700 });
     if (!existsSync(join(clone, ".git", "config"))) await git(["init", "-q"]);
     await this.#o.git(["config", "remote.origin.url", repo], clone);
     const fetch = ["fetch", "-q", "--no-write-fetch-head", "--prune", "origin"];
-    await git([...fetch, "+refs/heads/*:refs/remotes/origin/*"]);
+    await git([...fetch, "+refs/heads/*:refs/remotes/origin/*"], signal);
     const has = async () => (await this.#o.git(["cat-file", "-e", `${commit}^{commit}`], clone)).code === 0;
     // A commit on no branch any more (another push came right after) is asked for by its id: a remote may refuse.
-    if (!(await has())) await this.#o.git([...fetch, commit], clone);
+    if (!(await has())) await this.#o.git([...fetch, commit], clone, signal);
     return has();
   }
 }

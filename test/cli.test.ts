@@ -90,7 +90,10 @@ describe("towerline agent", () => {
     return { sys, stop, ran: launchd.ran };
   }
 
-  /** `towerline agent …`, as it runs: `said` waits for a message of it, and `ended` is how it went. */
+  /**
+   * `towerline agent …`, as it runs: `said` waits for a message of it, and `ended` is how it went. `said` gives up in
+   * the end, and throws nothing: the test ends the job it holds all the same, and its check of the messages fails.
+   */
   function agentCalling(sys: System, ...args: string[]) {
     let out = "";
     let err = "";

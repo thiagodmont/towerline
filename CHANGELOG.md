@@ -7,8 +7,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - **The menu bar icon is replaced after an upgrade.** Homebrew deletes the old version while its icon still draws, and the
   new icon then didn't know it and gave up (`the icon didn't come to the menu bar`). If it happens with 0.18.0 or before:
   quit the old icon from its menu, then `towerline menu`.
-- **An agent that stops leaves a push that waits for its commit at once.** It looked at the remote once more first, which
-  held it up, and a commit that came just then was run by an agent on its way out.
+- **An agent that stops leaves a push that waits for its commit at once.** It finished its look at the remote first, or
+  took one more, which held it up, and a commit that came just then was run by an agent on its way out.
 
 ## 0.18.0
 
