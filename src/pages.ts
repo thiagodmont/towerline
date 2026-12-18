@@ -160,7 +160,9 @@ function filtered(path: string, kept: Record<string, string | undefined>, fields
 function projectField(projects: readonly string[], chosen: string | undefined): Html {
   const option = (value: string, label = value) =>
     html`<option value="${value}"${value === (chosen ?? "") ? html` selected` : ""}>${label}</option>`;
-  const listed = [...new Set([...projects, ...(chosen === undefined ? [] : [chosen])])].sort((a, b) => a.localeCompare(b));
+  const listed = [...new Set([...projects, ...(chosen === undefined ? [] : [chosen])])].sort((a, b) =>
+    a.localeCompare(b),
+  );
   return html`<label>Project <select name="project">${option("", "All projects")}${listed.map((p) => option(p))}</select></label>`;
 }
 
