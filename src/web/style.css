@@ -1,6 +1,6 @@
 /*
  * The dashboard's style: the design of towerline.dev (site/DESIGN.md), for a tool. Ink on paper, square boxes, round
- * stations only; yellow for this machine and for what is chosen; red only for what failed. Light and dark.
+ * stations only; yellow for the user's machines and for what is chosen; red only for what failed. Light and dark.
  */
 
 @font-face {
@@ -36,7 +36,6 @@
   --github: #3a6fd8;
   --instabox: #2e9e62;
   --boat: #e0522b;
-  --machine: #1ba3c6;
   /* The projects: told apart from each other, from the targets' uses and from red, with any colour vision. */
   --p0: #8e44ad;
   --p1: #6f7d12;
@@ -420,9 +419,6 @@ header nav a[aria-current] {
 .t-boat {
   --c: var(--boat);
 }
-.t-machine {
-  --c: var(--machine);
-}
 .t-other {
   --c: var(--quiet);
 }
@@ -522,7 +518,7 @@ header nav a[aria-current] {
 }
 
 .branch h3 {
-  height: 28px;
+  min-height: 28px;
   padding-left: 32px;
 }
 
@@ -947,6 +943,8 @@ pre#log {
   border-top: 3px solid var(--ink);
 }
 
+/* Another of the user's machines, under the title of the one before it. */
+.lanes.more,
 .lanes.axis {
   border: 0;
 }

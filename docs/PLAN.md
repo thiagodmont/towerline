@@ -872,7 +872,7 @@ then on Boat. A project never names someone's computer.
 
 - **In the queue they stay two targets**, `local` (this machine's slots) and `machine` (every runner): what is stored, and
   every `--json`, says which, as before. The run that plans a job reads its `local` as both, once the agent says a machine
-  was added and it listens; `towerline ls` and the menu bar draw the two as one. A job queued before a machine was added
+  was added and it listens; `towerline ls`, the dashboard and the menu bar draw the two as one. A job queued before a machine was added
   stays here.
 - **The implied target is silent**: a job that can't go there (a tree with changes, a commit not pushed) runs here, and
   nothing is said. In the background too, a commit must be pushed, or the run be its push's (`--detach --report`, as a
@@ -1177,11 +1177,12 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   fonts are built into the binary (the fonts' licence too, at `/fonts/OFL.txt`); the agent reads its own state for the
   pages, and no file but a job's log.
 - **The design is towerline.dev's** (`site/DESIGN.md`), for a tool: the queue as a line with a branch for each target
-  in its colour, square boxes, round stations only. Yellow is this machine, and what is chosen. Red is only what failed
+  in its colour, square boxes, round stations only. Yellow is the user's machines, and what is chosen. Red is only what failed
   or was lost. A project's colour is none of the targets'. Light and dark, as the system is; on a phone nothing scrolls
   sideways but a table of numbers. The policy allows no inline style, so a share is an SVG's, and a colour a class.
 - **Runs**: what runs and waits, as a line: those that wait are its stations, in their order, with what each waits for
-  and about when it starts; each target in use is a branch, its jobs with how far they are of their usual time. Then
+  and about when it starts; each target in use is a branch, its jobs with how far they are of their usual time. The
+  user's machines are one (`Local`), with the slots of each, and a job on another says which (TOW-51). Then
   the jobs that ended, by push (a project's commit on a branch; runs of changes over it apart), newest first, in whole
   pushes of 200 jobs at most (said when there are more): a push says how its jobs went, and is folded unless one of them failed, was lost or was slow, a
   state or a job is asked for, or it is the only one; what the reader opens or folds stays so. They are filtered by
@@ -1194,8 +1195,8 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   ran, in about the shares of its time (beside its usual time); its log, followed while it runs: its last 64 KB first,
   then what it adds; what it is (the fields of `status`); and what ran on its target while it waited (Towerline doesn't
   say which held it back). Only a log in the logs folder is read (`GET /v1/jobs/{id}/log` on the socket says the same).
-- **The queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), this machine's
-  first, each job that ran on as many lanes as its weight takes, a link to it, marked in red when it failed or was lost,
+- **The queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), the user's machines
+  first, under one title, each with its own lanes (this one's, then the others' by name), each job that ran on as many lanes as its weight takes, a link to it, marked in red when it failed or was lost,
   coloured by project (by the order the projects kept first came in, so a project keeps its colour whatever the page
   shows; past five, a grey). With a project asked for, the others' jobs stay in grey: its jobs waited behind them. Below
   them, how many jobs waited at once, and the times (on the round times of the agent's time zone, a change of its clock

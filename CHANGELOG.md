@@ -2,6 +2,11 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **The dashboard shows your machines as one target.** What runs now has one branch for them, `Local`, with the slots of
+  each; a run says which machine it ran on; and the queue has lanes for each of them, under one title.
+
 ## 0.20.0
 
 A project says `local`, and its jobs run on any machine of yours with room.

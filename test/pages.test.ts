@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { ConfigView } from "../src/configure.ts";
 import { choicesOf } from "../src/filter.ts";
 import { historyView, statsView } from "../src/history.ts";
+import { viewOf } from "../src/machines.ts";
 import type { Job } from "../src/model.ts";
 import {
   escape,
@@ -55,7 +56,7 @@ describe("the runs page", () => {
   const none = { projects: [], branches: [], pulls: [], names: [] };
   const shown = (view: Partial<RunsView>, filter: Partial<RunsFilter> = {}) =>
     runsPage(
-      { ls, history: empty, ended: { all: 0, states: {} }, choices: none, ...view },
+      { ls, machines: [], history: empty, ended: { all: 0, states: {} }, choices: none, ...view },
       { since: "7d", ...filter },
       historyAt,
       clock,
@@ -86,8 +87,32 @@ describe("the runs page", () => {
     // On one of the user's machines: which.
     const phone = { ...away("jp", "machine", "running"), remote: { id: "phone<" } };
     const there = shown({ ls: lsView(info, [phone], {}, historyAt) });
-    expect(there).toContain('<div class="branch t-machine"><h3>Other machines<span>1 running</span></h3>');
+    expect(there).toContain('<div class="branch t-local"><h3>Local<span>this machine 0 of 2 slots</span></h3>');
     expect(there).toContain('<div class="time">on phone&lt;, ');
+    // They are one target with this one: each with its slots, and what waits for another only says so.
+    const about = { version: "1.0.0", system: "linux", arch: "arm64", slots: 1, used: 1 };
+    const runner = { router: false, runner: true };
+    const machines = [
+      viewOf("mac", { router: true, runner: true }, { here: true, connected: true, seenAt: null }, about),
+      viewOf("phone<", runner, { connected: true, seenAt: 0 }, about),
+      viewOf("tower", runner, { connected: false, seenAt: 0 }, about),
+    ];
+    const both = lsView(info, [running, phone, away("jw", "machine", "queued")], {}, historyAt);
+    const one = shown({ ls: both, machines });
+    expect(one.match(/class="branch /g)).toHaveLength(1);
+    expect(one).toContain(
+      "<h3>Local<span>this machine 1 of 2 slots, phone&lt; 1 of 1, tower not connected</span></h3>",
+    );
+    expect(one).toContain("Waits for another of your machines</div>");
+    expect(shown({ ls: lsView(info, [], {}, historyAt), machines })).toContain(
+      "Local: this machine 0 of 2 slots, phone&lt; 1 of 1, tower not connected<",
+    );
+    expect(shown({ ls: lsView({ ...info, slots: 0 }, [phone], {}, historyAt), machines })).toContain(
+      "<span>this machine no slots, phone&lt; 1 of 1,",
+    );
+    // Where this one runs another's jobs, that one isn't among them.
+    const [mac] = machines as [(typeof machines)[0]];
+    expect(shown({ machines: [{ ...mac, here: false }] })).toContain("<h3>Local<span>1 of 2 slots in use</span></h3>");
     // With nothing waiting there is no such side.
     expect(shown({ ls: lsView(info, [running], {}, historyAt) })).toContain(
       '<div class="now none-wait"><div class="line">',
@@ -121,7 +146,7 @@ describe("the runs page", () => {
     expect(page).toContain(
       '<a href="#/?project=web&amp;branch=fix%2Flogin&amp;since=7d"><code>fix/login</code></a> <a href="#/?project=web&amp;pr=12&amp;since=7d">#12</a> <code class="quiet">9f8e7d6</code>',
     );
-    expect(page).toContain('<span class="dot t-local"></span>Local</span></td>');
+    expect(page).toContain('<span class="dot t-local"></span>This machine</span></td>');
     expect(page).toContain('<td class="wide">-</td>');
     expect(page).toContain('<td class="n wide quiet">60%</td><td class="n wide quiet">1.1 GB</td>');
   });
@@ -294,10 +319,10 @@ describe("a run's page", () => {
       '<ol class="trip of3"><li><em><b>waited 1 s</b></em><b>Queued</b><span class="quiet">00:00:00</span></li>',
     );
     expect(ended).toContain(
-      '<li class="t-local"><em><b>ran 3 s</b></em><b>Started on Local</b><span class="quiet">00:00:01</span></li>',
+      '<li class="t-local"><em><b>ran 3 s</b></em><b>Started on this machine</b><span class="quiet">00:00:01</span></li>',
     );
     expect(trip({ ...at, target: "machine", machine: "phone" }, 9000, clock).text).toContain(
-      '<li class="t-machine"><em><b>ran 3 s</b></em><b>Started on phone</b>',
+      '<li class="t-local"><em><b>ran 3 s</b></em><b>Started on phone</b>',
     );
     expect(ended).toContain(
       '<li class="end"><b>Passed</b><span class="quiet">00:00:04</span><span class="quiet">, 5 s ago</span></li>',
@@ -350,9 +375,15 @@ describe("the queue page", () => {
       endedAt: null,
     });
     const targets = [
-      { target: "boat", lanes: 1, placed: [{ job: going, lanes: [0], start: 4 * H - 1000, end: 4 * H }] },
+      {
+        target: "boat",
+        machine: null,
+        lanes: 1,
+        placed: [{ job: going, lanes: [0], start: 4 * H - 1000, end: 4 * H }],
+      },
       {
         target: "local",
+        machine: null,
         lanes: 2,
         placed: [
           { job: run, lanes: [0], start: 1 * H, end: 2 * H },
@@ -411,11 +442,42 @@ describe("the queue page", () => {
     expect(none).not.toContain("Local</h3>");
   });
 
+  it("draws the user's machines as one target, each with its lanes", () => {
+    const at = (target: string, machine: string | null, project = "web") => ({
+      target,
+      machine,
+      lanes: 1,
+      placed: [{ job: { ...passed, project }, lanes: [0], start: 0, end: H }],
+    });
+    const draw = (project?: string) =>
+      queuePage(
+        [at("boat", null), at("local", null, "api"), at("machine", "phone<"), at("machine", "tower")],
+        [],
+        0,
+        H,
+        { since: "1h", ...(project === undefined ? {} : { project }) },
+        ["api", "web"],
+        clock,
+      ).text;
+    const page = draw();
+    expect(page.match(/<h3><span class="dot/g)).toHaveLength(2);
+    expect(page).toMatch(
+      /class="lanes first"><div><h3><span class="dot t-local"><\/span>Local<\/h3><span class="sub">this machine, 1 lane<[^]*class="lanes more"><div><span class="sub">phone&lt;, 1 lane<[^]*class="lanes more"><div><span class="sub">tower, 1 lane<[^]*class="lanes"><div><h3><span class="dot t-boat">/,
+    );
+    expect(page).toContain('aria-label="The jobs that ran on phone&lt;"');
+    // The first one drawn has the title, whichever it is.
+    expect(draw("web")).toMatch(
+      /class="lanes first"><div><h3><span class="dot t-local"><\/span>Local<\/h3><span class="sub">phone&lt;, 1 lane</,
+    );
+  });
+
   it("says when nothing ran or waited", () => {
     const page = queuePage([], [{ at: 0, waiting: 0 }], 0, H, { since: "1h" }, [], clock).text;
     expect(page).toContain("No job ran in the last 1 hour.");
     expect(page).toContain("No job waited.");
-    const other = [{ target: "mars", lanes: 1, placed: [{ job: passed, lanes: [0], start: 0, end: H }] }];
+    const other = [
+      { target: "mars", machine: null, lanes: 1, placed: [{ job: passed, lanes: [0], start: 0, end: H }] },
+    ];
     expect(queuePage(other, [], 0, H, { since: "1h" }, ["web"], clock).text).toContain('t-other"></span>mars</h3>');
   });
 

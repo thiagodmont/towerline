@@ -22,7 +22,7 @@ import { type MachinesView, type MachineView, machineNow, machineRole } from "./
 import type { Job } from "./model.ts";
 import { type NetworkStatus, networkText } from "./network.ts";
 import { roleText } from "./role.ts";
-import { CLOUD_NAMES, KEY_VARS, type KnownTarget } from "./routing.ts";
+import { CLOUD_NAMES, KEY_VARS, type KnownTarget, LOCAL, MACHINE } from "./routing.ts";
 import { duration } from "./run.ts";
 import {
   loadText,
@@ -104,10 +104,13 @@ function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** The targets there are, as they are named: any other goes by its own name, in grey. */
+/**
+ * The targets there are, as they are named: any other goes by its own name, in grey. The user's machines are one,
+ * `Local`, in one colour: this one (`local`) and the others (`machine`), each said by its name where it matters.
+ */
 const TARGETS: Readonly<Record<string, string>> = {
   local: "Local",
-  machine: "Other machines",
+  machine: "another of your machines",
   github: "GitHub",
   instabox: "Instabox",
   boat: "Boat",
@@ -117,15 +120,24 @@ function targetName(target: string): string {
   return TARGETS[target] ?? target;
 }
 
+/** Whether a target is the user's own machines: this one, or the others. */
+const isOwn = (target: string) => target === LOCAL || target === MACHINE;
+
 function targetClass(target: string): string {
-  return `t-${target in TARGETS ? target : "other"}`;
+  return `t-${isOwn(target) ? LOCAL : target in TARGETS ? target : "other"}`;
+}
+
+/** Where a job runs, by name: which of the user's machines, or the target. */
+function placeName(target: string, machine: string | null): string {
+  return machine ?? (target === LOCAL ? "this machine" : targetName(target));
 }
 
 /** Where a job ran: its target's colour beside its name, or beside its machine's when it is one of the user's. */
 function onTarget({ target, machine }: Pick<HistoryJob, "target" | "machine">): Html | string {
-  return target === null
-    ? "-"
-    : html`<span class="on-target"><span class="dot ${targetClass(target)}"></span>${machine ?? targetName(target)}</span>`;
+  if (target === null) return "-";
+  const name = placeName(target, machine);
+  // A machine's name is as its owner wrote it.
+  return html`<span class="on-target"><span class="dot ${targetClass(target)}"></span>${machine === null ? capital(name) : name}</span>`;
 }
 
 const CHECK = html`<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6.5 4.6 9.5 10.5 2.5"></path></svg>`;
@@ -267,6 +279,8 @@ function textField(
 export interface RunsView {
   /** What runs and waits now, of the runs asked for. */
   ls: LsView;
+  /** Every machine that shares this queue, with its slots. */
+  machines: readonly MachineView[];
   /** The jobs that ended, of the runs and states asked for: the newest, every one of each push shown (but of one with more than it lists). */
   history: HistoryView;
   /** How many ended in the stretch of the runs asked for, whatever their state, and by state. */
@@ -278,7 +292,7 @@ export interface RunsView {
 
 /** The runs page: its filters, what runs and waits now, then the jobs that ended, by push. */
 export function runsPage(view: RunsView, filter: RunsFilter, now: number, clock: Clock): Html {
-  const { ls, history, ended, choices } = view;
+  const { ls, machines, history, ended, choices } = view;
   const asked = [filter.project, filter.branch, filter.pr, filter.name].some((v) => v !== undefined);
   const clear = html`<a href="${route("/", { since: filter.since })}">Clear filters</a>`;
   const fields = html`${projectField(choices.projects, filter.project)}
@@ -330,7 +344,7 @@ ${asked ? clear : ""}`;
     { state: filter.state, since: filter.since },
     fields,
     html`<h1 class="sr" tabindex="-1">Runs</h1>
-${nowPart(ls, asked, filter.since, now)}
+${nowPart(ls, machines, asked, filter.since, now)}
 <section>
 <div class="bar"><h2>Ended</h2>${tabs("State", states)}${sinceTabs("/", filter, SINCE_CHOICES)}</div>
 ${
@@ -368,12 +382,43 @@ function endedText(total: number, history: HistoryView, pushes: number, job: Run
   return `${count}. ${title(job)}, ${p.runs} passed: ${times}${trend}.`;
 }
 
+/** A branch of the line: a target, its jobs that run and wait, and its slots in words. */
+type Branch = Pick<LsTarget, "name" | "slots" | "running" | "queued"> & { said: string };
+
+/** The targets as branches: the user's machines are one, whose words say each machine's slots. */
+function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
+  const own = ls.targets.filter((t) => isOwn(t.name));
+  const clouds = ls.targets.filter((t) => !isOwn(t.name)).map((t) => ({ ...t, said: slotsText(t) }));
+  const here = own.find((t) => t.name === LOCAL);
+  if (here === undefined && own.length === 0) return clouds;
+  // Those that run this one's jobs: none, when this one runs another's.
+  const others = machines.filter((m) => !m.here && !m.role.router);
+  const alone = others.length === 0 && own.every((t) => t === here);
+  const slots =
+    (here?.slots ?? null) === null || here?.slots === 0 ? "no slots" : `${here?.used} of ${here?.slots} slots`;
+  const said = [
+    `this machine ${slots}`,
+    ...others.map((m) => `${m.name} ${m.connected ? `${m.used ?? 0} of ${m.slots ?? 0}` : "not connected"}`),
+  ];
+  return [
+    {
+      name: LOCAL,
+      slots: here?.slots ?? null,
+      running: own.flatMap((t) => t.running),
+      queued: own.flatMap((t) => t.queued),
+      said: alone && here !== undefined ? slotsText(here) : said.join(", "),
+    },
+    ...clouds,
+  ];
+}
+
 /** What runs and waits, as the line it is: those that wait on it, in their order, and a branch for each target. */
-function nowPart(ls: LsView, asked: boolean, since: string, now: number): Html {
-  const waiting = ls.targets.flatMap((t) => t.queued);
-  const used = ls.targets.filter((t) => t.running.length > 0 || (t.slots ?? 0) > 0);
-  if (waiting.length === 0 && ls.targets.every((t) => t.running.length === 0)) {
-    const slots = ls.targets.filter((t) => t.slots !== null).map((t) => `${targetName(t.name)}: ${slotsText(t)}`);
+function nowPart(ls: LsView, machines: readonly MachineView[], asked: boolean, since: string, now: number): Html {
+  const branches = branchesOf(ls, machines);
+  const waiting = branches.flatMap((t) => t.queued);
+  const used = branches.filter((t) => t.running.length > 0 || (t.slots ?? 0) > 0);
+  if (waiting.length === 0 && branches.every((t) => t.running.length === 0)) {
+    const slots = branches.filter((t) => t.slots !== null).map((t) => `${targetName(t.name)}: ${t.said}`);
     return html`<section class="idle"><h2>Now</h2><span>${
       asked ? "Nothing that matches runs or waits." : "Nothing runs or waits."
     }</span><span class="quiet">${slots.join(" · ") || "No agent runs."}</span></section>`;
@@ -388,7 +433,7 @@ function nowPart(ls: LsView, asked: boolean, since: string, now: number): Html {
         )}</ul></div>`
   }<div class="line"></div><div class="branches">${used.map(
     (t) =>
-      html`<div class="branch ${targetClass(t.name)}"><h3>${targetName(t.name)}<span>${slotsText(t)}</span></h3><ul>${t.running.map(
+      html`<div class="branch ${targetClass(t.name)}"><h3>${targetName(t.name)}<span>${t.said}</span></h3><ul>${t.running.map(
         (job) => runningItem(job, since, now),
       )}</ul></div>`,
   )}</div></div></section>`;
@@ -575,7 +620,7 @@ export function trip(
   return html`<ol class="trip ${share}"><li><em><b>waited ${span(waited)}</b></em><b>Queued</b>${time(job.createdAt)}</li>${
     ran === null || job.startedAt === null
       ? ""
-      : html`<li class="${targetClass(job.target ?? "")}"><em><b>ran ${span(ran)}</b>${usually}</em><b>Started on ${job.machine ?? targetName(job.target ?? "?")}</b>${time(job.startedAt)}</li>`
+      : html`<li class="${targetClass(job.target ?? "")}"><em><b>ran ${span(ran)}</b>${usually}</em><b>Started on ${placeName(job.target ?? "?", job.machine)}</b>${time(job.startedAt)}</li>`
   }${last}</ol>`;
 }
 
@@ -653,8 +698,8 @@ const TOP = 14;
 const ROW = 74;
 
 /**
- * The queue over a stretch: each target's lanes, its jobs on them (a link to each), the times along them, and how
- * many jobs waited. `clock` says a time in the agent's own time zone; `order` is every project kept, whose places are
+ * The queue over a stretch: each target's lanes (the user's machines together, each with its own), its jobs on them (a
+ * link to each), the times along them, and how many jobs waited. `clock` says a time in the agent's own time zone; `order` is every project kept, whose places are
  * their colours. With a project asked for, the others' jobs stay, in grey: they are what its jobs waited behind.
  */
 export function queuePage(
@@ -678,14 +723,22 @@ export function queuePage(
     const at = Object.keys(TARGETS).indexOf(target);
     return at < 0 ? Number.MAX_SAFE_INTEGER : at;
   };
-  // This machine first, then the others. A target none of the project's jobs ran on isn't drawn.
-  const lanes = [...targets]
+  // This machine first, then the user's others, then the clouds. One none of the project's jobs ran on isn't drawn.
+  const drawn = [...targets]
     .sort((a, b) => place(a.target) - place(b.target))
-    .filter((target) => target.placed.some((p) => asked(p.job)))
-    .map(
-      (target, i) =>
-        html`<div class="lanes${i === 0 ? " first" : ""}"><div><h3><span class="dot ${targetClass(target.target)}"></span>${targetName(target.target)}</h3><span class="sub">${plural(target.lanes, "lane")}</span></div>
-<svg height="${Math.max(ROW, TOP + target.lanes * (LANE + GAP) + TOP - GAP)}" role="group" aria-label="The jobs that ran on ${targetName(target.target)}">${grid}
+    .filter((target) => target.placed.some((p) => asked(p.job)));
+  const several = drawn.some((target) => target.target === MACHINE);
+  const lanes = drawn.map((target, i) => {
+    const own = isOwn(target.target);
+    // Under the title of the machine before it: they are one target.
+    const more = own && i > 0;
+    const name = placeName(target.target, target.machine);
+    return html`<div class="lanes${i === 0 ? " first" : more ? " more" : ""}"><div>${
+      more
+        ? ""
+        : html`<h3><span class="dot ${targetClass(target.target)}"></span>${targetName(own ? LOCAL : target.target)}</h3>`
+    }<span class="sub">${own && several ? `${name}, ` : ""}${plural(target.lanes, "lane")}</span></div>
+<svg height="${Math.max(more ? 0 : ROW, TOP + target.lanes * (LANE + GAP) + TOP - GAP)}" role="group" aria-label="The jobs that ran on ${name}">${grid}
 ${target.placed.map((p) => {
   // Wide enough to see, and to point at.
   const width = Math.max(0.3, x(p.end) - x(p.start));
@@ -705,8 +758,8 @@ ${target.placed.map((p) => {
         failed ? html`<rect class="failure"${at(lane, LANE - 7, 7)}></rect>` : ""
       }`,
   )}</a>`;
-})}</svg></div>`,
-    );
+})}</svg></div>`;
+  });
   const peak = Math.max(0, ...steps.map((s) => s.waiting));
   const y = (n: number) => (ROW - (n / Math.max(1, peak)) * (ROW - TOP)).toFixed(1);
   const points = steps.flatMap((s, i) => {

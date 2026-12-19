@@ -97,9 +97,9 @@ This asks the agent for the dashboard, prints its address, and opens it in your 
 
 ### Its pages
 
-- **Runs**: what runs and waits now, as a line. Waiting jobs are its stations, in their order, with what each one waits for and about when it starts. Each target in use is a branch in its own color, with how far each job is of its usual time. Below it are the jobs that ended, grouped by push.
+- **Runs**: what runs and waits now, as a line. Waiting jobs are its stations, in their order, with what each one waits for and about when it starts. Each target in use is a branch in its own color, with how far each job is of its usual time. All [your machines](/docs/targets/machine) are one branch, Local, with the slots of each. Below it are the jobs that ended, grouped by push.
 - **A run**: when it was queued, started and ended, how long it waited and ran next to its usual time, its log, followed while it runs, its fields as `towerline status` shows them, and what ran on its target while it waited.
-- **Queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), each job on as many lanes as its weight takes, colored by project and marked in red when it failed. Below them, how many jobs waited at once. Point at a job, or move to it with Tab, to read what it is.
+- **Queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), with lanes for each of your machines under Local, each job on as many lanes as its weight takes, colored by project and marked in red when it failed. Below them, how many jobs waited at once. Point at a job, or move to it with Tab, to read what it is.
 - **Performance**: each project's time, then each job's runs, failures, times and trend, the longest total first. Jobs with fewer than 5 passed runs are listed apart: too few to compare.
 - **Signals**: `towerline signals` as a page, the signal that cost the most time first, with its jobs and the runs it counts.
 - **Machines**: `towerline machines` as a page: every machine that shares this queue, which is the router and which are runners, and what each does. Since 0.18.0.
