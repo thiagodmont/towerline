@@ -685,9 +685,9 @@ export class Queue {
     if (started.log !== null) {
       // What `towerline logs` shows until it ends: where it runs. Its log there is added then.
       const machine = machineOf(started);
-      const where = machine !== null ? `: ${machine}` : remote.url === undefined ? "" : `: ${remote.url}`;
+      const on = machine ?? `\`${target.name}\`${remote.url === undefined ? "" : `: ${remote.url}`}`;
       const log = target.liveLog === true ? "" : "; its log comes here when it ends";
-      this.#write(started, `towerline: it runs on \`${target.name}\`${where}${log}\n`);
+      this.#write(started, `towerline: it runs on ${on}${log}\n`);
     }
     if (this.#canceling.has(job.id)) await this.#stopThere(target, started);
     this.#listeners.get(job.id)?.({ event: "started", job: started, remote: true });

@@ -377,3 +377,47 @@ jobs:
     expect(out.err).toContain("can't say how it ended");
   });
 });
+
+describe("a command of the settings, on another of the user's machines", () => {
+  const file = () => join(dir, "spec.json");
+  const given = (command: string) => {
+    writeFileSync(
+      join(dir, ".towerline", "towerline.yml"),
+      `jobs:
+  checks/ok: { run: 'echo "$WHO $TOWERLINE $TOWERLINE_TARGET" > said', env: { WHO: me }, on: { here: { env: { WHO: no } } } }
+  checks/bad: { run: 'exit 7' }
+  checks/long: { run: 'echo > began; exec sleep 600' }
+`,
+    );
+    writeFileSync(file(), JSON.stringify({ command, result: join(dir, "result.json") }));
+  };
+  const result = () => JSON.parse(readFileSync(join(dir, "result.json"), "utf8"));
+  const there = (change: Partial<System> = {}) =>
+    sys({ env: { ...process.env, TOWERLINE_TARGET: "machine" }, ...change });
+
+  it("runs with its env there, and says how it ended", async () => {
+    given("checks/ok");
+    const { out, io } = said();
+    expect(await steps([file()], io, there())).toBe(0);
+    expect(readFileSync(join(dir, "said"), "utf8")).toBe("me 1 machine\n");
+    expect(result()).toEqual({ result: "success", outputs: {} });
+    expect(out.err).toMatch(/^towerline: checks\/ok: runs here, on (macOS|Linux) /);
+    given("checks/bad");
+    expect(await steps([file()], io, there())).toBe(7);
+    expect(result()).toEqual({ result: "failure", outputs: {} });
+  });
+
+  it("is stopped when its job is, and is never one the commit's settings don't have", async () => {
+    given("checks/long");
+    const { out, io } = said();
+    let stop: (signal: StopSignal) => void = () => {};
+    const ran = steps([file()], io, there({ onSignal: (handler) => ((stop = handler), () => {}) }));
+    while (!existsSync(join(dir, "began"))) await Bun.sleep(5);
+    stop("SIGTERM");
+    expect(await ran).toBe(143);
+    expect(result().result).toBe("cancelled");
+    given("checks/gone");
+    expect(await steps([file()], io, there())).toBe(2);
+    expect(out.err).toContain("no command `checks/gone` in the project's settings");
+  });
+});

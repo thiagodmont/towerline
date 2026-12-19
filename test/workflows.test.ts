@@ -16,6 +16,7 @@ import {
   repoRoot,
   runsHere,
   runsOnSystems,
+  suits,
   systemsNamed,
   toolsOf,
   WORKFLOWS_DIR,
@@ -376,5 +377,30 @@ jobs:
     expect(runsOnSystems("big-runner", [])).toBe(false);
     // Two systems at once: no runner has both.
     expect(runsOnSystems(["macos-latest", "ubuntu-latest"], undefined)).toBe(false);
+  });
+});
+
+describe("a machine that a job may run on", () => {
+  const mac = { system: "macos", arch: "arm64" };
+  const pc = { system: "linux", arch: "x64" };
+  it("has every label of a workflow job's `runs-on`", () => {
+    const on = (...runsOn: string[]) => [mac, pc].map((machine) => suits({ runsOn }, machine));
+    expect(on("ubuntu-latest")).toEqual([false, true]);
+    expect(on("self-hosted")).toEqual([true, true]);
+    expect(on("self-hosted", "ARM64")).toEqual([true, false]);
+    expect(on("ubuntu-24.04-arm")).toEqual([false, false]);
+    expect(on("macos-15-intel")).toEqual([false, false]);
+    expect(on("linux", "x64")).toEqual([false, true]);
+    expect(on("macos-latest", "ubuntu-latest")).toEqual([false, false]);
+    expect(on("x64", "arm64")).toEqual([false, false]);
+    expect(suits({ runsOn: ["linux", "x64"] }, { system: "linux", arch: null })).toBe(false);
+  });
+
+  it("is any of those a command's names, with one of the processors it names", () => {
+    const on = (...runsOn: string[]) => [mac, pc].map((machine) => suits({ runsOn, command: true }, machine));
+    expect(on("macos", "linux")).toEqual([true, true]);
+    expect(on("linux")).toEqual([false, true]);
+    expect(on("macos", "linux", "x64")).toEqual([false, true]);
+    expect(on("macos", "linux", "x64", "arm64")).toEqual([true, true]);
   });
 });

@@ -21,7 +21,7 @@ It can replace the CI part. Towerline runs workflow files written in GitHub Acti
 
 It depends on the job's target:
 
-- **`local`**: no. The job runs here, in your terminal or in a checkout in Towerline's folder. With `--report`, its status (its name, state and a short text) is posted on the commit at GitHub.
+- **`local`**: not beyond your own machines. The job runs here, in your terminal or in a checkout in Towerline's folder, or on [another machine of yours](/docs/targets/machine) that you connected, which gets the commit from this one. With `--report`, its status (its name, state and a short text) is posted on the commit at GitHub.
 - **`github`**: the job runs on GitHub's machines, which check the commit out from GitHub, so it must be pushed there already. The agent sends the job's recipe (its steps, its `runs-on` and the tools it sets up) when it starts the dispatcher. GitHub's secrets aren't given to the job's steps.
 - **`instabox` and `boat`**: the agent sends the job's commit to a new box as a git bundle, with its history and the remote's branches, from a mirror it fetches with your own git access. The box gets none of your credentials, stored secrets or snapshots, and is deleted when the job ends.
 

@@ -22,6 +22,11 @@ export interface JobSettings {
   locks?: string[];
   /** A one-command job's command: a job of the settings, not of a workflow. */
   run?: string;
+  /**
+   * What a one-command job may run on (`runs-on`): any of the systems it names, and of the processors, when it names
+   * some. One that doesn't say may need this machine's own sign-ins or files, and runs nowhere else.
+   */
+  runsOn?: string[];
   /** What applies on one target only, by its name (`on: { local: { skip: [...] } }`): over what applies on all. */
   on?: Record<string, TargetSettings>;
 }
@@ -31,7 +36,7 @@ export type TargetSettings = Pick<JobSettings, "env" | "skip" | "sudo">;
 
 /** A project's routing: its defaults, each job's own, and its named sets of jobs. */
 export interface Routing {
-  defaults: Omit<JobSettings, "skip" | "run">;
+  defaults: Omit<JobSettings, "skip" | "run" | "runsOn">;
   jobs: Record<string, JobSettings>;
   /** Jobs run together by name (`towerline run --set pre-push`), in order. */
   sets: Record<string, string[]>;
@@ -57,12 +62,19 @@ export interface JobRouting {
   /** The defaults' and its own, each once. */
   locks: string[];
   run?: string;
+  runsOn?: string[];
   /** The most of the project's jobs that run at once on each of its targets that says (`Routing.maxJobs`). */
   maxJobs?: Record<string, number>;
 }
 
-/** The target a job runs on when nothing says otherwise: this machine. */
+/**
+ * The target a job runs on when nothing says otherwise. In a project's settings it is any machine of the user's: this
+ * one first, then those connected to it (`queueTargets`). In the queue it is this machine, and `machine` the others.
+ */
 export const LOCAL = "local";
+
+/** This machine and no other, in a project's settings: for a job that needs what is only here. */
+export const HERE = "here";
 
 /** GitHub's machines (TOW-10). */
 export const GITHUB = "github";
@@ -73,8 +85,44 @@ export const INSTABOX = "instabox";
 /** Boat's boxes (TOW-34). */
 export const BOAT = "boat";
 
-/** The user's other machines, those that run jobs for this one (TOW-41): there while this one listens for them. */
+/**
+ * The user's other machines, those that run jobs for this one (TOW-41): there while this one listens for them. In a
+ * project's settings, only them.
+ */
 export const MACHINE = "machine";
+
+/** The names the settings have for the user's own machines. */
+const OWN: readonly string[] = Object.freeze([HERE, LOCAL, MACHINE]);
+
+/** Whether a job that lists only these runs on no machine but the user's, and may have run on this one. */
+export function onlyOwn(targets: readonly string[]): boolean {
+  return targets.every((name) => name === LOCAL || name === HERE);
+}
+
+/**
+ * The queue's targets for those a project's settings list. `local` is this machine, then the user's others when `others`
+ * can run jobs; a list that names `machine` itself says where those come. `here` is this machine alone.
+ */
+export function queueTargets(targets: readonly string[], others = false): string[] {
+  const both = others && !targets.includes(MACHINE);
+  return [
+    ...new Set(
+      targets.flatMap((name) => (name === HERE ? [LOCAL] : name === LOCAL && both ? [LOCAL, MACHINE] : [name])),
+    ),
+  ];
+}
+
+/** Whether the user's other machines can run jobs now, as the agent says its targets: one was added, at least. */
+export function othersRun(known: readonly KnownTarget[] | undefined): boolean {
+  return known?.some((k) => k.name === MACHINE && k.unavailable === undefined) === true;
+}
+
+/** Whether a block for `name` (`on:`) applies somewhere a job with these targets runs. */
+function runsOnTarget(targets: readonly string[], name: string): boolean {
+  if (targets.includes(name)) return true;
+  if (name === LOCAL) return targets.some((t) => OWN.includes(t));
+  return OWN.includes(name) && targets.includes(LOCAL);
+}
 
 /** Which of the user's machines ran a job of `machine`, by its name at the router; null for any other target. */
 export function machineOf({ target, remote }: Pick<Job, "target" | "remote">): string | null {
@@ -146,7 +194,11 @@ export const HERE_VAR = "TOWERLINE_HERE";
 export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;
 
 const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks", "on"];
-const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run"];
+const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run", "runs-on"];
+
+/** What a one-command job's `runs-on` may name. */
+const RUNS_ON_SYSTEMS: readonly string[] = ["macos", "linux"];
+const RUNS_ON: readonly string[] = [...RUNS_ON_SYSTEMS, "x64", "arm64"];
 
 /** `defaults:`, `jobs:` and `sets:` as the settings give them, checked: the routing, or what is wrong, by key. */
 export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, targets?: unknown): Routing | string {
@@ -179,24 +231,26 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
     if (job.run !== undefined && steps.some((s) => s.skip !== undefined || s.sudo !== undefined)) {
       return `\`jobs: ${key}\`: \`skip\` and \`sudo\` are for a workflow job's steps, and a \`run:\` job has none`;
     }
+    if (job.run === undefined && job.runsOn !== undefined) {
+      return `\`jobs: ${key}: runs-on\` is for a \`run:\` job: a workflow job says its own, in its workflow`;
+    }
     // The defaults' and its own together, as it is queued with them.
     if (lockList([...(read.locks ?? []), ...(job.locks ?? [])]).length > MAX_LOCKS)
       return `\`jobs: ${key}: locks\`: with the defaults', it names more than ${MAX_LOCKS} locks`;
     // A block for a target the job never runs on is a typo (`locl`), not settings that never apply.
     const targets = job.targets ?? read.targets ?? [LOCAL];
-    const stray = Object.keys(job.on ?? {}).find((target) => !targets.includes(target));
+    const stray = Object.keys(job.on ?? {}).find((target) => !runsOnTarget(targets, target));
     if (stray !== undefined)
       return `\`jobs: ${key}: on: ${stray}\`: the job doesn't run there (its targets: ${targets.join(", ")})`;
     routing.jobs[key] = job;
   }
   // The defaults' blocks: for a target some job runs on.
-  const anywhere = new Set([
-    ...(read.targets ?? [LOCAL]),
-    ...Object.values(routing.jobs).flatMap((j) => j.targets ?? []),
-  ]);
-  const stray = Object.keys(read.on ?? {}).find((target) => !anywhere.has(target));
+  const anywhere = [
+    ...new Set([...(read.targets ?? [LOCAL]), ...Object.values(routing.jobs).flatMap((j) => j.targets ?? [])]),
+  ];
+  const stray = Object.keys(read.on ?? {}).find((target) => !runsOnTarget(anywhere, target));
   if (stray !== undefined)
-    return `\`defaults: on: ${stray}\`: no job runs there (their targets: ${[...anywhere].join(", ")})`;
+    return `\`defaults: on: ${stray}\`: no job runs there (their targets: ${anywhere.join(", ")})`;
   return routing;
 }
 
@@ -235,6 +289,15 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
       const bad = value.map(badLock).find((why) => why !== undefined);
       if (bad !== undefined) return `${at}: ${bad}`;
       job.locks = lockList(value);
+    } else if (key === "runs-on") {
+      const names = typeof value === "string" ? [value] : value;
+      if (!isNames(names) || names.some((name) => !RUNS_ON.includes(name))) {
+        return `${at} is what it may run on: ${RUNS_ON.map((n) => `\`${n}\``).join(", ")}, or a list of them`;
+      }
+      if (!names.some((name) => RUNS_ON_SYSTEMS.includes(name))) {
+        return `${at} names a system too (${RUNS_ON_SYSTEMS.map((n) => `\`${n}\``).join(" or ")}), not a processor alone`;
+      }
+      job.runsOn = [...new Set(names)];
     } else if (key === "sudo") {
       if (typeof value !== "boolean") return `${at} is true or false`;
       job.sudo = value;
@@ -269,8 +332,8 @@ function parseMaxJobs(targets: unknown): Record<string, number> | string {
   if (!isMapping(targets)) return "`targets:` maps a target (`instabox`) to its settings (`{ max_jobs: 5 }`)";
   const most: [string, number][] = [];
   for (const [name, said] of Object.entries(targets)) {
-    if (name === LOCAL)
-      return "`targets: local`: this machine's room is its own (`slots` in config.json), not the project's";
+    if (name === LOCAL || name === HERE)
+      return `\`targets: ${name}\`: this machine's room is its own (\`slots\` in config.json), not the project's`;
     if (!TARGET_NAMES.includes(name)) {
       return `\`targets: ${name}\`: Towerline has no other target called \`${name}\` (${TARGET_NAMES.filter((t) => t !== LOCAL).join(", ")})`;
     }
@@ -289,7 +352,7 @@ function parseMaxJobs(targets: unknown): Record<string, number> | string {
 
 /** The project's most jobs at once on each of these targets that says. */
 function maxJobsOf(routing: Routing, targets: readonly string[]): { maxJobs?: Record<string, number> } {
-  const most = targets.flatMap((t) =>
+  const most = (targets.includes(LOCAL) ? [...new Set([...targets, MACHINE])] : targets).flatMap((t) =>
     routing.maxJobs !== undefined && Object.hasOwn(routing.maxJobs, t)
       ? [[t, routing.maxJobs[t] as number] as const]
       : [],
@@ -300,8 +363,19 @@ function maxJobsOf(routing: Routing, targets: readonly string[]): { maxJobs?: Re
 export function jobRouting(routing: Routing, key: string, target: string = LOCAL): JobRouting {
   const own = routing.jobs[key] ?? {};
   const { defaults } = routing;
-  const ownThere = own.on?.[target] ?? {};
-  const defaultsThere = defaults.on?.[target] ?? {};
+  // What `local` says holds on all of the user's machines; what `here` or `machine` says goes over it there.
+  const narrower = target === LOCAL ? HERE : target;
+  const there = (on: JobSettings["on"]): TargetSettings => {
+    const [wide, narrow] = [target === MACHINE || target === LOCAL ? on?.[LOCAL] : undefined, on?.[narrower]];
+    return {
+      env: { ...wide?.env, ...narrow?.env },
+      skip: [...(wide?.skip ?? []), ...(narrow?.skip ?? [])],
+      ...(narrow?.sudo === undefined && wide?.sudo === undefined
+        ? {}
+        : { sudo: narrow?.sudo ?? (wide?.sudo as boolean) }),
+    };
+  };
+  const [ownThere, defaultsThere] = [there(own.on), there(defaults.on)];
   return {
     target,
     targets: own.targets ?? defaults.targets ?? [LOCAL],
@@ -311,6 +385,7 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? (target !== LOCAL && target !== MACHINE),
     locks: lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]),
     ...(own.run === undefined ? {} : { run: own.run }),
+    ...(own.runsOn === undefined ? {} : { runsOn: own.runsOn }),
     ...maxJobsOf(routing, own.targets ?? defaults.targets ?? [LOCAL]),
   };
 }

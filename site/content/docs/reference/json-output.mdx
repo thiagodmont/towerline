@@ -756,7 +756,8 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
 | `jobs[].notes` | string[] | What it does here that GitHub wouldn't. |
 | `jobs[].targets`, `weight`, `locks` | | Its settings from towerline.yml. |
 | `jobs[].run` | string | A one-command job's command. |
-| `jobs[].runsHere` | boolean | It has no blockers and `local` is among its targets. |
+| `jobs[].runsOn` | string[] | What a one-command job may run on (`runs-on`), when it says. Since 0.20.0. |
+| `jobs[].runsHere` | boolean | It has no blockers, `local` or `here` is among its targets, and its `runsOn` is this machine's, if it has one. |
 | `sets`, `watch`, `maxJobs` | object | The settings' sets, watched branches and `max_jobs`. |
 | `problems` | string[] | What is wrong in the settings or workflows (the command exits 1 when there are any). |
 

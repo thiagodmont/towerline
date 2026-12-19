@@ -5,17 +5,20 @@ description: Where a job can run (this machine, your other ones, GitHub's machin
 
 A target is a place a job can run. This page explains how a project lists a job's targets, how the queue chooses one, and how a machine turns cloud targets on.
 
-## The five targets
+## The targets
 
 | Target     | Where the job runs                                     | What it uses                                           | Turned on                      |
 | ---------- | ------------------------------------------------------ | ------------------------------------------------------ | ------------------------------ |
-| `local`    | This machine: your working tree, or a checkout of the commit (`--detach`) | Your machine's CPU and memory, shared through `slots`  | Always, unless it has 0 slots  |
-| `machine`  | Another computer of yours, in a new folder per job     | That computer's CPU and memory, shared through its slots | While this machine listens for it |
+| `local`    | Any machine of yours. This one first: your working tree, or a checkout of the commit (`--detach`). Then [another that is connected](/docs/targets/machine), in a new folder per job | Their CPU and memory, shared through each one's `slots`  | Always  |
 | `github`   | GitHub's hosted machines, through the dispatcher       | GitHub Actions minutes and limits of the repository    | By default                     |
 | `instabox` | A new [Instabox](https://instabox.sh) Linux box per job | Your Instabox account and its plan                     | When the machine says so       |
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job        | Your Boat account and its plan                         | When the machine says so       |
 
-`local` runs commands and workflow jobs. The others run workflow jobs only (`towerline run --job`), of a commit that is pushed, from a clean working tree. A one-command job (`run:` in `towerline.yml`, or `towerline run -- …`) always runs here.
+Two more names are for a job that can't run on just any of yours: `here` is this machine only, and `machine` the others only ([which is which](/docs/reference/towerline-yml#your-own-machines)).
+
+This machine runs commands and workflow jobs, of your working tree as it is. Everywhere else a job runs a commit that is pushed, from a clean working tree. Your other machines run workflow jobs, and the one-command jobs (`run:` in `towerline.yml`) that say `runs-on`. The cloud targets run workflow jobs only. `towerline run -- …` always runs here.
+
+`local` was this machine only before 0.20.0.
 
 Each has its own page: [your other machines](/docs/targets/machine), [GitHub's machines](/docs/targets/github), [Instabox boxes](/docs/targets/instabox), [Boat boxes](/docs/targets/boat). A machine with no browser uses [API keys](/docs/targets/keys).
 
@@ -36,9 +39,9 @@ jobs:
 ```
 
 - **`targets`**: where the job may run, in order. A target listed twice, or an empty list, is an error.
-- **`weight`**: how many of this machine's slots the job takes on `local`, or of the runner's on `machine` (`--weight` says it once). A cloud target counts each job as one, whatever its weight. A job that lists only `local` needs a machine with at least that many slots.
+- **`weight`**: how many slots the job takes on the machine of yours that runs it (`--weight` says it once). A cloud target counts each job as one, whatever its weight. A job that lists only `local` needs a machine with at least that many slots.
 - **`defaults:`**: settings for every job. A job's own `targets`, `weight` and `sudo` replace the defaults'; its `env` goes over the defaults' `env`; its `locks` add to the defaults'.
-- **`on:`**: what applies on one target only, over what the job says for all of them. Its `env` adds to the job's, its `skip` adds to the steps left out, and its `sudo` replaces the job's. Each name under `on:` must be one of the job's targets: a block for any other target is an error. `defaults:` may say `on:` too, with `env` and `sudo`.
+- **`on:`**: what applies on one target only, over what the job says for all of them. Its `env` adds to the job's, its `skip` adds to the steps left out, and its `sudo` replaces the job's. Each name under `on:` must be one of the job's targets: a block for any other target is an error. `on: local` applies on all your machines, with `on: here` and `on: machine` over it. `defaults:` may say `on:` too, with `env` and `sudo`.
 
 `sudo` is allowed by default on every cloud target (each gives a job a fresh machine, thrown away after it) and refused by default on `local` and `machine`, which are still someone's after the job.
 
@@ -107,7 +110,7 @@ not turned on: boat (`towerline config set targets` takes the whole list of thos
 
 ## What a job's steps see
 
-A workflow job's steps see `TOWERLINE=1` and `TOWERLINE_TARGET`, the target that runs them: `local`, `machine`, `github`, `instabox` or `boat` ([Environment](/docs/reference/environment) lists every variable). Use it to tell this machine from a cloud one in a workflow:
+A workflow job's steps see `TOWERLINE=1` and `TOWERLINE_TARGET`, the target that runs them: `local`, `machine`, `github`, `instabox` or `boat` ([Environment](/docs/reference/environment) lists every variable). It is `local` on this machine only: on another of yours it is `machine`. Use it to tell this machine from any other in a workflow:
 
 ```yaml title=".towerline/workflows/ci.yml"
 steps:
@@ -118,7 +121,7 @@ steps:
 
 The settings under `on:` for that target apply as the steps start.
 
-`targets` says which provider runs a job, and `runs-on` says which system it needs: each matrix entry goes to those of its targets that run its system. GitHub's machines run Linux and macOS; Instabox and Boat boxes run Linux; `machine` runs what your runners are. A `macos-latest` job never goes to a Linux box, and an entry none of its targets runs fails, saying so.
+`targets` says which provider runs a job, and `runs-on` says which system it needs: each matrix entry goes to those of its targets that run its system. GitHub's machines run Linux and macOS; Instabox and Boat boxes run Linux; your own machines run what they are. A `macos-latest` job never goes to a Linux box, and an entry none of its targets runs fails, saying so.
 
 ## When a target can't take a job
 

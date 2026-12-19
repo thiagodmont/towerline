@@ -417,6 +417,29 @@ export function runsOnSystems(runsOn: Value, systems: readonly string[] | undefi
   return named.size === 1 && (systems === undefined || systems.includes([...named][0] as string));
 }
 
+/** The processors a `runs-on`'s labels name, as `process.arch` does: `x64`, `arm64`, GitHub's `…-arm` and `…-intel`. */
+export function archsNamed(runsOn: readonly string[]): Set<string> {
+  return new Set(
+    runsOn.flatMap((label) =>
+      /^(arm64|aarch64)$|-arm$/i.test(label) ? ["arm64"] : /^(x64|amd64)$|-intel$/i.test(label) ? ["x64"] : [],
+    ),
+  );
+}
+
+/**
+ * Whether a machine runs what a job asks for. A workflow job's labels are what one runner must have, all of them; a
+ * command's are what it may run on: any of the systems it names, and any of the processors, when it names some.
+ */
+export function suits(
+  { runsOn, command }: { runsOn: readonly string[]; command?: true },
+  machine: { system: string; arch: string | null },
+): boolean {
+  const archs = archsNamed(runsOn);
+  if (archs.size > 0 && (machine.arch === null || !archs.has(machine.arch))) return false;
+  if (command) return systemsNamed([...runsOn]).has(machine.system);
+  return archs.size <= 1 && runsOnSystems([...runsOn], [machine.system]);
+}
+
 /** The systems a `runs-on`'s labels name, by how they start: `macos` macOS, `ubuntu` or `linux` Linux, `windows` Windows. */
 export function systemsNamed(runsOn: Value): Set<string> {
   const labels = (Array.isArray(runsOn) ? runsOn : [runsOn]).map((label) => text(label).toLowerCase());

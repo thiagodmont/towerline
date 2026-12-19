@@ -67,7 +67,7 @@ icon: "1·2" · Towerline: 1 running, 2 waiting
 icon: "1" · Towerline: 1 running, 0 waiting
   Towerline 0.18.0
   ---
-  machine
+  local: 0 of 2 slots in use, 1 job on your other machines
   web › ci/check
       running for 3 min 0 s on phone
       (no log)

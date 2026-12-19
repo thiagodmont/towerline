@@ -231,6 +231,7 @@ function isSteps(value: unknown): value is Steps {
   if (value.dispatcher !== undefined && (typeof value.dispatcher !== "string" || !DISPATCHER.test(value.dispatcher))) {
     return false;
   }
+  if (value.command !== undefined && value.command !== true) return false;
   const { tools } = value;
   if (tools === undefined) return true;
   return (

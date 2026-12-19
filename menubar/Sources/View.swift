@@ -180,12 +180,19 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
       break
     }
     list.append(.info("Towerline \(printable(agent.version))"))
-    for target in view.targets {
+    // The user's machines are one target, as `towerline ls` has it: this one's slots, then its jobs and the others'.
+    let others = view.targets.first { $0.name == "machine" }
+    let isHere = view.targets.contains { $0.name == "local" }
+    for target in view.targets where !(isHere && target.name == "machine") {
       list.append(.separator)
+      let theirs = target.name == "local" ? others : nil
       let slots = target.slots.map { $0 == 0 ? ": no slots" : ": \(target.used) of \($0) slot\($0 == 1 ? "" : "s") in use" } ?? ""
-      list.append(.info("\(printable(target.name))\(slots)"))
-      if target.running.isEmpty && target.queued.isEmpty { list.append(.info("Nothing runs or waits")) }
-      for job in target.running + target.queued { list.append(.job(row(job, now: now))) }
+      let elsewhere = theirs?.running.count ?? 0
+      let more = elsewhere == 0 ? "" : ", \(elsewhere) job\(elsewhere == 1 ? "" : "s") on your other machines"
+      list.append(.info("\(printable(target.name))\(slots)\(more)"))
+      let jobs = target.running + (theirs?.running ?? []) + target.queued + (theirs?.queued ?? [])
+      if jobs.isEmpty { list.append(.info("Nothing runs or waits")) }
+      for job in jobs { list.append(.job(row(job, now: now))) }
     }
     if let recent = view.recent, !recent.isEmpty {
       list.append(.separator)

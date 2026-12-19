@@ -5,7 +5,7 @@ import { type Value, valueOf } from "./expressions.ts";
 import { githubContext, type ProjectJob, runList, settingsSource, workflowSource } from "./jobs.ts";
 import { systemsOf } from "./model.ts";
 import { folder } from "./paths.ts";
-import { GITHUB, HERE_VAR, jobRouting, LOCAL } from "./routing.ts";
+import { GITHUB, HERE, HERE_VAR, jobRouting } from "./routing.ts";
 import { readSettings, type Settings } from "./settings.ts";
 import type { System } from "./system.ts";
 import {
@@ -363,7 +363,7 @@ export async function pullRequest(args: readonly string[], io: Io, sys: System):
   const here: System = { ...sys, cwd: root, env: { ...sys.env, [HERE_VAR]: GITHUB } };
   const options = {
     command: [],
-    on: LOCAL,
+    on: HERE,
     weight: 1,
     pull: { event: event as Record<string, Value>, entries: plan.entries[cell.id] ?? {} },
   };

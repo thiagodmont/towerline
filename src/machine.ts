@@ -7,7 +7,7 @@ import type { MachineView } from "./machines.ts";
 import type { EndState, Job, JobRequest, Placed, Started, Status, Target } from "./model.ts";
 import { endOf, isStepsResult, type StepsResult } from "./remote.ts";
 import { MACHINE } from "./routing.ts";
-import { runsOnSystems } from "./workflows.ts";
+import { suits } from "./workflows.ts";
 
 /*
  * The router's side of the jobs its runners run (docs/PLAN.md › Your machines): `machine`, one target whatever number of
@@ -158,6 +158,8 @@ export interface MachineTargetOptions {
 export class MachineTarget implements Target, RunnersWork {
   readonly name = MACHINE;
   readonly runsJobs = true;
+  readonly runsCommands = true;
+  readonly called = "another of your machines";
   readonly liveLog = true;
   /** A job that waits keeps its turn only on the runners that could run it: the others take the next. */
   readonly severalMachines = true;
@@ -193,7 +195,13 @@ export class MachineTarget implements Target, RunnersWork {
   }
 
   refuses(job: JobRequest): string | undefined {
-    return notACommit(job, "another machine");
+    const why = notACommit(job, "another machine");
+    const runsOn = job.steps?.runsOn ?? [];
+    if (why !== undefined) return why;
+    // Those known, connected or not: with none, it can't run jobs at all (`unavailable`).
+    const known = this.#options.machines().filter((m) => m.system !== null);
+    if (known.length === 0 || known.some((m) => runs(m, job))) return undefined;
+    return `none of them runs ${runsOn.join(", ")}`;
   }
 
   fits(job: Pick<Job, "weight" | "steps">): boolean {
@@ -462,8 +470,12 @@ export class MachineTarget implements Target, RunnersWork {
 
 /** Whether a machine could ever run a job: it runs the system asked for, with slots enough. */
 function could(machine: MachineView, { weight, steps }: Pick<Job, "weight" | "steps">): boolean {
-  if (machine.system === null || machine.slots === null || machine.slots < weight) return false;
-  return runsOnSystems(steps?.runsOn ?? [], [machine.system]);
+  return machine.slots !== null && machine.slots >= weight && runs(machine, { steps });
+}
+
+/** Whether a machine runs the system, and the processor, a job asks for. */
+function runs({ system, arch }: MachineView, { steps }: { steps?: Job["steps"] | undefined }): boolean {
+  return system !== null && suits(steps ?? { runsOn: [] }, { system, arch });
 }
 
 function given(job: Job): GivenJob {

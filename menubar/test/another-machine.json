@@ -4,6 +4,7 @@
   "running": 1,
   "queued": 0,
   "targets": [
+    { "name": "local", "slots": 2, "used": 0, "running": [], "queued": [] },
     {
       "name": "machine",
       "slots": null,

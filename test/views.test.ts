@@ -46,8 +46,15 @@ describe("ls", () => {
     const there = { ...running, target: "machine", targets: ["local", "machine"], remote: { id: "phone" } };
     const view = lsView(info, [there], {}, lsAt);
     expect(view.targets[1]).toMatchObject({ name: "machine", slots: null, running: [{ machine: "phone" }] });
-    expect(lsText(view, lsAt)).toContain("machine\n  running  web › e2e  jmxm8fcg7613925b0  for 1 min 59 s on phone");
-    expect(statusText(there, lsAt)).toContain("started    1 min 59 s ago, on phone (machine)\n");
+    // In words the user's machines are one target: this one's slots, then the jobs of all of them.
+    expect(lsText(view, lsAt)).toBe(
+      "local: 0 of 2 slots in use, 1 job on your other machines\n  running  web › e2e  jmxm8fcg7613925b0  for 1 min 59 s on phone  fix/login #12\n",
+    );
+    const only = { ...(jobs[1] as Job), targets: ["machine"] };
+    const waits = lsText(lsView(info, [there, { ...there, id: "two" }, only], {}, lsAt), lsAt);
+    expect(waits).toContain("2 jobs on your other machines\n");
+    expect(waits).toContain("1st in line for another of your machines");
+    expect(statusText(there, lsAt)).toContain("started    1 min 59 s ago, on phone\n");
     expect(statusView(there).job).toMatchObject({ target: "machine", machine: "phone" });
     // A provider's id is no machine's name; nor has a job one before a machine took it.
     expect(statusView({ ...there, target: "boat" }).job.machine).toBeNull();

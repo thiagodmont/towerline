@@ -98,6 +98,11 @@ export interface Steps {
   pushed?: boolean;
   /** The workflow in `.github/workflows` that runs it on GitHub's machines, when it isn't `towerline.yml`. */
   dispatcher?: string;
+  /**
+   * It is a command of the settings (`run:`), not a workflow's job: only the user's own machines run one. Its `runsOn`
+   * lists the systems it may run on, any of them, where a workflow's lists what one runner must have.
+   */
+  command?: true;
 }
 
 /** A job's run at the provider of a target that runs it itself: its id there, and its page when it has one. */
@@ -191,6 +196,10 @@ export interface Target {
    * then the queue starts its jobs, follows them (`status`) and keeps their logs (`logs`).
    */
   readonly runsJobs?: boolean;
+  /** Whether it also runs the settings' commands (`Steps.command`), as the user's own machines do. */
+  readonly runsCommands?: boolean;
+  /** What it is called in a message, when its name isn't a word the project's settings may have used. */
+  readonly called?: string;
   /** Why it won't run this job (one it can't run as it is: a commit not pushed), or nothing when it will. */
   refuses?(job: JobRequest): string | undefined;
   /** Why it can't run any job now (its login is missing), or nothing when it can: said at once, from what it checked last. */
@@ -350,7 +359,10 @@ export function lockList(names: readonly string[]): string[] {
 }
 
 /** Whether a target takes a job: one that runs jobs itself, only a workflow job (with its `steps`). */
-export function takes(target: Pick<Target, "runsJobs" | "refuses" | "unavailable">, job: JobRequest): boolean {
+export function takes(
+  target: Pick<Target, "runsJobs" | "runsCommands" | "refuses" | "unavailable">,
+  job: JobRequest,
+): boolean {
   return whyNot(target, job) === undefined;
 }
 
@@ -359,10 +371,10 @@ export function takes(target: Pick<Target, "runsJobs" | "refuses" | "unavailable
  * the job itself (`refuses`), or of itself (`unavailable`).
  */
 export function whyNot(
-  target: Pick<Target, "runsJobs" | "refuses" | "unavailable">,
+  target: Pick<Target, "runsJobs" | "runsCommands" | "refuses" | "unavailable">,
   job: JobRequest,
 ): string | undefined {
-  if (target.runsJobs === true && job.steps === undefined) {
+  if (target.runsJobs === true && (job.steps === undefined || (job.steps.command && target.runsCommands !== true))) {
     return "it runs workflow jobs only (`towerline run --job`), not a command";
   }
   return target.refuses?.(job) ?? target.unavailable?.();
@@ -394,7 +406,9 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
     const listed = request.targets.map((name) => targets.find((t) => t.name === name) as Target);
     const elsewhere = request.steps === undefined ? undefined : listed.find((t) => t.runsJobs === true);
     const first = elsewhere ?? (listed[0] as Target);
-    return `\`${first.name}\` doesn't take it: ${whyNot(first, request)}`;
+    return first.called === undefined
+      ? `\`${first.name}\` doesn't take it: ${whyNot(first, request)}`
+      : `${first.called} can't take it: ${whyNot(first, request)}`;
   }
   if (!takers.some((name) => targets.find((t) => t.name === name)?.fits(request))) {
     return `no target it lists has room for a job of weight ${request.weight}`;

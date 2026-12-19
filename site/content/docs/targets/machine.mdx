@@ -3,11 +3,24 @@ title: Your other machines
 description: Run one machine's jobs on your other computers, a Mac mini, a Linux box or a phone. How to connect them, what each one receives, and what happens when one goes away.
 ---
 
-The `machine` target runs a workflow job on another computer of yours. It asks for jobs itself: it needs no SSH, no open port and no copy of your project. Since 0.18.0.
+Another computer of yours can run this one's jobs: a job whose targets have `local` runs here first, and on the other when this machine is full. It asks for jobs itself: it needs no SSH, no open port and no copy of your project. Since 0.18.0; before 0.20.0, only for a job that lists `machine`.
 
 ## Router and runners
 
-The machine whose queue it is, the one you push from, is the **router**: it decides where each job goes. The others are its **runners**. `machine` is one target however many runners there are: the queue gives a job to the one with the most free slots, among those that run its system and are connected. A project never names someone's computer.
+The machine whose queue it is, the one you push from, is the **router**: it decides where each job goes. The others are its **runners**. To a project they are all `local`, however many there are. This machine comes first. Of the others, the queue gives a job to the one with the most free slots, among those that run its system and are connected. A project never names someone's computer.
+
+## Which jobs go there
+
+Nothing changes in your projects when you add a machine. A job goes there when its targets have `local`, this machine has no room, and:
+
+- **it is a workflow job** whose `runs-on` names the other machine's system (`ubuntu-latest` for a Linux one, `macos-latest` for a Mac), or no system;
+- **or it is a one-command job that says `runs-on`** ([how](/docs/reference/towerline-yml#your-own-machines)). One that doesn't may need this machine's sign-ins or files, and stays here.
+
+Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
+
+- **To keep a job on this machine**: `targets: [here]`.
+- **When the processor matters**: a job may ask for one, `runs-on: [linux, x64]`. Without it, a job for Linux may go to an ARM machine. On GitHub, `ubuntu-latest` is x64.
+- **A job isn't moved once it starts.** A slow machine with a free slot gets a job that this one would have run sooner after a short wait. Leave heavy jobs `[here]`, or give the slow machine no more than one slot.
 
 ## Set it up
 
@@ -59,18 +72,6 @@ In a terminal, the router's command waits, and says when the machine is connecte
 ```
 
 </Step>
-<Step>
-
-### List it in a job's targets
-
-```yaml title=".towerline/towerline.yml"
-defaults:
-  targets: [local, machine, boat] # here first, then your other machines, then a box
-```
-
-On a machine that listens for no other, `machine` is skipped while another target remains. So the file stays the same for everyone.
-
-</Step>
 </Steps>
 
 `towerline machines` lists them at any time, and so does the dashboard's Machines page:
@@ -89,7 +90,7 @@ phone       runner             linux arm64  0.19.0   0 of 2  idle
 towerline config set listen 192.168.1.10
 ```
 
-To see it yourself: `ipconfig getifaddr en0` on a Mac (Wi-Fi, on most), `hostname -I` on Linux. `towerline config unset listen` turns listening off, and the `machine` target with it.
+To see it yourself: `ipconfig getifaddr en0` on a Mac (Wi-Fi, on most), `hostname -I` on Linux. `towerline config unset listen` turns listening off: jobs then run on this machine only.
 
 - **It is kept as it was found**, and not followed. On another network this machine listens nowhere, and says so in `towerline agent status`.
 - **When it changes**, your other machines can't find the router. Run `towerline config set listen` again: it says which ones to remove and add again. To avoid that, reserve the router's address in your Wi-Fi router's settings.
@@ -122,7 +123,7 @@ The laptop's pre-push hook stays as it is (`towerline run --detach --set …`). 
 ## What a runner receives
 
 - **The commit, as a git bundle** from the router, with its history and the remote's branches. The runner never asks your code host for anything and needs no access to it.
-- **The job's recipe**: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs. No environment variable, file or credential of the router.
+- **The job's recipe**: for a one-command job, its name (the command is read from the commit); for a workflow's, the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs. No environment variable, file or credential of the router.
 
 So a runner sees the whole repository. Add only machines you trust with it.
 
@@ -151,7 +152,7 @@ A job runs as the user who runs the runner's agent, and can read what that user 
 
 ## Limits
 
-- **Workflow jobs of a pushed commit only**, from a clean tree, as on the cloud targets.
+- **A pushed commit only**, from a clean tree, as on the cloud targets: workflow jobs, and one-command jobs that say `runs-on`.
 - **A run lasts at most 120 minutes**, then it is stopped and fails.
 - **The same Towerline version on both.** A runner of another version stays connected and is given no job. `towerline machines` says which one to upgrade.
 - **When the router can't be reached**, the job goes on, and its log comes once the router is back. After 10 minutes the runner stops it.

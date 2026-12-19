@@ -51,6 +51,13 @@ export interface StepsSpec {
   result: string;
 }
 
+/** A command of the settings (`run:`), as another of the user's machines runs it: by its key, read from the commit's. */
+export interface CommandSpec {
+  command: string;
+  /** As a workflow job's. */
+  result: string;
+}
+
 /** The exit code of a job that couldn't run here (an action, a secret): Towerline's own, as for a run (125). */
 const CANT_RUN = 125;
 
@@ -64,9 +71,9 @@ export async function steps(args: readonly string[], io: Io, sys: System): Promi
     io.err("towerline steps: usage: towerline steps <spec> (towerline run --job runs it)\n");
     return 2;
   }
-  let spec: StepsSpec;
+  let spec: StepsSpec | CommandSpec;
   try {
-    spec = JSON.parse(readFileSync(args[0] as string, "utf8")) as StepsSpec;
+    spec = JSON.parse(readFileSync(args[0] as string, "utf8")) as StepsSpec | CommandSpec;
   } catch (error) {
     io.err(`towerline steps: can't read ${args[0]}: ${(error as Error).message}\n`);
     return 2;
@@ -75,6 +82,14 @@ export async function steps(args: readonly string[], io: Io, sys: System): Promi
   if (typeof settings === "string") {
     io.err(`towerline steps: ${settings}\n`);
     return 2;
+  }
+  if ("command" in spec) {
+    const routing = jobRouting(settings.routing, spec.command, sys.env[TARGET_VAR] || LOCAL);
+    if (routing.run === undefined) {
+      io.err(`towerline steps: no command \`${spec.command}\` in the project's settings\n`);
+      return 2;
+    }
+    return say(spec, await runCommand(spec.command, routing as JobRouting & { run: string }, io, sys), io);
   }
   const workflow = readWorkflow(sys.cwd, spec.file, settings);
   const job = workflow.jobs.find((j) => j.id === spec.job);
@@ -93,12 +108,36 @@ export async function steps(args: readonly string[], io: Io, sys: System): Promi
     // The target it runs on, as whoever started it says (GitHub's dispatcher, a slot here): its settings there.
     jobRouting(settings.routing, job.key, sys.env[TARGET_VAR] || LOCAL),
   );
+  return say(spec, ended, io);
+}
+
+/** Writes how a job ended where its run looks for it; its exit code. */
+function say(spec: { result: string }, ended: Ended, io: Io): number {
   try {
     writeFileSync(spec.result, JSON.stringify({ result: ended.result, outputs: ended.outputs }), { mode: 0o600 });
   } catch (error) {
     io.err(`towerline steps: can't say how it ended: ${(error as Error).message}\n`);
   }
   return ended.code;
+}
+
+/** Runs a command of the settings here, with its env: as its run does on the machine it was asked for on. */
+async function runCommand(key: string, routing: JobRouting & { run: string }, io: Io, sys: System): Promise<Ended> {
+  const tell = (line: string) => io.err(`towerline: ${line}\n`);
+  let child: ReturnType<System["spawn"]> | undefined;
+  let stopped = false;
+  const off = sys.onSignal((signal) => {
+    stopped = true;
+    if (signal !== "SIGINT") child?.kill(signal);
+  });
+  tell(`${key}: runs here, on ${sys.platform === "darwin" ? "macOS" : "Linux"} ${process.arch}`);
+  try {
+    const env = { ...sys.env, ...routing.env, TOWERLINE: "1", [TARGET_VAR]: routing.target };
+    const code = await spawnStep(["sh", "-c", routing.run], env, sys.cwd, [], sys, (c) => (child = c), tell);
+    return { result: stopped ? "cancelled" : code === 0 ? "success" : "failure", outputs: {}, code };
+  } finally {
+    off();
+  }
 }
 
 /** A step as it ended, for the `steps` context. */
