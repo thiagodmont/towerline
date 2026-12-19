@@ -7,15 +7,17 @@
 # forks, the default).
 
 defaults:
-  # This machine only, unless a job says otherwise.
+  # The user's machines. A job with no `runs-on` stays on the one the push was made on (docs/PLAN.md › Your machines).
   targets: [local]
 
 jobs:
-  # The typecheck, the lint and the tests with coverage, in a checkout of the commit: it installs first.
-  checks/check: { run: pnpm install --frozen-lockfile --silent && pnpm -s check }
+  # The typecheck, the lint and the tests with coverage, in a checkout of the commit: it installs first. When this
+  # machine is full, on another one its user connected.
+  checks/check: { runs-on: [macos, linux], run: pnpm install --frozen-lockfile --silent && pnpm -s check }
   # The menu bar helper (macOS only): it builds, and draws the CLI's samples as its tests say.
   checks/menubar: { run: '[ "$(uname -s)" != Darwin ] || menubar/build.sh --check' }
-  # The website (site/, towerline.dev): its typecheck, lint and static build.
+  # The website (site/, towerline.dev): its typecheck, lint and static build. Here only: it waits a few seconds for a
+  # slot, and a slower machine would take minutes.
   site/check: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s check }
   # The same checks on Linux, on GitHub's machines.
   ci/check: { targets: [github] }

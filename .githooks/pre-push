@@ -7,7 +7,7 @@
 # of the branch replaces an older one's jobs still waiting (`--replace`). `towerline ls` shows what waits and runs,
 # `towerline logs JOB` what one printed.
 # `TOWERLINE_WAIT=1 git push`: the set runs here first, on HEAD, and the push goes only if it passed. Without
-# Towerline 0.11.0 or later, or when it can't queue them, the checks run here, before the push, as that does.
+# Towerline 0.20.0 or later, or when it can't queue them, the checks run here, before the push, as that does.
 # Installed by `pnpm install` (core.hooksPath).
 set -euo pipefail
 
@@ -22,10 +22,10 @@ here() {
   if [ "$(uname -s)" = Darwin ]; then menubar/build.sh --check; fi
 }
 
-# Towerline 0.11.0 or later (`watch:` in .towerline/towerline.yml, which an older one refuses).
+# Towerline 0.20.0 or later (`runs-on` in .towerline/towerline.yml, which an older one refuses).
 version=$(towerline --version 2>/dev/null || true)
 IFS=. read -r major minor _ <<<"$version"
-if ! [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || ((major == 0 && minor < 11)); then
+if ! [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || ((major == 0 && minor < 20)); then
   here
   exit
 fi
