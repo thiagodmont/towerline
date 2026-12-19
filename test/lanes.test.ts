@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { placeJobs, waitingSteps } from "../src/lanes.ts";
+import { MOST_LANES, placeJobs, waitingSteps } from "../src/lanes.ts";
 import type { Job } from "../src/model.ts";
 
 let next = 0;
@@ -64,6 +64,13 @@ describe("lanes", () => {
       ["machine", "phone", 3, 1],
       ["machine", "tower", 2, 2],
     ]);
+  });
+
+  it("are no more than it can draw, whatever slots a machine says, but for jobs that ran at once", () => {
+    const there = job(0, 0, 50, { target: "machine", remote: { id: "phone" } });
+    expect(placeJobs([there], 0, 100, () => Number.MAX_SAFE_INTEGER)[0]?.lanes).toBe(MOST_LANES);
+    const many = Array.from({ length: MOST_LANES + 1 }, () => job(0, 0, 50));
+    expect(placeJobs(many, 0, 100, () => Number.MAX_SAFE_INTEGER)[0]?.lanes).toBe(MOST_LANES + 1);
   });
 
   it("keep only what ran in the stretch, by target, and at least one lane", () => {
