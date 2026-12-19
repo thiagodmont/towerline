@@ -1,6 +1,7 @@
 import { existsSync, fstatSync, statfsSync, write } from "node:fs";
 import { cpus, homedir, userInfo } from "node:os";
 import { isatty } from "node:tty";
+import { ownAddress } from "./address.ts";
 import { selfCommand } from "./client.ts";
 import { type Proc, readProcs } from "./usage.ts";
 
@@ -38,6 +39,8 @@ export interface System {
   ): Child;
   /** Whether this process's `output` is a terminal. */
   terminal(output: Output): boolean;
+  /** This machine's address on its network (`ownAddress`). */
+  address(): Promise<string | undefined>;
   /** Every process now, for measuring a command (`Sampler`): none when the system can't say. */
   processes(): Promise<Proc[]>;
   /** How many cores the machine has. */
@@ -221,6 +224,7 @@ export function realSystem(): System {
       };
     },
     terminal: (output) => isatty(FD[output]),
+    address: () => ownAddress(),
     processes: () => readProcs(),
     cores: cpus().length,
     sameOutputs() {

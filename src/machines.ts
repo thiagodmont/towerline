@@ -138,13 +138,18 @@ export class Machines {
     this.#kept = readKept(file);
   }
 
-  /** A code for a machine to join as `name`, with what it may do. A later one for the same name replaces it. */
-  code(name: string, mayPush = false): { code: string; until: number } {
+  /** Throws, saying why, when no machine can join as `name`. */
+  check(name: string): void {
     if (!MACHINE_NAME.test(name))
       throw new Error(`a machine's name is 1 to 32 letters, digits and \`-\`: not \`${name}\``);
     if (this.#find(name) !== undefined) {
       throw new Error(`there is a machine called \`${name}\` already: \`towerline machines remove ${name}\` first`);
     }
+  }
+
+  /** A code for a machine to join as `name`, with what it may do. A later one for the same name replaces it. */
+  code(name: string, mayPush = false): { code: string; until: number } {
+    this.check(name);
     for (const [code, { name: other, until }] of this.#codes) {
       if (same(other, name) || until < this.#now()) this.#codes.delete(code);
     }
@@ -324,8 +329,17 @@ export function machineNow(machine: MachineView, router: MachineView | undefined
   const doing = first === undefined ? "idle" : `${title(first)}${more.length === 0 ? "" : ` and ${more.length} more`}`;
   const theirs = router?.version ?? null;
   if (machine === router || machine.version === null || theirs === null || machine.version === theirs) return doing;
-  const which = before(machine.version, theirs) ? `it to ${theirs}` : `the router to ${machine.version}`;
-  return `${doing}; gets no job: upgrade ${which}`;
+  return `${doing}; gets no job: upgrade ${olderOf(machine.version, theirs)}`;
+}
+
+/** Which of a runner and its router to upgrade, and to what: both have one version, or the runner gets no job. */
+export function olderOf(runner: string, router: string, it = "it"): string {
+  return before(runner, router) ? `${it} to ${router}` : `the router to ${runner}`;
+}
+
+/** How many jobs a machine with `slots` takes, in words. */
+export function atOnce(slots: number): string {
+  return slots === 0 ? "no job (its `slots` are 0)" : `${slots} job${slots === 1 ? "" : "s"} at a time`;
 }
 
 /** The machines as a table. */

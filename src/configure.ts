@@ -1,15 +1,17 @@
 import { rmSync } from "node:fs";
+import { NO_ADDRESS } from "./address.ts";
 import type { AgentInfo } from "./api.ts";
 import { writeSecret } from "./certificate.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
-import { BadChange, type Config, type ConfigChange, changeConfig, readConfig } from "./config.ts";
-import { join, parseLine } from "./link.ts";
-import { type About, runningJobs } from "./machines.ts";
+import { BadChange, type Config, type ConfigChange, changeConfig, DEFAULT_PORT, readConfig } from "./config.ts";
+import { join, parseLine, type RouterFile, readRouter } from "./link.ts";
+import { type About, atOnce, type MachinesView, olderOf, runningJobs } from "./machines.ts";
 import { systemsOf } from "./model.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
 import { type Role, roleOf, roleText } from "./role.ts";
 import { CLOUD_NAMES, cloudTargetNames, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
+import { installed } from "./service.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 
@@ -121,7 +123,8 @@ export function configText(view: ConfigView): string {
   );
 }
 
-const USAGE = "usage: towerline config [--json] | config set <setting> <value> | config unset <setting>";
+const USAGE =
+  "usage: towerline config [--json] | config set <setting> <value> | config set listen [address] | config unset <setting>";
 const SETTINGS = ["slots", "targets", ...Object.keys(KEY_VARS).map((name) => `keys.${name}`), "listen", "router"];
 
 /** The change `set <setting> <value>` or `unset <setting>` asks for (`value` undefined), or what is wrong with it. */
@@ -163,23 +166,80 @@ export async function configure(args: readonly string[], io: Io, sys: System): P
       restart(view);
       return EXIT.ok;
     }
-    const expected = what === "set" ? 2 : what === "unset" ? 1 : undefined;
-    if (expected === undefined || rest.length !== expected) return usage(USAGE);
-    const change = changeOf(rest[0] as string, rest[1]);
+    const [setting, value] = rest;
+    const set = what === "set";
+    const find = set && setting === "listen" && rest.length === 1;
+    const expected = set ? 2 : what === "unset" ? 1 : undefined;
+    if (!find && (expected === undefined || rest.length !== expected)) return usage(USAGE);
+    const before = set && setting === "listen" ? readConfig(p).listen : undefined;
+    const change = changeOf(setting as string, find ? await found(sys, before) : value);
     if (typeof change === "string") return usage(change);
     const view = await apply(p, client, change);
-    show(view);
+    // These two are the start of something: what came of it and what is next, in place of every setting.
+    if (!json && set && setting === "listen") io.out(await listenText(view, client, { found: find, before }));
+    else if (!json && set && setting === "router") io.out(joinedText(view, p, sys));
+    else show(view);
     restart(view);
-    if (rest[0] === "router" && what === "set" && view.router.running === null && !view.restart) {
-      io.err(
-        "towerline config: joined. No agent runs here yet: `towerline agent install` keeps one running (macOS), or run `towerline agent`\n",
-      );
-    }
     return EXIT.ok;
   } catch (error) {
     io.err(`towerline config: ${(error as Error).message}\n`);
     return EXIT.error;
   }
+}
+
+/** This machine's address, to listen on: with the port it listens on already, if it does. */
+async function found(sys: System, before: string | undefined): Promise<string> {
+  const address = await sys.address();
+  if (address === undefined) throw new Error(NO_ADDRESS);
+  return `${address}:${before?.split(":").at(-1) ?? DEFAULT_PORT}`;
+}
+
+/** What came of `config set listen`, and what is next. `before`: where it listened until now. */
+async function listenText(
+  view: ConfigView,
+  client: AgentClient,
+  { found, before }: { found: boolean; before: string | undefined },
+): Promise<string> {
+  const address = view.listen.value as string;
+  const where = `${address}${found ? " (found by itself)" : ""}`;
+  const info = await client.info();
+  const why = info?.listen?.why;
+  const now =
+    info === undefined
+      ? `will listen on ${where} for your other machines, once the agent runs`
+      : why === undefined
+        ? `listening on ${where} for your other machines`
+        : `can't listen on ${where} now, and tries again: ${why}`;
+  const next = "Next: `towerline machines add <name>`, which says what to do on the other machine\n";
+  if (info === undefined || before === undefined || before === address) return `${now}\n${next}`;
+  const res = await client.request("GET", "/v1/machines", undefined, AbortSignal.timeout(10_000));
+  const names = ((await res.json()) as MachinesView).machines.filter((m) => !m.here).map((m) => m.name);
+  if (names.length === 0) return `${now}\n${next}`;
+  return (
+    `${now}\nJoined at ${before}, to join again: ${names.join(", ")} ` +
+    "(for each: `towerline machines remove <name>`, then `towerline machines add <name>`)\n"
+  );
+}
+
+/** What came of `config set router`, and what is left to do on this machine. */
+export function joinedText(view: ConfigView, p: Paths, sys: System): string {
+  const { name, router, address } = readRouter(p.router) as RouterFile;
+  const lines = [`joined ${router?.name ?? address} as ${name}: it takes ${atOnce(view.slots.value)}`];
+  if (router !== undefined && router.version !== VERSION) {
+    lines.push(
+      `This machine has Towerline ${VERSION}, the router ${router.version}: it gets no job until you upgrade ${olderOf(VERSION, router.version, "this one")}`,
+    );
+  }
+  const next = [
+    // An agent runs here, perhaps, but it ends with this machine's session unless it is a service.
+    ...(view.router.running === null || installed(sys) === undefined
+      ? [
+          "`towerline agent install` keeps it running (where there is no service, as on a phone: `towerline agent`, left open)",
+        ]
+      : []),
+    "`towerline config set slots 2` has it take more jobs at a time",
+  ];
+  return `${lines.join("\n")}\nNext:\n${next.map((line) => `  ${line}\n`).join("")}`;
 }
 
 /** Makes a change through the agent that runs, which takes what it can at once; with none, in the file. */

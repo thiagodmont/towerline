@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { ownAddress } from "../src/address.ts";
 import { descendants, notify, realSystem, writeAll } from "../src/system.ts";
 
 describe("the real system", () => {
@@ -237,5 +238,11 @@ describe("a notification", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("this machine's address", () => {
+  it("is the one it reaches its network by", async () => {
+    expect(await realSystem().address()).toBe(await ownAddress());
   });
 });
