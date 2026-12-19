@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.21.0
+
+The dashboard shows all your machines as one target, as `towerline ls` and the menu bar do.
 
 - **The dashboard shows your machines as one target.** What runs now has one branch for them, `Local`, with the slots of
   each; a run says which machine it ran on; and the queue has lanes for each of them, under one title.
