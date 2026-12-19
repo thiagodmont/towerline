@@ -1,0 +1,21 @@
+src/lanes.ts
+  s_41ec7ef0ede7ac::t_4b3797aa8f3814 36-38,63-65
+test/lanes.test.ts
+  s_41ec7ef0ede7ac::t_8cf06cacafec9b 2,69-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cea7a1f3c069113e72157a9b4eb26387177560fd",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
