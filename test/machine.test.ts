@@ -12,9 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
-import type { Event } from "../src/api.ts";
+import { type Event, parseRequest } from "../src/api.ts";
 import type { Commits } from "../src/boxes.ts";
+import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
+import { placesSent } from "../src/jobs.ts";
 import { join as joinRouter, routerSide } from "../src/link.ts";
 import { LOG_CAP } from "../src/logs.ts";
 import {
@@ -26,11 +28,12 @@ import {
   type SaidEnd,
 } from "../src/machine.ts";
 import { type MachineView, viewOf } from "../src/machines.ts";
-import { type Job, type JobRequest, systemsOf } from "../src/model.ts";
+import { invalid, type Job, type JobRequest, type Steps, systemsOf, whyNot } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { jobRouting, noTargetHere } from "../src/routing.ts";
 import { schedule } from "../src/scheduler.ts";
 import { NO_SETTINGS } from "../src/settings.ts";
+import { realSystem } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 import { clearRuns, Worker, type WorkerOptions } from "../src/worker.ts";
 
@@ -124,11 +127,17 @@ describe("the router's side", () => {
       "it can't listen for other machines: taken",
     );
     expect(target().systems).toEqual(["linux"]);
+    // The most one of them has, unless one hasn't said yet: it may have more.
+    machines = [known("phone"), known("tower", { slots: 4 })];
+    expect(target().mostSlots).toBe(4);
+    machines = [known("phone"), known("new", { connected: false, slots: null })];
+    expect(target().mostSlots).toBeUndefined();
     expect(target().refuses(job({ dirty: true }))).toContain("only a commit runs on another machine");
     expect(target().refuses(job())).toBeUndefined();
     machines = [];
     expect(target().unavailable()).toBe("no machine was added (`towerline machines add <name>`)");
     expect(target().systems).toBeUndefined();
+    expect(target().mostSlots).toBeUndefined();
   });
 
   it("gives a job to the machine with the most room, of its system and the router's version", async () => {
@@ -428,6 +437,65 @@ describe("a job's settings for `machine`", () => {
   });
 });
 
+describe("a job for `local` whose commit isn't pushed", () => {
+  it("stays on this machine, unless its push goes with it, or nowhere else will do", () => {
+    const both = ["local", "machine", "boat"];
+    const at = (asked: string[], sent: boolean, report: boolean, background: boolean, places = both) =>
+      placesSent(places, asked, sent, { report }, background).includes("machine");
+    expect(at(["local", "boat"], true, false, true)).toBe(true);
+    expect(at(["local", "boat"], false, true, true)).toBe(true);
+    expect(at(["local", "boat"], false, false, true)).toBe(false);
+    expect(at(["local", "boat"], false, true, false)).toBe(false);
+    // Its settings ask for the others by name, or only they run it: it is theirs to wait for its commit, or refuse it.
+    expect(at(["local", "boat", "machine"], false, false, true)).toBe(true);
+    expect(at(["local"], false, false, true, ["machine"])).toBe(true);
+  });
+});
+
+describe("a command of the settings", () => {
+  const job: JobRequest = {
+    project: "web",
+    name: "checks/lint",
+    command: ["sh", "-c", "true"],
+    weight: 1,
+    targets: ["local"],
+    commit: COMMIT,
+    repo: "https://example.com/web.git",
+    steps: { spec: { command: "checks/lint" }, runsOn: ["linux", "x64"], pushed: true, command: true },
+  };
+  it("is said to be one by its recipe, or the agent refuses it: a provider's machines would run it", () => {
+    const { command: _, ...workflow } = job.steps as Steps;
+    expect(parseRequest(job)).toMatchObject({ steps: { command: true } });
+    expect(parseRequest({ ...job, steps: workflow })).toContain("`steps` is");
+    expect(parseRequest({ ...job, steps: { ...workflow, spec: { job: "check" }, command: true } })).toContain(
+      "`steps` is",
+    );
+  });
+
+  it("goes to the user's machines only, and to one that runs what it names", () => {
+    const boat = { name: "boat", runsJobs: true } as never;
+    expect(whyNot(boat, job)).toContain("it runs workflow jobs only");
+    const about = { version: VERSION, system: "linux", slots: 1 };
+    const of = (...archs: string[]) => {
+      const role = { router: false, runner: true };
+      const views = archs.map((arch) => viewOf(arch, role, { connected: true, seenAt: 1 }, { ...about, arch }));
+      return new MachineTarget({
+        machines: () => views,
+        listening: () => ({ on: true }),
+        commits: {} as Commits,
+        version: VERSION,
+      });
+    };
+    expect(whyNot(of("arm64", "x64"), job)).toBeUndefined();
+    expect(of("arm64", "x64").fits(job)).toBe(true);
+    expect(of("arm64").fits(job)).toBe(false);
+    expect(invalid({ ...job, targets: ["machine"] }, [of("arm64")])).toBe(
+      "another of your machines can't take it: none of them runs linux, x64",
+    );
+    expect(whyNot(of(), job)).toContain("no machine was added");
+  });
+});
+
 describe("two machines", () => {
   let agents: Agent[];
   let errors: typeof console.error;
@@ -577,7 +645,7 @@ describe("two machines", () => {
     });
     expect(events.find((e) => e.event === "started")).toMatchObject({ remote: true });
     const text = log();
-    expect(text).toContain("towerline: it runs on `machine`: phone\n");
+    expect(text).toContain("towerline: it runs on phone\n");
     expect(text).toContain(`towerline: on phone, ${process.platform} ${process.arch}, commit ${of.commit}\n`);
     expect(text).toMatch(/target machine in \/.*\/runs\/[^/]+\/job\n/);
     expect(text.match(/x{400000}\nthe end\n/)).not.toBeNull();
@@ -598,6 +666,117 @@ describe("two machines", () => {
       }
     });
     expect(phone.queue.recent(1)).toMatchObject([{ name: "ci/check", state: "passed", exitCode: 0 }]);
+  }, 30_000);
+
+  it("share a project's `local` jobs: this one first, then the other, a command only when it says what it runs on", async () => {
+    const other = HERE === "linux" ? "macos" : "linux";
+    const arch = process.arch === "x64" ? "arm64" : "x64";
+    const of = repository('echo "a workflow on $TOWERLINE_TARGET"');
+    writeFileSync(
+      join(of.repo, ".towerline", "towerline.yml"),
+      `jobs:
+  checks/any: { run: 'echo "$WHO on $TOWERLINE_TARGET"', runs-on: [macos, linux], env: { WHO: any } }
+  checks/bad: { run: 'exit 7', runs-on: ${HERE} }
+  checks/mine: { run: 'echo "mine on $TOWERLINE_TARGET"' }
+  checks/pinned: { run: 'echo pinned', runs-on: ${HERE}, targets: [here] }
+  checks/away: { run: 'true', runs-on: ${other} }
+  checks/chip: { run: 'true', runs-on: [${HERE}, ${arch}] }
+  checks/cloud: { run: 'true', targets: [boat] }
+  checks/lost: { run: 'true', runs-on: ${HERE}, targets: [boat] }
+  checks/typo: { run: 'true', runs-on: ${HERE}, targets: [machine, machien] }
+  checks/heavy: { run: 'true', runs-on: ${HERE}, weight: 5 }
+  checks/wide: { run: 'true', runs-on: ${HERE}, weight: 2 }
+  checks/others: { run: 'true', runs-on: ${HERE}, targets: [machine] }
+`,
+    );
+    const git = (...args: string[]) => {
+      const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+      expect(Bun.spawnSync(["git", ...who, ...args], { cwd: of.repo }).exitCode).toBe(0);
+    };
+    git("init", "-q", "--bare", join(root, "origin.git"));
+    git("add", ".");
+    git("commit", "-q", "-m", "two");
+    git("remote", "add", "origin", join(root, "origin.git"));
+    git("push", "-q", "origin", "main");
+    const mac = await router({ slots: 1 });
+    const sys = {
+      ...realSystem(),
+      env: { ...process.env, TOWERLINE_HOME: home("mac"), TOWERLINE_JOB: "", TOWERLINE_TARGETS: "" },
+      cwd: of.repo,
+      self: [process.execPath, MAIN],
+    };
+    const towerline = async (...args: string[]) => {
+      const said = { out: "", err: "" };
+      const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+      return { code, ...said };
+    };
+    // None added yet: all as if there were no such thing.
+    const alone = await towerline("run", "--job", "ci/check");
+    expect(alone.code).toBe(0);
+    expect(alone.err).not.toContain("machine");
+    const phone = await runner({ slots: 2 });
+    await connected(mac);
+    expect((await towerline("run", "--job", "checks/any")).err).not.toContain("it runs on");
+    const list = (await towerline("jobs")).out;
+    expect(list).toMatch(/ci\/check +runs here\n/);
+    expect(list).toMatch(/checks\/any +runs here · runs-on macos, linux · /);
+    expect(list).toMatch(/checks\/pinned +runs here only · /);
+    expect(list).toMatch(new RegExp(`checks/away +can't run here: runs on ${other}: this machine is ${HERE} `));
+    expect(list).toMatch(/checks\/cloud +doesn't run here/);
+    // What keeps it from running is its targets, not this machine's system.
+    expect(list).toMatch(/checks\/lost +doesn't run here \(its targets don't have `local`\) · on boat · runs-on /);
+    expect(list).toMatch(/checks\/others +runs elsewhere · on machine · runs-on /);
+    // This machine's one slot is taken: the next go to the other, but a command that says nothing.
+    const held = queued(mac, { project: "web", name: "holds", command: ["true"], weight: 1, targets: ["local"] });
+    const any = await towerline("run", "--job", "checks/any");
+    expect(any).toMatchObject({ code: 0, err: expect.stringContaining("towerline run: it runs on phone\n") });
+    expect(any.out).toContain("any on machine\n");
+    expect((await towerline("run", "--job", "checks/bad")).code).toBe(7);
+    expect((await towerline("run", "--job", "checks/wide")).err).toContain("it runs on phone\n");
+    const steps = await towerline("run", "--job", "ci/check");
+    expect(steps).toMatchObject({ code: 0, err: expect.stringContaining("it runs on phone\n") });
+    expect(steps.out).toContain("a workflow on machine\n");
+    expect(phone.queue.recent(5).map((j) => j.name)).toEqual(["ci/check", "checks/wide", "checks/bad", "checks/any"]);
+    // Nor does a commit that isn't pushed, in the background either: no one says it ever will be.
+    git("commit", "-q", "--allow-empty", "-m", "three");
+    for (const job of ["checks/any", "ci/check"]) {
+      expect((await towerline("run", "--detach", "--job", job)).code).toBe(0);
+      const [waiting] = await until("it to wait for this machine", () => {
+        const all = mac.queue.list("queued");
+        return all.length === 1 && all;
+      });
+      expect(waiting).toMatchObject({ name: job, targets: ["local"], background: true });
+      await mac.queue.cancel((waiting as Job).id);
+    }
+    // One with room only there is then refused before it is queued.
+    const wide = await towerline("run", "--job", "checks/wide");
+    expect(wide).toMatchObject({ code: 2, err: expect.stringContaining("takes (local: 1 slots)") });
+    git("push", "-q", "origin", "main");
+    const waits = ["checks/mine", "checks/pinned"].map((job) => towerline("run", "--job", job));
+    await until("both to wait for this machine", () => mac.queue.list("queued").length === 2);
+    expect(mac.queue.list("queued").map((j) => j.targets)).toEqual([["local"], ["local"]]);
+    await mac.queue.cancel(held.id);
+    mac.queue.leave(held.id);
+    expect((await Promise.all(waits)).map((w) => w.code)).toEqual([0, 0]);
+    // What none of them runs is refused at once, and a command for a provider's machines says what to do.
+    const refused = async (job: string) => {
+      const { code, err } = await towerline("run", "--job", job);
+      expect(code).toBe(2);
+      return err;
+    };
+    expect(await refused("checks/away")).toContain("and no other of yours connected to it runs that");
+    expect(await refused("checks/chip")).toContain(
+      `another of your machines can't take it: none of them runs ${HERE}, ${arch}`,
+    );
+    expect(await refused("checks/typo")).toContain(
+      "checks/typo: no target is called `machien` (there are: local, machine)",
+    );
+    // Before any job of the run is queued, not halfway through a set.
+    expect(await refused("checks/heavy")).toContain(
+      "its weight, 5, is more than any of its targets takes (local: 1 slots, another of your machines: 2 slots)",
+    );
+    expect(await refused("checks/cloud")).toContain("(`--on here` runs it here this once)");
+    expect((await towerline("run", "--job", "checks/cloud", "--on", "here")).code).toBe(0);
   }, 30_000);
 
   it("say how it failed: its step's code, sudo refused, a commit that can't be had", async () => {

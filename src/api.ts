@@ -231,6 +231,9 @@ function isSteps(value: unknown): value is Steps {
   if (value.dispatcher !== undefined && (typeof value.dispatcher !== "string" || !DISPATCHER.test(value.dispatcher))) {
     return false;
   }
+  if (value.command !== undefined && value.command !== true) return false;
+  // A command's recipe is said to be one: a provider's machines run none.
+  if ("command" in value.spec !== (value.command === true)) return false;
   const { tools } = value;
   if (tools === undefined) return true;
   return (

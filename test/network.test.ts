@@ -759,7 +759,9 @@ describe("towerline machines", () => {
     expect(err).toContain(
       `On phone, on the same network:\n\n  1. Install git and Towerline ${VERSION}, the version here`,
     );
-    expect(err).toContain("  4. Check that it is connected: `towerline machines`\n  5. Let a project use it: ");
+    expect(err).toContain(
+      "  4. Check that it is connected: `towerline machines`\n  5. Nothing to change in a project: its `local` jobs",
+    );
     expect(err).not.toContain("Waiting");
     expect(readConfig(paths(home("mac"))).listen).toBe(listen);
     // The next one finds it listening.
@@ -805,7 +807,7 @@ describe("towerline machines", () => {
       (/ {5}towerline config set router '(.+)'\n$/.exec(out) as RegExpExecArray)[1] as string;
     const one = add("one");
     await until("it to wait", () => one.said.err.includes("Waiting for one… (Ctrl-C stops waiting"));
-    expect(one.said.err).toContain("  4. Let a project use it: ");
+    expect(one.said.err).toContain("  4. Nothing to change in a project: ");
     await towerline("one", "config", "set", "router", line(one.said.out));
     await until("it to have joined", () => one.said.err.includes("✓ one joined. Now keep it running there (step 3)\n"));
     machine("one");

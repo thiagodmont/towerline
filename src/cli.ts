@@ -46,7 +46,7 @@ Usage:
                                                         waits for a slot, then its steps run here; or a job of
                                                         .towerline/towerline.yml with \`run:\` (one command).
                                                         towerline.yml says its targets, weight and env (--on:
-                                                        its targets, this once)
+                                                        its targets, this once; --on here: this machine)
   towerline run --set <name> [--detach] […]             the jobs of a set in .towerline/towerline.yml, at the
                                                         same time where there is room: all of them, exiting
                                                         with the first failure's code

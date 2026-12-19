@@ -30,7 +30,7 @@ import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Push } from "./pushes.ts";
 import { isStepsResult } from "./remote.ts";
-import { HERE_VAR, LOCAL, machineOf, SET_NAME, TARGET_VAR } from "./routing.ts";
+import { HERE_VAR, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
 import { starter } from "./service.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
@@ -453,7 +453,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     const noted = new Set<string>();
     for (const found of plans) {
       // Said once, whatever number of its jobs it is true of.
-      const misplaced = await misplacement(found, options, dir, sys, (text) => {
+      const misplaced = await misplacement(found, options, dir, sys, true, (text) => {
         if (!noted.has(text)) io.err(`towerline run: ${text}\n`);
         noted.add(text);
       });
@@ -572,6 +572,11 @@ async function handOver(
   }
 }
 
+/** The queue's targets of a run: a job's, as they were worked out; else `--on`'s; else this machine. */
+function targetsAsked(options: Options): string[] {
+  return options.targets ?? queueTargets([options.on ?? LOCAL]);
+}
+
 /** Waits for a slot and runs the command: here, or (the background run of `--detach`, `ready`) in a checkout. */
 export async function runHere(
   options: Options,
@@ -589,7 +594,7 @@ export async function runHere(
     return why[1];
   }
   // Checked again before the command runs here; a job that runs only elsewhere needs no room here.
-  const onlyElsewhere = options.steps !== undefined && !(options.targets ?? [options.on ?? LOCAL]).includes(LOCAL);
+  const onlyElsewhere = options.steps !== undefined && !targetsAsked(options).includes(LOCAL);
   const full = onlyElsewhere ? undefined : diskFull(sys);
   if (full !== undefined) {
     io.err(`towerline run: ${full}\n`);
@@ -626,7 +631,7 @@ export async function runHere(
     name: options.name ?? command.join(" ").slice(0, 80),
     command,
     weight: options.weight ?? 1,
-    targets: options.targets ?? [options.on ?? "local"],
+    targets: targetsAsked(options),
     ...made,
     ...(made.commit !== undefined && dirty ? { dirty: true } : {}),
     ...(options.log || background !== undefined ? { keepLog: true } : {}),
@@ -636,7 +641,7 @@ export async function runHere(
     ...(options.locks === undefined ? {} : { locks: options.locks }),
     ...(options.maxJobs === undefined ? {} : { maxJobs: options.maxJobs }),
     // Only for a target that may run it itself: on this machine, its run runs it.
-    ...(options.steps === undefined || (options.targets ?? [options.on ?? LOCAL]).every((t) => t === LOCAL)
+    ...(options.steps === undefined || targetsAsked(options).every((t) => t === LOCAL)
       ? {}
       : { steps: options.steps.request }),
   };
@@ -913,8 +918,10 @@ async function followThere(
   sys: System,
 ): Promise<number> {
   const { job } = held;
-  const where = machineOf(job) ?? job.remote?.url;
-  io.err(`towerline run: it runs on \`${job.target}\`${where ? `: ${printable(where)}` : ""}\n`);
+  // One of the user's machines by its name, as its status says it; a provider's, by its target.
+  const its = machineOf(job);
+  const on = its === null ? `\`${job.target}\`` : printable(its);
+  io.err(`towerline run: it runs on ${on}${its === null && job.remote?.url ? `: ${printable(job.remote.url)}` : ""}\n`);
   let left: StopSignal | undefined;
   const off = sys.onSignal((signal) => {
     left = signal;
@@ -931,8 +938,8 @@ async function followThere(
         }
         io.err(
           event.replacedBy === undefined
-            ? `towerline run: canceled (\`towerline cancel\`): stopping it on \`${job.target}\`\n`
-            : `towerline run: replaced by a newer run of this job (${event.replacedBy}): stopping it on \`${job.target}\`\n`,
+            ? `towerline run: canceled (\`towerline cancel\`): stopping it on ${on}\n`
+            : `towerline run: replaced by a newer run of this job (${event.replacedBy}): stopping it on ${on}\n`,
         );
       }
       if (event.event === "ended") {
@@ -948,11 +955,11 @@ async function followThere(
   }
   if (left !== undefined) {
     if (options.stopped) options.stopped.yes = true;
-    io.err(`towerline run: stopped (${left}): the agent stops it on \`${job.target}\`\n`);
+    io.err(`towerline run: stopped (${left}): the agent stops it on ${on}\n`);
     return 128 + signo(left);
   }
   if (ended === undefined) {
-    io.err(`towerline run: the agent went away: its job on \`${job.target}\` is lost\n`);
+    io.err(`towerline run: the agent went away: its job on ${on} is lost\n`);
     return RUN_EXIT.failed;
   }
   const done = ended.job;

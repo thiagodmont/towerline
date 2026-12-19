@@ -173,16 +173,18 @@ they decide for the other:
 - **A push goes to the router**, which spreads its jobs, from a machine given that permission (› Your machines). Out of
   reach, they go to the computer's own queue, and the push says so: a push never goes unchecked. A commit's job the
   router finds already run or running elsewhere isn't run again.
-- **`local` is the machine the run was asked for on; `machine` is any other runner.** So `[local, machine, boat]` reads
-  the same whichever machine is the router. For a run no one asked for (a watched branch), `local` is the router itself.
+- **`local` is any machine of the user's** (TOW-51): the one the run was asked for on first, then those connected to it.
+  `here` is that one alone, and `machine` the others alone. For a push a runner hands to its router, and for a run no one
+  asked for (a watched branch), "here" is the router. The cloud is what makes a machine for a job: GitHub, Instabox, Boat.
 - **The router's settings are the router's**: cloud targets, keys and `watch:` count there only. A runner that has some
   keeps them for its own queue, and `towerline config` says its router doesn't use them.
 
 ### `slots: 0`
 
-- A job for `local` only is refused as it is queued, saying this machine runs no jobs itself: it would wait forever. With
-  other targets, `local` is passed over, with no warning: it is this machine's own setting. A command (`towerline run --
-  <command>`, a `run:` job) is refused whatever else it lists, since it runs only where its run is.
+- A job that only this machine could run is refused as it is queued, saying it runs no jobs itself: it would wait forever.
+  With other targets, or another machine connected, this one is passed over, with no warning: it is its own setting. A
+  command (`towerline run -- <command>`, a `run:` job with no `runs-on`) is refused whatever else it lists, since it runs
+  only where its run is.
 - Going to 0 is a change of slots like another: taken at once, what runs goes on to its end, and it is refused while a
   job waits that only `local` can run.
 - In the foreground, a run's jobs that list `local` still take turns: the machine may get a slot while they wait, and
@@ -667,7 +669,8 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   target none is called, or a weight more than its targets take, refuses the run whole, so it never stops halfway.
   A job that needs one that doesn't run here is refused whole too. `towerline jobs` says the same, against this
   machine's slots when no agent runs.
-- **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings.
+- **`--on TARGET`**: the job (and those it needs) on that target, this once, over the settings. `--on here` is this
+  machine only.
 - **Sets**: `sets:` names jobs run together (`towerline run --set pre-push`), a job that several of them need once.
   Every job is checked before the first is queued. A set's name is a word (letters, digits, `.`,
   `_`, `-`, starting with a letter or a digit), and its list names jobs as `jobs:` does (`<workflow>/<job>`), each
@@ -700,10 +703,10 @@ targets: # per cloud target, the project's (› What a project may say of a targ
 - **The choice doesn't assume it runs on this machine**: the same program is to run later as a cloud router with no
   local slots, where a computer is one more target, connected or not. Choosing a target takes the job, the settings
   and what each target says of its room, and nothing else (`schedule`, tested with no local target).
-- **A workflow job may go to any target the agent has**; a command (`run:` in towerline.yml, `towerline run -- …`)
-  runs only here, where its run is: a target that runs jobs itself takes workflow jobs only. A target the agent
-  doesn't have is refused by name before the job is queued (`towerline jobs` says so, and `--on local` runs it here
-  once).
+- **A workflow job may go to any target the agent has**; a command runs only here, where its run is (`towerline run -- …`,
+  and a `run:` job of towerline.yml), but for a `run:` job that says `runs-on`, which the user's other machines run too
+  (› Your machines). A provider's machines take workflow jobs only. A target the agent doesn't have is refused by name
+  before the job is queued (`towerline jobs` says so, and `--on here` runs it here once).
 
 ## Cloud targets
 
@@ -864,8 +867,28 @@ a job there starts clean, from its commit, with the same recipe, settings rules 
 `TOWERLINE_TARGET=machine`), log and cancel, and leaves nothing behind. How its steps ended is in its runner's last
 report, so its log needs no result line.
 
-`machine` is one target, whatever number of runners there are: `targets: [local, machine, boat]` runs here first, then on
-any runner with room, then on Boat. A project never names someone's computer.
+To a project, all of them are `local` (TOW-51): `targets: [local, boat]` runs here first, then on any runner with room,
+then on Boat. A project never names someone's computer.
+
+- **In the queue they stay two targets**, `local` (this machine's slots) and `machine` (every runner): what is stored, and
+  every `--json`, says which, as before. The run that plans a job reads its `local` as both, once the agent says a machine
+  was added and it listens; `towerline ls` and the menu bar draw the two as one. A job queued before a machine was added
+  stays here.
+- **The implied target is silent**: a job that can't go there (a tree with changes, a commit not pushed) runs here, and
+  nothing is said. In the background too, a commit must be pushed, or the run be its push's (`--detach --report`, as a
+  hook's): another machine would wait for one that may never come. A list that names `machine` says where the others come, and is warned when they can't run jobs.
+- **`on: local` applies on all of them**, `on: here` and `on: machine` over it. `TOWERLINE_TARGET` still tells them apart:
+  a workflow may start something this machine alone has.
+- **A command goes there only when it says `runs-on`**, since it may need this machine's sign-ins. It is the settings' own:
+  `macos`, `linux`, `x64`, `arm64`. Systems are alternatives, so are processors, and one of each kind named must match,
+  here too. A workflow's `runs-on` is read as GitHub does (one runner with every label), and stays a notice here. Its
+  recipe is its key: `towerline steps` there reads the command from the commit's settings.
+- **The processor** counts on a runner only when a job names one (`x64`, `arm64`, GitHub's `-arm` and `-intel`):
+  `ubuntu-latest` alone may go to an ARM machine.
+- **Which of a matrix's entries run never depends on what is connected**: a job for the user's machines only runs this
+  one's, as before. Where this one runs no jobs, those its runners run.
+- **Not chosen by speed**: the first machine with room takes a job, so a slow one may take longer than the wait here. `here`
+  keeps a heavy job.
 
 **The runner connects, the router never does.** A runner opens no port and needs no SSH. It asks its router for a job
 when it has room, and the question waits there until there is one.

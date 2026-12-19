@@ -121,7 +121,7 @@ Nothing is pretended: what was skipped or mapped is said in the job's output, so
 
 ## Tell your machine from CI
 
-Every step sees `TOWERLINE=1`, and `TOWERLINE_TARGET` set to the target that runs it (`local` on your machine, `github` on GitHub's machines). Use them to leave a step out:
+Every step sees `TOWERLINE=1`, and `TOWERLINE_TARGET` set to the target that runs it (`local` on this machine, `machine` on another of yours, `github` on GitHub's machines). Use them to leave a step out:
 
 ```yaml title=".towerline/workflows/ci.yml"
 steps:

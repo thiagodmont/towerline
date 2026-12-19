@@ -2,8 +2,11 @@ import { describe, expect, it } from "bun:test";
 import {
   jobRouting,
   noTargetHere,
+  onlyOwn,
+  othersRun,
   parseRouting,
   placementProblem,
+  queueTargets,
   type Routing,
   roomNotes,
   routingProblems,
@@ -17,6 +20,88 @@ const routing = (defaults: unknown, jobs: unknown, sets?: unknown): Routing => {
   if (typeof read === "string") throw new Error(read);
   return read;
 };
+
+describe("the user's machines", () => {
+  it("are all `local`, this one first; `here` is this one, and `machine` the others", () => {
+    expect(queueTargets(["local", "boat"], true)).toEqual(["local", "machine", "boat"]);
+    expect(queueTargets(["boat", "local"], true)).toEqual(["boat", "local", "machine"]);
+    // With none connected, as before there were any.
+    expect(queueTargets(["local", "boat"])).toEqual(["local", "boat"]);
+    expect(queueTargets(["here", "boat"], true)).toEqual(["local", "boat"]);
+    expect(queueTargets(["here", "local"], true)).toEqual(["local", "machine"]);
+    expect(queueTargets(["machine"], true)).toEqual(["machine"]);
+    // A list that names the others says itself where they come.
+    expect(queueTargets(["local", "boat", "machine"], true)).toEqual(["local", "boat", "machine"]);
+    expect([["local"], ["here"], ["local", "machine"], ["boat"]].map(onlyOwn)).toEqual([true, true, false, false]);
+  });
+
+  it("take jobs once one was added and this one listens", () => {
+    expect(othersRun(undefined)).toBe(false);
+    expect(othersRun([{ name: "local" }])).toBe(false);
+    expect(othersRun([{ name: "machine", unavailable: "no machine was added" }])).toBe(false);
+    expect(othersRun([{ name: "machine", systems: ["linux"] }])).toBe(true);
+  });
+
+  it("have what `on: local` says, with `here` and `machine` over it", () => {
+    const read = routing(
+      { on: { local: { env: { A: "all", B: "all" } }, machine: { env: { B: "other" }, sudo: true } } },
+      { "ci/x": { on: { local: { skip: ["up"] }, here: { skip: ["docker"], env: { A: "here" } } } } },
+    );
+    expect(jobRouting(read, "ci/x")).toMatchObject({
+      env: { A: "here", B: "all" },
+      skip: ["up", "docker"],
+      sudo: false,
+    });
+    expect(jobRouting(read, "ci/x", "machine")).toMatchObject({
+      env: { A: "all", B: "other" },
+      skip: ["up"],
+      sudo: true,
+    });
+    expect(jobRouting(read, "ci/x", "boat")).toMatchObject({ env: {}, skip: [], sudo: true });
+    const on = (targets: string[], name: string) =>
+      typeof parseRouting({}, { "ci/x": { targets, on: { [name]: { sudo: true } } } }) === "string";
+    // Said for a machine the job never runs on, it is refused as any other target is.
+    expect(on(["here"], "machine")).toBe(true);
+    expect(on(["machine"], "here")).toBe(true);
+    expect(on(["boat"], "local")).toBe(true);
+    expect([on(["here"], "local"), on(["machine"], "local"), on(["local"], "machine")]).toEqual([false, false, false]);
+  });
+
+  it("keep the project's most jobs at once on the others, for a job that lists `local`", () => {
+    const read = parseRouting({}, {}, undefined, { machine: { max_jobs: 2 } }) as Routing;
+    expect(jobRouting(read, "ci/x").maxJobs).toEqual({ machine: 2 });
+    // Sent there this once, one that stays here is under it too.
+    const here = parseRouting({ targets: ["here"] }, {}, undefined, { machine: { max_jobs: 2 } }) as Routing;
+    expect(jobRouting(here, "ci/x").maxJobs).toEqual({ machine: 2 });
+    expect(parseRouting({}, {}, undefined, { here: { max_jobs: 2 } })).toContain(
+      "`targets: here`: this machine's room",
+    );
+  });
+});
+
+describe("a command's `runs-on`", () => {
+  const read = (more: object) => parseRouting({}, { "checks/x": { run: "true", ...more } });
+  it("is a system, or a list of those it may run on, with a processor or not", () => {
+    const of = (value: unknown) => jobRouting(read({ "runs-on": value }) as Routing, "checks/x").runsOn;
+    expect(of("linux")).toEqual(["linux"]);
+    expect(of(["macos", "linux", "macos"])).toEqual(["macos", "linux"]);
+    expect(of(["linux", "x64"])).toEqual(["linux", "x64"]);
+    expect(jobRouting(read({}) as Routing, "checks/x")).not.toHaveProperty("runsOn");
+  });
+
+  it("is refused when it names something else, no system, or a workflow's job", () => {
+    for (const value of ["ubuntu-latest", 3, {}, ["linux", "windows"]]) {
+      expect(read({ "runs-on": value })).toBe(
+        "`jobs: checks/x: runs-on` is what it may run on: `macos`, `linux`, `x64`, `arm64`, or a list of them",
+      );
+    }
+    expect(read({ "runs-on": "x64" })).toContain("names a system too (`macos` or `linux`), not a processor alone");
+    expect(parseRouting({}, { "ci/x": { "runs-on": "linux" } })).toBe(
+      "`jobs: ci/x: runs-on` is for a `run:` job: a workflow job says its own, in its workflow",
+    );
+    expect(parseRouting({ "runs-on": "linux" }, {})).toContain("`defaults: runs-on`: unknown key");
+  });
+});
 
 describe("a project's routing", () => {
   it("is none without defaults or jobs, else what they say", () => {

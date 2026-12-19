@@ -8,7 +8,7 @@ This page explains the model behind Towerline: what a job is, how the queue deci
 ## The words
 
 - **Job**: one thing to run, such as "web: browser tests at commit abc123". It belongs to a project and has a name, a commit, a command or a workflow job, a weight and a list of targets. It also says what it was run for, when there is one: its branch, its repository and its pull request.
-- **Target**: a place a job can run. `local` is this machine; `github`, `instabox` and `boat` are cloud targets. Every target answers the same questions: is there room for this job, start it, how is it doing, its log, cancel it.
+- **Target**: a place a job can run. `local` is any machine of yours, this one first; `github`, `instabox` and `boat` are cloud targets. Every target answers the same questions: is there room for this job, start it, how is it doing, its log, cancel it.
 - **Slot**: room on a target. The local target has 1 slot unless `config.json` says another number.
 - **Weight**: how many slots a job takes, 1 by default. A test suite that loads every core can take 2.
 - **Queue**: the jobs that wait, in the order they came.
@@ -46,8 +46,8 @@ A job waits as `queued`, runs as `running`, and ends in one of four states. `los
 
 Where it then runs depends on the target:
 
-- **On `local`**, the agent only gives out the slot. `towerline run` runs the command itself, in the same terminal, with the same environment and folder, and exits with its code. The slot is tied to the run's connection to the agent: when the command ends, or the run is stopped or crashes, the slot is free.
-- **On another machine of yours** (`machine`), that machine asks for the job, runs it in a new folder, and sends its log and how it ended.
+- **On this machine**, the agent only gives out the slot. `towerline run` runs the command itself, in the same terminal, with the same environment and folder, and exits with its code. The slot is tied to the run's connection to the agent: when the command ends, or the run is stopped or crashes, the slot is free.
+- **On another machine of yours**, that machine asks for the job, runs it in a new folder, and sends its log and how it ended.
 - **On a cloud target**, the agent starts the job there, asks how it is doing every 10 seconds, keeps its log (`towerline logs <job>`), and tells its run how it ended. A cloud target takes workflow jobs only, of a pushed commit.
 
 `towerline ls` shows what runs and waits, by target, and for a waiting job whether it waits for a slot or a lock, and which job holds it.

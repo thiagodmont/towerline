@@ -2,6 +2,21 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **`local` is every machine of yours.** A job whose targets have `local` runs on this machine first, and, when it is full,
+  on another you connected with `towerline machines add` that runs its system: nothing to change in a project. With no
+  other machine connected, all is as before. `targets: [here]` keeps a job on this machine, `--on here` this once, and
+  `machine` still means the others only. A job on another machine still sees `TOWERLINE_TARGET=machine`.
+- **A one-command job can run on your other machines**: say what it may run on, `runs-on: [macos, linux]`, or `linux` with
+  `x64` or `arm64`. One that says nothing stays on this machine, as before: it may need its sign-ins.
+- **A job can ask for a processor** on your other machines: a workflow's `runs-on: [self-hosted, linux, x64]` no longer goes
+  to an ARM one.
+- `on: { local: … }` applies on all your machines; `on: { here: … }` on this one only.
+- `towerline ls` and the menu bar show your machines as one: this machine's slots, then every job with where it runs.
+- A Towerline before this refuses a `towerline.yml` that has `runs-on` or `on: here`, and knows no target `here`: upgrade
+  your machines first.
+
 ## 0.19.0
 
 Connecting another of your machines takes one command here and one line there, and each says what comes next.

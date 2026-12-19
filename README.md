@@ -87,14 +87,15 @@ Towerline's own setup as the example ([`.towerline/towerline.yml`](.towerline/to
 
 | Target     | What it is                                                                                      | Docs                                                                 |
 | ---------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `local`    | This machine: fast feedback with your own tools, and no bill.                                   | [Slots and locks](https://towerline.dev/docs/guides/slots-and-locks) |
+| `local`    | Any machine of yours, this one first: fast feedback with your own tools, and no bill.           | [Slots and locks](https://towerline.dev/docs/guides/slots-and-locks) |
 | `github`   | GitHub's Linux and macOS runners, started through a small dispatcher workflow, on your minutes. | [GitHub](https://towerline.dev/docs/targets/github)                  |
-| `machine`  | Another computer of yours, which connects to this one and runs jobs in its slots.               | [Your other machines](https://towerline.dev/docs/targets/machine)    |
+| `machine`  | Your other machines only, which connect to this one and run jobs in their slots.                | [Your other machines](https://towerline.dev/docs/targets/machine)    |
 | `instabox` | A new [Instabox](https://instabox.sh) Linux box per job, deleted when it ends.                  | [Instabox](https://towerline.dev/docs/targets/instabox)              |
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job, with none of your stored secrets.             | [Boat](https://towerline.dev/docs/targets/boat)                      |
 
 Each job lists its targets, and runs on the first with room: one target to pin it, a second for when the first is full;
-with no list (in the job or `defaults:`), it runs here. Cloud targets run workflow jobs; a `run:` command runs here.
+with no list (in the job or `defaults:`), it runs here. Cloud targets run workflow jobs; a `run:` command runs here,
+or on another machine of yours when it says `runs-on`.
 `github` is on by default, Instabox and Boat once a machine turns them on, and more providers are coming.
 [Targets and routing](https://towerline.dev/docs/targets).
 

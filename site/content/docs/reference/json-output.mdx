@@ -756,7 +756,8 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
 | `jobs[].notes` | string[] | What it does here that GitHub wouldn't. |
 | `jobs[].targets`, `weight`, `locks` | | Its settings from towerline.yml. |
 | `jobs[].run` | string | A one-command job's command. |
-| `jobs[].runsHere` | boolean | It has no blockers and `local` is among its targets. |
+| `jobs[].runsOn` | string[] | What a one-command job may run on (`runs-on`), when it says. Since 0.20.0. |
+| `jobs[].runsHere` | boolean | It has no blockers, `local` or `here` is among its targets, and its `runsOn` is this machine's, if it has one. |
 | `sets`, `watch`, `maxJobs` | object | The settings' sets, watched branches and `max_jobs`. |
 | `problems` | string[] | What is wrong in the settings or workflows (the command exits 1 when there are any). |
 
@@ -938,7 +939,7 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `agent.service` | string or `null` | The service that started this agent: `launchd`, `systemd`, or `null` when a run or you did. Since 0.18.0. |
 | `agent.slotsFrom` | string | Where the slot count came from: config.json's path, `default`, or `option`. |
 | `agent.targetsFrom` | string | Where the cloud targets' names came from: config.json's path, `default`, or `TOWERLINE_TARGETS`. Since 0.15.0. |
-| `agent.targets[]` | array | Each target: `name`, `slots` (local), `systems`, `room` (how many it runs at once), `key` (`variable`, `set`), and `unavailable` (why it can't run jobs now) when it can't. |
+| `agent.targets[]` | array | Each target: `name`, `slots` (of `local`; of `machine`, since 0.20.0, the most one of them has), `systems`, `room` (how many it runs at once), `key` (`variable`, `set`), and `unavailable` (why it can't run jobs now) when it can't. |
 | `agent.listen` | object | When it listens for other machines: its `address`, and `why` it can't now. Since 0.18.0. |
 | `agent.router` | object | When it runs a router's jobs: its `address` and `name`, whether it is `connected`, and `why` not. Since 0.18.0. |
 | `agent.leaving` | object or `null` | When it is leaving: `why` (`upgrade` or `asked`) and, for an upgrade, `version`. |

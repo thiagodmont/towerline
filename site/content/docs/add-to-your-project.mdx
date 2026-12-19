@@ -63,7 +63,7 @@ Then say how each job runs. Towerline's own settings, trimmed to this machine:
 
 ```yaml title=".towerline/towerline.yml"
 defaults:
-  targets: [local] # this machine, unless a job says otherwise
+  targets: [local] # your own machines, unless a job says otherwise
 
 jobs:
   # One command, run in a checkout of the commit: it installs first.
@@ -150,7 +150,7 @@ To hold the push until the checks pass instead, leave out `--detach`. The hook t
 
 ### Optional: send jobs to the cloud, and watch main
 
-A job's `targets` are where it may run, in order: the queue gives it the first with room. A workflow job can list `github` to run on GitHub's machines, or `instabox` or `boat` for a new Linux box. A `run:` job runs only on this machine.
+A job's `targets` are where it may run, in order: the queue gives it the first with room. A workflow job can list `github` to run on GitHub's machines, or `instabox` or `boat` for a new Linux box. A `run:` job runs only on this machine, or on [another of yours](/docs/targets/machine) when it says `runs-on`.
 
 ```yaml title=".towerline/towerline.yml"
 jobs:

@@ -36,6 +36,8 @@ struct LsView: Decodable {
     let target: String?
     /// The machine that runs it, by name, when its target is `machine` (nil from a Towerline before 0.18.0).
     let machine: String?
+    /// Where it may run, in the order it prefers (nil from a Towerline that didn't say).
+    let targets: [String]?
     /// Since when it is in its state (ms since the epoch).
     let since: Double
     /// A queued job's place in its target's line.
@@ -180,12 +182,19 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
       break
     }
     list.append(.info("Towerline \(printable(agent.version))"))
-    for target in view.targets {
+    // The user's machines are one target, as `towerline ls` has it: this one's slots, then its jobs and the others'.
+    let others = view.targets.first { $0.name == "machine" }
+    let isHere = view.targets.contains { $0.name == "local" }
+    for target in view.targets where !(isHere && target.name == "machine") {
       list.append(.separator)
+      let theirs = target.name == "local" ? others : nil
       let slots = target.slots.map { $0 == 0 ? ": no slots" : ": \(target.used) of \($0) slot\($0 == 1 ? "" : "s") in use" } ?? ""
-      list.append(.info("\(printable(target.name))\(slots)"))
-      if target.running.isEmpty && target.queued.isEmpty { list.append(.info("Nothing runs or waits")) }
-      for job in target.running + target.queued { list.append(.job(row(job, now: now))) }
+      let elsewhere = theirs?.running.count ?? 0
+      let more = elsewhere == 0 ? "" : ", \(elsewhere) job\(elsewhere == 1 ? "" : "s") on your other machines"
+      list.append(.info("\(printable(target.name))\(slots)\(more)"))
+      let jobs = target.running + (theirs?.running ?? []) + target.queued + (theirs?.queued ?? [])
+      if jobs.isEmpty { list.append(.info("Nothing runs or waits")) }
+      for job in jobs { list.append(.job(row(job, now: now))) }
     }
     if let recent = view.recent, !recent.isEmpty {
       list.append(.separator)
@@ -206,7 +215,7 @@ func row(_ job: LsView.Job, now: Double) -> JobRow {
   let detail =
     running
     ? "running for \(time)\((job.machine ?? job.target).map { " on \(printable($0))" } ?? "")\(estimate(job, now: now))"
-    : "waiting for \(time)\(estimate(job, now: now))\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.waitsFor.map(lockWait) ?? "")"
+    : "waiting for \(time)\(estimate(job, now: now))\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.targets?.first == "machine" ? " for another of your machines" : "")\(job.waitsFor.map(lockWait) ?? "")"
   let madeFor = [job.branch.map { printable($0, max: 40) }, job.pr.map { "#\($0.number)" }].compactMap { $0 }
   return JobRow(
     id: job.id, title: "\(printable(job.project)) › \(printable(job.name))",

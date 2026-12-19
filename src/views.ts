@@ -3,7 +3,7 @@ import type { PullRequest } from "./codehost.ts";
 import { ago, bytes, percent, usageOf } from "./history.ts";
 import type { Job } from "./model.ts";
 import { LocalTarget } from "./model.ts";
-import { machineOf } from "./routing.ts";
+import { LOCAL, MACHINE, machineOf } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
 
@@ -245,15 +245,22 @@ export function estimateText(job: Pick<LsJob, "state" | "usualMs" | "endsAt" | "
 export function lsText(view: LsView, now: number): string {
   if (view.agent === null) return "no agent runs: nothing runs or waits\n";
   const lines: string[] = [];
+  // The user's machines are one target, `local`, as the project's settings have it: this one's slots, then its jobs and
+  // the others', each saying where it runs.
+  const others = view.targets.find((t) => t.name === MACHINE);
   for (const t of view.targets) {
+    if (t === others && view.targets.some((one) => one.name === LOCAL)) continue;
+    const theirs = t.name === LOCAL ? others : undefined;
     const slots =
       t.slots === null
         ? ""
         : t.slots === 0
           ? ": no slots"
           : `: ${t.used} of ${t.slots} slot${t.slots === 1 ? "" : "s"} in use`;
-    lines.push(`${t.name}${slots}`);
-    const rows = [...t.running, ...t.queued];
+    const elsewhere = theirs?.running.length ?? 0;
+    const more = elsewhere === 0 ? "" : `, ${elsewhere} job${elsewhere === 1 ? "" : "s"} on your other machines`;
+    lines.push(`${t.name}${slots}${more}`);
+    const rows = [...t.running, ...(theirs?.running ?? []), ...t.queued, ...(theirs?.queued ?? [])];
     if (rows.length === 0) lines.push("  nothing runs or waits");
     const width = Math.max(0, ...rows.map((j) => title(j).length));
     for (const j of rows) {
@@ -262,6 +269,7 @@ export function lsText(view: LsView, now: number): string {
         (j.machine === null ? "" : ` on ${printable(j.machine)}`) +
         estimateText(j, now) +
         (j.position === null ? "" : `, ${ordinal(j.position)} in line`) +
+        (j.state === "queued" && j.targets[0] === MACHINE ? " for another of your machines" : "") +
         (j.waitsFor === null ? "" : `, ${waitText(j.waitsFor)}`);
       const what = madeFor(j);
       lines.push(
@@ -422,7 +430,7 @@ export function statusText(job: Job, now: number, wait?: LockWait, estimate: Sta
   if (job.locks !== undefined) rows.push(["locks", job.locks.map(printable).join(", ")]);
   rows.push(["queued", ago(job.createdAt)]);
   const machine = machineOf(job);
-  const on = machine === null ? job.target : `${printable(machine)} (${job.target})`;
+  const on = machine === null ? job.target : printable(machine);
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${on}`]);
   if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
   if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);

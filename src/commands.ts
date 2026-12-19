@@ -503,7 +503,7 @@ function addedText(name: string, { version = VERSION, listening }: Added, platfo
       : `T${here.slice(1)} now listens on ${listening} (found by itself; \`towerline config unset listen\` turns it off).\n\n`;
   const steps = [
     ...(watched ? [] : ["Check that it is connected: `towerline machines`"]),
-    "Let a project use it: add `machine` to `targets` in its .towerline/towerline.yml",
+    "Nothing to change in a project: its `local` jobs that can run there go there when this machine is full\n     (which can: https://towerline.dev/docs/targets/machine)",
   ];
   return {
     before:

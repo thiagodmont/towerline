@@ -2,8 +2,9 @@
   "schema": 1,
   "agent": { "pid": 4242, "version": "0.18.0", "api": 1 },
   "running": 1,
-  "queued": 0,
+  "queued": 1,
   "targets": [
+    { "name": "local", "slots": 2, "used": 0, "running": [], "queued": [] },
     {
       "name": "machine",
       "slots": null,
@@ -25,7 +26,23 @@
           "position": null
         }
       ],
-      "queued": []
+      "queued": [
+        {
+          "id": "j2",
+          "project": "web",
+          "name": "ci/e2e",
+          "state": "queued",
+          "target": null,
+          "machine": null,
+          "targets": ["machine"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000120000,
+          "startedAt": null,
+          "since": 1800000120000,
+          "position": 1
+        }
+      ]
     }
   ]
 }

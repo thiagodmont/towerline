@@ -45,7 +45,7 @@ Towerline sets these for what a job runs. A workflow can use them to tell Towerl
 | Variable | Set for | Value |
 | -------- | ------- | ----- |
 | `TOWERLINE` | Workflow steps, and one-command jobs (`run:` in towerline.yml) | `1`. `if: ${{ !env.TOWERLINE }}` leaves a step out under Towerline. A plain `towerline run -- <command>` doesn't set it. |
-| `TOWERLINE_TARGET` | Every job's command and steps | The target that gave it its slot: `local`, `machine`, `github`, `instabox` or `boat`. Since 0.9.0. |
+| `TOWERLINE_TARGET` | Every job's command and steps | The target that gave it its slot: `local` (this machine), `machine` (another of yours), `github`, `instabox` or `boat`. Since 0.9.0. |
 | `TOWERLINE_JOB` | The command of a job that runs on this machine | The job's id. A `towerline run` inside it uses this job's slot instead of waiting for another. |
 | `env:` from towerline.yml | Workflow steps, one-command jobs | As [towerline.yml](/docs/reference/towerline-yml#how-a-jobs-settings-resolve) resolves it for the target. |
 
