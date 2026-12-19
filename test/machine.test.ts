@@ -16,6 +16,7 @@ import type { Event } from "../src/api.ts";
 import type { Commits } from "../src/boxes.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
+import { placesSent } from "../src/jobs.ts";
 import { join as joinRouter, routerSide } from "../src/link.ts";
 import { LOG_CAP } from "../src/logs.ts";
 import {
@@ -430,6 +431,21 @@ describe("a job's settings for `machine`", () => {
   });
 });
 
+describe("a job for `local` whose commit isn't pushed", () => {
+  it("stays on this machine, unless its push goes with it, or nowhere else will do", () => {
+    const both = ["local", "machine", "boat"];
+    const at = (asked: string[], sent: boolean, report: boolean, background: boolean, places = both) =>
+      placesSent(places, asked, sent, { report }, background).includes("machine");
+    expect(at(["local", "boat"], true, false, true)).toBe(true);
+    expect(at(["local", "boat"], false, true, true)).toBe(true);
+    expect(at(["local", "boat"], false, false, true)).toBe(false);
+    expect(at(["local", "boat"], false, true, false)).toBe(false);
+    // Its settings ask for the others by name, or only they run it: it is theirs to wait for its commit, or refuse it.
+    expect(at(["local", "boat", "machine"], false, false, true)).toBe(true);
+    expect(at(["local"], false, false, true, ["machine"])).toBe(true);
+  });
+});
+
 describe("a command of the settings", () => {
   const job: JobRequest = {
     project: "web",
@@ -702,6 +718,18 @@ describe("two machines", () => {
     expect(steps).toMatchObject({ code: 0, err: expect.stringContaining("it runs on phone\n") });
     expect(steps.out).toContain("a workflow on machine\n");
     expect(phone.queue.recent(5).map((j) => j.name)).toEqual(["ci/check", "checks/bad", "checks/any"]);
+    // Nor does a commit that isn't pushed, in the background either: no one says it ever will be.
+    git("commit", "-q", "--allow-empty", "-m", "three");
+    for (const job of ["checks/any", "ci/check"]) {
+      expect((await towerline("run", "--detach", "--job", job)).code).toBe(0);
+      const [waiting] = await until("it to wait for this machine", () => {
+        const all = mac.queue.list("queued");
+        return all.length === 1 && all;
+      });
+      expect(waiting).toMatchObject({ name: job, targets: ["local"], background: true });
+      await mac.queue.cancel((waiting as Job).id);
+    }
+    git("push", "-q", "origin", "main");
     const waits = ["checks/mine", "checks/pinned"].map((job) => towerline("run", "--job", job));
     await until("both to wait for this machine", () => mac.queue.list("queued").length === 2);
     expect(mac.queue.list("queued").map((j) => j.targets)).toEqual([["local"], ["local"]]);

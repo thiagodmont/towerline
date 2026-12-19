@@ -727,12 +727,15 @@ async function queueJob(
 /** A one-command job (`run:` in towerline.yml): its command, through the queue, with its env and `TOWERLINE=1`. */
 async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, stopped: Stopped): Promise<JobEnded> {
   const routing = jobRouting(settings.routing, key);
-  const places = commandPlaces(key, targetsOf(run.options, routing), routing.runsOn, run.known, run.sys.platform);
-  if (typeof places === "string") {
+  const asked = targetsOf(run.options, routing);
+  const could = commandPlaces(key, asked, routing.runsOn, run.known, run.sys.platform);
+  if (typeof could === "string") {
     // Since it was checked: the machine it could run on was removed.
-    run.say(places);
+    run.say(could);
     return { result: "failure", outputs: {}, code: RUN_EXIT.failed };
   }
+  const pushed = could.includes(MACHINE) && (await commitPushed(run));
+  const places = placesSent(could, asked, pushed, run.options, run.background !== undefined);
   const { code, as } = await queueJob(
     {
       name: key,
@@ -746,7 +749,7 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
                 spec: { command: key },
                 runsOn: routing.runsOn as string[],
                 command: true,
-                ...((await commitPushed(run)) ? { pushed: true } : {}),
+                ...(pushed ? { pushed: true } : {}),
               },
               result: join(run.temp, `${encodeURIComponent(key)}.result.json`),
             },
@@ -765,6 +768,23 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
     code,
     ...(as === undefined ? {} : { as }),
   };
+}
+
+/**
+ * A job's places, without the user's other machines when its settings only mean them by `local` and its commit may never
+ * reach its remote, where they get it from: it waits for this one rather than for a push no one makes. `sent`: the
+ * commit is there.
+ */
+export function placesSent(
+  places: string[],
+  asked: readonly string[],
+  sent: boolean,
+  { report }: Pick<Options, "report">,
+  background: boolean,
+): string[] {
+  // The run of a push (`--detach --report`) is queued as it goes: canceled on this machine too when it never comes.
+  if (sent || (background && report === true) || asked.includes(MACHINE) || !places.includes(LOCAL)) return places;
+  return places.filter((name) => name !== MACHINE);
 }
 
 /** Whether the run's commit is on its remote already (`WorkflowContext.pushed`), for a command. */
@@ -834,12 +854,12 @@ async function runWorkflowJob(
     const theirs = all.filter((entry) => runsOnSystems(runsOnFor(entry), systemsOf(MACHINE)));
     const own = runsJobsHere(run.known ?? []) || theirs.length === 0 ? here : theirs;
     const mine = (local ? own : all).filter((entry) => only === undefined || only.includes(entryKey(entry)));
-    entries = mine.map((entry) => ({
-      entry,
-      targets: wanted.filter((t) =>
+    entries = mine.map((entry) => {
+      const could = wanted.filter((t) =>
         t === LOCAL ? here.includes(entry) : runsOnSystems(runsOnFor(entry), systemsOf(t)),
-      ),
-    }));
+      );
+      return { entry, targets: placesSent(could, asked, context.pushed, options, run.background !== undefined) };
+    });
     const given = field(job.token, "strategy");
     strategy = {
       failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),

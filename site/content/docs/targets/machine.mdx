@@ -16,7 +16,7 @@ Nothing changes in your projects when you add a machine. A job goes there when i
 - **it is a workflow job** whose `runs-on` names the other machine's system (`ubuntu-latest` for a Linux one, `macos-latest` for a Mac), or no system;
 - **or it is a one-command job that says `runs-on`** ([how](/docs/reference/towerline-yml#your-own-machines)). One that doesn't may need this machine's sign-ins or files, and stays here.
 
-Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
+Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
 
 - **To keep a job on this machine**: `targets: [here]`.
 - **When the processor matters**: a job may ask for one, `runs-on: [linux, x64]`. Without it, a job for Linux may go to an ARM machine. On GitHub, `ubuntu-latest` is x64.

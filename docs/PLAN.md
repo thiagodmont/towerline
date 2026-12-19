@@ -875,7 +875,8 @@ then on Boat. A project never names someone's computer.
   was added and it listens; `towerline ls` and the menu bar draw the two as one. A job queued before a machine was added
   stays here.
 - **The implied target is silent**: a job that can't go there (a tree with changes, a commit not pushed) runs here, and
-  nothing is said. A list that names `machine` says where the others come, and is warned when they can't run jobs.
+  nothing is said. In the background too, a commit must be pushed, or the run be its push's (`--detach --report`, as a
+  hook's): another machine would wait for one that may never come. A list that names `machine` says where the others come, and is warned when they can't run jobs.
 - **`on: local` applies on all of them**, `on: here` and `on: machine` over it. `TOWERLINE_TARGET` still tells them apart:
   a workflow may start something this machine alone has.
 - **A command goes there only when it says `runs-on`**, since it may need this machine's sign-ins. It is the settings' own:
