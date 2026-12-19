@@ -382,13 +382,15 @@ function endedText(total: number, history: HistoryView, pushes: number, job: Run
   return `${count}. ${title(job)}, ${p.runs} passed: ${times}${trend}.`;
 }
 
-/** A branch of the line: a target, its jobs that run and wait, and its slots in words. */
-type Branch = Pick<LsTarget, "name" | "slots" | "running" | "queued"> & { said: string };
+/** A branch of the line: a target, its jobs that run and wait, its slots in words, and whether it has any to show. */
+type Branch = Pick<LsTarget, "name" | "slots" | "running" | "queued"> & { said: string; room: boolean };
 
 /** The targets as branches: the user's machines are one, whose words say each machine's slots. */
 function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
   const own = ls.targets.filter((t) => isOwn(t.name));
-  const clouds = ls.targets.filter((t) => !isOwn(t.name)).map((t) => ({ ...t, said: slotsText(t) }));
+  const clouds = ls.targets
+    .filter((t) => !isOwn(t.name))
+    .map((t) => ({ ...t, said: slotsText(t), room: (t.slots ?? 0) > 0 }));
   const here = own.find((t) => t.name === LOCAL);
   if (here === undefined && own.length === 0) return clouds;
   // Those that run this one's jobs: none, when this one runs another's.
@@ -407,6 +409,8 @@ function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
       running: own.flatMap((t) => t.running),
       queued: own.flatMap((t) => t.queued),
       said: alone && here !== undefined ? slotsText(here) : said.join(", "),
+      // The others' slots are there to see when this one has none.
+      room: !alone || (here?.slots ?? 0) > 0,
     },
     ...clouds,
   ];
@@ -416,7 +420,7 @@ function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
 function nowPart(ls: LsView, machines: readonly MachineView[], asked: boolean, since: string, now: number): Html {
   const branches = branchesOf(ls, machines);
   const waiting = branches.flatMap((t) => t.queued);
-  const used = branches.filter((t) => t.running.length > 0 || (t.slots ?? 0) > 0);
+  const used = branches.filter((t) => t.running.length > 0 || t.room);
   if (waiting.length === 0 && branches.every((t) => t.running.length === 0)) {
     const slots = branches.filter((t) => t.slots !== null).map((t) => `${targetName(t.name)}: ${t.said}`);
     return html`<section class="idle"><h2>Now</h2><span>${

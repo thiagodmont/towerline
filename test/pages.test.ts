@@ -110,6 +110,12 @@ describe("the runs page", () => {
     expect(shown({ ls: lsView({ ...info, slots: 0 }, [phone], {}, historyAt), machines })).toContain(
       "<span>this machine no slots, phone&lt; 1 of 1,",
     );
+    // With no slots here and nothing on the others, theirs are still said; alone, it has nothing to show.
+    const sends = lsView({ ...info, slots: 0 }, [away("jb", "boat", "running")], {}, historyAt);
+    expect(shown({ ls: sends, machines })).toContain(
+      "<span>this machine no slots, phone&lt; 1 of 1, tower not connected<",
+    );
+    expect(shown({ ls: sends })).not.toContain("<h3>Local<");
     // Where this one runs another's jobs, that one isn't among them.
     const [mac] = machines as [(typeof machines)[0]];
     expect(shown({ machines: [{ ...mac, here: false }] })).toContain("<h3>Local<span>1 of 2 slots in use</span></h3>");
