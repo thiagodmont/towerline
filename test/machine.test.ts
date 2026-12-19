@@ -777,7 +777,8 @@ describe("two machines", () => {
     );
     expect(await refused("checks/cloud")).toContain("(`--on here` runs it here this once)");
     expect((await towerline("run", "--job", "checks/cloud", "--on", "here")).code).toBe(0);
-  }, 30_000);
+    // It runs some twenty jobs: 30 s on a phone.
+  }, 120_000);
 
   it("say how it failed: its step's code, sudo refused, a commit that can't be had", async () => {
     const of = repository("exit 7");
