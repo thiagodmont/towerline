@@ -194,6 +194,12 @@ export class MachineTarget implements Target, RunnersWork {
     return systems.length === 0 ? undefined : [...new Set(systems)].sort();
   }
 
+  get mostSlots(): number | undefined {
+    const slots = this.#options.machines().map((m) => m.slots);
+    // One that never connected hasn't said: it may have more than the others.
+    return slots.length === 0 || slots.includes(null) ? undefined : Math.max(...slots.map(Number));
+  }
+
   refuses(job: JobRequest): string | undefined {
     const why = notACommit(job, "another machine");
     const runsOn = job.steps?.runsOn ?? [];

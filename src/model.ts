@@ -198,6 +198,8 @@ export interface Target {
   readonly runsJobs?: boolean;
   /** Whether it also runs the settings' commands (`Steps.command`), as the user's own machines do. */
   readonly runsCommands?: boolean;
+  /** For a target of several machines, the most slots one of them has, when each has said: a heavier job never fits. */
+  readonly mostSlots?: number | undefined;
   /** What it is called in a message, when its name isn't a word the project's settings may have used. */
   readonly called?: string;
   /** Why it won't run this job (one it can't run as it is: a commit not pushed), or nothing when it will. */

@@ -703,10 +703,10 @@ targets: # per cloud target, the project's (› What a project may say of a targ
 - **The choice doesn't assume it runs on this machine**: the same program is to run later as a cloud router with no
   local slots, where a computer is one more target, connected or not. Choosing a target takes the job, the settings
   and what each target says of its room, and nothing else (`schedule`, tested with no local target).
-- **A workflow job may go to any target the agent has**; a command (`run:` in towerline.yml, `towerline run -- …`)
-  runs only here, where its run is: a target that runs jobs itself takes workflow jobs only. A target the agent
-  doesn't have is refused by name before the job is queued (`towerline jobs` says so, and `--on local` runs it here
-  once).
+- **A workflow job may go to any target the agent has**; a command runs only here, where its run is (`towerline run -- …`,
+  and a `run:` job of towerline.yml), but for a `run:` job that says `runs-on`, which the user's other machines run too
+  (› Your machines). A provider's machines take workflow jobs only. A target the agent doesn't have is refused by name
+  before the job is queued (`towerline jobs` says so, and `--on here` runs it here once).
 
 ## Cloud targets
 

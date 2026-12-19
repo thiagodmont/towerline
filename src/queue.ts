@@ -230,9 +230,10 @@ export class Queue {
   targets(): KnownTarget[] {
     return this.#on().map((t) => {
       const unavailable = t.unavailable?.();
+      const slots = t instanceof LocalTarget ? t.slots : t.mostSlots;
       return {
         name: t.name,
-        ...(t instanceof LocalTarget ? { slots: t.slots } : {}),
+        ...(slots === undefined ? {} : { slots }),
         ...(t.systems === undefined ? {} : { systems: [...t.systems] }),
         ...(unavailable === undefined ? {} : { unavailable }),
         ...(t.room === undefined ? {} : { room: t.room }),

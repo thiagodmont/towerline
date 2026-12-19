@@ -352,7 +352,8 @@ function parseMaxJobs(targets: unknown): Record<string, number> | string {
 
 /** The project's most jobs at once on each of these targets that says. */
 function maxJobsOf(routing: Routing, targets: readonly string[]): { maxJobs?: Record<string, number> } {
-  const most = (targets.includes(LOCAL) ? [...new Set([...targets, MACHINE])] : targets).flatMap((t) =>
+  // The others', for any job: `local` may mean them, and `--on machine` sends one there this once.
+  const most = [...new Set([...targets, MACHINE])].flatMap((t) =>
     routing.maxJobs !== undefined && Object.hasOwn(routing.maxJobs, t)
       ? [[t, routing.maxJobs[t] as number] as const]
       : [],
@@ -391,8 +392,8 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
 }
 
 /**
- * A target as the agent says it: its name, its slots when it has them (`local`), and the systems it runs (`linux`,
- * `macos`: `SYSTEMS`), when it says (an agent before 0.9.0 doesn't: then any).
+ * A target as the agent says it: its name, its slots when it has them (`local`; of `machine`, the most one has), and the
+ * systems it runs (`linux`, `macos`: `SYSTEMS`), when it says (an agent before 0.9.0 doesn't: then any).
  */
 export interface KnownTarget {
   name: string;
@@ -489,7 +490,7 @@ export function placementProblem(
   const able = targets.filter((_, i) => away[i] === undefined);
   const room = able.map((name) => known.find((k) => k.name === name)?.slots);
   if (room.some((slots) => slots === undefined || weight <= slots)) return undefined;
-  return `${key}: its weight, ${weight}, is more than any of its targets takes (${able.map((t, i) => `${t}: ${room[i]} slots`).join(", ")})`;
+  return `${key}: its weight, ${weight}, is more than any of its targets takes (${able.map((t, i) => `${t === MACHINE ? "another of your machines" : t}: ${room[i]} slots`).join(", ")})`;
 }
 
 /** A workflow job, as the routing is checked against it: its key, and its steps' ids and names. */

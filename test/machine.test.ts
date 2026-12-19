@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
-import type { Event } from "../src/api.ts";
+import { type Event, parseRequest } from "../src/api.ts";
 import type { Commits } from "../src/boxes.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
@@ -28,7 +28,7 @@ import {
   type SaidEnd,
 } from "../src/machine.ts";
 import { type MachineView, viewOf } from "../src/machines.ts";
-import { invalid, type Job, type JobRequest, systemsOf, whyNot } from "../src/model.ts";
+import { invalid, type Job, type JobRequest, type Steps, systemsOf, whyNot } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { jobRouting, noTargetHere } from "../src/routing.ts";
 import { schedule } from "../src/scheduler.ts";
@@ -127,11 +127,17 @@ describe("the router's side", () => {
       "it can't listen for other machines: taken",
     );
     expect(target().systems).toEqual(["linux"]);
+    // The most one of them has, unless one hasn't said yet: it may have more.
+    machines = [known("phone"), known("tower", { slots: 4 })];
+    expect(target().mostSlots).toBe(4);
+    machines = [known("phone"), known("new", { connected: false, slots: null })];
+    expect(target().mostSlots).toBeUndefined();
     expect(target().refuses(job({ dirty: true }))).toContain("only a commit runs on another machine");
     expect(target().refuses(job())).toBeUndefined();
     machines = [];
     expect(target().unavailable()).toBe("no machine was added (`towerline machines add <name>`)");
     expect(target().systems).toBeUndefined();
+    expect(target().mostSlots).toBeUndefined();
   });
 
   it("gives a job to the machine with the most room, of its system and the router's version", async () => {
@@ -457,6 +463,15 @@ describe("a command of the settings", () => {
     repo: "https://example.com/web.git",
     steps: { spec: { command: "checks/lint" }, runsOn: ["linux", "x64"], pushed: true, command: true },
   };
+  it("is said to be one by its recipe, or the agent refuses it: a provider's machines would run it", () => {
+    const { command: _, ...workflow } = job.steps as Steps;
+    expect(parseRequest(job)).toMatchObject({ steps: { command: true } });
+    expect(parseRequest({ ...job, steps: workflow })).toContain("`steps` is");
+    expect(parseRequest({ ...job, steps: { ...workflow, spec: { job: "check" }, command: true } })).toContain(
+      "`steps` is",
+    );
+  });
+
   it("goes to the user's machines only, and to one that runs what it names", () => {
     const boat = { name: "boat", runsJobs: true } as never;
     expect(whyNot(boat, job)).toContain("it runs workflow jobs only");
@@ -668,6 +683,8 @@ describe("two machines", () => {
   checks/chip: { run: 'true', runs-on: [${HERE}, ${arch}] }
   checks/cloud: { run: 'true', targets: [boat] }
   checks/lost: { run: 'true', runs-on: ${HERE}, targets: [boat] }
+  checks/typo: { run: 'true', runs-on: ${HERE}, targets: [machine, machien] }
+  checks/heavy: { run: 'true', runs-on: ${HERE}, weight: 5 }
   checks/others: { run: 'true', runs-on: ${HERE}, targets: [machine] }
 `,
     );
@@ -745,6 +762,13 @@ describe("two machines", () => {
     expect(await refused("checks/away")).toContain("and no other of yours connected to it runs that");
     expect(await refused("checks/chip")).toContain(
       `another of your machines can't take it: none of them runs ${HERE}, ${arch}`,
+    );
+    expect(await refused("checks/typo")).toContain(
+      "checks/typo: no target is called `machien` (there are: local, machine)",
+    );
+    // Before any job of the run is queued, not halfway through a set.
+    expect(await refused("checks/heavy")).toContain(
+      "its weight, 5, is more than any of its targets takes (local: 1 slots, another of your machines: 1 slots)",
     );
     expect(await refused("checks/cloud")).toContain("(`--on here` runs it here this once)");
     expect((await towerline("run", "--job", "checks/cloud", "--on", "here")).code).toBe(0);

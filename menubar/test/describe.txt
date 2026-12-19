@@ -64,7 +64,7 @@ icon: "1·2" · Towerline: 1 running, 2 waiting
   (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
 
 ## another-machine.json
-icon: "1" · Towerline: 1 running, 0 waiting
+icon: "1·1" · Towerline: 1 running, 1 waiting
   Towerline 0.18.0
   ---
   local: 0 of 2 slots in use, 1 job on your other machines
@@ -72,6 +72,10 @@ icon: "1" · Towerline: 1 running, 0 waiting
       running for 3 min 0 s on phone
       (no log)
       Cancel… (asks first) → towerline cancel j1
+  web › ci/e2e
+      waiting for 1 min 0 s, 1st in line for another of your machines
+      (no log)
+      Cancel → towerline cancel j2
   ---
   Open dashboard → towerline dashboard --no-start
   ---

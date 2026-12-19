@@ -70,6 +70,9 @@ describe("the user's machines", () => {
   it("keep the project's most jobs at once on the others, for a job that lists `local`", () => {
     const read = parseRouting({}, {}, undefined, { machine: { max_jobs: 2 } }) as Routing;
     expect(jobRouting(read, "ci/x").maxJobs).toEqual({ machine: 2 });
+    // Sent there this once, one that stays here is under it too.
+    const here = parseRouting({ targets: ["here"] }, {}, undefined, { machine: { max_jobs: 2 } }) as Routing;
+    expect(jobRouting(here, "ci/x").maxJobs).toEqual({ machine: 2 });
     expect(parseRouting({}, {}, undefined, { here: { max_jobs: 2 } })).toContain(
       "`targets: here`: this machine's room",
     );

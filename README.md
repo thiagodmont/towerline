@@ -94,7 +94,8 @@ Towerline's own setup as the example ([`.towerline/towerline.yml`](.towerline/to
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job, with none of your stored secrets.             | [Boat](https://towerline.dev/docs/targets/boat)                      |
 
 Each job lists its targets, and runs on the first with room: one target to pin it, a second for when the first is full;
-with no list (in the job or `defaults:`), it runs here. Cloud targets run workflow jobs; a `run:` command runs here.
+with no list (in the job or `defaults:`), it runs here. Cloud targets run workflow jobs; a `run:` command runs here,
+or on another machine of yours when it says `runs-on`.
 `github` is on by default, Instabox and Boat once a machine turns them on, and more providers are coming.
 [Targets and routing](https://towerline.dev/docs/targets).
 

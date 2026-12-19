@@ -35,6 +35,7 @@ import {
   queueTargets,
   roomNotes,
   routingProblems,
+  TARGET_NAMES,
 } from "./routing.ts";
 import {
   type Background,
@@ -209,6 +210,13 @@ function commandPlaces(
   platform: string,
 ): string[] | string {
   if (runsOn === undefined) return [LOCAL];
+  // Those a command never goes to are left out below: a typo is said first, as for any job.
+  const typo = asked.find(
+    (name) => name !== HERE && !TARGET_NAMES.includes(name) && !known?.some((k) => k.name === name),
+  );
+  if (typo !== undefined && known !== undefined) {
+    return `${key}: no target is called \`${typo}\` (there are: ${known.map((k) => k.name).join(", ")})`;
+  }
   const wanted = queueTargets(asked, othersRun(known));
   const named = systemsNamed([...runsOn]);
   const others = known?.find((k) => k.name === MACHINE)?.systems;
@@ -530,9 +538,11 @@ export async function runList(
     }
     root = found.root;
     const { settings } = found;
-    const inTurn = (name: string) =>
-      background === undefined &&
-      (Boolean(sys.env.TOWERLINE_JOB) || mayRunHere(targetsOf(options, jobRouting(settings.routing, name))));
+    const inTurn = (name: string) => {
+      if (background !== undefined || sys.env.TOWERLINE_JOB) return background === undefined;
+      const routing = jobRouting(settings.routing, name);
+      return mayRunHere(targetsOf(options, routing)) && commandSuits(routing.runsOn, sys.platform);
+    };
     const its =
       found.command === undefined
         ? found.jobs.map((job) => ({

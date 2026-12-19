@@ -57,8 +57,8 @@ towerline config set slots 0
 ```
 
 - A job with other targets goes to them: `targets: [local, github]` runs on GitHub's machines.
-- With another machine of yours [connected](/docs/targets/machine), jobs for `local` go there.
-- A job that can only run here is refused at once (exit code 2): one for `here`, or for `local` with no other machine connected, `towerline run -- …`, and a `run:` job that doesn't say `runs-on`.
+- With [another machine of yours](/docs/targets/machine) added, jobs for `local` that it can run go there. They wait for it while it isn't connected.
+- A job that can only run here is refused at once (exit code 2): one for `here`, or for `local` when no other machine was added or none runs its system, `towerline run -- …`, and a `run:` job that doesn't say `runs-on`.
 - What runs goes on to its end. The change is refused while a job waits that can only run here.
 
 `towerline config unset slots` puts it back to 1.
