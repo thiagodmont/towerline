@@ -90,11 +90,26 @@ describe("towerline agent", () => {
     return { sys, stop, ran: launchd.ran };
   }
 
-  async function agentCall(sys: System, ...args: string[]) {
+  /**
+   * `towerline agent …`, as it runs: `said` waits for a message of it, and `ended` is how it went. `said` gives up in
+   * the end, and throws nothing: the test ends the job it holds all the same, and its check of the messages fails.
+   */
+  function agentCalling(sys: System, ...args: string[]) {
     let out = "";
     let err = "";
-    const code = await cli(["agent", ...args], { out: (t) => (out += t), err: (t) => (err += t) }, sys);
-    return { code, out, err };
+    const ended = cli(["agent", ...args], { out: (t) => (out += t), err: (t) => (err += t) }, sys).then((code) => ({
+      code,
+      out,
+      err,
+    }));
+    const said = async (text: string) => {
+      for (let i = 0; i < 2000 && !err.includes(text); i++) await Bun.sleep(5);
+    };
+    return { ended, said };
+  }
+
+  function agentCall(sys: System, ...args: string[]) {
+    return agentCalling(sys, ...args).ended;
   }
 
   it("serves the queue until it's asked to stop", async () => {
@@ -304,17 +319,18 @@ describe("towerline agent", () => {
     const { sys } = machine();
     const ondemand = startAgent({ dir, checkMs: 5 });
     void ondemand.left.then(() => ondemand.stop());
+    const waiting = "towerline agent: waiting for the agent's 1 running job to end";
     let job = await holdJob(paths(dir).socket);
-    const installing = agentCall(sys, "install");
-    await Bun.sleep(50);
+    const installing = agentCalling(sys, "install");
+    await installing.said(waiting);
     await job.end();
-    expect((await installing).err).toContain("towerline agent: waiting for the agent's 1 running job to end");
+    expect((await installing.ended).err).toContain(waiting);
     job = await holdJob(paths(dir).socket);
-    const uninstalling = agentCall(sys, "uninstall");
-    await Bun.sleep(50);
+    const uninstalling = agentCalling(sys, "uninstall");
+    await uninstalling.said(waiting);
     await job.end();
-    const res = await uninstalling;
-    expect(res.err).toContain("towerline agent: waiting for the agent's 1 running job to end");
+    const res = await uninstalling.ended;
+    expect(res.err).toContain(waiting);
     expect(res.out).toContain("uninstalled");
   });
 

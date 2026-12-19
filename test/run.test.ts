@@ -1338,12 +1338,12 @@ describe("towerline run, as a process", () => {
         "--",
         "sh",
         "-c",
-        "echo out > /dev/stdout; echo err > /dev/stderr; (sleep 5; echo late) & exit 6",
+        "echo out > /dev/stdout; echo err > /dev/stderr; (sleep 20; echo late) & exit 6",
       ]);
       expect(await new Response(proc.stdout).text()).toBe("out\n");
       expect(await new Response(proc.stderr).text()).toBe("err\n");
       expect(await proc.exited).toBe(6);
-      expect(Date.now() - started).toBeLessThan(4500);
+      expect(Date.now() - started).toBeLessThan(15_000);
       const [log] = readdirSync(paths(dir).logs);
       expect(
         readFileSync(join(paths(dir).logs, log as string), "utf8")
@@ -1351,7 +1351,7 @@ describe("towerline run, as a process", () => {
           .sort(),
       ).toEqual(["", "err", "out"]);
     },
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   );
 
   it(

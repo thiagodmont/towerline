@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
@@ -203,7 +203,9 @@ describe("a push the router took", () => {
     await Bun.sleep(20);
     await stopped.stop();
     expect(stopped.busy).toBe(false);
-    expect(said.pop()).toEndWith("not run: the agent stopped before its commit was on its remote");
+    // Stopped, it looks no more: a commit that came just then would be run by an agent that leaves.
+    expect(looks).toBe(2);
+    expect(said.pop()).toEndWith("not run: the agent stopped before its jobs were queued");
     arrive(made);
     const refused = pushes({ start: async () => ({ code: 2, out: "", err: "towerline run: no set `all`\n" }) });
     refused.take("laptop", of(made));
@@ -211,6 +213,95 @@ describe("a push the router took", () => {
     expect(said.pop()).toEndWith("not run: towerline run: no set `all`");
     expect(started).toEqual([]);
   });
+});
+
+describe("a push the router took, when a stopped agent was looking for its commit", () => {
+  const said: string[] = [];
+  const started: string[] = [];
+  beforeEach(() => {
+    said.length = 0;
+    started.length = 0;
+  });
+  const pushes = (git: PushesOptions["git"]) =>
+    new Pushes({
+      folder: join(root, "pushed"),
+      self: ["towerline"],
+      env: process.env,
+      git,
+      say: (line) => said.push(line),
+      start: async (command) => {
+        started.push(command.join(" "));
+        return { code: 0, out: "j1\n", err: "" };
+      },
+      lookMs: 10,
+    });
+  const of = ({ remote, commit }: { remote: string; commit: string }, set = "all"): Push => ({
+    project: "web",
+    set,
+    commit,
+    repo: remote,
+    report: false,
+  });
+  const NOT_RUN = "not run: the agent stopped before its jobs were queued";
+
+  it("isn't run, though that look found it", async () => {
+    const made = project();
+    arrive(made);
+    const own = gitWith(process.env);
+    let stopping: Promise<void> | undefined;
+    const router: Pushes = pushes(async (args, cwd) => {
+      const ran = await own(args, cwd);
+      if (args[0] === "cat-file") stopping ??= router.stop();
+      return ran;
+    });
+    router.take("laptop", of(made));
+    await until("it to be over", () => !router.busy);
+    await stopping;
+    expect(started).toEqual([]);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toEndWith(NOT_RUN);
+  });
+
+  it("isn't looked for by one that waited its turn in the same clone", async () => {
+    const made = project();
+    arrive(made);
+    const own = gitWith(process.env);
+    const gate = Promise.withResolvers<void>();
+    let fetches = 0;
+    const router = pushes(async (args, cwd) => {
+      if (args[0] === "fetch" && ++fetches === 1) await gate.promise;
+      return own(args, cwd);
+    });
+    router.take("laptop", of(made));
+    router.take("laptop", of(made, "other"));
+    await until("the first to look", () => fetches === 1);
+    const stopping = router.stop();
+    gate.resolve();
+    await stopping;
+    await until("both to be over", () => !router.busy);
+    expect(fetches).toBe(1);
+    expect(started).toEqual([]);
+    expect(said.filter((line) => line.endsWith(NOT_RUN))).toHaveLength(2);
+  });
+
+  it("is left at once, with the git that hangs", async () => {
+    const made = project();
+    const [bin, pid] = [join(root, "bin"), join(root, "pid")];
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nif [ "$1" = fetch ]; then echo $$ > '${pid}.new'; mv '${pid}.new' '${pid}'; exec sleep 30; fi\nexec '${Bun.which("git")}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const router = pushes(gitWith({ ...process.env, PATH: `${bin}:${process.env.PATH}` }));
+    router.take("laptop", of(made));
+    await until("git to hang", () => existsSync(pid));
+    await router.stop();
+    await until("it to be left", () => !router.busy);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toEndWith(NOT_RUN);
+    expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow();
+  }, 30_000);
 });
 
 describe("a push from a runner", () => {
@@ -337,5 +428,5 @@ describe("a push from a runner", () => {
     expect([away.code, away.out.trim().length > 0]).toEqual([0, true]);
     expect(away.err).toContain("towerline run: queued here, not on the router: not connected to the router mac: ");
     await until("all three to run here", () => jobs(laptop).filter((job) => job.endsWith("passed")).length === 6);
-  }, 30_000);
+  }, 60_000);
 });

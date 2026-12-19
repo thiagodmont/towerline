@@ -40,15 +40,27 @@ export function withoutGitEnv(env: Readonly<Record<string, string | undefined>>)
   );
 }
 
-/** How git went: its exit code, and what it wrote. */
-export type Git = (args: readonly string[], cwd: string) => Promise<{ code: number; out: string; err: string }>;
+/** How git went: its exit code, and what it wrote. Stopped (SIGTERM) once `signal` is aborted, when one is given. */
+export type Git = (
+  args: readonly string[],
+  cwd: string,
+  signal?: AbortSignal,
+) => Promise<{ code: number; out: string; err: string }>;
 
 /** Runs git in `cwd`, with `env` but none of git's variables for one repository: git finds it from the folder. */
 export function gitWith(env: Readonly<Record<string, string | undefined>>): Git {
   const clean = withoutGitEnv(env);
-  return async (args, cwd) => {
+  return async (args, cwd, signal) => {
     try {
-      const proc = Bun.spawn(["git", ...args], { cwd, env: clean, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      signal?.throwIfAborted();
+      const proc = Bun.spawn(["git", ...args], {
+        cwd,
+        env: clean,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        ...(signal === undefined ? {} : { signal }),
+      });
       const [out, err, code] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
