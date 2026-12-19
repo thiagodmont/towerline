@@ -531,7 +531,7 @@ export async function runList(
       say(found.why);
       return found.code;
     }
-    const misplaced = await misplacement(found, of, dir, sys, (text) => notes.add(text));
+    const misplaced = await misplacement(found, of, dir, sys, background !== undefined, (text) => notes.add(text));
     if (misplaced !== undefined) {
       say(misplaced);
       return 2;
@@ -798,7 +798,7 @@ export function placesSent(
 }
 
 /** Whether the run's commit is on its remote already (`WorkflowContext.pushed`), for a command. */
-async function commitPushed({ options, sys }: Run): Promise<boolean> {
+async function commitPushed({ options, sys }: Pick<Run, "options" | "sys">): Promise<boolean> {
   const { commit, branch } = await madeFor(options, sys);
   return commit !== undefined && (await isPushed(commit, sys, branch));
 }
@@ -1202,6 +1202,7 @@ export async function misplacement(
   options: Options,
   dir: string,
   sys: System,
+  background: boolean,
   note: (text: string) => void,
 ): Promise<string | undefined> {
   const known = await agentTargets(dir, sys);
@@ -1215,6 +1216,7 @@ export async function misplacement(
   };
   // What its settings ask that a target doesn't give: the target's own limit holds.
   for (const text of roomNotes(found.settings.routing.maxJobs, known)) once(text);
+  let pushed: boolean | undefined;
   for (const key of keys) {
     const routing = jobRouting(found.settings.routing, key);
     const listed = targetsOf(options, routing);
@@ -1223,7 +1225,10 @@ export async function misplacement(
         ? queueTargets(listed, othersRun(known))
         : commandPlaces(key, listed, routing.runsOn, known, sys.platform);
     if (typeof places === "string") return places;
-    const problem = placementProblem(key, places, options.weight ?? routing.weight, known);
+    // Only where it will be sent: the room of a machine that won't get it is none.
+    if (places.includes(MACHINE)) pushed ??= await commitPushed({ options, sys });
+    const sent = placesSent(places, listed, pushed === true, options, background);
+    const problem = placementProblem(key, sent, options.weight ?? routing.weight, known);
     if (problem !== undefined) return problem;
     // Of those its settings list: the user's others, which `local` has too, are no one's to miss. A command runs on the
     // user's machines only, whatever else its targets list.

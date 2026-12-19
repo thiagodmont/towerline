@@ -453,7 +453,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     const noted = new Set<string>();
     for (const found of plans) {
       // Said once, whatever number of its jobs it is true of.
-      const misplaced = await misplacement(found, options, dir, sys, (text) => {
+      const misplaced = await misplacement(found, options, dir, sys, true, (text) => {
         if (!noted.has(text)) io.err(`towerline run: ${text}\n`);
         noted.add(text);
       });

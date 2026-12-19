@@ -685,6 +685,7 @@ describe("two machines", () => {
   checks/lost: { run: 'true', runs-on: ${HERE}, targets: [boat] }
   checks/typo: { run: 'true', runs-on: ${HERE}, targets: [machine, machien] }
   checks/heavy: { run: 'true', runs-on: ${HERE}, weight: 5 }
+  checks/wide: { run: 'true', runs-on: ${HERE}, weight: 2 }
   checks/others: { run: 'true', runs-on: ${HERE}, targets: [machine] }
 `,
     );
@@ -713,7 +714,7 @@ describe("two machines", () => {
     const alone = await towerline("run", "--job", "ci/check");
     expect(alone.code).toBe(0);
     expect(alone.err).not.toContain("machine");
-    const phone = await runner();
+    const phone = await runner({ slots: 2 });
     await connected(mac);
     expect((await towerline("run", "--job", "checks/any")).err).not.toContain("it runs on");
     const list = (await towerline("jobs")).out;
@@ -731,10 +732,11 @@ describe("two machines", () => {
     expect(any).toMatchObject({ code: 0, err: expect.stringContaining("towerline run: it runs on phone\n") });
     expect(any.out).toContain("any on machine\n");
     expect((await towerline("run", "--job", "checks/bad")).code).toBe(7);
+    expect((await towerline("run", "--job", "checks/wide")).err).toContain("it runs on phone\n");
     const steps = await towerline("run", "--job", "ci/check");
     expect(steps).toMatchObject({ code: 0, err: expect.stringContaining("it runs on phone\n") });
     expect(steps.out).toContain("a workflow on machine\n");
-    expect(phone.queue.recent(5).map((j) => j.name)).toEqual(["ci/check", "checks/bad", "checks/any"]);
+    expect(phone.queue.recent(5).map((j) => j.name)).toEqual(["ci/check", "checks/wide", "checks/bad", "checks/any"]);
     // Nor does a commit that isn't pushed, in the background either: no one says it ever will be.
     git("commit", "-q", "--allow-empty", "-m", "three");
     for (const job of ["checks/any", "ci/check"]) {
@@ -746,6 +748,9 @@ describe("two machines", () => {
       expect(waiting).toMatchObject({ name: job, targets: ["local"], background: true });
       await mac.queue.cancel((waiting as Job).id);
     }
+    // One with room only there is then refused before it is queued.
+    const wide = await towerline("run", "--job", "checks/wide");
+    expect(wide).toMatchObject({ code: 2, err: expect.stringContaining("takes (local: 1 slots)") });
     git("push", "-q", "origin", "main");
     const waits = ["checks/mine", "checks/pinned"].map((job) => towerline("run", "--job", job));
     await until("both to wait for this machine", () => mac.queue.list("queued").length === 2);
@@ -768,7 +773,7 @@ describe("two machines", () => {
     );
     // Before any job of the run is queued, not halfway through a set.
     expect(await refused("checks/heavy")).toContain(
-      "its weight, 5, is more than any of its targets takes (local: 1 slots, another of your machines: 1 slots)",
+      "its weight, 5, is more than any of its targets takes (local: 1 slots, another of your machines: 2 slots)",
     );
     expect(await refused("checks/cloud")).toContain("(`--on here` runs it here this once)");
     expect((await towerline("run", "--job", "checks/cloud", "--on", "here")).code).toBe(0);
