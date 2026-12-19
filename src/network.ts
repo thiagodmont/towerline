@@ -1,4 +1,4 @@
-import { isGone, ownAddress } from "./address.ts";
+import { isGone, NO_ADDRESS, ownAddress } from "./address.ts";
 import { type Certificate, keptCertificate } from "./certificate.ts";
 import { Link, lineOf, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
@@ -298,7 +298,8 @@ export class Network {
     const { listen } = this.#config;
     const { host, port } = hostPort(listen ?? "");
     // Every network's address is no address to reach it by: one of this machine's own is.
-    const reach = host === "0.0.0.0" || host === "[::]" ? ((await this.#address()) ?? host) : host;
+    const reach = host === "0.0.0.0" || host === "[::]" ? await this.#address() : host;
+    if (reach === undefined) throw new Error(NO_ADDRESS);
     if (this.#server === undefined || this.#certificate === undefined || this.#machines === undefined) {
       throw new Error(`can't listen on ${listen} now: ${this.#listenWhy}`);
     }

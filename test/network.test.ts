@@ -3,7 +3,7 @@ import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ownAddress } from "../src/address.ts";
+import { onNetwork, ownAddress } from "../src/address.ts";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { keptCertificate, makeCertificate } from "../src/certificate.ts";
 import { cli } from "../src/cli.ts";
@@ -625,11 +625,17 @@ describe("a router's address", () => {
   });
 
   it("is this machine's on a network when it listens on all of them", async () => {
-    machine("mac", async () => "192.168.1.10");
+    let address: string | undefined = "192.168.1.10";
+    machine("mac", async () => address);
     const port = await freePort();
     await towerline("mac", "config", "set", "listen", `0.0.0.0:${port}`);
     expect(await added("phone")).toStartWith(`https://192.168.1.10:${port}/#`);
     expect((await towerline("mac", "machines", "add", "MAC")).err).toContain("is this machine's own name");
+    // On no network, there is no line another machine could use.
+    address = undefined;
+    const none = await towerline("mac", "machines", "add", "other");
+    expect({ code: none.code, out: none.out }).toEqual({ code: 1, out: "" });
+    expect(none.err).toContain("couldn't find this machine's address");
   });
 
   it("is said to have no key when the file was written by hand", async () => {
@@ -648,12 +654,26 @@ describe("a router's address", () => {
 });
 
 describe("this machine's address", () => {
-  it("is the one the system sends from, never this machine's to itself, and none when there is no way out", async () => {
+  it("is the one the system sends from, never this machine's to itself, and none when it is on no network", async () => {
     const own = await ownAddress();
     expect(own === undefined || /^[0-9.]+$/.test(own)).toBe(true);
-    expect(await ownAddress("127.0.0.1")).toBeUndefined();
+    expect(await ownAddress("127.0.0.1", {})).toBeUndefined();
     // An address of another kind, which this socket can't send to.
-    expect(await ownAddress("::1")).toBeUndefined();
+    expect(await ownAddress("::1", {})).toBeUndefined();
+  });
+
+  it("is a card's, not that of a VPN that takes all traffic, and is found on a network with no way out", () => {
+    const at = (address: string, internal = false) => [{ address, internal, family: "IPv4" }] as never;
+    const lan = { lo0: at("127.0.0.1", true), bridge100: at("192.168.64.1"), en0: at("192.168.1.10") };
+    const vpn = { ...lan, utun3: at("10.8.0.2") };
+    expect(onNetwork("192.168.1.10", vpn)).toBe("192.168.1.10");
+    expect(onNetwork("10.8.0.2", vpn)).toBe("192.168.1.10");
+    expect(onNetwork(undefined, lan)).toBe("192.168.1.10");
+    // The only one there is, whatever it is; and one a card gave itself, with no network, is none.
+    expect(onNetwork("10.8.0.2", { utun3: at("10.8.0.2"), en0: at("169.254.7.7"), en1: undefined })).toBe("10.8.0.2");
+    expect(onNetwork(undefined, { en0: at("169.254.7.7") })).toBeUndefined();
+    // Any other the system sends from is right, whatever its interface is called.
+    expect(onNetwork("192.168.1.20", { ...lan, br0: at("192.168.1.20") })).toBe("192.168.1.20");
   });
 
   it("is found by `config set listen`, which keeps the port and says what is next", async () => {

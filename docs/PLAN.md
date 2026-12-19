@@ -873,8 +873,8 @@ when it has room, and the question waits there until there is one.
 #### Connecting them
 
 1. **The router listens**: `towerline machines add` turns it on, or `towerline config set listen` (or the Settings page).
-   Off by default. With no address given, it is the one the system sends from, so not a VPN's or a virtual machine's beside
-   it (TOW-50). It is kept as found, never followed: this machine doesn't start listening on a café's Wi-Fi by itself.
+   Off by default. With no address given, it is the one the system sends from, so not a virtual machine's beside it; a VPN's
+   only when there is no other (TOW-50). It is kept as found, never followed: this machine doesn't start listening on a café's Wi-Fi by itself.
    `0.0.0.0` is every network the machine is on, and is only ever the user's own choice. A router with `listen` has the
    `machine` target. An address the machine doesn't have now (another Wi-Fi) is said and tried again; the agent serves
    everything else meanwhile. Finding a router whose address changed is TOW-49.
