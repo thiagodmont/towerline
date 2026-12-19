@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.19.0
+
+Connecting another of your machines takes one command here and one line there, and each says what comes next.
 
 - **Adding a machine is one command here, and says the rest.** `towerline machines add phone` finds this machine's address
   and starts listening there by itself, prints the steps for the other machine, and in a terminal waits and says when it is
