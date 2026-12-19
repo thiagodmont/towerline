@@ -33,6 +33,9 @@ export interface Step {
   waiting: number;
 }
 
+/** The most lanes drawn for slots alone: another machine says any number of them. Jobs get more when more ran at once. */
+export const MOST_LANES = 128;
+
 /**
  * Lays the jobs that ran in [from, to) on their target's lanes: `slots` for the user's machines, as many as it took
  * otherwise. A job that found too few lanes free (the slots were more then) gets new ones.
@@ -57,7 +60,9 @@ export function placeJobs(
   return [...places.values()]
     .sort((a, b) => a.target.localeCompare(b.target) || (a.machine ?? "").localeCompare(b.machine ?? ""))
     .map(({ target, machine, list }) => {
-      const ends: number[] = Array(Math.max(1, slots(target, machine))).fill(Number.NEGATIVE_INFINITY);
+      const ends: number[] = Array(Math.min(MOST_LANES, Math.max(1, slots(target, machine)))).fill(
+        Number.NEGATIVE_INFINITY,
+      );
       const placed = [...list]
         .sort((a, b) => (a.startedAt as number) - (b.startedAt as number) || a.createdAt - b.createdAt)
         .map((job): Placed => {
