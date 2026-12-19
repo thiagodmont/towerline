@@ -2,11 +2,13 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.20.0
+
+A project says `local`, and its jobs run on any machine of yours with room.
 
 - **`local` is every machine of yours.** A job whose targets have `local` runs on this machine first, and, when it is full,
   on another you connected with `towerline machines add` that runs its system: nothing to change in a project. With no
-  other machine connected, all is as before. `targets: [here]` keeps a job on this machine, `--on here` this once, and
+  other machine added, all is as before. Only a pushed commit's jobs leave this machine. `targets: [here]` keeps a job on this machine, `--on here` this once, and
   `machine` still means the others only. A job on another machine still sees `TOWERLINE_TARGET=machine`.
 - **A one-command job can run on your other machines**: say what it may run on, `runs-on: [macos, linux]`, or `linux` with
   `x64` or `arm64`. One that says nothing stays on this machine, as before: it may need its sign-ins.
