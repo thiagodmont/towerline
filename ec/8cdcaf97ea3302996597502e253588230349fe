@@ -1,0 +1,33 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_99c284c16aea76 5-7,11
+package.json
+  s_41ec7ef0ede7ac::t_6baf73327f836e 3
+site/PRODUCT.md
+  s_41ec7ef0ede7ac::t_0e417388bd690d 64
+site/content/docs/guides/menu-bar-and-dashboard.mdx
+  s_41ec7ef0ede7ac::t_82d697a81d71f1 41
+site/content/docs/guides/slots-and-locks.mdx
+  s_41ec7ef0ede7ac::t_b1c1550a38ee19 44
+site/content/docs/index.mdx
+  s_41ec7ef0ede7ac::t_89fe0669e10222 45
+site/content/docs/quickstart.mdx
+  s_41ec7ef0ede7ac::t_ec0d3abd60514f 29-30,55
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_07e5eb666f9751 81-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ec8cdcaf97ea3302996597502e253588230349fe",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
