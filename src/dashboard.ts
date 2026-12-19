@@ -354,6 +354,7 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number): str
   return runsPage(
     {
       ls: { ...ls, targets: ls.targets.map((t) => ({ ...t, running: live(t.running), queued: live(t.queued) })) },
+      machines: source.machines().machines,
       history: {
         // Their times, over every run asked for; then the runs listed.
         ...historyView(jobs, now, { stretch: ms, limit: 0, only: ofOne }),
@@ -379,10 +380,11 @@ function queue(query: URLSearchParams, source: DashboardSource, now: number): st
   const { ms, ...filter } = stretchOf(query, "6h");
   const from = now - ms;
   const jobs = source.queue.history(from);
-  const slots = new Map(source.ls(now).targets.map((t) => [t.name, t.slots ?? 1]));
+  const slots = new Map(source.ls(now).targets.map((t) => [t.name, t.slots]));
+  const theirs = new Map(source.machines().machines.map((m) => [m.name, m.slots]));
   const asked = jobs.filter((job) => filter.project === undefined || job.project === filter.project);
   return queuePage(
-    placeJobs(jobs, from, now, (target) => slots.get(target) ?? 1),
+    placeJobs(jobs, from, now, (target, machine) => (machine === null ? slots.get(target) : theirs.get(machine)) ?? 1),
     waitingSteps(asked, from, now),
     from,
     now,

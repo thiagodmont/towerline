@@ -55,6 +55,17 @@ describe("lanes", () => {
     ]);
   });
 
+  it("are each machine's own, of the user's others", () => {
+    const on = (id: string, from: number) => job(0, from, from + 50, { target: "machine", remote: { id } });
+    const jobs = [on("tower", 0), job(0, 0, 50), on("phone", 10), on("tower", 20)];
+    const places = placeJobs(jobs, 0, 100, (_, machine) => (machine === "phone" ? 3 : 1));
+    expect(places.map((t) => [t.target, t.machine, t.lanes, t.placed.length])).toEqual([
+      ["local", null, 1, 1],
+      ["machine", "phone", 3, 1],
+      ["machine", "tower", 2, 2],
+    ]);
+  });
+
   it("keep only what ran in the stretch, by target, and at least one lane", () => {
     const jobs = [job(0, 0, 5), job(0, 200, 300), job(0, 50, 60, { target: "cloud" }), job(0, 20, 150)];
     const targets = placeJobs(jobs, 10, 100, () => 0);

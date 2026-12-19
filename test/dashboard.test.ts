@@ -15,6 +15,7 @@ import {
   TICKET_MS,
   zoneOffset,
 } from "../src/dashboard.ts";
+import { viewOf } from "../src/machines.ts";
 import type { Job, JobState } from "../src/model.ts";
 import { ticks } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
@@ -67,6 +68,22 @@ function ask(path: string, init: RequestInit & { host?: string; key?: string | n
 }
 
 describe("the dashboard's server", () => {
+  it("shows the user's machines as one target, each with the slots it said", async () => {
+    const [job] = history as [Job];
+    const on = { id: "jphone", target: "machine", remote: { id: "phone" }, startedAt: historyAt - 60_000 };
+    const there: Job = { ...job, ...on, state: "running", endedAt: null };
+    const phone = viewOf(
+      "phone",
+      { router: false, runner: true },
+      { connected: true, seenAt: 0 },
+      { version: "1.0.0", system: "linux", arch: "arm64", slots: 3, used: 1 },
+    );
+    const of = { ...source([there]), machines: () => ({ schema: 1 as const, machines: [phone] }) };
+    const at = async (path: string) => (await serve(ask(path), of, ACCESS, PORT)).text();
+    expect(await at("/api/runs")).toContain("<h3>Local<span>this machine 0 of 2 slots, phone 1 of 3</span></h3>");
+    expect(await at("/api/queue?since=1h")).toContain('<span class="sub">phone, 3 lanes</span>');
+  });
+
   it("listens on 127.0.0.1 only, and gives its address with its key after #", async () => {
     const dashboard = startDashboard(source(), { access: ACCESS });
     try {

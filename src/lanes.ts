@@ -1,4 +1,5 @@
 import type { Job } from "./model.ts";
+import { machineOf } from "./routing.ts";
 
 /*
  * The queue over a stretch, as lanes: each target's slots side by side, each started job on as many of them as its
@@ -15,9 +16,13 @@ export interface Placed {
   end: number;
 }
 
-/** One target's lanes: its jobs on them, and how many lanes it took (its slots, or more, when slots changed). */
+/**
+ * One target's lanes: its jobs on them, and how many lanes it took (its slots, or more, when slots changed). The user's
+ * other machines have lanes of their own each, by name (`machine`).
+ */
 export interface TargetLanes {
   target: string;
+  machine: string | null;
   lanes: number;
   placed: Placed[];
 }
@@ -29,28 +34,30 @@ export interface Step {
 }
 
 /**
- * Lays the jobs that ran in [from, to) on their target's lanes: `slots` for the local target, as many as it took
+ * Lays the jobs that ran in [from, to) on their target's lanes: `slots` for the user's machines, as many as it took
  * otherwise. A job that found too few lanes free (the slots were more then) gets new ones.
  */
 export function placeJobs(
   jobs: readonly Job[],
   from: number,
   to: number,
-  slots: (target: string) => number,
+  slots: (target: string, machine: string | null) => number,
 ): TargetLanes[] {
-  const byTarget = new Map<string, Job[]>();
+  const places = new Map<string, { target: string; machine: string | null; list: Job[] }>();
   for (const job of jobs) {
     if (job.startedAt === null || job.target === null) continue;
     const end = job.endedAt ?? to;
     if (end <= from || job.startedAt >= to) continue;
-    const list = byTarget.get(job.target);
-    if (list === undefined) byTarget.set(job.target, [job]);
-    else list.push(job);
+    const machine = machineOf(job);
+    const key = JSON.stringify([job.target, machine]);
+    const place = places.get(key);
+    if (place === undefined) places.set(key, { target: job.target, machine, list: [job] });
+    else place.list.push(job);
   }
-  return [...byTarget.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([target, list]) => {
-      const ends: number[] = Array(Math.max(1, slots(target))).fill(Number.NEGATIVE_INFINITY);
+  return [...places.values()]
+    .sort((a, b) => a.target.localeCompare(b.target) || (a.machine ?? "").localeCompare(b.machine ?? ""))
+    .map(({ target, machine, list }) => {
+      const ends: number[] = Array(Math.max(1, slots(target, machine))).fill(Number.NEGATIVE_INFINITY);
       const placed = [...list]
         .sort((a, b) => (a.startedAt as number) - (b.startedAt as number) || a.createdAt - b.createdAt)
         .map((job): Placed => {
@@ -65,7 +72,7 @@ export function placeJobs(
           for (const lane of lanes) ends[lane] = end;
           return { job, lanes, start, end };
         });
-      return { target, lanes: ends.length, placed };
+      return { target, machine, lanes: ends.length, placed };
     });
 }
 
