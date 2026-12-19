@@ -872,12 +872,16 @@ when it has room, and the question waits there until there is one.
 
 #### Connecting them
 
-1. **The router listens**: `towerline config set listen 192.168.1.10:7433` (or the Settings page). Off by default, and the
-   address is always written out: `0.0.0.0` is every network the machine is on, and is only ever the user's own choice. A
-   router with `listen` has the `machine` target. An address the machine doesn't have now (another Wi-Fi) is said and tried
-   again; the agent serves everything else meanwhile.
-2. **The router makes a code**: `towerline machines add phone` prints one line for the other machine. It holds the address,
-   the fingerprint of the router's certificate, and a code (128 random bits) that works once, for 15 minutes.
+1. **The router listens**: `towerline machines add` turns it on, or `towerline config set listen` (or the Settings page).
+   Off by default. With no address given, it is the one the system sends from, so not a virtual machine's beside it; a VPN's
+   only when there is no other (TOW-50). It is kept as found, never followed: this machine doesn't start listening on a café's Wi-Fi by itself.
+   `0.0.0.0` is every network the machine is on, and is only ever the user's own choice. A router with `listen` has the
+   `machine` target. An address the machine doesn't have now (another Wi-Fi) is said and tried again; the agent serves
+   everything else meanwhile. Finding a router whose address changed is TOW-49.
+2. **The router makes a code**: `towerline machines add phone` prints one line for the other machine, and what to do there.
+   The line holds the address, the fingerprint of the router's certificate, and a code (128 random bits) that works once,
+   for 15 minutes. A machine that can't be added (its name, the port) leaves `listen` as it was. In a terminal the command
+   waits, and says when the machine joined and when it is connected.
 3. **The runner takes it**: `towerline config set router <that line>`. It checks the certificate against the fingerprint
    before it sends anything, gives the code, and gets a key of its own. `towerline config unset router` ends it.
 

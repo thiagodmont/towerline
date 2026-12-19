@@ -22,6 +22,8 @@ export interface RouterFile {
   /** The router's certificate (PEM): the only one trusted. */
   cert: string;
   key: string;
+  /** What the router said of itself as this machine joined it; nothing when Towerline 0.18.0 did. */
+  router?: { name: string; version: string };
 }
 
 const LINE = /^(https:\/\/(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+):([0-9]{1,5}))\/#([0-9a-f]{64})\.([0-9a-f]{32})$/;
@@ -126,7 +128,7 @@ export function routerSide(router: RouterFile): RouterSide {
 }
 
 /** What an answer says: nothing, when it isn't JSON. */
-async function saidIn(res: Response): Promise<{ name?: unknown; key?: unknown; error?: unknown }> {
+async function saidIn(res: Response): Promise<{ name?: unknown; key?: unknown; router?: unknown; error?: unknown }> {
   return Object(await res.json().catch(() => undefined));
 }
 
@@ -152,7 +154,12 @@ export async function join(line: string, about: About, timeoutMs = 10_000): Prom
   try {
     raw = await shown(host, port, timeoutMs);
   } catch (error) {
-    throw new Error(`can't reach the router at ${address}: ${reason(error as Error)}`);
+    throw new Error(
+      `can't reach the router at ${address}: ${reason(error as Error)}\n` +
+        "Check that both machines are on the same network, and that the router is awake, its agent running " +
+        "(`towerline agent status` there) and its firewall letting Towerline in.\n" +
+        "The line wasn't used: it is good until 15 minutes after it was made.",
+    );
   }
   if (fingerprintOf(raw) !== fingerprint) {
     throw new Error(
@@ -173,7 +180,13 @@ export async function join(line: string, about: About, timeoutMs = 10_000): Prom
   if (typeof said.name !== "string" || !MACHINE_NAME.test(said.name) || !/^[0-9a-f]{64}$/.test(String(said.key))) {
     throw new Error("the router's answer isn't one this Towerline knows: are both the same version?");
   }
-  return { address, name: said.name, cert, key: String(said.key) };
+  const { name: called, about: its } = Object(said.router) as { name?: unknown; about?: unknown };
+  const says = parseAbout(its);
+  const router =
+    typeof called === "string" && MACHINE_NAME.test(called) && typeof says !== "string"
+      ? { router: { name: called, version: says.version } }
+      : {};
+  return { address, name: said.name, cert, key: String(said.key), ...router };
 }
 
 /** What a runner keeps of its router, or nothing when it has none, or a file that isn't one. */

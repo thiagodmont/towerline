@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { HISTORY_STATES, historyText, historyView, parseStretch, readSince, statsText, statsView } from "./history.ts";
-import { type MachinesView, machinesText } from "./machines.ts";
+import { atOnce, type MachinesView, machinesText, olderOf } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { lockWaits } from "./scheduler.ts";
@@ -440,6 +440,7 @@ export async function machines(
   io: Io,
   sys: System,
   now: () => number = Date.now,
+  pollMs = 1000,
 ): Promise<number> {
   const mayPush = args[0] === "add" && args.includes("--may-push");
   const [what, name, ...rest] = args.filter((arg) => !mayPush || arg !== "--may-push");
@@ -458,7 +459,7 @@ export async function machines(
         ? (["POST", "/v1/machines", { name, ...(mayPush ? { mayPush } : {}) }] as const)
         : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
     const res = await client.request(method, path, body, AbortSignal.timeout(10_000));
-    const said = (await res.json()) as MachinesView & { line: string; error?: string };
+    const said = (await res.json()) as MachinesView & Added & { error?: string };
     if (!res.ok) {
       const old = res.status === 404 && said.error?.startsWith("no such endpoint");
       throw new Error(
@@ -469,12 +470,86 @@ export async function machines(
     }
     if (list) io.out(what === "--json" ? `${JSON.stringify(said)}\n` : machinesText(said, now()));
     else if (what === "add") {
-      io.err(`towerline machines: on ${name}, within 15 minutes (the line works once):\n`);
-      io.out(`towerline config set router '${said.line}'\n`);
+      const watched = sys.terminal("stdout");
+      const { before, after } = addedText(name as string, said, sys.platform, watched);
+      io.err(before);
+      io.out(`${watched ? "     " : ""}towerline config set router '${said.line}'\n`);
+      io.err(after);
+      if (watched) return await joins(name as string, said.until, client, io, now, pollMs);
     } else io.err(`towerline machines: ${name} may connect no more\n`);
     return EXIT.ok;
   } catch (error) {
     io.err(`towerline machines: ${(error as Error).message}\n`);
     return EXIT.error;
+  }
+}
+
+/** What the agent says of a machine it made a line for. */
+interface Added {
+  line: string;
+  until: number;
+  /** The agent's version, which the other machine needs too; not said by one from before this. */
+  version?: string;
+  /** Where this machine listens, when adding this one turned it on. */
+  listening?: string;
+}
+
+/** What to do with the line that adds a machine, before it and after it. `watched`: this command waits for the machine. */
+function addedText(name: string, { version = VERSION, listening }: Added, platform: string, watched: boolean) {
+  const here = platform === "darwin" ? "this Mac" : "this machine";
+  const on =
+    listening === undefined
+      ? ""
+      : `T${here.slice(1)} now listens on ${listening} (found by itself; \`towerline config unset listen\` turns it off).\n\n`;
+  const steps = [
+    ...(watched ? [] : ["Check that it is connected: `towerline machines`"]),
+    "Let a project use it: add `machine` to `targets` in its .towerline/towerline.yml",
+  ];
+  return {
+    before:
+      `${on}On ${name}, on the same network:\n\n` +
+      `  1. Install git and Towerline ${version}, the version here (https://towerline.dev/docs/quickstart)\n` +
+      "  2. Connect it, within 15 minutes (the line works once):\n\n",
+    after:
+      "\n  3. Keep it running: `towerline agent install` (on a phone: `towerline agent`, left open)\n\n" +
+      `Then, on ${here}:\n\n${steps.map((step, i) => `  ${i + 4}. ${step}\n`).join("")}`,
+  };
+}
+
+/** Waits for a machine a line was made for, and says when it joined and when it is connected. */
+async function joins(
+  name: string,
+  until: number,
+  client: AgentClient,
+  io: Io,
+  now: () => number,
+  pollMs: number,
+): Promise<number> {
+  io.err(`\nWaiting for ${name}… (Ctrl-C stops waiting; the line stays good)\n`);
+  for (let seen = 0; ; await Bun.sleep(pollMs)) {
+    const view = await client
+      .request("GET", "/v1/machines", undefined, AbortSignal.timeout(10_000))
+      .then(async (res) => (await res.json()) as MachinesView)
+      .catch(() => {
+        throw new Error(`the agent stopped. If ${name} hadn't joined yet, its line is no longer good: add it again`);
+      });
+    const machine = view.machines.find((m) => !m.here && m.name === name);
+    if (machine?.connected === true) {
+      const { system, arch, slots, version } = machine;
+      const its = view.machines.find((m) => m.here)?.version ?? VERSION;
+      const other = version === its ? "" : `. It gets no job yet: upgrade ${olderOf(version as string, its)}`;
+      io.err(`✓ ${name} is connected: ${system} ${arch}, ${atOnce(slots as number)}${other}\n`);
+      return EXIT.ok;
+    }
+    if (machine === undefined && seen > 0) throw new Error(`${name} was removed`);
+    // One whose agent runs already connects at once: said only when it doesn't.
+    if (machine !== undefined && ++seen === 2) io.err(`✓ ${name} joined. Now keep it running there (step 3)\n`);
+    if (now() >= until) {
+      throw new Error(
+        machine === undefined
+          ? `${name} didn't join within 15 minutes: \`towerline machines add ${name}\` makes another line`
+          : `${name} joined, but no agent of its connected: start it there (step 3). \`towerline machines\` says when it is`,
+      );
+    }
   }
 }

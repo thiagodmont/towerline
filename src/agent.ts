@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
+import { NO_ADDRESS, ownAddress } from "./address.ts";
 import {
   type AgentInfo,
   API,
@@ -86,7 +87,13 @@ export interface AgentOptions {
    */
   branches?: Pick<WatcherOptions, "self" | "env" | "git" | "start"> & { everyMs?: number };
   /** This machine's name in the list of machines (its host's, by default), and its times, for tests. */
-  network?: { name?: string; holdMs?: number; retryMs?: number; listenAgainMs?: number };
+  network?: {
+    name?: string;
+    address?: () => Promise<string | undefined>;
+    holdMs?: number;
+    retryMs?: number;
+    listenAgainMs?: number;
+  };
   /** How to start Towerline again (`selfCommand`), and its environment: for the jobs it runs for its router. */
   self?: readonly string[];
   env?: Readonly<Record<string, string | undefined>>;
@@ -204,7 +211,7 @@ export function startAgent({
   followMs,
   checkTargetsMs,
   branches,
-  network: { name = machineName(hostname()), ...networkTimes } = {},
+  network: { name = machineName(hostname()), address = ownAddress, ...networkTimes } = {},
   self = selfCommand(),
   env = process.env,
   machineTimes = {},
@@ -333,6 +340,7 @@ export function startAgent({
           onIdle: () => network.changed(),
           ...workerTimes,
         }),
+      address,
       ...networkTimes,
     });
     clearRuns(p.runs, say);
@@ -479,6 +487,20 @@ export function startAgent({
       );
       return { url: dashboard.url(), open: dashboard.open() };
     };
+    // Adding a machine is what listening is for: it turns it on, or changes nothing when the machine can't be added.
+    const addMachine = async (name: string, mayPush: boolean) => {
+      network.check(name);
+      if (network.listening().on) return network.add(name, mayPush);
+      const listen = await address();
+      if (listen === undefined) throw new Error(NO_ADDRESS);
+      const { value } = (await configure({ listen })).listen;
+      try {
+        return { ...(await network.add(name, mayPush)), listening: value as string };
+      } catch (error) {
+        await configure({ listen: null });
+        throw error;
+      }
+    };
     const server = Bun.serve({
       unix: p.socket,
       // A run holds its stream open, silent, for as long as its job waits and runs: no idle timeout (10 s by
@@ -496,6 +518,7 @@ export function startAgent({
           dashboard: openDashboard,
           configure,
           network,
+          addMachine,
           logs,
         }),
       error: (error) => json(500, { error: error.message }),
@@ -650,7 +673,9 @@ interface Context {
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
   configure: (change: unknown) => Promise<ConfigView>;
   /** The machines that share this queue (`/v1/machines`). */
-  network: { view(): MachinesView } & Pick<Network, "add" | "remove" | "push">;
+  network: { view(): MachinesView } & Pick<Network, "remove" | "push">;
+  /** A line for another machine to join this one with (`POST /v1/machines`): `listening` says where, if only from now. */
+  addMachine: (name: string, mayPush: boolean) => Promise<{ line: string; until: number; listening?: string }>;
   /** The logs folder, when it has one. */
   logs: string | undefined;
 }
@@ -692,7 +717,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (typeof name !== "string") return json(400, { error: "`name` is a string" });
     if (typeof mayPush !== "boolean") return json(400, { error: "`mayPush` is true or false" });
     try {
-      return json(200, ctx.network.add(name, mayPush));
+      return json(200, { ...(await ctx.addMachine(name, mayPush)), version: VERSION });
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }

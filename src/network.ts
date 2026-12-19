@@ -1,6 +1,5 @@
-import { networkInterfaces } from "node:os";
+import { isGone, NO_ADDRESS, ownAddress } from "./address.ts";
 import { type Certificate, keptCertificate } from "./certificate.ts";
-import { DEFAULT_PORT } from "./config.ts";
 import { Link, lineOf, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
@@ -36,13 +35,6 @@ export interface RunnerWork {
   stop(): Promise<void>;
 }
 
-/** This machine's first address on a network, for a line other machines can reach it by. */
-export function ownAddress(interfaces = networkInterfaces()): string | undefined {
-  return Object.values(interfaces)
-    .flat()
-    .find((i) => i !== undefined && i.family === "IPv4" && !i.internal)?.address;
-}
-
 /** A setting's host and port: "0.0.0.0:7433", "[::1]:7433". */
 export function hostPort(address: string): { host: string; port: number } {
   const at = address.lastIndexOf(":");
@@ -69,6 +61,7 @@ export class Network {
   /** The commits its router took, with their repository: run there, not here again (a watched branch). */
   readonly #pushed = new Set<string>();
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
+  readonly #address: () => Promise<string | undefined>;
   #config: NetworkConfig = {};
   #machines: Machines | undefined;
   #certificate: Certificate | undefined;
@@ -88,11 +81,13 @@ export class Network {
     free: (worker: RunnerWork) => number;
     push: (name: string, push: Push) => boolean;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
+    /** This machine's address on its network (`ownAddress`). */
+    address?: () => Promise<string | undefined>;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
   }) {
-    const { paths, name, about, say, work, free, push, worker, listenAgainMs = 30_000, ...rest } = options;
+    const { paths, name, about, say, work, free, push, worker, address, listenAgainMs = 30_000, ...rest } = options;
     this.#p = paths;
     this.#name = name;
     this.#about = about;
@@ -101,6 +96,7 @@ export class Network {
     this.#free = free;
     this.#push = push;
     this.#worker = worker;
+    this.#address = address ?? ownAddress;
     this.#options = { ...rest, listenAgainMs };
   }
 
@@ -216,7 +212,12 @@ export class Network {
       this.#listenWhy = undefined;
       this.#say(`listening on ${address} for other machines`);
     } catch (error) {
-      const why = (error as Error).message;
+      // Bun says the port is in use for an address this machine doesn't have, too.
+      const why = isGone(host)
+        ? "this machine doesn't have that address now (`towerline config set listen` finds the one it has)"
+        : (error as { code?: unknown }).code === "EADDRINUSE"
+          ? `another program has port ${port} here (\`towerline config set listen ${host}:${port + 1}\` takes another)`
+          : (error as Error).message;
       if (this.#listenWhy !== why) this.#say(`can't listen on ${address} for other machines: ${why}; trying again`);
       this.#listenWhy = why;
       this.#again = setTimeout(() => this.#listen(address), this.#options.listenAgainMs);
@@ -282,23 +283,27 @@ export class Network {
     return { schema: 1, machines: [its, here] };
   }
 
-  /** A line for another machine to join this one with, as `name`. */
-  add(name: string, mayPush = false): { line: string; until: number } {
-    const { listen, router } = this.#config;
+  /** Throws, saying why, when no machine can be added here as `name`. */
+  check(name: string): void {
+    const { router } = this.#config;
     if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: add the other one there`);
-    if (listen === undefined) {
-      throw new Error(
-        `this machine doesn't listen for others yet: \`towerline config set listen ${ownAddress() ?? "192.168.1.10"}:${DEFAULT_PORT}\` first`,
-      );
-    }
+    if (name.toLowerCase() === this.#name.toLowerCase()) throw new Error(`\`${name}\` is this machine's own name`);
+    this.#machines ??= new Machines(this.#p.machines);
+    this.#machines.check(name);
+  }
+
+  /** A line for another machine to join this one with, as `name`: this one listens already. */
+  async add(name: string, mayPush = false): Promise<{ line: string; until: number }> {
+    this.check(name);
+    const { listen } = this.#config;
+    const { host, port } = hostPort(listen ?? "");
+    // Every network's address is no address to reach it by: one of this machine's own is.
+    const reach = host === "0.0.0.0" || host === "[::]" ? await this.#address() : host;
+    if (reach === undefined) throw new Error(NO_ADDRESS);
     if (this.#server === undefined || this.#certificate === undefined || this.#machines === undefined) {
       throw new Error(`can't listen on ${listen} now: ${this.#listenWhy}`);
     }
-    if (name.toLowerCase() === this.#name.toLowerCase()) throw new Error(`\`${name}\` is this machine's own name`);
     const { code, until } = this.#machines.code(name, mayPush);
-    const { host, port } = hostPort(listen);
-    // Every network's address is no address to reach it by: one of this machine's own is.
-    const reach = host === "0.0.0.0" || host === "[::]" ? (ownAddress() ?? host) : host;
     return { line: lineOf(`https://${reach}:${port}`, this.#certificate.fingerprint, code), until };
   }
 

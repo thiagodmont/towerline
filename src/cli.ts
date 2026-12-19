@@ -73,14 +73,16 @@ Usage:
   towerline config set slots 2                          change one: slots (taken at once), targets (a list:
                                                         github,boat; none) or keys.<provider> (a variable's
                                                         name); targets and keys need an agent restart
-  towerline config set listen 192.168.1.10:7433         let other machines of yours connect here, to run this
-                                                        one's jobs
+  towerline config set listen [192.168.1.10]            let other machines of yours connect here, to run this
+                                                        one's jobs: at this machine's address, or one you give
+                                                        (\`machines add\` does it when nothing listens)
   towerline config set router '<line>'                  run the jobs of the router that printed this line
   towerline config unset <setting>                      back to its default
   towerline machines [--json]                           every machine connected: which is the router, which are
                                                         runners, and what each does
-  towerline machines add <name>                         a line for another machine to join this one with, good
-                                                        once, for 15 minutes
+  towerline machines add <name>                         what to run on another machine to have it take jobs
+                                                        here (its line works once, for 15 minutes), and, in a
+                                                        terminal, when it is connected
   towerline machines add <name> --may-push              the same, for one whose pushes run on this machine too
   towerline machines remove <name>                      that machine may connect no more
   towerline agent                                       run the agent here until stopped (the CLI starts it

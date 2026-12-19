@@ -14,35 +14,49 @@ The machine whose queue it is, the one you push from, is the **router**: it deci
 <Steps>
 <Step>
 
-### Let the router listen
-
-On the machine whose jobs you want to spread, with its own address on your network:
-
-```sh
-towerline config set listen 192.168.1.10:7433
-```
-
-It takes effect at once. From then on this machine has the `machine` target; `towerline config unset listen` turns it off.
-
-</Step>
-<Step>
-
 ### Add the other machine
 
-Still on the router:
+On the machine whose jobs you want to spread, with a name you choose for the other one:
 
 ```sh
 towerline machines add phone
 ```
 
-It prints one line. Run it on the other machine, which has Towerline (the same version) and `git`:
+Since 0.19.0 this is all you run here. It finds this machine's address on your network, starts listening there if it didn't yet, and prints what to do on the other machine.
+
+</Step>
+<Step>
+
+### Connect it
+
+On the other machine, on the same network, install `git` and [Towerline](/docs/quickstart), the same version as on the router. Then run the line the router printed, within 15 minutes:
 
 ```sh
 towerline config set router 'https://192.168.1.10:7433/#…'
+```
+
+The address in it is the router's: you never need the other machine's. The line works once, and opens nothing after that, so it may stay in your shell's history.
+
+</Step>
+<Step>
+
+### Keep it running
+
+Still on the other machine:
+
+```sh
+towerline agent install
 towerline config set slots 2 # how many jobs it runs at once; 1 when you don't say
 ```
 
-The line works once, for 15 minutes. After that it opens nothing, so it may stay in your shell's history.
+Where there is no service, as on a phone, run `towerline agent` and leave it open instead. [Keep it running](#keep-it-running) has the details.
+
+In a terminal, the router's command waits, and says when the machine is connected:
+
+```text
+✓ phone joined. Now keep it running there (step 3)
+✓ phone is connected: linux arm64, 2 jobs at a time
+```
 
 </Step>
 <Step>
@@ -57,24 +71,28 @@ defaults:
 On a machine that listens for no other, `machine` is skipped while another target remains. So the file stays the same for everyone.
 
 </Step>
-<Step>
+</Steps>
 
-### Check that it is connected
-
-```sh
-towerline machines
-```
+`towerline machines` lists them at any time, and so does the dashboard's Machines page:
 
 ```text
 NAME        ROLE               SYSTEM       VERSION  SLOTS   NOW
-mac (here)  router and runner  macos arm64  0.18.0   1 of 2  web › ci/e2e
-phone       runner             linux arm64  0.18.0   0 of 1  idle
+mac (here)  router and runner  macos arm64  0.19.0   1 of 2  web › ci/e2e
+phone       runner             linux arm64  0.19.0   0 of 2  idle
 ```
 
-The dashboard's Machines page shows the same.
+## The router's address
 
-</Step>
-</Steps>
+`towerline config set listen` finds this machine's address and listens there, port 7433, without adding a machine. Since 0.19.0. Before, or to choose another of its addresses, give one:
+
+```sh
+towerline config set listen 192.168.1.10
+```
+
+To see it yourself: `ipconfig getifaddr en0` on a Mac (Wi-Fi, on most), `hostname -I` on Linux. `towerline config unset listen` turns listening off, and the `machine` target with it.
+
+- **It is kept as it was found**, and not followed. On another network this machine listens nowhere, and says so in `towerline agent status`.
+- **When it changes**, your other machines can't find the router. Run `towerline config set listen` again: it says which ones to remove and add again. To avoid that, reserve the router's address in your Wi-Fi router's settings.
 
 ## Keep it running
 
@@ -145,7 +163,8 @@ A job runs as the user who runs the runner's agent, and can read what that user 
 | Message                                                                         | What to do                                                              |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `` no machine was added (`towerline machines add <name>`) ``                     | Add one, or unset `listen`                                              |
-| `it can't listen for other machines: …`                                         | The router doesn't have that address now; it tries again every 30 seconds |
+| `it can't listen for other machines: …`                                         | The router doesn't have that address now: `towerline config set listen` finds the one it has |
+| `can't reach the router at …`                                                   | Put both on the same network, wake the router, run its agent, and let Towerline through its firewall. The line is good until 15 minutes after it was made |
 | `no machine with room for it took it: is one still connected?`                  | The runner left as the job was given to it: run the job again           |
 | `gets no job: upgrade it to …` (in `towerline machines`)                         | Put the same version on both                                            |
 

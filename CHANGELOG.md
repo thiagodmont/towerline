@@ -4,6 +4,12 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **Adding a machine is one command here, and says the rest.** `towerline machines add phone` finds this machine's address
+  and starts listening there by itself, prints the steps for the other machine, and in a terminal waits and says when it is
+  connected. `towerline config set listen` takes no address either; giving one still works.
+- **The other machine says what is left to do** once it joined (how to keep it running, how to take more jobs), and at once
+  when its version isn't the router's, which gets it no job. When it can't reach the router, it says what to check.
+  `config set listen` and `config set router` print this in place of all the settings; their `--json` is as before.
 - **The menu bar icon is replaced after an upgrade.** Homebrew deletes the old version while its icon still draws, and the
   new icon then didn't know it and gave up (`the icon didn't come to the menu bar`). If it happens with 0.18.0 or before:
   quit the old icon from its menu, then `towerline menu`.
