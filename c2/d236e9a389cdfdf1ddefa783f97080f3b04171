@@ -1,0 +1,53 @@
+menubar/test/another-machine.json
+  s_41ec7ef0ede7ac::t_8b11112c704419 5,29-45
+site/content/docs/guides/slots-and-locks.mdx
+  s_41ec7ef0ede7ac::t_8b11112c704419 60-61
+src/model.ts
+  s_41ec7ef0ede7ac::t_b9ef22af6d0ce8 201
+  s_41ec7ef0ede7ac::t_8b11112c704419 202
+src/machine.ts
+  s_41ec7ef0ede7ac::t_8b11112c704419 197,201-202
+  s_41ec7ef0ede7ac::t_b9ef22af6d0ce8 198-200
+test/routing.test.ts
+  s_41ec7ef0ede7ac::t_8b11112c704419 73-75
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_8b11112c704419 706-709
+src/queue.ts
+  s_41ec7ef0ede7ac::t_8b11112c704419 233,236
+site/content/docs/add-to-your-project.mdx
+  s_41ec7ef0ede7ac::t_8b11112c704419 153
+menubar/test/describe.txt
+  s_41ec7ef0ede7ac::t_f8b2aa4c204a4d 67,75-78
+test/machine.test.ts
+  s_41ec7ef0ede7ac::t_8b11112c704419 15,31,130-134,140,466-474,686-687,766-771
+  s_41ec7ef0ede7ac::t_fec0415e74bd9a 772
+site/content/docs/reference/json-output.mdx
+  s_41ec7ef0ede7ac::t_b9ef22af6d0ce8 942
+README.md
+  s_41ec7ef0ede7ac::t_8b11112c704419 97-98
+menubar/Sources/View.swift
+  s_41ec7ef0ede7ac::t_8b11112c704419 39-40,218
+src/routing.ts
+  s_41ec7ef0ede7ac::t_b9ef22af6d0ce8 395-396
+  s_41ec7ef0ede7ac::t_8b11112c704419 355-356,493
+src/jobs.ts
+  s_41ec7ef0ede7ac::t_8b11112c704419 38,213-219,541-545
+src/api.ts
+  s_41ec7ef0ede7ac::t_8b11112c704419 235-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c2d236e9a389cdfdf1ddefa783f97080f3b04171",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
