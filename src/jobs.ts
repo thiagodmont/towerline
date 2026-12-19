@@ -182,6 +182,11 @@ function mayRunHere(targets: readonly string[]): boolean {
   return queueTargets(targets).includes(LOCAL);
 }
 
+/** Whether a command's targets have a machine of the user's it may run on: a provider's run none. */
+function runsCommand({ targets, runsOn }: Pick<JobRouting, "targets" | "runsOn">): boolean {
+  return mayRunHere(targets) || (runsOn !== undefined && targets.includes(MACHINE));
+}
+
 /** This machine's system and processor. */
 function thisMachine(platform: string = process.platform): { system: string; arch: string } {
   return { system: systemsOf(platform)[0] ?? platform, arch: process.arch };
@@ -272,7 +277,7 @@ export function listJobs(found: readonly ProjectJob[], io: Io, here = true): voi
           ? only === HERE
             ? "runs here only"
             : "runs here"
-          : job.run === undefined || job.runsOn !== undefined
+          : job.run === undefined || runsCommand(job)
             ? "runs elsewhere"
             : "doesn't run here (its targets don't have `local`)",
       ...(local && (only === LOCAL || only === HERE) ? [] : [`on ${job.targets.join(", ")}`]),
@@ -351,7 +356,7 @@ export async function jobPlan(
   const elsewhere = (job: string) => {
     const routing = jobRouting(settings.routing, job);
     const targets = targetsOf(options, routing);
-    if (mayRunHere(targets) || (routing.runsOn !== undefined && targets.includes(MACHINE))) return undefined;
+    if (runsCommand({ ...routing, targets })) return undefined;
     const said =
       options.on === undefined ? `its targets in ${SETTINGS_FILE} are ${targets.join(", ")}` : `--on ${options.on}`;
     return {
@@ -1116,7 +1121,7 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
   const known = await knownTargets(sys);
   for (const job of found) {
     // A command whose targets have none of the user's machines is said as such by the listing.
-    if (job.run !== undefined && !mayRunHere(job.targets) && job.runsOn === undefined) continue;
+    if (job.run !== undefined && !runsCommand(job)) continue;
     const places =
       job.run === undefined
         ? queueTargets(job.targets, othersRun(known))

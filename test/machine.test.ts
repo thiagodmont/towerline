@@ -651,6 +651,8 @@ describe("two machines", () => {
   checks/away: { run: 'true', runs-on: ${other} }
   checks/chip: { run: 'true', runs-on: [${HERE}, ${arch}] }
   checks/cloud: { run: 'true', targets: [boat] }
+  checks/lost: { run: 'true', runs-on: ${HERE}, targets: [boat] }
+  checks/others: { run: 'true', runs-on: ${HERE}, targets: [machine] }
 `,
     );
     const git = (...args: string[]) => {
@@ -687,6 +689,9 @@ describe("two machines", () => {
     expect(list).toMatch(/checks\/pinned +runs here only · /);
     expect(list).toMatch(new RegExp(`checks/away +can't run here: runs on ${other}: this machine is ${HERE} `));
     expect(list).toMatch(/checks\/cloud +doesn't run here/);
+    // What keeps it from running is its targets, not this machine's system.
+    expect(list).toMatch(/checks\/lost +doesn't run here \(its targets don't have `local`\) · on boat · runs-on /);
+    expect(list).toMatch(/checks\/others +runs elsewhere · on machine · runs-on /);
     // This machine's one slot is taken: the next go to the other, but a command that says nothing.
     const held = queued(mac, { project: "web", name: "holds", command: ["true"], weight: 1, targets: ["local"] });
     const any = await towerline("run", "--job", "checks/any");
