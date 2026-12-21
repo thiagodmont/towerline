@@ -9,7 +9,8 @@ Each release's notes are its section here; the release workflow publishes them.
   its first job. A project is known by its repository's address, not its folder's name. `towerline machines` says what each
   may run, and `--json` has `projects`. Machines you have go on running every project.
 - **A limited machine hears and asks for no more than its projects.** The names of the router's other running jobs aren't told
-  to it, and what it pushes of other projects (`--may-push`) runs on that machine itself.
+  to it, and what it pushes of other projects (`--may-push`) runs on that machine itself. But one that may push isn't held by a
+  limit: what it pushes runs on the router, and can read every project there.
 - **A router put back to an older Towerline ignores limits:** it doesn't know of them.
 
 ## 0.22.0

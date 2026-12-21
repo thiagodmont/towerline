@@ -1100,7 +1100,8 @@ project it may not run.
 - **Only that address answers for it.** Git follows an HTTP address that sends it on to another, signed in there as the
   router's user, so an allowed address's server could have had the code of a forbidden one sent. Once a machine has a
   limit, no commit is fetched so for a machine, but from GitHub (which sends a renamed repository on to itself), and
-  the mirrors made before aren't used. An address its server only corrects (`http` for `https`, no `.git`) has to be
+  the mirrors made before aren't used (a job already fetched as the first limit is set, which waits 2 minutes at most, is
+  sent as it was fetched). An address its server only corrects (`http` for `https`, no `.git`) has to be
   the right one then.
 - **Two addresses are one repository only when that is certain**: letter for letter, or GitHub's https and ssh forms
   of one `owner/name`. For any other host, which may tell `Web` from `web`, another form is another repository. Any doubt,

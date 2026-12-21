@@ -101,7 +101,12 @@ export function mirrorCommits(mirrors: string, git: Git, exact: () => boolean = 
       mkdirSync(mirrors, { recursive: true, mode: 0o700 });
       await fails(["init", "-q", "--bare", dir], mirrors);
     }
-    if (only) await fails(["config", "http.followRedirects", "false"], dir);
+    if (only) {
+      // For this address by itself too: a user's setting for its host goes before one for all.
+      for (const of of ["http", ...(/^https?:/i.test(repo) ? [`http.${repo}`] : [])]) {
+        await fails(["config", `${of}.followRedirects`, "false"], dir);
+      }
+    }
     const fetch = ["fetch", "-q", "--no-write-fetch-head", "--prune", "--end-of-options", repo];
     await fails([...fetch, "+refs/heads/*:refs/remotes/origin/*"], dir);
     const has = async () => (await git(["cat-file", "-e", `${commit}^{commit}`], dir)).code === 0;

@@ -105,11 +105,12 @@ describe("the projects a limit is given", () => {
     expect(repositoriesOf(["site", "website"], ran)).toEqual(["https://github.com/acme/website"]);
     expect(repositoriesOf(["git.example.com/bo/api"], ran)).toEqual(["https://git.example.com/bo/api.git"]);
     // One no job ran of yet, without what signs in to it.
-    expect(repositoriesOf(["https://ana:t0ken@example.com/new.git", "git@example.com:new", "/srv/new"], [])).toEqual([
-      "https://example.com/new.git",
-      "git@example.com:new",
-      "/srv/new",
-    ]);
+    expect(
+      repositoriesOf(
+        ["https://ana:t0ken@example.com/new.git", "git@example.com:new", "example.com:a/new", "/srv/new"],
+        [],
+      ),
+    ).toEqual(["https://example.com/new.git", "git@example.com:new", "example.com:a/new", "/srv/new"]);
   });
 
   it("are never guessed", () => {

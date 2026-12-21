@@ -265,7 +265,8 @@ describe("the commits sent to a box", () => {
     try {
       const address = `http://127.0.0.1:${server.port}/web.git`;
       let exact = false;
-      const commits = mirrorCommits(mirrors, git, () => exact);
+      const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: join(dir, "gitconfig") };
+      const commits = mirrorCommits(mirrors, gitWith(env), () => exact);
       const branches = async () => {
         const [into, box] = [mkdtempSync(join(dir, "into-")), mkdtempSync(join(dir, "box-"))];
         await commits.bundle(address, first, "job/j", into);
@@ -275,6 +276,15 @@ describe("the commits sent to a box", () => {
       };
       sendsOn = true;
       expect(await branches()).toContain("not for that machine");
+      // Whatever this machine's git is set to do for that host.
+      await run(
+        dir,
+        "config",
+        "--file",
+        join(dir, "gitconfig"),
+        `http.http://127.0.0.1:${server.port}/.followRedirects`,
+        "true",
+      );
       // From now on it must: git says it was sent on, and what came so before is in no bundle.
       exact = true;
       await expect(branches()).rejects.toThrow("`git fetch` failed: ");

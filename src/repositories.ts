@@ -95,7 +95,8 @@ export function eachOnce(repos: readonly string[]): string[] {
 export function repositoriesOf(asked: readonly string[], ran: readonly Ran[]): string[] {
   const found = asked.map((given) => {
     const its = given.trim();
-    if (/:\/\/|^[^\s/]+@[^\s/]+:|^\//.test(its)) {
+    // A URL, a path, or `host:path`, as ssh takes it: no project's name has a colon.
+    if (/^[^\s/]+:|^\//.test(its)) {
       const address = repoUrl(its);
       if (!isAddress(address)) throw new Error("a repository's address has no spaces, and at most 2000 letters");
       return address;
