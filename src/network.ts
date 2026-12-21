@@ -386,10 +386,14 @@ export class Network {
       // Only the address it has on its network, as it found it, and not one of another card's.
       if ((await this.#addresses())[0] !== host) return;
       const gateway = await this.#gateway();
+      if (gateway === undefined) return;
+      // Chosen counts for where it listens right after, not for each time it listens again later (on another network).
+      const chosen = this.#chosen;
+      this.#chosen = false;
       const home = readHome(this.#p.home);
-      if (gateway === undefined || (home?.address === host && home.gateway === gateway)) return;
+      if (home?.address === host && home.gateway === gateway) return;
       // Another network that gave it the same address (a café's) isn't its home: only one it chose to listen on.
-      if (home !== undefined && home.gateway !== gateway && !this.#chosen) return;
+      if (home !== undefined && home.gateway !== gateway && !chosen) return;
       writeHome(this.#p.home, { address: host, gateway });
     } catch (error) {
       this.#say(`couldn't keep which network is this machine's home: ${(error as Error).message}`);

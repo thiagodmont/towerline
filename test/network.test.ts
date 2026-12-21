@@ -926,12 +926,22 @@ describe("a router whose address changed", () => {
     await atHome.stop();
     // Another network that gave it the same address isn't its home, unless it is told to listen there.
     gateway = "b".repeat(64);
-    const cafe = network(["127.0.0.1"]);
+    const cafe = network(["127.0.0.1"], 50);
     await cafe.follow({ listen: `127.0.0.1:${port}` });
     await Bun.sleep(100);
     expect(readHome(p.home)?.gateway).toBe("a".repeat(64));
-    await cafe.follow({ listen: `127.0.0.1:${await freePort()}` });
+    const chosen = `127.0.0.1:${await freePort()}`;
+    await cafe.follow({ listen: chosen });
     await until("it to be its home", () => readHome(p.home)?.gateway === "b".repeat(64));
+    // Told once: listening there again later, on yet another network, doesn't make that one its home.
+    gateway = "c".repeat(64);
+    const listened = () => said.filter((line) => line === `listening on ${chosen} for other machines`).length;
+    goneHosts.add("127.0.0.1");
+    await until("it to let it go", () => said.some((line) => line.startsWith(`can't listen on ${chosen}`)));
+    goneHosts.delete("127.0.0.1");
+    await until("it to listen there again", () => listened() === 2);
+    await Bun.sleep(50);
+    expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
     await cafe.stop();
     gateway = "a".repeat(64);
     writeHome(p.home, { address: "127.0.0.1", gateway });
