@@ -657,7 +657,7 @@ describe("towerline join", () => {
     ])
       expect((await joins(args, [])).code).toBe(2);
     expect((await joins([], [])).err).toContain("towerline join: that isn't a code");
-    expect((await joins(["mac"], [])).err).toContain("that isn't a code");
+    expect((await joins(["l_x"], [])).err).toContain("that isn't a code, nor a machine's name or address");
     expect(existsSync(home("other"))).toBe(false);
   });
 

@@ -1,11 +1,12 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { inWords } from "./address.ts";
+import type { Asking } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { HISTORY_STATES, historyText, historyView, parseStretch, readSince, statsText, statsView } from "./history.ts";
 import { atOnce, type MachinesView, machinesText, olderOf } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
-import type { Adding } from "./network.ts";
+import type { Adding, Joining } from "./network.ts";
 import { folder, paths } from "./paths.ts";
 import { lockWaits } from "./scheduler.ts";
 import { starter } from "./service.ts";
@@ -464,7 +465,14 @@ export async function machines(
         ? ([
             "POST",
             "/v1/machines",
-            { ...(name === undefined ? {} : { name }), ...(mayPush ? { mayPush } : {}) },
+            {
+              ...(name === undefined ? {} : { name }),
+              ...(mayPush ? { mayPush } : {}),
+              // Someone is here to type a number, and this command waits: a machine may ask by name.
+              ...((["stdin", "stdout", "stderr"] as const).every((stream) => sys.terminal(stream))
+                ? { waits: true }
+                : {}),
+            },
           ] as const)
         : all
           ? (["POST", "/v1/machines/remove", undefined] as const)
@@ -488,7 +496,7 @@ export async function machines(
       io.err(before);
       io.out(`${watched ? "  " : ""}towerline join ${said.code}\n`);
       io.err(after);
-      if (watched) return await joins(name, said, client, io, now, pollMs);
+      if (watched) return await joins(name, said, client, io, sys, now, pollMs);
     } else if (all) {
       const { removed } = said;
       const those =
@@ -514,7 +522,7 @@ interface Added extends Adding {
 function addedText(
   name: string | undefined,
   mayPush: boolean,
-  { version, listening, tailscale }: Added,
+  { version, listening, tailscale, byName }: Added,
   platform: string,
   watched: boolean,
 ) {
@@ -529,6 +537,7 @@ function addedText(
       `${on}On ${name ?? "the other machine"}, with git and Towerline ${version} (https://towerline.dev/docs/quickstart), run this.\n` +
       "It works once, for 15 minutes:\n\n",
     after:
+      (byName === undefined ? "" : `\nOr, on the same network, while this waits: \`towerline join ${byName}\`\n`) +
       `\n${can}: add only a machine of yours.\n` +
       (tailscale === undefined
         ? ""
@@ -540,23 +549,30 @@ function addedText(
 /** Waits for the machine a code was made for, and says when it joined and when it is connected. */
 async function joins(
   asked: string | undefined,
-  { id, until }: Added,
+  { id, until, byName }: Added,
   client: AgentClient,
   io: Io,
+  sys: System,
   now: () => number,
   pollMs: number,
 ): Promise<number> {
   const get = async <T>(path: string) =>
     (await (await client.request("GET", path, undefined, AbortSignal.timeout(10_000))).json()) as T;
+  const asks = byNumber(io, sys, byName !== undefined, async (n, number) => {
+    const res = await client.request("POST", `/v1/joins/${id}`, { n, number }, AbortSignal.timeout(10_000));
+    return ((await res.json()) as { right: boolean | null }).right;
+  });
   io.err(`\nWaiting for ${asked ?? "it"}… (Ctrl-C stops waiting; the code stays good)\n`);
   for (let seen = 0; ; await Bun.sleep(pollMs)) {
     // The name first: a machine that joined is in a list asked for after.
-    const [name, view] = await get<{ name: string | null }>(`/v1/joins/${id}`)
-      .then(async (joined) => [joined.name, await get<MachinesView>("/v1/machines")] as const)
+    const [joining, view] = await get<Joining>(`/v1/joins/${id}`)
+      .then(async (joining) => [joining, await get<MachinesView>("/v1/machines")] as const)
       .catch(() => {
         const its = `If ${asked ?? "it"} hadn't joined yet, its code is no longer good: add it again`;
         throw new Error(`the agent stopped. ${its}`);
       });
+    const { name } = joining;
+    asks(joining);
     const machine = view.machines.find((m) => !m.here && m.name === name);
     if (machine?.connected === true) {
       const { system, arch, slots, version } = machine;
@@ -577,4 +593,65 @@ async function joins(
     const [who, again] = asked === undefined ? ["no machine joined", ""] : [`${asked} didn't join`, ` ${asked}`];
     throw new Error(`${who} within 15 minutes: \`towerline machines add${again}\` makes another code`);
   }
+}
+
+/**
+ * Has a person type the number of each machine that asks to join by name, as the wait goes on: given how it is each time
+ * it is asked. What is typed is for the machine it was asked for: once that asks no more, it is for none.
+ */
+function byNumber(
+  io: Io,
+  sys: System,
+  open: boolean,
+  typed: (n: number, number: string | null) => Promise<boolean | null>,
+): (joining: Joining) => void {
+  let asking: Asking | undefined;
+  /** The last one refused here: a wait that was asked before says it still. */
+  let refused = 0;
+  let reading = false;
+  const question = ({ name }: Asking) => `Type the number ${name} shows, or only Enter to refuse it: `;
+  const read = async () => {
+    reading = true;
+    while (asking?.state === "waits") {
+      const its = asking;
+      const line = await sys.line();
+      // No one is here any more.
+      if (line === undefined) break;
+      if (asking?.n !== its.n) {
+        if (asking !== undefined) io.err(question(asking));
+        continue;
+      }
+      const number = line.trim() === "" ? null : line;
+      const right = await typed(its.n, number).catch(() => null);
+      if (right === true) {
+        io.err(`✓ That is its number. Now say yes on ${its.name}\n`);
+        break;
+      }
+      if (number === null) {
+        refused = its.n;
+        asking = undefined;
+        io.err(`${its.name} was refused\n`);
+      }
+      if (right !== false) break;
+      io.err(
+        `That isn't the number of the machine that asks here. If ${its.name} shows it, another machine is in between.\n${question(its)}`,
+      );
+    }
+    reading = false;
+  };
+  return (joining) => {
+    const before = asking;
+    asking = joining.asking?.n === refused ? undefined : joining.asking;
+    if (before !== undefined && asking?.n !== before.n && joining.name === null)
+      io.err(`\n${before.name} asks no more\n`);
+    if (asking !== undefined && asking.n !== before?.n) {
+      const { name, system, arch, from } = asking;
+      io.err(`\n${name} (${system} ${arch}), at ${from}, asks to join.\n${question(asking)}`);
+    }
+    if (asking?.state === "waits" && !reading) void read();
+    if (open && !joining.open && joining.name === null) {
+      open = false;
+      io.err("\nNo machine may join by name any more here: use the code above, or start again\n");
+    }
+  };
 }

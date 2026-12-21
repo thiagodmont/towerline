@@ -7,6 +7,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Two commands add a machine.** `towerline machines add` prints a code, and `towerline join <code>` on the other machine
   joins, starts taking jobs, and offers to keep running after a restart. It needs no name: the machine says its own.
   `towerline join` alone asks for the code. It replaces the line for `towerline config set router`, which takes the code too.
+- **Or join by name, with no code:** `towerline join mac` while `machines add` waits there. The new machine shows a number,
+  you type it on the other, and say yes on the new one. Both see another number when a machine is in between.
 - **Your machines connect at home and away.** `towerline machines add` and `towerline config set listen` find this machine's
   address on Tailscale too, and a machine that joined tries every address. A router that listened already goes on as it was:
   run `towerline config set listen` once to have both, then add again the machines that joined before.

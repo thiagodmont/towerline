@@ -89,6 +89,8 @@ Usage:
                                                         one gets a new certificate
   towerline join [code]                                 run the jobs of the machine whose \`machines add\` made
                                                         this code (asked for when you give none)
+  towerline join <name>                                 the same with no code, while that machine waits: type
+                                                        there the number this one shows
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)

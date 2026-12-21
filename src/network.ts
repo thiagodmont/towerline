@@ -1,6 +1,9 @@
 import { addressesOf, hostPort, inTailscale, inWords, isGone, NO_ADDRESS, ownAddresses } from "./address.ts";
+import { type Asking, ByName } from "./byname.ts";
 import { type Certificate, keptCertificate, newCertificate } from "./certificate.ts";
 import { codeText, MOST_ADDRESSES } from "./code.ts";
+import { DEFAULT_PORT } from "./config.ts";
+import { answerFinds } from "./find.ts";
 import { Link, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
@@ -44,6 +47,16 @@ export interface Adding {
   id: string;
   /** This machine's address on Tailscale, when it has one and doesn't listen there. */
   tailscale?: string;
+  /** What this machine is joined by with no code, while the command that adds one waits (`ByName`). */
+  byName?: string;
+}
+
+/** How a `machines add` that waits is: the machine that joined, and with no code yet, the one that asks. */
+export interface Joining {
+  name: string | null;
+  /** Whether a machine may ask by name. */
+  open: boolean;
+  asking?: Asking;
 }
 
 /**
@@ -77,6 +90,8 @@ export class Network {
   #turn = 0;
   /** Those refused at any of them. */
   readonly #strangers: Strangers;
+  readonly #byName = new ByName(() => (this.#certificate as Certificate).fingerprint);
+  #finds: { close: () => void } | undefined;
   /** `router` has the address it was last found at (`Link`). */
   #link: { link: Link; worker: RunnerWork; router: RouterFile } | undefined;
   /** The routers it is leaving: what ran for them is being stopped, and said so. */
@@ -227,6 +242,11 @@ export class Network {
         router: () => ({ name: this.#name, about: this.#about() }),
         say: this.#say,
         strangers: this.#strangers,
+        byName: this.#byName,
+        codeFor: async (id) => {
+          const secret = this.#known().again(id);
+          return secret === undefined ? undefined : this.#code(secret, await this.#reachable());
+        },
         ...(holdMs === undefined ? {} : { holdMs }),
       });
       this.#servers.set(address, server);
@@ -337,34 +357,80 @@ export class Network {
     this.#known().check(name);
   }
 
-  /** A code for another machine to join this one with, as `name` or as it calls itself: this one listens already. */
-  async add(name?: string, mayPush = false): Promise<Adding> {
+  /** Where another machine may reach this one now. */
+  async #reachable(): Promise<string[]> {
+    const own = await this.#addresses();
+    // Every network's address is no address to reach it by: those this machine has are.
+    const all = [...this.#servers.keys()]
+      .map(hostPort)
+      .flatMap(({ host, port }) => (everyNetwork(host) ? own : [host]).map((h) => `${h}:${port}`));
+    return [...new Set(all)].slice(0, MOST_ADDRESSES);
+  }
+
+  #code(secret: string, addresses: string[]): string {
+    return codeText({ addresses, fingerprint: (this.#certificate as Certificate).fingerprint, secret });
+  }
+
+  /**
+   * A code for another machine to join this one with, as `name` or as it calls itself: this one listens already.
+   * `waits`: the command that asks for it waits at a terminal, so a machine may ask to join by name too. Never one that
+   * may push: that takes a code.
+   */
+  async add(name?: string, mayPush = false, waits = false): Promise<Adding> {
     this.check(name);
     const own = await this.#addresses();
-    const every = (host: string) => host === "0.0.0.0" || host === "[::]";
     const listens = [...this.#servers.keys()].map(hostPort);
     if (listens.length === 0 || this.#certificate === undefined) {
       throw new Error(`can't listen on ${inWords(this.#config.listen ?? "")} now: ${this.#cant()}`);
     }
-    // Every network's address is no address to reach it by: those this machine has are.
-    const addresses = listens.flatMap(({ host, port }) => (every(host) ? own : [host]).map((h) => `${h}:${port}`));
+    const addresses = await this.#reachable();
     if (addresses.length === 0) throw new Error(NO_ADDRESS);
     const { code: secret, until, id } = this.#known().code(name, mayPush);
     this.#say(`${name ?? "a machine"} may join within 15 minutes${mayPush ? ", and push here" : ""}`);
-    const { fingerprint } = this.#certificate;
     const tailscale = own.find(inTailscale);
-    const there = tailscale === undefined || listens.some(({ host }) => every(host) || host === tailscale);
+    const there = tailscale === undefined || listens.some(({ host }) => everyNetwork(host) || host === tailscale);
     return {
-      code: codeText({ addresses: [...new Set(addresses)].slice(0, MOST_ADDRESSES), fingerprint, secret }),
+      code: this.#code(secret, addresses),
       until,
       id,
       ...(there ? {} : { tailscale }),
+      ...(waits && !mayPush && this.#byName.open(id) ? { byName: await this.#find(listens) } : {}),
     };
   }
 
-  /** The machine that joined with the code of this `id`, once one did. */
-  joined(id: string): string | undefined {
-    return this.#known().joined(id);
+  /** Has machines on its network find this router by its name for as long as it waits. Says the name to give there. */
+  async #find(listens: { host: string; port: number }[]): Promise<string> {
+    const near = listens.filter(({ host }) => !inTailscale(host));
+    const port = (near[0] ?? listens[0])?.port as number;
+    this.#finds?.close();
+    if (near.length > 0) {
+      const finds = answerFinds({ name: this.#name, port, hosts: near.map(({ host }) => host) });
+      const over = setInterval(() => {
+        if (!this.#byName.waiting) this.#finds?.close();
+      }, 1000);
+      over.unref?.();
+      this.#finds = {
+        close: () => {
+          clearInterval(over);
+          finds.close();
+        },
+      };
+      await finds.ready;
+    }
+    return port === DEFAULT_PORT ? this.#name : `${this.#name}:${port}`;
+  }
+
+  /** How the `machines add` of this `id` is. Asked again and again by the command that waits, which keeps it open. */
+  joining(id: string): Joining {
+    const name = this.#known().joined(id) ?? null;
+    return { name, ...(name === null ? this.#byName.watch(id) : { open: false }) };
+  }
+
+  /** What a person typed for the `n`th machine that asks: whether it is its number, or nothing when it asks no more. */
+  typed(id: string, n: number, number: string | null): boolean | undefined {
+    if (number !== null) return this.#byName.typed(id, n, number);
+    this.#byName.refuse(id, n);
+    return undefined;
   }
 
   /** Forgets a machine: its key opens nothing more, and what it runs is lost. */
@@ -385,6 +451,7 @@ export class Network {
     if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: it has no machines of its own`);
     // The machines first: whatever fails after, their keys open nothing.
     const names = this.#known().removeAll();
+    this.#byName.close();
     for (const name of names) this.#work.removed(name);
     this.#certificate = newCertificate(this.#p.certificate);
     await this.#relisten();
@@ -393,9 +460,14 @@ export class Network {
   }
 
   async stop(): Promise<void> {
+    this.#byName.close();
+    this.#finds?.close();
     await Promise.all([this.#unlisten(), this.#unlink()]);
   }
 }
+
+/** Whether a host is every network this machine is on. */
+const everyNetwork = (host: string) => host === "0.0.0.0" || host === "[::]";
 
 /** How this machine is with the others, a line each. */
 export function networkText({ listen, router }: NetworkStatus): string[] {

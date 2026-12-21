@@ -488,14 +488,14 @@ export function startAgent({
       return { url: dashboard.url(), open: dashboard.open() };
     };
     // Adding a machine is what listening is for: it turns it on, or changes nothing when the machine can't be added.
-    const addMachine = async (name: string | undefined, mayPush: boolean) => {
+    const addMachine = async (name: string | undefined, mayPush: boolean, waits: boolean) => {
       network.check(name);
-      if (network.listening().on) return network.add(name, mayPush);
+      if (network.listening().on) return network.add(name, mayPush, waits);
       const found = await addresses();
       if (found.length === 0) throw new Error(NO_ADDRESS);
       const { value } = (await configure({ listen: found.join(",") })).listen;
       try {
-        return { ...(await network.add(name, mayPush)), listening: value as string };
+        return { ...(await network.add(name, mayPush, waits)), listening: value as string };
       } catch (error) {
         await configure({ listen: null });
         throw error;
@@ -673,9 +673,9 @@ interface Context {
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
   configure: (change: unknown) => Promise<ConfigView>;
   /** The machines that share this queue (`/v1/machines`). */
-  network: { view(): MachinesView } & Pick<Network, "joined" | "remove" | "removeAll" | "push">;
+  network: { view(): MachinesView } & Pick<Network, "joining" | "typed" | "remove" | "removeAll" | "push">;
   /** A code for another machine to join this one with (`POST /v1/machines`): `listening` says where, if only from now. */
-  addMachine: (name: string | undefined, mayPush: boolean) => Promise<Adding & { listening?: string }>;
+  addMachine: (name: string | undefined, mayPush: boolean, waits: boolean) => Promise<Adding & { listening?: string }>;
   /** The logs folder, when it has one. */
   logs: string | undefined;
 }
@@ -719,11 +719,11 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (typeof asked !== "object" || asked === null || Array.isArray(asked)) {
       return json(400, { error: "the body is a JSON object" });
     }
-    const { name, mayPush = false } = asked as { name?: unknown; mayPush?: unknown };
+    const { name, mayPush = false, waits = false } = asked as { name?: unknown; mayPush?: unknown; waits?: unknown };
     if (name !== undefined && typeof name !== "string") return json(400, { error: "`name` is a string" });
     if (typeof mayPush !== "boolean") return json(400, { error: "`mayPush` is true or false" });
     try {
-      return json(200, { ...(await ctx.addMachine(name, mayPush)), version: VERSION });
+      return json(200, { ...(await ctx.addMachine(name, mayPush, waits === true)), version: VERSION });
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }
@@ -735,7 +735,15 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   }
   const joined = JOINED.exec(path);
   if (joined !== null) {
-    return method === "GET" ? json(200, { name: ctx.network.joined(joined[1] as string) ?? null }) : notAllowed("GET");
+    const id = joined[1] as string;
+    if (method === "GET") return json(200, ctx.network.joining(id));
+    if (method !== "POST") return notAllowed("GET, POST");
+    // What a person typed for a machine that asks to join by name; with null, they refuse it.
+    const { n, number } = Object(await body(req)) as { n?: unknown; number?: unknown };
+    if (typeof n !== "number" || (number !== null && typeof number !== "string")) {
+      return json(400, { error: "`n` is which machine, and `number` the text typed for it, or null" });
+    }
+    return json(200, { right: ctx.network.typed(id, n, number) ?? null });
   }
   if (path === "/v1/machines/remove") {
     if (method !== "POST") return notAllowed("POST");

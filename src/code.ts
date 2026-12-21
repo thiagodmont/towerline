@@ -17,7 +17,8 @@ export interface Code {
   secret: string;
 }
 
-const PREFIX = "tl_";
+/** How each begins: no name or address has a `_`. */
+export const PREFIX = "tl_";
 /** The format's version: the first byte, never 0. */
 const FORMAT = 1;
 /** Letters and digits, but for those that look alike (0, O, I and l). */

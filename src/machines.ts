@@ -169,6 +169,17 @@ export class Machines {
     return { code, until, id };
   }
 
+  /** Another code in place of the one of this `id`, for the same machine: that one opens nothing more. */
+  again(id: string): string | undefined {
+    const [before, its] = [...this.#codes].find(([, code]) => code.id === id) ?? [];
+    if (before === undefined || its === undefined || its.joined !== undefined || its.until < this.#now())
+      return undefined;
+    const code = secret();
+    this.#codes.delete(before);
+    this.#codes.set(hash(code), its);
+    return code;
+  }
+
   /** The machine that joined with the code of this `id`: none yet, or none any more. */
   joined(id: string): string | undefined {
     return [...this.#codes.values()].find((code) => code.id === id)?.joined;

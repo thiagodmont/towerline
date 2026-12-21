@@ -35,7 +35,7 @@ export interface RouterFile {
 const REACH_MS = 5_000;
 
 /** The certificate a server shows, before anything is sent to it. */
-function shown(address: string, timeoutMs: number, over: AbortSignal): Promise<Buffer> {
+export function shown(address: string, timeoutMs: number, over: AbortSignal): Promise<Buffer> {
   const { host, port } = hostPort(address.slice("https://".length));
   return new Promise((resolve, reject) => {
     // Whose it is, is for the caller to check: nothing is sent on this connection.
@@ -111,23 +111,23 @@ export async function reach(
 }
 
 /** Why a connection failed, in words of ours: Bun's go on with advice for a program's author. */
-function reason(error: Error & { code?: unknown }): string {
+export function reason(error: Error & { code?: unknown }): string {
   if (error.code === "ConnectionRefused" || error.code === "ECONNREFUSED") return "nothing listens there";
   if (error.code === "ECONNRESET") return "the connection was closed";
   return error.message.split(". For more information")[0] as string;
 }
 
 /** Asks the router, trusting its certificate alone. */
-function ask(
+export function ask(
   router: Pick<RouterFile, "address" | "cert">,
   path: string,
   body: unknown,
   signal: AbortSignal,
-  authorization: string,
+  authorization?: string,
 ) {
   return fetch(`${router.address}${RUNNER_API}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization },
+    headers: { "content-type": "application/json", ...(authorization === undefined ? {} : { authorization }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal,
     redirect: "error",
@@ -175,7 +175,7 @@ export function routerSide(router: RouterFile): RouterSide {
 }
 
 /** What an answer says: nothing, when it isn't JSON. */
-async function saidIn(res: Response): Promise<{ name?: unknown; key?: unknown; router?: unknown; error?: unknown }> {
+export async function saidIn(res: Response): Promise<Record<string, unknown>> {
   return Object(await res.json().catch(() => undefined));
 }
 
