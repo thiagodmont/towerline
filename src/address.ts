@@ -1,5 +1,5 @@
 import { createSocket } from "node:dgram";
-import { isIPv4 } from "node:net";
+import { isIPv4, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
 
 type Interfaces = ReturnType<typeof networkInterfaces>;
@@ -43,8 +43,15 @@ export function onNetwork(routed: string | undefined, interfaces: Interfaces): s
   return all.find(({ name }) => CARD.test(name))?.address ?? routed;
 }
 
-/** A host, as `listen`, `router` and a code have it: a name, an IPv4 address, or an IPv6 one in brackets. */
-export const HOST = /^(\[[0-9a-fA-F:.]{2,45}\]|[A-Za-z0-9.-]{1,253})$/;
+/**
+ * Whether it is a host, as `listen`, `router` and a code have it: a name, an IPv4 address, or an IPv6 one in brackets.
+ * One that ends in a number is an IPv4 address written whole: `0` or `0177.1` is another to each program that reads it.
+ */
+export function isHost(host: string): boolean {
+  if (/^\[.+\]$/.test(host)) return isIPv6(host.slice(1, -1)) && !host.includes("%");
+  const last = host.replace(/\.$/, "").split(".").at(-1) as string;
+  return /^([0-9]+|0x[0-9a-f]*)$/i.test(last) ? isIPv4(host) : /^[A-Za-z0-9.-]{1,253}$/.test(host);
+}
 
 /** The host and port of an address: "0.0.0.0:7433", "[::1]:7433". */
 export function hostPort(address: string): { host: string; port: number } {

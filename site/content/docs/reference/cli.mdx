@@ -278,7 +278,7 @@ towerline machines remove --all
 
 `add` prints the command to run on the other machine, alone on stdout, and on stderr what to know about it. Its code works once, for 15 minutes. With no name (since 0.22.0), the machine joins as it calls itself, with a number after it when that is taken. When this machine doesn't listen for others yet, `add` turns it on, at the addresses it finds (since 0.19.0; before, `towerline config set listen` first). When stdout is a terminal, it then waits until the machine is connected, and exits 1 if it isn't within those 15 minutes; Ctrl-C stops the waiting, and the code stays good.
 
-`remove` ends that machine's key: it can't connect again until you add it again. With `--all` (since 0.22.0), it ends every key and unused code, and makes this machine a new certificate.
+`remove` ends that machine's key, and any unused code it could join with: it can't connect again until you add it again. With `--all` (since 0.22.0), it ends every key and unused code, and makes this machine a new certificate.
 
 With `--may-push`, what you push from that machine runs on this one's queue. It lets that machine choose what runs on this one, on its other runners and on its clouds: see [Push from another machine](/docs/targets/machine#push-from-another-machine). To change it later, remove the machine and add it again.
 

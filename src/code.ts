@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isIPv4 } from "node:net";
-import { HOST, hostPort } from "./address.ts";
+import { hostPort, isHost } from "./address.ts";
 
 /*
  * The code that joins a machine to its router (docs/PLAN.md › Your machines), `tl_…`: where the router may be reached,
@@ -25,6 +25,8 @@ const LETTERS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 /** The longest one read: a few addresses take a hundred letters or two. */
 const MOST = 1000;
 const CHECK_BYTES = 4;
+/** How many addresses one has at most: each is asked at once. */
+const MOST_ADDRESSES = 8;
 
 const check = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest().subarray(0, CHECK_BYTES);
 
@@ -45,7 +47,7 @@ function readAddresses(bytes: Uint8Array): string[] | undefined {
     const its = bytes.subarray(at + 1, end);
     const host = size === 0 ? its.join(".") : Buffer.from(its).toString("latin1");
     const port = ((bytes[end] as number) << 8) | (bytes[end + 1] as number);
-    if (!HOST.test(host) || port === 0) return undefined;
+    if (!isHost(host) || port === 0 || found.length === MOST_ADDRESSES) return undefined;
     found.push(`${host}:${port}`);
     at = end + 2;
   }

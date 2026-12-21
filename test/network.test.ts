@@ -12,7 +12,7 @@ import { type Code, codeText, parseCode } from "../src/code.ts";
 import { machines } from "../src/commands.ts";
 import { changeConfig, readConfig } from "../src/config.ts";
 import { configView, joinedText, joining } from "../src/configure.ts";
-import { join as joinRouter, Link, readRouter, routerSide } from "../src/link.ts";
+import { join as joinRouter, Link, reach, readRouter, routerSide } from "../src/link.ts";
 import {
   type About,
   CODE_MS,
@@ -312,7 +312,7 @@ describe("the code that joins a machine", () => {
     for (const one of wrong) expect(parseCode(one)).toBe("that code isn't whole, or has a letter wrong: copy it again");
     for (const none of ["", "mac", "https://mac:7433", "-x"]) expect(parseCode(none)).toContain("that isn't a code");
     // Whole, and of no address, or one that is none.
-    for (const addresses of [[], ["a b:1"], ["mac:0"], ["mac/x:1"]]) {
+    for (const addresses of [[], ["a b:1"], ["mac:0"], ["mac/x:1"], ["0177.0.0.1:1"], Array(9).fill("mac:1")]) {
       expect(parseCode(codeText({ ...its, addresses }))).toContain("that code is another version's");
     }
   });
@@ -540,6 +540,35 @@ describe("a router with two addresses", () => {
     );
   });
 
+  it("listens only where the settings last said, however fast they change, with its last certificate", async () => {
+    const at = [`127.0.0.1:${await freePort()}`, `127.0.0.1:${await freePort()}`] as const;
+    const p = paths(home("mac"));
+    mkdirSync(p.dir, { recursive: true });
+    const network = new Network({ paths: p, name: "mac", about: () => about, say: () => {} } as never);
+    const open = async (address: string) =>
+      fetch(`https://${address}/`, { tls: { rejectUnauthorized: false } }).then(
+        () => true,
+        () => false,
+      );
+    try {
+      for (const last of [undefined, at[0], at[1]]) {
+        await network.follow({ listen: at[0] });
+        await Promise.all([
+          network.follow({ listen: at[1] }),
+          network.follow({ listen: at[0] }),
+          network.follow(last === undefined ? {} : { listen: last }),
+        ]);
+        expect(await Promise.all(at.map(open))).toEqual(at.map((address) => address === last));
+      }
+      await Promise.all([network.follow({ listen: at[0] }), network.removeAll(), network.follow({ listen: at[1] })]);
+      const { fingerprint } = keptCertificate(p.certificate);
+      expect((await reach([`https://${at[1]}`], fingerprint)).address).toBe(`https://${at[1]}`);
+      expect(await open(at[0])).toBe(false);
+    } finally {
+      await network.stop();
+    }
+  });
+
   it("says that Tailscale runs when it doesn't listen there", async () => {
     machine("mac", async () => ["127.0.0.1", "100.64.1.2"]);
     await towerline("mac", "config", "set", "listen", `127.0.0.1:${await freePort()}`);
@@ -765,7 +794,22 @@ describe("a router's address", () => {
     const set = (change: unknown) => changeConfig(p, change);
     expect(set({ listen: "192.168.1.10" }).config.listen).toBe("192.168.1.10:7433");
     expect(set({ listen: "[::1]:80" }).config.listen).toBe("[::1]:80");
-    for (const listen of ["", "a b:1", "mac:99999", 7433]) expect(() => set({ listen })).toThrow("`listen` is this");
+    expect(set({ listen: "[fd7a::1], mac.local:1" }).config.listen).toBe("[fd7a::1]:7433,mac.local:1");
+    // Not one that is every network's, or another to each program that reads it, nor one twice.
+    const odd = [
+      "0",
+      "0:1",
+      "0177.0.0.1",
+      "127.1",
+      "0x7f.0.0.0x1",
+      "1.2.3.4.",
+      "[1.2.3.4]:1",
+      "[::1%en0]:1",
+      "mac:1,mac:1",
+      "mac:1,",
+    ];
+    for (const listen of ["", "a b:1", "mac:99999", 7433, ...odd])
+      expect(() => set({ listen })).toThrow("`listen` is this");
     for (const router of ["http://mac:1", "https://mac", "https://mac:0"]) {
       expect(() => set({ router })).toThrow("`router` is the router's address");
     }

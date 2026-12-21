@@ -73,6 +73,8 @@ export class Network {
   /** Each address it listens on, and each one it can't now: why, and its next try. */
   readonly #servers = new Map<string, RunnersServer>();
   readonly #failed = new Map<string, { why: string; again: ReturnType<typeof setTimeout> }>();
+  /** Counts the changes of where it listens: only the last one opens anything. */
+  #turn = 0;
   /** Those refused at any of them. */
   readonly #strangers: Strangers;
   /** `router` has the address it was last found at (`Link`). */
@@ -113,10 +115,7 @@ export class Network {
   async follow({ listen, router }: NetworkConfig, again = false): Promise<void> {
     const before = this.#config;
     this.#config = { ...(listen === undefined ? {} : { listen }), ...(router === undefined ? {} : { router }) };
-    if (before.listen !== listen) {
-      await this.#unlisten();
-      if (listen !== undefined) for (const address of addressesOf(listen)) this.#listen(address);
-    }
+    if (before.listen !== listen) await this.#relisten();
     if (before.router !== router || again) {
       await this.#unlink();
       const kept = readRouter(this.#p.router);
@@ -250,12 +249,22 @@ export class Network {
     }
   }
 
-  async #unlisten(): Promise<void> {
+  /** Listens where the settings say now, and nowhere else. */
+  async #relisten(): Promise<void> {
+    const last = await this.#unlisten();
+    const { listen } = this.#config;
+    if (last && listen !== undefined) for (const address of addressesOf(listen)) this.#listen(address);
+  }
+
+  /** Listens nowhere. Says whether it is still so: the settings may have changed again while the servers ended. */
+  async #unlisten(): Promise<boolean> {
+    const turn = ++this.#turn;
     for (const { again } of this.#failed.values()) clearTimeout(again);
     this.#failed.clear();
     const servers = [...this.#servers.values()];
     this.#servers.clear();
     await Promise.all(servers.map((server) => server.stop()));
+    return turn === this.#turn;
   }
 
   status(): NetworkStatus {
@@ -376,13 +385,8 @@ export class Network {
     // The machines first: whatever fails after, their keys open nothing.
     const names = this.#known().removeAll();
     for (const name of names) this.#work.removed(name);
-    await this.#unlisten();
-    try {
-      this.#certificate = newCertificate(this.#p.certificate);
-    } finally {
-      const { listen } = this.#config;
-      if (listen !== undefined) for (const address of addressesOf(listen)) this.#listen(address);
-    }
+    this.#certificate = newCertificate(this.#p.certificate);
+    await this.#relisten();
     this.#say(`every machine was removed (${names.join(", ") || "there was none"}): this one has a new certificate`);
     return names;
   }

@@ -66,12 +66,10 @@ export const MOST_SLOTS = 1000;
 /** How many running jobs a machine says, at most. */
 export const MOST_RUNNING = 20;
 
-/** A short text with nothing a terminal would act on. */
-function isWord(value: unknown, most: number): value is string {
-  return (
-    typeof value === "string" && value !== "" && value.length <= most && !/[\u0000-\u001f\u007f-\u009f]/.test(value)
-  );
-}
+/** A version, and a system or processor, as a machine says its own: shown in sentences of ours, so nothing else will do. */
+const A_VERSION = /^[0-9]{1,9}(\.[0-9]{1,9}){2}([-+][0-9A-Za-z.+-]{1,40})?$/;
+const A_KIND = /^[a-z0-9_]{1,20}$/;
+const isWord = (value: unknown, word: RegExp): value is string => typeof value === "string" && word.test(value);
 
 /** The jobs a machine says it runs: the first few, each name cut, and with nothing a terminal would act on. */
 export function runningJobs(jobs: readonly { project: string; name: string }[]): About["running"] {
@@ -83,7 +81,7 @@ export function runningJobs(jobs: readonly { project: string; name: string }[]):
 export function parseAbout(value: unknown): About | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "a machine says what it is";
   const { version, system, arch, slots, used, running } = value as Record<string, unknown>;
-  if (!isWord(version, 40) || !isWord(system, 20) || !isWord(arch, 20)) {
+  if (!isWord(version, A_VERSION) || !isWord(system, A_KIND) || !isWord(arch, A_KIND)) {
     return "a machine says its `version`, `system` and `arch`";
   }
   const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
@@ -231,11 +229,15 @@ export class Machines {
     if (found !== undefined) this.#seen(found, about, this.#now() - this.#written >= KEEP_SEEN_MS);
   }
 
-  /** Forgets a machine: its key opens nothing more. Says whether there was one. */
+  /**
+   * Forgets a machine: its key opens nothing more, nor does a code it could join again with (one for its name, or for
+   * none). Says whether there was one.
+   */
   remove(name: string): boolean {
     const found = this.#find(name);
     for (const [code, { name: its, joined }] of this.#codes) {
-      if (joined === undefined && its !== undefined && same(its, name)) this.#codes.delete(code);
+      if (joined !== undefined) continue;
+      if (its === undefined ? found !== undefined : same(its, name)) this.#codes.delete(code);
     }
     if (found === undefined) return false;
     this.#keep(this.#kept.filter((m) => m !== found));

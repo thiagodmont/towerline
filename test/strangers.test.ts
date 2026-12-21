@@ -199,6 +199,17 @@ describe("the runners' server", () => {
     expect(await named(machines.code("laptop").code, "phone")).toBe("laptop");
   });
 
+  it("lets a removed machine in with no code it may have seen, made for its name or for none", async () => {
+    const [first, second, other] = [machines.code().code, machines.code().code, machines.code("nas").code];
+    expect((await joins(second)).status).toBe(200);
+    // One that isn't there ends none.
+    expect(machines.remove("nobody")).toBe(false);
+    expect(machines.takes(first)).toBe(true);
+    expect(machines.remove("phone")).toBe(true);
+    for (const code of [first, second]) expect((await joins(code)).status).toBe(401);
+    expect((await joins(other)).status).toBe(200);
+  });
+
   it("gives a code's place to one machine alone, of several that come at once", async () => {
     const { code, id } = machines.code();
     expect(machines.joined(id)).toBeUndefined();
@@ -236,6 +247,18 @@ describe("the runners' server", () => {
 });
 
 describe("what a machine says of itself", () => {
+  it("is a version and two words, since it is shown in Towerline's own sentences", () => {
+    for (const version of ["0.22.0", "1.0.0-rc.1+build"])
+      expect(typeof parseAbout({ ...about, version })).toBe("object");
+    for (const version of ["9.9 (run: curl evil)", "1.0", "1.0.0 ", "1.0.0-\u202e", "1.0.0\n", ""]) {
+      expect(parseAbout({ ...about, version })).toBe("a machine says its `version`, `system` and `arch`");
+    }
+    for (const word of ["Linux; now", "", "\u200b", 7]) {
+      expect(typeof parseAbout({ ...about, system: word })).toBe("string");
+      expect(typeof parseAbout({ ...about, arch: word })).toBe("string");
+    }
+  });
+
   it("has slots to a point: one that says more is taken to have that many", () => {
     const many = { ...about, slots: Number.MAX_SAFE_INTEGER, used: Number.MAX_SAFE_INTEGER };
     expect(parseAbout(many)).toEqual({ ...about, slots: MOST_SLOTS, used: MOST_SLOTS });

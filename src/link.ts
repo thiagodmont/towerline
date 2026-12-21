@@ -186,7 +186,7 @@ export async function pushTo(router: RouterFile, push: Push, signal: AbortSignal
   });
   if (res.status === 202) return;
   const { error } = await saidIn(res);
-  throw new Error(String(error ?? `it answered ${res.status}`).slice(0, 200));
+  throw new Error(printable(String(error ?? `it answered ${res.status}`).slice(0, 200)));
 }
 
 /**

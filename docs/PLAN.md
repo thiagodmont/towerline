@@ -932,7 +932,7 @@ its runners, so one must never join a router that isn't its owner's.
 | One who finds the address and wants in      | A code of 128 random bits, that works once, for 15 minutes, kept as a hash and in memory alone     |
 | One who sends much, or tries often          | With no key and no good code, nothing it sends is read past its headers                            |
 | One who takes the router's list of machines | Keys are kept there as hashes                                                                      |
-| A lost machine                              | `towerline machines remove`: its next request is refused                                           |
+| A lost machine                              | `towerline machines remove`: its next request is refused, and so is any code it could join with    |
 | One who copied the router's files           | `towerline machines remove --all`: every key and code ends, and the router's certificate is new    |
 | Another machine at the router's address     | On another network that address may be anyone's: no certificate, no word sent                      |
 | A runner that says what isn't so            | All it says is checked, and shown as text; its slots count up to 1000; and its free slots to those |
@@ -944,6 +944,9 @@ its runners, so one must never join a router that isn't its owner's.
   a flood of them could still slow the router down.
 - **The agent's log says who joined, was refused or was removed**, and from where; a refused place (an address, or the /64
   of an IPv6 one) once an hour for each reason, 20 lines in all, since a removed runner goes on asking. Never a code or a key.
+- **What a machine says of itself goes into Towerline's own sentences**, so its version must be one, and its system and
+  processor a word each, on both ends.
+- **Where it listens is what the settings said last**, however fast they change: a server opens only for the last change.
 - **Tailscale changes nothing of this**: others may be on the same tailnet, so TLS and the keys are as on any network.
 - **Not protected**: whoever can read the router's folder has its certificate's private key, and can pass for it to its
   runners; a runner's user can read the code of the jobs it is given (TOW-52 is to limit a machine to some
