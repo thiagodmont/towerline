@@ -363,6 +363,7 @@ describe("the dashboard's server", () => {
       expect(removing).toContain("<b>Remove old-mac?</b>");
       // This machine is renamed, never removed; and a name that is none is no form.
       expect(await page("remove=mac")).not.toContain("<form");
+      expect(await page("remove=mac")).not.toContain("Remove mac?");
       expect(await page("rename=nas")).not.toContain("<form");
       expect(await page("")).toContain('aria-label="Remove phone"');
       // One that only shows them, and a runner, change nothing.

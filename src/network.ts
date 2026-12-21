@@ -432,8 +432,14 @@ export class Network {
       until,
       id,
       ...(there ? {} : { tailscale }),
-      ...(waits && !mayPush && this.#byName.open(id) ? { byName: await this.#find(listens) } : {}),
+      ...(waits && !mayPush && this.#waitByName(id) ? { byName: await this.#find(listens) } : {}),
     };
+  }
+
+  /** Waits for a machine that asks by name for this add: the last one asked for, which ends any other's wait. */
+  #waitByName(id: string): boolean {
+    this.#byName.close();
+    return this.#byName.open(id);
   }
 
   /** Has machines on its network find this router by its name for as long as it waits. Says the name to give there. */

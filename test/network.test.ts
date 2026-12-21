@@ -1106,8 +1106,11 @@ describe("the dashboard", () => {
       const res = await fetch(`${at}/api/machines/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
       return res.ok ? res.json() : `${res.status} ${await res.text()}`;
     };
+    // An add asked for again, on this page or another, waits by name in the place of the one before.
+    const before = (await change("add", {})) as { id: string };
     const { code, id } = (await change("add", { mayPush: true })) as { code: string; id: string };
-    const page = async () => (await fetch(`${at}/api/machines?join=${id}`, { headers })).text();
+    const page = async (of = id) => (await fetch(`${at}/api/machines?join=${of}`, { headers })).text();
+    expect(await page(before.id)).toContain("No machine may join by name now");
     expect(await page()).toContain("towerline join mac</code>");
     // None asks: it says nothing of a number.
     expect(await change(`joins/${id}`, { n: 1, number: "123456" })).toEqual({ right: null });

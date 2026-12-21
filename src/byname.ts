@@ -92,7 +92,7 @@ export class ByName {
     this.#now = now;
   }
 
-  /** Waits for a machine that asks by name, for the `machines add` of this `id`: not while another waits. */
+  /** Waits for a machine that asks by name, for the `machines add` of this `id`: not while another waits (`close` it first). */
   open(id: string): boolean {
     if (this.waiting) return false;
     this.#wait = { id, watched: this.#now(), asks: 0, reading: false };

@@ -1086,7 +1086,7 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
           ? capital(does)
           : html`<b>${does}</b>`
     }</td>${changes ? html`<td class="acts">${edit(m)}</td>` : ""}</tr>${
-      m === removed
+      m === removed && !m.here
         ? html`<tr class="ask" data-key="${m.name} remove"><td colspan="6"><div><p><b>Remove ${m.name}?</b> It can't connect again until you add it. A job it runs now would be lost.</p><span><button class="b solid small" name="remove">Remove it</button> <a class="b small" href="${route("/machines")}">Keep it</a></span></div></td></tr>`
         : ""
     }`;

@@ -924,8 +924,10 @@ The code may stay in a shell's history: once used, or after 15 minutes, it opens
 `towerline join mac` needs no code, and a name proves nothing: anyone on the network may answer to it. So two people's
 answers do (decided by the user on 2026-12-21: the new machine's number is typed on the router, rather than a yes there).
 
-1. `towerline machines add` waits at a terminal. Only then may a machine ask by name, and the router be found by it.
-   Without a terminal, with `--may-push`, or once the command ends (5 seconds after it is last heard), the paths are ones there aren't.
+1. `towerline machines add` waits at a terminal, or the dashboard's Machines page while it is seen. Only then may a
+   machine ask by name, and the router be found by it. Without a terminal, with `--may-push`, once the command ends (5
+   seconds after it is last heard), or its code is over, the paths are ones there aren't. One wait at a time: the last
+   add asked for takes it, and the one before says it ended.
 2. The new machine asks its network which router has that name, or the system for an address when no one answers. It
    takes the certificate it is shown, tells that router its name and system, and gives a random part **sealed** (its hash). The router answers with
    its own random part, and only then does the machine open its seal.
