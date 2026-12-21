@@ -924,8 +924,10 @@ The code may stay in a shell's history: once used, or after 15 minutes, it opens
 `towerline join mac` needs no code, and a name proves nothing: anyone on the network may answer to it. So two people's
 answers do (decided by the user on 2026-12-21: the new machine's number is typed on the router, rather than a yes there).
 
-1. `towerline machines add` waits at a terminal. Only then may a machine ask by name, and the router be found by it.
-   Without a terminal, with `--may-push`, or once the command ends (5 seconds after it is last heard), the paths are ones there aren't.
+1. `towerline machines add` waits at a terminal, or the dashboard's Machines page while it is seen. Only then may a
+   machine ask by name, and the router be found by it. Without a terminal, with `--may-push`, once the command ends (5
+   seconds after it is last heard), or its code is over, the paths are ones there aren't. One wait at a time: the last
+   add asked for takes it, and the one before says it ended.
 2. The new machine asks its network which router has that name, or the system for an address when no one answers. It
    takes the certificate it is shown, tells that router its name and system, and gives a random part **sealed** (its hash). The router answers with
    its own random part, and only then does the machine open its seal.
@@ -959,6 +961,7 @@ its runners, so one must never join a router that isn't its owner's.
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | One who listens, or changes what goes by    | TLS 1.3 only                                                                                       |
 | One in between as a machine joins by name   | A number made of the certificate each saw, typed on the router, then a yes on the new machine      |
+| Another site's page in the router's browser | The dashboard's key, and its own `Origin` on each change: adding, renaming, removing               |
 | A false router, or one in between           | The certificate, checked by its fingerprint before anything is sent                                |
 | One who finds the address and wants in      | A code of 128 random bits, that works once, for 15 minutes, kept as a hash and in memory alone     |
 | One who sends much, or tries often          | With no key and no good code, nothing it sends is read past its headers                            |
@@ -1252,8 +1255,9 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   then, and the pages that had it must be opened again. `towerline dashboard` never opens the browser with the key. The
   page itself, its script and style need no key; what the agent keeps does. The agent answers only requests for its own
   address (the `Host` 127.0.0.1 or localhost and its port: no other site's name that resolves here), and only reads
-  (GET), but for this machine's settings: it starts, ends and cancels nothing, and has no route of the socket's. A change
-  to the settings (`POST /api/settings`) takes the key and this page's own `Origin`. Its answers allow no script but its own,
+  (GET), but for this machine's settings and machines: it starts, ends and cancels nothing, and has no route of the socket's. A change
+  (`POST /api/settings`, `POST /api/machines/…`) takes the key and this page's own `Origin`, and is never a GET a link
+  could make. So the key is worth what `towerline machines` is: it can add a machine, never one that may push. Its answers allow no script but its own,
   no frame, no referrer, nothing kept.
 - **Pages made by the agent.** Each page is HTML the agent makes from the same views as the CLI's `--json` (history,
   `ls`, `status`): every value escaped there (a project, a branch, a command are anyone's text), put in place by the
@@ -1295,7 +1299,13 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, with the
   runs it counts, by branch and time, each leading to its page, and the `towerline history` command), then those that
   didn't.
-- **Machines**: `towerline machines` as a page: every machine that shares this queue, the router first.
+- **Machines**: `towerline machines` as a page: every machine that shares this queue, the router first. On a router it
+  adds one (TOW-49): the code to run there, which only the page that asked for it has, in its memory (never kept, nor in
+  an address); while the page is seen it asks every second, which keeps the wait by name open, and shows a machine that
+  asks: what it calls itself, its system and address, and a field for the number it shows. The page never has that
+  number before it is typed: the agent says it once it was right, with the ✓, so the yes on the new machine can be
+  checked against it. Never a machine that may push: that takes a terminal. It renames and removes them in their row,
+  removing once asked again. A runner's page changes nothing.
 - **Settings**: `towerline config` as a page: this machine's role, the slots, the cloud targets with how each is, and
   the variable each provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its
   own, and says under it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard

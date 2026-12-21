@@ -332,10 +332,17 @@ describe("the list of machines", () => {
   it("is a page of the dashboard too, with nothing of a name taken as HTML", () => {
     const text = machinesPage(sample, now).text;
     expect(text).toContain(
-      '<b>mac</b> <span class="sub">this machine</span></td><td>router and runner</td><td>macOS arm64',
+      '<b>mac</b> <span class="sub">this machine</span></td><td><span aria-hidden="true" class="mark on"></span>Router</td><td>macOS arm64',
     );
-    expect(text).toContain("idle; gets no job: upgrade it to 0.18.0");
-    expect(text).toContain("towerline machines add<");
+    expect(text).toContain(
+      "<b>Needs upgrade</b></td><td>Linux arm64</td><td>0 of 1</td><td>Gets no job: upgrade it to 0.18.0",
+    );
+    expect(text).toContain("Offline for 3 h, may push");
+    expect(text).toContain("<b>web › e2e</b>");
+    expect(text).toContain("towerline machines add</code>");
+    const [one, , other] = sample.machines as MachinesView["machines"];
+    const newer = machinesPage({ schema: 1, machines: [one, { ...other, version: "0.19.0" }] } as never, now).text;
+    expect(newer).toContain("Gets no job: upgrade the router to 0.19.0");
     const [mac, , phone] = sample.machines as MachinesView["machines"];
     const runner = machinesPage(
       {
@@ -350,8 +357,18 @@ describe("the list of machines", () => {
     expect(runner).toContain("&lt;b&gt;");
     expect(runner).toContain("plan9 arm64");
     expect(runner).toContain("A runner knows its router and itself.");
-    const unknown = { ...phone, connected: false, system: null, version: null, slots: null, used: null } as never;
-    expect(machinesPage({ schema: 1, machines: [unknown] }, now).text).toContain("<td>-</td><td>-</td><td>-</td>");
+    const unknown = {
+      ...phone,
+      connected: false,
+      seenAt: null,
+      system: null,
+      version: null,
+      slots: null,
+      used: null,
+    } as never;
+    expect(machinesPage({ schema: 1, machines: [unknown] }, now).text).toContain(
+      "Never connected</td><td>-</td><td>-</td><td>-</td>",
+    );
   });
 });
 
@@ -1084,6 +1101,27 @@ describe("the dashboard", () => {
     const no = await fetch(`${at}/api/settings`, { method: "POST", headers, body: '{"router": "https://mac:1"}' });
     expect(no.status).toBe(400);
     expect(await no.text()).toContain("isn't a code");
+    // Its machines, as `towerline machines` changes them: added, waited for, renamed and removed.
+    const change = async (path: string, body: unknown) => {
+      const res = await fetch(`${at}/api/machines/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+      return res.ok ? res.json() : `${res.status} ${await res.text()}`;
+    };
+    // An add asked for again, on this page or another, waits by name in the place of the one before.
+    const before = (await change("add", {})) as { id: string };
+    const { code, id } = (await change("add", { mayPush: true })) as { code: string; id: string };
+    const page = async (of = id) => (await fetch(`${at}/api/machines?join=${of}`, { headers })).text();
+    expect(await page(before.id)).toContain("No machine may join by name now");
+    expect(await page()).toContain("towerline join mac</code>");
+    // None asks: it says nothing of a number.
+    expect(await change(`joins/${id}`, { n: 1, number: "123456" })).toEqual({ right: null });
+    await joinWith(code);
+    expect(await page()).toContain("<b>phone joined.</b>");
+    expect(await change(`joins/${id}`, { n: 1, number: null })).toEqual({ right: null });
+    expect((await list("mac")).machines[1]?.mayPush).toBe(false);
+    expect(await change("rename", { from: "phone", to: "pixel" })).toEqual({});
+    expect(await change("rename", { from: "pixel", to: "mac" })).toBe("409 `mac` is this machine's own name");
+    expect(await change("remove", { name: "pixel" })).toEqual({});
+    expect((await list("mac")).machines.map((m) => m.name)).toEqual(["mac"]);
   });
 });
 

@@ -69,6 +69,8 @@ export interface Joining {
   asking?: Asking;
   /** Whether a person said yes for one on its own screen: it is joining. */
   taken?: true;
+  /** Until when its code is good, while no machine used it. */
+  until?: number;
 }
 
 /**
@@ -430,8 +432,14 @@ export class Network {
       until,
       id,
       ...(there ? {} : { tailscale }),
-      ...(waits && !mayPush && this.#byName.open(id) ? { byName: await this.#find(listens) } : {}),
+      ...(waits && !mayPush && this.#waitByName(id) ? { byName: await this.#find(listens) } : {}),
     };
+  }
+
+  /** Waits for a machine that asks by name for this add: the last one asked for, which ends any other's wait. */
+  #waitByName(id: string): boolean {
+    this.#byName.close();
+    return this.#byName.open(id);
   }
 
   /** Has machines on its network find this router by its name for as long as it waits. Says the name to give there. */
@@ -462,7 +470,14 @@ export class Network {
     const by = this.#byName.watch(id);
     // One that joined with the code: none is waited for by name any more.
     if (name !== null && by.open) this.#byName.close();
-    return name === null ? { name, ...by } : { name, open: false, ...(by.taken ? { taken: true } : {}) };
+    if (name !== null) return { name, open: false, ...(by.taken ? { taken: true } : {}) };
+    const until = this.#known().until(id);
+    // Its code is over: no machine may ask for it any more, however long a page asks.
+    if (until === undefined) {
+      if (by.open) this.#byName.close();
+      return { name, open: false };
+    }
+    return { name, ...by, until };
   }
 
   /** What a person typed for the `n`th machine that asks: whether it is its number, or nothing when it asks no more. */

@@ -68,7 +68,8 @@ describe("a router that waits for a machine by name", () => {
     expect(by.watch("add2")).toEqual({ open: false });
     const it = (await asks()) as { id: string; machine: string; number: string };
     const shown = { n: 1, name: "phone", system: "linux", arch: "arm64", from: "192.0.2.1" };
-    expect(by.watch("add1")).toEqual({ open: true, asking: { ...shown, state: "waits" } });
+    // Its number isn't there before it is typed: the page that asks for it would show it.
+    expect(by.watch("add1")).toEqual({ open: true, asking: { ...shown, state: "waits", until: now + ASK_MS } });
     // A yes there says nothing before the number here.
     expect(by.said(it.id, it.machine, true)).toBeUndefined();
     const right = by.hear(it.id, it.machine, AbortSignal.timeout(5000));
@@ -78,7 +79,7 @@ describe("a router that waits for a machine by name", () => {
     expect(by.typed("add1", 1, wrong)).toBe(false);
     expect(by.typed("add1", 1, ` ${it.number.slice(0, 3)} ${it.number.slice(3)} `)).toBe(true);
     expect(await right).toBe("right");
-    expect(by.watch("add1").asking?.state).toBe("right");
+    expect(by.watch("add1").asking).toMatchObject({ state: "right", number: it.number });
     // Nor one with another's random part, or for another ask.
     expect(by.said(it.id, nonce(), true)).toBeUndefined();
     expect(by.said("0".repeat(32), it.machine, true)).toBeUndefined();
@@ -414,7 +415,7 @@ describe("two machines by name", () => {
         ((await post(`/v1/joins/${id}`, { n: 1, number })) as { right: boolean | null }).right;
       // The person types what the new machine shows: it isn't the one of what asked here.
       expect(await type(asked.number)).toBe(false);
-      expect(JSON.stringify(await joining())).not.toMatch(/[0-9]{6}/);
+      expect((await joining()).asking).not.toHaveProperty("number");
       await expect(asked.yes()).rejects.toThrow("the router refused it");
       expect(await type(null)).toBeNull();
       await expect(right).rejects.toThrow("the router refused it");
@@ -540,7 +541,7 @@ describe("two machines by name", () => {
     expect(await ask(`/ask/${its.id}`, '{"random":"x"}')).toStartWith("[400");
     // One that opens another seal is over.
     expect(await ask(`/ask/${its.id}`, JSON.stringify({ random: nonce() }))).toStartWith("[410");
-    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: true });
+    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: true, until: expect.any(Number) });
     for (const wrong of [{}, { n: "1", number: "1" }, { n: 1 }]) {
       expect((await client("mac").request("POST", `/v1/joins/${id}`, wrong)).status).toBe(400);
     }
@@ -548,16 +549,16 @@ describe("two machines by name", () => {
     // Where it listens changed: it waits for none, and is found nowhere.
     const another = `127.0.0.1:${port + 1 > 65_535 ? port - 1 : port + 1}`;
     await post("/v1/config", { listen: another });
-    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: false });
+    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: false, until: expect.any(Number) });
     expect(await find("mac", port)).toEqual([]);
     await post("/v1/config", { listen: `127.0.0.1:${port}` });
     // Nor once one joined with the code.
     const used = (await post("/v1/machines", { waits: true })) as { id: string; code: string };
-    expect(await get(`/v1/joins/${used.id}`)).toEqual({ name: null, open: true });
+    expect(await get(`/v1/joins/${used.id}`)).toEqual({ name: null, open: true, until: expect.any(Number) });
     await joinWith(parseCode(used.code) as Code, about, "phone");
     expect(await get(`/v1/joins/${used.id}`)).toEqual({ name: "phone", open: false });
     const { id: next } = (await post("/v1/machines", { waits: true })) as { id: string };
-    expect(await get(`/v1/joins/${next}`)).toEqual({ name: null, open: true });
+    expect(await get(`/v1/joins/${next}`)).toEqual({ name: null, open: true, until: expect.any(Number) });
     // Every machine removed: it waits for none.
     await post("/v1/machines/remove", undefined);
     const { cert: now } = keptCertificate(paths(home("mac")).certificate);

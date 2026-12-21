@@ -487,6 +487,13 @@ export function startAgent({
           },
           settings: () => ({ config: configView(p, info()), targets: queue.targets(), network: network.status() }),
           machines: () => network.view(),
+          changeMachines: {
+            add: () => addMachine(undefined, false, true),
+            joining: (id) => network.joining(id),
+            typed: (id, n, number) => network.typed(id, n, number),
+            rename: renameMachine,
+            remove: (name) => network.remove(name),
+          },
           configure,
         },
         { port: dashboardPort },

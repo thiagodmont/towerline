@@ -21,7 +21,7 @@ import {
 import { placeJobs, waitingSteps } from "./lanes.ts";
 import type { MachinesView } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
-import type { NetworkStatus } from "./network.ts";
+import type { Adding, Joining, NetworkStatus } from "./network.ts";
 import {
   type Clock,
   type JobTimes,
@@ -53,7 +53,9 @@ import style from "./web/style.css" with { type: "text" };
  * The dashboard: pages of what the agent keeps, served on 127.0.0.1 only, behind a key (docs/PLAN.md › The
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
  * opens it for listens on no port. It starts, ends and cancels nothing: it only reads, but for this machine's settings
- * (`POST /api/settings`), changed with its key and from its own page.
+ * (`POST /api/settings`) and the machines that may connect to it (`POST /api/machines/…`: add one, type the number of
+ * one that asks by name, rename, remove), each changed with its key and from its own page. With the key, one can do
+ * what `towerline machines` does, but give a machine the permission to push.
  */
 
 /** What the dashboard reads: the agent's queue, what runs and waits as `ls` says it, and where logs are. */
@@ -65,6 +67,8 @@ export interface DashboardSource {
   settings(): { config: ConfigView; targets: readonly KnownTarget[]; network?: NetworkStatus };
   /** Every machine that shares this queue. */
   machines(): MachinesView;
+  /** Changes the machines, or throws why it can't (`towerline machines`); none on a dashboard that only shows them. */
+  changeMachines?: MachineChanges;
   /** Changes `config.json` (`changeConfig`), or throws why it can't be. */
   configure(change: unknown): ConfigView | Promise<ConfigView>;
   /** The logs folder: a job's log is served only from there. */
@@ -72,6 +76,18 @@ export interface DashboardSource {
   now?: () => number;
   /** The time zone times are said in: the agent's own by default. */
   timeZone?: string;
+}
+
+/** What the Machines page changes, as `towerline machines` does: never a machine that may push. */
+export interface MachineChanges {
+  /** A code for a machine to join with, waiting for one that asks by name too: `listening` says where, if only now. */
+  add(): Promise<Adding & { listening?: string }>;
+  /** How the add of this `id` is: asked for by the page while it waits, which keeps the by-name wait open. */
+  joining(id: string): Joining;
+  /** What was typed for the `n`th machine that asks: whether it is its number; null refuses it. */
+  typed(id: string, n: number, number: string | null): boolean | undefined;
+  rename(from: string, to: string): Promise<void>;
+  remove(name: string): boolean;
 }
 
 export interface Dashboard {
@@ -194,6 +210,7 @@ const FONTS: Record<string, string> = {
 };
 
 const RUN = /^\/api\/runs\/([^/]+)$/;
+const MACHINE_CHANGE = /^\/api\/machines\/(add|rename|remove|joins\/[0-9a-f-]{36})$/;
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
 
 /** One request to the dashboard. Exported for its tests. */
@@ -203,11 +220,14 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return text(403, "not this address");
   const url = new URL(req.url);
   const settings = url.pathname === "/api/settings";
-  const changes = settings && req.method === "POST";
+  const machines = MACHINE_CHANGE.test(url.pathname);
+  const changes = (settings || machines) && req.method === "POST";
   if (req.method !== "GET" && req.method !== "HEAD" && !changes)
-    return text(405, "the dashboard only reads, but for its settings", undefined, {
-      allow: settings ? "GET, POST" : "GET",
+    return text(405, "the dashboard only reads, but for its settings and machines", undefined, {
+      allow: settings ? "GET, POST" : machines ? "POST" : "GET",
     });
+  // A change is never a page.
+  if (machines && !changes) return text(405, "a change is a POST", undefined, { allow: "POST" });
   const file = FILES[url.pathname];
   if (file !== undefined) return text(200, file[0], file[1]);
   const font = FONTS[url.pathname];
@@ -227,13 +247,13 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   if (changes) {
     // From this page alone: a browser says whose page asks, and another's hasn't the key either.
     if (req.headers.get("origin") !== `http://${host}`) return text(403, "not from this page");
-    return change(await req.text(), source, now);
+    return machines ? changeMachines(url.pathname, await req.text(), source) : change(await req.text(), source, now);
   }
   if (settings) return page(settingsOf(source, now));
   if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now));
   if (url.pathname === "/api/queue") return page(queue(url.searchParams, source, now));
   if (url.pathname === "/api/performance") return page(performance(url.searchParams, source, now));
-  if (url.pathname === "/api/machines") return page(machinesPage(source.machines(), now).text);
+  if (url.pathname === "/api/machines") return page(machinesOf(url.searchParams, source, now));
   if (url.pathname === "/api/signals") return page(signals(url.searchParams, source, now));
   const log = LOG.exec(url.pathname);
   if (log !== null) return logPart(source, decoded(log[1] as string), url.searchParams.get("from"));
@@ -466,6 +486,56 @@ function settingsOf(source: DashboardSource, now: number): string {
     return settingsPage(config, targets, local?.used ?? 0, network).text;
   } catch (error) {
     return wrongSettingsPage((error as Error).message).text;
+  }
+}
+
+/** The Machines page, with what its query asks for: the machine being added, one renamed or removed. */
+function machinesOf(query: URLSearchParams, source: DashboardSource, now: number): string {
+  const [id, rename, remove] = ["join", "rename", "remove"].map((name) => query.get(name) ?? undefined);
+  const changes = source.changeMachines;
+  // Asked for again and again while the page waits: the wait by name stays open while it is.
+  const joining = changes !== undefined && id !== undefined && UUID.test(id) ? changes.joining(id) : undefined;
+  return machinesPage(source.machines(), now, {
+    ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
+    ...(changes === undefined || rename === undefined ? {} : { rename }),
+    ...(changes === undefined || remove === undefined ? {} : { remove }),
+  }).text;
+}
+
+const UUID = /^[0-9a-f-]{36}$/;
+
+/** Changes the machines as the page asks: JSON, or why nothing changed, in words. */
+async function changeMachines(path: string, body: string, source: DashboardSource): Promise<Response> {
+  const changes = source.changeMachines;
+  if (changes === undefined) return text(404, "no such page");
+  let asked: Record<string, unknown>;
+  try {
+    asked = Object(JSON.parse(body === "" ? "{}" : body)) as Record<string, unknown>;
+  } catch {
+    return text(400, "a change is JSON");
+  }
+  const said = (value: unknown) => text(200, JSON.stringify(value), "application/json");
+  const what = (MACHINE_CHANGE.exec(path) as RegExpExecArray)[1] as string;
+  try {
+    // Never one that may push: that takes a terminal.
+    if (what === "add") return said(await changes.add());
+    if (what === "rename") {
+      const { from, to } = asked;
+      if (typeof from !== "string" || typeof to !== "string") return text(400, "`from` and `to` are names");
+      await changes.rename(from, to.trim());
+      return said({});
+    }
+    if (what === "remove") {
+      if (typeof asked.name !== "string") return text(400, "`name` is a machine's");
+      return changes.remove(asked.name) ? said({}) : text(404, `no machine is called \`${asked.name}\``);
+    }
+    const { n, number } = asked;
+    if (typeof n !== "number" || (number !== null && typeof number !== "string")) {
+      return text(400, "`n` is which machine, and `number` the text typed for it, or null");
+    }
+    return said({ right: changes.typed(what.slice("joins/".length), n, number) ?? null });
+  } catch (error) {
+    return text(409, (error as Error).message);
   }
 }
 

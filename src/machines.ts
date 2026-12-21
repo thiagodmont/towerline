@@ -217,6 +217,12 @@ export class Machines {
     return code;
   }
 
+  /** Until when the code of this `id` is good, while it is: none when it was used, or is unknown or old. */
+  until(id: string): number | undefined {
+    const its = [...this.#codes.values()].find((code) => code.id === id);
+    return its === undefined || its.joined !== undefined || its.until < this.#now() ? undefined : its.until;
+  }
+
   /** The machine that joined with the code of this `id`: none yet, or none any more. */
   joined(id: string): string | undefined {
     return [...this.#codes.values()].find((code) => code.id === id)?.joined;
@@ -435,16 +441,6 @@ export function viewOf(
   };
 }
 
-/** A role in two or three words. */
-export function roleName({ router, runner }: Role): string {
-  return router && runner ? "router and runner" : router ? "router" : "runner";
-}
-
-/** What a machine of the list is, in words: one whose pushes run on the router says so. */
-export function machineRole({ role, mayPush }: Pick<MachineView, "role" | "mayPush">): string {
-  return `${roleName(role)}${mayPush === true ? ", may push" : ""}`;
-}
-
 /** Whether version `a` is before `b`, by their numbers. */
 function before(a: string, b: string): boolean {
   const [x, y] = [a, b].map((v) => v.split(/[-+]/)[0]?.split(".").map(Number) ?? []) as [number[], number[]];
@@ -457,17 +453,6 @@ function doing({ running: [first, ...more] }: MachineView): string {
   return first === undefined ? "idle" : `${title(first)}${more.length === 0 ? "" : ` and ${more.length} more`}`;
 }
 
-/** What a machine does now, in words: a runner of another version than its router is given no job, and why is said. */
-export function machineNow(machine: MachineView, router: MachineView | undefined, now: number): string {
-  if (!machine.connected) {
-    return machine.seenAt === null ? "not connected" : `not connected, last seen ${ago(now - machine.seenAt)} ago`;
-  }
-  const does = doing(machine);
-  const theirs = router?.version ?? null;
-  if (machine === router || machine.version === null || theirs === null || machine.version === theirs) return does;
-  return `${does}; gets no job: upgrade ${olderOf(machine.version, theirs)}`;
-}
-
 /** Which of a runner and its router to upgrade, and to what: both have one version, or the runner gets no job. */
 export function olderOf(runner: string, router: string, it = "it"): string {
   return before(runner, router) ? `${it} to ${router}` : `the router to ${runner}`;
@@ -478,8 +463,8 @@ export function atOnce(slots: number): string {
   return slots === 0 ? "no job (its `slots` are 0)" : `${slots} job${slots === 1 ? "" : "s"} at a time`;
 }
 
-/** How a machine is, and what it does now or what it needs, for the table. */
-function machineStatus(machine: MachineView, router: MachineView | undefined, now: number): [string, string] {
+/** How a machine is, and what it does now or what it needs, for the table and the dashboard's page. */
+export function machineStatus(machine: MachineView, router: MachineView | undefined, now: number): [string, string] {
   const { connected, seenAt, mayPush, here } = machine;
   const pushes = mayPush === true ? ", may push" : "";
   const is = machine === router ? "router" : here ? "runner" : "connected";

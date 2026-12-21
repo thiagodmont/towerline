@@ -15,6 +15,9 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Machines have names you choose.** `towerline machines rename phone pixel` works while it runs jobs, and for this machine
   too. Until you choose, a name is short and leaves out your user name (`macbook-pro`), since it is on your commits'
   statuses: this machine's may change with this version. A job that ran keeps the name it ran under.
+- **Add, approve, rename and remove machines on the dashboard.** The Machines page shows the code to run on the other
+  machine, and waits for it. One that joins by name asks there: you type the number it shows. A machine that may push is
+  still added in a terminal.
 - **`towerline machines` is easier to read**: how each machine is, and what it does or needs. Its system and version are in
   `--json`, which is as it was.
 - **`towerline machines remove --all`** cuts off every machine and makes a new certificate.

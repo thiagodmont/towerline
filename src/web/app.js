@@ -1,7 +1,9 @@
 // The dashboard's page: it asks the agent for each view as HTML (made and escaped there, src/pages.ts) and puts it
 // in place, again every few seconds; a run's log it follows on its own. The key comes once in the address, after
 // `#` (or a ticket for it, good once: what `towerline dashboard` opens), and is kept by the browser for this address
-// only: it goes in a header, never in an address. It only reads, but for the settings, which it sends when one is saved.
+// only: it goes in a header, never in an address. It only reads, but for the settings, which it sends when one is saved,
+// and the machines: it adds one, sends the number typed for one that asks by name, renames and removes them. The code
+// that adds a machine is only in this page's memory: never kept, nor in an address.
 "use strict";
 
 const KEY = "towerline-key";
@@ -16,6 +18,8 @@ const PAGES = {
   "/settings": "settings",
 };
 const LOG_MS = 1000;
+/** How often the Machines page asks while it waits for a machine: the wait by name stays open only while it asks. */
+const JOIN_MS = 1000;
 
 const view = document.getElementById("view");
 const main = document.querySelector("main");
@@ -100,10 +104,15 @@ function putSettings(body) {
   let all = true;
   for (const part of parts) {
     const typing = part.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
-    if (part.matches("form") && (changing(part) || typing)) all = false;
-    else part.replaceWith(next.content.querySelector(`[data-part="${part.dataset.part}"]`) ?? part);
+    const after = next.content.querySelector(`[data-part="${part.dataset.part}"]`);
+    // The same form still, for the same machine: one that asks after another is another's.
+    const same =
+      after?.matches("form") && after.dataset.n === part.dataset.n && after.dataset.from === part.dataset.from;
+    if (part.matches("form") && (changing(part) || typing) && same) all = false;
+    else part.replaceWith(after ?? part);
   }
   again()?.focus({ preventScroll: true });
+  showCode();
   return all;
 }
 
@@ -130,6 +139,7 @@ function put(body, refreshing) {
     view.innerHTML = body;
     replacing = false;
   }
+  showCode();
   for (const el of view.querySelectorAll("details")) if (open.has(el.dataset.key)) el.open = true;
   for (const el of view.querySelectorAll("button[data-push]")) {
     const choice = chosen.get(el.dataset.push);
@@ -185,7 +195,7 @@ async function show(force = false) {
     unanswered();
   }
   follow(run === null ? null : run[1]);
-  refresh = setTimeout(show, REFRESH_MS);
+  refresh = setTimeout(show, page === "machines" && /(^|&)join=/.test(query) ? JOIN_MS : REFRESH_MS);
 }
 
 /** Words alone in the view: there is no page to show. */
@@ -420,6 +430,7 @@ view.addEventListener("change", (event) => {
 view.addEventListener("submit", (event) => {
   event.preventDefault();
   if (event.target.matches("form[data-setting]")) save(event.target);
+  else if (event.target.matches("form[data-machines]")) changeMachines(event.target, event.submitter);
   else filter(event.target);
 });
 view.addEventListener("keydown", (event) => {
@@ -428,6 +439,104 @@ view.addEventListener("keydown", (event) => {
     return;
   event.preventDefault();
   filter(event.target.form);
+});
+
+/** The code of the machine being added: only the page that asked has it, for as long as it is open. */
+let joinCode;
+
+/** Puts the code in its place on the Machines page, when this page has it. */
+function showCode() {
+  const el = document.getElementById("join-code");
+  if (el === null) return;
+  const mine = joinCode?.id === el.dataset.id;
+  el.querySelector("pre").textContent = mine
+    ? `towerline join ${joinCode.code}`
+    : "Only the page that added it shows its code: close this, and add the machine again.";
+  el.querySelector("[data-copy]").hidden = !mine;
+}
+
+/** Asks the agent to change its machines: what it answered, or why it changed nothing, said in `said`. */
+async function change(path, body, said) {
+  saves++;
+  try {
+    const res = await fetch(`/api/machines/${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${localStorage.getItem(KEY) ?? ""}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+    const text = await res.text();
+    if (res.ok) return JSON.parse(text);
+    said?.replaceChildren(...quoted(`${text}.`));
+    said?.classList.add("refused");
+  } catch {
+    said?.replaceChildren("The agent didn't answer: try again.");
+    said?.classList.add("refused");
+  } finally {
+    saves++;
+  }
+  return undefined;
+}
+
+/** Adds a machine: its code is kept here, and the page waits for it. */
+async function addMachine() {
+  const added = await change("add", {}, document.getElementById("machines-said"));
+  if (added === undefined) return;
+  joinCode = { id: added.id, code: added.code };
+  location.hash = `/machines?join=${added.id}`;
+}
+
+/** Sends what a form of the Machines page asks: the number typed, or refused; a new name; a machine removed. */
+async function changeMachines(form, submitter) {
+  if (form.dataset.saving === "1") return;
+  form.dataset.saving = "1";
+  const { hash } = location;
+  const said = form.querySelector(".said");
+  said.replaceChildren();
+  said.classList.remove("refused");
+  try {
+    const what = form.dataset.machines;
+    if (what === "number") {
+      const number = submitter?.name === "refuse" ? null : form.elements.number.value;
+      const answer = await change(`joins/${form.dataset.id}`, { n: Number(form.dataset.n), number }, said);
+      if (answer === undefined) return;
+      if (answer.right === false) {
+        said.replaceChildren(
+          ...quoted(
+            "That isn't its number. Look again at the new machine. If you typed what it shows, another machine is in between: refuse it.",
+          ),
+        );
+        said.classList.add("refused");
+        form.elements.number.select();
+        return;
+      }
+      await show(true);
+      return;
+    }
+    const done =
+      what === "rename"
+        ? await change("rename", { from: form.dataset.from, to: form.elements.name.value }, said)
+        : await change("remove", { name: form.dataset.name }, said);
+    if (done !== undefined) location.hash = "/machines";
+  } finally {
+    delete form.dataset.saving;
+    // A refresh asked for meanwhile was dropped: the page asks again, or a wait by name would end unseen.
+    if (location.hash === hash) show();
+  }
+}
+
+view.addEventListener("click", (event) => {
+  if (event.target.closest("[data-machines='add']") !== null) addMachine();
+  const copy = event.target.closest("[data-copy]");
+  if (copy === null || joinCode === undefined) return;
+  navigator.clipboard.writeText(`towerline join ${joinCode.code}`).then(
+    () => {
+      copy.textContent = "Copied";
+    },
+    () => {
+      copy.textContent = "Select it";
+    },
+  );
 });
 
 /** Follows a run's log: its end first, then what it adds, until the run ended and all of it is shown. */
