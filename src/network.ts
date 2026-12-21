@@ -123,6 +123,8 @@ export class Network {
   /** Looks, while it listens, for an address of its own that is gone: one it listened on doesn't say so. */
   #watch: ReturnType<typeof setInterval> | undefined;
   #began = false;
+  /** Where it was told to listen while its gateway wasn't known: its home once it is, while it listens there still. */
+  #unheard: string | undefined;
   /** `router` has the address it was last found at (`Link`). */
   #link: { link: Link; worker: RunnerWork; router: RouterFile } | undefined;
   /** The routers it is leaving: what ran for them is being stopped, and said so. */
@@ -368,10 +370,13 @@ export class Network {
     // Its home network not known yet (its gateway wasn't, as it began to listen): perhaps it is now.
     const known = readHome(this.#p.home) !== undefined;
     for (const [address, server] of this.#servers) {
-      if (!this.#gone(hostPort(address).host)) {
-        if (!known) void this.#heard(hostPort(address).host, false);
+      const { host } = hostPort(address);
+      if (!this.#gone(host)) {
+        if (!known || this.#unheard === host) void this.#heard(host, this.#unheard === host);
         continue;
       }
+      // Gone, perhaps to another network: what it was told counted for this one.
+      if (this.#unheard === host) this.#unheard = undefined;
       this.#servers.delete(address);
       void server.stop();
       this.#couldnt(address, GONE);
@@ -388,7 +393,11 @@ export class Network {
       // Only the address it has on its network, as it found it, and not one of another card's.
       if ((await this.#addresses())[0] !== host) return;
       const gateway = await this.#gateway();
-      if (gateway === undefined) return;
+      if (gateway === undefined) {
+        if (chosen && turn === this.#turn) this.#unheard = host;
+        return;
+      }
+      if (this.#unheard === host) this.#unheard = undefined;
       const home = readHome(this.#p.home);
       if (home?.address === host && home.gateway === gateway) return;
       // Another network that gave it the same address (a café's) isn't its home: only one it chose to listen on.
@@ -457,6 +466,7 @@ export class Network {
     this.#answers?.close();
     this.#answers = undefined;
     this.#told = [];
+    this.#unheard = undefined;
     clearInterval(this.#watch);
     this.#watch = undefined;
     for (const { again } of this.#failed.values()) clearTimeout(again);
