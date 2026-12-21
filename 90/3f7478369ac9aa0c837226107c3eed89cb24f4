@@ -1,0 +1,69 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_59422f7ce63e6c 5-14
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_0996e35e20a57a 1006,1020-1021,1085-1086,1091-1120
+docs/samples/machines.json
+  s_41ec7ef0ede7ac::t_14386137c2ff94 16-17,31-32,46-47
+site/content/docs/reference/cli.mdx
+  s_41ec7ef0ede7ac::t_bd52110c49c0d5 274-276,284-285
+site/content/docs/reference/config-json.mdx
+  s_41ec7ef0ede7ac::t_3dc842da618480 145
+site/content/docs/reference/json-output.mdx
+  s_41ec7ef0ede7ac::t_9cebfa0fd8c8a4 875,893-894,908-909,923-924
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_5665d7aa420f66 140,145-176,182
+src/agent.ts
+  s_41ec7ef0ede7ac::t_236918b75a6da2 33,310,315,408,421,509,511-512,517,523-530,552,693,710-717,724-732,740,746-748,753-755,779,782,784,822-833
+src/cli.ts
+  s_41ec7ef0ede7ac::t_80ec616740600f 88-92
+src/client.ts
+  s_41ec7ef0ede7ac::t_3480b4e6c4361d 36-46
+src/commands.ts
+  s_41ec7ef0ede7ac::t_089433fd6b0fe5 3,7-16,21-22,451,461-463,467-472,480,490,497-507,509,511-515,532-533,547-591,604,613-614
+src/jobs.ts
+  s_41ec7ef0ede7ac::t_2326215ddd7a6a 5,606,1175,1209,1243-1255,1257,1260
+src/machine.ts
+  s_41ec7ef0ede7ac::t_c0de890177e357 9,11,123-124,196,200-216,225-229,232,289,414-445,541-557
+src/machines.ts
+  s_41ec7ef0ede7ac::t_7bc45d993094bf 7,47-48,149-150,180-187,211,219,268-275,305-319,399,407,453-456,472,487,499-505,534-540,544-545,549-550,552
+src/model.ts
+  s_41ec7ef0ede7ac::t_856dd1bcf5eaf6 169,179,209-212
+src/network.ts
+  s_41ec7ef0ede7ac::t_8fe25536561c92 21,24,46-52,71-72,100,104,147-148,150,232,340-342,581,590-592,599,671,684-706
+src/queue.ts
+  s_41ec7ef0ede7ac::t_95376fc81f1fbc 229-233,235-238,242,266-273
+src/repositories.ts
+  s_41ec7ef0ede7ac::t_b0a442d9229357 1-114
+src/runners.ts
+  s_41ec7ef0ede7ac::t_aa59f5fa0676b5 53-56,101,105,200-202,221
+src/store.ts
+  s_41ec7ef0ede7ac::t_717fbd87bf0a05 266-272
+test/dashboard.test.ts
+  s_41ec7ef0ede7ac::t_e915c8553aad48 240,277
+test/machine.test.ts
+  s_41ec7ef0ede7ac::t_68618047a879f7 344-440,1091-1198
+test/network.test.ts
+  s_41ec7ef0ede7ac::t_cf3b8a7214f467 269-286,312-347,355-358,376-377,381,885,964,1366-1374,1379,1522-1550
+test/pushes.test.ts
+  s_41ec7ef0ede7ac::t_3b2d3604f7572e 418-439
+test/repositories.test.ts
+  s_41ec7ef0ede7ac::t_a147d20df7864f 1-128
+test/strangers.test.ts
+  s_41ec7ef0ede7ac::t_aab1555baa1239 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "903f7478369ac9aa0c837226107c3eed89cb24f4",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
