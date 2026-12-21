@@ -12,11 +12,13 @@ import { type Code, codeText, MOST_ADDRESSES, parseCode } from "../src/code.ts";
 import { machines } from "../src/commands.ts";
 import { changeConfig, readConfig } from "../src/config.ts";
 import { configView, joinedText, joining } from "../src/configure.ts";
-import { join as joinRouter, Link, reach, readRouter, routerSide } from "../src/link.ts";
+import { readHome, writeHome } from "../src/home.ts";
+import { join as joinRouter, Link, type RouterFile, reach, readRouter, routerSide } from "../src/link.ts";
 import {
   type About,
   CODE_MS,
   CONNECTED_MS,
+  keyHash,
   Machines,
   type MachinesView,
   machineName,
@@ -844,6 +846,163 @@ describe("a runner that leaves its router", () => {
   });
 });
 
+describe("a router whose address changed", () => {
+  it("is found again by its runner on its networks, trusted by its certificate alone, and kept", async () => {
+    const { address, line } = await router();
+    const kept = await joinWith(line);
+    const dead = `https://127.0.0.1:${await freePort()}`;
+    const asked: [string, readonly number[]][] = [];
+    const keeps: RouterFile[] = [];
+    const said: string[] = [];
+    const its = { ...kept, address: dead, addresses: [dead] };
+    // The first answer leads to another machine, which isn't taken.
+    const other = Bun.serve({ hostname: "127.0.0.1", port: 0, tls: makeCertificate(), fetch: () => new Response() });
+    let answers = [`127.0.0.1:${other.port}`];
+    const link = new Link({
+      router: its,
+      about: () => about,
+      say: (text) => said.push(text),
+      work: { ask: () => ({ free: 1, jobs: [] }), take: () => {} },
+      find: async (hash, ports) => {
+        asked.push([hash, ports]);
+        const found = answers;
+        answers = [address];
+        return found;
+      },
+      kept: (router) => keeps.push(structuredClone(router)),
+      retryMs: 10,
+    });
+    try {
+      await until("it to connect", () => link.state.connected);
+      expect(asked[0]).toEqual([keyHash(kept.key), [Number(dead.split(":").at(-1))]]);
+      expect(said).toContain(`found the router again at https://${address}`);
+      // Kept, and then told by the router where it is: its address first, the one that is gone after.
+      expect(keeps[0]?.addresses).toEqual([`https://${address}`, dead]);
+      expect(its.addresses).toEqual([`https://${address}`, dead]);
+      expect(said.join()).not.toContain(String(other.port));
+    } finally {
+      await link.stop();
+      await other.stop(true);
+    }
+  });
+
+  it("listens at its new home address only behind the same gateway, as `config set listen` would", async () => {
+    const p = paths(home("mac"));
+    mkdirSync(p.dir, { recursive: true });
+    const port = await freePort();
+    const said: string[] = [];
+    const follows: string[] = [];
+    let gateway: string | undefined = "a".repeat(64);
+    const goneHosts = new Set<string>();
+    const network = (addresses: string[], listenAgainMs = 60_000) =>
+      new Network({
+        paths: p,
+        name: "mac",
+        about: () => about,
+        say: (text) => said.push(text),
+        work: {
+          next: async () => undefined,
+          report: () => ({}) as never,
+          bundle: () => undefined,
+          removed: () => {},
+          renamed: () => {},
+        },
+        free: () => 1,
+        push: () => false,
+        worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} }),
+        addresses: async () => addresses,
+        gateway: async () => gateway,
+        follow: async (listen) => {
+          follows.push(listen);
+        },
+        gone: (host) => goneHosts.has(host),
+        listenAgainMs,
+      });
+    // At home: it knows its network by its gateway, and keeps only a hash of it.
+    const atHome = network(["127.0.0.1", "100.64.1.2"]);
+    await atHome.follow({ listen: `127.0.0.1:${port}` });
+    await until("its home to be kept", () => readHome(p.home));
+    expect(readHome(p.home)).toEqual({ address: "127.0.0.1", gateway: "a".repeat(64) });
+    await atHome.stop();
+    // Another network that gave it the same address isn't its home, unless it is told to listen there.
+    gateway = "b".repeat(64);
+    const cafe = network(["127.0.0.1"], 50);
+    await cafe.follow({ listen: `127.0.0.1:${port}` });
+    await Bun.sleep(100);
+    expect(readHome(p.home)?.gateway).toBe("a".repeat(64));
+    const chosen = `127.0.0.1:${await freePort()}`;
+    await cafe.follow({ listen: chosen });
+    await until("it to be its home", () => readHome(p.home)?.gateway === "b".repeat(64));
+    // Told once: listening there again later, on yet another network, doesn't make that one its home.
+    gateway = "c".repeat(64);
+    const listened = () => said.filter((line) => line === `listening on ${chosen} for other machines`).length;
+    goneHosts.add("127.0.0.1");
+    await until("it to let it go", () => said.some((line) => line.startsWith(`can't listen on ${chosen}`)));
+    goneHosts.delete("127.0.0.1");
+    await until("it to listen there again", () => listened() === 2);
+    await Bun.sleep(50);
+    expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
+    // Nor when it was told while its gateway couldn't be found.
+    gateway = undefined;
+    await cafe.follow({ listen: `127.0.0.1:${port}` });
+    await until("it to listen", () => said.at(-1) === `listening on 127.0.0.1:${port} for other machines`);
+    gateway = "d".repeat(64);
+    const before = said.length;
+    goneHosts.add("127.0.0.1");
+    await until("it to let it go", () => said.slice(before).some((line) => line.startsWith("can't listen")));
+    goneHosts.delete("127.0.0.1");
+    await until("it to listen there again", () => said.slice(before).some((line) => line.startsWith("listening")));
+    await Bun.sleep(50);
+    expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
+    // Nor when it listens again for another reason: all its machines removed.
+    gateway = "e".repeat(64);
+    const again = said.length;
+    await cafe.removeAll();
+    await until("it to listen there again", () => said.slice(again).some((line) => line.startsWith("listening")));
+    await Bun.sleep(50);
+    expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
+    await cafe.stop();
+    gateway = "a".repeat(64);
+    writeHome(p.home, { address: "127.0.0.1", gateway });
+    // Its address goes while it listens there: it sees so, lets it go, and listens at its new one.
+    const addresses = ["127.0.0.1"];
+    const moving = network(addresses, 50);
+    await moving.follow({ listen: `127.0.0.1:${port}` });
+    await until("it to listen", () => said.at(-1) === `listening on 127.0.0.1:${port} for other machines`);
+    goneHosts.add("127.0.0.1");
+    addresses[0] = "192.0.2.80";
+    await until("it to follow", () => follows.length === 1);
+    expect(follows).toEqual([`192.0.2.80:${port}`]);
+    expect(said.join("\n")).toContain(`can't listen on 127.0.0.1:${port} for other machines: this machine doesn't`);
+    await moving.stop();
+    follows.length = 0;
+    // Its address there is gone: on the same network it follows, elsewhere it doesn't, nor for one it didn't find.
+    const gone = "192.0.2.77";
+    goneHosts.add(gone);
+    writeHome(p.home, { address: gone, gateway: "a".repeat(64) });
+    const tries = async (addresses: string[], listen: string) => {
+      const one = network(addresses);
+      await one.follow({ listen });
+      await Bun.sleep(100);
+      await one.stop();
+    };
+    await tries(["100.64.1.2", "192.0.2.78"], `${gone}:${port},100.64.1.2:${port}`);
+    expect(follows).toEqual([`192.0.2.78:${port},100.64.1.2:${port}`]);
+    expect(said).toContain(
+      `this machine's address at home is 192.0.2.78 now, on the same network: it listens there instead of ${gone}`,
+    );
+    gateway = "b".repeat(64);
+    await tries(["192.0.2.78"], `${gone}:${port}`);
+    gateway = undefined;
+    await tries(["192.0.2.78"], `${gone}:${port}`);
+    gateway = "a".repeat(64);
+    await tries(["192.0.2.78"], `192.0.2.79:${port}`);
+    await tries([], `${gone}:${port}`);
+    await tries(["192.0.2.78"], `${gone}:${port},192.0.2.78:${port}`);
+    expect(follows).toHaveLength(1);
+  });
+});
+
 describe("a router's address", () => {
   it("isn't needed for the rest: one taken is said, and tried again", async () => {
     const taken = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
@@ -1242,7 +1401,7 @@ describe("towerline machines", () => {
       await until("it to connect", async () => (await list("other")).machines[0]?.connected);
       chmodSync(home("other"), 0o500);
       await towerline("mac", "machines", "rename", "phone", "pixel");
-      await until("it to be said", () => said.some((text) => text.includes("couldn't keep that name")));
+      await until("it to be said", () => said.some((text) => text.includes("couldn't keep what the router said")));
     } finally {
       chmodSync(home("other"), 0o700);
       console.error = errors;

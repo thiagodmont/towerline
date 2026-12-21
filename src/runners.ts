@@ -51,6 +51,8 @@ export function serveRunners(options: {
   push: (name: string, push: Push) => boolean;
   /** The router itself. */
   router: () => RouterSays;
+  /** Where it may be reached now, told to each runner as it asks: one that comes back to none finds it so. */
+  addresses?: () => readonly string[];
   /** The agent's log: who joined. Never a code or a key. */
   say: (line: string) => void;
   /** Who was refused: for all the addresses the router listens on together. */
@@ -211,6 +213,7 @@ export function serveRunners(options: {
       return says(200, {
         name,
         router: router(),
+        addresses: options.addresses?.() ?? [],
         mayPush: machines.mayPush(name),
         ...(job === undefined ? {} : { job }),
       });

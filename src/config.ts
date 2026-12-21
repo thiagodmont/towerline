@@ -1,5 +1,5 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { addressesOf, isHost } from "./address.ts";
+import { addressesOf, isAddress } from "./address.ts";
 import { ownFolder, type Paths } from "./paths.ts";
 import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE, MACHINE_NAME } from "./routing.ts";
 
@@ -94,12 +94,6 @@ function checked(value: unknown, p: Paths): Config {
     throw new Error(`\`${p.config}\`: \`slots\` is a whole number, 0 or more`);
   }
   return { slots, slotsFrom: p.config, ...named };
-}
-
-/** Whether an address is a host and a port. */
-function isAddress(value: string): boolean {
-  const [, host = "", port] = /^(.+):([0-9]{1,5})$/.exec(value) ?? [];
-  return isHost(host) && Number(port) >= 1 && Number(port) <= 65_535;
 }
 
 /** What is wrong with `listen` and `router`, or with one beside another setting, or nothing. */

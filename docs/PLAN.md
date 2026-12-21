@@ -899,11 +899,11 @@ when it has room, and the question waits there until there is one.
    Off by default. With no address given, there are two at most (TOW-49): the one the system sends from, so not a virtual
    machine's beside it, and a VPN's only when there is no other (TOW-50); and Tailscale's, when it runs. That one is known
    by its interface, which has an IPv6 address in Tailscale's own range too, since some internet providers give addresses
-   like its IPv4 ones. They are kept as found, never followed: this machine doesn't start listening on a café's Wi-Fi by itself.
+   like its IPv4 ones. This machine never starts listening on a café's Wi-Fi by itself.
    `listen` has them all, with commas, so what it listens on is always seen in the settings; a router from before doesn't
    start listening on Tailscale with an upgrade. `0.0.0.0` is every network the machine is on, and is only ever the user's own choice. A router with `listen` has the
    `machine` target. An address the machine doesn't have now (another Wi-Fi) is said and tried again; the agent serves
-   everything else meanwhile. Finding a router whose address changed is TOW-49.
+   everything else meanwhile. When its home address changed, it is found again (› Finding the router again).
 2. **The router makes a code**: `towerline machines add` prints one command for the other machine. The code (`tl_…`, one
    word) holds each address, the whole fingerprint of the router's certificate, a secret of 128 random bits that works
    once, for 15 minutes, and a checksum: one cut or mistyped is known before anything is asked of the network. A machine
@@ -918,6 +918,31 @@ when it has room, and the question waits there until there is one.
    one that may still join, or the router's own. A name that isn't one doesn't use the code.
 
 The code may stay in a shell's history: once used, or after 15 minutes, it opens nothing.
+
+#### Finding the router again
+
+A router's address at home changes when the Wi-Fi router gives it another (TOW-49). Its runners, which come back to
+none of the addresses they know, must find it again, and it must listen at the new one, never on someone else's network.
+
+- **The router follows its own home address only on the same network.** As it listens at the address it found there,
+  it keeps a hash of the hardware address of its gateway, in `home.json` (`home.ts`; from `route` and `arp` on macOS,
+  `/proc/net` on Linux). Its home is the network where it first listened there, or was last told to: another that gives it the same
+  address (a café's) doesn't take its place. It looks every 30 seconds whether an address it listens on is gone (one it
+  listened on doesn't say so). When that address is gone and it has another behind the same gateway, it changes `listen` as
+  `config set listen` would, and says so. Behind another (a café) or none it doesn't: it is reached over Tailscale.
+  Never an address it didn't find (one typed for another card), `0.0.0.0`, a name or Tailscale's. The hash tells which
+  network this is and proves nothing: one that copies the gateway's hardware address gets a router that listens there,
+  which still needs a code or a key. Android keeps both from its programs, so a phone never follows.
+- **It tells its runners where it is** in each answer (`/next`, `addresses`): they keep those first, with the ones they
+  had after, 8 at most, in `router.json`. That is the router's word, over its certificate.
+- **A runner that reaches none asks its networks** (`find.ts`), at each one's broadcast address, on the router's ports: a
+  random part and a proof made with the hash of its key, which the router keeps. It says neither the router nor the
+  runner, so a phone says nothing it can be followed by on another network. Only a router that has that key's hash
+  answers, with its port and a proof of its own. An answer is a hint all the same: the runner connects only where the
+  router's certificate is (`reach`), and sends its key only then. At most 4 answers are tried, as often as it tries again.
+- **The router hears these questions only on its home networks**, bound to their broadcast address (tried: macOS and
+  Linux give it a broadcast sent there, and nothing sent to the machine alone), only from a machine on that network, and
+  only while it listens there.
 
 #### Joining by name
 
@@ -962,6 +987,7 @@ its runners, so one must never join a router that isn't its owner's.
 | One who listens, or changes what goes by    | TLS 1.3 only                                                                                       |
 | One in between as a machine joins by name   | A number made of the certificate each saw, typed on the router, then a yes on the new machine      |
 | Another site's page in the router's browser | The dashboard's key, and its own `Origin` on each change: adding, renaming, removing               |
+| One that answers for the router elsewhere   | A runner trusts its certificate alone; and the router follows its address only behind its gateway  |
 | A false router, or one in between           | The certificate, checked by its fingerprint before anything is sent                                |
 | One who finds the address and wants in      | A code of 128 random bits, that works once, for 15 minutes, kept as a hash and in memory alone     |
 | One who sends much, or tries often          | With no key and no good code, nothing it sends is read past its headers                            |

@@ -1160,6 +1160,7 @@ ${
     ? html`<p class="or"><b>Or, on the same network, with no code:</b> <code>towerline join ${view.machines.find((m) => m.here)?.name ?? ""}</code></p>`
     : html`<p class="or quiet">No machine may join by name now (it works while this page is seen, for three machines at most). The code still works.</p>`
 }
+<p class="quiet" id="join-listening" hidden></p>
 <p class="holding"><span class="pulse" aria-hidden="true"></span><b>Waiting for it…</b> <span class="quiet">The code works once, for ${duration(
     Math.max(0, until - now),
   )} more.</span></p>

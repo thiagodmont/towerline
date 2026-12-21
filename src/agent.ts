@@ -90,6 +90,8 @@ export interface AgentOptions {
   network?: {
     name?: string;
     addresses?: () => Promise<string[]>;
+    /** Which network it is on (`gatewayOf`). */
+    gateway?: () => Promise<string | undefined>;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
@@ -341,6 +343,8 @@ export function startAgent({
           ...workerTimes,
         }),
       addresses,
+      // Its home address changed on the same network: as `config set listen` with the new one.
+      follow: (listen) => configure({ listen }),
       ...networkTimes,
     });
     clearRuns(p.runs, say);

@@ -155,6 +155,8 @@ export const CONNECTED_MS = 60_000;
 const KEEP_SEEN_MS = 60_000;
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+/** What a router keeps of a runner's key, and what both prove they have when the runner looks for it again. */
+export const keyHash = hash;
 /** 128 random bits, in hex. */
 const secret = () => randomBytes(16).toString("hex");
 
@@ -269,6 +271,11 @@ export class Machines {
   of(key: string): string | undefined {
     const given = Buffer.from(hash(key));
     return this.#kept.find((m) => timingSafeEqual(Buffer.from(m.key), given))?.name;
+  }
+
+  /** The hashes of every machine's key: for the proofs of one that looks for this router again (`find.ts`). */
+  keyHashes(): string[] {
+    return this.#kept.map((m) => m.key);
   }
 
   /** Whether a machine's pushes run here. */
