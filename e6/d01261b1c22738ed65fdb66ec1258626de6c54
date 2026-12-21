@@ -1,0 +1,21 @@
+src/system.ts
+  s_41ec7ef0ede7ac::t_1b82732d5a2e5a 169,246
+test/system.test.ts
+  s_41ec7ef0ede7ac::t_4d9d4cd4d63141 249,253,261,263
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e6d01261b1c22738ed65fdb66ec1258626de6c54",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
