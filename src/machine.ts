@@ -85,7 +85,8 @@ export function parseAsk(body: Record<string, unknown>): Ask | string {
   const { free, jobs } = body;
   if (!Number.isSafeInteger(free)) return "`free` is a whole number";
   if (!Array.isArray(jobs) || !jobs.every((id) => typeof id === "string")) return "`jobs` is a list of jobs' ids";
-  return { free: free as number, jobs };
+  // A job named twice is one: a runner's jobs count against the slots it says are free.
+  return { free: free as number, jobs: [...new Set(jobs)] };
 }
 
 /** A runner's report, checked, or what is wrong with it. */
