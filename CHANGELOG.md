@@ -2,6 +2,12 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **The connection between your machines is stricter.** Only TLS 1.3 is spoken. A machine with no key can only try to join,
+  with a small request and a few times a minute, and holds up none that has one. The agent's log says who joined, was
+  refused or was removed, and from where, never a code or a key.
+
 ## 0.21.0
 
 The dashboard shows all your machines as one target, as `towerline ls` and the menu bar do.

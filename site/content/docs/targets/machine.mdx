@@ -138,9 +138,11 @@ A job runs as the user who runs the runner's agent, and can read what that user 
 
 ## How the connection is protected
 
-- **TLS only.** The router makes its own certificate. The line carries its fingerprint, and the runner sends nothing to a machine that shows another one.
+- **TLS 1.3 only.** The router makes its own certificate. The line carries its fingerprint, and the runner sends nothing to a machine that shows another one.
 - **A key per runner**, kept by the router only as a hash. `towerline machines remove phone` ends that key alone, and what the phone ran is `lost`.
 - **A key does little**: it asks for a job, reads the commit of a job it was given, and reports on that job. It can't queue or cancel jobs, or read the history or other jobs' logs.
+- **Without a key, a machine can only try to join**, with a small request and a few times a minute. A code has 128 random bits, works once, and for 15 minutes. Since 0.22.0.
+- **The agent's log says who joined, was refused or was removed**, and from which address, never a code or a key. Since 0.22.0.
 
 ## While a job runs
 

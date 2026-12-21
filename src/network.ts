@@ -207,6 +207,7 @@ export class Network {
         work: this.#work,
         push: this.#push,
         router: () => ({ name: this.#name, about: this.#about() }),
+        say: this.#say,
         ...(holdMs === undefined ? {} : { holdMs }),
       });
       this.#listenWhy = undefined;
@@ -304,6 +305,7 @@ export class Network {
       throw new Error(`can't listen on ${listen} now: ${this.#listenWhy}`);
     }
     const { code, until } = this.#machines.code(name, mayPush);
+    this.#say(`${name} may join within 15 minutes${mayPush ? ", and push here" : ""}`);
     return { line: lineOf(`https://${reach}:${port}`, this.#certificate.fingerprint, code), until };
   }
 
@@ -312,6 +314,7 @@ export class Network {
     const known = this.machines().find((m) => m.name.toLowerCase() === name.toLowerCase());
     const removed = this.#machines?.remove(name) === true;
     if (known !== undefined) this.#work.removed(known.name);
+    if (removed) this.#say(`${known?.name ?? name} was removed: its key opens nothing more`);
     return removed;
   }
 

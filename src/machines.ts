@@ -60,6 +60,9 @@ export function machineName(host: string): string {
   return name === "" ? "this-machine" : name;
 }
 
+/** The most slots a machine is taken to have: one that says more has these. */
+export const MOST_SLOTS = 1000;
+
 /** How many running jobs a machine says, at most. */
 export const MOST_RUNNING = 20;
 
@@ -92,7 +95,8 @@ export function parseAbout(value: unknown): About | string {
   };
   if (!Array.isArray(running) || !running.every(named))
     return "`running` is a list of jobs, each with a `project` and a `name`";
-  return { version, system, arch, slots, used, running: runningJobs(running) };
+  const most = (n: number) => Math.min(n, MOST_SLOTS);
+  return { version, system, arch, slots: most(slots), used: most(used), running: runningJobs(running) };
 }
 
 /** A machine the router knows, as it keeps it: its key only as a hash. */

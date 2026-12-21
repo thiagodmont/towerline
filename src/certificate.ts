@@ -13,6 +13,12 @@ export interface Certificate {
   fingerprint: string;
 }
 
+/**
+ * TLS 1.3 and nothing older, as Bun's servers and `fetch` take it (its number; Bun's types leave it out): both ends are
+ * Towerline's.
+ */
+export const TLS_1_3 = { minVersion: 0x0304 };
+
 /** A DER value: its tag, its length, its content. */
 function der(tag: number, ...parts: Uint8Array[]): Buffer {
   const body = Buffer.concat(parts);
