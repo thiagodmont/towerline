@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
+import { ByName } from "../src/byname.ts";
 import { type Certificate, makeCertificate } from "../src/certificate.ts";
 import { type About, CODE_MS, Machines, MOST_SLOTS, parseAbout } from "../src/machines.ts";
 import { RUNNER_API, type RunnersServer, serveRunners } from "../src/runners.ts";
@@ -76,6 +77,8 @@ describe("the runners' server", () => {
       router: () => ({ name: "mac", about }),
       say: (line) => said.push(line),
       strangers: new Strangers((line) => said.push(line)),
+      byName: new ByName(() => certificate.fingerprint),
+      codeFor: async () => undefined,
       holdMs: 50,
       joinMs,
     });

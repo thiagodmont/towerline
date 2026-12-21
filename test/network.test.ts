@@ -304,6 +304,22 @@ describe("the code that joins a machine", () => {
     expect(usual.length).toBeLessThan(100);
   });
 
+  it("tells nothing of its secret in its end but a checksum, which might be given alone and taken for a name", () => {
+    const usual = { ...its, addresses: its.addresses.slice(0, 1) };
+    const [one, two] = [its.secret, "f".repeat(32)].map((secret) => codeText({ ...usual, secret })) as [string, string];
+    // All after the secret's own letters is the same number for any secret, but for the checksum's 4 bytes.
+    const letters = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    const rest = (text: string) =>
+      [...text.slice("tl_".length + 24)].reduce((all, letter) => all * 58n + BigInt(letters.indexOf(letter)), 0n) >>
+      32n;
+    expect(one.length - "tl_".length - 24).toBeGreaterThan(32);
+    expect(rest(one)).toBe(rest(two));
+    expect(one.slice(0, 27)).not.toBe(two.slice(0, 27));
+    // Whatever the secret, the first part has as many letters.
+    for (const secret of ["0".repeat(32), "f".repeat(32)])
+      expect(parseCode(codeText({ ...its, secret }))).toEqual({ ...its, secret });
+  });
+
   it("is known to be cut or mistyped before anything is asked of the network, and isn't repeated", () => {
     const text = codeText(its);
     const wrong = [text.slice(0, -1), `${text}1`, "tl_", "tl_0", `tl_${"z".repeat(2000)}`, "tl_1111111"];
@@ -657,7 +673,7 @@ describe("towerline join", () => {
     ])
       expect((await joins(args, [])).code).toBe(2);
     expect((await joins([], [])).err).toContain("towerline join: that isn't a code");
-    expect((await joins(["mac"], [])).err).toContain("that isn't a code");
+    expect((await joins(["l_x"], [])).err).toContain("that isn't a code, nor a machine's name or address");
     expect(existsSync(home("other"))).toBe(false);
   });
 

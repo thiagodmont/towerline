@@ -919,6 +919,36 @@ when it has room, and the question waits there until there is one.
 
 The code may stay in a shell's history: once used, or after 15 minutes, it opens nothing.
 
+#### Joining by name
+
+`towerline join mac` needs no code, and a name proves nothing: anyone on the network may answer to it. So two people's
+answers do (decided by the user on 2026-12-21: the new machine's number is typed on the router, rather than a yes there).
+
+1. `towerline machines add` waits at a terminal. Only then may a machine ask by name, and the router be found by it.
+   Without a terminal, with `--may-push`, or once the command ends (5 seconds after it is last heard), the paths are ones there aren't.
+2. The new machine asks its network which router has that name, or the system for an address when no one answers. It
+   takes the certificate it is shown, tells that router its name and system, and gives a random part **sealed** (its hash). The router answers with
+   its own random part, and only then does the machine open its seal.
+3. Both make a number of six digits: a hash of the certificate as each saw it, all that the machine asked with, and both
+   random parts. With another machine in between, there are two certificates, so two numbers. The seal keeps either end from choosing
+   its part to make them the same: one ask has one chance in a million.
+4. The person types the number the new machine shows on the router, which never shows its own, nor says it to anyone. A
+   wrong one may be typed again: it tells nothing to the machine that asks.
+5. **Then a yes on the new machine, default no**, once the router's screen shows `✓` and that number. The number convinces
+   the router alone: a false one could answer that it was typed. The `✓` names the number, since one from an earlier try
+   may still be on that screen (found by the security review on 2026-12-21). What was typed before the question isn't an answer. Nothing is written or started there before that yes.
+6. The router then makes the code of that `machines add` anew and hands it over, and the machine joins with it as with any.
+   The one printed ends. The machine takes it only when it is for the certificate whose number was compared.
+
+- **One machine asks at a time, for 2 minutes, and 3 in all** for one `machines add`, however each ends: one that starts
+  again until its number is another's has 3 chances in a million. A stranger can use them up; the code still works.
+- **To be found by its name, the router listens for a question on every network** (UDP, on its port), since a system gives
+  a broadcast to no other socket. It is there only while it waits, answers only a machine on the network of its own home
+  address, only for its name, and only with its port, and it closes when `listen` changes. (Tried: an Android phone finds a Mac so, and not by multicast.)
+- **A code that lost its beginning isn't looked up** as a name, when it is longer than one (32 letters). A shorter end of
+  one tells nothing of its secret but 32 bits of a checksum: the secret has the first 24 letters to itself.
+- **What a machine calls itself is quoted on the router's screen**, and starts no line there: it could be a sentence.
+
 #### What protects it
 
 What there is to protect (reviewed on 2026-12-21, TOW-49): **the code**, since a machine that joined receives the
@@ -928,6 +958,7 @@ its runners, so one must never join a router that isn't its owner's.
 | Who tries                                   | What stops them                                                                                    |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | One who listens, or changes what goes by    | TLS 1.3 only                                                                                       |
+| One in between as a machine joins by name   | A number made of the certificate each saw, typed on the router, then a yes on the new machine      |
 | A false router, or one in between           | The certificate, checked by its fingerprint before anything is sent                                |
 | One who finds the address and wants in      | A code of 128 random bits, that works once, for 15 minutes, kept as a hash and in memory alone     |
 | One who sends much, or tries often          | With no key and no good code, nothing it sends is read past its headers                            |

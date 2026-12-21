@@ -1,3 +1,4 @@
+import { type ByName, NONCE } from "./byname.ts";
 import { type Certificate, TLS_1_3 } from "./certificate.ts";
 import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
 import { type About, MACHINE_NAME, type Machines, parseAbout } from "./machines.ts";
@@ -22,6 +23,9 @@ const MOST_BYTES = 4 * 1024 * 1024;
 
 /** What a runner asks of a job it was given. */
 const JOB = new RegExp(`^${RUNNER_API}/jobs/([A-Za-z0-9-]{1,64})/(report|bundle)$`);
+
+/** What a machine with no code asks: to join by the router's name, then how that is. */
+const ASK = new RegExp(`^${RUNNER_API}/ask(?:/([0-9a-f]{32}))?$`);
 
 /** What the router answers: who it is, as a runner's list of machines shows it. */
 export interface RouterSays {
@@ -50,6 +54,10 @@ export function serveRunners(options: {
   say: (line: string) => void;
   /** Who was refused: for all the addresses the router listens on together. */
   strangers: Strangers;
+  /** The machines that ask to join by name, while it waits for one. */
+  byName: ByName;
+  /** A code for the machine that joins by name, for the `machines add` of this `id`. */
+  codeFor: (id: string) => Promise<string | undefined>;
   holdMs?: number;
   joinMs?: number;
 }): RunnersServer {
@@ -63,38 +71,73 @@ export function serveRunners(options: {
     router,
     say,
     strangers,
+    byName,
+    codeFor,
     holdMs = HOLD_MS,
     joinMs = JOIN_MS,
   } = options;
   const ending = new AbortController();
-  /** A machine that asks to join: its code first, and nothing more of it is read when that isn't good. */
-  const joining = async (req: Request, address: string): Promise<Response> => {
-    const source = sourceOf(address);
-    const no = (status: number, error: string, why = error) => {
-      strangers.refused(source, why);
+  /** A no to one with no key, said in the log. */
+  const refuses =
+    (address: string) =>
+    (status: number, error: string, why = error) => {
+      strangers.refused(sourceOf(address), why);
       return refused(status, error);
     };
+  /** A machine that asks to join: its code first, and nothing more of it is read when that isn't good. */
+  const joining = async (req: Request, address: string): Promise<Response> => {
+    const no = refuses(address);
     const code = /^Join ([0-9a-f]{32})$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
     if (!machines.takes(code)) return no(401, "no such code", "its code to join is used, too old or another router's");
-    const text = await smallBody(req, joinMs);
-    if (text === undefined) return no(413, "the body is too long, or didn't come whole in time");
-    let body: Record<string, unknown>;
-    try {
-      body = Object(JSON.parse(text)) as Record<string, unknown>;
-    } catch {
-      return no(400, "the body is JSON");
-    }
-    const about = parseAbout(body.about);
-    if (typeof about === "string") return no(400, about, "what it says of itself isn't right");
-    // What it calls itself is never repeated: only one that is a name goes further.
-    if (typeof body.name !== "string" || !MACHINE_NAME.test(body.name)) {
-      return no(400, "a machine's name is 1 to 32 letters, digits and `-`", "what it calls itself isn't a name");
-    }
-    const joined = machines.join(code, about, body.name, router().name);
+    const it = await introduced(req, joinMs);
+    if ("status" in it) return no(it.status, it.error, it.why);
+    const { about, name } = it;
+    const joined = machines.join(code, about, name, router().name);
     // Used by another while this one's body came.
     if (joined === undefined) return no(401, "no such code", "its code to join was used meanwhile");
     say(`${joined.name} joined, from ${printable(address)}: ${about.system} ${about.arch}`);
     return says(200, { ...joined, router: router() });
+  };
+  /** A machine that asks to join by name (`ByName`): one at a time, and nothing is read of any other. */
+  const asking = async (req: Request, address: string): Promise<Response> => {
+    const no = refuses(address);
+    const place = byName.place();
+    if (place === undefined) return no(409, "another machine asks to join now: try again in a moment, or use a code");
+    try {
+      const it = await introduced(req, joinMs);
+      if ("status" in it) return no(it.status, it.error, it.why);
+      const { seal } = it.body;
+      if (typeof seal !== "string" || !NONCE.test(seal)) return no(400, "`seal` is a hash, in hex");
+      place.free();
+      const asked = place.mine() ? byName.ask(it.text, seal, it.name, it.about, address) : undefined;
+      // The one that waited is gone.
+      if (asked === undefined) return refused(404, "no such path");
+      say(`${it.name} asks to join by name, from ${printable(address)}: ${it.about.system} ${it.about.arch}`);
+      return says(200, asked);
+    } finally {
+      place.free();
+    }
+  };
+  /** A machine that asked: it opens its seal and waits for its number to be typed here, then says yes or no. */
+  const hearing = async (req: Request, id: string, address: string): Promise<Response> => {
+    const no = refuses(address);
+    const over = "its ask to join by name was refused, or its time is over";
+    if (!byName.has(id)) return no(410, over);
+    const text = await smallBody(req, joinMs);
+    const { random, yes } = Object(parsed(text)) as { random?: unknown; yes?: unknown };
+    if (typeof random !== "string" || !NONCE.test(random)) return no(400, "`random` is 256 bits, in hex");
+    if (typeof yes === "boolean") {
+      const add = byName.said(id, random, yes);
+      if (!yes) return says(200, {});
+      const code = add === undefined ? undefined : await codeFor(add);
+      return code === undefined ? no(410, over) : says(200, { code });
+    }
+    const state = await byName.hear(
+      id,
+      random,
+      AbortSignal.any([req.signal, ending.signal, AbortSignal.timeout(holdMs)]),
+    );
+    return state === undefined ? no(410, over) : says(200, { state });
   };
   const server = Bun.serve({
     hostname,
@@ -107,10 +150,16 @@ export function serveRunners(options: {
       const { pathname } = new URL(req.url);
       const [join, next, pushes] = ["join", "next", "push"].map((path) => pathname === `${RUNNER_API}/${path}`);
       const [, id, what] = JOB.exec(pathname) ?? [];
-      if (!join && !next && !pushes && id === undefined) return refused(404, "no such path");
+      // While it waits for none, there is no such path.
+      const byNameAsk = byName.waiting ? ASK.exec(pathname) : null;
+      if (!join && !next && !pushes && id === undefined && byNameAsk === null) return refused(404, "no such path");
       if (req.method !== "POST") return refused(405, "use POST");
       const address = server.requestIP(req)?.address ?? "an unknown address";
       if (join) return joining(req, address);
+      if (byNameAsk !== null) {
+        const [, its] = byNameAsk;
+        return its === undefined ? asking(req, address) : hearing(req, its, address);
+      }
       // Its key first: whoever has none is told nothing of what a body should be, and none is read.
       const key = /^Bearer ([0-9a-f]{1,128})$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
       const name = machines.of(key);
@@ -171,6 +220,38 @@ export function serveRunners(options: {
       await server.stop(true);
     },
   };
+}
+
+/** What a text says in JSON: nothing, when it isn't. */
+function parsed(text: string | undefined): unknown {
+  try {
+    return JSON.parse(text ?? "");
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a machine that asks to join says of itself, or what is wrong with it; `why`: for the log. */
+async function introduced(
+  req: Request,
+  ms: number,
+): Promise<
+  | { text: string; body: Record<string, unknown>; about: About; name: string }
+  | { status: number; error: string; why?: string }
+> {
+  const text = await smallBody(req, ms);
+  if (text === undefined) return { status: 413, error: "the body is too long, or didn't come whole in time" };
+  const body = parsed(text);
+  if (body === undefined) return { status: 400, error: "the body is JSON" };
+  const { about: its, name, ...rest } = Object(body) as Record<string, unknown>;
+  const about = parseAbout(its);
+  if (typeof about === "string") return { status: 400, error: about, why: "what it says of itself isn't right" };
+  // What it calls itself is never repeated: only one that is a name goes further.
+  if (typeof name !== "string" || !MACHINE_NAME.test(name)) {
+    const error = "a machine's name is 1 to 32 letters, digits and `-`";
+    return { status: 400, error, why: "what it calls itself isn't a name" };
+  }
+  return { text, body: rest, about, name };
 }
 
 function says(status: number, value: unknown): Response {

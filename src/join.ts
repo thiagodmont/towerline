@@ -1,19 +1,31 @@
+import { hostname } from "node:os";
 import { hostPort, inTailscale } from "./address.ts";
+import { askToJoin, findByName, parseName } from "./ask.ts";
+import { RIGHT, spaced } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
-import { parseCode } from "./code.ts";
-import { apply, upgradeText } from "./configure.ts";
+import { PREFIX, parseCode } from "./code.ts";
+import { changeConfig } from "./config.ts";
+import { aboutNow, apply, upgradeText } from "./configure.ts";
+import { findRouters } from "./find.ts";
 import { type RouterFile, readRouter } from "./link.ts";
-import { atOnce } from "./machines.ts";
-import { folder, paths } from "./paths.ts";
+import { atOnce, machineName } from "./machines.ts";
+import { folder, type Paths, paths } from "./paths.ts";
 import { install, installed, managerOf, serves, starter } from "./service.ts";
 import type { System } from "./system.ts";
 
-/** `towerline join`: this machine runs the jobs of the router whose code it is given, from now. */
-export async function joinRouter(args: readonly string[], io: Io, sys: System): Promise<number> {
+/** `towerline join`: this machine runs the jobs of the router whose code or name it is given, from now. */
+export async function joinRouter(
+  args: readonly string[],
+  io: Io,
+  sys: System,
+  find: typeof findRouters = findRouters,
+): Promise<number> {
   const [given, ...rest] = args;
   if (given?.startsWith("-") || rest.length > 0) {
-    io.err("towerline join: usage: towerline join [code] (`towerline machines add` on the other machine makes it)\n");
+    io.err(
+      "towerline join: usage: towerline join [code] | join <name> (`towerline machines add` on the other machine says both)\n",
+    );
     return EXIT.usage;
   }
   const dir = folder(sys.env, sys.platform, sys.home);
@@ -22,11 +34,18 @@ export async function joinRouter(args: readonly string[], io: Io, sys: System): 
   try {
     // Typed here, it is in no shell's history and no list of processes.
     if (given === undefined && person) io.err("The code `towerline machines add` made on the other machine: ");
-    const router = given ?? (await sys.line()) ?? "";
-    // Before an agent is started for it.
-    const code = parseCode(router);
-    if (typeof code === "string") throw new Error(code);
-    io.err("The machine this code is of decides what runs here, as your user: join only one of yours.\n");
+    const word = given ?? (await sys.line()) ?? "";
+    let router = word;
+    if (given !== undefined && !given.trim().startsWith(PREFIX)) {
+      const named = await byName(given, p, io, sys, person, find);
+      if (named === undefined) return EXIT.error;
+      router = named;
+    } else {
+      // Before an agent is started for it.
+      const code = parseCode(router);
+      if (typeof code === "string") throw new Error(code);
+      io.err("The machine this code is of decides what runs here, as your user: join only one of yours.\n");
+    }
     await ensureAgent(dir, { self: sys.self, start: starter(sys) });
     const { slots } = await apply(p, new AgentClient(p.socket), { router });
     const its = readRouter(p.router) as RouterFile;
@@ -42,6 +61,49 @@ export async function joinRouter(args: readonly string[], io: Io, sys: System): 
     io.err(`towerline join: ${(error as Error).message}\n`);
     return EXIT.error;
   }
+}
+
+/** What was typed before a question can't be an answer to it, nor is what comes sooner than it can be read. */
+const AHEAD_MS = 300;
+
+/**
+ * The code of the router called `word`, which a person let this machine have: its number typed there, and a yes here,
+ * since whoever answers to that name could say that it was. Nothing when they said no.
+ */
+async function byName(
+  word: string,
+  p: Paths,
+  io: Io,
+  sys: System,
+  person: boolean,
+  find: typeof findRouters,
+): Promise<string | undefined> {
+  const name = parseName(word);
+  if (typeof name === "string") throw new Error(name);
+  if (!person)
+    throw new Error("joining by name takes a person at a terminal: use the code `towerline machines add` makes");
+  // What can't go with a router is said before anyone is asked.
+  const { config } = changeConfig(p, { router: "https://router:1" });
+  const found = await findByName(name, find);
+  const asked = await askToJoin(found, machineName(hostname()), aboutNow({ slots: config.slots }));
+  const number = spaced(asked.number);
+  io.err(
+    `${word} answers at ${hostPort(found.address.slice("https://".length)).host}. The machine you join decides what runs here, as your user.\n\n` +
+      `  Type this number on ${word}: ${number}\n\nWaiting for ${word}… (2 minutes; Ctrl-C stops)\n`,
+  );
+  await asked.right();
+  io.err(
+    `It says the number was typed. Another machine could say so too, so look at the screen of ${word}.\n` +
+      `Does it show "${RIGHT(asked.number)}", with this number? [y/N] `,
+  );
+  // No answer in time is no: the router waits no longer either.
+  const answer = await Promise.race([sys.line(AHEAD_MS), Bun.sleep(asked.left())]);
+  if (/^\s*y(es)?\s*$/i.test(String(answer ?? ""))) return asked.yes();
+  await asked.no();
+  io.err(
+    `towerline join: nothing was joined, and nothing changed here. The code \`towerline machines add\` makes needs no number\n`,
+  );
+  return undefined;
 }
 
 /** Has the agent come back after a restart, when a person says so; else says how. It joined, whatever comes of this. */

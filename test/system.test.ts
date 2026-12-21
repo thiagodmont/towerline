@@ -246,12 +246,21 @@ describe("what is typed", () => {
   it("is read a line at a time, and is nothing once it ends", async () => {
     const typed = new PassThrough();
     typed.write("tl_one\nmore\n");
-    expect(await lineOf(typed)).toBe("tl_one");
+    expect(await lineOf(0, typed)).toBe("tl_one");
+    // What was there before the question, and what came too soon after it, is no answer to it.
+    const ahead = new PassThrough();
+    ahead.write("y\n");
+    const answer = lineOf(100, ahead);
+    await Bun.sleep(20);
+    ahead.write("y\n");
+    await Bun.sleep(150);
+    ahead.write("n\n");
+    expect(await answer).toBe("n");
     const ended = new PassThrough();
     ended.end();
-    expect(await lineOf(ended)).toBeUndefined();
+    expect(await lineOf(0, ended)).toBeUndefined();
     expect(ended.readableEnded).toBe(true);
-    expect(await lineOf(ended)).toBeUndefined();
+    expect(await lineOf(0, ended)).toBeUndefined();
   });
 });
 

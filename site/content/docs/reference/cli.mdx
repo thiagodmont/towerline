@@ -276,7 +276,7 @@ towerline machines remove <name>
 towerline machines remove --all
 ```
 
-`add` prints the command to run on the other machine, alone on stdout, and on stderr what to know about it. Its code works once, for 15 minutes. With no name (since 0.22.0), the machine joins as it calls itself, with a number after it when that is taken. When this machine doesn't listen for others yet, `add` turns it on, at the addresses it finds (since 0.19.0; before, `towerline config set listen` first). When stdout is a terminal, it then waits until the machine is connected, and exits 1 if it isn't within those 15 minutes; Ctrl-C stops the waiting, and the code stays good.
+`add` prints the command to run on the other machine, alone on stdout, and on stderr what to know about it. Its code works once, for 15 minutes. With no name (since 0.22.0), the machine joins as it calls itself, with a number after it when that is taken. When this machine doesn't listen for others yet, `add` turns it on, at the addresses it finds (since 0.19.0; before, `towerline config set listen` first). When stdout is a terminal, it then waits until the machine is connected, and exits 1 if it isn't within those 15 minutes; Ctrl-C stops the waiting, and the code stays good. While it waits with stdin and stderr terminals too, and without `--may-push`, a machine may also ask to join by this one's name (since 0.22.0): it shows which one asks, and has you type the number that machine shows.
 
 `remove` ends that machine's key, and any unused code it could join with: it can't connect again until you add it again. With `--all` (since 0.22.0), it ends every key and unused code, and makes this machine a new certificate.
 
@@ -288,13 +288,16 @@ towerline machines add
 
 ## join
 
-Has this machine run the jobs of another of yours, with the code `towerline machines add` made there. Since 0.22.0.
+Has this machine run the jobs of another of yours, with the code `towerline machines add` made there, or by that machine's name while it waits. Since 0.22.0.
 
 ```sh
 towerline join [code]
+towerline join <name>
 ```
 
 Given no code, it asks for it, or reads it from stdin when that isn't a terminal: the code is then in no shell's history and no list of processes. What it joined is on stdout. In a terminal, it then offers to keep the agent running after a restart (`towerline agent install`). It starts the agent when none runs, and exits 1 when it can't join: the code stays good unless it was used.
+
+With a name, or an address (`mac`, `mac.example.ts.net`, `192.168.1.10`; with a port when it isn't 7433), it shows a number to type on the other machine, then asks whether that machine took it: only `y` joins. It needs a person at a terminal on both, and exits 1 when either says no, or after 2 minutes. See [how it is protected](/docs/targets/machine#how-the-connection-is-protected).
 
 To stop running that machine's jobs: `towerline config unset router`.
 
