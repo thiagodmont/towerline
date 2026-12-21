@@ -1,0 +1,29 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_d2ccf7d5aa5566 12-13
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_b6fd5461c8c1f6 1103-1104
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_bc6c62b45be2c9 140
+src/repositories.ts
+  s_41ec7ef0ede7ac::t_46cbf167d8a82d 98-99
+test/instabox.test.ts
+  s_41ec7ef0ede7ac::t_19e816ba05222d 268-269,279-287
+test/repositories.test.ts
+  s_41ec7ef0ede7ac::t_5c33fd64411242 108-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4074308df5868bb6eabb0ff2c0ccb210da9bdcc9",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
