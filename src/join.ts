@@ -97,8 +97,8 @@ async function byName(
       `Does it show "${RIGHT(asked.number)}", with this number? [y/N] `,
   );
   // No answer in time is no: the router waits no longer either.
-  const answer = await Promise.race([sys.line(AHEAD_MS), Bun.sleep(asked.left()).then(() => undefined)]);
-  if (/^\s*y(es)?\s*$/i.test(answer ?? "")) return asked.yes();
+  const answer = await Promise.race([sys.line(AHEAD_MS), Bun.sleep(asked.left())]);
+  if (/^\s*y(es)?\s*$/i.test(String(answer ?? ""))) return asked.yes();
   await asked.no();
   io.err(
     `towerline join: nothing was joined, and nothing changed here. The code \`towerline machines add\` makes needs no number\n`,
