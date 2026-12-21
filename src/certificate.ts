@@ -91,6 +91,13 @@ export function writeSecret(path: string, text: string): void {
   }
 }
 
+/** Makes a certificate and keeps it at `path`, in place of any there: who trusted that one trusts this machine no more. */
+export function newCertificate(path: string): Certificate {
+  const made = makeCertificate();
+  writeSecret(path, made.cert + made.key);
+  return made;
+}
+
 /** The certificate kept at `path`, made the first time. One there that can't be read is said, never replaced: runners trust it. */
 export function keptCertificate(path: string): Certificate {
   let text: string;
@@ -98,9 +105,7 @@ export function keptCertificate(path: string): Certificate {
     text = readFileSync(path, "utf8");
   } catch (error) {
     if ((error as { code?: unknown }).code !== "ENOENT") throw error;
-    const made = makeCertificate();
-    writeSecret(path, made.cert + made.key);
-    return made;
+    return newCertificate(path);
   }
   try {
     const [cert] = /-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----\n/.exec(text) as RegExpExecArray;

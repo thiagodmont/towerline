@@ -255,8 +255,8 @@ towerline config unset <setting>
 | ------- | ----- | ----- |
 | `slots` | A whole number, 0 or more. With 0, this machine [only routes jobs](/docs/guides/slots-and-locks#no-slots-a-router-only) (since 0.17.0). | At once, by the agent that runs |
 | `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list. | Once the agent restarts |
-| `listen` | This machine's address, as your other machines reach it, and a port (`192.168.1.10:7433`; 7433 when you give none). They can then run its jobs. Since 0.18.0. Given no address, it finds this machine's (since 0.19.0). | At once |
-| `router` | The line `towerline machines add` prints on another machine: this one then runs that one's jobs. It can't be set with `listen`, or with 0 slots. Since 0.18.0. | At once |
+| `listen` | This machine's address, as your other machines reach it, and a port (`192.168.1.10:7433`; 7433 when you give none), or several with commas (since 0.22.0). They can then run its jobs. Since 0.18.0. Given no address, it finds this machine's (since 0.19.0), the one on Tailscale too (since 0.22.0). | At once |
+| `router` | The code `towerline machines add` makes on another machine: this one then runs that one's jobs, as [`towerline join`](#join) does. It can't be set with `listen`, or with 0 slots. Since 0.18.0. | At once |
 | `keys.instabox`, `keys.boat` | The name of the variable the provider's API key is in, never the key. | Once the agent restarts |
 
 `unset` puts a setting back to its default. A change is refused, with nothing written, when the value is wrong, when `config.json` is wrong already, or when a waiting job needs more slots than you ask for. When the agent must restart to take a change, the command says so on stderr.
@@ -271,17 +271,32 @@ Every machine that shares this one's queue: which is the router, which are runne
 
 ```sh
 towerline machines [--json]
-towerline machines add <name> [--may-push]
+towerline machines add [name] [--may-push]
 towerline machines remove <name>
+towerline machines remove --all
 ```
 
-`add` prints the command to run on the other machine, alone on stdout, and on stderr the steps around it. The line works once, for 15 minutes. When this machine doesn't listen for others yet, `add` turns it on, at the address it finds (since 0.19.0; before, `towerline config set listen` first). When stdout is a terminal, it then waits until the machine is connected, and exits 1 if it isn't within those 15 minutes; Ctrl-C stops the waiting, and the line stays good. `remove` ends that machine's key: it can't connect again until you add it again.
+`add` prints the command to run on the other machine, alone on stdout, and on stderr what to know about it. Its code works once, for 15 minutes. With no name (since 0.22.0), the machine joins as it calls itself, with a number after it when that is taken. When this machine doesn't listen for others yet, `add` turns it on, at the addresses it finds (since 0.19.0; before, `towerline config set listen` first). When stdout is a terminal, it then waits until the machine is connected, and exits 1 if it isn't within those 15 minutes; Ctrl-C stops the waiting, and the code stays good.
+
+`remove` ends that machine's key: it can't connect again until you add it again. With `--all` (since 0.22.0), it ends every key and unused code, and makes this machine a new certificate.
 
 With `--may-push`, what you push from that machine runs on this one's queue. It lets that machine choose what runs on this one, on its other runners and on its clouds: see [Push from another machine](/docs/targets/machine#push-from-another-machine). To change it later, remove the machine and add it again.
 
 ```sh
-towerline machines add phone
+towerline machines add
 ```
+
+## join
+
+Has this machine run the jobs of another of yours, with the code `towerline machines add` made there. Since 0.22.0.
+
+```sh
+towerline join [code]
+```
+
+Given no code, it asks for it, or reads it from stdin when that isn't a terminal: the code is then in no shell's history and no list of processes. What it joined is on stdout. In a terminal, it then offers to keep the agent running after a restart (`towerline agent install`). It starts the agent when none runs, and exits 1 when it can't join: the code stays good unless it was used.
+
+To stop running that machine's jobs: `towerline config unset router`.
 
 ## agent
 

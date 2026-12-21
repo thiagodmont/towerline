@@ -1,9 +1,9 @@
 import { type Certificate, TLS_1_3 } from "./certificate.ts";
 import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
-import { type About, type Machines, parseAbout } from "./machines.ts";
+import { type About, MACHINE_NAME, type Machines, parseAbout } from "./machines.ts";
 import { type Push, parsePush } from "./pushes.ts";
 import { printable } from "./run.ts";
-import { JOIN_MS, Strangers, smallBody, sourceOf } from "./strangers.ts";
+import { JOIN_MS, type Strangers, smallBody, sourceOf } from "./strangers.ts";
 
 /*
  * What the router's runners ask it (docs/PLAN.md › Your machines): a server of its own, on the address the user chose,
@@ -46,8 +46,10 @@ export function serveRunners(options: {
   push: (name: string, push: Push) => boolean;
   /** The router itself. */
   router: () => RouterSays;
-  /** The agent's log: who joined, and who was refused. Never a code or a key. */
+  /** The agent's log: who joined. Never a code or a key. */
   say: (line: string) => void;
+  /** Who was refused: for all the addresses the router listens on together. */
+  strangers: Strangers;
   holdMs?: number;
   joinMs?: number;
 }): RunnersServer {
@@ -60,19 +62,21 @@ export function serveRunners(options: {
     push,
     router,
     say,
+    strangers,
     holdMs = HOLD_MS,
     joinMs = JOIN_MS,
   } = options;
   const ending = new AbortController();
-  const strangers = new Strangers(say);
-  /** A machine that asks to join: with a small body, that comes at once. */
+  /** A machine that asks to join: its code first, and nothing more of it is read when that isn't good. */
   const joining = async (req: Request, address: string): Promise<Response> => {
     const source = sourceOf(address);
     const no = (status: number, error: string, why = error) => {
       strangers.refused(source, why);
       return refused(status, error);
     };
-    const text = await strangers.reading(source, (over) => smallBody(req, { ms: joinMs, over }));
+    const code = /^Join ([0-9a-f]{32})$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
+    if (!machines.takes(code)) return no(401, "no such code", "its code to join is used, too old or another router's");
+    const text = await smallBody(req, joinMs);
     if (text === undefined) return no(413, "the body is too long, or didn't come whole in time");
     let body: Record<string, unknown>;
     try {
@@ -81,10 +85,14 @@ export function serveRunners(options: {
       return no(400, "the body is JSON");
     }
     const about = parseAbout(body.about);
-    if (typeof body.code !== "string") return no(401, "no such code");
     if (typeof about === "string") return no(400, about, "what it says of itself isn't right");
-    const joined = machines.join(body.code, about);
-    if (joined === undefined) return no(401, "no such code", "its code to join is used, too old or another router's");
+    // What it calls itself is never repeated: only one that is a name goes further.
+    if (typeof body.name !== "string" || !MACHINE_NAME.test(body.name)) {
+      return no(400, "a machine's name is 1 to 32 letters, digits and `-`", "what it calls itself isn't a name");
+    }
+    const joined = machines.join(code, about, body.name, router().name);
+    // Used by another while this one's body came.
+    if (joined === undefined) return no(401, "no such code", "its code to join was used meanwhile");
     say(`${joined.name} joined, from ${printable(address)}: ${about.system} ${about.arch}`);
     return says(200, { ...joined, router: router() });
   };

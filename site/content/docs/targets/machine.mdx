@@ -29,50 +29,45 @@ Either way it runs a pushed commit: a job on your working tree with changes, or 
 
 ### Add the other machine
 
-On the machine whose jobs you want to spread, with a name you choose for the other one:
+On the machine whose jobs you want to spread:
 
 ```sh
-towerline machines add phone
+towerline machines add
 ```
 
-Since 0.19.0 this is all you run here. It finds this machine's address on your network, starts listening there if it didn't yet, and prints what to do on the other machine.
+It finds this machine's addresses, on your network and on Tailscale when that runs, starts listening there if it didn't yet, and prints a command with a code. To choose the other machine's name yourself, say it: `towerline machines add phone`.
 
 </Step>
 <Step>
 
-### Connect it
+### Join from it
 
-On the other machine, on the same network, install `git` and [Towerline](/docs/quickstart), the same version as on the router. Then run the line the router printed, within 15 minutes:
-
-```sh
-towerline config set router 'https://192.168.1.10:7433/#…'
-```
-
-The address in it is the router's: you never need the other machine's. The line works once, and opens nothing after that, so it may stay in your shell's history.
-
-</Step>
-<Step>
-
-### Keep it running
-
-Still on the other machine:
+On the other machine, install `git` and [Towerline](/docs/quickstart), the same version as on the first. Then run the command it printed, within 15 minutes:
 
 ```sh
-towerline agent install
-towerline config set slots 2 # how many jobs it runs at once; 1 when you don't say
+towerline join tl_3kV9wQmZ7t…
 ```
 
-Where there is no service, as on a phone, run `towerline agent` and leave it open instead. [Keep it running](#keep-it-running) has the details.
-
-In a terminal, the router's command waits, and says when the machine is connected:
+It joins under its own name, starts taking jobs, and offers to keep its agent running after a restart. With no code, `towerline join` asks for it: what you paste there is in no shell's history.
 
 ```text
-✓ phone joined. Now keep it running there (step 3)
-✓ phone is connected: linux arm64, 2 jobs at a time
+✓ Joined mac as phone, over Tailscale
+Keep it running after a restart? [Y/n] y
+✓ Runs as a service
+```
+
+The code works once, and opens nothing after that. The first machine waits meanwhile, and says when the other is connected:
+
+```text
+✓ phone is connected: linux arm64, 1 job at a time
 ```
 
 </Step>
 </Steps>
+
+To have it take more jobs at once, run `towerline config set slots 2` there. Where there is no service, as on a phone, leave `towerline agent` open: [Keep it running](#keep-it-running) has the details.
+
+`towerline join` and `machines add` without a name are since 0.22.0. Before, `machines add phone` printed a line for `towerline config set router`.
 
 `towerline machines` lists them at any time, and so does the dashboard's Machines page:
 
@@ -82,18 +77,20 @@ mac (here)  router and runner  macos arm64  0.21.0   1 of 2  web › ci/e2e
 phone       runner             linux arm64  0.21.0   0 of 2  idle
 ```
 
-## The router's address
+## The router's addresses
 
-`towerline config set listen` finds this machine's address and listens there, port 7433, without adding a machine. Since 0.19.0. Before, or to choose another of its addresses, give one:
+`towerline config set listen` finds this machine's addresses and listens there, port 7433, without adding a machine. It takes two at most: the one on your network, and the one on Tailscale when it runs (since 0.22.0; before, only the first). It never listens on every network by itself. To choose, give one, or several with commas:
 
 ```sh
 towerline config set listen 192.168.1.10
 ```
 
-To see it yourself: `ipconfig getifaddr en0` on a Mac (Wi-Fi, on most), `hostname -I` on Linux. `towerline config unset listen` turns listening off: jobs then run on this machine only.
+`towerline config unset listen` turns listening off: jobs then run on this machine only.
 
-- **It is kept as it was found**, and not followed. On another network this machine listens nowhere, and says so in `towerline agent status`.
-- **When it changes**, your other machines can't find the router. Run `towerline config set listen` again: it says which ones to remove and add again. To avoid that, reserve the router's address in your Wi-Fi router's settings.
+- **With both, your machines connect at home and away.** The code has every address, and a machine that joined tries them all each time it has to connect again.
+- **A router from before 0.22.0** goes on listening where it did. To have Tailscale too, run `towerline config set listen` once, and add again the machines that joined before.
+- **They are kept as they were found**, and not followed. On another network this machine doesn't listen at its home address, and says so in `towerline agent status`. Its address on Tailscale stays the same everywhere.
+- **When the one on your network changes**, a machine that knows no other can't find the router. Run `towerline config set listen` again, and add that machine again. To avoid that, use Tailscale, or reserve the router's address in your Wi-Fi router's settings.
 
 ## Keep it running
 
@@ -138,16 +135,17 @@ A job runs as the user who runs the runner's agent, and can read what that user 
 
 ## How the connection is protected
 
-- **TLS 1.3 only.** The router makes its own certificate. The line carries its fingerprint, and the runner sends nothing to a machine that shows another one.
+- **TLS 1.3 only**, on Tailscale too. The router makes its own certificate. The code carries its fingerprint, and the runner sends nothing to a machine that shows another one: on another network, your router's address may be someone else's.
 - **A key per runner**, kept by the router only as a hash. `towerline machines remove phone` ends that key alone, and what the phone ran is `lost`.
 - **A key does little**: it asks for a job, reads the commit of a job it was given, and reports on that job. It can't queue or cancel jobs, or read the history or other jobs' logs.
-- **Without a key, a machine can only try to join**, with a small request that comes at once, and its unfinished tries can't keep another from joining. A code has 128 random bits, works once, and for 15 minutes. Since 0.22.0.
+- **Without a key, a machine can only try to join**, and nothing more of what it sends is read when its code isn't good. A code has 128 random bits, works once, and for 15 minutes. Since 0.22.0.
+- **If a machine is lost or stolen**, `towerline machines remove phone` on the router cuts it off at once. If the router's own files may have been copied, `towerline machines remove --all` cuts off every machine and makes a new certificate: add again those you keep. Since 0.22.0.
 - **The agent's log says who joined, was removed or was refused**, and from which address, never a code or a key. It says 20 refusals an hour at most. Since 0.22.0.
 
 ## While a job runs
 
 - `towerline ls` on the router says which machine runs it (`on phone`), and so do `towerline status`, the dashboard and the menu bar. On the runner, it is a job of its own queue, in its slots.
-- With `--report`, its status on the commit names the machine: `passed on phone in 1 min 41 s`. Anyone who sees the commit sees that name: it is the one you gave in `towerline machines add`.
+- With `--report`, its status on the commit names the machine: `passed on phone in 1 min 41 s`. Anyone who sees the commit sees that name: it is the one in `towerline machines`, which you choose with `towerline machines add <name>`.
 - Its log reaches the router every 10 seconds: `towerline logs -f <job>` follows it.
 - `towerline cancel` stops it within about 10 seconds.
 - The runner's own runs come first: the router only counts the slots it has free.
@@ -165,9 +163,11 @@ A job runs as the user who runs the runner's agent, and can read what that user 
 
 | Message                                                                         | What to do                                                              |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `` no machine was added (`towerline machines add <name>`) ``                     | Add one, or unset `listen`                                              |
-| `it can't listen for other machines: …`                                         | The router doesn't have that address now: `towerline config set listen` finds the one it has |
-| `can't reach the router at …`                                                   | Put both on the same network, wake the router, run its agent, and let Towerline through its firewall. The line is good until 15 minutes after it was made |
+| `` no machine was added (`towerline machines add`) ``                            | Add one, or unset `listen`                                              |
+| `it can't listen for other machines: …`                                         | The router doesn't have that address now: `towerline config set listen` finds those it has |
+| `can't reach the router at …`                                                   | Put both on the same network, or both on Tailscale, wake the router, run its agent, and let Towerline through its firewall. The code is good until 15 minutes after it was made |
+| `that code isn't whole, or has a letter wrong`                                  | Copy it again, whole: it starts with `tl_`                              |
+| `isn't the router that made this code (its certificate is another)`             | Another machine has that address now, or the router's certificate is new: make another code there |
 | `no machine with room for it took it: is one still connected?`                  | The runner left as the job was given to it: run the job again           |
 | `gets no job: upgrade it to …` (in `towerline machines`)                         | Put the same version on both                                            |
 

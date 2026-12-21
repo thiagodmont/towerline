@@ -896,19 +896,28 @@ when it has room, and the question waits there until there is one.
 #### Connecting them
 
 1. **The router listens**: `towerline machines add` turns it on, or `towerline config set listen` (or the Settings page).
-   Off by default. With no address given, it is the one the system sends from, so not a virtual machine's beside it; a VPN's
-   only when there is no other (TOW-50). It is kept as found, never followed: this machine doesn't start listening on a café's Wi-Fi by itself.
-   `0.0.0.0` is every network the machine is on, and is only ever the user's own choice. A router with `listen` has the
+   Off by default. With no address given, there are two at most (TOW-49): the one the system sends from, so not a virtual
+   machine's beside it, and a VPN's only when there is no other (TOW-50); and Tailscale's, when it runs. That one is known
+   by its interface, which has an IPv6 address in Tailscale's own range too, since some internet providers give addresses
+   like its IPv4 ones. They are kept as found, never followed: this machine doesn't start listening on a café's Wi-Fi by itself.
+   `listen` has them all, with commas, so what it listens on is always seen in the settings; a router from before doesn't
+   start listening on Tailscale with an upgrade. `0.0.0.0` is every network the machine is on, and is only ever the user's own choice. A router with `listen` has the
    `machine` target. An address the machine doesn't have now (another Wi-Fi) is said and tried again; the agent serves
    everything else meanwhile. Finding a router whose address changed is TOW-49.
-2. **The router makes a code**: `towerline machines add phone` prints one line for the other machine, and what to do there.
-   The line holds the address, the fingerprint of the router's certificate, and a code (128 random bits) that works once,
-   for 15 minutes. A machine that can't be added (its name, the port) leaves `listen` as it was. In a terminal the command
-   waits, and says when the machine joined and when it is connected.
-3. **The runner takes it**: `towerline config set router <that line>`. It checks the certificate against the fingerprint
-   before it sends anything, gives the code, and gets a key of its own. `towerline config unset router` ends it.
+2. **The router makes a code**: `towerline machines add` prints one command for the other machine. The code (`tl_…`, one
+   word) holds each address, the whole fingerprint of the router's certificate, a secret of 128 random bits that works
+   once, for 15 minutes, and a checksum: one cut or mistyped is known before anything is asked of the network. A machine
+   that can't be added (its name, the port) leaves `listen` as it was. In a terminal the command waits, and says when the
+   machine joined and when it is connected.
+3. **The runner joins**: `towerline join <code>`, or `towerline join`, which asks for it. It tries every address at once,
+   and goes on with the first that shows the right certificate: to any other it sends nothing. It gives the secret, and
+   gets a key of its own. Each time it isn't connected, it looks for its router at all the addresses again, the same way.
+   `towerline config unset router` ends it.
+4. **Its name** is the one given to `machines add <name>`, or the one the machine says (its host's). The router takes that
+   one only when it is a name (letters, digits, `-`), checks it after the secret, and puts a number after one that is taken: another machine's,
+   one that may still join, or the router's own. A name that isn't one doesn't use the code.
 
-The line may stay in a shell's history: once used, or after 15 minutes, it opens nothing.
+The code may stay in a shell's history: once used, or after 15 minutes, it opens nothing.
 
 #### What protects it
 
@@ -921,18 +930,21 @@ its runners, so one must never join a router that isn't its owner's.
 | One who listens, or changes what goes by    | TLS 1.3 only                                                                                       |
 | A false router, or one in between           | The certificate, checked by its fingerprint before anything is sent                                |
 | One who finds the address and wants in      | A code of 128 random bits, that works once, for 15 minutes, kept as a hash and in memory alone     |
-| One who sends much, or tries often          | With no key: a join of 16 KB at most, within 5 seconds, 2 read at once from one place (64 of all)  |
+| One who sends much, or tries often          | With no key and no good code, nothing it sends is read past its headers                            |
 | One who takes the router's list of machines | Keys are kept there as hashes                                                                      |
 | A lost machine                              | `towerline machines remove`: its next request is refused                                           |
+| One who copied the router's files           | `towerline machines remove --all`: every key and code ends, and the router's certificate is new    |
+| Another machine at the router's address     | On another network that address may be anyone's: no certificate, no word sent                      |
 | A runner that says what isn't so            | All it says is checked, and shown as text; its slots count up to 1000; and its free slots to those |
 
-- **Limits with no key guard the router's memory and log**, not the code, which no one guesses. A place is an address, or
-  the /64 of an IPv6 one. When a place has two joins unfinished, a third ends the older one: a real one comes within
-  moments, so none is kept out by those that wait. Failed tries aren't counted for the same reason: a neighbour's would
-  count against the owner's own machine. Bun can't limit how many connections are open; one that asks nothing is closed
-  within seconds, and a flood of them could still slow the router down.
-- **The agent's log says who joined, was refused or was removed**, and from where; a refused place once an hour for
-  each reason, 20 lines in all, since a removed runner goes on asking. Never a code or a key.
+- **The secret is in a header, checked before the body**: a join whose secret isn't good is refused unread, so no stranger's
+  takes the place of a real one. With a good one, the body is 16 KB at most and has 5 seconds, and doesn't use the code
+  when it is wrong. Failed tries aren't counted: no one guesses 128 bits, and a neighbour's tries would count against the
+  owner's own machine. Bun can't limit how many connections are open; one that asks nothing is closed within seconds, and
+  a flood of them could still slow the router down.
+- **The agent's log says who joined, was refused or was removed**, and from where; a refused place (an address, or the /64
+  of an IPv6 one) once an hour for each reason, 20 lines in all, since a removed runner goes on asking. Never a code or a key.
+- **Tailscale changes nothing of this**: others may be on the same tailnet, so TLS and the keys are as on any network.
 - **Not protected**: whoever can read the router's folder has its certificate's private key, and can pass for it to its
   runners; a runner's user can read the code of the jobs it is given (TOW-52 is to limit a machine to some
   projects), and whoever controls the router controls what runs on its runners.

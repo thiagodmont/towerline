@@ -43,7 +43,41 @@ export function onNetwork(routed: string | undefined, interfaces: Interfaces): s
   return all.find(({ name }) => CARD.test(name))?.address ?? routed;
 }
 
-/** What to do when `ownAddress` found none. */
+/** A host, as `listen`, `router` and a code have it: a name, an IPv4 address, or an IPv6 one in brackets. */
+export const HOST = /^(\[[0-9a-fA-F:.]{2,45}\]|[A-Za-z0-9.-]{1,253})$/;
+
+/** The host and port of an address: "0.0.0.0:7433", "[::1]:7433". */
+export function hostPort(address: string): { host: string; port: number } {
+  const at = address.lastIndexOf(":");
+  return { host: address.slice(0, at), port: Number(address.slice(at + 1)) };
+}
+
+/** The addresses of a `listen`: one, or several with commas. */
+export const addressesOf = (listen: string): string[] => listen.split(",");
+
+/** Several, or one, in words. */
+export const inWords = (listen: string): string => addressesOf(listen).join(" and ");
+
+/** Whether an address is of the range Tailscale gives its machines theirs from (some internet providers use it too). */
+export const inTailscale = (host: string): boolean =>
+  isIPv4(host) && /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./.test(host);
+
+/**
+ * This machine's address on Tailscale, when it runs: on an interface that has an IPv6 address of the range that is
+ * Tailscale's alone too, since an internet provider may give one like its IPv4 ones.
+ */
+export function tailscaleAddress(interfaces: Interfaces = networkInterfaces()): string | undefined {
+  const its = Object.values(interfaces).find((all) => all?.some((i) => /^fd7a:115c:a1e0:/i.test(i.address)));
+  return its?.find((i) => inTailscale(i.address))?.address;
+}
+
+/** Where others may reach this machine: on its network, then on Tailscale. Both, one or none. */
+export async function ownAddresses(): Promise<string[]> {
+  const all = [await ownAddress(), tailscaleAddress()];
+  return [...new Set(all.filter((address) => address !== undefined))];
+}
+
+/** What to do when `ownAddresses` found none. */
 export const NO_ADDRESS =
   "couldn't find this machine's address: is it on a network? `towerline config set listen <address>` takes one you give";
 

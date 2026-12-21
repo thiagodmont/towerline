@@ -1,13 +1,16 @@
 import { rmSync } from "node:fs";
-import { NO_ADDRESS } from "./address.ts";
+import { hostname } from "node:os";
+import { addressesOf, hostPort, inWords, NO_ADDRESS } from "./address.ts";
 import type { AgentInfo } from "./api.ts";
 import { writeSecret } from "./certificate.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
+import { parseCode } from "./code.ts";
 import { BadChange, type Config, type ConfigChange, changeConfig, DEFAULT_PORT, readConfig } from "./config.ts";
-import { join, parseLine, type RouterFile, readRouter } from "./link.ts";
-import { type About, atOnce, type MachinesView, olderOf, runningJobs } from "./machines.ts";
+import { join, type RouterFile, readRouter } from "./link.ts";
+import { type About, atOnce, type MachinesView, machineName, olderOf, runningJobs } from "./machines.ts";
 import { systemsOf } from "./model.ts";
+import { working } from "./network.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
 import { type Role, roleOf, roleText } from "./role.ts";
 import { CLOUD_NAMES, cloudTargetNames, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
@@ -34,7 +37,7 @@ export interface ConfigView {
   targets: Setting<string[]>;
   /** The variable each provider's key is in, by provider: its name, never the key. */
   keys: Record<string, Setting<string>>;
-  /** Where it listens for other machines; null: nowhere. */
+  /** Where it listens for other machines (several with commas); null: nowhere. */
   listen: Setting<string | null>;
   /** The router it runs jobs for; null: none. */
   router: Setting<string | null>;
@@ -187,11 +190,12 @@ export async function configure(args: readonly string[], io: Io, sys: System): P
   }
 }
 
-/** This machine's address, to listen on: with the port it listens on already, if it does. */
+/** This machine's addresses, to listen on: with the port it listens on already, if it does. */
 async function found(sys: System, before: string | undefined): Promise<string> {
-  const address = await sys.address();
-  if (address === undefined) throw new Error(NO_ADDRESS);
-  return `${address}:${before?.split(":").at(-1) ?? DEFAULT_PORT}`;
+  const addresses = await sys.addresses();
+  if (addresses.length === 0) throw new Error(NO_ADDRESS);
+  const port = before === undefined ? DEFAULT_PORT : hostPort(before).port;
+  return addresses.map((address) => `${address}:${port}`).join(",");
 }
 
 /** What came of `config set listen`, and what is next. `before`: where it listened until now. */
@@ -201,35 +205,43 @@ async function listenText(
   { found, before }: { found: boolean; before: string | undefined },
 ): Promise<string> {
   const address = view.listen.value as string;
-  const where = `${address}${found ? " (found by itself)" : ""}`;
   const info = await client.info();
-  const why = info?.listen?.why;
+  const { why, except = [] } = info?.listen ?? {};
+  const its = why === undefined ? working({ address, except }) : address;
+  const where = `${inWords(its)}${found ? " (found by itself)" : ""}`;
   const now =
     info === undefined
       ? `will listen on ${where} for your other machines, once the agent runs`
       : why === undefined
         ? `listening on ${where} for your other machines`
         : `can't listen on ${where} now, and tries again: ${why}`;
-  const next = "Next: `towerline machines add <name>`, which says what to do on the other machine\n";
-  if (info === undefined || before === undefined || before === address) return `${now}\n${next}`;
+  const next =
+    except.map((not) => `can't listen on ${not.address} now, and tries again: ${not.why}\n`).join("") +
+    "Next: `towerline machines add`, which says what to do on the other machine\n";
+  // Those that joined know the addresses there were: one that is gone may be all that one of them knows.
+  const gone = before === undefined ? [] : addressesOf(before).filter((one) => !addressesOf(address).includes(one));
+  if (info === undefined || gone.length === 0) return `${now}\n${next}`;
   const res = await client.request("GET", "/v1/machines", undefined, AbortSignal.timeout(10_000));
   const names = ((await res.json()) as MachinesView).machines.filter((m) => !m.here).map((m) => m.name);
   if (names.length === 0) return `${now}\n${next}`;
   return (
-    `${now}\nJoined at ${before}, to join again: ${names.join(", ")} ` +
-    "(for each: `towerline machines remove <name>`, then `towerline machines add <name>`)\n"
+    `${now}\nWhat joined at ${inWords(gone.join(","))} alone has to join again (${names.join(", ")}: ` +
+    "`towerline machines` says which don't connect; for each, `towerline machines remove <name>`, then `towerline machines add`)\n"
   );
+}
+
+/** Which to upgrade, when a router just joined has another version than this machine; else nothing. */
+export function upgradeText({ router }: RouterFile): string | undefined {
+  if (router === undefined || router.version === VERSION) return undefined;
+  return `This machine has Towerline ${VERSION}, the router ${router.version}: it gets no job until you upgrade ${olderOf(VERSION, router.version, "this one")}`;
 }
 
 /** What came of `config set router`, and what is left to do on this machine. */
 export function joinedText(view: ConfigView, p: Paths, sys: System): string {
-  const { name, router, address } = readRouter(p.router) as RouterFile;
-  const lines = [`joined ${router?.name ?? address} as ${name}: it takes ${atOnce(view.slots.value)}`];
-  if (router !== undefined && router.version !== VERSION) {
-    lines.push(
-      `This machine has Towerline ${VERSION}, the router ${router.version}: it gets no job until you upgrade ${olderOf(VERSION, router.version, "this one")}`,
-    );
-  }
+  const its = readRouter(p.router) as RouterFile;
+  const lines = [`joined ${its.router?.name ?? its.address} as ${its.name}: it takes ${atOnce(view.slots.value)}`];
+  const upgrade = upgradeText(its);
+  if (upgrade !== undefined) lines.push(upgrade);
   const next = [
     // An agent runs here, perhaps, but it ends with this machine's session unless it is a service.
     ...(view.router.running === null || installed(sys) === undefined
@@ -243,7 +255,7 @@ export function joinedText(view: ConfigView, p: Paths, sys: System): string {
 }
 
 /** Makes a change through the agent that runs, which takes what it can at once; with none, in the file. */
-async function apply(p: Paths, client: AgentClient, change: ConfigChange): Promise<ConfigView> {
+export async function apply(p: Paths, client: AgentClient, change: ConfigChange): Promise<ConfigView> {
   const agent = await client.probe();
   if (agent === "unknown") throw new Error("the agent doesn't answer: nothing was changed; try again");
   if (agent !== "absent") {
@@ -253,37 +265,41 @@ async function apply(p: Paths, client: AgentClient, change: ConfigChange): Promi
     // An agent from before this: the file is changed here, and it takes it once restarted.
     if (res.status !== 404) throw new Error(body.error ?? `the agent answered ${res.status}`);
   }
-  const { change: checked, keep } = await joining(p, change, aboutNow({ slots: readConfig(p).slots }));
+  const { change: checked, keep } = await joining(
+    p,
+    change,
+    aboutNow({ slots: readConfig(p).slots }),
+    machineName(hostname()),
+  );
   changeConfig(p, checked).write();
   keep();
   return configView(p, agent === "absent" ? undefined : agent);
 }
 
 /**
- * A change whose `router` is a line to join one, made ready: the router is joined with it, and the change then names its
- * address alone, for `config.json`. `keep` writes the key it gave, or forgets the one of a router unset. Checked before
- * the router is asked (`check` too, what the agent has against it): a line is good once, and isn't used for a change that
- * can't be made.
+ * A change whose `router` is a code to join one, made ready: the router is joined with it, as `name` when the code is for
+ * no other, and the change then names its address alone, for `config.json`. `keep` writes the key it gave, or forgets the
+ * one of a router unset. Checked before the router is asked (`check` too, what the agent has against it): a code is good
+ * once, and isn't used for a change that can't be made.
  */
 export async function joining(
   p: Paths,
   change: unknown,
   about: About,
+  name: string,
   check: (next: Config) => void = () => {},
   ask: typeof join = join,
 ): Promise<{ change: unknown; keep: () => void }> {
   const router = (change as { router?: unknown } | undefined | null)?.router;
   if (router === null) return { change, keep: () => rmSync(p.router, { force: true }) };
   if (typeof router !== "string") return { change, keep: () => {} };
-  const line = parseLine(router);
-  if (line === undefined) {
-    throw new BadChange("`router` takes the whole line that `towerline machines add <name>` prints on the router");
-  }
-  const named = { ...(change as object), router: line.address };
-  check(changeConfig(p, named).config);
+  const code = parseCode(router);
+  if (typeof code === "string") throw new BadChange(code);
+  const named = (address: string) => ({ ...(change as object), router: address });
+  check(changeConfig(p, named(`https://${code.addresses[0]}`)).config);
   ownFolder(p);
-  const kept = await ask(router, about);
-  return { change: named, keep: () => writeSecret(p.router, `${JSON.stringify(kept, null, 2)}\n`) };
+  const kept = await ask(code, about, name);
+  return { change: named(kept.address), keep: () => writeSecret(p.router, `${JSON.stringify(kept, null, 2)}\n`) };
 }
 
 /** What this machine says of itself to another. */

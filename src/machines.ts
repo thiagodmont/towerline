@@ -132,7 +132,11 @@ export class Machines {
   readonly #now: () => number;
   #kept: Kept[];
   #written = 0;
-  readonly #codes = new Map<string, { name: string; until: number; mayPush: boolean }>();
+  /** By their hashes: the name one is for, when the router's user chose it, and the machine that joined with it. */
+  readonly #codes = new Map<
+    string,
+    { id: string; name: string | undefined; until: number; mayPush: boolean; joined?: string }
+  >();
   /** What each machine heard lately said of what it runs. */
   readonly #live = new Map<string, About>();
 
@@ -151,24 +155,52 @@ export class Machines {
     }
   }
 
-  /** A code for a machine to join as `name`, with what it may do. A later one for the same name replaces it. */
-  code(name: string, mayPush = false): { code: string; until: number } {
-    this.check(name);
+  /**
+   * A code for a machine to join, with what it may do: as `name`, or as the machine calls itself. A later one for the
+   * same name replaces it. `id` says which machine joined with it (`joined`), and opens nothing.
+   */
+  code(name?: string, mayPush = false): { code: string; until: number; id: string } {
+    if (name !== undefined) this.check(name);
     for (const [code, { name: other, until }] of this.#codes) {
-      if (same(other, name) || until < this.#now()) this.#codes.delete(code);
+      if (until < this.#now() || (name !== undefined && other !== undefined && same(other, name))) {
+        this.#codes.delete(code);
+      }
     }
-    const [code, until] = [secret(), this.#now() + CODE_MS];
-    this.#codes.set(hash(code), { name, until, mayPush });
-    return { code, until };
+    const [code, until, id] = [secret(), this.#now() + CODE_MS, crypto.randomUUID()];
+    this.#codes.set(hash(code), { id, name, until, mayPush });
+    return { code, until, id };
   }
 
-  /** Takes a code, once: the machine's name and its new key, or nothing when the code isn't good. */
-  join(code: string, about: About): { name: string; key: string } | undefined {
-    const id = hash(code);
-    const found = this.#codes.get(id);
-    if (found === undefined || found.until < this.#now()) return undefined;
+  /** The machine that joined with the code of this `id`: none yet, or none any more. */
+  joined(id: string): string | undefined {
+    return [...this.#codes.values()].find((code) => code.id === id)?.joined;
+  }
+
+  /** Whether a machine may join with this code. */
+  takes(code: string): boolean {
+    const found = this.#codes.get(hash(code));
+    return found !== undefined && found.joined === undefined && found.until >= this.#now();
+  }
+
+  /** `name`, or with a number after it when a machine has it, may join as it, or it is the router's `own`. */
+  #free(name: string, own: string): string {
+    const waits = [...this.#codes.values()].flatMap((code) => (code.joined === undefined ? (code.name ?? []) : []));
+    const taken = [own, ...waits, ...this.#kept.map((m) => m.name)];
+    let free = name;
+    for (let n = 2; taken.some((other) => same(other, free)); n++) free = `${name.slice(0, 31 - `${n}`.length)}-${n}`;
+    return free;
+  }
+
+  /**
+   * Takes a code, once: the machine's name and its new key, or nothing when the code isn't good. `suggested` is what it
+   * calls itself: its name when the code is for none, and no other machine's, nor the router's `own`.
+   */
+  join(code: string, about: About, suggested: string, own = ""): { name: string; key: string } | undefined {
+    const found = this.#codes.get(hash(code));
+    if (found === undefined || !this.takes(code)) return undefined;
+    const name = found.name ?? this.#free(suggested, own);
     const key = secret() + secret();
-    this.#kept.push({ name: found.name, key: hash(key), seenAt: null, about: null, mayPush: found.mayPush });
+    this.#kept.push({ name, key: hash(key), seenAt: null, about: null, mayPush: found.mayPush });
     try {
       this.#seen(this.#kept.at(-1) as Kept, about, true);
     } catch (error) {
@@ -176,10 +208,10 @@ export class Machines {
       this.#kept.pop();
       throw error;
     }
-    this.#codes.delete(id);
+    found.joined = name;
     // It joined, which a command does: it is connected once its agent asks.
-    this.#live.delete(found.name);
-    return { name: found.name, key };
+    this.#live.delete(name);
+    return { name, key };
   }
 
   /** The machine whose key this is, or nothing. */
@@ -202,18 +234,34 @@ export class Machines {
   /** Forgets a machine: its key opens nothing more. Says whether there was one. */
   remove(name: string): boolean {
     const found = this.#find(name);
-    for (const [code, asked] of this.#codes) if (same(asked.name, name)) this.#codes.delete(code);
+    for (const [code, { name: its, joined }] of this.#codes) {
+      if (joined === undefined && its !== undefined && same(its, name)) this.#codes.delete(code);
+    }
     if (found === undefined) return false;
+    this.#keep(this.#kept.filter((m) => m !== found));
+    this.#live.delete(found.name);
+    return true;
+  }
+
+  /** Forgets every machine, and every code: no key opens anything more. Says which there were. */
+  removeAll(): string[] {
+    const names = this.#kept.map((m) => m.name);
+    this.#keep([]);
+    this.#codes.clear();
+    this.#live.clear();
+    return names;
+  }
+
+  /** Keeps these from now, or those before when the file can't be written. */
+  #keep(kept: Kept[]): void {
     const before = this.#kept;
-    this.#kept = before.filter((m) => m !== found);
+    this.#kept = kept;
     try {
       this.#write();
     } catch (error) {
       this.#kept = before;
       throw error;
     }
-    this.#live.delete(found.name);
-    return true;
   }
 
   /** The machines known, by name. */

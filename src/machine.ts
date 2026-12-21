@@ -183,7 +183,7 @@ export class MachineTarget implements Target, RunnersWork {
   unavailable(): string | undefined {
     const { why } = this.#options.listening();
     if (why !== undefined) return `it can't listen for other machines: ${why}`;
-    if (this.#options.machines().length === 0) return "no machine was added (`towerline machines add <name>`)";
+    if (this.#options.machines().length === 0) return "no machine was added (`towerline machines add`)";
     return undefined;
   }
 

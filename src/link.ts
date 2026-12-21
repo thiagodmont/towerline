@@ -1,22 +1,27 @@
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect } from "node:tls";
+import { hostPort } from "./address.ts";
 import { fingerprintOf, TLS_1_3 } from "./certificate.ts";
+import type { Code } from "./code.ts";
 import type { Answer, Ask, GivenJob } from "./machine.ts";
 import { type About, MACHINE_NAME, parseAbout } from "./machines.ts";
 import type { Push } from "./pushes.ts";
+import { printable } from "./run.ts";
 import { HOLD_MS, type RouterSays, RUNNER_API } from "./runners.ts";
 import type { RouterSide } from "./worker.ts";
 
 /*
- * A runner's side of its router (docs/PLAN.md › Your machines): the line that joins it, and the connection it keeps. It
+ * A runner's side of its router (docs/PLAN.md › Your machines): how it joins, and the connection it keeps. It
  * trusts one certificate, the router's, and sends nothing to any other.
  */
 
 /** What a runner keeps of its router, in a file only its user can read. */
 export interface RouterFile {
-  /** `https://192.168.1.10:7433`. */
+  /** `https://192.168.1.10:7433`: where it was reached as this machine joined it. */
   address: string;
+  /** Every address it may be reached at, that one too; from before 0.22.0, that one alone. */
+  addresses?: string[];
   /** This machine's name there. */
   name: string;
   /** The router's certificate (PEM): the only one trusted. */
@@ -26,45 +31,83 @@ export interface RouterFile {
   router?: { name: string; version: string };
 }
 
-const LINE = /^(https:\/\/(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+):([0-9]{1,5}))\/#([0-9a-f]{64})\.([0-9a-f]{32})$/;
-
-/** The line that joins a machine: the router's address, its certificate's fingerprint and the code, after `#`. */
-export function lineOf(address: string, fingerprint: string, code: string): string {
-  return `${address}/#${fingerprint}.${code}`;
-}
-
-/** Such a line, read, or nothing. */
-export function parseLine(
-  line: string,
-): { address: string; host: string; port: number; fingerprint: string; code: string } | undefined {
-  const [, address, host, port, fingerprint, code] = LINE.exec(line.trim()) ?? [];
-  if (address === undefined || Number(port) < 1 || Number(port) > 65_535) return undefined;
-  return {
-    address,
-    host: (host as string).replace(/^\[|\]$/g, ""),
-    port: Number(port),
-    fingerprint: fingerprint as string,
-    code: code as string,
-  };
-}
+/** How long an address of the router has to show its certificate. */
+const REACH_MS = 5_000;
 
 /** The certificate a server shows, before anything is sent to it. */
-function shown(host: string, port: number, timeoutMs: number): Promise<Buffer> {
+function shown(address: string, timeoutMs: number, over: AbortSignal): Promise<Buffer> {
+  const { host, port } = hostPort(address.slice("https://".length));
   return new Promise((resolve, reject) => {
     // Whose it is, is for the caller to check: nothing is sent on this connection.
-    const socket = connect({ host, port, rejectUnauthorized: false, minVersion: "TLSv1.3", timeout: timeoutMs });
-    const fail = (error: Error) => {
+    const socket = connect({
+      host: host.replace(/^\[|\]$/g, ""),
+      port,
+      rejectUnauthorized: false,
+      minVersion: "TLSv1.3",
+    });
+    const end = (error: Error) => {
+      clearTimeout(timer);
+      over.removeEventListener("abort", left);
       socket.destroy();
       reject(error);
     };
+    const left = () => end(new Error("another address answered"));
+    const timer = setTimeout(() => end(new Error("no answer")), timeoutMs);
+    over.addEventListener("abort", left);
     socket.once("secureConnect", () => {
       const { raw } = socket.getPeerCertificate();
-      socket.destroy();
       resolve(raw);
+      left();
     });
-    socket.once("timeout", () => fail(new Error("no answer")));
-    socket.once("error", fail);
+    socket.once("error", end);
   });
+}
+
+/** None of a router's addresses showed its certificate. `other`: one that showed another's. */
+export class Unreached extends Error {
+  readonly other: string | undefined;
+  constructor(message: string, other?: string) {
+    super(message);
+    this.name = "Unreached";
+    this.other = other;
+  }
+}
+
+/**
+ * The first of a router's addresses to show the certificate with this fingerprint, all asked at once. Nothing is sent to
+ * any of them: on another network, one may be someone else's machine.
+ */
+export async function reach(
+  addresses: readonly string[],
+  fingerprint: string,
+  { timeoutMs = REACH_MS, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<{ address: string; raw: Buffer }> {
+  const found = new AbortController();
+  const over = signal === undefined ? found.signal : AbortSignal.any([found.signal, signal]);
+  const whys = new Map<string, string>();
+  let other: string | undefined;
+  try {
+    return await Promise.any(
+      addresses.map(async (address) => {
+        try {
+          const raw = await shown(address, timeoutMs, over);
+          if (fingerprintOf(raw) === fingerprint) return { address, raw };
+          other ??= address;
+          throw new Error("another machine answers there");
+        } catch (error) {
+          whys.set(address, reason(error as Error));
+          throw error;
+        }
+      }),
+    );
+  } catch {
+    // Each address with its own reason, but for a reason they share.
+    const same = new Set(whys.values()).size === 1;
+    const all = [...whys].map(([address, why]) => (same ? address : `${address}: ${why}`));
+    throw new Unreached(same ? `${all.join(" or ")}: ${[...whys.values()][0]}` : all.join("; "), other);
+  } finally {
+    found.abort();
+  }
 }
 
 /** Why a connection failed, in words of ours: Bun's go on with advice for a program's author. */
@@ -80,11 +123,11 @@ function ask(
   path: string,
   body: unknown,
   signal: AbortSignal,
-  key?: string,
+  authorization: string,
 ) {
   return fetch(`${router.address}${RUNNER_API}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(key === undefined ? {} : { authorization: `Bearer ${key}` }) },
+    headers: { "content-type": "application/json", authorization },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal,
     redirect: "error",
@@ -96,6 +139,10 @@ function ask(
   });
 }
 
+const bearer = (router: RouterFile) => `Bearer ${router.key}`;
+
+/** How long the router has to answer a join. */
+const JOIN_WAIT_MS = 10_000;
 /** How long the router has to answer a report. */
 const REPORT_WAIT_MS = 10_000;
 /** How long the router has to take a push: what pushes waits for it. */
@@ -103,13 +150,13 @@ export const PUSH_WAIT_MS = 5_000;
 /** How long a job's commit has to come: a whole repository, over a slow network. */
 const BUNDLE_WAIT_MS = 10 * 60_000;
 
-/** What a runner asks its router about the jobs it has. */
+/** What a runner asks its router about the jobs it has, at the address the router has as it asks (`Link`). */
 export function routerSide(router: RouterFile): RouterSide {
   const path = (id: string, what: string) => `/jobs/${encodeURIComponent(id)}/${what}`;
   return {
     async report(id, body) {
       const signal = AbortSignal.timeout(REPORT_WAIT_MS);
-      const res = await ask(router, path(id, "report"), body, signal, router.key);
+      const res = await ask(router, path(id, "report"), body, signal, bearer(router));
       // Removed there: nothing of it is its router's any more.
       if (res.status === 401) return { received: body.at, stop: true, ended: true };
       const { received, stop, ended } = (await res.json()) as Partial<Answer>;
@@ -120,7 +167,7 @@ export function routerSide(router: RouterFile): RouterSide {
     },
     async bundle(id, to, signal) {
       const both = AbortSignal.any([signal, AbortSignal.timeout(BUNDLE_WAIT_MS)]);
-      const res = await ask(router, path(id, "bundle"), undefined, both, router.key);
+      const res = await ask(router, path(id, "bundle"), undefined, both, bearer(router));
       if (!res.ok) throw new Error(`the router answered ${res.status}`);
       await Bun.write(to, res);
     },
@@ -134,7 +181,7 @@ async function saidIn(res: Response): Promise<{ name?: unknown; key?: unknown; r
 
 /** Asks the router to run what was pushed. Throws, saying why, when it didn't take it. */
 export async function pushTo(router: RouterFile, push: Push, signal: AbortSignal): Promise<void> {
-  const res = await ask(router, "/push", push, signal, router.key).catch((error: Error) => {
+  const res = await ask(router, "/push", push, signal, bearer(router)).catch((error: Error) => {
     throw new Error(signal.aborted ? "it doesn't answer" : reason(error));
   });
   if (res.status === 202) return;
@@ -143,40 +190,37 @@ export async function pushTo(router: RouterFile, push: Push, signal: AbortSignal
 }
 
 /**
- * Joins the router a line names: checks its certificate against the line's fingerprint, then gives the code for a key.
- * Throws, saying why, when it can't.
+ * Joins the router a code is of, as `name` when the router's user chose no other: finds it at one of the code's
+ * addresses by its certificate's fingerprint, then gives the code's secret for a key. Throws, saying why, when it can't.
  */
-export async function join(line: string, about: About, timeoutMs = 10_000): Promise<RouterFile> {
-  const asked = parseLine(line);
-  if (asked === undefined) throw new Error("that isn't the line `towerline machines add` prints");
-  const { address, host, port, fingerprint, code } = asked;
-  let raw: Buffer;
-  try {
-    raw = await shown(host, port, timeoutMs);
-  } catch (error) {
+export async function join(code: Code, about: About, name: string, timeoutMs?: number): Promise<RouterFile> {
+  const addresses = code.addresses.map((address) => `https://${address}`);
+  const options = timeoutMs === undefined ? {} : { timeoutMs };
+  const { address, raw } = await reach(addresses, code.fingerprint, options).catch((error: Unreached) => {
+    if (error.other !== undefined) {
+      throw new Error(
+        `the machine at ${error.other} isn't the router that made this code (its certificate is another): nothing was sent to it`,
+      );
+    }
     throw new Error(
-      `can't reach the router at ${address}: ${reason(error as Error)}\n` +
-        "Check that both machines are on the same network, and that the router is awake, its agent running " +
-        "(`towerline agent status` there) and its firewall letting Towerline in.\n" +
-        "The line wasn't used: it is good until 15 minutes after it was made.",
+      `can't reach the router at ${error.message}\n` +
+        "Check that both machines are on the same network, or both on Tailscale, and that the router is awake, its " +
+        "agent running (`towerline agent status` there) and its firewall letting Towerline in.\n" +
+        "The code wasn't used: it is good until 15 minutes after it was made.",
     );
-  }
-  if (fingerprintOf(raw) !== fingerprint) {
-    throw new Error(
-      `the machine at ${address} isn't the router that made this line (its certificate is another): nothing was sent to it`,
-    );
-  }
+  });
   const cert = new X509Certificate(raw).toString();
-  const res = await ask({ address, cert }, "/join", { code, about }, AbortSignal.timeout(timeoutMs)).catch(
+  const signal = AbortSignal.timeout(timeoutMs ?? JOIN_WAIT_MS);
+  const res = await ask({ address, cert }, "/join", { about, name }, signal, `Join ${code.secret}`).catch(
     (error: Error) => {
       throw new Error(`can't reach the router at ${address}: ${reason(error)}`);
     },
   );
   if (res.status === 401) {
-    throw new Error("the router doesn't take this line any more: it works once, for 15 minutes. Make another there");
+    throw new Error("the router doesn't take this code any more: it works once, for 15 minutes. Make another there");
   }
   const said = await saidIn(res);
-  if (!res.ok) throw new Error(`the router refused: ${String(said.error ?? res.status).slice(0, 200)}`);
+  if (!res.ok) throw new Error(`the router refused: ${printable(String(said.error ?? res.status).slice(0, 200))}`);
   if (typeof said.name !== "string" || !MACHINE_NAME.test(said.name) || !/^[0-9a-f]{64}$/.test(String(said.key))) {
     throw new Error("the router's answer isn't one this Towerline knows: are both the same version?");
   }
@@ -186,14 +230,16 @@ export async function join(line: string, about: About, timeoutMs = 10_000): Prom
     typeof called === "string" && MACHINE_NAME.test(called) && typeof says !== "string"
       ? { router: { name: called, version: says.version } }
       : {};
-  return { address, name: said.name, cert, key: String(said.key), ...router };
+  return { address, addresses, name: said.name, cert, key: String(said.key), ...router };
 }
 
 /** What a runner keeps of its router, or nothing when it has none, or a file that isn't one. */
 export function readRouter(path: string): RouterFile | undefined {
   try {
     const kept = JSON.parse(readFileSync(path, "utf8")) as RouterFile;
-    const words = [kept.address, kept.name, kept.cert, kept.key];
+    const { addresses = [] } = kept;
+    const words = [kept.address, kept.name, kept.cert, kept.key, ...addresses];
+    new X509Certificate(kept.cert);
     return words.every((word) => typeof word === "string" && word !== "") ? kept : undefined;
   } catch {
     return undefined;
@@ -218,9 +264,13 @@ export interface LinkWork {
   take(job: GivenJob): void;
 }
 
-/** The connection a runner keeps to its router: it asks, again and again, and says when that starts or stops working. */
+/**
+ * The connection a runner keeps to its router: it asks, again and again, and says when that starts or stops working. Each
+ * time it isn't connected, it looks for the router at all its addresses, and `router.address` becomes the one found.
+ */
 export class Link {
   readonly #router: RouterFile;
+  readonly #fingerprint: string;
   readonly #about: () => About;
   readonly #say: (line: string) => void;
   readonly #retryMs: number;
@@ -239,6 +289,7 @@ export class Link {
     retryMs?: number;
   }) {
     this.#router = options.router;
+    this.#fingerprint = fingerprintOf(new X509Certificate(options.router.cert).raw);
     this.#about = options.about;
     this.#say = options.say;
     this.#work = options.work;
@@ -275,7 +326,7 @@ export class Link {
         retry = this.#retryMs;
         continue;
       }
-      if (this.#state.why !== why) this.#say(`not connected to the router at ${this.#router.address}: ${why}`);
+      if (this.#state.why !== why) this.#say(`not connected to the router: ${why}`);
       this.#state = { ...this.#state, connected: false, why };
       await new Promise<void>((resolve) => {
         const over = () => {
@@ -298,7 +349,11 @@ export class Link {
     const signal = AbortSignal.any([this.#left.signal, timeout, held.end.signal]);
     this.#held = held;
     try {
-      const res = await ask(this.#router, "/next", { ...JSON.parse(held.said), wait }, signal, this.#router.key);
+      const { address, addresses = [address] } = this.#router;
+      if (!wait) {
+        this.#router.address = (await reach(addresses, this.#fingerprint, { signal: this.#left.signal })).address;
+      }
+      const res = await ask(this.#router, "/next", { ...JSON.parse(held.said), wait }, signal, bearer(this.#router));
       if (res.status === 401) return "it doesn't know this machine any more (removed there?): join it again";
       const { router, job, mayPush } = (await res.json()) as {
         router?: { name?: unknown; about?: unknown };
@@ -316,6 +371,11 @@ export class Link {
       return undefined;
     } catch (error) {
       if (held.end.signal.aborted) return undefined;
+      if (error instanceof Unreached) {
+        return error.other === undefined
+          ? error.message
+          : `the machine at ${error.other} isn't it (its certificate is another): join it again if its machines were all removed`;
+      }
       if (timeout.aborted) return "it doesn't answer";
       return reason(error as Error);
     } finally {
