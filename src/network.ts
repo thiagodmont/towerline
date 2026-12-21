@@ -69,6 +69,8 @@ export interface Joining {
   asking?: Asking;
   /** Whether a person said yes for one on its own screen: it is joining. */
   taken?: true;
+  /** Until when its code is good, while no machine used it. */
+  until?: number;
 }
 
 /**
@@ -462,7 +464,9 @@ export class Network {
     const by = this.#byName.watch(id);
     // One that joined with the code: none is waited for by name any more.
     if (name !== null && by.open) this.#byName.close();
-    return name === null ? { name, ...by } : { name, open: false, ...(by.taken ? { taken: true } : {}) };
+    if (name !== null) return { name, open: false, ...(by.taken ? { taken: true } : {}) };
+    const until = this.#known().until(id);
+    return { name, ...by, ...(until === undefined ? {} : { until }) };
   }
 
   /** What a person typed for the `n`th machine that asks: whether it is its number, or nothing when it asks no more. */

@@ -9,6 +9,7 @@ import {
   type DashboardSource,
   LOG_TAIL,
   logPart,
+  type MachineChanges,
   newKey,
   serve,
   startDashboard,
@@ -17,6 +18,7 @@ import {
 } from "../src/dashboard.ts";
 import { viewOf } from "../src/machines.ts";
 import type { Job, JobState } from "../src/model.ts";
+import type { Joining } from "../src/network.ts";
 import { ticks } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { lsView } from "../src/views.ts";
@@ -161,10 +163,15 @@ describe("the dashboard's server", () => {
     expect((await serve(ask("/", { host: `localhost:${PORT}` }), source(), ACCESS, PORT)).status).toBe(200);
   });
 
-  it("only reads, but for its settings", async () => {
+  it("only reads, but for its settings and machines", async () => {
     const res = await serve(ask("/api/runs", { method: "POST" }), source(), ACCESS, PORT);
     expect(res.status).toBe(405);
     expect(res.headers.get("allow")).toBe("GET");
+    // A change to the machines is never a page, nor a GET that a link could make.
+    for (const method of ["GET", "PUT"]) {
+      const change = await serve(ask("/api/machines/add", { method }), source(), ACCESS, PORT);
+      expect([change.status, change.headers.get("allow")]).toEqual([405, "POST"]);
+    }
     const put = await serve(ask("/api/settings", { method: "PUT" }), source(), ACCESS, PORT);
     expect([put.status, put.headers.get("allow")]).toEqual([405, "GET, POST"]);
   });
@@ -219,6 +226,157 @@ describe("the dashboard's server", () => {
       const page = await (await serve(ask("/api/settings"), settings(), ACCESS, PORT)).text();
       expect(page).toContain("a setting Towerline doesn&#39;t know: <code>slot</code>");
       expect(page).not.toContain("<form");
+    });
+  });
+
+  describe("its machines", () => {
+    const at = `http://127.0.0.1:${PORT}`;
+    const ID = "0b0c4e2a-8d3c-4c1e-9d7a-2f1e3d4c5b6a";
+    let calls: unknown[][];
+    let joining: Joining;
+    const changes = (): MachineChanges => ({
+      add: async (...args: unknown[]) => {
+        calls.push(["add", ...args]);
+        return { code: "tl_x", until: 1, id: ID };
+      },
+      joining: (id) => {
+        calls.push(["joining", id]);
+        return joining;
+      },
+      typed: (id, n, number) => {
+        calls.push(["typed", id, n, number]);
+        return number === null ? undefined : number === "123456";
+      },
+      rename: async (from, to) => {
+        calls.push(["rename", from, to]);
+        if (to === "mac") throw new Error("`mac` is this machine's own name");
+      },
+      remove: (name) => {
+        calls.push(["remove", name]);
+        return name === "phone";
+      },
+    });
+    const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "machines.json"), "utf8"));
+    const of = (): DashboardSource => ({ ...source(), machines: () => sample, changeMachines: changes() });
+    const post = (path: string, body: string, init: Parameters<typeof ask>[1] = {}) =>
+      serve(
+        ask(`/api/machines/${path}`, { method: "POST", body, headers: { origin: at }, ...init }),
+        of(),
+        ACCESS,
+        PORT,
+      );
+    const said = async (res: Response) => [res.status, await res.text()] as const;
+    beforeEach(() => {
+      calls = [];
+      joining = { name: null, open: true, until: historyAt + 600_000 };
+    });
+
+    it("are changed with its key, from its own page alone, and never given the permission to push", async () => {
+      expect(await said(await post("add", '{"mayPush": true, "name": "x"}'))).toEqual([
+        200,
+        JSON.stringify({ code: "tl_x", until: 1, id: ID }),
+      ]);
+      expect(calls).toEqual([["add"]]);
+      for (const path of ["add", "rename", "remove", `joins/${ID}`]) {
+        expect((await post(path, "{}", { key: null })).status).toBe(401);
+        for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"]) {
+          expect((await post(path, "{}", { headers: { origin } })).status).toBe(403);
+        }
+        expect((await post(path, "{}", { headers: {} })).status).toBe(403);
+        expect((await post(path, "{}", { host: "evil.example" })).status).toBe(403);
+      }
+      expect(calls).toHaveLength(1);
+      // One whose agent changes none, and a path that is no change.
+      const none = ask("/api/machines/add", { method: "POST", body: "{}", headers: { origin: at } });
+      expect((await serve(none, source(), ACCESS, PORT)).status).toBe(404);
+      expect((await post("joins/nothing", "{}")).status).toBe(405);
+    });
+
+    it("are renamed, removed, and given the number typed, or say why not", async () => {
+      expect(await said(await post("rename", '{"from": "phone", "to": " pixel "}'))).toEqual([200, "{}"]);
+      expect(await said(await post("rename", '{"from": "phone", "to": "mac"}'))).toEqual([
+        409,
+        "`mac` is this machine's own name",
+      ]);
+      expect((await post("rename", '{"from": "phone"}')).status).toBe(400);
+      expect(await said(await post("remove", '{"name": "phone"}'))).toEqual([200, "{}"]);
+      expect(await said(await post("remove", '{"name": "nas"}'))).toEqual([404, "no machine is called `nas`"]);
+      expect((await post("remove", "{}")).status).toBe(400);
+      const typed = (body: unknown) => post(`joins/${ID}`, JSON.stringify(body)).then(said);
+      expect(await typed({ n: 1, number: "123456" })).toEqual([200, '{"right":true}']);
+      expect(await typed({ n: 1, number: "1" })).toEqual([200, '{"right":false}']);
+      expect(await typed({ n: 1, number: null })).toEqual([200, '{"right":null}']);
+      expect((await typed({ n: "1", number: "1" }))[0]).toBe(400);
+      expect(await said(await post("add", "{"))).toEqual([400, "a change is JSON"]);
+      expect(calls.filter(([what]) => what === "rename")).toEqual([
+        ["rename", "phone", "pixel"],
+        ["rename", "phone", "mac"],
+      ]);
+    });
+
+    it("show the one being added as its add goes, asked for again and again while it waits", async () => {
+      const page = async (query: string) => (await serve(ask(`/api/machines?${query}`), of(), ACCESS, PORT)).text();
+      const waiting = await page(`join=${ID}`);
+      expect(calls).toEqual([["joining", ID]]);
+      expect(waiting).toContain(`id="join-code" data-id="${ID}"`);
+      expect(waiting).toContain("towerline join mac</code>");
+      expect(waiting).toContain("for 10 min 0 s more");
+      expect(waiting).toContain(">Close</a>");
+      // Not one asked for by another page's address.
+      expect(await page("join=../remove")).not.toContain("join-code");
+      joining = { name: null, open: false, until: historyAt + 1000 };
+      expect(await page(`join=${ID}`)).toContain("No machine may join by name now");
+      const asking = {
+        n: 2,
+        name: "<b>pixel",
+        system: "linux",
+        arch: "arm64",
+        from: "192.0.2.7",
+        until: historyAt + 61_000,
+      };
+      joining = { name: null, open: true, asking: { ...asking, state: "waits" } };
+      const asks = await page(`join=${ID}`);
+      expect(asks).toContain(`data-machines="number" data-id="${ID}" data-n="2"`);
+      expect(asks).toContain("“&lt;b&gt;pixel”");
+      expect(asks).toContain("This ends in 1 min 1 s");
+      expect(asks).not.toContain("join-code");
+      joining = { name: null, open: true, asking: { ...asking, state: "right", number: "546795" } };
+      expect(await page(`join=${ID}`)).toContain("✓ 546 795 is its number</p><p>Now say yes on the new machine.");
+      joining = { name: null, open: false, taken: true };
+      expect(await page(`join=${ID}`)).toContain("It said yes, and is joining.");
+      joining = { name: "phone", open: false };
+      expect(await page(`join=${ID}`)).toContain("<b>phone joined.</b> Linux arm64, 1 slot. It can take jobs now.");
+      joining = { name: "old-mac", open: false };
+      expect(await page(`join=${ID}`)).toContain("Its agent isn't connected yet");
+      joining = { name: null, open: false };
+      expect(await page(`join=${ID}`)).toContain("This code is no longer good");
+    });
+
+    it("show one being renamed or removed in its row, and only where it can be", async () => {
+      const page = async (query: string, from = of()) =>
+        (await serve(ask(`/api/machines?${query}`), from, ACCESS, PORT)).text();
+      const renaming = await page("rename=phone");
+      expect(renaming).toContain('<form data-part="list" data-machines="rename" data-from="phone">');
+      expect(renaming).toContain('<input name="name" value="phone" aria-label="New name for phone"');
+      const removing = await page("remove=old-mac");
+      expect(removing).toContain('data-machines="remove" data-name="old-mac"');
+      expect(removing).toContain("<b>Remove old-mac?</b>");
+      // This machine is renamed, never removed; and a name that is none is no form.
+      expect(await page("remove=mac")).not.toContain("<form");
+      expect(await page("rename=nas")).not.toContain("<form");
+      expect(await page("")).toContain('aria-label="Remove phone"');
+      // One that only shows them, and a runner, change nothing.
+      const shows = await page("rename=phone&join=" + ID, { ...source(), machines: () => sample });
+      expect(shows).not.toContain("<form");
+      expect(shows).not.toContain("join-code");
+      const runner = {
+        ...sample,
+        machines: sample.machines.map((m: { here: boolean; role: object }) => ({ ...m, here: false })),
+      };
+      runner.machines[2] = { ...runner.machines[2], here: true };
+      const theirs = await page("", { ...of(), machines: () => runner });
+      expect(theirs).not.toContain("data-machines");
+      expect(theirs).toContain("The router&#39;s own page shows every machine, and changes them.");
     });
   });
 

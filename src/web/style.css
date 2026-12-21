@@ -1330,6 +1330,260 @@ details ul {
   }
 }
 
+/* The machines: each one's status, and on a router what changes them; the panel of the one being added. */
+.b {
+  display: inline-grid;
+  place-items: center;
+  height: 44px;
+  padding: 0 18px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  font:
+    700 15px / 1.2 Archivo,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  text-decoration: none;
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.b.solid {
+  color: var(--paper);
+  background: var(--ink);
+}
+
+.b.small {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.act {
+  padding: 4px 0;
+  border: 0;
+  font:
+    600 14px Archivo,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  text-decoration: underline 1px;
+  text-underline-offset: 0.2em;
+  background: none;
+  cursor: pointer;
+}
+
+.machines td {
+  height: 54px;
+  vertical-align: middle;
+}
+
+.machines .acts {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.machines .acts > * + * {
+  margin-left: 18px;
+}
+
+.machines .acts .b + .b {
+  margin-left: 8px;
+}
+
+.mark {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 9px;
+  border: 2px solid var(--quiet);
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+
+.mark.on {
+  border-color: var(--signal);
+  background: var(--signal);
+}
+
+.machines .name {
+  width: 160px;
+  height: 36px;
+  padding: 0 10px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  font:
+    700 15px Archivo,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: inset 0 -4px 0 var(--signal);
+}
+
+.machines .ask td {
+  padding: 0 16px;
+  background: var(--wash);
+}
+
+.machines .ask div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+}
+
+.machines .ask .b + .b {
+  margin-left: 8px;
+}
+
+.panel {
+  margin: 20px 0 22px;
+  padding: 20px 24px;
+  border: 3px solid var(--ink);
+}
+
+.panel h2 {
+  font-size: 17px;
+}
+
+.panel > p + p,
+.panel > .holding {
+  max-width: 80ch;
+  margin-top: 10px;
+}
+
+.panel.done {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  color: #111111;
+  background: var(--signal);
+}
+
+.panel.done .act,
+.panel.done code {
+  color: #111111;
+}
+
+.panel .big {
+  width: 100%;
+  font-size: 28px;
+  font-weight: 800;
+}
+
+.panel.done .big + p {
+  width: 100%;
+  margin-top: 0;
+}
+
+.cmd {
+  display: flex;
+  margin: 14px 0 18px;
+}
+
+.cmd pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 13px 16px;
+  border: 1px solid var(--rule);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--log-text);
+  background: var(--log);
+}
+
+.cmd .copy {
+  height: auto;
+  min-width: 96px;
+}
+
+.pulse {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 10px;
+  border: 3px dashed var(--ink);
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: turn 4s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+
+.panel dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 44px;
+  margin: 14px 0 20px;
+}
+
+.panel dt {
+  font-size: 14px;
+  color: var(--quiet);
+}
+
+.panel dd {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.panel label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+.num {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.num input {
+  width: 190px;
+  height: 52px;
+  padding: 0 14px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  font:
+    700 26px / 1 "Overpass Mono",
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: inset 0 -5px 0 var(--signal);
+}
+
+.num .b {
+  height: 52px;
+}
+
+.panel .said {
+  margin-top: 14px;
+}
+
 @media (max-width: 820px) {
   .wrap {
     padding: 0 20px;
@@ -1356,6 +1610,68 @@ details ul {
   .filters [name="pr"] {
     width: 100%;
     font-size: 16px;
+  }
+  .cmd {
+    flex-direction: column;
+  }
+  .cmd .copy {
+    height: 44px;
+  }
+  .panel {
+    padding: 16px;
+  }
+  .num input {
+    width: 100%;
+  }
+  .num .b {
+    flex: 1;
+  }
+  /* A machine to a block: its name and status, its system and slots, what it does and what changes it. */
+  .machines,
+  .machines tbody {
+    display: block;
+  }
+  .machines {
+    border-top: 3px solid var(--ink);
+  }
+  .machines thead {
+    display: none;
+  }
+  .machines tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .machines td {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .machines td:nth-child(2),
+  .machines td:nth-child(4),
+  .machines td.acts {
+    text-align: right;
+  }
+  .machines td:nth-child(3) {
+    color: var(--quiet);
+  }
+  .machines td:nth-child(4)::after {
+    content: " slots";
+  }
+  .machines td.acts {
+    grid-column: 2;
+    white-space: normal;
+  }
+  .machines tr.ask {
+    display: block;
+    padding: 0;
+  }
+  .machines tr.ask td {
+    display: block;
+    padding: 0 12px;
+    text-align: left;
   }
   .bar .right {
     margin-left: 0;

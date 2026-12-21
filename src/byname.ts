@@ -50,6 +50,10 @@ export interface Asking {
   from: string;
   /** `waits` for its number to be typed here; `right`: it was, and a person is to say yes there. */
   state: "waits" | "right";
+  /** Until when it may join. */
+  until: number;
+  /** Its number, once it was typed here: never before. */
+  number?: string;
 }
 
 interface Request {
@@ -58,7 +62,7 @@ interface Request {
   seal: string;
   router: string;
   number: string | undefined;
-  shown: Omit<Asking, "state">;
+  shown: Omit<Asking, "state" | "until" | "number">;
   state: "asked" | "waits" | "right";
   until: number;
   heard: number;
@@ -117,7 +121,11 @@ export class ByName {
     this.#wait.watched = this.#now();
     const { request } = this.#wait;
     if (request === undefined || request.state === "asked") return { open: true };
-    return { open: true, asking: { ...request.shown, state: request.state } };
+    const { shown, state, until, number } = request;
+    return {
+      open: true,
+      asking: { ...shown, state, until, ...(state === "right" && number !== undefined ? { number } : {}) },
+    };
   }
 
   /** Ends an ask whose time is over, or whose machine is heard no more: it waits for its own answer until it is right. */
