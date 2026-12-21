@@ -399,6 +399,8 @@ describe("the router's side", () => {
     for (const body of [{}, { free: 1 }, { free: "1", jobs: [] }, { free: 1, jobs: [1] }])
       expect(typeof parseAsk(body)).toBe("string");
     expect(parseAsk({ free: -1, jobs: ["a"] })).toEqual({ free: -1, jobs: ["a"] } satisfies Ask);
+    // A job said twice is no more room.
+    expect(parseAsk({ free: 0, jobs: ["a", "a", "b"] })).toEqual({ free: 0, jobs: ["a", "b"] } satisfies Ask);
     const report = { at: 0, log: "" };
     const wrong: Record<string, unknown>[] = [
       {},

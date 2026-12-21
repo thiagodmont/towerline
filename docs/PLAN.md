@@ -912,6 +912,30 @@ The line may stay in a shell's history: once used, or after 15 minutes, it opens
 
 #### What protects it
 
+What there is to protect (reviewed on 2026-12-21, TOW-49): **the code**, since a machine that joined receives the
+repository of each job it runs, so a stranger must never join; and **the machines**, since a router decides what runs on
+its runners, so one must never join a router that isn't its owner's.
+
+| Who tries                                   | What stops them                                                                                    |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| One who listens, or changes what goes by    | TLS 1.3 only                                                                                       |
+| A false router, or one in between           | The certificate, checked by its fingerprint before anything is sent                                |
+| One who finds the address and wants in      | A code of 128 random bits, that works once, for 15 minutes, kept as a hash and in memory alone     |
+| One who sends much, or tries often          | With no key: a join of 16 KB at most, within 5 seconds, 2 read at once from one place (64 of all)  |
+| One who takes the router's list of machines | Keys are kept there as hashes                                                                      |
+| A lost machine                              | `towerline machines remove`: its next request is refused                                           |
+| A runner that says what isn't so            | All it says is checked, and shown as text; its slots count up to 1000; and its free slots to those |
+
+- **Limits with no key guard the router's memory and log**, not the code, which no one guesses. A place is an address, or
+  the /64 of an IPv6 one. When a place has two joins unfinished, a third ends the older one: a real one comes within
+  moments, so none is kept out by those that wait. Failed tries aren't counted for the same reason: a neighbour's would
+  count against the owner's own machine. Bun can't limit how many connections are open; one that asks nothing is closed
+  within seconds, and a flood of them could still slow the router down.
+- **The agent's log says who joined, was refused or was removed**, and from where; a refused place once an hour for
+  each reason, 20 lines in all, since a removed runner goes on asking. Never a code or a key.
+- **Not protected**: whoever can read the router's folder has its certificate's private key, and can pass for it to its
+  runners; a runner's user can read the code of the jobs it is given (TOW-52 is to limit a machine to some
+  projects), and whoever controls the router controls what runs on its runners.
 - **Only TLS.** The router makes its own certificate (P-256, kept in Towerline's folder, the user's alone), with no tool to
   install. A runner trusts that certificate only, by its fingerprint, the first time too: to any other it sends nothing and
   says why. Plain HTTP isn't answered. (Tried on 2026-12-18 with Bun alone, compiled, on a Mac and on an ARM phone's Debian.)

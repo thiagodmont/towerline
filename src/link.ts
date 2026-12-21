@@ -1,7 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect } from "node:tls";
-import { fingerprintOf } from "./certificate.ts";
+import { fingerprintOf, TLS_1_3 } from "./certificate.ts";
 import type { Answer, Ask, GivenJob } from "./machine.ts";
 import { type About, MACHINE_NAME, parseAbout } from "./machines.ts";
 import type { Push } from "./pushes.ts";
@@ -52,7 +52,7 @@ export function parseLine(
 function shown(host: string, port: number, timeoutMs: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     // Whose it is, is for the caller to check: nothing is sent on this connection.
-    const socket = connect({ host, port, rejectUnauthorized: false, timeout: timeoutMs });
+    const socket = connect({ host, port, rejectUnauthorized: false, minVersion: "TLSv1.3", timeout: timeoutMs });
     const fail = (error: Error) => {
       socket.destroy();
       reject(error);
@@ -92,7 +92,7 @@ function ask(
     keepalive: false,
     // With `ca`, no other authority is trusted. Its name isn't checked: the fingerprint says whose it is, and it has none.
     // `rejectUnauthorized` is said: NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
-    tls: { ca: router.cert, checkServerIdentity: () => undefined, rejectUnauthorized: true },
+    tls: { ca: router.cert, checkServerIdentity: () => undefined, rejectUnauthorized: true, ...TLS_1_3 },
   });
 }
 
