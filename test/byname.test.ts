@@ -258,7 +258,9 @@ describe("two machines by name", () => {
     const joined = joinRouter([`MAC:${port}`], phone.io, phone.sys, find);
     await until("the number", () => numberIn(phone.said.err) !== undefined);
     await until("the question", () => mac.said.err.includes(" shows, or only Enter to refuse it: "));
-    expect(mac.said.err).toMatch(/\n\S+ \((macos|linux) \S+\), at 127\.0\.0\.1, asks to join\.\n/);
+    expect(mac.said.err).toMatch(
+      /\nA machine that calls itself "\S+" \((macos|linux) \S+\), at 127\.0\.0\.1, asks to join\.\n/,
+    );
     // The router never shows the number: it has to come from the other screen. Nor does its agent say it.
     const number = numberIn(phone.said.err) as string;
     expect(mac.said.err).not.toContain(number.replace(" ", ""));
@@ -271,7 +273,7 @@ describe("two machines by name", () => {
     await until("the other question", () =>
       phone.said.err.includes(`Does it show "✓ ${number} is its number", with this number? [y/N] `),
     );
-    expect(mac.said.err).toContain(`✓ ${number} is its number. Now say yes on `);
+    expect(mac.said.err).toContain(`✓ ${number} is its number. Now say yes there\n`);
     expect(((await get("/v1/machines")) as MachinesView).machines).toHaveLength(1);
     expect(existsSync(home("phone"))).toBe(false);
     await agent("phone");
@@ -280,7 +282,7 @@ describe("two machines by name", () => {
     expect(phone.said.out).toMatch(/^✓ Joined mac as \S+, over your network\n$/);
     expect(await added).toBe(0);
     expect(mac.said.err).toContain(" is connected: ");
-    expect(mac.said.err).toContain(" said yes: it is joining. The code above opens nothing any more\n");
+    expect(mac.said.err).toContain("\nIt said yes, and is joining. The code above opens nothing any more\n");
     expect(mac.said.err).not.toContain("No machine may join by name");
     expect(mac.said.err).not.toContain("asks no more");
     // The code it printed is used by this one.
@@ -308,7 +310,7 @@ describe("two machines by name", () => {
     mac.type("");
     expect(await refused.joined).toBe(1);
     expect(refused.phone.said.err).toContain("the router refused it, or 2 minutes went by: nothing was joined");
-    expect(mac.said.err).toContain(" was refused\n");
+    expect(mac.said.err).toContain("It was refused\n");
     // Enter, on the new one, is a no.
     for (const answer of ["", undefined]) {
       const questions = mac.said.err.split("only Enter to refuse it: ").length;
@@ -352,7 +354,7 @@ describe("two machines by name", () => {
     await until("the next question", () => questions() === 2);
     mac.type(second.number);
     await right;
-    expect(mac.said.err).toContain(`✓ ${spaced(second.number)} is its number. Now say yes on two\n`);
+    expect(mac.said.err).toContain(`✓ ${spaced(second.number)} is its number. Now say yes there\n`);
     // Its yes, and then nothing.
     const code = parseCode(await second.yes());
     expect(code).toMatchObject({ addresses: [`127.0.0.1:${port}`] });
@@ -575,6 +577,11 @@ describe("two machines by name", () => {
       await expect(findByName({ host: "mac.local", port: 1 }, async () => all)).rejects.toThrow(
         "more than one machine answers as `mac.local`: use the code",
       );
+      // Too many to try: the one left out may be the router, so none is.
+      const dead = Array.from({ length: MOST_FOUND }, (_, i) => `127.0.0.1:${i + 1}`);
+      await expect(findByName({ host: "mac", port: 1 }, async () => [...all.slice(1), ...dead])).rejects.toThrow(
+        "more than one machine answers as `mac`",
+      );
       const one = await findByName({ host: "mac", port: 1 }, async () => all.slice(1));
       await expect(askToJoin(one, "phone", about)).rejects.toThrow("the router refused: 500");
     } finally {
@@ -618,7 +625,7 @@ describe("two machines by name", () => {
       const id = bytes.toString().split("\n")[1];
       for (let i = 1; i <= 50; i++) free.send(`${id}\n${i}`, from.port, from.address);
     });
-    expect(await findRouters("mac", port, { to: "127.0.0.1", waitMs: 100 })).toHaveLength(MOST_FOUND);
+    expect(await findRouters("mac", port, { to: "127.0.0.1", waitMs: 100 })).toHaveLength(MOST_FOUND + 1);
     // A port that is taken: it answers no one, and says no more of it.
     const taken = answerFinds({ name: "mac", port, hosts: ["127.0.0.1"] });
     await taken.ready;

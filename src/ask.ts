@@ -4,7 +4,7 @@ import { ASK_MS, NONCE, nonce, numberOf, sealOf } from "./byname.ts";
 import { fingerprintOf } from "./certificate.ts";
 import { codeText, MOST_ADDRESSES, parseCode } from "./code.ts";
 import { DEFAULT_PORT } from "./config.ts";
-import { findRouters } from "./find.ts";
+import { findRouters, MOST_FOUND } from "./find.ts";
 import { ask, reason, saidIn, shown } from "./link.ts";
 import type { About } from "./machines.ts";
 import { printable } from "./run.ts";
@@ -47,7 +47,13 @@ export async function findByName(
       return undefined;
     }
   };
+  const several = () =>
+    new Error(
+      `more than one machine answers as \`${host}\`: use the code that \`towerline machines add\` prints on yours`,
+    );
   const there = bare ? await find(name, port) : [];
+  // Not all of them are here: which one isn't is for whoever answered first to choose.
+  if (there.length > MOST_FOUND) throw several();
   // With no answer on the network, the system may know the name (its own list, Tailscale's names).
   const addresses = there.length > 0 ? there : [`${host}:${port}`];
   const all = (await Promise.all(addresses.map((at) => show(`https://${at}`)))).filter((one) => one !== undefined);
@@ -59,9 +65,7 @@ export async function findByName(
     );
   }
   if (new Set(all.map(({ raw }) => fingerprintOf(raw))).size > 1) {
-    throw new Error(
-      `more than one machine answers as \`${host}\`: use the code that \`towerline machines add\` prints on yours`,
-    );
+    throw several();
   }
   return first;
 }

@@ -615,7 +615,7 @@ function byNumber(
   /** The last one refused here: a wait that was asked before says it still. */
   let refused = 0;
   let reading = false;
-  const question = ({ name }: Asking) => `Type the number ${name} shows, or only Enter to refuse it: `;
+  const question = "Type the number it shows, or only Enter to refuse it: ";
   const read = async () => {
     reading = true;
     while (asking?.state === "waits") {
@@ -628,16 +628,16 @@ function byNumber(
       const number = line.trim() === "" ? null : line;
       const right = await typed(its.n, number).catch(() => null);
       if (right === true) {
-        io.err(`${RIGHT(line.replace(/\s/g, ""))}. Now say yes on ${its.name}\n`);
+        io.err(`${RIGHT(line.replace(/\s/g, ""))}. Now say yes there\n`);
         break;
       }
       if (number === null) {
         refused = its.n;
         asking = undefined;
-        io.err(`${its.name} was refused\n`);
+        io.err("It was refused\n");
       } else if (right === false) {
         io.err(
-          `That isn't the number of the machine that asks here. If ${its.name} shows it, another machine is in between.\n${question(its)}`,
+          `That isn't the number of the machine that asks here. If it is what your new machine shows, another one is in between.\n${question}`,
         );
       }
     }
@@ -647,8 +647,7 @@ function byNumber(
     // Its person said yes there: it joins now, and none asks after it.
     if (joining.taken) {
       if (taken === undefined) {
-        const who = asking?.name ?? "The machine";
-        io.err(`${who} said yes: it is joining. The code above opens nothing any more\n`);
+        io.err("It said yes, and is joining. The code above opens nothing any more\n");
         taken = now();
       }
       asking = undefined;
@@ -659,11 +658,11 @@ function byNumber(
     }
     const before = asking;
     asking = joining.asking?.n === refused ? undefined : joining.asking;
-    if (before !== undefined && asking?.n !== before.n && joining.name === null)
-      io.err(`\n${before.name} asks no more\n`);
+    if (before !== undefined && asking?.n !== before.n && joining.name === null) io.err("\nIt asks no more\n");
     if (asking !== undefined && asking.n !== before?.n) {
       const { name, system, arch, from } = asking;
-      io.err(`\n${name} (${system} ${arch}), at ${from}, asks to join.\n${question(asking)}`);
+      // The name is its own word for itself, chosen to look like anything: quoted, and never at the start of a line.
+      io.err(`\nA machine that calls itself "${name}" (${system} ${arch}), at ${from}, asks to join.\n${question}`);
     }
     if (asking?.state === "waits" && !reading) void read();
     if (open && !joining.open && joining.name === null) {

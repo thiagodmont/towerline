@@ -19,8 +19,10 @@ export interface Code {
 
 /** How each begins: no name or address has a `_`. */
 export const PREFIX = "tl_";
-/** The format's version: the first byte, never 0. */
+/** The format's version: the first byte of each part, never 0. */
 const FORMAT = 1;
+/** How many letters the format and the secret take, 17 bytes of any value. */
+const SECRET_LETTERS = 24;
 /** Letters and digits, but for those that look alike (0, O, I and l). */
 const LETTERS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 /** The longest one read: a few addresses take a hundred letters or two. */
@@ -55,18 +57,40 @@ function readAddresses(bytes: Uint8Array): string[] | undefined {
   return found.length === 0 ? undefined : found;
 }
 
+/** Bytes as letters: a number in base 58, so no byte of 0 may come first. */
+function letters(bytes: Uint8Array): string {
+  let text = "";
+  for (let rest = BigInt(`0x${Buffer.from(bytes).toString("hex")}`); rest > 0n; rest /= 58n) {
+    text = LETTERS[Number(rest % 58n)] + text;
+  }
+  return text;
+}
+
+/** The bytes these letters are, or nothing when one is none of them. */
+function bytesOf(text: string): Buffer | undefined {
+  let value = 0n;
+  for (const letter of text) {
+    const digit = LETTERS.indexOf(letter);
+    if (digit < 0) return undefined;
+    value = value * 58n + BigInt(digit);
+  }
+  const hex = value.toString(16);
+  return Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, "hex");
+}
+
+/**
+ * The secret is in letters of its own, the first ones, and all the rest is public but for a checksum of both. As one
+ * number, every letter would depend on the secret: the end of a code, given alone and taken for a name, would tell it.
+ */
 export function codeText({ addresses, fingerprint, secret }: Code): string {
-  const body = Buffer.concat([
+  const first = Buffer.concat([Buffer.from([FORMAT]), Buffer.from(secret, "hex")]);
+  const rest = Buffer.concat([
     Buffer.from([FORMAT]),
-    // First, so that the end of a code, given alone and taken for a name, has none of it.
-    Buffer.from(secret, "hex"),
     Buffer.from(fingerprint, "hex"),
     Buffer.from(addresses.flatMap(addressBytes)),
   ]);
-  let rest = BigInt(`0x${Buffer.concat([body, check(body)]).toString("hex")}`);
-  let text = "";
-  for (; rest > 0n; rest /= 58n) text = LETTERS[Number(rest % 58n)] + text;
-  return PREFIX + text;
+  const sum = check(Buffer.concat([first, rest]));
+  return PREFIX + letters(first).padStart(SECRET_LETTERS, LETTERS[0]) + letters(Buffer.concat([rest, sum]));
 }
 
 /** A code, read; or what is wrong with it. Never repeated there: it may be a good one but for a letter. */
@@ -77,25 +101,17 @@ export function parseCode(text: string): Code | string {
     return `that isn't a code: \`towerline machines add\` on the router makes one, which starts with \`${PREFIX}\``;
   }
   const cut = "that code isn't whole, or has a letter wrong: copy it again";
-  const letters = word.slice(PREFIX.length);
-  if (letters === "" || letters.length > MOST) return cut;
-  let value = 0n;
-  for (const letter of letters) {
-    const digit = LETTERS.indexOf(letter);
-    if (digit < 0) return cut;
-    value = value * 58n + BigInt(digit);
-  }
-  const hex = value.toString(16);
-  const bytes = Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, "hex");
-  const body = bytes.subarray(0, Math.max(0, bytes.length - CHECK_BYTES));
-  if (!check(body).equals(bytes.subarray(body.length))) return cut;
-  const addresses = body[0] === FORMAT && body.length > 49 ? readAddresses(body.subarray(49)) : undefined;
+  const its = word.slice(PREFIX.length);
+  if (its.length > MOST) return cut;
+  const first = bytesOf(its.slice(0, SECRET_LETTERS));
+  const last = bytesOf(its.slice(SECRET_LETTERS));
+  if (first === undefined || last === undefined || last.length <= CHECK_BYTES) return cut;
+  const rest = last.subarray(0, -CHECK_BYTES);
+  if (!check(Buffer.concat([first, rest])).equals(last.subarray(-CHECK_BYTES))) return cut;
+  const known = first[0] === FORMAT && first.length === 17 && rest[0] === FORMAT && rest.length > 33;
+  const addresses = known ? readAddresses(rest.subarray(33)) : undefined;
   if (addresses === undefined) {
     return "that code is another version's of Towerline: put the same version on both machines, and make another";
   }
-  return {
-    addresses,
-    fingerprint: body.subarray(17, 49).toString("hex"),
-    secret: body.subarray(1, 17).toString("hex"),
-  };
+  return { addresses, fingerprint: rest.subarray(1, 33).toString("hex"), secret: first.subarray(1).toString("hex") };
 }

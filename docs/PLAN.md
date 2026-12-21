@@ -945,8 +945,9 @@ answers do (decided by the user on 2026-12-21: the new machine's number is typed
 - **To be found by its name, the router listens for a question on every network** (UDP, on its port), since a system gives
   a broadcast to no other socket. It is there only while it waits, answers only a machine on the network of its own home
   address, only for its name, and only with its port, and it closes when `listen` changes. (Tried: an Android phone finds a Mac so, and not by multicast.)
-- **A code that lost its beginning isn't looked up** as a name, when it is longer than one (32 letters); a shorter end of
-  one has none of its secret, which comes first in it.
+- **A code that lost its beginning isn't looked up** as a name, when it is longer than one (32 letters). A shorter end of
+  one tells nothing of its secret but 32 bits of a checksum: the secret has the first 24 letters to itself.
+- **What a machine calls itself is quoted on the router's screen**, and starts no line there: it could be a sentence.
 
 #### What protects it
 

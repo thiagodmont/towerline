@@ -73,7 +73,7 @@ export function answerFinds(options: {
   return { ready: ready.promise, close };
 }
 
-/** How many answers are taken: anyone may send any number, and each is an address to try. */
+/** How many answers there may be, since each is an address to try: one more is taken, which says there were too many. */
 export const MOST_FOUND = 4;
 
 /** The addresses of the routers on this network that say they are called `name`. `to`: whom it asks. */
@@ -98,7 +98,7 @@ export function findRouters(
     socket.on("error", end);
     socket.on("message", (bytes: Buffer, from: RemoteInfo) => {
       const [, its, at] = /^([0-9a-f]{32})\n([0-9]{1,5})$/.exec(bytes.toString("latin1")) ?? [];
-      if (its === id && Number(at) >= 1 && Number(at) <= 65_535 && found.size < MOST_FOUND) {
+      if (its === id && Number(at) >= 1 && Number(at) <= 65_535 && found.size <= MOST_FOUND) {
         found.add(`${from.address}:${Number(at)}`);
       }
     });
