@@ -1,0 +1,41 @@
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_5d568f49a4a8bf 1100-1104,1113-1114,1121-1124
+site/content/docs/reference/cli.mdx
+  s_41ec7ef0ede7ac::t_2272bf81f1ee9f 284
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_94fc3420840dce 169-170,174
+src/agent.ts
+  s_41ec7ef0ede7ac::t_739244dc8b5729 264,529-530,728-729
+src/boxes.ts
+  s_41ec7ef0ede7ac::t_385ccdeb0d6f34 17,79-82,90-93,99,104,122-123,125
+src/commands.ts
+  s_41ec7ef0ede7ac::t_fc27c9f6280572 574,586-588,617-619
+src/machines.ts
+  s_41ec7ef0ede7ac::t_221a5d78341e2a 457-458
+src/repositories.ts
+  s_41ec7ef0ede7ac::t_c1a3be5425fcd8 1,18-24,27,29,54,113
+test/instabox.test.ts
+  s_41ec7ef0ede7ac::t_a395b1d160468e 244-287
+test/network.test.ts
+  s_41ec7ef0ede7ac::t_33a73867d244c0 344-346
+test/pushes.test.ts
+  s_41ec7ef0ede7ac::t_d87ba2c1abc5f4 435-439
+test/repositories.test.ts
+  s_41ec7ef0ede7ac::t_d474da2d8ff6b9 119-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "15db3030e665314814b279f895f627c59a759e30",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
