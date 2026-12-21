@@ -466,7 +466,12 @@ export class Network {
     if (name !== null && by.open) this.#byName.close();
     if (name !== null) return { name, open: false, ...(by.taken ? { taken: true } : {}) };
     const until = this.#known().until(id);
-    return { name, ...by, ...(until === undefined ? {} : { until }) };
+    // Its code is over: no machine may ask for it any more, however long a page asks.
+    if (until === undefined) {
+      if (by.open) this.#byName.close();
+      return { name, open: false };
+    }
+    return { name, ...by, until };
   }
 
   /** What a person typed for the `n`th machine that asks: whether it is its number, or nothing when it asks no more. */
