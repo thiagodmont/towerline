@@ -1,0 +1,37 @@
+src/address.ts
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 2,46-54
+src/config.ts
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 2,96
+test/network.test.ts
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 15,315,543-571,797-812
+src/link.ts
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 189
+src/code.ts
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 3,28-29,50
+src/machines.ts
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 69-72,84,232-235,239-240
+site/content/docs/reference/cli.mdx
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 281
+test/strangers.test.ts
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 202-212,250-261
+src/network.ts
+  s_41ec7ef0ede7ac::t_446c63d0c69d06 76-77,118,252-261,267,388-389
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_92a1edabfdfd85 935,947-949
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1c59599d070a59f6c9301f303ec9ee9f660ee533",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
