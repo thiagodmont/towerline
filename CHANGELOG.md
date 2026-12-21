@@ -14,6 +14,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - **The connection between your machines is stricter.** Only TLS 1.3 is spoken. A machine with no key can only try to join,
   and nothing it sends is read when its code isn't good. The agent's log says who joined, was removed or was refused (20
   refusals an hour at most), and from where, never a code or a key.
+- **An address that ends in a number is an IPv4 address written whole** in `listen` and `router`: `0`, `127.1` and `0177.0.0.1`
+  are refused, in `config.json` too. For every network, say `0.0.0.0`.
 
 ## 0.21.0
 

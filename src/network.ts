@@ -251,20 +251,21 @@ export class Network {
 
   /** Listens where the settings say now, and nowhere else. */
   async #relisten(): Promise<void> {
-    const last = await this.#unlisten();
+    const turn = this.#turn + 1;
+    await this.#unlisten();
+    // Changed again while the servers ended, or stopped: that one says where, checked in the step that listens.
+    if (turn !== this.#turn) return;
     const { listen } = this.#config;
-    if (last && listen !== undefined) for (const address of addressesOf(listen)) this.#listen(address);
+    if (listen !== undefined) for (const address of addressesOf(listen)) this.#listen(address);
   }
 
-  /** Listens nowhere. Says whether it is still so: the settings may have changed again while the servers ended. */
-  async #unlisten(): Promise<boolean> {
-    const turn = ++this.#turn;
+  async #unlisten(): Promise<void> {
+    this.#turn++;
     for (const { again } of this.#failed.values()) clearTimeout(again);
     this.#failed.clear();
     const servers = [...this.#servers.values()];
     this.#servers.clear();
     await Promise.all(servers.map((server) => server.stop()));
-    return turn === this.#turn;
   }
 
   status(): NetworkStatus {

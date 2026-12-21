@@ -561,6 +561,18 @@ describe("a router with two addresses", () => {
         ]);
         expect(await Promise.all(at.map(open))).toEqual(at.map((address) => address === last));
       }
+      // Whatever step of the first the second falls on.
+      for (let steps = 0; steps < 12; steps++) {
+        await network.follow({ listen: at[1] });
+        const first = network.follow({ listen: at[0] });
+        for (let i = 0; i < steps; i++) await Promise.resolve();
+        await Promise.all([first, network.follow({ listen: at[1] })]);
+        expect(network.status().listen).toEqual({ address: at[1] });
+        const again = network.follow({ listen: at[0] });
+        for (let i = 0; i < steps; i++) await Promise.resolve();
+        await Promise.all([again, network.stop()]);
+        expect(await open(at[0])).toBe(false);
+      }
       await Promise.all([network.follow({ listen: at[0] }), network.removeAll(), network.follow({ listen: at[1] })]);
       const { fingerprint } = keptCertificate(p.certificate);
       expect((await reach([`https://${at[1]}`], fingerprint)).address).toBe(`https://${at[1]}`);

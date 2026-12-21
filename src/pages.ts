@@ -1037,7 +1037,7 @@ export function machinesPage(view: MachinesView, now: number): Html {
   const here = view.machines.find((m) => m.here);
   const row = (m: MachineView) =>
     html`<tr${m.connected ? "" : html` class="quiet"`}><td><b>${m.name}</b>${m.here ? html` <span class="sub">this machine</span>` : ""}</td><td>${machineRole(m)}</td><td>${
-      m.system === null ? "-" : `${SYSTEM_NAMES[m.system] ?? m.system} ${m.arch}`
+      m.system === null ? "-" : `${Object.hasOwn(SYSTEM_NAMES, m.system) ? SYSTEM_NAMES[m.system] : m.system} ${m.arch}`
     }</td><td>${m.version ?? "-"}</td><td>${
       m.slots === null ? "-" : m.used === null ? m.slots : `${m.used} of ${m.slots}`
     }</td><td>${machineNow(m, router, now)}</td></tr>`;
