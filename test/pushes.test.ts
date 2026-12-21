@@ -338,6 +338,8 @@ describe("a push from a runner", () => {
       env: { ...env, TOWERLINE_HOME: home(name) },
       self: [process.execPath, MAIN],
       cwd,
+      // Whoever runs the tests is asked nothing, and gets no service.
+      terminal: () => false,
     };
     const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
     return { code, ...said };
@@ -354,9 +356,9 @@ describe("a push from a runner", () => {
     await free.stop(true);
     await towerline("mac", root, "config", "set", "listen", address);
     const added = await towerline("mac", root, "machines", "add", "laptop", ...may);
-    const line = (/'(.+)'/.exec(added.out) as RegExpExecArray)[1] as string;
+    const code = (/ (tl_\S+)/.exec(added.out) as RegExpExecArray)[1] as string;
     const laptop = machine("laptop");
-    expect((await towerline("laptop", root, "config", "set", "router", line)).code).toBe(0);
+    expect((await towerline("laptop", root, "join", code)).code).toBe(0);
     await until("them to connect", async () => (await list("laptop")).machines[0]?.connected);
     return { mac, laptop };
   }

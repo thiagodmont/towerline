@@ -4,9 +4,18 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **Two commands add a machine.** `towerline machines add` prints a code, and `towerline join <code>` on the other machine
+  joins, starts taking jobs, and offers to keep running after a restart. It needs no name: the machine says its own.
+  `towerline join` alone asks for the code. It replaces the line for `towerline config set router`, which takes the code too.
+- **Your machines connect at home and away.** `towerline machines add` and `towerline config set listen` find this machine's
+  address on Tailscale too, and a machine that joined tries every address. A router that listened already goes on as it was:
+  run `towerline config set listen` once to have both, then add again the machines that joined before.
+- **`towerline machines remove --all`** cuts off every machine and makes a new certificate.
 - **The connection between your machines is stricter.** Only TLS 1.3 is spoken. A machine with no key can only try to join,
-  with a small request that comes at once, and its unfinished tries can't keep another from joining. The agent's log says who joined, was removed
-  or was refused (20 refusals an hour at most), and from where, never a code or a key.
+  and nothing it sends is read when its code isn't good. The agent's log says who joined, was removed or was refused (20
+  refusals an hour at most), and from where, never a code or a key.
+- **An address that ends in a number is an IPv4 address written whole** in `listen` and `router`: `0`, `127.1` and `0177.0.0.1`
+  are refused, in `config.json` too. For every network, say `0.0.0.0`.
 
 ## 0.21.0
 

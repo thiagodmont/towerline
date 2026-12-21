@@ -38,11 +38,11 @@ description: The machine's own Towerline settings in config.json, slots, cloud t
     },
     listen: {
       type: "string",
-      description: "Where this machine listens for your other machines, which run its jobs: its address as they reach it, and a port (192.168.1.10:7433). Nowhere by default. 0.0.0.0 is every network the machine is on. Since 0.18.0.",
+      description: "Where this machine listens for your other machines, which run its jobs: its address as they reach it, and a port (192.168.1.10:7433), or several with commas, its network's and Tailscale's (since 0.22.0). Nowhere by default. 0.0.0.0 is every network the machine is on. Since 0.18.0.",
     },
     router: {
       type: "string",
-      description: "The router this machine runs jobs for (https://192.168.1.10:7433). towerline config set router writes it, with the key it needs in a file of its own. It can't be set with listen, or with 0 slots. Since 0.18.0.",
+      description: "The router this machine runs jobs for (https://192.168.1.10:7433). towerline join writes it, with the key it needs in a file of its own. It can't be set with listen, or with 0 slots. Since 0.18.0.",
     },
   }}
 />
@@ -91,7 +91,7 @@ The agent doesn't start on a configuration it can't follow. It says why, and `to
 - `slots` isn't a whole number, 0 or more;
 - `targets` isn't a list of names (lowercase letters, digits and `-`), each once;
 - `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name;
-- `listen` isn't a host and a port, `router` isn't an `https://` address with a port, both are set, or `router` is set with 0 slots.
+- `listen` isn't a host and a port, or several with commas, each once, `router` isn't an `https://` address with a port, both are set, or `router` is set with 0 slots.
 
 ## What's in Towerline's folder
 
@@ -136,9 +136,9 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `runs/` | On a runner (`router`): a folder for each job it runs for its router, deleted when the job ends. |
 | `pushed/` | On a router: its own clones, with no files checked out, of the repositories your other machines push (`machines add --may-push`), one per repository URL. |
 | `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
-| `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. |
+| `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. `towerline machines remove --all` makes a new one. |
 | `machines.json` | On a router: the machines that may connect, each key only as a hash. |
-| `router.json` | On a runner (`router`): its router's address and certificate, and this machine's key there. |
+| `router.json` | On a runner (`router`): its router's addresses and certificate, and this machine's key there. |
 | `menubar.json` | The menu bar helper that runs: its pid and version (`towerline menu`). |
 | `menubar.log` | What the menu bar helper says. |
 | `menubar.lock` | Held by the one menu bar helper that runs. |

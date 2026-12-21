@@ -16,6 +16,7 @@ import { type Event, parseRequest } from "../src/api.ts";
 import type { Commits } from "../src/boxes.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
+import { type Code, parseCode } from "../src/code.ts";
 import { placesSent } from "../src/jobs.ts";
 import { join as joinRouter, routerSide } from "../src/link.ts";
 import { LOG_CAP } from "../src/logs.ts";
@@ -135,7 +136,7 @@ describe("the router's side", () => {
     expect(target().refuses(job({ dirty: true }))).toContain("only a commit runs on another machine");
     expect(target().refuses(job())).toBeUndefined();
     machines = [];
-    expect(target().unavailable()).toBe("no machine was added (`towerline machines add <name>`)");
+    expect(target().unavailable()).toBe("no machine was added (`towerline machines add`)");
     expect(target().systems).toBeUndefined();
     expect(target().mostSlots).toBeUndefined();
   });
@@ -534,20 +535,20 @@ describe("two machines", () => {
     return res.json();
   };
   let address: string;
-  let line: string;
-  /** A router with no slots of its own, and a line for a machine called `phone`. */
+  let code: string;
+  /** A router with no slots of its own, and a code for a machine called `phone`. */
   async function router(more: Partial<AgentOptions> = {}): Promise<Agent> {
     const agent = machine("mac", more);
     const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     address = `127.0.0.1:${free.port}`;
     await free.stop(true);
     await post("mac", "/v1/config", { listen: address });
-    line = ((await post("mac", "/v1/machines", { name: "phone" })) as { line: string }).line;
+    code = ((await post("mac", "/v1/machines", { name: "phone" })) as { code: string }).code;
     return agent;
   }
   async function runner(more: Partial<AgentOptions> = {}): Promise<Agent> {
     const agent = machine("phone", more);
-    await post("phone", "/v1/config", { router: line });
+    await post("phone", "/v1/config", { router: code });
     return agent;
   }
   /** A repository whose workflow `ci` has a job `check` with this step, and its commit. */
@@ -947,9 +948,9 @@ describe("two machines", () => {
     await connected(mac);
     const { id, log } = queued(mac, request(of));
     await until("its step to start", () => log().includes("started\n"));
-    const { line } = (await post("mac", "/v1/machines", { name: "other" })) as { line: string };
+    const { code } = (await post("mac", "/v1/machines", { name: "other" })) as { code: string };
     const about = { version: VERSION, system: HERE, arch: "arm64", slots: 1, used: 0, running: [] };
-    const other = routerSide(await joinRouter(line, about));
+    const other = routerSide(await joinRouter(parseCode(code) as Code, about, "other"));
     const file = join(root, "stolen");
     await expect(other.bundle(id, file, AbortSignal.timeout(5000))).rejects.toThrow("the router answered 404");
     expect(existsSync(file)).toBe(false);

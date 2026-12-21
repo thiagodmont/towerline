@@ -1024,9 +1024,9 @@ ${
 <section class="setting" aria-labelledby="among-title"><h2 id="among-title">Other machines</h2>
 <p class="quiet">Your other computers can run this one's jobs, or this one can run another's: not both. <a href="${route("/machines")}">See the machines</a></p>
 <p data-part="network">${networkText(network).map((line) => quoted(capital(line)))}</p>
-<form class="address" data-setting="listen" data-part="listen" aria-labelledby="listen-what"><label class="key"><span id="listen-what">Let them connect here, at this machine's address</span><input name="listen" value="${listen.value ?? ""}" placeholder="192.168.1.10:${DEFAULT_PORT}" aria-describedby="listen-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>${save}</form>
+<form class="address" data-setting="listen" data-part="listen" aria-labelledby="listen-what"><label class="key"><span id="listen-what">Let them connect here, at this machine's address (several with commas)</span><input name="listen" value="${listen.value ?? ""}" placeholder="192.168.1.10:${DEFAULT_PORT}" aria-describedby="listen-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>${save}</form>
 <p class="said" id="listen-said" role="status"></p>
-<form class="address" data-setting="router" data-part="router" aria-labelledby="router-what"><label class="key"><span id="router-what">Run the jobs of this router: the line <code>towerline machines add</code> prints there</span><input name="router" value="${router.value ?? ""}" placeholder="https://192.168.1.10:${DEFAULT_PORT}/#…" aria-describedby="router-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>${save}</form>
+<form class="address" data-setting="router" data-part="router" aria-labelledby="router-what"><label class="key"><span id="router-what">Run the jobs of this router: the code <code>towerline machines add</code> makes there</span><input name="router" value="${router.value ?? ""}" placeholder="tl_…" aria-describedby="router-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>${save}</form>
 <p class="said" id="router-said" role="status"></p></section>
 <p class="quiet in-terminal">In a terminal: <code>towerline config set slots 3</code></p>`;
 }
@@ -1037,7 +1037,7 @@ export function machinesPage(view: MachinesView, now: number): Html {
   const here = view.machines.find((m) => m.here);
   const row = (m: MachineView) =>
     html`<tr${m.connected ? "" : html` class="quiet"`}><td><b>${m.name}</b>${m.here ? html` <span class="sub">this machine</span>` : ""}</td><td>${machineRole(m)}</td><td>${
-      m.system === null ? "-" : `${SYSTEM_NAMES[m.system] ?? m.system} ${m.arch}`
+      m.system === null ? "-" : `${Object.hasOwn(SYSTEM_NAMES, m.system) ? SYSTEM_NAMES[m.system] : m.system} ${m.arch}`
     }</td><td>${m.version ?? "-"}</td><td>${
       m.slots === null ? "-" : m.used === null ? m.slots : `${m.used} of ${m.slots}`
     }</td><td>${machineNow(m, router, now)}</td></tr>`;
@@ -1046,7 +1046,7 @@ export function machinesPage(view: MachinesView, now: number): Html {
 <p class="quiet in-terminal">${
     here?.role.router === false
       ? "A runner knows its router and itself. The router's own page shows every machine."
-      : html`To add one, in a terminal here: <code>towerline machines add phone</code>. Where this machine listens for them is in <a href="${route("/settings")}">Settings</a>.`
+      : html`To add one, in a terminal here: <code>towerline machines add</code>. Where this machine listens for them is in <a href="${route("/settings")}">Settings</a>.`
   }</p>`;
 }
 

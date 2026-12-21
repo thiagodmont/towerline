@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from "node:crypto";
-import { closeSync, fchmodSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, fchmodSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 /*
  * The router's own certificate (docs/PLAN.md › Your machines): made here, with no tool to install, and trusted by its
@@ -80,7 +80,8 @@ export function writeSecret(path: string, text: string): void {
   try {
     try {
       fchmodSync(fd, 0o600);
-      writeSync(fd, text);
+      // All of it, or it throws: `writeSync` may write a part, on a disk that is full.
+      writeFileSync(fd, text);
     } finally {
       closeSync(fd);
     }
@@ -91,6 +92,13 @@ export function writeSecret(path: string, text: string): void {
   }
 }
 
+/** Makes a certificate and keeps it at `path`, in place of any there: who trusted that one trusts this machine no more. */
+export function newCertificate(path: string): Certificate {
+  const made = makeCertificate();
+  writeSecret(path, made.cert + made.key);
+  return made;
+}
+
 /** The certificate kept at `path`, made the first time. One there that can't be read is said, never replaced: runners trust it. */
 export function keptCertificate(path: string): Certificate {
   let text: string;
@@ -98,9 +106,7 @@ export function keptCertificate(path: string): Certificate {
     text = readFileSync(path, "utf8");
   } catch (error) {
     if ((error as { code?: unknown }).code !== "ENOENT") throw error;
-    const made = makeCertificate();
-    writeSecret(path, made.cert + made.key);
-    return made;
+    return newCertificate(path);
   }
   try {
     const [cert] = /-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----\n/.exec(text) as RegExpExecArray;

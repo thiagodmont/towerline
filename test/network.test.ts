@@ -3,15 +3,16 @@ import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { onNetwork, ownAddress } from "../src/address.ts";
+import { inTailscale, onNetwork, ownAddress, tailscaleAddress } from "../src/address.ts";
 import { type Agent, startAgent } from "../src/agent.ts";
-import { keptCertificate, makeCertificate } from "../src/certificate.ts";
+import { type Certificate, keptCertificate, makeCertificate } from "../src/certificate.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
+import { type Code, codeText, MOST_ADDRESSES, parseCode } from "../src/code.ts";
 import { machines } from "../src/commands.ts";
 import { changeConfig, readConfig } from "../src/config.ts";
 import { configView, joinedText, joining } from "../src/configure.ts";
-import { join as joinRouter, Link, lineOf, parseLine, readRouter } from "../src/link.ts";
+import { join as joinRouter, Link, reach, readRouter, routerSide } from "../src/link.ts";
 import {
   type About,
   CODE_MS,
@@ -27,6 +28,7 @@ import { Network, networkText } from "../src/network.ts";
 import { machinesPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { realSystem, type System } from "../src/system.ts";
+import { systemd } from "../src/systemd.ts";
 import { VERSION } from "../src/version.ts";
 
 const about: About = { version: "1.0.0", system: "linux", arch: "arm64", slots: 1, used: 0, running: [] };
@@ -47,13 +49,13 @@ afterEach(async () => {
 
 const home = (name: string) => join(root, name);
 /** An agent of a machine called `name`, which asks and tries again quickly. */
-function machine(name: string, address?: () => Promise<string | undefined>): Agent {
+function machine(name: string, addresses: () => Promise<string[]> = async () => []): Agent {
   // With no cloud target, as its environment says: its settings never ask for a restart over them.
   const targets = { targets: [], targetsFrom: "TOWERLINE_TARGETS" };
   const agent = startAgent({
     dir: home(name),
     ...targets,
-    network: { name, ...(address === undefined ? {} : { address }), holdMs: 100, retryMs: 10, listenAgainMs: 20 },
+    network: { name, addresses, holdMs: 100, retryMs: 10, listenAgainMs: 20 },
   });
   agents.push(agent);
   return agent;
@@ -87,7 +89,10 @@ async function freePort(): Promise<number> {
   await server.stop(true);
   return port;
 }
-/** A router called `mac`, and the line it gives a machine called `phone`. */
+/** Joins with a code as the command does, but for the settings. */
+const joinWith = (code: string, its = about, name = "phone", ms?: number) =>
+  joinRouter(parseCode(code) as Code, its, name, ms);
+/** A router called `mac`, and the code it gives a machine called `phone`. */
 async function router(): Promise<{ address: string; line: string }> {
   machine("mac");
   const address = `127.0.0.1:${await freePort()}`;
@@ -97,7 +102,7 @@ async function router(): Promise<{ address: string; line: string }> {
 async function added(name: string): Promise<string> {
   const { code, out } = await towerline("mac", "machines", "add", name);
   expect(code).toBe(0);
-  return (/^towerline config set router '(.+)'\n$/.exec(out) as RegExpExecArray)[1] as string;
+  return (/^towerline join (tl_\S+)\n$/.exec(out) as RegExpExecArray)[1] as string;
 }
 
 describe("the router's certificate", () => {
@@ -130,10 +135,10 @@ describe("the machines a router knows", () => {
     const { code, until: end } = machines.code("phone");
     expect(code).toMatch(/^[0-9a-f]{32}$/);
     expect(end).toBe(now + CODE_MS);
-    expect(machines.join("0".repeat(32), about)).toBeUndefined();
-    const joined = machines.join(code, about);
+    expect(machines.join("0".repeat(32), about, "x")).toBeUndefined();
+    const joined = machines.join(code, about, "x");
     expect(joined?.name).toBe("phone");
-    expect(machines.join(code, about)).toBeUndefined();
+    expect(machines.join(code, about, "x")).toBeUndefined();
     const key = joined?.key as string;
     expect(machines.of(key)).toBe("phone");
     expect(machines.of("0".repeat(64))).toBeUndefined();
@@ -148,10 +153,10 @@ describe("the machines a router knows", () => {
     // A code too old, or replaced by a later one for the same name.
     const late = machines.code("old").code;
     now += CODE_MS + 1;
-    expect(machines.join(late, about)).toBeUndefined();
+    expect(machines.join(late, about, "x")).toBeUndefined();
     const first = machines.code("old").code;
-    expect(machines.join(machines.code("OLD").code, about)?.name).toBe("OLD");
-    expect(machines.join(first, about)).toBeUndefined();
+    expect(machines.join(machines.code("OLD").code, about, "x")?.name).toBe("OLD");
+    expect(machines.join(first, about, "x")).toBeUndefined();
     expect(() => machines.code("Phone")).toThrow("there is a machine called `Phone` already");
     expect(() => machines.code("a b")).toThrow("1 to 32 letters, digits and `-`");
     // Removed, its key opens nothing, and a code waiting for that name neither.
@@ -162,14 +167,14 @@ describe("the machines a router knows", () => {
       false,
     ]);
     expect(machines.of(key)).toBeUndefined();
-    expect(machines.join(waiting, about)).toBeUndefined();
+    expect(machines.join(waiting, about, "x")).toBeUndefined();
     expect(new Machines(file).views().map((m) => m.name)).toEqual(["OLD"]);
   });
 
   it("are connected for a minute after they were heard, and say what they run only then", () => {
     let now = 5_000_000;
     const machines = new Machines(join(root, "machines.json"), () => now);
-    machines.join(machines.code("phone").code, about);
+    machines.join(machines.code("phone").code, about, "x");
     const running = [{ project: "web", name: "e2e" }];
     machines.heard("phone", { ...about, used: 1, running });
     machines.heard("nobody", about);
@@ -187,10 +192,10 @@ describe("the machines a router knows", () => {
     expect(readFileSync(file, "utf8")).toBe("{}");
     expect(() => new Machines(root)).toThrow();
     const machines = new Machines(join(root, "kept.json"));
-    const { key } = machines.join(machines.code("phone").code, about) as { key: string };
+    const { key } = machines.join(machines.code("phone").code, about, "x") as { key: string };
     const { code } = machines.code("laptop");
     rmSync(root, { recursive: true });
-    expect(() => machines.join(code, about)).toThrow();
+    expect(() => machines.join(code, about, "x")).toThrow();
     expect(() => machines.remove("phone")).toThrow();
     expect(() => machines.heard("phone", { ...about, slots: 4 })).toThrow();
     expect(machines.of(key)).toBe("phone");
@@ -263,7 +268,7 @@ describe("the list of machines", () => {
       '<b>mac</b> <span class="sub">this machine</span></td><td>router and runner</td><td>macOS arm64',
     );
     expect(text).toContain("idle; gets no job: upgrade it to 0.18.0");
-    expect(text).toContain("towerline machines add phone");
+    expect(text).toContain("towerline machines add<");
     const [mac, , phone] = sample.machines as MachinesView["machines"];
     const runner = machinesPage(
       {
@@ -283,55 +288,78 @@ describe("the list of machines", () => {
   });
 });
 
-describe("the line that joins a machine", () => {
-  it("has the router's address, its certificate's fingerprint and the code", () => {
-    const [print, code] = ["a".repeat(64), "b".repeat(32)];
-    const line = lineOf("https://[::1]:7433", print, code);
-    expect(parseLine(` ${line}\n`)).toEqual({
-      address: "https://[::1]:7433",
-      host: "::1",
-      port: 7433,
-      fingerprint: print,
-      code,
-    });
-    const no = ["https://mac:7433", line.replace("https", "http"), lineOf("https://mac:0", print, code), `${line}0`];
-    for (const wrong of no) expect(parseLine(wrong)).toBeUndefined();
+describe("the code that joins a machine", () => {
+  const its: Code = {
+    addresses: ["192.168.1.10:7433", "100.64.1.2:7433", "[::1]:80", "mac.local:65535"],
+    fingerprint: `00${"a".repeat(62)}`,
+    secret: `00${"b".repeat(30)}`,
+  };
+  it("has the router's addresses, its certificate's whole fingerprint and a secret, in one word", () => {
+    const text = codeText(its);
+    expect(text).toMatch(/^tl_[1-9A-HJ-NP-Za-km-z]+$/);
+    expect(parseCode(text)).toEqual(its);
+    // As it may come from a narrow screen.
+    expect(parseCode(` ${text.slice(0, 40)}\n${text.slice(40)}\n`)).toEqual(its);
+    const usual = codeText({ ...its, addresses: its.addresses.slice(0, 2) });
+    expect(usual.length).toBeLessThan(100);
   });
 
-  it("is refused, with nothing sent, by a machine that isn't the router that made it", async () => {
-    const other = makeCertificate();
-    let heard = 0;
-    let answer = Response.json({});
-    const impostor = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      tls: { cert: other.cert, key: other.key },
-      fetch: () => {
-        heard++;
-        return answer;
-      },
-    });
-    const at = `https://127.0.0.1:${impostor.port}`;
-    const line = (print: string) => lineOf(at, print, "b".repeat(32));
-    try {
-      await expect(joinRouter(line(makeCertificate().fingerprint), about)).rejects.toThrow(
-        "isn't the router that made this line (its certificate is another): nothing was sent to it",
-      );
-      expect(heard).toBe(0);
-      // The right one, whose answer isn't a router's.
-      await expect(joinRouter(line(other.fingerprint), about)).rejects.toThrow("are both the same version?");
-      answer = new Response("<html>", { status: 502 });
-      await expect(joinRouter(line(other.fingerprint), about)).rejects.toThrow("the router refused: 502");
-    } finally {
-      await impostor.stop(true);
+  it("is known to be cut or mistyped before anything is asked of the network, and isn't repeated", () => {
+    const text = codeText(its);
+    const wrong = [text.slice(0, -1), `${text}1`, "tl_", "tl_0", `tl_${"z".repeat(2000)}`, "tl_1111111"];
+    for (let at = 3; at < text.length; at++) {
+      wrong.push(text.slice(0, at) + (text[at] === "2" ? "3" : "2") + text.slice(at + 1));
     }
-    await expect(joinRouter(line(other.fingerprint), about)).rejects.toThrow(
-      `can't reach the router at ${at}: nothing listens there`,
+    for (const one of wrong) expect(parseCode(one)).toBe("that code isn't whole, or has a letter wrong: copy it again");
+    for (const none of ["", "mac", "https://mac:7433", "-x"]) expect(parseCode(none)).toContain("that isn't a code");
+    // Whole, and of no address, or one that is none.
+    for (const addresses of [[], ["a b:1"], ["mac:0"], ["mac/x:1"], ["0177.0.0.1:1"], Array(9).fill("mac:1")]) {
+      expect(parseCode(codeText({ ...its, addresses }))).toContain("that code is another version's");
+    }
+  });
+
+  it("sends its secret to the router alone, whoever else answers at one of its addresses", async () => {
+    const [own, other] = [makeCertificate(), makeCertificate()];
+    const heard: string[] = [];
+    let answer = () => Response.json({});
+    const serve = (name: string, { cert, key }: Certificate) =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        tls: { cert, key },
+        fetch: () => {
+          heard.push(name);
+          return answer();
+        },
+      });
+    const impostor = serve("impostor", other);
+    const real = serve("real", own);
+    const at = (server: { port?: number | undefined }) => `127.0.0.1:${server.port}`;
+    const code = (...addresses: string[]) => codeText({ ...its, fingerprint: own.fingerprint, addresses });
+    const nowhere = `127.0.0.1:${await freePort()}`;
+    try {
+      await expect(joinWith(code(at(impostor), nowhere))).rejects.toThrow(
+        `the machine at https://${at(impostor)} isn't the router that made this code (its certificate is another): nothing was sent to it`,
+      );
+      expect(heard).toEqual([]);
+      // The right one, whose answer isn't a router's.
+      const all = code(at(impostor), nowhere, at(real));
+      await expect(joinWith(all)).rejects.toThrow("are both the same version?");
+      answer = () => new Response("<html>", { status: 502 });
+      await expect(joinWith(all)).rejects.toThrow("the router refused: 502");
+      answer = () => Response.json({ error: "\u001b[2Jno" }, { status: 400 });
+      await expect(joinWith(all)).rejects.toThrow("the router refused: ?[2Jno");
+      expect(heard).toEqual(["real", "real", "real"]);
+    } finally {
+      await Promise.all([impostor.stop(true), real.stop(true)]);
+    }
+    await expect(joinWith(code(nowhere))).rejects.toThrow(
+      `can't reach the router at https://${nowhere}: nothing listens there\n`,
     );
-    await expect(joinRouter("https://mac:7433", about)).rejects.toThrow("isn't the line");
     const mute = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-    const silent = lineOf(`https://127.0.0.1:${mute.port}`, other.fingerprint, "b".repeat(32));
-    await expect(joinRouter(silent, about, 100)).rejects.toThrow("no answer");
+    await expect(joinWith(code(at(mute), nowhere), about, "phone", 100)).rejects.toThrow(
+      `https://${at(mute)}: no answer`,
+    );
     mute.stop(true);
   });
 });
@@ -353,16 +381,20 @@ describe("a runner whose environment turns certificates' checks off", () => {
     const kept = { address: `https://127.0.0.1:${impostor.port}`, name: "phone", cert: own.cert, key: "c".repeat(64) };
     writeFileSync(
       script,
-      `import { Link } from ${JSON.stringify(join(import.meta.dir, "..", "src", "link.ts"))};
+      `import { Link, routerSide } from ${JSON.stringify(join(import.meta.dir, "..", "src", "link.ts"))};
        const said = Promise.withResolvers();
        const link = new Link({ router: ${JSON.stringify(kept)}, about: () => (${JSON.stringify(about)}), say: said.resolve, work: { ask: () => ({ free: 1, jobs: [] }), take() {} } });
        console.log(await said.promise);
-       await link.stop();`,
+       await link.stop();
+       // Past that check too, only its certificate would do.
+       await routerSide(${JSON.stringify(kept)}).report("j1", { at: 0, log: "" }).then(() => console.log("sent"), () => console.log("not sent"));`,
     );
     const env = { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0" };
     const runner = Bun.spawn([process.execPath, script], { env, stdout: "pipe", stderr: "ignore" });
     try {
-      expect(await new Response(runner.stdout).text()).toStartWith("not connected to the router at https://127.0.0.1");
+      expect(await new Response(runner.stdout).text()).toMatch(
+        /^not connected to the router: the machine at https:\/\/127\.0\.0\.1:[0-9]+ isn't it \(its certificate is another\).*\nnot sent\n$/,
+      );
       expect(heard).toBe(0);
     } finally {
       runner.kill();
@@ -428,7 +460,7 @@ describe("two machines", () => {
     const status = (await towerline("other", "agent", "status")).out;
     expect(status).toContain("role: runner: it runs jobs for its router, and those asked for here\n");
     expect(status).toContain(`connected to the router mac, at https://${address}\n`);
-    // The line worked once.
+    // The code worked once.
     machine("third");
     const twice = await towerline("third", "config", "set", "router", line);
     expect(twice.code).toBe(1);
@@ -473,12 +505,215 @@ describe("two machines", () => {
   });
 });
 
+describe("a router with two addresses", () => {
+  it("is found at the other when one is gone, and says which it can't listen on", async () => {
+    // Two addresses of this machine that all its systems have: one is its network's here, the other Tailscale's.
+    const [home1, home2] = [`127.0.0.1:${await freePort()}`, `[::1]:${await freePort()}`];
+    machine("mac");
+    const listen = (value: string) => towerline("mac", "config", "set", "listen", value);
+    expect((await listen(`${home1}, ${home2}`)).out).toStartWith(`listening on ${home1} and ${home2} for your other`);
+    const code = await added("phone");
+    expect(parseCode(code)).toMatchObject({ addresses: [home1, home2] });
+    machine("other");
+    expect((await towerline("other", "join", code)).code).toBe(0);
+    const kept = readRouter(paths(home("other")).router);
+    expect(kept?.addresses).toEqual([`https://${home1}`, `https://${home2}`]);
+    const phone = async () => (await list("mac")).machines[1];
+    await until("it to connect", async () => (await phone())?.connected);
+    const status = async (name: string) => (await towerline(name, "agent", "status")).out;
+    // Wherever it was found, that address goes: the other is tried by itself.
+    for (const stays of [home2, home1]) {
+      await listen(stays);
+      await until("it to connect again", async () => (await status("other")).includes(`mac, at https://${stays}\n`));
+    }
+    const [seen] = (await list("other")).machines;
+    expect(seen).toMatchObject({ name: "mac", connected: true });
+    // One it can't listen on is said, and the other serves.
+    const said = await listen(`${home1},192.0.2.7:7433`);
+    const gone = "192.0.2.7:7433 now: this machine doesn't have that address now";
+    expect(said.out).toStartWith(`listening on ${home1} for your other machines\n`);
+    expect(said.out).toContain(`can't listen on ${gone.replace(" now:", " now, and tries again:")}`);
+    expect(await status("mac")).toContain(`listening on ${home1} for other machines\ncan't listen on ${gone}`);
+    expect(parseCode(await added("nas"))).toMatchObject({ addresses: [home1] });
+    await listen("192.0.2.7:7433,192.0.2.8:7433");
+    expect(await status("mac")).toContain(
+      "can't listen on 192.0.2.7:7433 and 192.0.2.8:7433 now: this machine doesn't",
+    );
+  });
+
+  it("listens only where the settings last said, however fast they change, with its last certificate", async () => {
+    const at = [`127.0.0.1:${await freePort()}`, `127.0.0.1:${await freePort()}`] as const;
+    const p = paths(home("mac"));
+    mkdirSync(p.dir, { recursive: true });
+    const network = new Network({ paths: p, name: "mac", about: () => about, say: () => {} } as never);
+    const open = async (address: string) =>
+      fetch(`https://${address}/`, { tls: { rejectUnauthorized: false } }).then(
+        () => true,
+        () => false,
+      );
+    try {
+      for (const last of [undefined, at[0], at[1]]) {
+        await network.follow({ listen: at[0] });
+        await Promise.all([
+          network.follow({ listen: at[1] }),
+          network.follow({ listen: at[0] }),
+          network.follow(last === undefined ? {} : { listen: last }),
+        ]);
+        expect(await Promise.all(at.map(open))).toEqual(at.map((address) => address === last));
+      }
+      // Whatever step of the first the second falls on.
+      for (let steps = 0; steps < 12; steps++) {
+        await network.follow({ listen: at[1] });
+        const first = network.follow({ listen: at[0] });
+        for (let i = 0; i < steps; i++) await Promise.resolve();
+        await Promise.all([first, network.follow({ listen: at[1] })]);
+        expect(network.status().listen).toEqual({ address: at[1] });
+        const again = network.follow({ listen: at[0] });
+        for (let i = 0; i < steps; i++) await Promise.resolve();
+        await Promise.all([again, network.stop()]);
+        expect(await open(at[0])).toBe(false);
+      }
+      await Promise.all([network.follow({ listen: at[0] }), network.removeAll(), network.follow({ listen: at[1] })]);
+      const { fingerprint } = keptCertificate(p.certificate);
+      expect((await reach([`https://${at[1]}`], fingerprint)).address).toBe(`https://${at[1]}`);
+      expect(await open(at[0])).toBe(false);
+    } finally {
+      await network.stop();
+    }
+  });
+
+  it("says that Tailscale runs when it doesn't listen there", async () => {
+    machine("mac", async () => ["127.0.0.1", "100.64.1.2"]);
+    await towerline("mac", "config", "set", "listen", `127.0.0.1:${await freePort()}`);
+    const { err } = await towerline("mac", "machines", "add");
+    expect(err).toStartWith("On the other machine, with git and Towerline ");
+    expect(err).toContain("Tailscale runs here: `towerline config set listen` has your machines connect over it too.");
+  });
+});
+
+describe("every machine removed at once", () => {
+  it("opens nothing with any key, code or the old certificate, and the machines may be added again", async () => {
+    const { line } = await router();
+    machine("other");
+    await towerline("other", "join", line);
+    await until("it to connect", async () => (await list("mac")).machines[1]?.connected);
+    const unused = await added("nas");
+    const before = readFileSync(paths(home("mac")).certificate, "utf8");
+    const { code, err } = await towerline("mac", "machines", "remove", "--all");
+    expect({ code, err }).toEqual({
+      code: 0,
+      err: "towerline machines: phone may connect no more. This one has a new certificate: add again those you keep\n",
+    });
+    expect((await list("mac")).machines).toHaveLength(1);
+    expect(readFileSync(paths(home("mac")).certificate, "utf8")).not.toBe(before);
+    expect(statSync(paths(home("mac")).certificate).mode & 0o777).toBe(0o600);
+    await expect(joinWith(unused)).rejects.toThrow("isn't the router that made this code");
+    // What had joined sends its key to it no more: it is no longer the router it knew.
+    await until("the runner to see it", async () =>
+      (await towerline("other", "agent", "status")).out.includes("its certificate is another): join it again"),
+    );
+    expect((await towerline("other", "join", await added("phone"))).code).toBe(0);
+    await until("it to connect again", async () => (await list("mac")).machines[1]?.connected);
+    expect((await towerline("other", "machines", "remove", "--all")).err).toContain("it has no machines of its own");
+    await towerline("mac", "machines", "remove", "phone");
+    expect((await towerline("mac", "machines", "remove", "--all")).err).toContain("there was no machine to remove");
+  });
+});
+
+describe("towerline join", () => {
+  /** Runs it as a person at a terminal who answers with these lines would, or with these lines piped to it. */
+  async function joins(args: string[], lines: string[], over: Partial<System> = {}) {
+    const said = { out: "", err: "" };
+    const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+    // No manager of services, unless the test has one: a real one would be installed.
+    const sys = system("other", { platform: "none", line: async () => lines.shift(), ...over });
+    return { code: await cli(["join", ...args], io, sys), ...said };
+  }
+  const person: Partial<System> = { terminal: () => true };
+  const asks = "The code `towerline machines add` made on the other machine: ";
+
+  it("joins under the name it says, and asks for the code so that it is in no history", async () => {
+    await router();
+    const code = (await towerline("mac", "machines", "add")).out.split(" ").at(-1) as string;
+    machine("other");
+    const { err, ...rest } = await joins([], [code], person);
+    expect(rest).toEqual({
+      code: 0,
+      out: expect.stringMatching(/^✓ Joined mac as [A-Za-z0-9-]+, over your network\n$/),
+    });
+    expect(err).toStartWith(
+      `${asks}The machine this code is of decides what runs here, as your user: join only one of`,
+    );
+    expect(err).toContain("keep `towerline agent` open here.\nIt takes 1 job at a time. For more: ");
+    expect((await list("mac")).machines[1]?.name).toBe(readRouter(paths(home("other")).router)?.name);
+    // Piped, nothing is asked.
+    expect((await joins([], [await added("again")])).out).toBe("✓ Joined mac as again, over your network\n");
+  });
+
+  it("starts nothing for what isn't a code, and says how it is used", async () => {
+    for (const args of [
+      ["--name", "x"],
+      ["a", "b"],
+    ])
+      expect((await joins(args, [])).code).toBe(2);
+    expect((await joins([], [])).err).toContain("towerline join: that isn't a code");
+    expect((await joins(["mac"], [])).err).toContain("that isn't a code");
+    expect(existsSync(home("other"))).toBe(false);
+  });
+
+  it("offers to keep the agent running where a service can, and joined whatever comes of it", async () => {
+    await router();
+    machine("other");
+    const ran: string[] = [];
+    const linux = (missing: boolean): Partial<System> => ({
+      ...person,
+      platform: "linux",
+      home: join(root, "user"),
+      exec: async (command) => {
+        ran.push(command.join(" "));
+        return { code: missing || ran.length > 1 ? 1 : 0, out: "running\n", err: "no systemd here" };
+      },
+    });
+    const joined = async (answers: string[], over: Partial<System>) => {
+      ran.length = 0;
+      return joins([await added(`m${Math.random().toString(36).slice(2, 8)}`)], answers, over);
+    };
+    const how = "`towerline agent install` keeps it running after a restart.\n";
+    const asked = "Keep it running after a restart? [Y/n] ";
+    for (const answer of ["n", "what"]) expect((await joined([answer], linux(false))).err).toContain(asked + how);
+    expect((await joined([], linux(false))).err).toContain(asked + how);
+    // No one there to say yes: it isn't asked.
+    const piped = await joined([], { ...linux(false), terminal: () => false });
+    expect(piped.err).toContain(how);
+    expect(piped.err).not.toContain(asked);
+    const failed = await joined(["y"], linux(false));
+    expect(failed.code).toBe(0);
+    expect(failed.err).toContain("It couldn't be made a service: ");
+    expect((await joined([], linux(true))).err).toContain("keep `towerline agent` open here.");
+    // A service that is another folder's agent stays so; this folder's own leaves nothing to say.
+    const unit = join(root, "user", ".config", "systemd", "user", "towerline-agent.service");
+    const { log } = paths(home("other"));
+    for (const [dir, said] of [
+      [root, true],
+      [home("other"), false],
+    ] as const) {
+      const text = systemd({ exec: async () => ({ code: 0, out: "", err: "" }), home: join(root, "user"), uid: 1 });
+      mkdirSync(join(unit, ".."), { recursive: true });
+      writeFileSync(unit, text.text(["towerline"], paths(dir).log, {}));
+      const { err } = await joined(["y"], linux(false));
+      expect(err.includes("keep `towerline agent` open here.")).toBe(said);
+      expect(err).not.toContain(asked);
+      expect(readFileSync(unit, "utf8").includes(log)).toBe(!said);
+    }
+  });
+});
+
 describe("a runner that leaves its router", () => {
   it("is busy, and isn't stopped, until what it ran for it has ended there", async () => {
     const p = paths(join(root, "runner"));
     mkdirSync(p.dir, { recursive: true });
     const address = "https://127.0.0.1:1";
-    writeFileSync(p.router, JSON.stringify({ address, name: "mac", cert: "c", key: "k" }));
+    writeFileSync(p.router, JSON.stringify({ address, name: "mac", cert: makeCertificate().cert, key: "k" }));
     const told = Promise.withResolvers<void>();
     const network = new Network({
       paths: p,
@@ -521,7 +756,7 @@ describe("a router's address", () => {
 
   it("serves runners only, with a key, over TLS", async () => {
     const { address, line } = await router();
-    const { key, cert } = await joinRouter(line, about);
+    const { key, cert } = await joinWith(line);
     const ask = (path: string, body?: unknown, given: string | null = key, method = "POST") =>
       fetch(`https://${address}${path}`, {
         method,
@@ -540,7 +775,6 @@ describe("a router's address", () => {
     expect(await status("/runner/v1/next", "{")).toBe(400);
     expect(await status("/runner/v1/next", { about: {} })).toBe(400);
     expect(await status("/runner/v1/join", {}, null)).toBe(401);
-    expect(await status("/runner/v1/join", { code: "0".repeat(32), about: {} }, null)).toBe(400);
     expect(await status("/runner/v1/next", { about, free: 1, jobs: [], wait: false })).toBe(200);
     expect(await status("/runner/v1/next", { about, wait: false })).toBe(400);
     await expect(fetch(`http://${address}/runner/v1/next`)).rejects.toThrow();
@@ -553,7 +787,7 @@ describe("a router's address", () => {
 
   it("hears nothing of a machine removed while what it says comes", async () => {
     const { address, line } = await router();
-    const { key, cert } = await joinRouter(line, about);
+    const { key, cert } = await joinWith(line);
     const removed = Promise.withResolvers<void>();
     const body = new ReadableStream({
       async start(controller) {
@@ -572,7 +806,7 @@ describe("a router's address", () => {
     await Bun.sleep(50);
     await towerline("mac", "machines", "remove", "phone");
     // Its name is another machine's now.
-    await joinRouter(await added("phone"), about);
+    await joinWith(await added("phone"));
     removed.resolve();
     expect((await said).status).toBe(401);
   });
@@ -580,7 +814,7 @@ describe("a router's address", () => {
   it("says it failed, and no more, when it can't keep a machine", async () => {
     const { line } = await router();
     rmSync(home("mac"), { recursive: true });
-    await expect(joinRouter(line, about)).rejects.toThrow(/^the router refused: the router failed$/);
+    await expect(joinWith(line)).rejects.toThrow(/^the router refused: the router failed$/);
   });
 
   it("is said in the settings only as one that can be followed", () => {
@@ -588,7 +822,22 @@ describe("a router's address", () => {
     const set = (change: unknown) => changeConfig(p, change);
     expect(set({ listen: "192.168.1.10" }).config.listen).toBe("192.168.1.10:7433");
     expect(set({ listen: "[::1]:80" }).config.listen).toBe("[::1]:80");
-    for (const listen of ["", "a b:1", "mac:99999", 7433]) expect(() => set({ listen })).toThrow("`listen` is this");
+    expect(set({ listen: "[fd7a::1], mac.local:1" }).config.listen).toBe("[fd7a::1]:7433,mac.local:1");
+    // Not one that is every network's, or another to each program that reads it, nor one twice.
+    const odd = [
+      "0",
+      "0:1",
+      "0177.0.0.1",
+      "127.1",
+      "0x7f.0.0.0x1",
+      "1.2.3.4.",
+      "[1.2.3.4]:1",
+      "[::1%en0]:1",
+      "mac:1,mac:1",
+      "mac:1,",
+    ];
+    for (const listen of ["", "a b:1", "mac:99999", 7433, ...odd])
+      expect(() => set({ listen })).toThrow("`listen` is this");
     for (const router of ["http://mac:1", "https://mac", "https://mac:0"]) {
       expect(() => set({ router })).toThrow("`router` is the router's address");
     }
@@ -597,16 +846,16 @@ describe("a router's address", () => {
     expect(() => readConfig(p)).toThrow("don't go together");
   });
 
-  it("is joined only for a change that can be made, with the whole line", async () => {
+  it("is joined only for a change that can be made, with the whole code", async () => {
     const p = paths(root);
     const never = () => Promise.reject(new Error("the line was used"));
-    const line = lineOf("https://mac:7433", "a".repeat(64), "b".repeat(32));
-    await expect(joining(p, { router: "https://mac:7433" }, about, undefined, never)).rejects.toThrow(
-      "takes the whole line",
-    );
-    await expect(joining(p, { router: line, slots: 0 }, about, undefined, never)).rejects.toThrow("needs a slot");
+    const code = codeText({ addresses: ["mac:7433"], fingerprint: "a".repeat(64), secret: "b".repeat(32) });
+    const joins = (change: unknown) => joining(p, change, about, "phone", undefined, never);
+    await expect(joins({ router: "https://mac:7433" })).rejects.toThrow("that isn't a code");
+    await expect(joins({ router: `${code}2` })).rejects.toThrow("isn't whole");
+    await expect(joins({ router: code, slots: 0 })).rejects.toThrow("needs a slot");
     const other = { slots: 2 };
-    expect((await joining(p, other, about, undefined, never)).change).toBe(other);
+    expect((await joins(other)).change).toBe(other);
   });
 
   it("isn't joined when a waiting job keeps the change from being made: the line is still good", async () => {
@@ -625,14 +874,19 @@ describe("a router's address", () => {
   });
 
   it("is this machine's on a network when it listens on all of them", async () => {
-    let address: string | undefined = "192.168.1.10";
-    machine("mac", async () => address);
+    let addresses = ["192.168.1.10", "100.64.1.2"];
+    machine("mac", async () => addresses);
     const port = await freePort();
     await towerline("mac", "config", "set", "listen", `0.0.0.0:${port}`);
-    expect(await added("phone")).toStartWith(`https://192.168.1.10:${port}/#`);
+    expect(parseCode(await added("phone"))).toMatchObject({
+      addresses: [`192.168.1.10:${port}`, `100.64.1.2:${port}`],
+    });
     expect((await towerline("mac", "machines", "add", "MAC")).err).toContain("is this machine's own name");
-    // On no network, there is no line another machine could use.
-    address = undefined;
+    // However many there are, the code has as many as it is read with.
+    addresses = Array.from({ length: 20 }, (_, i) => `192.168.1.${i + 1}`);
+    expect(parseCode(await added("nas"))).toMatchObject({ addresses: { length: MOST_ADDRESSES } });
+    // On no network, there is no code another machine could use.
+    addresses = [];
     const none = await towerline("mac", "machines", "add", "other");
     expect({ code: none.code, out: none.out }).toEqual({ code: 1, out: "" });
     expect(none.err).toContain("couldn't find this machine's address");
@@ -662,6 +916,17 @@ describe("this machine's address", () => {
     expect(await ownAddress("::1", {})).toBeUndefined();
   });
 
+  it("is Tailscale's too when it runs, and not an internet provider's in the same range", () => {
+    const at = (...addresses: string[]) => addresses.map((address) => ({ address })) as never;
+    const en0 = at("100.70.0.1", "fe80::1");
+    expect(tailscaleAddress({ en0, utun4: at("fe80::2", "100.64.1.2", "fd7a:115c:a1e0::1") })).toBe("100.64.1.2");
+    expect(tailscaleAddress({ en0, utun4: undefined })).toBeUndefined();
+    expect(["100.64.0.1", "100.127.255.255"].every(inTailscale)).toBe(true);
+    expect(["100.63.0.1", "100.128.0.1", "192.168.1.10", "100.64.1.2.example.com", "mac"].some(inTailscale)).toBe(
+      false,
+    );
+  });
+
   it("is a card's, not that of a VPN that takes all traffic, and is found on a network with no way out", () => {
     const at = (address: string, internal = false) => [{ address, internal, family: "IPv4" }] as never;
     const lan = { lo0: at("127.0.0.1", true), bridge100: at("192.168.64.1"), en0: at("192.168.1.10") };
@@ -681,9 +946,10 @@ describe("this machine's address", () => {
     const listen = (name: string, address: string | undefined, ...args: string[]) => {
       Object.assign(said, { out: "", err: "" });
       const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
-      return cli(["config", "set", "listen", ...args], io, system(name, { address: async () => address }));
+      const addresses = async () => (address === undefined ? [] : [address]);
+      return cli(["config", "set", "listen", ...args], io, system(name, { addresses }));
     };
-    const next = "Next: `towerline machines add <name>`, which says what to do on the other machine\n";
+    const next = "Next: `towerline machines add`, which says what to do on the other machine\n";
     // With no agent, it is for the next one.
     expect(await listen("mac", "192.168.1.10")).toBe(0);
     expect(said.out).toBe(
@@ -707,7 +973,7 @@ describe("this machine's address", () => {
     expect((await towerline("other", "config", "set", "router", line)).code).toBe(0);
     expect(await listen("mac", undefined, "192.0.2.7:7433")).toBe(0);
     expect(said.out).toStartWith("can't listen on 192.0.2.7:7433 now, and tries again: this machine doesn't have that");
-    expect(said.out).toMatch(/\nJoined at 127\.0\.0\.1:[0-9]+, to join again: phone \(for each: /);
+    expect(said.out).toMatch(/\nWhat joined at 127\.0\.0\.1:[0-9]+ alone has to join again \(phone: /);
     expect((await towerline("mac", "machines", "add", "third")).err).toContain(
       "can't listen on 192.0.2.7:7433 now: this machine doesn't have that address now (`towerline config set listen`",
     );
@@ -728,20 +994,34 @@ describe("the dashboard", () => {
     expect(await set.text()).toContain(`Listening on ${listen} for other machines`);
     const no = await fetch(`${at}/api/settings`, { method: "POST", headers, body: '{"router": "https://mac:1"}' });
     expect(no.status).toBe(400);
-    expect(await no.text()).toContain("takes the whole line");
+    expect(await no.text()).toContain("isn't a code");
   });
 });
 
 describe("towerline machines", () => {
   it("says how it is used, and what it can't do", async () => {
     machine("mac");
-    for (const args of [["list"], ["add"], ["add", "--json"], ["remove", "a", "b"]]) {
+    for (const args of [
+      ["list"],
+      ["remove"],
+      ["add", "--json"],
+      ["add", "--all"],
+      ["remove", "a", "b"],
+      ["remove", "--all", "a"],
+    ]) {
       const { code, err } = await towerline("mac", "machines", ...args);
       expect({ code, err }).toEqual({
         code: 2,
-        err: "towerline machines: usage: towerline machines [--json] | machines add <name> [--may-push] | machines remove <name>\n",
+        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] | machines remove <name> | machines remove --all\n",
       });
     }
+    // A request that can't be read isn't one for a machine with no name.
+    const { socket: unix } = paths(home("mac"));
+    for (const body of ["{", "[]", "null", '"phone"', ""]) {
+      const res = await fetch("http://agent/v1/machines", { unix, method: "POST", body });
+      expect(res.status).toBe(400);
+    }
+    expect(readConfig(paths(home("mac"))).listen).toBeUndefined();
     const none = await towerline("mac", "machines", "remove", "phone");
     expect({ code: none.code, err: none.err }).toEqual({
       code: 1,
@@ -749,29 +1029,63 @@ describe("towerline machines", () => {
     });
   });
 
-  it("adds one though nothing listened yet, with what to do there and the line alone on stdout", async () => {
+  it("adds one though nothing listened yet, with what to do there and the command alone on stdout", async () => {
     const listen = `127.0.0.1:${await freePort()}`;
-    machine("mac", async () => listen);
+    machine("mac", async () => [listen]);
     const { code, out, err } = await towerline("mac", "machines", "add", "phone");
     expect(code).toBe(0);
-    expect(out).toMatch(/^towerline config set router 'https:\/\/127\.0\.0\.1:[0-9]+\/#[0-9a-f.]+'\n$/);
+    expect(out).toMatch(/^towerline join tl_[A-Za-z0-9]+\n$/);
     expect(err).toMatch(new RegExp(`^This (Mac|machine) now listens on ${listen} \\(found by itself; `));
     expect(err).toContain(
-      `On phone, on the same network:\n\n  1. Install git and Towerline ${VERSION}, the version here`,
+      `On phone, with git and Towerline ${VERSION} (https://towerline.dev/docs/quickstart), run this.\n`,
     );
-    expect(err).toContain(
-      "  4. Check that it is connected: `towerline machines`\n  5. Nothing to change in a project: its `local` jobs",
-    );
+    expect(err).toContain("It can read the code of the jobs it runs: add only a machine of yours.\n");
+    expect(err).toContain("`towerline machines` says when it is connected.\n");
     expect(err).not.toContain("Waiting");
     expect(readConfig(paths(home("mac"))).listen).toBe(listen);
     // The next one finds it listening.
     expect((await towerline("mac", "machines", "add", "other")).err).toStartWith("On other, ");
   });
 
+  it("removes one whatever it is called", async () => {
+    await router();
+    for (const name of ["joined", "remove", "machines"]) {
+      await joinWith(await added(name));
+      const { code, err } = await towerline("mac", "machines", "remove", name);
+      expect({ code, err }).toEqual({ code: 0, err: `towerline machines: ${name} may connect no more\n` });
+    }
+    expect((await list("mac")).machines).toHaveLength(1);
+  });
+
+  it("asks for a restart of an agent from before codes", async () => {
+    const p = paths(home("mac"));
+    mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+    const { version, ...info } = { api: 1, version: "0.21.0", pid: process.pid, slots: 1, leaving: null };
+    const before = Bun.serve({
+      unix: p.socket,
+      fetch: async (req) => {
+        if (!req.url.endsWith("/v1/machines")) return Response.json({ ...info, version });
+        const { name } = (await req.json()) as { name?: string };
+        return name === undefined
+          ? Response.json({ error: "`name` is a string" }, { status: 400 })
+          : Response.json({ line: "https://…", until: 0, version });
+      },
+    });
+    try {
+      for (const args of [[], ["phone"]]) {
+        const { code, out, err } = await towerline("mac", "machines", "add", ...args);
+        expect({ code, out }).toEqual({ code: 1, out: "" });
+        expect(err).toBe("towerline machines: the agent is from before this: `towerline agent restart`\n");
+      }
+    } finally {
+      await before.stop(true);
+    }
+  });
+
   it("listens no more than before when one can't be added", async () => {
     const taken = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     let address: string | undefined;
-    machine("mac", async () => address);
+    machine("mac", async () => (address === undefined ? [] : [address]));
     const fails = async (name: string, why: string) => {
       const { code, out, err } = await towerline("mac", "machines", "add", name);
       expect({ code, out }).toEqual({ code: 1, out: "" });
@@ -803,13 +1117,11 @@ describe("towerline machines", () => {
       });
       return { said, ended };
     };
-    const line = (out: string) =>
-      (/ {5}towerline config set router '(.+)'\n$/.exec(out) as RegExpExecArray)[1] as string;
+    const line = (out: string) => (/^ {2}towerline join (tl_\S+)\n$/.exec(out) as RegExpExecArray)[1] as string;
     const one = add("one");
     await until("it to wait", () => one.said.err.includes("Waiting for one… (Ctrl-C stops waiting"));
-    expect(one.said.err).toContain("  4. Nothing to change in a project: ");
     await towerline("one", "config", "set", "router", line(one.said.out));
-    await until("it to have joined", () => one.said.err.includes("✓ one joined. Now keep it running there (step 3)\n"));
+    await until("it to have joined", () => one.said.err.includes("✓ one joined. Its agent isn't connected yet\n"));
     machine("one");
     await one.ended;
     expect(one.said.code).toBe(0);
@@ -819,7 +1131,7 @@ describe("towerline machines", () => {
     const old = add("old");
     await until("it to wait", () => old.said.err.includes("Waiting"));
     const asks = new Link({
-      router: await joinRouter(line(old.said.out), { ...about, version: "0.1.0" }),
+      router: await joinWith(line(old.said.out), { ...about, version: "0.1.0" }),
       about: () => ({ ...about, version: "0.1.0", slots: 2 }),
       say: () => {},
       work: { ask: () => ({ free: 2, jobs: [] }), take: () => {} },
@@ -833,7 +1145,9 @@ describe("towerline machines", () => {
     const late = add("late", () => Date.now() + CODE_MS);
     await late.ended;
     expect(late.said).toMatchObject({ code: 1 });
-    expect(late.said.err).toContain("late didn't join within 15 minutes: `towerline machines add late` makes another");
+    expect(late.said.err).toContain(
+      "late didn't join within 15 minutes: `towerline machines add late` makes another code",
+    );
 
     const gone = add("gone");
     await until("it to wait", () => gone.said.err.includes("Waiting"));
@@ -850,20 +1164,20 @@ describe("towerline machines", () => {
     await until("it to have joined", () => idle.said.err.includes("✓ idle joined"));
     later = CODE_MS;
     await idle.ended;
-    expect(idle.said.err).toContain("idle joined, but no agent of its connected: start it there (step 3)");
+    expect(idle.said.err).toContain("idle joined, but no agent of its connected: run `towerline agent install` there");
 
     const stops = add("stops");
     await until("it to wait", () => stops.said.err.includes("Waiting"));
     await Promise.all(agents.map((agent) => agent.stop()));
     agents = [];
     await stops.ended;
-    expect(stops.said.err).toContain("the agent stopped. If stops hadn't joined yet, its line is no longer good");
+    expect(stops.said.err).toContain("the agent stopped. If stops hadn't joined yet, its code is no longer good");
   });
 
   it("says at once when the other machine has another version, on both", async () => {
     const { line } = await router();
     const mine = { ...about, version: "0.1.0" };
-    const kept = await joinRouter(line, mine);
+    const kept = await joinWith(line, mine);
     expect(kept.router).toEqual({ name: "mac", version: VERSION });
     // The same file, as a router of a later version would leave it.
     const p = paths(home("other"));

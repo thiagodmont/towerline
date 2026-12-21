@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { addressesOf, isHost } from "./address.ts";
 import { ownFolder, type Paths } from "./paths.ts";
 import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
 
@@ -18,7 +19,10 @@ export interface Config {
   targets?: string[];
   /** The variable a provider's API key is in, by target, where it isn't the default one (`KEY_VARS`). */
   keys?: Record<string, string>;
-  /** Where this machine listens for others that run its jobs, as a host and a port; nowhere when the file doesn't say. */
+  /**
+   * Where this machine listens for others that run its jobs, as a host and a port, or several with commas (its network's
+   * and Tailscale's); nowhere when the file doesn't say.
+   */
   listen?: string;
   /** The router this machine runs jobs for (`https://192.168.1.10:7433`); none when the file doesn't say. */
   router?: string;
@@ -86,20 +90,23 @@ function checked(value: unknown, p: Paths): Config {
   return { slots, slotsFrom: p.config, ...named };
 }
 
-const HOST = String.raw`(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)`;
-const LISTEN = new RegExp(`^${HOST}:([0-9]{1,5})$`);
-const ROUTER = new RegExp(`^https://${HOST}:([0-9]{1,5})$`);
+/** Whether an address is a host and a port. */
+function isAddress(value: string): boolean {
+  const [, host = "", port] = /^(.+):([0-9]{1,5})$/.exec(value) ?? [];
+  return isHost(host) && Number(port) >= 1 && Number(port) <= 65_535;
+}
 
 /** What is wrong with `listen` and `router`, or with one beside another setting, or nothing. */
 function networkProblem(slots: unknown, listen: unknown, router: unknown): string | undefined {
-  const port = (pattern: RegExp, value: unknown) =>
-    typeof value === "string" ? Number(pattern.exec(value)?.[2] ?? 0) : 0;
-  const good = (n: number) => n >= 1 && n <= 65_535;
-  if (listen !== undefined && !good(port(LISTEN, listen))) {
-    return '`listen` is this machine\'s address as others reach it, and a port, such as "192.168.1.10:7433"';
+  if (listen !== undefined) {
+    const all = typeof listen === "string" ? addressesOf(listen) : [];
+    if (all.length === 0 || !all.every(isAddress) || new Set(all).size !== all.length) {
+      return '`listen` is this machine\'s address as others reach it, and a port, such as "192.168.1.10:7433" (several, each once, with commas)';
+    }
   }
   if (router === undefined) return undefined;
-  if (!good(port(ROUTER, router))) return '`router` is the router\'s address, such as "https://192.168.1.10:7433"';
+  if (typeof router !== "string" || !router.startsWith("https://") || !isAddress(router.slice("https://".length)))
+    return '`router` is the router\'s address, such as "https://192.168.1.10:7433"';
   if (listen !== undefined) {
     return "`router` and `listen` don't go together: a machine that runs another's jobs has none run its own (unset one of them)";
   }
@@ -134,9 +141,9 @@ export interface ConfigChange {
   slots?: number | null;
   targets?: string[] | null;
   keys?: Record<string, string | null> | null;
-  /** Without a port, `DEFAULT_PORT`. */
+  /** One or several, with commas; each without a port has `DEFAULT_PORT`. */
   listen?: string | null;
-  /** The whole line `towerline machines add` prints on the router (`joining`). */
+  /** The code `towerline machines add` makes on the router (`joining`). */
   router?: string | null;
 }
 
@@ -178,8 +185,9 @@ export function changeConfig(p: Paths, change: unknown): { config: Config; write
       const left = Object.entries(keys).filter(([, variable]) => variable !== null);
       if (left.length === 0) delete after.keys;
       else after.keys = Object.fromEntries(left);
-    } else if (name === "listen" && typeof value === "string" && !/:[0-9]+$/.test(value)) {
-      after.listen = `${value}:${DEFAULT_PORT}`;
+    } else if (name === "listen" && typeof value === "string") {
+      const all = addressesOf(value).map((address) => address.trim());
+      after.listen = all.map((a) => (/:[0-9]+$/.test(a) || a === "" ? a : `${a}:${DEFAULT_PORT}`)).join(",");
     } else after[name] = value;
   }
   let config: Config;

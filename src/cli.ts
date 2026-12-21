@@ -7,6 +7,7 @@ import { readConfig } from "./config.ts";
 import { configure } from "./configure.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
+import { joinRouter } from "./join.ts";
 import { keyVars } from "./keys.ts";
 import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
@@ -74,17 +75,20 @@ Usage:
                                                         github,boat; none) or keys.<provider> (a variable's
                                                         name); targets and keys need an agent restart
   towerline config set listen [192.168.1.10]            let other machines of yours connect here, to run this
-                                                        one's jobs: at this machine's address, or one you give
+                                                        one's jobs: at its address on this network and on
+                                                        Tailscale, or at those you give, with commas
                                                         (\`machines add\` does it when nothing listens)
-  towerline config set router '<line>'                  run the jobs of the router that printed this line
   towerline config unset <setting>                      back to its default
   towerline machines [--json]                           every machine connected: which is the router, which are
                                                         runners, and what each does
-  towerline machines add <name>                         what to run on another machine to have it take jobs
-                                                        here (its line works once, for 15 minutes), and, in a
+  towerline machines add [name]                         what to run on another machine to have it take jobs
+                                                        here (its code works once, for 15 minutes), and, in a
                                                         terminal, when it is connected
-  towerline machines add <name> --may-push              the same, for one whose pushes run on this machine too
-  towerline machines remove <name>                      that machine may connect no more
+  towerline machines add [name] --may-push              the same, for one whose pushes run on this machine too
+  towerline machines remove <name> | --all              that machine may connect no more; or none may, and this
+                                                        one gets a new certificate
+  towerline join [code]                                 run the jobs of the machine whose \`machines add\` made
+                                                        this code (asked for when you give none)
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
@@ -121,6 +125,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "history" || first === "stats" || first === "signals") return report(first, args.slice(1), io, sys);
   if (first === "dashboard") return dashboard(args.slice(1), io, sys);
   if (first === "machines") return machines(args.slice(1), io, sys);
+  if (first === "join") return joinRouter(args.slice(1), io, sys);
   if (first === "config") return configure(args.slice(1), io, sys);
   if (first === "agent") return agent(args.slice(1), io, sys);
   if (first === "menu") return menu(args.slice(1), io, sys);

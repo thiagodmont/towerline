@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
-import { NO_ADDRESS, ownAddress } from "./address.ts";
+import { NO_ADDRESS, ownAddresses } from "./address.ts";
 import {
   type AgentInfo,
   API,
@@ -25,7 +25,7 @@ import { ownLogs, pruneLogs } from "./logs.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
-import { Network } from "./network.ts";
+import { type Adding, Network } from "./network.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
@@ -89,7 +89,7 @@ export interface AgentOptions {
   /** This machine's name in the list of machines (its host's, by default), and its times, for tests. */
   network?: {
     name?: string;
-    address?: () => Promise<string | undefined>;
+    addresses?: () => Promise<string[]>;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
@@ -211,7 +211,7 @@ export function startAgent({
   followMs,
   checkTargetsMs,
   branches,
-  network: { name = machineName(hostname()), address = ownAddress, ...networkTimes } = {},
+  network: { name = machineName(hostname()), addresses = ownAddresses, ...networkTimes } = {},
   self = selfCommand(),
   env = process.env,
   machineTimes = {},
@@ -340,7 +340,7 @@ export function startAgent({
           onIdle: () => network.changed(),
           ...workerTimes,
         }),
-      address,
+      addresses,
       ...networkTimes,
     });
     clearRuns(p.runs, say);
@@ -437,7 +437,7 @@ export function startAgent({
           );
         }
       };
-      const { change, keep } = await joining(p, asked, aboutNow({ slots: queue.local.slots }), refuseStranding);
+      const { change, keep } = await joining(p, asked, aboutNow({ slots: queue.local.slots }), name, refuseStranding);
       const { config: next, write } = changeConfig(p, change);
       refuseStranding(next);
       write();
@@ -488,12 +488,12 @@ export function startAgent({
       return { url: dashboard.url(), open: dashboard.open() };
     };
     // Adding a machine is what listening is for: it turns it on, or changes nothing when the machine can't be added.
-    const addMachine = async (name: string, mayPush: boolean) => {
+    const addMachine = async (name: string | undefined, mayPush: boolean) => {
       network.check(name);
       if (network.listening().on) return network.add(name, mayPush);
-      const listen = await address();
-      if (listen === undefined) throw new Error(NO_ADDRESS);
-      const { value } = (await configure({ listen })).listen;
+      const found = await addresses();
+      if (found.length === 0) throw new Error(NO_ADDRESS);
+      const { value } = (await configure({ listen: found.join(",") })).listen;
       try {
         return { ...(await network.add(name, mayPush)), listening: value as string };
       } catch (error) {
@@ -673,9 +673,9 @@ interface Context {
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
   configure: (change: unknown) => Promise<ConfigView>;
   /** The machines that share this queue (`/v1/machines`). */
-  network: { view(): MachinesView } & Pick<Network, "remove" | "push">;
-  /** A line for another machine to join this one with (`POST /v1/machines`): `listening` says where, if only from now. */
-  addMachine: (name: string, mayPush: boolean) => Promise<{ line: string; until: number; listening?: string }>;
+  network: { view(): MachinesView } & Pick<Network, "joined" | "remove" | "removeAll" | "push">;
+  /** A code for another machine to join this one with (`POST /v1/machines`): `listening` says where, if only from now. */
+  addMachine: (name: string | undefined, mayPush: boolean) => Promise<Adding & { listening?: string }>;
   /** The logs folder, when it has one. */
   logs: string | undefined;
 }
@@ -684,6 +684,7 @@ interface Context {
 export const KEEP_MS = 60 * 24 * 3600_000;
 const PRUNE_EVERY_MS = 24 * 3600_000;
 
+const JOINED = /^\/v1\/joins\/([^/]+)$/;
 const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
@@ -713,8 +714,13 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/machines") {
     if (method === "GET") return json(200, ctx.network.view());
     if (method !== "POST") return notAllowed("GET, POST");
-    const { name, mayPush = false } = Object(await body(req)) as { name?: unknown; mayPush?: unknown };
-    if (typeof name !== "string") return json(400, { error: "`name` is a string" });
+    const asked = await body(req);
+    // With no name, a machine says its own: only one asked for so, never what couldn't be read.
+    if (typeof asked !== "object" || asked === null || Array.isArray(asked)) {
+      return json(400, { error: "the body is a JSON object" });
+    }
+    const { name, mayPush = false } = asked as { name?: unknown; mayPush?: unknown };
+    if (name !== undefined && typeof name !== "string") return json(400, { error: "`name` is a string" });
     if (typeof mayPush !== "boolean") return json(400, { error: "`mayPush` is true or false" });
     try {
       return json(200, { ...(await ctx.addMachine(name, mayPush)), version: VERSION });
@@ -726,6 +732,18 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (method !== "POST") return notAllowed("POST");
     const push = parsePush(Object(await body(req)) as Record<string, unknown>);
     return json(200, await ctx.network.push(push));
+  }
+  const joined = JOINED.exec(path);
+  if (joined !== null) {
+    return method === "GET" ? json(200, { name: ctx.network.joined(joined[1] as string) ?? null }) : notAllowed("GET");
+  }
+  if (path === "/v1/machines/remove") {
+    if (method !== "POST") return notAllowed("POST");
+    try {
+      return json(200, { removed: await ctx.network.removeAll() });
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
   }
   const machine = REMOVE.exec(path);
   if (machine !== null) {

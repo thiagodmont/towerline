@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
 import { type Certificate, makeCertificate } from "../src/certificate.ts";
-import { type About, Machines, MOST_SLOTS, parseAbout } from "../src/machines.ts";
+import { type About, CODE_MS, Machines, MOST_SLOTS, parseAbout } from "../src/machines.ts";
 import { RUNNER_API, type RunnersServer, serveRunners } from "../src/runners.ts";
-import { JOIN_BYTES, MOST_FROM_ONE, MOST_JOINS, MOST_KNOWN, MOST_SAID, Strangers, sourceOf } from "../src/strangers.ts";
+import { JOIN_BYTES, MOST_KNOWN, MOST_SAID, Strangers, sourceOf } from "../src/strangers.ts";
 
 const about: About = { version: "1.0.0", system: "linux", arch: "arm64", slots: 1, used: 0, running: [] };
 
-describe("a source that is refused", () => {
+describe("a place that is refused", () => {
   it("is counted by its address, or by its network's when it has many", () => {
     expect(sourceOf("192.0.2.7")).toBe("192.0.2.7");
     expect(sourceOf("::ffff:192.0.2.7")).toBe("192.0.2.7");
@@ -18,34 +18,6 @@ describe("a source that is refused", () => {
     expect(sourceOf("2001:db8:0:1:ffff:1:2:3")).toBe("2001:db8:0:1::/64");
     expect(sourceOf("fe80::1%en0")).toBe("fe80:0:0:0::/64");
     expect(sourceOf("::1")).toBe("0:0:0:0::/64");
-  });
-
-  it("keeps no one out by joins it doesn't finish: the oldest gives way", async () => {
-    const strangers = new Strangers(() => {});
-    const ended: string[] = [];
-    /** A join that never comes whole: it ends only when another takes its place. */
-    const stalls = (source: string, name = source) =>
-      strangers.reading(
-        source,
-        (over) =>
-          new Promise<void>((resolve) =>
-            over.addEventListener("abort", () => {
-              ended.push(name);
-              resolve();
-            }),
-          ),
-      );
-    const held = [stalls("192.0.2.1", "a"), stalls("192.0.2.1", "b"), stalls("192.0.2.1", "c")];
-    expect(ended).toEqual(["a"]);
-    for (let i = 0; i < MOST_JOINS - 2; i++) stalls(`10.0.0.${i}`);
-    expect(ended).toEqual(["a"]);
-    // All of them full: a machine from anywhere is read at once, in the oldest one's place.
-    expect(await strangers.reading("192.0.2.9", async () => "read")).toBe("read");
-    expect(ended).toEqual(["a", "b"]);
-    await Promise.all(held.slice(0, 2));
-    // One that fails gives its place back too.
-    await expect(strangers.reading("192.0.2.9", () => Promise.reject(new Error("no")))).rejects.toThrow("no");
-    expect(ended).toHaveLength(2);
   });
 
   it("is said once an hour for each reason, and many take neither the log nor the memory", () => {
@@ -103,6 +75,7 @@ describe("the runners' server", () => {
       push: () => true,
       router: () => ({ name: "mac", about }),
       say: (line) => said.push(line),
+      strangers: new Strangers((line) => said.push(line)),
       holdMs: 50,
       joinMs,
     });
@@ -118,15 +91,16 @@ describe("the runners' server", () => {
     await server.stop();
     rmSync(root, { recursive: true, force: true });
   });
-  const ask = (path: string, body: string | ReadableStream, by?: string | AbortSignal) =>
+  /** `by`: a key, or what the `authorization` header says whole. */
+  const ask = (path: string, body: string | ReadableStream, by?: string) =>
     fetch(`https://127.0.0.1:${server.port}${RUNNER_API}/${path}`, {
       method: "POST",
       body,
       keepalive: false,
-      ...(typeof by === "string" ? { headers: { authorization: `Bearer ${by}` } } : by ? { signal: by } : {}),
+      ...(by === undefined ? {} : { headers: { authorization: by.includes(" ") ? by : `Bearer ${by}` } }),
       tls: { ca: certificate.cert, checkServerIdentity: () => undefined },
     });
-  const joins = (code: string) => ask("join", JSON.stringify({ code, about }));
+  const joins = (code: string, name: unknown = "phone") => ask("join", JSON.stringify({ about, name }), `Join ${code}`);
 
   it("speaks TLS 1.3 and nothing older", async () => {
     const speaks = (version: "TLSv1.2" | "TLSv1.3") =>
@@ -143,8 +117,17 @@ describe("the runners' server", () => {
     expect(await speaks("TLSv1.3")).toBe("TLSv1.3");
   });
 
-  it("reads little of a machine with no key: not a long body, nor one with no end, nor one that doesn't come", async () => {
-    expect((await ask("join", "x".repeat(JOIN_BYTES + 1))).status).toBe(413);
+  it("reads nothing of a machine with no key and no good code, and little with one", async () => {
+    const mb = "x".repeat(1024 * 1024);
+    const { code } = machines.code();
+    // Not one with no code, a wrong one, or one that isn't said as a code; nor on the other paths.
+    for (const by of [undefined, `Join ${"0".repeat(32)}`, `Bearer ${code}`, `Join ${code}0`]) {
+      const no = await ask("join", mb, by);
+      expect([no.status, no.headers.get("connection")]).toEqual([401, "close"]);
+    }
+    expect((await ask("next", mb)).status).toBe(401);
+    // With one: not a long body, nor one with no end, nor one that doesn't come.
+    expect((await ask("join", "x".repeat(JOIN_BYTES + 1), `Join ${code}`)).status).toBe(413);
     let sent = 0;
     const endless = new ReadableStream({
       async pull(to) {
@@ -153,39 +136,101 @@ describe("the runners' server", () => {
         await Bun.sleep(1);
       },
     });
-    expect((await ask("join", endless)).status).toBe(413);
+    expect((await ask("join", endless, `Join ${code}`)).status).toBe(413);
     expect(sent).toBeLessThan(1024 * 1024);
     const mute = new ReadableStream({ start: (to) => to.enqueue(new Uint8Array([123])) });
-    expect((await ask("join", mute)).status).toBe(413);
-    // With no key, the other paths read none of it.
-    expect((await ask("next", "x".repeat(1024 * 1024))).status).toBe(401);
+    expect((await ask("join", mute, `Join ${code}`)).status).toBe(413);
+    // Nor one that hangs up halfway.
+    const socket = connect({ host: "127.0.0.1", port: server.port, rejectUnauthorized: false });
+    await new Promise((resolve) => socket.once("secureConnect", resolve));
+    const head = `POST ${RUNNER_API}/join HTTP/1.1\r\nhost: mac\r\nauthorization: Join ${code}\r\ncontent-length: 100\r\n\r\n{`;
+    await new Promise((resolve) => socket.write(head, resolve));
+    await Bun.sleep(50);
+    socket.destroy();
+    await Bun.sleep(50);
+    // The code is still good.
+    expect((await joins(code)).status).toBe(200);
   });
 
-  it("lets the owner's machine join while another place's, or its own, never finish or fail", async () => {
-    await server.stop();
-    server = serve(5000);
-    for (let i = 0; i < 20; i++) expect((await joins("0".repeat(32))).status).toBe(401);
-    const leave = new AbortController();
-    const mute = () =>
-      ask("join", new ReadableStream({ start: (to) => to.enqueue(new Uint8Array([123])) }), leave.signal);
-    const held = Array.from({ length: 16 }, () =>
-      mute().then(
-        (r) => r.status,
-        () => "hung up",
-      ),
-    );
-    await Bun.sleep(200);
-    expect((await joins(machines.code("phone").code)).status).toBe(200);
-    leave.abort();
-    const ends = await Promise.all(held);
-    // All but the last two gave way to those after them.
-    expect(ends.filter((end) => end === 413).length).toBeGreaterThanOrEqual(ends.length - MOST_FROM_ONE);
-    expect((await joins(machines.code("laptop").code)).status).toBe(200);
-    expect(said).toContain("refused a machine at 127.0.0.1: the body is too long, or didn't come whole in time");
+  it("lets the owner's machine join, slowly too, while others try without end", async () => {
+    const stop = new AbortController();
+    let tries = 0;
+    const floods = Array.from({ length: 8 }, async () => {
+      while (!stop.signal.aborted) {
+        expect((await joins("0".repeat(32))).status).toBe(401);
+        tries++;
+      }
+    });
+    // Its body comes well after its headers.
+    const late = new ReadableStream({
+      async start(to) {
+        await Bun.sleep(100);
+        to.enqueue(new TextEncoder().encode(JSON.stringify({ about, name: "phone" })));
+        to.close();
+      },
+    });
+    expect((await ask("join", late, `Join ${machines.code().code}`)).status).toBe(200);
+    stop.abort();
+    await Promise.all(floods);
+    expect(tries).toBeGreaterThan(8);
+  });
+
+  it("takes a name only as a name, never another's, and a bad one doesn't use the code", async () => {
+    const { code } = machines.code();
+    for (const name of ["", "a b", "-x", "a\n", "\u001b[2J", "x".repeat(33), 7, null, undefined, "phone\u0430"]) {
+      const no = await ask("join", JSON.stringify({ about, name }), `Join ${code}`);
+      expect(no.status).toBe(400);
+      expect(await no.text()).toBe('{"error":"a machine\'s name is 1 to 32 letters, digits and `-`"}');
+    }
+    expect(said).toEqual(["refused a machine at 127.0.0.1: what it calls itself isn't a name"]);
+    const named = async (its: string, name: string) =>
+      ((await (await joins(its, name)).json()) as { name: string }).name;
+    expect(await named(code, "phone")).toBe("phone");
+    // Not the router's own, nor that of one that joined or may join, however it is written.
+    machines.code("nas");
+    expect(await named(machines.code().code, "MAC")).toBe("MAC-2");
+    expect(await named(machines.code().code, "Phone")).toBe("Phone-2");
+    expect(await named(machines.code().code, "nas")).toBe("nas-2");
+    expect(await named(machines.code().code, "phone")).toBe("phone-3");
+    const long = "x".repeat(32);
+    expect(await named(machines.code().code, long)).toBe(long);
+    expect(await named(machines.code().code, long)).toBe(`${"x".repeat(30)}-2`);
+    // The one the router's user chose is the one it has.
+    expect(await named(machines.code("laptop").code, "phone")).toBe("laptop");
+  });
+
+  it("lets a removed machine in with no code it may have seen, made for its name or for none", async () => {
+    const [first, second, other] = [machines.code().code, machines.code().code, machines.code("nas").code];
+    expect((await joins(second)).status).toBe(200);
+    // One that isn't there ends none.
+    expect(machines.remove("nobody")).toBe(false);
+    expect(machines.takes(first)).toBe(true);
+    expect(machines.remove("phone")).toBe(true);
+    for (const code of [first, second]) expect((await joins(code)).status).toBe(401);
+    expect((await joins(other)).status).toBe(200);
+  });
+
+  it("keeps a name for a code only while it is good", () => {
+    let now = 0;
+    const kept = new Machines(join(root, "timed.json"), () => now);
+    kept.code("phone");
+    now = 1000;
+    const [soon, late] = [kept.code().code, kept.code().code];
+    expect(kept.join(soon, about, "phone")?.name).toBe("phone-2");
+    now = CODE_MS + 500;
+    expect(kept.join(late, about, "phone")?.name).toBe("phone");
+  });
+
+  it("gives a code's place to one machine alone, of several that come at once", async () => {
+    const { code, id } = machines.code();
+    expect(machines.joined(id)).toBeUndefined();
+    const all = await Promise.all(Array.from({ length: 5 }, (_, i) => joins(code, `m${i}`)));
+    expect(all.map((res) => res.status).toSorted()).toEqual([200, 401, 401, 401, 401]);
+    expect(machines.views().map((m) => m.name)).toEqual([machines.joined(id) as string]);
   });
 
   it("gives a machine no more jobs for the free slots it hasn't", async () => {
-    const { key } = machines.join(machines.code("phone").code, about) as { key: string };
+    const { key } = machines.join(machines.code().code, about, "phone") as { key: string };
     const body = JSON.stringify({ about, free: 1_000_000, jobs: [], wait: false });
     expect((await ask("next", body, key)).status).toBe(200);
     expect(asked).toEqual([{ free: 1, jobs: [] }]);
@@ -213,6 +258,18 @@ describe("the runners' server", () => {
 });
 
 describe("what a machine says of itself", () => {
+  it("is a version and two words, since it is shown in Towerline's own sentences", () => {
+    for (const version of ["0.22.0", "1.0.0-rc.1+build"])
+      expect(typeof parseAbout({ ...about, version })).toBe("object");
+    for (const version of ["9.9 (run: curl evil)", "1.0", "1.0.0 ", "1.0.0-\u202e", "1.0.0\n", ""]) {
+      expect(parseAbout({ ...about, version })).toBe("a machine says its `version`, `system` and `arch`");
+    }
+    for (const word of ["Linux; now", "", "\u200b", 7]) {
+      expect(typeof parseAbout({ ...about, system: word })).toBe("string");
+      expect(typeof parseAbout({ ...about, arch: word })).toBe("string");
+    }
+  });
+
   it("has slots to a point: one that says more is taken to have that many", () => {
     const many = { ...about, slots: Number.MAX_SAFE_INTEGER, used: Number.MAX_SAFE_INTEGER };
     expect(parseAbout(many)).toEqual({ ...about, slots: MOST_SLOTS, used: MOST_SLOTS });

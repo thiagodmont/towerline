@@ -1,19 +1,21 @@
-import { isGone, NO_ADDRESS, ownAddress } from "./address.ts";
-import { type Certificate, keptCertificate } from "./certificate.ts";
-import { Link, lineOf, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide } from "./link.ts";
+import { addressesOf, hostPort, inTailscale, inWords, isGone, NO_ADDRESS, ownAddresses } from "./address.ts";
+import { type Certificate, keptCertificate, newCertificate } from "./certificate.ts";
+import { codeText, MOST_ADDRESSES } from "./code.ts";
+import { Link, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
 import type { Paths } from "./paths.ts";
 import type { Push } from "./pushes.ts";
 import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
+import { Strangers } from "./strangers.ts";
 
 /** How this machine is with the others, as the agent says it (`AgentInfo`): only what its settings ask for. */
 export interface NetworkStatus {
-  /** Where it listens for runners; `why`: it can't now. */
-  listen?: { address: string; why?: string } | undefined;
-  /** The router it runs jobs for. */
-  router?: { address: string; connected: boolean; name?: string; why?: string } | undefined;
+  /** Where it listens for runners (several with commas); `why`: it can't now; `except`: it can't at these of them. */
+  listen?: { address: string; why?: string; except?: { address: string; why: string }[] } | undefined;
+  /** The router it runs jobs for; `at`: where it is connected to it, when that is another of its addresses. */
+  router?: { address: string; connected: boolean; at?: string; name?: string; why?: string } | undefined;
 }
 
 /** The settings it follows (`config.json`). */
@@ -35,10 +37,13 @@ export interface RunnerWork {
   stop(): Promise<void>;
 }
 
-/** A setting's host and port: "0.0.0.0:7433", "[::1]:7433". */
-export function hostPort(address: string): { host: string; port: number } {
-  const at = address.lastIndexOf(":");
-  return { host: address.slice(0, at), port: Number(address.slice(at + 1)) };
+/** What another machine joins this one with, until when, and which join it will be (`Machines.joined`). */
+export interface Adding {
+  code: string;
+  until: number;
+  id: string;
+  /** This machine's address on Tailscale, when it has one and doesn't listen there. */
+  tailscale?: string;
 }
 
 /**
@@ -61,14 +66,19 @@ export class Network {
   /** The commits its router took, with their repository: run there, not here again (a watched branch). */
   readonly #pushed = new Set<string>();
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
-  readonly #address: () => Promise<string | undefined>;
+  readonly #addresses: () => Promise<string[]>;
   #config: NetworkConfig = {};
   #machines: Machines | undefined;
   #certificate: Certificate | undefined;
-  #server: RunnersServer | undefined;
-  #listenWhy: string | undefined;
-  #again: ReturnType<typeof setTimeout> | undefined;
-  #link: { link: Link; worker: RunnerWork } | undefined;
+  /** Each address it listens on, and each one it can't now: why, and its next try. */
+  readonly #servers = new Map<string, RunnersServer>();
+  readonly #failed = new Map<string, { why: string; again: ReturnType<typeof setTimeout> }>();
+  /** Counts the changes of where it listens: only the last one opens anything. */
+  #turn = 0;
+  /** Those refused at any of them. */
+  readonly #strangers: Strangers;
+  /** `router` has the address it was last found at (`Link`). */
+  #link: { link: Link; worker: RunnerWork; router: RouterFile } | undefined;
   /** The routers it is leaving: what ran for them is being stopped, and said so. */
   readonly #unlinking = new Set<Promise<void>>();
 
@@ -81,13 +91,13 @@ export class Network {
     free: (worker: RunnerWork) => number;
     push: (name: string, push: Push) => boolean;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
-    /** This machine's address on its network (`ownAddress`). */
-    address?: () => Promise<string | undefined>;
+    /** Where others may reach this machine (`ownAddresses`). */
+    addresses?: () => Promise<string[]>;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
   }) {
-    const { paths, name, about, say, work, free, push, worker, address, listenAgainMs = 30_000, ...rest } = options;
+    const { paths, name, about, say, work, free, push, worker, addresses, listenAgainMs = 30_000, ...rest } = options;
     this.#p = paths;
     this.#name = name;
     this.#about = about;
@@ -96,7 +106,8 @@ export class Network {
     this.#free = free;
     this.#push = push;
     this.#worker = worker;
-    this.#address = address ?? ownAddress;
+    this.#addresses = addresses ?? ownAddresses;
+    this.#strangers = new Strangers(say);
     this.#options = { ...rest, listenAgainMs };
   }
 
@@ -104,10 +115,7 @@ export class Network {
   async follow({ listen, router }: NetworkConfig, again = false): Promise<void> {
     const before = this.#config;
     this.#config = { ...(listen === undefined ? {} : { listen }), ...(router === undefined ? {} : { router }) };
-    if (before.listen !== listen) {
-      await this.#unlisten();
-      if (listen !== undefined) this.#listen(listen);
-    }
+    if (before.listen !== listen) await this.#relisten();
     if (before.router !== router || again) {
       await this.#unlink();
       const kept = readRouter(this.#p.router);
@@ -126,7 +134,7 @@ export class Network {
       work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
       ...(retryMs === undefined ? {} : { retryMs }),
     });
-    this.#link = { link, worker };
+    this.#link = { link, worker, router };
   }
 
   /** Leaves the router: it is asked for nothing more, then what runs for it is stopped, and said so. */
@@ -149,8 +157,8 @@ export class Network {
    */
   async push(push: Push | string, waitMs = PUSH_WAIT_MS): Promise<Pushed> {
     const joined = this.#link;
-    const router = readRouter(this.#p.router);
-    if (joined === undefined || router === undefined) return {};
+    if (joined === undefined) return {};
+    const { router } = joined;
     const signal = AbortSignal.timeout(waitMs);
     while (joined.link.state.why === "connecting" && !signal.aborted) await Bun.sleep(20);
     const { connected, why, mayPush, router: says } = joined.link.state;
@@ -184,72 +192,108 @@ export class Network {
 
   /** Whether it listens for other machines, and why it can't now. */
   listening(): { on: boolean; why?: string | undefined } {
-    return { on: this.#config.listen !== undefined, why: this.#listenWhy };
+    return { on: this.#config.listen !== undefined, why: this.#cant() };
+  }
+
+  /** Why it can't listen now: nothing while it does at one of its addresses. */
+  #cant(): string | undefined {
+    if (this.#servers.size > 0 || this.#failed.size === 0) return undefined;
+    return [...new Set([...this.#failed.values()].map(({ why }) => why))].join("; ");
   }
 
   /** The machines this router knows. */
   machines(): MachineView[] {
+    return this.#known().views();
+  }
+
+  #known(): Machines {
     this.#machines ??= new Machines(this.#p.machines);
-    return this.#machines.views();
+    return this.#machines;
   }
 
   #listen(address: string): void {
     const { host, port } = hostPort(address);
     try {
-      this.#machines ??= new Machines(this.#p.machines);
+      const machines = this.#known();
       this.#certificate ??= keptCertificate(this.#p.certificate);
       const { holdMs } = this.#options;
-      this.#server = serveRunners({
+      const server = serveRunners({
         hostname: host.replace(/^\[|\]$/g, ""),
         port,
         certificate: this.#certificate,
-        machines: this.#machines,
+        machines,
         work: this.#work,
         push: this.#push,
         router: () => ({ name: this.#name, about: this.#about() }),
         say: this.#say,
+        strangers: this.#strangers,
         ...(holdMs === undefined ? {} : { holdMs }),
       });
-      this.#listenWhy = undefined;
+      this.#servers.set(address, server);
+      this.#failed.delete(address);
       this.#say(`listening on ${address} for other machines`);
     } catch (error) {
       // Bun says the port is in use for an address this machine doesn't have, too.
+      const others = addressesOf(this.#config.listen as string).map((a) => `${hostPort(a).host}:${port + 1}`);
       const why = isGone(host)
-        ? "this machine doesn't have that address now (`towerline config set listen` finds the one it has)"
+        ? "this machine doesn't have that address now (`towerline config set listen` finds those it has)"
         : (error as { code?: unknown }).code === "EADDRINUSE"
-          ? `another program has port ${port} here (\`towerline config set listen ${host}:${port + 1}\` takes another)`
+          ? `another program has port ${port} here (\`towerline config set listen ${others.join(",")}\` takes another)`
           : (error as Error).message;
-      if (this.#listenWhy !== why) this.#say(`can't listen on ${address} for other machines: ${why}; trying again`);
-      this.#listenWhy = why;
-      this.#again = setTimeout(() => this.#listen(address), this.#options.listenAgainMs);
-      this.#again.unref?.();
+      if (this.#failed.get(address)?.why !== why) {
+        this.#say(`can't listen on ${address} for other machines: ${why}; trying again`);
+      }
+      const again = setTimeout(() => this.#listen(address), this.#options.listenAgainMs);
+      again.unref?.();
+      this.#failed.set(address, { why, again });
     }
   }
 
+  /** Listens where the settings say now, and nowhere else. */
+  async #relisten(): Promise<void> {
+    const turn = this.#turn + 1;
+    await this.#unlisten();
+    // Changed again while the servers ended, or stopped: that one says where, checked in the step that listens.
+    if (turn !== this.#turn) return;
+    const { listen } = this.#config;
+    if (listen !== undefined) for (const address of addressesOf(listen)) this.#listen(address);
+  }
+
   async #unlisten(): Promise<void> {
-    clearTimeout(this.#again);
-    const server = this.#server;
-    this.#server = undefined;
-    this.#listenWhy = undefined;
-    await server?.stop();
+    this.#turn++;
+    for (const { again } of this.#failed.values()) clearTimeout(again);
+    this.#failed.clear();
+    const servers = [...this.#servers.values()];
+    this.#servers.clear();
+    await Promise.all(servers.map((server) => server.stop()));
   }
 
   status(): NetworkStatus {
     const { listen, router } = this.#config;
     const link = this.#link?.link.state;
+    const at = this.#link?.router.address;
+    const why = this.#cant();
+    const except = why === undefined ? [...this.#failed].map(([address, { why }]) => ({ address, why })) : [];
     return {
       ...(listen === undefined
         ? {}
-        : { listen: { address: listen, ...(this.#listenWhy === undefined ? {} : { why: this.#listenWhy }) } }),
+        : {
+            listen: {
+              address: listen,
+              ...(why === undefined ? {} : { why }),
+              ...(except.length === 0 ? {} : { except }),
+            },
+          }),
       ...(router === undefined
         ? {}
         : {
             router: {
               address: router,
               connected: link?.connected === true,
+              ...(at === undefined || at === router ? {} : { at }),
               ...(link?.router === undefined ? {} : { name: link.router.name }),
               ...(link === undefined
-                ? { why: "this machine has no key for it: join it with the line `towerline machines add` prints there" }
+                ? { why: "this machine has no key for it: join it with the code `towerline machines add` makes there" }
                 : link.why === undefined
                   ? {}
                   : { why: link.why }),
@@ -284,29 +328,43 @@ export class Network {
     return { schema: 1, machines: [its, here] };
   }
 
-  /** Throws, saying why, when no machine can be added here as `name`. */
-  check(name: string): void {
+  /** Throws, saying why, when no machine can be added here, or none as `name`. */
+  check(name?: string): void {
     const { router } = this.#config;
     if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: add the other one there`);
+    if (name === undefined) return;
     if (name.toLowerCase() === this.#name.toLowerCase()) throw new Error(`\`${name}\` is this machine's own name`);
-    this.#machines ??= new Machines(this.#p.machines);
-    this.#machines.check(name);
+    this.#known().check(name);
   }
 
-  /** A line for another machine to join this one with, as `name`: this one listens already. */
-  async add(name: string, mayPush = false): Promise<{ line: string; until: number }> {
+  /** A code for another machine to join this one with, as `name` or as it calls itself: this one listens already. */
+  async add(name?: string, mayPush = false): Promise<Adding> {
     this.check(name);
-    const { listen } = this.#config;
-    const { host, port } = hostPort(listen ?? "");
-    // Every network's address is no address to reach it by: one of this machine's own is.
-    const reach = host === "0.0.0.0" || host === "[::]" ? await this.#address() : host;
-    if (reach === undefined) throw new Error(NO_ADDRESS);
-    if (this.#server === undefined || this.#certificate === undefined || this.#machines === undefined) {
-      throw new Error(`can't listen on ${listen} now: ${this.#listenWhy}`);
+    const own = await this.#addresses();
+    const every = (host: string) => host === "0.0.0.0" || host === "[::]";
+    const listens = [...this.#servers.keys()].map(hostPort);
+    if (listens.length === 0 || this.#certificate === undefined) {
+      throw new Error(`can't listen on ${inWords(this.#config.listen ?? "")} now: ${this.#cant()}`);
     }
-    const { code, until } = this.#machines.code(name, mayPush);
-    this.#say(`${name} may join within 15 minutes${mayPush ? ", and push here" : ""}`);
-    return { line: lineOf(`https://${reach}:${port}`, this.#certificate.fingerprint, code), until };
+    // Every network's address is no address to reach it by: those this machine has are.
+    const addresses = listens.flatMap(({ host, port }) => (every(host) ? own : [host]).map((h) => `${h}:${port}`));
+    if (addresses.length === 0) throw new Error(NO_ADDRESS);
+    const { code: secret, until, id } = this.#known().code(name, mayPush);
+    this.#say(`${name ?? "a machine"} may join within 15 minutes${mayPush ? ", and push here" : ""}`);
+    const { fingerprint } = this.#certificate;
+    const tailscale = own.find(inTailscale);
+    const there = tailscale === undefined || listens.some(({ host }) => every(host) || host === tailscale);
+    return {
+      code: codeText({ addresses: [...new Set(addresses)].slice(0, MOST_ADDRESSES), fingerprint, secret }),
+      until,
+      id,
+      ...(there ? {} : { tailscale }),
+    };
+  }
+
+  /** The machine that joined with the code of this `id`, once one did. */
+  joined(id: string): string | undefined {
+    return this.#known().joined(id);
   }
 
   /** Forgets a machine: its key opens nothing more, and what it runs is lost. */
@@ -316,6 +374,22 @@ export class Network {
     if (known !== undefined) this.#work.removed(known.name);
     if (removed) this.#say(`${known?.name ?? name} was removed: its key opens nothing more`);
     return removed;
+  }
+
+  /**
+   * Forgets every machine, and has a certificate of its own made anew: one that kept the old one, or a copy of this
+   * router's files, passes for nothing here. Says which there were.
+   */
+  async removeAll(): Promise<string[]> {
+    const { router } = this.#config;
+    if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: it has no machines of its own`);
+    // The machines first: whatever fails after, their keys open nothing.
+    const names = this.#known().removeAll();
+    for (const name of names) this.#work.removed(name);
+    this.#certificate = newCertificate(this.#p.certificate);
+    await this.#relisten();
+    this.#say(`every machine was removed (${names.join(", ") || "there was none"}): this one has a new certificate`);
+    return names;
   }
 
   async stop(): Promise<void> {
@@ -330,15 +404,23 @@ export function networkText({ listen, router }: NetworkStatus): string[] {
       ? []
       : [
           listen.why === undefined
-            ? `listening on ${listen.address} for other machines`
-            : `can't listen on ${listen.address} now: ${listen.why}`,
+            ? `listening on ${inWords(working(listen))} for other machines`
+            : `can't listen on ${inWords(listen.address)} now: ${listen.why}`,
+          ...(listen.except ?? []).map(({ address, why }) => `can't listen on ${address} now: ${why}`),
         ]),
     ...(router === undefined
       ? []
       : [
           router.connected
-            ? `connected to the router ${router.name}, at ${router.address}`
+            ? `connected to the router ${router.name}, at ${router.at ?? router.address}`
             : `not connected to the router at ${router.address}: ${router.why}`,
         ]),
   ];
+}
+
+/** The addresses it listens on now, of those it is set to. */
+export function working({ address, except = [] }: NonNullable<NetworkStatus["listen"]>): string {
+  return addressesOf(address)
+    .filter((one) => !except.some((not) => not.address === one))
+    .join(",");
 }

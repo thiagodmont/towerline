@@ -1,7 +1,8 @@
 import { existsSync, fstatSync, statfsSync, write } from "node:fs";
 import { cpus, homedir, userInfo } from "node:os";
+import { createInterface } from "node:readline";
 import { isatty } from "node:tty";
-import { ownAddress } from "./address.ts";
+import { ownAddresses } from "./address.ts";
 import { selfCommand } from "./client.ts";
 import { type Proc, readProcs } from "./usage.ts";
 
@@ -37,10 +38,12 @@ export interface System {
     cwd: string,
     outputs?: Partial<Record<Output, number>>,
   ): Child;
-  /** Whether this process's `output` is a terminal. */
-  terminal(output: Output): boolean;
-  /** This machine's address on its network (`ownAddress`). */
-  address(): Promise<string | undefined>;
+  /** Whether this process's `output`, or its input, is a terminal. */
+  terminal(stream: Output | "stdin"): boolean;
+  /** The next line of this process's input; nothing when it ends without one. */
+  line(): Promise<string | undefined>;
+  /** Where others may reach this machine (`ownAddresses`). */
+  addresses(): Promise<string[]>;
   /** Every process now, for measuring a command (`Sampler`): none when the system can't say. */
   processes(): Promise<Proc[]>;
   /** How many cores the machine has. */
@@ -162,6 +165,20 @@ export async function notify(
   }
 }
 
+/** The next line of `input`; nothing when it ends without one. */
+export function lineOf(input: NodeJS.ReadableStream = process.stdin): Promise<string | undefined> {
+  // Ended before: it says so no more.
+  if ("readableEnded" in input && input.readableEnded) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const lines = createInterface({ input, terminal: false });
+    lines.once("line", (line) => {
+      resolve(line);
+      lines.close();
+    });
+    lines.once("close", () => resolve(undefined));
+  });
+}
+
 export function realSystem(): System {
   return {
     env: process.env,
@@ -223,8 +240,9 @@ export function realSystem(): System {
         },
       };
     },
-    terminal: (output) => isatty(FD[output]),
-    address: () => ownAddress(),
+    terminal: (stream) => isatty(stream === "stdin" ? 0 : FD[stream]),
+    line: lineOf,
+    addresses: () => ownAddresses(),
     processes: () => readProcs(),
     cores: cpus().length,
     sameOutputs() {

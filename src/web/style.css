@@ -1227,7 +1227,7 @@ details ul {
   border-bottom: 1px solid var(--rule);
 }
 
-/* An address is long, and the line that joins a router longer: its field takes the room there is. */
+/* An address is long, and the code that joins a router longer: its field takes the room there is. */
 .setting form.address {
   flex-wrap: nowrap;
   align-items: end;
