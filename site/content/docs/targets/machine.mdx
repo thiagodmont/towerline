@@ -113,8 +113,9 @@ towerline config set listen 192.168.1.10
 
 - **With both, your machines connect at home and away.** The code has every address, and a machine that joined tries them all each time it has to connect again.
 - **A router from before 0.22.0** goes on listening where it did. To have Tailscale too, run `towerline config set listen` once, and add again the machines that joined before.
-- **They are kept as they were found**, and not followed. On another network this machine doesn't listen at its home address, and says so in `towerline agent status`. Its address on Tailscale stays the same everywhere.
-- **When the one on your network changes**, a machine that knows no other can't find the router. Run `towerline config set listen` again, and add that machine again. To avoid that, use Tailscale, or reserve the router's address in your Wi-Fi router's settings.
+- **On another network** this machine doesn't listen at its home address, and says so in `towerline agent status`. Its address on Tailscale stays the same everywhere.
+- **When its address at home changes**, it listens at the new one, but only behind the same Wi-Fi router, which it knows by that router's hardware address (kept only as a hash). On a café's Wi-Fi it never does. Your other machines find it again by themselves: each asks its own network, in words only the router it joined can answer, and connects only where that router's certificate is. Since 0.22.0; before, you ran `towerline config set listen` again and added the machines again.
+- **A phone can't be such a router**: Android keeps the Wi-Fi router's hardware address from its programs.
 
 ## Keep it running
 

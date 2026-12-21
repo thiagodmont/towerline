@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import {
   addressesOf,
   everyNetwork,
@@ -12,7 +13,8 @@ import { type Asking, ByName } from "./byname.ts";
 import { type Certificate, keptCertificate, newCertificate, writeSecret } from "./certificate.ts";
 import { codeText, MOST_ADDRESSES } from "./code.ts";
 import { DEFAULT_PORT } from "./config.ts";
-import { answerFinds } from "./find.ts";
+import { answerFinds, answerRunners } from "./find.ts";
+import { gatewayOf, readHome, systemAsks, writeHome } from "./home.ts";
 import { Link, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide, routerText } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
@@ -107,6 +109,14 @@ export class Network {
   readonly #strangers: Strangers;
   readonly #byName = new ByName(() => (this.#certificate as Certificate).fingerprint);
   #finds: { close: () => void } | undefined;
+  /** Answers its runners that look for it again, on its home networks, while it listens there. */
+  #answers: { close: () => void } | undefined;
+  /** Where it may be reached now: told to its runners as they ask. */
+  #told: string[] = [];
+  /** Whether it is finding out if it may listen at its new home address: once at a time. */
+  #following = false;
+  readonly #gateway: () => Promise<string | undefined>;
+  readonly #follow: ((listen: string) => Promise<unknown>) | undefined;
   /** `router` has the address it was last found at (`Link`). */
   #link: { link: Link; worker: RunnerWork; router: RouterFile } | undefined;
   /** The routers it is leaving: what ran for them is being stopped, and said so. */
@@ -123,11 +133,29 @@ export class Network {
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
     /** Where others may reach this machine (`ownAddresses`). */
     addresses?: () => Promise<string[]>;
+    /** The hash of its gateway's hardware address (`gatewayOf`): which network it is on. */
+    gateway?: () => Promise<string | undefined>;
+    /** Has it listen at these addresses from now, as `config set listen` does: its home address changed. */
+    follow?: (listen: string) => Promise<unknown>;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
   }) {
-    const { paths, name, about, say, work, free, push, worker, addresses, listenAgainMs = 30_000, ...rest } = options;
+    const {
+      paths,
+      name,
+      about,
+      say,
+      work,
+      free,
+      push,
+      worker,
+      addresses,
+      gateway,
+      follow,
+      listenAgainMs = 30_000,
+      ...rest
+    } = options;
     this.#p = paths;
     this.#ownName = name;
     this.#about = about;
@@ -137,6 +165,8 @@ export class Network {
     this.#push = push;
     this.#worker = worker;
     this.#addresses = addresses ?? ownAddresses;
+    this.#gateway = gateway ?? (() => gatewayOf(process.platform, systemAsks));
+    this.#follow = follow;
     this.#strangers = new Strangers(say);
     this.#options = { ...rest, listenAgainMs };
   }
@@ -175,12 +205,16 @@ export class Network {
       about: this.#about,
       say: this.#say,
       work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
-      renamed: (name) => {
+      kept: ({ name, addresses }) => {
         try {
           const kept = readRouter(this.#p.router);
-          if (kept?.key === router.key) writeSecret(this.#p.router, routerText({ ...kept, name }));
+          if (kept?.key === router.key)
+            writeSecret(
+              this.#p.router,
+              routerText({ ...kept, name, ...(addresses === undefined ? {} : { addresses }) }),
+            );
         } catch (error) {
-          this.#say(`couldn't keep that name: ${(error as Error).message}`);
+          this.#say(`couldn't keep what the router said: ${(error as Error).message}`);
         }
       },
       ...(retryMs === undefined ? {} : { retryMs }),
@@ -276,6 +310,7 @@ export class Network {
         work: this.#work,
         push: this.#push,
         router: () => ({ name: this.name, about: this.#about() }),
+        addresses: () => this.#told,
         say: this.#say,
         strangers: this.#strangers,
         byName: this.#byName,
@@ -288,6 +323,7 @@ export class Network {
       this.#servers.set(address, server);
       this.#failed.delete(address);
       this.#say(`listening on ${address} for other machines`);
+      void this.#heard(host);
     } catch (error) {
       // Bun says the port is in use for an address this machine doesn't have, too.
       const others = addressesOf(this.#config.listen as string).map((a) => `${hostPort(a).host}:${port + 1}`);
@@ -302,6 +338,51 @@ export class Network {
       const again = setTimeout(() => this.#listen(address), this.#options.listenAgainMs);
       again.unref?.();
       this.#failed.set(address, { why, again });
+      if (isGone(host)) void this.#followHome(address);
+    }
+  }
+
+  /** It listens at `host` now: its runners are told where it is, and its home network is known again by its gateway. */
+  async #heard(host: string): Promise<void> {
+    try {
+      const turn = this.#turn;
+      const told = await this.#reachable();
+      if (turn === this.#turn) this.#told = told;
+      if (!isIPv4(host) || inTailscale(host)) return;
+      // Only the address it has on its network, as it found it, and not one of another card's.
+      if ((await this.#addresses())[0] !== host) return;
+      const gateway = await this.#gateway();
+      const home = readHome(this.#p.home);
+      if (gateway === undefined || (home?.address === host && home.gateway === gateway)) return;
+      writeHome(this.#p.home, { address: host, gateway });
+    } catch (error) {
+      this.#say(`couldn't keep which network is this machine's home: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Its home address is gone: when it has another on the same network, behind the same gateway, it listens there from
+   * now, as `config set listen` would have it. Elsewhere (a café's Wi-Fi) it doesn't, and is reached over Tailscale.
+   */
+  async #followHome(address: string): Promise<void> {
+    const { host, port } = hostPort(address);
+    const home = readHome(this.#p.home);
+    if (home?.address !== host || this.#following || this.#follow === undefined) return;
+    this.#following = true;
+    try {
+      const now = (await this.#addresses()).find((one) => !inTailscale(one));
+      const all = addressesOf(this.#config.listen ?? "");
+      const there = `${now}:${port}`;
+      if (now === undefined || !all.includes(address) || all.includes(there)) return;
+      if ((await this.#gateway()) !== home.gateway) return;
+      this.#say(
+        `this machine's address at home is ${now} now, on the same network: it listens there instead of ${host}`,
+      );
+      await this.#follow(all.map((one) => (one === address ? there : one)).join(","));
+    } catch (error) {
+      this.#say(`couldn't listen at this machine's new address at home: ${(error as Error).message}`);
+    } finally {
+      this.#following = false;
     }
   }
 
@@ -312,13 +393,28 @@ export class Network {
     // Changed again while the servers ended, or stopped: that one says where, checked in the step that listens.
     if (turn !== this.#turn) return;
     const { listen } = this.#config;
-    if (listen !== undefined) for (const address of addressesOf(listen)) this.#listen(address);
+    if (listen === undefined) return;
+    for (const address of addressesOf(listen)) this.#listen(address);
+    // Its runners that come back find it on its home networks: Tailscale's address doesn't change.
+    const home = addressesOf(listen)
+      .map(hostPort)
+      .filter(({ host }) => !inTailscale(host));
+    const first = home[0];
+    if (first === undefined) return;
+    this.#answers = answerRunners({
+      port: first.port,
+      hosts: home.map(({ host }) => host),
+      keys: () => this.#known().keyHashes(),
+    });
   }
 
   async #unlisten(): Promise<void> {
     this.#turn++;
     this.#byName.close();
     this.#finds?.close();
+    this.#answers?.close();
+    this.#answers = undefined;
+    this.#told = [];
     for (const { again } of this.#failed.values()) clearTimeout(again);
     this.#failed.clear();
     const servers = [...this.#servers.values()];

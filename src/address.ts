@@ -53,6 +53,12 @@ export function isHost(host: string): boolean {
   return /^([0-9]+|0x[0-9a-f]*)$/i.test(last) ? isIPv4(host) : /^[A-Za-z0-9.-]{1,253}$/.test(host);
 }
 
+/** Whether an address is a host and a port. */
+export function isAddress(value: string): boolean {
+  const [, host = "", port] = /^(.+):([0-9]{1,5})$/.exec(value) ?? [];
+  return isHost(host) && Number(port) >= 1 && Number(port) <= 65_535;
+}
+
 /** The host and port of an address: "0.0.0.0:7433", "[::1]:7433". */
 export function hostPort(address: string): { host: string; port: number } {
   const at = address.lastIndexOf(":");

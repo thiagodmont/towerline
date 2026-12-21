@@ -62,6 +62,8 @@ export interface Paths {
   pushed: string;
   /** What a runner keeps of its router: its address, its certificate and this machine's key there. */
   router: string;
+  /** On a router: its home network, as it knows it again (`home.ts`). */
+  home: string;
 }
 
 export function paths(dir: string): Paths {
@@ -86,6 +88,7 @@ export function paths(dir: string): Paths {
     runs: join(dir, "runs"),
     pushed: join(dir, "pushed"),
     router: join(dir, "router.json"),
+    home: join(dir, "home.json"),
   };
 }
 

@@ -20,6 +20,9 @@ Each release's notes are its section here; the release workflow publishes them.
   still added in a terminal.
 - **`towerline machines` is easier to read**: how each machine is, and what it does or needs. Its system and version are in
   `--json`, which is as it was.
+- **Your machines find the router again when its address at home changes.** It listens at its new address, only behind
+  the same Wi-Fi router, never on a café's. They ask their own network, in words only it can answer, and trust only its
+  certificate. No more `config set listen` and adding them again.
 - **`towerline machines remove --all`** cuts off every machine and makes a new certificate.
 - **The connection between your machines is stricter.** Only TLS 1.3 is spoken. A machine with no key can only try to join,
   and nothing it sends is read when its code isn't good. The agent's log says who joined, was removed or was refused (20

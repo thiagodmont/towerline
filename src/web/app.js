@@ -453,6 +453,11 @@ function showCode() {
     ? `towerline join ${joinCode.code}`
     : "Only the page that added it shows its code: close this, and add the machine again.";
   el.querySelector("[data-copy]").hidden = !mine;
+  // Adding it had this machine listen, as the terminal says too.
+  const listening = document.getElementById("join-listening");
+  if (listening === null || !mine || joinCode.listening === undefined) return;
+  listening.textContent = `This machine now listens at ${joinCode.listening.split(",").join(" and ")}, found by itself. Settings turns it off.`;
+  listening.hidden = false;
 }
 
 /** Asks the agent to change its machines: what it answered, or why it changed nothing, said in `said`. */
@@ -482,7 +487,7 @@ async function change(path, body, said) {
 async function addMachine() {
   const added = await change("add", {}, document.getElementById("machines-said"));
   if (added === undefined) return;
-  joinCode = { id: added.id, code: added.code };
+  joinCode = { id: added.id, code: added.code, listening: added.listening };
   location.hash = `/machines?join=${added.id}`;
 }
 

@@ -1,11 +1,12 @@
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect } from "node:tls";
-import { hostPort } from "./address.ts";
+import { hostPort, isAddress } from "./address.ts";
 import { fingerprintOf, TLS_1_3 } from "./certificate.ts";
-import type { Code } from "./code.ts";
+import { type Code, MOST_ADDRESSES } from "./code.ts";
+import { findRouterAgain } from "./find.ts";
 import type { Answer, Ask, GivenJob } from "./machine.ts";
-import { type About, parseAbout } from "./machines.ts";
+import { type About, keyHash, parseAbout } from "./machines.ts";
 import type { Push } from "./pushes.ts";
 import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
@@ -277,7 +278,8 @@ export class Link {
   readonly #fingerprint: string;
   readonly #about: () => About;
   readonly #say: (line: string) => void;
-  readonly #renamed: ((name: string) => void) | undefined;
+  readonly #kept: ((router: RouterFile) => void) | undefined;
+  readonly #find: (keyHash: string, ports: readonly number[]) => Promise<string[]>;
   readonly #retryMs: number;
   readonly #work: LinkWork;
   /** What the ask held now said, and how to end it. */
@@ -291,8 +293,10 @@ export class Link {
     about: () => About;
     say: (line: string) => void;
     work: LinkWork;
-    /** Hears that the router calls this machine otherwise, and `router.name` with it. */
-    renamed?: (name: string) => void;
+    /** Keeps what the router said of this machine's name, and of where it is: `router` has them. */
+    kept?: (router: RouterFile) => void;
+    /** Where the router says it is, asked on this machine's networks, when none of its addresses answers (`findRouterAgain`). */
+    find?: (keyHash: string, ports: readonly number[]) => Promise<string[]>;
     retryMs?: number;
   }) {
     this.#router = options.router;
@@ -300,7 +304,8 @@ export class Link {
     this.#about = options.about;
     this.#say = options.say;
     this.#work = options.work;
-    this.#renamed = options.renamed;
+    this.#kept = options.kept;
+    this.#find = options.find ?? findRouterAgain;
     this.#retryMs = options.retryMs ?? 1000;
     this.#ended = this.#run();
   }
@@ -350,6 +355,43 @@ export class Link {
     }
   }
 
+  /**
+   * The first of the router's addresses that shows its certificate; when none does, one its networks say it is at now,
+   * kept first among them. Throws, saying why, when there is none.
+   */
+  async #reach(addresses: readonly string[]): Promise<string> {
+    const { signal } = this.#left;
+    try {
+      return (await reach(addresses, this.#fingerprint, { signal })).address;
+    } catch (error) {
+      const ports = [...new Set(addresses.map((address) => hostPort(address.slice("https://".length)).port))];
+      const hinted = (await this.#find(keyHash(this.#router.key), ports)).map((at) => `https://${at}`);
+      const found =
+        hinted.length === 0 ? undefined : await reach(hinted, this.#fingerprint, { signal }).catch(() => undefined);
+      if (found === undefined) throw error;
+      this.#say(`found the router again at ${found.address}`);
+      this.#router.addresses = [found.address, ...addresses.filter((one) => one !== found.address)].slice(
+        0,
+        MOST_ADDRESSES,
+      );
+      this.#kept?.(this.#router);
+      return found.address;
+    }
+  }
+
+  /** Takes the addresses the router says it has now, first, before those kept: whether that changed them. */
+  #told(told: unknown): boolean {
+    if (!Array.isArray(told) || told.length > MOST_ADDRESSES) return false;
+    const fresh = told
+      .filter((one): one is string => typeof one === "string" && isAddress(one))
+      .map((one) => `https://${one}`);
+    const { address, addresses = [address] } = this.#router;
+    const next = [...new Set([...fresh, ...addresses])].slice(0, MOST_ADDRESSES);
+    if (fresh.length === 0 || next.join() === addresses.join()) return false;
+    this.#router.addresses = next;
+    return true;
+  }
+
   /** One ask: why it failed, or nothing. `wait`: it may be held until there is a job. */
   async #ask(wait: boolean): Promise<string | undefined> {
     const timeout = AbortSignal.timeout(HOLD_MS + 10_000);
@@ -358,9 +400,7 @@ export class Link {
     this.#held = held;
     try {
       const { address, addresses = [address] } = this.#router;
-      if (!wait) {
-        this.#router.address = (await reach(addresses, this.#fingerprint, { signal: this.#left.signal })).address;
-      }
+      if (!wait) this.#router.address = await this.#reach(addresses);
       const res = await ask(this.#router, "/next", { ...JSON.parse(held.said), wait }, signal, bearer(this.#router));
       if (res.status === 401) return "it doesn't know this machine any more (removed there?): join it again";
       const {
@@ -368,8 +408,10 @@ export class Link {
         job,
         mayPush,
         name: its,
+        addresses: told,
       } = (await res.json()) as {
         name?: unknown;
+        addresses?: unknown;
         router?: { name?: unknown; about?: unknown };
         job?: GivenJob;
         mayPush?: unknown;
@@ -381,11 +423,12 @@ export class Link {
       const name = String(router?.name);
       if (!this.#state.connected) this.#say(`connected to the router ${name}, at ${this.#router.address}`);
       this.#state = { connected: true, router: { name, about }, mayPush: mayPush === true, seenAt: Date.now() };
-      if (typeof its === "string" && its !== this.#router.name && MACHINE_NAME.test(its)) {
+      const renamed = typeof its === "string" && its !== this.#router.name && MACHINE_NAME.test(its);
+      if (renamed) {
         this.#say(`the router calls this machine ${its} now`);
         this.#router.name = its;
-        this.#renamed?.(its);
       }
+      if (this.#told(told) || renamed) this.#kept?.(this.#router);
       if (job !== undefined) this.#work.take(job);
       return undefined;
     } catch (error) {
