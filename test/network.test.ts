@@ -954,6 +954,13 @@ describe("a router whose address changed", () => {
     await until("it to listen there again", () => said.slice(before).some((line) => line.startsWith("listening")));
     await Bun.sleep(50);
     expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
+    // Nor when it listens again for another reason: all its machines removed.
+    gateway = "e".repeat(64);
+    const again = said.length;
+    await cafe.removeAll();
+    await until("it to listen there again", () => said.slice(again).some((line) => line.startsWith("listening")));
+    await Bun.sleep(50);
+    expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
     await cafe.stop();
     gateway = "a".repeat(64);
     writeHome(p.home, { address: "127.0.0.1", gateway });

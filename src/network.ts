@@ -122,8 +122,6 @@ export class Network {
   readonly #gone: (host: string) => boolean;
   /** Looks, while it listens, for an address of its own that is gone: one it listened on doesn't say so. */
   #watch: ReturnType<typeof setInterval> | undefined;
-  /** Whether where it listens was last chosen (`config set listen`), not followed, nor where it started. */
-  #chosen = false;
   #began = false;
   /** `router` has the address it was last found at (`Link`). */
   #link: { link: Link; worker: RunnerWork; router: RouterFile } | undefined;
@@ -191,12 +189,10 @@ export class Network {
       ...(router === undefined ? {} : { router }),
       ...(name === undefined ? {} : { name }),
     };
+    // Chosen (`config set listen`): not where it started, nor followed.
     const chosen = this.#began && !this.#following;
     this.#began = true;
-    if (before.listen !== listen) {
-      this.#chosen = chosen;
-      await this.#relisten();
-    }
+    if (before.listen !== listen) await this.#relisten(chosen);
     if (before.router !== router || again) {
       await this.#unlink();
       const kept = readRouter(this.#p.router);
@@ -424,8 +420,8 @@ export class Network {
     }
   }
 
-  /** Listens where the settings say now, and nowhere else. */
-  async #relisten(): Promise<void> {
+  /** Listens where the settings say now, and nowhere else. `chosen`: as it was just told (`config set listen`). */
+  async #relisten(chosen = false): Promise<void> {
     const turn = this.#turn + 1;
     await this.#unlisten();
     // Changed again while the servers ended, or stopped: that one says where, checked in the step that listens.
@@ -433,7 +429,7 @@ export class Network {
     const { listen } = this.#config;
     if (listen === undefined) return;
     // Chosen counts for where it listens right after, not for each time it listens again (on another network).
-    for (const address of addressesOf(listen)) this.#listen(address, this.#chosen);
+    for (const address of addressesOf(listen)) this.#listen(address, chosen);
     this.#watch = setInterval(() => this.#look(), this.#options.listenAgainMs);
     this.#watch.unref?.();
     // Its runners that come back find it on its home networks: Tailscale's address doesn't change.
