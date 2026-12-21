@@ -926,7 +926,9 @@ none of the addresses they know, must find it again, and it must listen at the n
 
 - **The router follows its own home address only on the same network.** As it listens at the address it found there,
   it keeps a hash of the hardware address of its gateway, in `home.json` (`home.ts`; from `route` and `arp` on macOS,
-  `/proc/net` on Linux). When that address is gone and it has another behind the same gateway, it changes `listen` as
+  `/proc/net` on Linux). Its home is the network where it first listened there, or was last told to: another that gives it the same
+  address (a café's) doesn't take its place. It looks every 30 seconds whether an address it listens on is gone (one it
+  listened on doesn't say so). When that address is gone and it has another behind the same gateway, it changes `listen` as
   `config set listen` would, and says so. Behind another (a café) or none it doesn't: it is reached over Tailscale.
   Never an address it didn't find (one typed for another card), `0.0.0.0`, a name or Tailscale's. The hash tells which
   network this is and proves nothing: one that copies the gateway's hardware address gets a router that listens there,

@@ -24,6 +24,8 @@ import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
 import { Strangers } from "./strangers.ts";
 
+const GONE = "this machine doesn't have that address now (`towerline config set listen` finds those it has)";
+
 /** How this machine is with the others, as the agent says it (`AgentInfo`): only what its settings ask for. */
 export interface NetworkStatus {
   /** Where it listens for runners (several with commas); `why`: it can't now; `except`: it can't at these of them. */
@@ -117,6 +119,12 @@ export class Network {
   #following = false;
   readonly #gateway: () => Promise<string | undefined>;
   readonly #follow: ((listen: string) => Promise<unknown>) | undefined;
+  readonly #gone: (host: string) => boolean;
+  /** Looks, while it listens, for an address of its own that is gone: one it listened on doesn't say so. */
+  #watch: ReturnType<typeof setInterval> | undefined;
+  /** Whether where it listens was last chosen (`config set listen`), not followed, nor where it started. */
+  #chosen = false;
+  #began = false;
   /** `router` has the address it was last found at (`Link`). */
   #link: { link: Link; worker: RunnerWork; router: RouterFile } | undefined;
   /** The routers it is leaving: what ran for them is being stopped, and said so. */
@@ -137,6 +145,8 @@ export class Network {
     gateway?: () => Promise<string | undefined>;
     /** Has it listen at these addresses from now, as `config set listen` does: its home address changed. */
     follow?: (listen: string) => Promise<unknown>;
+    /** Whether this machine doesn't have this address now (`isGone`). */
+    gone?: (host: string) => boolean;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
@@ -153,6 +163,7 @@ export class Network {
       addresses,
       gateway,
       follow,
+      gone,
       listenAgainMs = 30_000,
       ...rest
     } = options;
@@ -167,6 +178,7 @@ export class Network {
     this.#addresses = addresses ?? ownAddresses;
     this.#gateway = gateway ?? (() => gatewayOf(process.platform, systemAsks));
     this.#follow = follow;
+    this.#gone = gone ?? isGone;
     this.#strangers = new Strangers(say);
     this.#options = { ...rest, listenAgainMs };
   }
@@ -179,7 +191,12 @@ export class Network {
       ...(router === undefined ? {} : { router }),
       ...(name === undefined ? {} : { name }),
     };
-    if (before.listen !== listen) await this.#relisten();
+    const chosen = this.#began && !this.#following;
+    this.#began = true;
+    if (before.listen !== listen) {
+      this.#chosen = chosen;
+      await this.#relisten();
+    }
     if (before.router !== router || again) {
       await this.#unlink();
       const kept = readRouter(this.#p.router);
@@ -327,18 +344,35 @@ export class Network {
     } catch (error) {
       // Bun says the port is in use for an address this machine doesn't have, too.
       const others = addressesOf(this.#config.listen as string).map((a) => `${hostPort(a).host}:${port + 1}`);
-      const why = isGone(host)
-        ? "this machine doesn't have that address now (`towerline config set listen` finds those it has)"
-        : (error as { code?: unknown }).code === "EADDRINUSE"
-          ? `another program has port ${port} here (\`towerline config set listen ${others.join(",")}\` takes another)`
-          : (error as Error).message;
-      if (this.#failed.get(address)?.why !== why) {
-        this.#say(`can't listen on ${address} for other machines: ${why}; trying again`);
-      }
-      const again = setTimeout(() => this.#listen(address), this.#options.listenAgainMs);
-      again.unref?.();
-      this.#failed.set(address, { why, again });
-      if (isGone(host)) void this.#followHome(address);
+      this.#couldnt(
+        address,
+        this.#gone(host)
+          ? GONE
+          : (error as { code?: unknown }).code === "EADDRINUSE"
+            ? `another program has port ${port} here (\`towerline config set listen ${others.join(",")}\` takes another)`
+            : (error as Error).message,
+      );
+    }
+  }
+
+  /** It can't listen at `address` now: said once for each reason, tried again, and followed when its home address went. */
+  #couldnt(address: string, why: string): void {
+    if (this.#failed.get(address)?.why !== why) {
+      this.#say(`can't listen on ${address} for other machines: ${why}; trying again`);
+    }
+    const again = setTimeout(() => this.#listen(address), this.#options.listenAgainMs);
+    again.unref?.();
+    this.#failed.set(address, { why, again });
+    if (why === GONE) void this.#followHome(address);
+  }
+
+  /** An address it listens on that this machine doesn't have now (a new one from the Wi-Fi's router) isn't listened on. */
+  #look(): void {
+    for (const [address, server] of this.#servers) {
+      if (!this.#gone(hostPort(address).host)) continue;
+      this.#servers.delete(address);
+      void server.stop();
+      this.#couldnt(address, GONE);
     }
   }
 
@@ -354,6 +388,8 @@ export class Network {
       const gateway = await this.#gateway();
       const home = readHome(this.#p.home);
       if (gateway === undefined || (home?.address === host && home.gateway === gateway)) return;
+      // Another network that gave it the same address (a café's) isn't its home: only one it chose to listen on.
+      if (home !== undefined && home.gateway !== gateway && !this.#chosen) return;
       writeHome(this.#p.home, { address: host, gateway });
     } catch (error) {
       this.#say(`couldn't keep which network is this machine's home: ${(error as Error).message}`);
@@ -395,6 +431,8 @@ export class Network {
     const { listen } = this.#config;
     if (listen === undefined) return;
     for (const address of addressesOf(listen)) this.#listen(address);
+    this.#watch = setInterval(() => this.#look(), this.#options.listenAgainMs);
+    this.#watch.unref?.();
     // Its runners that come back find it on its home networks: Tailscale's address doesn't change.
     const home = addressesOf(listen)
       .map(hostPort)
@@ -415,6 +453,8 @@ export class Network {
     this.#answers?.close();
     this.#answers = undefined;
     this.#told = [];
+    clearInterval(this.#watch);
+    this.#watch = undefined;
     for (const { again } of this.#failed.values()) clearTimeout(again);
     this.#failed.clear();
     const servers = [...this.#servers.values()];

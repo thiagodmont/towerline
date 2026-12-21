@@ -893,7 +893,8 @@ describe("a router whose address changed", () => {
     const said: string[] = [];
     const follows: string[] = [];
     let gateway: string | undefined = "a".repeat(64);
-    const network = (addresses: string[]) =>
+    const goneHosts = new Set<string>();
+    const network = (addresses: string[], listenAgainMs = 60_000) =>
       new Network({
         paths: p,
         name: "mac",
@@ -914,6 +915,8 @@ describe("a router whose address changed", () => {
         follow: async (listen) => {
           follows.push(listen);
         },
+        gone: (host) => goneHosts.has(host),
+        listenAgainMs,
       });
     // At home: it knows its network by its gateway, and keeps only a hash of it.
     const atHome = network(["127.0.0.1", "100.64.1.2"]);
@@ -921,8 +924,32 @@ describe("a router whose address changed", () => {
     await until("its home to be kept", () => readHome(p.home));
     expect(readHome(p.home)).toEqual({ address: "127.0.0.1", gateway: "a".repeat(64) });
     await atHome.stop();
+    // Another network that gave it the same address isn't its home, unless it is told to listen there.
+    gateway = "b".repeat(64);
+    const cafe = network(["127.0.0.1"]);
+    await cafe.follow({ listen: `127.0.0.1:${port}` });
+    await Bun.sleep(100);
+    expect(readHome(p.home)?.gateway).toBe("a".repeat(64));
+    await cafe.follow({ listen: `127.0.0.1:${await freePort()}` });
+    await until("it to be its home", () => readHome(p.home)?.gateway === "b".repeat(64));
+    await cafe.stop();
+    gateway = "a".repeat(64);
+    writeHome(p.home, { address: "127.0.0.1", gateway });
+    // Its address goes while it listens there: it sees so, lets it go, and listens at its new one.
+    const addresses = ["127.0.0.1"];
+    const moving = network(addresses, 50);
+    await moving.follow({ listen: `127.0.0.1:${port}` });
+    await until("it to listen", () => said.at(-1) === `listening on 127.0.0.1:${port} for other machines`);
+    goneHosts.add("127.0.0.1");
+    addresses[0] = "192.0.2.80";
+    await until("it to follow", () => follows.length === 1);
+    expect(follows).toEqual([`192.0.2.80:${port}`]);
+    expect(said.join("\n")).toContain(`can't listen on 127.0.0.1:${port} for other machines: this machine doesn't`);
+    await moving.stop();
+    follows.length = 0;
     // Its address there is gone: on the same network it follows, elsewhere it doesn't, nor for one it didn't find.
     const gone = "192.0.2.77";
+    goneHosts.add(gone);
     writeHome(p.home, { address: gone, gateway: "a".repeat(64) });
     const tries = async (addresses: string[], listen: string) => {
       const one = network(addresses);
