@@ -640,6 +640,11 @@ function byNumber(
     reading = false;
   };
   return (joining) => {
+    // Its person said yes there: it joins now, and none asks after it.
+    if (joining.taken) {
+      asking = undefined;
+      return;
+    }
     const before = asking;
     asking = joining.asking?.n === refused ? undefined : joining.asking;
     if (before !== undefined && asking?.n !== before.n && joining.name === null)

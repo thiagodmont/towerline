@@ -85,6 +85,8 @@ describe("a router that waits for a machine by name", () => {
     expect(by.said(it.id, it.machine, true)).toBe("add1");
     expect(by.said(it.id, it.machine, true)).toBeUndefined();
     expect(by.waiting).toBe(false);
+    expect(by.watch("add1")).toEqual({ open: false, taken: true });
+    expect(by.watch("add2")).toEqual({ open: false });
   });
 
   it("has one ask at a time, and a few in all: none can start again until its number is another's", async () => {
@@ -275,6 +277,8 @@ describe("two machines by name", () => {
     expect(phone.said.out).toMatch(/^✓ Joined mac as \S+, over your network\n$/);
     expect(await added).toBe(0);
     expect(mac.said.err).toContain(" is connected: ");
+    expect(mac.said.err).not.toContain("any more");
+    expect(mac.said.err).not.toContain("asks no more");
     // The code it printed is used by this one.
     const code = parseCode(mac.said.out.trim().split(" ").at(-1) as string);
     expect(typeof code).toBe("object");

@@ -74,6 +74,8 @@ export class ByName {
   readonly #fingerprint: () => string;
   readonly #now: () => number;
   #wait: Wait | undefined;
+  /** The `machines add` whose machine a person said yes for there: it is joining. */
+  #taken: string | undefined;
 
   constructor(fingerprint: () => string, now: () => number = Date.now) {
     this.#fingerprint = fingerprint;
@@ -102,8 +104,9 @@ export class ByName {
     return this.#wait !== undefined;
   }
 
-  /** The command that waits is there still: whether machines may ask, and the one that does. */
-  watch(id: string): { open: boolean; asking?: Asking } {
+  /** The command that waits is there still: whether machines may ask, the one that does, and whether one was `taken`. */
+  watch(id: string): { open: boolean; asking?: Asking; taken?: true } {
+    if (this.#taken === id) return { open: false, taken: true };
     if (this.#wait?.id !== id || !this.waiting) return { open: false };
     this.#wait.watched = this.#now();
     const { request } = this.#wait;
@@ -239,9 +242,12 @@ export class ByName {
     if (request === undefined || sealOf(machine) !== request.seal) return undefined;
     const right = request.state === "right";
     if (yes && !right) return undefined;
-    const wait = this.#wait?.id;
-    if (yes) this.close();
-    else this.#end();
-    return yes ? wait : undefined;
+    if (!yes) {
+      this.#end();
+      return undefined;
+    }
+    this.#taken = this.#wait?.id;
+    this.close();
+    return this.#taken;
   }
 }

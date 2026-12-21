@@ -57,6 +57,8 @@ export interface Joining {
   /** Whether a machine may ask by name. */
   open: boolean;
   asking?: Asking;
+  /** Whether a person said yes for one on its own screen: it is joining. */
+  taken?: true;
 }
 
 /**
