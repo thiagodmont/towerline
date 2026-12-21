@@ -2,6 +2,16 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **Limit a machine to some projects.** `towerline machines limit phone web` has it run only that project's jobs, and it is
+  never sent the code of another; `--off` lets it run every project again, and `machines add --only web` limits it before
+  its first job. A project is known by its repository's address, not its folder's name. `towerline machines` says what each
+  may run, and `--json` has `projects`. Machines you have go on running every project.
+- **A limited machine hears and asks for no more than its projects.** The names of the router's other running jobs aren't told
+  to it, and what it pushes of other projects (`--may-push`) runs on that machine itself.
+- **A router put back to an older Towerline ignores limits:** it doesn't know of them.
+
 ## 0.22.0
 
 Adding a machine takes two commands, or its name and a number, and your machines find each other at home and away.

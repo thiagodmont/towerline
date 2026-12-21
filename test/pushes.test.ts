@@ -415,6 +415,28 @@ describe("a push from a runner", () => {
     await expect(pushTo(router, push, AbortSignal.abort())).rejects.toThrow("it doesn't answer");
   }, 30_000);
 
+  it("of a project that machine may not run is refused by its router, and runs on the runner", async () => {
+    const made = project();
+    arrive(made);
+    const { mac, laptop } = await two("--may-push", "--only", "https://example.com/acme/other.git");
+    const run = () => towerline("laptop", made.repo, "run", "--detach", "--replace", "--set", "all");
+    const refused = await run();
+    expect(refused.code).toBe(0);
+    expect(refused.err).toContain(
+      "queued here, not on the router: the router mac didn't take it: it runs only some projects for this machine",
+    );
+    await until("it to run here", () => jobs(laptop).filter((job) => job.endsWith("passed")).length === 2);
+    // Nor does a request of its own get round it, whatever it calls the project.
+    const router = readRouter(paths(home("laptop")).router) as NonNullable<ReturnType<typeof readRouter>>;
+    const push: Push = { project: "other", set: "all", commit: made.commit, repo: URL_HERE, report: false };
+    await expect(pushTo(router, push, AbortSignal.timeout(5000))).rejects.toThrow("runs only some projects");
+    expect(jobs(mac)).toEqual([]);
+    // Its own projects' pushes are taken.
+    expect((await towerline("mac", root, "machines", "limit", "laptop", URL_HERE)).code).toBe(0);
+    expect((await run()).err).toContain("pushed to the router mac");
+    await until("the router to run them", () => jobs(mac).filter((job) => job.endsWith("passed")).length === 2);
+  }, 30_000);
+
   it("runs on the runner, saying why, when the router isn't there or won't take it; and what asks for more stays", async () => {
     const made = project();
     const { mac, laptop } = await two("--may-push");

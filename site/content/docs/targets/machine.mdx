@@ -137,17 +137,49 @@ towerline machines add laptop --may-push
 
 The laptop's pre-push hook stays as it is (`towerline run --detach --set …`). It asks the router to run the set, and the push goes on at once. The router waits for the commit to reach the remote, fetches it into a clone of its own, and runs the set as if you had pushed from there: same targets, locks and statuses on the commit. The jobs are in the router's `towerline ls`, history and logs.
 
-- **It is a permission, off by default.** That machine's user can then run any commit of any repository the router can fetch, on the router, its runners and its clouds. Give it only to a machine of yours you trust that much. Without it, a push runs on the machine you push from, as before.
+- **It is a permission, off by default.** That machine's user can then run any commit of any repository the router can fetch, on the router, its runners and its clouds (only of its own projects, when you [limit it](#limit-a-machine-to-some-projects)). Give it only to a machine of yours you trust that much. Without it, a push runs on the machine you push from, as before.
 - **The router needs access to the repository**: its own git must be able to fetch it over `https` or `ssh`, and its own `gh` posts the statuses.
 - **When the router can't be reached** within 5 seconds, or says no, the set is queued on the machine you push from, and the push says why.
 - **Only the project's jobs** (`--set` or `--job`) go there. A command, or a run with a lock, a weight or a target of its own (`--lock`, `--weight`, `--on`), stays where you run it.
+
+## Limit a machine to some projects
+
+A machine may run the jobs of every project, until you say which. On the router:
+
+```sh
+towerline machines limit phone web          # only this project's jobs
+towerline machines limit phone web api      # these two: it replaces the list
+towerline machines limit phone --off        # every project again
+```
+
+To limit one before its first job, add it so: `towerline machines add tablet --only web`. Give `--only` once for each project. Since 0.23.0.
+
+The machine is never sent another project's code, and a new project stays off it until you add it. `towerline machines` then says what each one may run:
+
+```text
+NAME        STATUS     SLOTS   MAY RUN  NOW
+mac (here)  router     1 of 2  -        api › ci/test
+phone       connected  0 of 2  web      idle
+```
+
+- **A project is its repository's address**, not its folder's name, which any folder can have. You give the short name of one that has run jobs here, and `.` for the folder you are in. When two repositories have that name, the command lists them, and you give the address. For GitHub, the `https` and `ssh` addresses are the same repository; for another host, only the same address is: if you use both forms there, give both.
+- **A job that can't go there** runs on the router, another machine or a cloud, when its `targets` have one. When none may run it, `towerline run` refuses it and says why.
+- **What runs there when you set a limit goes on** to its end, since that machine has the code already: `towerline cancel` stops it. The command says which jobs these are, and which waiting ones can now run nowhere.
+- **It hears nothing of the others**: in its own `towerline machines`, the router's jobs of other projects have no name.
+- **One that [may push](#push-from-another-machine)** has the router run only its own projects. What it pushes of the others runs on that machine itself.
+
+What a limit can't do:
+
+- **Take code back.** A machine keeps what it could copy from jobs it ran before.
+- **Outlast its machine.** One you remove and add again may run every project, unless you add it with `--only`.
+- **Hold in an older version.** A router put back to a Towerline before 0.23.0 ignores the limits.
 
 ## What a runner receives
 
 - **The commit, as a git bundle** from the router, with its history and the remote's branches. The runner never asks your code host for anything and needs no access to it.
 - **The job's recipe**: for a one-command job, its name (the command is read from the commit); for a workflow's, the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs. No environment variable, file or credential of the router.
 
-So a runner sees the whole repository. Add only machines you trust with it.
+So a runner sees the whole repository. Add only machines you trust with it, or [limit them to some projects](#limit-a-machine-to-some-projects).
 
 ## What a job gets there
 

@@ -74,6 +74,7 @@ describe("the runners' server", () => {
         bundle: () => undefined,
       } as never,
       push: () => true,
+      own: () => "mac",
       router: () => ({ name: "mac", about }),
       say: (line) => said.push(line),
       strangers: new Strangers((line) => said.push(line)),

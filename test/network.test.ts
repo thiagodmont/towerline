@@ -266,6 +266,24 @@ describe("the machines a router knows", () => {
     expect(ownName({ name: "desk" })).toBe("desk");
   });
 
+  it("keep a limit through another code for it, a new name, and a restart", () => {
+    const file = join(root, "machines.json");
+    const machines = new Machines(file);
+    const web = "https://example.com/acme/web.git";
+    const other = "https://example.com/acme/other.git";
+    // Joining by name takes another code in place of the first (`again`).
+    const { id } = machines.code(undefined, false, [web]);
+    machines.join(machines.again(id) as string, about, "phone");
+    machines.rename("phone", "pixel");
+    for (const its of [machines, new Machines(file)]) {
+      expect([its.mayRun("pixel", web), its.mayRun("pixel", other), its.mayRun("phone", web)]).toEqual([
+        true,
+        false,
+        false,
+      ]);
+    }
+  });
+
   it("take another name with the same key, unless another has it or may join with it", () => {
     const file = join(root, "machines.json");
     const machines = new Machines(file);
@@ -291,6 +309,42 @@ describe("the machines a router knows", () => {
     expect(machines.join(machines.code("phone").code, about, "x")?.name).toBe("phone");
     expect(machines.of(key)).toBe("Pixel");
   });
+
+  it("run only the projects they are limited to, from the moment they join, whatever they are called", () => {
+    const file = join(root, "machines.json");
+    const [web, api] = ["https://github.com/acme/web", "https://github.com/acme/api"];
+    const machines = new Machines(file);
+    const { id } = machines.code("phone", false, [web]);
+    // A code made in place of another keeps what that one said.
+    machines.join(machines.again(id) as string, about, "x");
+    machines.join(machines.code("nas").code, about, "x");
+    const may = (of: Machines, name: string) => [web, api, undefined].map((repo) => of.mayRun(name, repo));
+    expect(may(machines, "phone")).toEqual([true, false, false]);
+    expect(may(machines, "nas")).toEqual([true, true, true]);
+    expect(may(machines, "nobody")).toEqual([false, false, false]);
+    machines.rename("phone", "pixel");
+    expect(may(new Machines(file), "pixel")).toEqual([true, false, false]);
+    machines.heard("pixel", { ...about, slots: 3 });
+    expect(machines.views().map((m) => [m.name, m.projects])).toEqual([
+      ["nas", null],
+      ["pixel", [web]],
+    ]);
+    expect(machines.limit("PIXEL", [api])).toBe("pixel");
+    expect(may(new Machines(file), "pixel")).toEqual([false, true, false]);
+    machines.limit("pixel", null);
+    expect(may(new Machines(file), "pixel")).toEqual([true, true, true]);
+    expect(() => machines.limit("nobody", null)).toThrow("no machine is called `nobody`");
+    // One that can't be read is never no limit; one that can't be kept leaves the one before.
+    machines.limit("pixel", [web]);
+    const kept = readFileSync(file, "utf8");
+    for (const wrong of ['"all"', "null", "{}", "[1]", '[""]', '["a b"]']) {
+      writeFileSync(file, kept.replace(/"projects": \[[^\]]*\]/, `"projects": ${wrong}`));
+      expect(() => new Machines(file)).toThrow("isn't the list of machines it was");
+    }
+    rmSync(root, { recursive: true });
+    expect(() => machines.limit("pixel", null)).toThrow();
+    expect(may(machines, "pixel")).toEqual([true, false, false]);
+  });
 });
 
 describe("the list of machines", () => {
@@ -298,10 +352,10 @@ describe("the list of machines", () => {
   it("says how each one is, what it runs, and what it needs", () => {
     expect(machinesText(sample, now)).toBe(
       [
-        "NAME        STATUS                     SLOTS   NOW",
-        "mac (here)  router                     1 of 2  web › e2e",
-        "old-mac     offline for 3 h, may push  2       -",
-        "phone       needs upgrade              0 of 1  to 0.18.0",
+        "NAME        STATUS                     SLOTS   MAY RUN  NOW",
+        "mac (here)  router                     1 of 2  -        web › e2e",
+        "old-mac     offline for 3 h, may push  2       all      -",
+        "phone       needs upgrade              0 of 1  web      to 0.18.0",
         "",
       ].join("\n"),
     );
@@ -319,12 +373,12 @@ describe("the list of machines", () => {
       now,
     );
     expect(others).toContain("web › e2e and 1 more\n");
-    expect(others).toMatch(/phone +needs upgrade +0 of 1 +the router to 0\.18\.1-rc\n/);
-    expect(others).toMatch(/new +never connected +- +-\n/);
+    expect(others).toMatch(/phone +needs upgrade +0 of 1 +web +the router to 0\.18\.1-rc\n/);
+    expect(others).toMatch(/new +never connected +- +web +-\n/);
     // As its runner sees it.
     const its = [
       { ...mac, here: false, connected: false, seenAt: now - 3 * 3600_000, used: null },
-      { ...phone, here: true, version: "0.18.0", mayPush: true },
+      { ...phone, here: true, version: "0.18.0", mayPush: true, projects: null },
     ];
     expect(machinesText({ schema: 1, machines: its }, now)).toMatch(
       /mac +router, offline for 3 h +2 +-\nphone \(here\) +runner, may push +0 of 1 +idle\n/,
@@ -828,6 +882,7 @@ describe("a runner that leaves its router", () => {
         bundle: () => undefined,
         removed: () => {},
         renamed: () => {},
+        limited: () => [],
       },
       free: () => 1,
       push: () => false,
@@ -906,6 +961,7 @@ describe("a router whose address changed", () => {
           bundle: () => undefined,
           removed: () => {},
           renamed: () => {},
+          limited: () => [],
         },
         free: () => 1,
         push: () => false,
@@ -1307,11 +1363,20 @@ describe("towerline machines", () => {
       ["remove", "--all", "a"],
       ["rename", "a"],
       ["rename", "a", "b", "c"],
+      ["limit"],
+      ["limit", "a"],
+      ["limit", "a", ""],
+      ["limit", "a", "b", "--off"],
+      ["limit", "a", "--json"],
+      ["add", "a", "--only"],
+      ["add", "--only", "--may-push"],
+      ["add", "a", "--only", ""],
+      ["limit", "--off"],
     ]) {
       const { code, err } = await towerline("mac", "machines", ...args);
       expect({ code, err }).toEqual({
         code: 2,
-        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] | machines rename <name> <new name> | machines remove <name> | machines remove --all\n",
+        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines rename <name> <new name> | machines remove <name> | machines remove --all\n",
       });
     }
     // A request that can't be read isn't one for a machine with no name.
@@ -1448,6 +1513,35 @@ describe("towerline machines", () => {
         const { code, out, err } = await towerline("mac", "machines", "add", ...args);
         expect({ code, out }).toEqual({ code: 1, out: "" });
         expect(err).toBe("towerline machines: the agent is from before this: `towerline agent restart`\n");
+      }
+    } finally {
+      await before.stop(true);
+    }
+  });
+
+  it("shows no code of an agent from before limits, which would let the machine run every project", async () => {
+    const p = paths(home("mac"));
+    mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+    const info = { api: 1, version: "0.22.0", pid: process.pid, slots: 1, leaving: null };
+    const before = Bun.serve({
+      unix: p.socket,
+      fetch: (req) => {
+        const { pathname } = new URL(req.url);
+        if (pathname === "/v1/agent") return Response.json(info);
+        if (pathname === "/v1/machines")
+          return Response.json({ code: "tl_open", until: 0, id: "x", version: "0.22.0" });
+        return Response.json({ error: `no such endpoint: ${req.method} ${pathname}` }, { status: 404 });
+      },
+    });
+    try {
+      for (const args of [
+        ["add", "phone", "--only", "https://example.com/acme/web.git"],
+        ["limit", "phone", "https://example.com/acme/web.git"],
+        ["limit", "phone", "--off"],
+      ]) {
+        const said = await towerline("mac", "machines", ...args);
+        const err = "towerline machines: the agent is from before this: `towerline agent restart`\n";
+        expect(said).toEqual({ code: 1, out: "", err });
       }
     } finally {
       await before.stop(true);

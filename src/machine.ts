@@ -6,7 +6,9 @@ import { LOG_CAP } from "./logs.ts";
 import type { MachineView } from "./machines.ts";
 import type { EndState, Job, JobRequest, Placed, Started, Status, Target } from "./model.ts";
 import { endOf, isStepsResult, type StepsResult } from "./remote.ts";
+import { mayRun, shownRepository } from "./repositories.ts";
 import { MACHINE } from "./routing.ts";
+import { printable } from "./run.ts";
 import { suits } from "./workflows.ts";
 
 /*
@@ -118,6 +120,8 @@ interface Handed {
   /** Called once a runner said it has it. */
   take: () => void;
   taken: boolean;
+  /** Whether its commit was given to its runner: what is there can't be taken back. */
+  sent: boolean;
   /** The folder of its commit's bundle. */
   folder: string;
   received: number;
@@ -189,16 +193,27 @@ export class MachineTarget implements Target, RunnersWork {
 
   /** The systems its machines run, connected or not: any while none is known. */
   get systems(): readonly string[] | undefined {
-    // While it can't listen, its list may be what can't be read.
-    if (this.#options.listening().why !== undefined) return undefined;
-    const systems = this.#options.machines().flatMap((m) => (m.system === null ? [] : [m.system]));
-    return systems.length === 0 ? undefined : [...new Set(systems)].sort();
+    return this.#systemsOf(() => true);
   }
 
   get mostSlots(): number | undefined {
-    const slots = this.#options.machines().map((m) => m.slots);
-    // One that never connected hasn't said: it may have more than the others.
-    return slots.length === 0 || slots.includes(null) ? undefined : Math.max(...slots.map(Number));
+    return mostOf(this.#options.machines());
+  }
+
+  /** The same for the jobs of one repository: of the machines that may run them alone. */
+  forRepository(repo: string): Pick<Target, "systems" | "mostSlots"> & { unavailable?: string } {
+    const why = this.unavailable();
+    if (why !== undefined) return { unavailable: why };
+    const those = this.#options.machines().filter((m) => mayRun(m.projects, repo));
+    if (those.length === 0) return { unavailable: noneMayRun(repo) };
+    return { systems: this.#systemsOf((m) => mayRun(m.projects, repo)), mostSlots: mostOf(those) };
+  }
+
+  #systemsOf(which: (machine: MachineView) => boolean): readonly string[] | undefined {
+    // While it can't listen, its list may be what can't be read.
+    if (this.#options.listening().why !== undefined) return undefined;
+    const systems = this.#options.machines().flatMap((m) => (m.system === null || !which(m) ? [] : [m.system]));
+    return systems.length === 0 ? undefined : [...new Set(systems)].sort();
   }
 
   refuses(job: JobRequest): string | undefined {
@@ -207,11 +222,14 @@ export class MachineTarget implements Target, RunnersWork {
     if (why !== undefined) return why;
     // Those known, connected or not: with none, it can't run jobs at all (`unavailable`).
     const known = this.#options.machines().filter((m) => m.system !== null);
-    if (known.length === 0 || known.some((m) => runs(m, job))) return undefined;
-    return `none of them runs ${runsOn.join(", ")}`;
+    if (known.length === 0) return undefined;
+    const able = known.filter((m) => runs(m, job));
+    if (able.length === 0) return `none of them runs ${runsOn.join(", ")}`;
+    if (able.some((m) => mayRun(m.projects, job.repo))) return undefined;
+    return noneMayRun(job.repo as string, able.length === known.length ? "" : runsOn.join(", "));
   }
 
-  fits(job: Pick<Job, "weight" | "steps">): boolean {
+  fits(job: Pick<Job, "weight" | "steps" | "repo">): boolean {
     return this.#options.machines().some((m) => could(m, job));
   }
 
@@ -268,6 +286,7 @@ export class MachineTarget implements Target, RunnersWork {
       offered: new Set(),
       take: () => {},
       taken: false,
+      sent: false,
       folder,
       received: 0,
       stop: false,
@@ -392,7 +411,38 @@ export class MachineTarget implements Target, RunnersWork {
 
   bundle(name: string, id: string): string | undefined {
     const handed = this.#has(name, id);
-    return handed === undefined || handed.ended !== undefined ? undefined : join(handed.folder, "job.bundle");
+    if (handed === undefined || handed.ended !== undefined) return undefined;
+    // Asked again here, whatever was decided when it was offered: this is where the repository leaves the router.
+    const machine = this.#options.machines().find((m) => m.name === name);
+    if (!handed.sent && (machine === undefined || !mayRun(machine.projects, handed.job.repo))) return undefined;
+    handed.sent = true;
+    return join(handed.folder, "job.bundle");
+  }
+
+  /**
+   * What a machine may run changed. A job it was offered goes to another, one it took without its commit yet is lost,
+   * and one it has the commit of goes on: these are said, those it may run no more.
+   */
+  limited(name: string): Pick<Job, "project" | "name">[] {
+    const machine = this.#options.machines().find((m) => m.name === name);
+    const goOn: Pick<Job, "project" | "name">[] = [];
+    for (const [id, handed] of this.#handed) {
+      const { job, runner, taken, sent, ended } = handed;
+      if (ended !== undefined || (machine !== undefined && mayRun(machine.projects, job.repo))) continue;
+      if (sent && runner === name) goOn.push({ project: job.project, name: job.name });
+      if (sent) continue;
+      handed.offered.delete(name);
+      if (runner !== name) continue;
+      if (taken) this.#end(id, "lost", `\`${name}\` may not run its project any more`);
+      else {
+        delete handed.runner;
+        // Its wait for that one's word is over: another is asked at once.
+        handed.take();
+      }
+    }
+    for (const wake of this.#changed) wake();
+    this.#options.onRoom?.();
+    return goOn;
   }
 
   /** A machine has another name: what it runs, or was offered, is its still. */
@@ -488,9 +538,23 @@ export class MachineTarget implements Target, RunnersWork {
   }
 }
 
-/** Whether a machine could ever run a job: it runs the system asked for, with slots enough. */
-function could(machine: MachineView, { weight, steps }: Pick<Job, "weight" | "steps">): boolean {
-  return machine.slots !== null && machine.slots >= weight && runs(machine, { steps });
+/** Whether a machine could ever run a job: it runs the system asked for, with slots enough, and may run its project. */
+function could(machine: MachineView, { weight, steps, repo }: Pick<Job, "weight" | "steps" | "repo">): boolean {
+  return (
+    machine.slots !== null && machine.slots >= weight && runs(machine, { steps }) && mayRun(machine.projects, repo)
+  );
+}
+
+/** The most slots one of them has: not known while one hasn't said, which may have more than the others. */
+function mostOf(machines: readonly MachineView[]): number | undefined {
+  const slots = machines.map((m) => m.slots);
+  return slots.length === 0 || slots.includes(null) ? undefined : Math.max(...slots.map(Number));
+}
+
+/** Why no machine takes a job that some could run, and what changes it. `system`: of those that run it alone. */
+function noneMayRun(repo: string, system = ""): string {
+  const those = system === "" ? "none of them" : `none of those that run ${system}`;
+  return `${those} may run ${printable(shownRepository(repo))} (\`towerline machines limit\` changes that)`;
 }
 
 /** Whether a machine runs the system, and the processor, a job asks for. */

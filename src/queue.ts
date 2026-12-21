@@ -226,15 +226,20 @@ export class Queue {
     return this.#targets.filter((t) => t.off?.() !== true);
   }
 
-  /** Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. */
-  targets(): KnownTarget[] {
+  /**
+   * Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. For the
+   * jobs of `repo`, when it is given: a target may take those of some repositories only.
+   */
+  targets(repo?: string): KnownTarget[] {
     return this.#on().map((t) => {
-      const unavailable = t.unavailable?.();
-      const slots = t instanceof LocalTarget ? t.slots : t.mostSlots;
+      const its = repo === undefined ? undefined : t.forRepository?.(repo);
+      const { systems, mostSlots } = its ?? t;
+      const unavailable = its === undefined ? t.unavailable?.() : its.unavailable;
+      const slots = t instanceof LocalTarget ? t.slots : mostSlots;
       return {
         name: t.name,
         ...(slots === undefined ? {} : { slots }),
-        ...(t.systems === undefined ? {} : { systems: [...t.systems] }),
+        ...(systems === undefined ? {} : { systems: [...systems] }),
         ...(unavailable === undefined ? {} : { unavailable }),
         ...(t.room === undefined ? {} : { room: t.room }),
         ...(t.key === undefined ? {} : { key: t.key }),
@@ -256,6 +261,14 @@ export class Queue {
           job.weight > slots &&
           !others.some((t) => job.targets.includes(t.name) && takes(t, job) && t.fits(job)),
       );
+  }
+
+  /** The waiting jobs that no target they list would ever start, as things are: what a machine may run was changed. */
+  nowhere(): Job[] {
+    const targets = this.#on();
+    return this.#store
+      .list("queued")
+      .filter((job) => !targets.some((t) => job.targets.includes(t.name) && takes(t, job) && t.fits(job)));
   }
 
   /** Gives this machine another number of slots, now: the jobs that wait for one start if there is room. */

@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACTIONS, type ActionUse } from "./actions.ts";
+import type { AgentInfo } from "./api.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { type Config, readConfig } from "./config.ts";
@@ -602,7 +603,7 @@ export async function runList(
       get signal() {
         return signal;
       },
-      known: await agentTargets(dir, sys),
+      known: await agentTargets(options, dir, sys),
       temp,
       contextOf(workflow) {
         const before = contexts.get(workflow.file);
@@ -1171,7 +1172,7 @@ async function knownTargets(sys: System): Promise<KnownTarget[]> {
   const dir = folder(sys.env, sys.platform, sys.home);
   const info = await new AgentClient(paths(dir).socket).info(1000).catch(() => undefined);
   if (info !== undefined) {
-    return keysHere(info.targets ?? [{ name: LOCAL, slots: info.slots }], sys.env, serviceOf(info));
+    return keysHere(await targetsHereFor(info, {}, dir, sys), sys.env, serviceOf(info));
   }
   let config: Config | undefined;
   try {
@@ -1205,7 +1206,7 @@ export async function misplacement(
   background: boolean,
   note: (text: string) => void,
 ): Promise<string | undefined> {
-  const known = await agentTargets(dir, sys);
+  const known = await agentTargets(options, dir, sys);
   if (known === undefined) return undefined;
   const keys = found.command === undefined ? found.jobs.map((job) => job.key) : [found.command];
   // Each note once, whatever number of its jobs it is true of.
@@ -1239,11 +1240,24 @@ export async function misplacement(
   return undefined;
 }
 
+/** An agent's targets for the jobs of this folder's repository, or the run's: other machines may run only some. */
+async function targetsHereFor(
+  info: AgentInfo,
+  options: Pick<Options, "commit" | "branch" | "repo" | "pr">,
+  dir: string,
+  sys: System,
+): Promise<KnownTarget[]> {
+  const all = info.targets ?? [{ name: LOCAL, slots: info.slots }];
+  if (!othersRun(all)) return all;
+  const { repo } = await madeFor(options, sys);
+  return (repo === undefined ? undefined : await new AgentClient(paths(dir).socket).targetsFor(repo)) ?? all;
+}
+
 /** The agent's targets, started when none runs; nothing when it can't be (queueing says why then). */
-async function agentTargets(dir: string, sys: System): Promise<KnownTarget[] | undefined> {
+async function agentTargets(options: Options, dir: string, sys: System): Promise<KnownTarget[] | undefined> {
   try {
     const info = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
-    return keysHere(info.targets ?? [{ name: LOCAL, slots: info.slots }], sys.env, serviceOf(info));
+    return keysHere(await targetsHereFor(info, options, dir, sys), sys.env, serviceOf(info));
   } catch {
     return undefined;
   }

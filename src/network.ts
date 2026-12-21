@@ -18,8 +18,10 @@ import { gatewayOf, readHome, systemAsks, writeHome } from "./home.ts";
 import { Link, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide, routerText } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
+import type { Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
 import type { Push } from "./pushes.ts";
+import { shownRepository } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
 import { Strangers } from "./strangers.ts";
@@ -41,6 +43,13 @@ export interface NetworkConfig {
   name?: string;
 }
 
+/** What hears of a change to the machines, for the jobs they have. `limited` says which go on all the same. */
+interface MachinesHeard {
+  removed(name: string): void;
+  renamed(from: string, to: string): void;
+  limited(name: string): Pick<Job, "project" | "name">[];
+}
+
 /** What came of a push: the router that took it, or why none did (nothing when it was never to go to one). */
 export type Pushed = { router: string } | { why?: string };
 
@@ -59,6 +68,8 @@ export interface Adding {
   code: string;
   until: number;
   id: string;
+  /** The repositories whose jobs it may run, once it joined, by their addresses. Null: any. */
+  projects: string[] | null;
   /** This machine's address on Tailscale, when it has one and doesn't listen there. */
   tailscale?: string;
   /** What this machine is joined by with no code, while the command that adds one waits (`ByName`). */
@@ -86,11 +97,11 @@ export class Network {
   readonly #p: Paths;
   /** This machine's name when its settings give none. */
   readonly #ownName: string;
-  readonly #about: () => About;
+  readonly #about: (may?: (repo: string | undefined) => boolean) => About;
   readonly #say: (line: string) => void;
   readonly #options: { holdMs?: number; retryMs?: number; listenAgainMs: number };
   /** The router's jobs its runners run. */
-  readonly #work: RunnersWork & { removed(name: string): void; renamed(from: string, to: string): void };
+  readonly #work: RunnersWork & MachinesHeard;
   /** This machine's slots that no job uses or waits for, its router's included (`Ask.free`). */
   readonly #free: (worker: RunnerWork) => number;
   /** Takes a push of one of its runners: whether it did. */
@@ -133,9 +144,10 @@ export class Network {
   constructor(options: {
     paths: Paths;
     name: string;
-    about: () => About;
+    /** What this machine says of itself: of what runs here, the jobs whose repository it `may` say. */
+    about: (may?: (repo: string | undefined) => boolean) => About;
     say: (line: string) => void;
-    work: RunnersWork & { removed(name: string): void; renamed(from: string, to: string): void };
+    work: RunnersWork & MachinesHeard;
     free: (worker: RunnerWork) => number;
     push: (name: string, push: Push) => boolean;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
@@ -217,7 +229,7 @@ export class Network {
     const worker = this.#worker(routerSide(router), () => router.name);
     const link = new Link({
       router,
-      about: this.#about,
+      about: () => this.#about(),
       say: this.#say,
       work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
       kept: ({ name, addresses }) => {
@@ -325,7 +337,9 @@ export class Network {
         machines,
         work: this.#work,
         push: this.#push,
-        router: () => ({ name: this.name, about: this.#about() }),
+        own: () => this.name,
+        // Of what runs here, a machine hears the jobs it might have run: the names of others are none of its business.
+        router: (to) => ({ name: this.name, about: this.#about((repo) => machines.mayRun(to, repo)) }),
         addresses: () => this.#told,
         say: this.#say,
         strangers: this.#strangers,
@@ -564,7 +578,7 @@ export class Network {
    * `waits`: the command that asks for it waits at a terminal, so a machine may ask to join by name too. Never one that
    * may push: that takes a code.
    */
-  async add(name?: string, mayPush = false, waits = false): Promise<Adding> {
+  async add(name?: string, mayPush = false, waits = false, projects: string[] | null = null): Promise<Adding> {
     this.check(name);
     const own = await this.#addresses();
     const listens = [...this.#servers.keys()].map(hostPort);
@@ -573,14 +587,16 @@ export class Network {
     }
     const addresses = await this.#reachable();
     if (addresses.length === 0) throw new Error(NO_ADDRESS);
-    const { code: secret, until, id } = this.#known().code(name, mayPush);
-    this.#say(`${name ?? "a machine"} may join within 15 minutes${mayPush ? ", and push here" : ""}`);
+    const { code: secret, until, id } = this.#known().code(name, mayPush, projects);
+    const only = projects === null ? "" : `, to run only ${projects.map(shownRepository).join(", ")}`;
+    this.#say(`${name ?? "a machine"} may join within 15 minutes${mayPush ? ", and push here" : ""}${only}`);
     const tailscale = own.find(inTailscale);
     const there = tailscale === undefined || listens.some(({ host }) => everyNetwork(host) || host === tailscale);
     return {
       code: this.#code(secret, addresses),
       until,
       id,
+      projects,
       ...(there ? {} : { tailscale }),
       ...(waits && !mayPush && this.#waitByName(id) ? { byName: await this.#find(listens) } : {}),
     };
@@ -652,11 +668,7 @@ export class Network {
    * own, and `to` can be it.
    */
   rename(from: string, to: string): boolean {
-    const { router } = this.#config;
-    if (router !== undefined) {
-      const its = this.#link?.link.state.router?.name ?? router;
-      throw new Error(`this machine runs jobs for ${its}, which names it: run \`towerline machines rename\` there`);
-    }
+    this.#isRouter("names it", "rename");
     const isOwn = (name: string) => name.toLowerCase() === this.name.toLowerCase();
     if (isOwn(from)) {
       this.#known().checkFree(to);
@@ -667,6 +679,29 @@ export class Network {
     this.#work.renamed(before, to);
     this.#say(`${before} is called ${to} now`);
     return true;
+  }
+
+  /** Throws on a runner: what is asked is its router's to do. */
+  #isRouter(does: string, command: string): void {
+    const { router } = this.#config;
+    if (router === undefined) return;
+    const its = this.#link?.link.state.router?.name ?? router;
+    throw new Error(`this machine runs jobs for ${its}, which ${does}: run \`towerline machines ${command}\` there`);
+  }
+
+  /**
+   * Has a machine run jobs of these repositories only, from now, or of any with null. Says the jobs it has the commit of
+   * that it may run no more: they go on. Throws, saying why, when it can't.
+   */
+  limit(name: string, projects: string[] | null): Pick<Job, "project" | "name">[] {
+    this.#isRouter("says what it may run", "limit");
+    if (name.toLowerCase() === this.name.toLowerCase())
+      throw new Error(`\`${name}\` is this machine itself: a limit is for one of the others`);
+    const its = this.#known().limit(name, projects);
+    this.#say(
+      `${its} may run ${projects === null ? "every project" : `only ${projects.map(shownRepository).join(", ")}`} now`,
+    );
+    return this.#work.limited(its);
   }
 
   /**

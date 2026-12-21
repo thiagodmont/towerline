@@ -237,7 +237,7 @@ describe("the dashboard's server", () => {
     const changes = (): MachineChanges => ({
       add: async (...args: unknown[]) => {
         calls.push(["add", ...args]);
-        return { code: "tl_x", until: 1, id: ID };
+        return { code: "tl_x", until: 1, id: ID, projects: null };
       },
       joining: (id) => {
         calls.push(["joining", id]);
@@ -274,7 +274,7 @@ describe("the dashboard's server", () => {
     it("are changed with its key, from its own page alone, and never given the permission to push", async () => {
       expect(await said(await post("add", '{"mayPush": true, "name": "x"}'))).toEqual([
         200,
-        JSON.stringify({ code: "tl_x", until: 1, id: ID }),
+        JSON.stringify({ code: "tl_x", until: 1, id: ID, projects: null }),
       ]);
       expect(calls).toEqual([["add"]]);
       for (const path of ["add", "rename", "remove", `joins/${ID}`]) {

@@ -341,6 +341,103 @@ describe("the router's side", () => {
     expect(await of.status(job({ id: "j2" }))).toMatchObject({ state: "lost" });
   });
 
+  it("gives a machine no job of a project it may not run, and says so when none may", async () => {
+    const [web, api] = ["https://example.com/acme/web.git", "https://example.com/acme/api.git"];
+    machines = [known("phone", { projects: [web], slots: 4 }), known("nas")];
+    const of = target();
+    const [phone, nas] = [asks(of, "phone", 4), asks(of, "nas", 1)];
+    // The one with the most room, but for what it may not run: by where its code is, whatever the job is called.
+    const start = of.start(job({ id: "a", repo: api, project: "web" }));
+    expect((await nas.given)?.id).toBe("a");
+    asks(of, "nas", 1, ["a"]);
+    expect(await start).toMatchObject({ remote: { id: "nas" } });
+    machines = [known("phone", { projects: [web], slots: 4 })];
+    expect(of.fits(job())).toBe(true);
+    for (const repo of [api, undefined, `${web}/../api.git`]) {
+      expect(of.fits({ ...job(), repo } as Job)).toBe(false);
+      expect(of.hasRoom({ ...job({ id: "b" }), repo } as Job, [])).toBe(false);
+    }
+    const why = "none of them may run example.com/acme/api (`towerline machines limit` changes that)";
+    expect(of.refuses(job({ repo: api }))).toBe(why);
+    expect(of.refuses(job())).toBeUndefined();
+    expect(of.forRepository(api)).toEqual({ unavailable: why });
+    expect(of.forRepository(web)).toEqual({ systems: ["linux"], mostSlots: 4 });
+    // What the others run is no answer for this one: said before a run queues anything.
+    machines.push(known("mini", { system: "macos", slots: 8 }));
+    expect(of.forRepository(api)).toEqual({ systems: ["macos"], mostSlots: 8 });
+    expect(of.refuses(job({ repo: api }))).toBe(
+      "none of those that run ubuntu-latest may run example.com/acme/api (`towerline machines limit` changes that)",
+    );
+    expect(of.refuses(job({ repo: api, steps: on("macos-latest") }))).toBeUndefined();
+    expect(target({ listening: () => ({ on: true, why: "taken" }) }).forRepository(web)).toEqual({
+      unavailable: "it can't listen for other machines: taken",
+    });
+    phone.end();
+  });
+
+  it("lets a job wait for a machine without holding one that may not run it", () => {
+    machines = [known("phone", { projects: ["https://example.com/acme/web.git"] })];
+    const of = target();
+    asks(of, "phone", 1);
+    expect(of.hasRoom(job({ id: "b" }), [], [job({ id: "a", repo: "https://example.com/acme/api.git" })])).toBe(true);
+    expect(of.hasRoom(job({ id: "b" }), [], [job({ id: "a" })])).toBe(false);
+  });
+
+  it("takes back what a machine was offered once it may not run it, but not what it was sent", async () => {
+    const other = ["https://example.com/acme/other.git"];
+    const limit = (projects: string[] | null) => {
+      machines = [known("phone", { projects })];
+    };
+    // Offered, and not yet said to be there.
+    const of = target({ takeMs: 5000 });
+    const phone = asks(of, "phone", 1);
+    const offered = of.start(job({ id: "a" }));
+    expect((await phone.given)?.id).toBe("a");
+    limit(other);
+    expect(of.limited("phone")).toEqual([]);
+    expect(of.bundle("phone", "a")).toBeUndefined();
+    expect(of.report("phone", "a", { at: 0, log: nothing })).toMatchObject({ stop: true });
+    // It waits for one that may, and goes there.
+    limit(null);
+    machines.push(known("nas"));
+    machines[0] = known("phone", { projects: other });
+    const nas = asks(of, "nas", 1);
+    of.limited("phone");
+    expect((await nas.given)?.id).toBe("a");
+    expect(of.bundle("nas", "a")).toEndWith("job.bundle");
+    expect(await offered).toMatchObject({ remote: { id: "nas" } });
+
+    // Said to be there, its commit not asked for yet: lost, and the commit isn't given.
+    limit(null);
+    const next = target();
+    const given = asks(next, "phone", 1);
+    const taken = next.start(job({ id: "b" }));
+    expect((await given.given)?.id).toBe("b");
+    asks(next, "phone", 1, ["b"]);
+    await taken;
+    limit(other);
+    // The check where it is sent stands alone, too.
+    expect(next.bundle("phone", "b")).toBeUndefined();
+    expect(next.limited("phone")).toEqual([]);
+    expect(await next.status(job({ id: "b" }))).toEqual({ state: "lost", exitCode: null });
+    expect(next.bundle("phone", "b")).toBeUndefined();
+
+    // Sent: it goes on to its end, and may be asked for again (an answer lost).
+    limit(null);
+    const last = target();
+    const has = asks(last, "phone", 1);
+    const sent = last.start(job({ id: "c" }));
+    await has.given;
+    expect(last.bundle("phone", "c")).toEndWith("job.bundle");
+    await sent;
+    limit(other);
+    expect(last.limited("phone")).toEqual([{ project: "web", name: "ci/check" }]);
+    expect(last.bundle("phone", "c")).toEndWith("job.bundle");
+    expect(last.report("phone", "c", { at: 0, log: nothing, ended: { exitCode: 1 } })).toMatchObject({ ended: true });
+    expect(await last.status(job({ id: "c" }))).toMatchObject({ state: "failed" });
+    expect(last.limited("phone")).toEqual([]);
+  });
+
   it("keeps a log as it comes, each part once, and no more than a log's most", async () => {
     const log = join(root, "j1.log");
     const of = target();
@@ -989,6 +1086,114 @@ describe("two machines", () => {
     expect(next.log()).toContain("towerline: on pixel, ");
     // What ran keeps the name it ran under.
     expect(mac.queue.get(first.id)?.remote).toMatchObject({ id: "phone" });
+  }, 30_000);
+
+  it("keep a project from a machine that may not run it, its name too, and what it had goes on", async () => {
+    const go = join(root, "go");
+    const of = repository(`echo started; until [ -e '${go}' ]; do sleep 0.02; done; echo the end`);
+    const mac = await router({ slots: 1 });
+    const phone = await runner();
+    await connected(mac);
+    const said = async (args: string[], cwd = of.repo) => {
+      const out = { out: "", err: "" };
+      const env = { ...process.env, TOWERLINE_HOME: home("mac"), TOWERLINE_JOB: "", TOWERLINE_TARGETS: "" };
+      const sys = { ...realSystem(), env, cwd, self: [process.execPath, MAIN], terminal: () => false };
+      const code = await cli(args, { out: (t) => (out.out += t), err: (t) => (out.err += t) }, sys);
+      return { code, ...out };
+    };
+    const first = queued(mac, request(of));
+    await until("its step to start", () => first.log().includes("started\n"));
+    const waits = queued(mac, request(of, { name: "ci/next" }));
+    const local = queued(mac, request(of, { name: "ci/here", targets: ["local", "machine"], weight: 1 }));
+    await until("this machine to run one", () => mac.queue.get(local.id)?.state === "running");
+    // The runner hears what its router runs of its projects.
+    const heard = async () => {
+      const view = await new AgentClient(paths(home("phone")).socket).request("GET", "/v1/machines");
+      return ((await view.json()) as { machines: MachineView[] }).machines[0] as MachineView;
+    };
+    await until("the runner to hear of it", async () => (await heard()).running.length === 1);
+
+    const limited = await said(["machines", "limit", "PHONE", "https://example.com/acme/other"]);
+    expect(limited).toEqual({
+      code: 0,
+      out: "",
+      err:
+        "✓ PHONE runs only other (example.com/acme/other) from now on\n" +
+        "  web › ci/check runs there now, and will finish\n" +
+        `  web › ci/next waits, and can run nowhere now: \`towerline cancel ${waits.id}\`\n`,
+    });
+    const list = await said(["machines"]);
+    expect(list.out).toMatch(
+      /NAME +STATUS +SLOTS +MAY RUN +NOW\nmac \(here\) +router +1 of 1 +- .*\nphone .* other +web › ci\/check\n/,
+    );
+    expect(JSON.parse((await said(["machines", "--json"])).out).machines.map((m: MachineView) => m.projects)).toEqual([
+      null,
+      ["https://example.com/acme/other"],
+    ]);
+    await until("the runner to hear no more of it", async () => (await heard()).running.length === 0);
+    expect((await heard()).used).toBe(1);
+    writeFileSync(go, "");
+    expect(await first.ended).toMatchObject({ job: { state: "passed" } });
+    expect(first.log()).toContain("the end\n");
+    await Bun.sleep(100);
+    expect(mac.queue.get(waits.id)?.state).toBe("queued");
+    expect(() => queued(mac, request(of))).toThrow("none of them may run");
+    expect(phone.queue.recent(5)).toHaveLength(1);
+
+    // Named as its jobs were, or by the folder: allowed again, the one that waited goes there.
+    const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: of.repo });
+    git("remote", "add", "origin", of.repo);
+    expect((await said(["machines", "limit", "phone", "."])).err).toContain(`✓ phone runs only repo (${of.repo})`);
+    expect(await waits.ended).toMatchObject({ job: { state: "passed", remote: { id: "phone" } } });
+    expect((await said(["machines", "limit", "phone", "web"])).code).toBe(0);
+    expect((await said(["machines", "limit", "phone", "--off"])).err).toBe(
+      "✓ phone may run every project from now on\n",
+    );
+    expect((await said(["machines"])).out).not.toContain("MAY RUN");
+
+    // Before a run queues any of its jobs, it is told: not halfway.
+    await said(["machines", "limit", "phone", "https://example.com/acme/other"]);
+    const run = await said(["run", "--job", "ci/check", "--on", "machine"]);
+    expect(run.code).toBe(2);
+    expect(run.err).toContain("`machine` can't run jobs now: none of them may run");
+    expect((await said(["jobs"])).out).toContain("ci/check");
+
+    // What can't be made out changes nothing.
+    for (const [args, why] of [
+      [["phone", "nothing"], "no repository whose jobs ran here is called `nothing`"],
+      [["nobody", "web"], "no machine is called `nobody`"],
+      [["mac", "web"], "`mac` is this machine itself"],
+    ] as const) {
+      expect(await said(["machines", "limit", ...args])).toMatchObject({ code: 1, err: expect.stringContaining(why) });
+    }
+    expect((await said(["machines", "limit", "phone", "."], root)).err).toContain("it has no remote, or isn't one");
+    for (const body of [{}, { only: "web" }, { only: [1] }]) {
+      await expect(post("mac", "/v1/machines/phone/limit", body)).rejects.toThrow("`only` is a list of projects");
+    }
+    await expect(post("mac", "/v1/machines/phone/limit", { only: [] })).rejects.toThrow("one project at least");
+    await expect(post("phone", "/v1/machines/mac/limit", { only: null })).rejects.toThrow(
+      "which says what it may run: run `towerline machines limit` there",
+    );
+    const get = await new AgentClient(paths(home("mac")).socket).request("GET", "/v1/machines/phone/limit");
+    expect(get.status).toBe(405);
+  }, 60_000);
+
+  it("limit a machine from its first job, when it is added so", async () => {
+    const of = repository("true");
+    const mac = await router();
+    // In place of the code made for it before.
+    const added = (await post("mac", "/v1/machines", { name: "phone", only: ["https://example.com/acme/other"] })) as {
+      code: string;
+      projects: string[];
+    };
+    expect(added.projects).toEqual(["https://example.com/acme/other"]);
+    code = added.code;
+    await runner();
+    await connected(mac);
+    expect(() => queued(mac, request(of))).toThrow("none of them may run");
+    await expect(post("mac", "/v1/machines", { only: "web" })).rejects.toThrow("`only` is a list of projects");
+    await expect(post("mac", "/v1/machines", { only: ["web"] })).rejects.toThrow("no repository whose jobs ran here");
+    await expect(post("mac", "/v1/machines", { only: [] })).rejects.toThrow("one project at least");
   }, 30_000);
 
   it("tell a job's commit and take its report over the network only from the machine that has it", async () => {

@@ -142,7 +142,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `pushed/` | On a router: its own clones, with no files checked out, of the repositories your other machines push (`machines add --may-push`), one per repository URL. |
 | `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
 | `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. `towerline machines remove --all` makes a new one. |
-| `machines.json` | On a router: the machines that may connect, each key only as a hash. |
+| `machines.json` | On a router: the machines that may connect, each key only as a hash, and the projects each may run when it has a limit. |
 | `router.json` | On a runner (`router`): its router's addresses and certificate, and this machine's key there. |
 | `menubar.json` | The menu bar helper that runs: its pid and version (`towerline menu`). |
 | `menubar.log` | What the menu bar helper says. |

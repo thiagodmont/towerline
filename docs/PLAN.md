@@ -1003,6 +1003,7 @@ its runners, so one must never join a router that isn't its owner's.
 | One who copied the router's files           | `towerline machines remove --all`: every key and code ends, and the router's certificate is new    |
 | Another machine at the router's address     | On another network that address may be anyone's: no certificate, no word sent                      |
 | A runner that says what isn't so            | All it says is checked, and shown as text; its slots count up to 1000; and its free slots to those |
+| A runner that wants another project's code  | Its limit, when it has one, asked again where the commit leaves the router (› Limiting a machine)  |
 
 - **The secret is in a header, checked before the body**: a join whose secret isn't good is refused unread, so no stranger's
   takes the place of a real one. With a good one, the body is 16 KB at most and has 5 seconds, and doesn't use the code
@@ -1016,8 +1017,8 @@ its runners, so one must never join a router that isn't its owner's.
 - **Where it listens is what the settings said last**, however fast they change: a server opens only for the last change.
 - **Tailscale changes nothing of this**: others may be on the same tailnet, so TLS and the keys are as on any network.
 - **Not protected**: whoever can read the router's folder has its certificate's private key, and can pass for it to its
-  runners; a runner's user can read the code of the jobs it is given (TOW-52 is to limit a machine to some
-  projects), and whoever controls the router controls what runs on its runners.
+  runners; a runner's user can read the code of the jobs it is given (› Limiting a machine to some projects says which
+  it may be given), and whoever controls the router controls what runs on its runners.
 - **Only TLS.** The router makes its own certificate (P-256, kept in Towerline's folder, the user's alone), with no tool to
   install. A runner trusts that certificate only, by its fingerprint, the first time too: to any other it sends nothing and
   says why. Plain HTTP isn't answered. (Tried on 2026-12-18 with Bun alone, compiled, on a Mac and on an ARM phone's Debian.)
@@ -1081,10 +1082,41 @@ old-mac     offline for 3 h, may push  2       -
 phone       needs upgrade              0 of 1  to 0.18.0
 ```
 
-The table says what one looks for; each one's system, processor and version are in `--json`.
+The table says what one looks for; each one's system, processor and version are in `--json`. Once a machine has a limit, a
+column `MAY RUN` says each one's projects.
 
 The router is first, and the machine it is asked on is marked. One that isn't connected stays in the list: a phone asleep
 is seen, not missing. Asked on a runner, it says its router and itself, which is all a runner knows.
+
+#### Limiting a machine to some projects
+
+A machine may run jobs of every project, until its router's user says which (TOW-52): `towerline machines limit phone web`,
+or `machines add --only web` before its first job. It is about **code**: a machine is never sent the repository of a
+project it may not run.
+
+- **A project is its repository's address here**, never its name: a name is a folder's, so one repository has several
+  (worktrees), and `--project` lets any run take any. The address is what the commit is fetched from. A name given to the
+  command is looked up among the repositories jobs ran of here, and one that is two repositories' is refused, with both.
+- **Two addresses are one repository only when that is certain**: letter for letter, or GitHub's https and ssh forms
+  of one `owner/name`. For any other host, which may tell `Web` from `web`, another form is another repository. Any doubt,
+  or a job with no address, means it may not.
+- **Asked twice**: as a job is offered (`could`: room, which runner, whose turn, all of them), and again as the runner asks for
+  the commit, where the code leaves the router. The second stands alone.
+- **It limits what the router tells, too**: a machine hears of the router's running jobs only those it might have run
+  (the others count in its used slots, with no name).
+- **And what it pushes** (`--may-push`): the router refuses a push of a project the machine may not run, so it runs there, as
+  when the router can't be reached. Else it could have the router send it any job by pushing it.
+- **As a limit is set**, a job the machine was offered goes to another; one it took whose commit it hasn't asked for ends
+  `lost`; and one it has the commit of goes on to its end, since it has the code already (decided 2026-12-21).
+  The command says those, and the waiting jobs that can now run nowhere: they wait until they are canceled, or the limit
+  changes.
+- **A new job that only machines could run, and none may, is refused** as it is queued, with why. With `local` or a cloud
+  among its targets it goes there.
+- **Kept in `machines.json`**, by the router alone: no request of a runner's sets or reads it, and `--json` on a runner says
+  `null`. A list there that isn't one is an error, and the agent says so: never "every project".
+- **Not protected**: code a machine was sent before; a machine removed and added again without `--only`, which may run
+  every project; and a router put back to a Towerline before 0.23.0, which doesn't know of limits and ignores them.
+  A repository's bundle has all its branches, as before: a limit is by repository, no finer.
 
 #### Their names
 

@@ -271,13 +271,17 @@ Every machine that shares this one's queue: which is the router, and for each wh
 
 ```sh
 towerline machines [--json]
-towerline machines add [name] [--may-push]
+towerline machines add [name] [--may-push] [--only <project>]...
+towerline machines limit <name> <project>...
+towerline machines limit <name> --off
 towerline machines rename <name> <new name>
 towerline machines remove <name>
 towerline machines remove --all
 ```
 
 `add` prints the command to run on the other machine, alone on stdout, and on stderr what to know about it. Its code works once, for 15 minutes. With no name (since 0.22.0), the machine joins as it calls itself, with a number after it when that is taken. When this machine doesn't listen for others yet, `add` turns it on, at the addresses it finds (since 0.19.0; before, `towerline config set listen` first). When stdout is a terminal, it then waits until the machine is connected, and exits 1 if it isn't within those 15 minutes; Ctrl-C stops the waiting, and the code stays good. While it waits with stdin and stderr terminals too, and without `--may-push`, a machine may also ask to join by this one's name (since 0.22.0): it shows which one asks, and has you type the number that machine shows.
+
+`limit` has a machine run only the jobs of these projects, and never be sent another's code; it replaces the projects given before, and `--off` lets it run every project again. `add --only` does it before the machine's first job. A project is the name of one that has run jobs here, `owner/name`, the address of its repository, or `.` for this folder's. It says the jobs that go on there all the same, and those that wait and can now run nowhere. The list then has a column `MAY RUN`. Only the router can set a limit: see [Limit a machine to some projects](/docs/targets/machine#limit-a-machine-to-some-projects). Since 0.23.0.
 
 `rename` gives a machine another name, this one too (`name` in `config.json`), on the router and while it runs jobs. Its key and what it may do stay. A job that started before keeps the old name. Since 0.22.0.
 
