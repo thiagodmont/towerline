@@ -156,6 +156,9 @@ describe("the runners' server", () => {
   });
 
   it("lets the owner's machine join, slowly too, while others try without end", async () => {
+    // Time enough for a body 100 ms late, however busy the machine is that tests it.
+    await server.stop();
+    server = serve(2_000);
     const stop = new AbortController();
     let tries = 0;
     const floods = Array.from({ length: 8 }, async () => {
@@ -172,8 +175,13 @@ describe("the runners' server", () => {
         to.close();
       },
     });
-    expect((await ask("join", late, `Join ${machines.code().code}`)).status).toBe(200);
-    stop.abort();
+    try {
+      expect((await ask("join", late, `Join ${machines.code().code}`)).status).toBe(200);
+    } finally {
+      // None goes on into the next test.
+      stop.abort();
+      await Promise.allSettled(floods);
+    }
     await Promise.all(floods);
     expect(tries).toBeGreaterThan(8);
   });

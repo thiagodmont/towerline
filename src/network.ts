@@ -365,8 +365,13 @@ export class Network {
 
   /** An address it listens on that this machine doesn't have now (a new one from the Wi-Fi's router) isn't listened on. */
   #look(): void {
+    // Its home network not known yet (its gateway wasn't, as it began to listen): perhaps it is now.
+    const known = readHome(this.#p.home) !== undefined;
     for (const [address, server] of this.#servers) {
-      if (!this.#gone(hostPort(address).host)) continue;
+      if (!this.#gone(hostPort(address).host)) {
+        if (!known) void this.#heard(hostPort(address).host, false);
+        continue;
+      }
       this.#servers.delete(address);
       void server.stop();
       this.#couldnt(address, GONE);

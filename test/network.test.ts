@@ -918,9 +918,14 @@ describe("a router whose address changed", () => {
         gone: (host) => goneHosts.has(host),
         listenAgainMs,
       });
-    // At home: it knows its network by its gateway, and keeps only a hash of it.
-    const atHome = network(["127.0.0.1", "100.64.1.2"]);
+    // At home: it knows its network by its gateway, and keeps only a hash of it; once it knows the gateway, if not as
+    // it began to listen.
+    gateway = undefined;
+    const atHome = network(["127.0.0.1", "100.64.1.2"], 50);
     await atHome.follow({ listen: `127.0.0.1:${port}` });
+    await Bun.sleep(150);
+    expect(readHome(p.home)).toBeUndefined();
+    gateway = "a".repeat(64);
     await until("its home to be kept", () => readHome(p.home));
     expect(readHome(p.home)).toEqual({ address: "127.0.0.1", gateway: "a".repeat(64) });
     await atHome.stop();
