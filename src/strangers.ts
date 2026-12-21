@@ -1,28 +1,23 @@
 import { printable } from "./run.ts";
 
 /*
- * What a machine with no key may ask of a router (docs/PLAN.md › Your machines): to join, with a small body, a few
- * times. A code has 128 random bits, so this guards the router's memory, time and log, not the code. One with a key is
- * never held up by it.
+ * What a machine with no key may ask of a router (docs/PLAN.md › Your machines): to join, with a small body that comes
+ * at once. A code has 128 random bits, so this guards the router's memory and log, not the code: failed tries aren't
+ * counted against a place, where a neighbour's would keep the owner's own machine out.
  */
-
-/** How many joins that fail one source has a minute. */
-export const MOST_TRIES = 10;
-const TRIES_MS = 60_000;
 
 /** The largest body of a join, and how long it has to come. */
 export const JOIN_BYTES = 16 * 1024;
-export const JOIN_MS = 10_000;
+export const JOIN_MS = 5_000;
 
-/** How many joins are read at once, from all sources. */
-export const MOST_JOINS = 16;
+/** How many joins are read at once, from one place and from all. */
+export const MOST_FROM_ONE = 2;
+export const MOST_JOINS = 64;
 
-/** How many sources are remembered: past them, the one heard the longest ago is forgotten. */
-export const MOST_SOURCES = 1000;
-
-/** How often one source is said in the log, and how many are in an hour. */
+/** How often one place is said in the log for one reason, how many lines an hour has, and how many are remembered. */
 const SAID_MS = 3600_000;
 export const MOST_SAID = 20;
+export const MOST_KNOWN = 1000;
 
 /** Where a request comes from, as it is counted: an IPv4 address, or the network (/64) of an IPv6 one, which has them all. */
 export function sourceOf(address: string): string {
@@ -40,11 +35,14 @@ export function sourceOf(address: string): string {
     .join(":")}::/64`;
 }
 
-/** The sources that were refused, and what the log says of them. */
+/** The joins being read, and what the log says of the places that were refused. */
 export class Strangers {
   readonly #say: (line: string) => void;
   readonly #now: () => number;
-  readonly #sources = new Map<string, { tries: number; since: number; said: number }>();
+  /** The joins being read, the oldest first. */
+  readonly #reading = new Set<{ source: string; over: AbortController }>();
+  /** When each place was last said, for each reason. */
+  readonly #said = new Map<string, number>();
   #lines = { n: 0, since: Number.NEGATIVE_INFINITY };
 
   constructor(say: (line: string) => void, now: () => number = Date.now) {
@@ -52,54 +50,63 @@ export class Strangers {
     this.#now = now;
   }
 
-  /** Whether this source may try to join: it hasn't failed too often lately. */
-  may(source: string): boolean {
-    const found = this.#sources.get(source);
-    return found === undefined || found.tries < MOST_TRIES || this.#now() - found.since >= TRIES_MS;
-  }
-
-  /** A join from this source failed. */
-  failed(source: string, why: string): void {
-    const found = this.#refused(source, why);
-    const now = this.#now();
-    if (now - found.since >= TRIES_MS) Object.assign(found, { tries: 0, since: now });
-    found.tries++;
-  }
-
-  /** A request from this source had a key no machine has: only said, since a removed machine goes on asking. */
-  unknown(source: string): void {
-    this.#refused(source, "its key is no machine's (removed?)");
-  }
-
-  #refused(source: string, why: string) {
-    const now = this.#now();
-    const found = this.#sources.get(source) ?? { tries: 0, since: now, said: Number.NEGATIVE_INFINITY };
-    // Last in the map's order: the first is the one heard the longest ago.
-    this.#sources.delete(source);
-    this.#sources.set(source, found);
-    if (this.#sources.size > MOST_SOURCES) this.#sources.delete(this.#sources.keys().next().value as string);
-    if (now - this.#lines.since >= SAID_MS) this.#lines = { n: 0, since: now };
-    if (now - found.said >= SAID_MS && this.#lines.n < MOST_SAID) {
-      found.said = now;
-      this.#lines.n++;
-      this.#say(`refused a machine at ${printable(source)}: ${why}`);
+  /**
+   * Reads a join. When its place, or all of them, have as many as may be read, the oldest one is ended for it: a real one
+   * comes within moments, so one that is still unfinished is the one to go, and none keeps a new machine out.
+   */
+  async reading<T>(source: string, read: (over: AbortSignal) => Promise<T>): Promise<T> {
+    const its = [...this.#reading].filter((other) => other.source === source);
+    const ended =
+      its.length >= MOST_FROM_ONE ? its[0] : this.#reading.size >= MOST_JOINS ? [...this.#reading][0] : undefined;
+    if (ended !== undefined) {
+      this.#reading.delete(ended);
+      ended.over.abort();
     }
-    return found;
+    const one = { source, over: new AbortController() };
+    this.#reading.add(one);
+    try {
+      return await read(one.over.signal);
+    } finally {
+      this.#reading.delete(one);
+    }
+  }
+
+  /** A request from this place was refused: said once an hour for each reason, and a few places an hour. */
+  refused(source: string, why: string): void {
+    const now = this.#now();
+    const key = `${source} ${why}`;
+    if (now - (this.#said.get(key) ?? Number.NEGATIVE_INFINITY) < SAID_MS) return;
+    if (now - this.#lines.since >= SAID_MS) this.#lines = { n: 0, since: now };
+    if (this.#lines.n >= MOST_SAID) return;
+    this.#lines.n++;
+    this.#said.delete(key);
+    this.#said.set(key, now);
+    if (this.#said.size > MOST_KNOWN) this.#said.delete(this.#said.keys().next().value as string);
+    this.#say(`refused a machine at ${printable(source)}: ${why}`);
+    if (this.#lines.n === MOST_SAID) this.#say("any other refused within the hour isn't said");
   }
 }
 
-/** A request's body, when it is `most` bytes at most and comes within `ms`; else nothing, and the rest isn't read. */
-export async function smallBody(req: Request, most = JOIN_BYTES, ms = JOIN_MS): Promise<string | undefined> {
+/**
+ * A request's body, when it is `most` bytes at most and comes whole within `ms`, before `over`; else nothing, and the
+ * rest isn't read: one that hung up halfway too.
+ */
+export async function smallBody(
+  req: Request,
+  { most = JOIN_BYTES, ms = JOIN_MS, over }: { most?: number; ms?: number; over?: AbortSignal } = {},
+): Promise<string | undefined> {
   if (Number(req.headers.get("content-length") ?? 0) > most) return undefined;
   const reader = req.body?.getReader();
   if (reader === undefined) return "";
   const late = Promise.withResolvers<undefined>();
-  const timer = setTimeout(() => late.resolve(undefined), ms);
+  const end = () => late.resolve(undefined);
+  const timer = setTimeout(end, ms);
+  over?.addEventListener("abort", end, { once: true });
   const parts: Uint8Array[] = [];
   let size = 0;
   try {
     for (;;) {
-      const part = await Promise.race([reader.read(), late.promise]);
+      const part = await Promise.race([reader.read().catch(() => undefined), late.promise]);
       if (part?.done) return Buffer.concat(parts).toString("utf8");
       size += part?.value.length ?? 0;
       if (part === undefined || size > most) break;

@@ -3,7 +3,7 @@ import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
 import { type About, type Machines, parseAbout } from "./machines.ts";
 import { type Push, parsePush } from "./pushes.ts";
 import { printable } from "./run.ts";
-import { JOIN_MS, MOST_JOINS, Strangers, smallBody, sourceOf } from "./strangers.ts";
+import { JOIN_MS, Strangers, smallBody, sourceOf } from "./strangers.ts";
 
 /*
  * What the router's runners ask it (docs/PLAN.md › Your machines): a server of its own, on the address the user chose,
@@ -65,24 +65,15 @@ export function serveRunners(options: {
   } = options;
   const ending = new AbortController();
   const strangers = new Strangers(say);
-  let joins = 0;
-  /** A machine that asks to join: a few tries, a few at once, a small body. */
+  /** A machine that asks to join: with a small body, that comes at once. */
   const joining = async (req: Request, address: string): Promise<Response> => {
     const source = sourceOf(address);
     const no = (status: number, error: string, why = error) => {
-      strangers.failed(source, why);
+      strangers.refused(source, why);
       return refused(status, error);
     };
-    if (!strangers.may(source)) return refused(429, "too many tries from there: wait a minute");
-    if (joins >= MOST_JOINS) return refused(503, "too many machines are joining: try again");
-    joins++;
-    let text: string | undefined;
-    try {
-      text = await smallBody(req, undefined, joinMs);
-    } finally {
-      joins--;
-    }
-    if (text === undefined) return no(413, "the body is too long, or too slow to come");
+    const text = await strangers.reading(source, (over) => smallBody(req, { ms: joinMs, over }));
+    if (text === undefined) return no(413, "the body is too long, or didn't come whole in time");
     let body: Record<string, unknown>;
     try {
       body = Object(JSON.parse(text)) as Record<string, unknown>;
@@ -108,15 +99,15 @@ export function serveRunners(options: {
       const { pathname } = new URL(req.url);
       const [join, next, pushes] = ["join", "next", "push"].map((path) => pathname === `${RUNNER_API}/${path}`);
       const [, id, what] = JOB.exec(pathname) ?? [];
-      if (!join && !next && !pushes && id === undefined) return says(404, { error: "no such path" });
-      if (req.method !== "POST") return says(405, { error: "use POST" });
+      if (!join && !next && !pushes && id === undefined) return refused(404, "no such path");
+      if (req.method !== "POST") return refused(405, "use POST");
       const address = server.requestIP(req)?.address ?? "an unknown address";
       if (join) return joining(req, address);
       // Its key first: whoever has none is told nothing of what a body should be, and none is read.
       const key = /^Bearer ([0-9a-f]{1,128})$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
       const name = machines.of(key);
       if (name === undefined) {
-        strangers.unknown(sourceOf(address));
+        strangers.refused(sourceOf(address), "its key is no machine's (removed?)");
         return refused(401, "no machine has this key");
       }
       // One that may not push is told of no such path.
@@ -152,7 +143,9 @@ export function serveRunners(options: {
       // Its first ask is answered at once: it learns that it is connected.
       const over =
         body.wait === false ? undefined : AbortSignal.any([req.signal, ending.signal, AbortSignal.timeout(holdMs)]);
-      const job = await work.next(name, ask, over);
+      // Never more than it has: the one with the most free slots is given a job first.
+      const free = Math.min(ask.free, about.slots);
+      const job = await work.next(name, { ...ask, free }, over);
       // Removed while it waited.
       if (machines.of(key) === undefined) return refused(401, "no machine has this key");
       return says(200, {
