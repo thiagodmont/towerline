@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
+import type { Limited } from "./agent.ts";
 import { changeStatus } from "./config.ts";
 import type { ConfigView } from "./configure.ts";
 import { asks, choicesOf, type Made, pushOf, withPulls } from "./filter.ts";
@@ -88,6 +89,12 @@ export interface MachineChanges {
   typed(id: string, n: number, number: string | null): boolean | undefined;
   rename(from: string, to: string): Promise<void>;
   remove(name: string): boolean;
+  /** The repositories jobs ran of here, by their addresses, the latest first. */
+  repositories(): string[];
+  /** Has a machine run jobs of these repositories only, or of any with null. */
+  limit(name: string, only: string[] | null): Limited;
+  /** The same for the machine being added, joined or not. With none in the list, it runs nothing until one is. */
+  limitAdding(id: string, only: string[] | null): void;
 }
 
 export interface Dashboard {
@@ -210,7 +217,7 @@ const FONTS: Record<string, string> = {
 };
 
 const RUN = /^\/api\/runs\/([^/]+)$/;
-const MACHINE_CHANGE = /^\/api\/machines\/(add|rename|remove|joins\/[0-9a-f-]{36})$/;
+const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|rename|remove|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
 
 /** One request to the dashboard. Exported for its tests. */
@@ -489,14 +496,18 @@ function settingsOf(source: DashboardSource, now: number): string {
   }
 }
 
-/** The Machines page, with what its query asks for: the machine being added, one renamed or removed. */
+/** The Machines page, with what its query asks for: the machine being added, one limited, renamed or removed. */
 function machinesOf(query: URLSearchParams, source: DashboardSource, now: number): string {
-  const [id, rename, remove] = ["join", "rename", "remove"].map((name) => query.get(name) ?? undefined);
+  const [id, limit, rename, remove] = ["join", "limit", "rename", "remove"].map((name) => query.get(name) ?? undefined);
   const changes = source.changeMachines;
   // Asked for again and again while the page waits: the wait by name stays open while it is.
   const joining = changes !== undefined && id !== undefined && UUID.test(id) ? changes.joining(id) : undefined;
   return machinesPage(source.machines(), now, {
     ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
+    ...(changes === undefined || limit === undefined ? {} : { limit }),
+    ...(changes === undefined || (joining === undefined && limit === undefined)
+      ? {}
+      : { repositories: changes.repositories() }),
     ...(changes === undefined || rename === undefined ? {} : { rename }),
     ...(changes === undefined || remove === undefined ? {} : { remove }),
   }).text;
@@ -528,6 +539,20 @@ async function changeMachines(path: string, body: string, source: DashboardSourc
     if (what === "remove") {
       if (typeof asked.name !== "string") return text(400, "`name` is a machine's");
       return changes.remove(asked.name) ? said({}) : text(404, `no machine is called \`${asked.name}\``);
+    }
+    if (what === "limit" || what.endsWith("/limit")) {
+      const { name, only } = asked;
+      // Said each time, so that nothing left out is taken for every project.
+      if (only !== null && !(Array.isArray(only) && only.every((repo) => typeof repo === "string"))) {
+        return text(400, "`only` is a list of repositories, or null for every project");
+      }
+      if (what !== "limit") {
+        changes.limitAdding(what.slice("joins/".length, -"/limit".length), only);
+        return said({});
+      }
+      if (typeof name !== "string") return text(400, "`name` is a machine's");
+      if (only?.length === 0) return text(400, "tick one project at least, or choose all of them");
+      return said(changes.limit(name, only));
     }
     const { n, number } = asked;
     if (typeof n !== "number" || (number !== null && typeof number !== "string")) {

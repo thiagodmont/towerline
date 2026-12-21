@@ -84,8 +84,9 @@ export interface Joining {
   asking?: Asking;
   /** Whether a person said yes for one on its own screen: it is joining. */
   taken?: true;
-  /** Until when its code is good, while no machine used it. */
+  /** Until when its code is good, while no machine used it; and the repositories whose jobs it may run (null: any). */
   until?: number;
+  projects?: string[] | null;
 }
 
 /**
@@ -643,7 +644,7 @@ export class Network {
       if (by.open) this.#byName.close();
       return { name, open: false };
     }
-    return { name, ...by, until };
+    return { name, ...by, until, projects: this.#known().codeMayRun(id) };
   }
 
   /** What a person typed for the `n`th machine that asks: whether it is its number, or nothing when it asks no more. */
@@ -698,10 +699,20 @@ export class Network {
     if (name.toLowerCase() === this.name.toLowerCase())
       throw new Error(`\`${name}\` is this machine itself: a limit is for one of the others`);
     const its = this.#known().limit(name, projects);
-    this.#say(
-      `${its} may run ${projects === null ? "every project" : `only ${projects.map(shownRepository).join(", ")}`} now`,
-    );
+    const only = projects === null ? "every project" : `only ${projects.map(shownRepository).join(", ")}`;
+    this.#say(`${its} may run ${projects?.length === 0 ? "no project" : only} now`);
     return this.#work.limited(its);
+  }
+
+  /**
+   * Limits the machine of the add of this `id`: the one that is to join, or the one that did meanwhile. With no
+   * repository at all it runs nothing, until one is given.
+   */
+  limitAdding(id: string, projects: string[] | null): void {
+    const joined = this.#known().joined(id);
+    if (joined !== undefined) this.limit(joined, projects);
+    else if (!this.#known().limitCode(id, projects))
+      throw new Error("this code is no longer good: add the machine again");
   }
 
   /**
