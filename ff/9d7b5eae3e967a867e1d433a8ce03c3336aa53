@@ -1,0 +1,55 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_7fa12cdd64c7d7 10-11
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_81088117d43eed 922-948,958
+site/content/docs/reference/cli.mdx
+  s_41ec7ef0ede7ac::t_e38b1dc0cac7a8 279,291,295,300-301
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_322a8036010038 59-66,78,147,178-179
+src/agent.ts
+  s_41ec7ef0ede7ac::t_698d34cf691312 491,493,498,676,678,722,726,738-746
+src/ask.ts
+  s_41ec7ef0ede7ac::t_edf1a37d906caf 1-138
+src/byname.ts
+  s_41ec7ef0ede7ac::t_5245e85ed15c1a 1-247
+src/cli.ts
+  s_41ec7ef0ede7ac::t_00278f0f5c004b 92-93
+src/code.ts
+  s_41ec7ef0ede7ac::t_fbc2c6d7f75dbd 20-21
+src/commands.ts
+  s_41ec7ef0ede7ac::t_b16db238d639e6 3,9,468-475,499,525,540,552,555,561-564,568-569,574-575,597-657
+src/find.ts
+  s_41ec7ef0ede7ac::t_cc78c1f95a41bd 1-101
+src/join.ts
+  s_41ec7ef0ede7ac::t_b06d3cd05b5276 1,3,6-9,11-12,16-22,25-27,36-47,65-102
+src/link.ts
+  s_41ec7ef0ede7ac::t_a0c0d5a3fa9eb3 38,114,121,126,130,178
+src/machines.ts
+  s_41ec7ef0ede7ac::t_e2be99a0cc1af3 172-182
+src/network.ts
+  s_41ec7ef0ede7ac::t_6aa651e20443fc 2,5-6,50-59,93-94,245-249,360-379,386,391,393,397,401-433,454,463-464,469-471
+src/runners.ts
+  s_41ec7ef0ede7ac::t_42d18c080016c1 1,27-29,57-60,74-75,80-84,87-89,92-95,101-141,153-155,159-162,225-256
+test/byname.test.ts
+  s_41ec7ef0ede7ac::t_06aa246b5d2cf6 1-556
+test/network.test.ts
+  s_41ec7ef0ede7ac::t_445694f38630c2 660
+test/strangers.test.ts
+  s_41ec7ef0ede7ac::t_41f6df7350beaa 6,80-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff9d7b5eae3e967a867e1d433a8ce03c3336aa53",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
