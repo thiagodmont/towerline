@@ -942,6 +942,18 @@ describe("a router whose address changed", () => {
     await until("it to listen there again", () => listened() === 2);
     await Bun.sleep(50);
     expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
+    // Nor when it was told while its gateway couldn't be found.
+    gateway = undefined;
+    await cafe.follow({ listen: `127.0.0.1:${port}` });
+    await until("it to listen", () => said.at(-1) === `listening on 127.0.0.1:${port} for other machines`);
+    gateway = "d".repeat(64);
+    const before = said.length;
+    goneHosts.add("127.0.0.1");
+    await until("it to let it go", () => said.slice(before).some((line) => line.startsWith("can't listen")));
+    goneHosts.delete("127.0.0.1");
+    await until("it to listen there again", () => said.slice(before).some((line) => line.startsWith("listening")));
+    await Bun.sleep(50);
+    expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
     await cafe.stop();
     gateway = "a".repeat(64);
     writeHome(p.home, { address: "127.0.0.1", gateway });

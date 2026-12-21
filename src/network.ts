@@ -313,7 +313,8 @@ export class Network {
     return this.#machines;
   }
 
-  #listen(address: string): void {
+  /** `chosen`: it listens there because it was just told to, not again after it couldn't (a retry). */
+  #listen(address: string, chosen = false): void {
     const { host, port } = hostPort(address);
     try {
       const machines = this.#known();
@@ -340,7 +341,7 @@ export class Network {
       this.#servers.set(address, server);
       this.#failed.delete(address);
       this.#say(`listening on ${address} for other machines`);
-      void this.#heard(host);
+      void this.#heard(host, chosen);
     } catch (error) {
       // Bun says the port is in use for an address this machine doesn't have, too.
       const others = addressesOf(this.#config.listen as string).map((a) => `${hostPort(a).host}:${port + 1}`);
@@ -377,7 +378,7 @@ export class Network {
   }
 
   /** It listens at `host` now: its runners are told where it is, and its home network is known again by its gateway. */
-  async #heard(host: string): Promise<void> {
+  async #heard(host: string, chosen: boolean): Promise<void> {
     try {
       const turn = this.#turn;
       const told = await this.#reachable();
@@ -387,9 +388,6 @@ export class Network {
       if ((await this.#addresses())[0] !== host) return;
       const gateway = await this.#gateway();
       if (gateway === undefined) return;
-      // Chosen counts for where it listens right after, not for each time it listens again later (on another network).
-      const chosen = this.#chosen;
-      this.#chosen = false;
       const home = readHome(this.#p.home);
       if (home?.address === host && home.gateway === gateway) return;
       // Another network that gave it the same address (a café's) isn't its home: only one it chose to listen on.
@@ -434,7 +432,8 @@ export class Network {
     if (turn !== this.#turn) return;
     const { listen } = this.#config;
     if (listen === undefined) return;
-    for (const address of addressesOf(listen)) this.#listen(address);
+    // Chosen counts for where it listens right after, not for each time it listens again (on another network).
+    for (const address of addressesOf(listen)) this.#listen(address, this.#chosen);
     this.#watch = setInterval(() => this.#look(), this.#options.listenAgainMs);
     this.#watch.unref?.();
     // Its runners that come back find it on its home networks: Tailscale's address doesn't change.
