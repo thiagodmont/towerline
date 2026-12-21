@@ -1,5 +1,4 @@
 import { rmSync } from "node:fs";
-import { hostname } from "node:os";
 import { addressesOf, hostPort, inWords, NO_ADDRESS } from "./address.ts";
 import type { AgentInfo } from "./api.ts";
 import { writeSecret } from "./certificate.ts";
@@ -7,8 +6,8 @@ import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
 import { parseCode } from "./code.ts";
 import { BadChange, type Config, type ConfigChange, changeConfig, DEFAULT_PORT, readConfig } from "./config.ts";
-import { join, type RouterFile, readRouter } from "./link.ts";
-import { type About, atOnce, type MachinesView, machineName, olderOf, runningJobs } from "./machines.ts";
+import { join, type RouterFile, readRouter, routerText } from "./link.ts";
+import { type About, atOnce, type MachinesView, olderOf, ownName, runningJobs } from "./machines.ts";
 import { systemsOf } from "./model.ts";
 import { working } from "./network.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
@@ -269,7 +268,7 @@ export async function apply(p: Paths, client: AgentClient, change: ConfigChange)
     p,
     change,
     aboutNow({ slots: readConfig(p).slots }),
-    machineName(hostname()),
+    ownName(readConfig(p)),
   );
   changeConfig(p, checked).write();
   keep();
@@ -299,7 +298,7 @@ export async function joining(
   check(changeConfig(p, named(`https://${code.addresses[0]}`)).config);
   ownFolder(p);
   const kept = await ask(code, about, name);
-  return { change: named(kept.address), keep: () => writeSecret(p.router, `${JSON.stringify(kept, null, 2)}\n`) };
+  return { change: named(kept.address), keep: () => writeSecret(p.router, routerText(kept)) };
 }
 
 /** What this machine says of itself to another. */

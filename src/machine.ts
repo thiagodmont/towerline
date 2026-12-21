@@ -395,6 +395,19 @@ export class MachineTarget implements Target, RunnersWork {
     return handed === undefined || handed.ended !== undefined ? undefined : join(handed.folder, "job.bundle");
   }
 
+  /** A machine has another name: what it runs, or was offered, is its still. */
+  renamed(from: string, to: string): void {
+    const asking = this.#asking.get(from);
+    this.#asking.delete(from);
+    if (asking !== undefined) this.#asking.set(to, asking);
+    for (const handed of this.#handed.values()) {
+      if (handed.offered.delete(from)) handed.offered.add(to);
+      if (handed.runner === from) handed.runner = to;
+    }
+    // Its ask is answered now: it hears its name with that.
+    asking?.answer?.(undefined);
+  }
+
   /** A machine was removed: what it ran is lost, and its name, given again, is another's. */
   removed(name: string): void {
     this.#asking.get(name)?.answer?.(undefined);

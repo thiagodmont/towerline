@@ -1,4 +1,3 @@
-import { hostname } from "node:os";
 import { hostPort, inTailscale } from "./address.ts";
 import { askToJoin, findByName, parseName } from "./ask.ts";
 import { RIGHT, spaced } from "./byname.ts";
@@ -9,7 +8,7 @@ import { changeConfig } from "./config.ts";
 import { aboutNow, apply, upgradeText } from "./configure.ts";
 import { findRouters } from "./find.ts";
 import { type RouterFile, readRouter } from "./link.ts";
-import { atOnce, machineName } from "./machines.ts";
+import { atOnce, ownName } from "./machines.ts";
 import { folder, type Paths, paths } from "./paths.ts";
 import { install, installed, managerOf, serves, starter } from "./service.ts";
 import type { System } from "./system.ts";
@@ -85,7 +84,7 @@ async function byName(
   // What can't go with a router is said before anyone is asked.
   const { config } = changeConfig(p, { router: "https://router:1" });
   const found = await findByName(name, find);
-  const asked = await askToJoin(found, machineName(hostname()), aboutNow({ slots: config.slots }));
+  const asked = await askToJoin(found, ownName(config), aboutNow({ slots: config.slots }));
   const number = spaced(asked.number);
   io.err(
     `${word} answers at ${hostPort(found.address.slice("https://".length)).host}. The machine you join decides what runs here, as your user.\n\n` +

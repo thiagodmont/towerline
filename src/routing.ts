@@ -124,6 +124,9 @@ function runsOnTarget(targets: readonly string[], name: string): boolean {
   return OWN.includes(name) && targets.includes(LOCAL);
 }
 
+/** How a machine is named: letters, digits and `-`. */
+export const MACHINE_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
+
 /** Which of the user's machines ran a job of `machine`, by its name at the router; null for any other target. */
 export function machineOf({ target, remote }: Pick<Job, "target" | "remote">): string | null {
   return target === MACHINE ? (remote?.id ?? null) : null;

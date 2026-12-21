@@ -267,16 +267,19 @@ towerline config set slots 3
 
 ## machines
 
-Every machine that shares this one's queue: which is the router, which are runners, and for each its system, version, slots, and what it runs now. One that isn't connected stays in the list, with when it was last seen. On a runner, the list is its router and itself. Since 0.18.0.
+Every machine that shares this one's queue: which is the router, and for each whether it is connected, its slots, and what it runs now. One of another version than the router gets no job, and the list says which to upgrade. One that isn't connected stays in the list, with for how long. On a runner, the list is its router and itself. `--json` has each one's role, system, processor and version too. Since 0.18.0.
 
 ```sh
 towerline machines [--json]
 towerline machines add [name] [--may-push]
+towerline machines rename <name> <new name>
 towerline machines remove <name>
 towerline machines remove --all
 ```
 
 `add` prints the command to run on the other machine, alone on stdout, and on stderr what to know about it. Its code works once, for 15 minutes. With no name (since 0.22.0), the machine joins as it calls itself, with a number after it when that is taken. When this machine doesn't listen for others yet, `add` turns it on, at the addresses it finds (since 0.19.0; before, `towerline config set listen` first). When stdout is a terminal, it then waits until the machine is connected, and exits 1 if it isn't within those 15 minutes; Ctrl-C stops the waiting, and the code stays good. While it waits with stdin and stderr terminals too, and without `--may-push`, a machine may also ask to join by this one's name (since 0.22.0): it shows which one asks, and has you type the number that machine shows.
+
+`rename` gives a machine another name, this one too (`name` in `config.json`), on the router and while it runs jobs. Its key and what it may do stay. A job that started before keeps the old name. Since 0.22.0.
 
 `remove` ends that machine's key, and any unused code it could join with: it can't connect again until you add it again. With `--all` (since 0.22.0), it ends every key and unused code, and makes this machine a new certificate.
 

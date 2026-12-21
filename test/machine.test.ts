@@ -313,6 +313,34 @@ describe("the router's side", () => {
     expect(of.bundle("phone", "j1")).toBeDefined();
   });
 
+  it("knows a machine by its new name, with the jobs it has and was offered, and its old name as another's", async () => {
+    machines = [known("phone", { slots: 3 })];
+    const of = target({ takeMs: 5000, noTakerMs: 5000 });
+    asks(of, "phone", 3);
+    const has = of.start(job());
+    await until("it to be offered", () => of.bundle("phone", "j1"));
+    expect((await has).remote).toEqual({ id: "phone" });
+    // The second is on its way, its answer not heard yet.
+    const second = asks(of, "phone", 2, ["j1"]);
+    const offered = of.start(job({ id: "j2" }));
+    expect((await second.given)?.id).toBe("j2");
+    machines = [known("phone"), known("pixel", { slots: 3 })];
+    of.renamed("phone", "pixel");
+    // Another machine takes the old name: neither job is its own.
+    expect(await of.next("phone", { free: 1, jobs: ["j1", "j2"] }, undefined)).toBeUndefined();
+    expect(of.bundle("phone", "j1")).toBeUndefined();
+    const held = asks(of, "pixel", 1, ["j1", "j2"]);
+    expect((await offered).remote).toEqual({ id: "pixel" });
+    expect(await of.status(job())).toEqual({ state: "running" });
+    // An ask it held is answered, with nothing: it hears its name with that.
+    of.renamed("pixel", "tab");
+    expect(await held.given).toBeUndefined();
+    expect(of.report("tab", "j1", { at: 0, log: nothing, ended: { exitCode: 1 } })).toMatchObject({ ended: true });
+    expect(await of.status(job())).toMatchObject({ state: "failed", exitCode: 1 });
+    of.removed("tab");
+    expect(await of.status(job({ id: "j2" }))).toMatchObject({ state: "lost" });
+  });
+
   it("keeps a log as it comes, each part once, and no more than a log's most", async () => {
     const log = join(root, "j1.log");
     const of = target();
@@ -939,6 +967,28 @@ describe("two machines", () => {
     const { ended, log } = queued(mac, request(of));
     expect(await ended).toMatchObject({ job: { state: "failed", exitCode: null } });
     expect(log()).toContain("it couldn't run on phone: its disk is nearly full (1 MB free");
+  }, 30_000);
+
+  it("go on with a job while its machine is renamed, and the next one runs under the new name", async () => {
+    const go = join(root, "go");
+    const of = repository(`echo started; until [ -e '${go}' ]; do sleep 0.02; done; echo the end`);
+    const mac = await router();
+    await runner();
+    await connected(mac);
+    const first = queued(mac, request(of));
+    await until("its step to start", () => first.log().includes("started\n"));
+    await post("mac", "/v1/machines/phone/rename", { name: "pixel" });
+    // Reports, under a key it had before.
+    await Bun.sleep(200);
+    expect(mac.queue.get(first.id)?.state).toBe("running");
+    writeFileSync(go, "");
+    expect(await first.ended).toMatchObject({ job: { state: "passed", remote: { id: "phone" } } });
+    expect(first.log()).toContain("the end\n");
+    const next = queued(mac, request(of));
+    expect(await next.ended).toMatchObject({ job: { state: "passed", remote: { id: "pixel" } } });
+    expect(next.log()).toContain("towerline: on pixel, ");
+    // What ran keeps the name it ran under.
+    expect(mac.queue.get(first.id)?.remote).toMatchObject({ id: "phone" });
   }, 30_000);
 
   it("tell a job's commit and take its report over the network only from the machine that has it", async () => {

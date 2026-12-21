@@ -80,10 +80,24 @@ To have it take more jobs at once, run `towerline config set slots 2` there. Whe
 `towerline machines` lists them at any time, and so does the dashboard's Machines page:
 
 ```text
-NAME        ROLE               SYSTEM       VERSION  SLOTS   NOW
-mac (here)  router and runner  macos arm64  0.21.0   1 of 2  web › ci/e2e
-phone       runner             linux arm64  0.21.0   0 of 2  idle
+NAME        STATUS           SLOTS   NOW
+mac (here)  router           1 of 2  web › ci/e2e
+phone       connected        0 of 2  idle
+nas         needs upgrade    0 of 4  to 0.22.0
+old-mac     offline for 3 h  2       -
 ```
+
+Each one's system, processor and version are in `towerline machines --json`.
+
+## Names
+
+A machine's name is on the commits' statuses, for anyone who sees them. Until you choose one, it comes from the computer's own name, short and without your user name in it: `macbook-pro`, `thinkpad-x1`, or `android` for a phone. Towerline can't recognize every name of a person, so look at it in `towerline machines`. To change it, on the router:
+
+```sh
+towerline machines rename macbook-pro laptop
+```
+
+It works for the router itself too, and while the machine runs jobs. A job that started before keeps the old name, in its status and in the history. Names and `rename` are so since 0.22.0.
 
 ## The router's addresses
 
@@ -154,7 +168,7 @@ A job runs as the user who runs the runner's agent, and can read what that user 
 ## While a job runs
 
 - `towerline ls` on the router says which machine runs it (`on phone`), and so do `towerline status`, the dashboard and the menu bar. On the runner, it is a job of its own queue, in its slots.
-- With `--report`, its status on the commit names the machine: `passed on phone in 1 min 41 s`. Anyone who sees the commit sees that name: it is the one in `towerline machines`, which you choose with `towerline machines add <name>`.
+- With `--report`, its status on the commit names the machine: `passed on phone in 1 min 41 s`. Anyone who sees the commit sees that name: it is the one in `towerline machines`, which you choose with `towerline machines add <name>` or [`rename`](#names).
 - Its log reaches the router every 10 seconds: `towerline logs -f <job>` follows it.
 - `towerline cancel` stops it within about 10 seconds.
 - The runner's own runs come first: the router only counts the slots it has free.

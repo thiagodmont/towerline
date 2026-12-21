@@ -9,11 +9,11 @@ import {
   ownAddresses,
 } from "./address.ts";
 import { type Asking, ByName } from "./byname.ts";
-import { type Certificate, keptCertificate, newCertificate } from "./certificate.ts";
+import { type Certificate, keptCertificate, newCertificate, writeSecret } from "./certificate.ts";
 import { codeText, MOST_ADDRESSES } from "./code.ts";
 import { DEFAULT_PORT } from "./config.ts";
 import { answerFinds } from "./find.ts";
-import { Link, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide } from "./link.ts";
+import { Link, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide, routerText } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
 import type { Paths } from "./paths.ts";
@@ -34,6 +34,7 @@ export interface NetworkStatus {
 export interface NetworkConfig {
   listen?: string;
   router?: string;
+  name?: string;
 }
 
 /** What came of a push: the router that took it, or why none did (nothing when it was never to go to one). */
@@ -77,12 +78,13 @@ export interface Joining {
  */
 export class Network {
   readonly #p: Paths;
-  readonly #name: string;
+  /** This machine's name when its settings give none. */
+  readonly #ownName: string;
   readonly #about: () => About;
   readonly #say: (line: string) => void;
   readonly #options: { holdMs?: number; retryMs?: number; listenAgainMs: number };
   /** The router's jobs its runners run. */
-  readonly #work: RunnersWork & { removed(name: string): void };
+  readonly #work: RunnersWork & { removed(name: string): void; renamed(from: string, to: string): void };
   /** This machine's slots that no job uses or waits for, its router's included (`Ask.free`). */
   readonly #free: (worker: RunnerWork) => number;
   /** Takes a push of one of its runners: whether it did. */
@@ -113,7 +115,7 @@ export class Network {
     name: string;
     about: () => About;
     say: (line: string) => void;
-    work: RunnersWork & { removed(name: string): void };
+    work: RunnersWork & { removed(name: string): void; renamed(from: string, to: string): void };
     free: (worker: RunnerWork) => number;
     push: (name: string, push: Push) => boolean;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
@@ -125,7 +127,7 @@ export class Network {
   }) {
     const { paths, name, about, say, work, free, push, worker, addresses, listenAgainMs = 30_000, ...rest } = options;
     this.#p = paths;
-    this.#name = name;
+    this.#ownName = name;
     this.#about = about;
     this.#say = say;
     this.#work = work;
@@ -138,15 +140,24 @@ export class Network {
   }
 
   /** Follows these settings from now. `again`: the router's file changed, though its address may not have. */
-  async follow({ listen, router }: NetworkConfig, again = false): Promise<void> {
+  async follow({ listen, router, name }: NetworkConfig, again = false): Promise<void> {
     const before = this.#config;
-    this.#config = { ...(listen === undefined ? {} : { listen }), ...(router === undefined ? {} : { router }) };
+    this.#config = {
+      ...(listen === undefined ? {} : { listen }),
+      ...(router === undefined ? {} : { router }),
+      ...(name === undefined ? {} : { name }),
+    };
     if (before.listen !== listen) await this.#relisten();
     if (before.router !== router || again) {
       await this.#unlink();
       const kept = readRouter(this.#p.router);
       if (router !== undefined && kept?.address === router) this.#connect(kept);
     }
+  }
+
+  /** This machine's name, as its settings give it or its host does: its router may call it otherwise. */
+  get name(): string {
+    return this.#config.name ?? this.#ownName;
   }
 
   /** Connects to the router, whose jobs run here from now. */
@@ -158,6 +169,14 @@ export class Network {
       about: this.#about,
       say: this.#say,
       work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
+      renamed: (name) => {
+        try {
+          const kept = readRouter(this.#p.router);
+          if (kept?.key === router.key) writeSecret(this.#p.router, routerText({ ...kept, name }));
+        } catch (error) {
+          this.#say(`couldn't keep that name: ${(error as Error).message}`);
+        }
+      },
       ...(retryMs === undefined ? {} : { retryMs }),
     });
     this.#link = { link, worker, router };
@@ -250,7 +269,7 @@ export class Network {
         machines,
         work: this.#work,
         push: this.#push,
-        router: () => ({ name: this.#name, about: this.#about() }),
+        router: () => ({ name: this.name, about: this.#about() }),
         say: this.#say,
         strangers: this.#strangers,
         byName: this.#byName,
@@ -340,7 +359,7 @@ export class Network {
     const { router } = this.#config;
     const about = this.#about();
     const here = viewOf(
-      this.#config.router === undefined ? this.#name : (readRouter(this.#p.router)?.name ?? this.#name),
+      this.#config.router === undefined ? this.name : (readRouter(this.#p.router)?.name ?? this.name),
       roleOf(about.slots, router),
       { here: true, connected: true, seenAt: null },
       about,
@@ -366,7 +385,7 @@ export class Network {
     const { router } = this.#config;
     if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: add the other one there`);
     if (name === undefined) return;
-    if (name.toLowerCase() === this.#name.toLowerCase()) throw new Error(`\`${name}\` is this machine's own name`);
+    if (name.toLowerCase() === this.name.toLowerCase()) throw new Error(`\`${name}\` is this machine's own name`);
     this.#known().check(name);
   }
 
@@ -417,7 +436,7 @@ export class Network {
     const port = (near[0] ?? listens[0])?.port as number;
     this.#finds?.close();
     if (near.length > 0) {
-      const finds = answerFinds({ name: this.#name, port, hosts: near.map(({ host }) => host) });
+      const finds = answerFinds({ name: this.name, port, hosts: near.map(({ host }) => host) });
       const over = setInterval(() => {
         if (!this.#byName.waiting) this.#finds?.close();
       }, 1000);
@@ -430,7 +449,7 @@ export class Network {
       };
       await finds.ready;
     }
-    return port === DEFAULT_PORT ? this.#name : `${this.#name}:${port}`;
+    return port === DEFAULT_PORT ? this.name : `${this.name}:${port}`;
   }
 
   /** How the `machines add` of this `id` is. Asked again and again by the command that waits, which keeps it open. */
@@ -456,6 +475,29 @@ export class Network {
     if (known !== undefined) this.#work.removed(known.name);
     if (removed) this.#say(`${known?.name ?? name} was removed: its key opens nothing more`);
     return removed;
+  }
+
+  /**
+   * Gives a machine another name, while its jobs run too: it is known by its key. A job it ran, or runs, keeps the name
+   * it had then. Throws, saying why, when it can't. False: `from` is this machine itself, whose name is a setting of its
+   * own, and `to` can be it.
+   */
+  rename(from: string, to: string): boolean {
+    const { router } = this.#config;
+    if (router !== undefined) {
+      const its = this.#link?.link.state.router?.name ?? router;
+      throw new Error(`this machine runs jobs for ${its}, which names it: run \`towerline machines rename\` there`);
+    }
+    const isOwn = (name: string) => name.toLowerCase() === this.name.toLowerCase();
+    if (isOwn(from) && !this.#known().has(from)) {
+      this.#known().checkFree(to);
+      return false;
+    }
+    if (isOwn(to)) throw new Error(`\`${to}\` is this machine's own name`);
+    const before = this.#known().rename(from, to);
+    this.#work.renamed(before, to);
+    this.#say(`${before} is called ${to} now`);
+    return true;
   }
 
   /**

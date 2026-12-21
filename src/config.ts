@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { addressesOf, isHost } from "./address.ts";
 import { ownFolder, type Paths } from "./paths.ts";
-import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
+import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE, MACHINE_NAME } from "./routing.ts";
 
 /** The port of an address that says none. */
 export const DEFAULT_PORT = 7433;
@@ -26,6 +26,8 @@ export interface Config {
   listen?: string;
   /** The router this machine runs jobs for (`https://192.168.1.10:7433`); none when the file doesn't say. */
   router?: string;
+  /** This machine's name among the user's others; when the file doesn't say, one made from its host's (`machineName`). */
+  name?: string;
 }
 
 const DEFAULTS: Config = { slots: 1, slotsFrom: "default" };
@@ -60,7 +62,7 @@ function checked(value: unknown, p: Paths): Config {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`\`${p.config}\` is a JSON object, such as {"slots": 2}`);
   }
-  const { slots, targets, keys, listen, router, ...rest } = value as Record<string, unknown>;
+  const { slots, targets, keys, listen, router, name, ...rest } = value as Record<string, unknown>;
   const unknown = Object.keys(rest)[0];
   if (unknown !== undefined) throw new Error(`\`${p.config}\` has a setting Towerline doesn't know: \`${unknown}\``);
   if (
@@ -77,7 +79,11 @@ function checked(value: unknown, p: Paths): Config {
   if (wrong !== undefined) throw new Error(`\`${p.config}\`: ${wrong}`);
   const among = networkProblem(slots, listen, router);
   if (among !== undefined) throw new Error(`\`${p.config}\`: ${among}`);
+  if (name !== undefined && (typeof name !== "string" || !MACHINE_NAME.test(name))) {
+    throw new Error(`\`${p.config}\`: \`name\` is 1 to 32 letters, digits and \`-\``);
+  }
   const named = {
+    ...(name === undefined ? {} : { name }),
     ...(listen === undefined ? {} : { listen: listen as string }),
     ...(router === undefined ? {} : { router: router as string }),
     ...(targets === undefined ? {} : { targets: [...(targets as string[])] }),
@@ -145,6 +151,8 @@ export interface ConfigChange {
   listen?: string | null;
   /** The code `towerline machines add` makes on the router (`joining`). */
   router?: string | null;
+  /** This machine's name (`machines rename`, which says first when another has it). */
+  name?: string;
 }
 
 /** A change that can't be made, as asked: nothing was written. */

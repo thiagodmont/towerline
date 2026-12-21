@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inTailscale, onNetwork, ownAddress, tailscaleAddress } from "../src/address.ts";
@@ -22,11 +22,13 @@ import {
   machineName,
   machinesText,
   olderOf,
+  ownName,
   parseAbout,
 } from "../src/machines.ts";
 import { Network, networkText } from "../src/network.ts";
 import { machinesPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
+import { MACHINE_NAME } from "../src/routing.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { systemd } from "../src/systemd.ts";
 import { VERSION } from "../src/version.ts";
@@ -224,22 +226,80 @@ describe("the machines a router knows", () => {
     expect(heard[0]?.name).toHaveLength(200);
   });
 
-  it("are named after their host", () => {
-    expect(machineName("Anas-MacBook.local")).toBe("Anas-MacBook");
-    expect(machineName("my_box!.lan")).toBe("my-box-");
-    expect(machineName("...")).toBe("this-machine");
+  it("are named after their host, short and without their user's own name", () => {
+    const mac = { user: "asouza", system: "macos", release: "25.0.0" };
+    for (const [host, name] of [
+      ["Anas-MacBook-Pro-2.local", "macbook-pro"],
+      ["MacBook-Air-de-Ana.local", "macbook-air"],
+      ["Anas-MacBook.local", "macbook"],
+      ["Ana-Souzas-Mac-mini", "mac-mini"],
+      ["Anas-iMac", "imac"],
+      ["Anas-Mac", "mac"],
+      ["Mac", "mac"],
+      ["machine-shop", "machine-shop"],
+      ["localhost", "mac"],
+    ] as const) {
+      expect(machineName(host, mac)).toBe(name);
+    }
+    const linux = { user: "ana", system: "linux", release: "6.8.0-generic" };
+    for (const [host, name] of [
+      ["ana-ThinkPad-X1", "thinkpad-x1"],
+      ["my_box!.lan", "my-box"],
+      ["nas", "nas"],
+      ["Anas-Mac", "mac"],
+      ["ana", "linux"],
+      ["ana-2", "linux"],
+      ["...", "linux"],
+      [`${"a".repeat(31)}-b`, "a".repeat(31)],
+    ] as const) {
+      expect(machineName(host, linux)).toBe(name);
+    }
+    // One that says nothing of its user but in words they aren't called by here stays whole.
+    expect(machineName("maria-pc", { ...linux, user: "mgarcia" })).toBe("maria-pc");
+    // A user with two letters is no part of every word.
+    expect(machineName("pixel", { ...linux, user: "pi" })).toBe("pixel");
+    expect(machineName("localhost", { ...linux, release: "6.17.0-PRoot-Distro" })).toBe("android");
+    // This one's, whatever it is.
+    expect(ownName({})).toMatch(MACHINE_NAME);
+    expect(ownName({ name: "desk" })).toBe("desk");
+  });
+
+  it("take another name with the same key, unless another has it or may join with it", () => {
+    const file = join(root, "machines.json");
+    const machines = new Machines(file);
+    const { code, id } = machines.code("phone", true);
+    const key = machines.join(code, about, "x")?.key as string;
+    machines.heard("phone", { ...about, used: 1 });
+    expect(machines.rename("PHONE", "pixel")).toBe("phone");
+    expect([machines.of(key), machines.mayPush("pixel"), machines.joined(id)]).toEqual(["pixel", true, "pixel"]);
+    expect(machines.views()).toMatchObject([{ name: "pixel", connected: true, used: 1 }]);
+    expect(new Machines(file).of(key)).toBe("pixel");
+    // Only its letters' case: no other machine's.
+    machines.rename("pixel", "Pixel");
+    machines.code("nas");
+    machines.join(machines.code("mini").code, about, "x");
+    expect(() => machines.rename("pixel", "MINI")).toThrow("there is a machine called `MINI` already");
+    expect(() => machines.rename("pixel", "nas")).toThrow(
+      "a machine may still join as `nas`: `towerline machines remove nas`",
+    );
+    expect(() => machines.rename("pixel", "a b")).toThrow("1 to 32 letters, digits and `-`");
+    expect(() => machines.rename("phone", "other")).toThrow("no machine is called `phone`");
+    expect(machines.of(key)).toBe("Pixel");
+    // Its old name is free, for a machine with a key of its own.
+    expect(machines.join(machines.code("phone").code, about, "x")?.name).toBe("phone");
+    expect(machines.of(key)).toBe("Pixel");
   });
 });
 
 describe("the list of machines", () => {
   const now = 1_800_000_000_000;
-  it("says each one's role, what it runs, and what keeps it from a job", () => {
+  it("says how each one is, what it runs, and what it needs", () => {
     expect(machinesText(sample, now)).toBe(
       [
-        "NAME        ROLE               SYSTEM       VERSION  SLOTS   NOW",
-        "mac (here)  router and runner  macos arm64  0.18.0   1 of 2  web › e2e",
-        "old-mac     runner, may push   macos x64    0.18.0   2       not connected, last seen 3 h ago",
-        "phone       runner             linux arm64  0.17.0   0 of 1  idle; gets no job: upgrade it to 0.18.0",
+        "NAME        STATUS                     SLOTS   NOW",
+        "mac (here)  router                     1 of 2  web › e2e",
+        "old-mac     offline for 3 h, may push  2       -",
+        "phone       needs upgrade              0 of 1  to 0.18.0",
         "",
       ].join("\n"),
     );
@@ -256,10 +316,17 @@ describe("the list of machines", () => {
       },
       now,
     );
-    expect(others).toContain("router  macos arm64");
     expect(others).toContain("web › e2e and 1 more\n");
-    expect(others).toContain("gets no job: upgrade the router to 0.18.1-rc\n");
-    expect(others).toMatch(/new +runner +- +- +- +not connected\n/);
+    expect(others).toMatch(/phone +needs upgrade +0 of 1 +the router to 0\.18\.1-rc\n/);
+    expect(others).toMatch(/new +never connected +- +-\n/);
+    // As its runner sees it.
+    const its = [
+      { ...mac, here: false, connected: false, seenAt: now - 3 * 3600_000, used: null },
+      { ...phone, here: true, version: "0.18.0", mayPush: true },
+    ];
+    expect(machinesText({ schema: 1, machines: its }, now)).toMatch(
+      /mac +router, offline for 3 h +2 +-\nphone \(here\) +runner, may push +0 of 1 +idle\n/,
+    );
   });
 
   it("is a page of the dashboard too, with nothing of a name taken as HTML", () => {
@@ -447,7 +514,7 @@ describe("two machines", () => {
       { ...both[1], here: false, connected: true },
     ] as never);
     expect((await towerline("mac", "machines")).out).toMatch(
-      /^NAME .*\nmac \(here\) +router and runner .* idle\nphone +runner /,
+      /^NAME .*\nmac \(here\) +router .* idle\nphone +connected /,
     );
     // What it runs of its own is seen there, for as long as it runs.
     const done = join(root, "done");
@@ -736,7 +803,13 @@ describe("a runner that leaves its router", () => {
       name: "phone",
       about: () => about,
       say: () => {},
-      work: { next: async () => undefined, report: () => ({}) as never, bundle: () => undefined, removed: () => {} },
+      work: {
+        next: async () => undefined,
+        report: () => ({}) as never,
+        bundle: () => undefined,
+        removed: () => {},
+        renamed: () => {},
+      },
       free: () => 1,
       push: () => false,
       worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: () => told.promise }),
@@ -1024,11 +1097,13 @@ describe("towerline machines", () => {
       ["add", "--all"],
       ["remove", "a", "b"],
       ["remove", "--all", "a"],
+      ["rename", "a"],
+      ["rename", "a", "b", "c"],
     ]) {
       const { code, err } = await towerline("mac", "machines", ...args);
       expect({ code, err }).toEqual({
         code: 2,
-        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] | machines remove <name> | machines remove --all\n",
+        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] | machines rename <name> <new name> | machines remove <name> | machines remove --all\n",
       });
     }
     // A request that can't be read isn't one for a machine with no name.
@@ -1061,6 +1136,67 @@ describe("towerline machines", () => {
     expect(readConfig(paths(home("mac"))).listen).toBe(listen);
     // The next one finds it listening.
     expect((await towerline("mac", "machines", "add", "other")).err).toStartWith("On other, ");
+  });
+
+  it("renames one, which hears it and keeps it, and this one itself", async () => {
+    const { line } = await router();
+    const phone = machine("other");
+    await towerline("other", "config", "set", "router", line);
+    const its = async (name: string) => (await list(name)).machines.map((m) => `${m.name} ${m.connected}`);
+    const both = (...names: string[]) =>
+      until(`both to say ${names}`, async () =>
+        [await its("mac"), await its("other")].every((said) => `${said}` === `${names.map((n) => `${n} true`)}`),
+      );
+    await both("mac", "phone");
+    const rename = (...names: string[]) => towerline("mac", "machines", "rename", ...names);
+    expect(await rename("phone", "pixel")).toEqual({ code: 0, out: "", err: "✓ phone is pixel now\n" });
+    await both("mac", "pixel");
+    await until("it to be kept", () => readRouter(paths(home("other")).router)?.name === "pixel");
+    // Its agent starts again, and knows it before it hears it.
+    await phone.stop();
+    agents = agents.filter((agent) => agent !== phone);
+    machine("other");
+    expect((await its("other"))[1]).toStartWith("pixel ");
+    // This machine's own name is a setting, its machines hear it, and it goes on listening.
+    expect(await rename("mac", "desk")).toMatchObject({ code: 0, err: "✓ mac is desk now\n" });
+    expect(readConfig(paths(home("mac"))).name).toBe("desk");
+    await both("desk", "pixel");
+    for (const [from, to, why] of [
+      ["pixel", "DESK", "`DESK` is this machine's own name"],
+      ["desk", "Pixel", "there is a machine called `Pixel` already"],
+      ["desk", "a b", "a machine's name is 1 to 32 letters"],
+      ["mac", "x", "no machine is called `mac`"],
+    ] as const) {
+      const { code, err } = await rename(from, to);
+      expect(code).toBe(1);
+      expect(err).toStartWith(`towerline machines: ${why}`);
+    }
+    const there = await towerline("other", "machines", "rename", "pixel", "x");
+    expect(there.err).toBe(
+      "towerline machines: this machine runs jobs for desk, which names it: run `towerline machines rename` there\n",
+    );
+    const { socket: unix } = paths(home("mac"));
+    const path = "http://agent/v1/machines/pixel/rename";
+    expect((await fetch(path, { unix })).status).toBe(405);
+    expect((await fetch(path, { unix, method: "POST", body: "{}" })).status).toBe(400);
+  });
+
+  it("says that a new name couldn't be kept on the machine that has it", async () => {
+    const { line } = await router();
+    const said: string[] = [];
+    const errors = console.error;
+    console.error = (text: string) => void said.push(text);
+    try {
+      machine("other");
+      await towerline("other", "config", "set", "router", line);
+      await until("it to connect", async () => (await list("other")).machines[0]?.connected);
+      chmodSync(home("other"), 0o500);
+      await towerline("mac", "machines", "rename", "phone", "pixel");
+      await until("it to be said", () => said.some((text) => text.includes("couldn't keep that name")));
+    } finally {
+      chmodSync(home("other"), 0o700);
+      console.error = errors;
+    }
   });
 
   it("removes one whatever it is called", async () => {
