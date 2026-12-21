@@ -36,7 +36,7 @@ export async function joinRouter(
     if (given === undefined && person) io.err("The code `towerline machines add` made on the other machine: ");
     const word = given ?? (await sys.line()) ?? "";
     let router = word;
-    if (given !== undefined && !given.startsWith(PREFIX)) {
+    if (given !== undefined && !given.trim().startsWith(PREFIX)) {
       const named = await byName(given, p, io, sys, person, find);
       if (named === undefined) return EXIT.error;
       router = named;
@@ -96,7 +96,9 @@ async function byName(
     `It says the number was typed. Another machine could say so too, so look at the screen of ${word}.\n` +
       `Does it show "${RIGHT(asked.number)}", with this number? [y/N] `,
   );
-  if (/^\s*y(es)?\s*$/i.test((await sys.line(AHEAD_MS)) ?? "")) return asked.yes();
+  // No answer in time is no: the router waits no longer either.
+  const answer = await Promise.race([sys.line(AHEAD_MS), Bun.sleep(asked.left()).then(() => undefined)]);
+  if (/^\s*y(es)?\s*$/i.test(answer ?? "")) return asked.yes();
   await asked.no();
   io.err(
     `towerline join: nothing was joined, and nothing changed here. The code \`towerline machines add\` makes needs no number\n`,

@@ -74,6 +74,8 @@ export async function findByName(
 export interface Asked {
   /** The number to type on the router. */
   number: string;
+  /** How long it goes on, in ms. */
+  left(): number;
   /** Resolves once the router says it was typed there. Throws when it was refused, or the time is over. */
   right(): Promise<void>;
   /** A person saw it taken there: the code to join with, which is for this router alone. */
@@ -111,6 +113,7 @@ export async function askToJoin(
   const over = () => new Error("the router refused it, or 2 minutes went by: nothing was joined");
   return {
     number: numberOf({ fingerprint, asked: JSON.stringify(asked), machine: random, router: its }),
+    left: () => Math.max(0, until - now()),
     async right() {
       while (now() < until) {
         const heard = await say(`/${id}`, { random }, holdMs + 10_000).catch(() => undefined);

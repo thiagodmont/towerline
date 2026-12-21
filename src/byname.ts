@@ -135,7 +135,7 @@ export class ByName {
   }
 
   /** Takes the one place there is, while a request is read: nothing when a machine has it. */
-  place(): { free: () => void } | undefined {
+  place(): { free: () => void; mine: () => boolean } | undefined {
     const wait = this.#wait;
     if (!this.waiting || wait === undefined || wait.reading || wait.request !== undefined) return undefined;
     wait.reading = true;
@@ -143,6 +143,8 @@ export class ByName {
       free: () => {
         wait.reading = false;
       },
+      // The command that waited may have ended while it was read, and another wait since.
+      mine: () => this.waiting && this.#wait === wait,
     };
   }
 

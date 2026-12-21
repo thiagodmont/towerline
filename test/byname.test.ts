@@ -141,8 +141,14 @@ describe("a router that waits for a machine by name", () => {
     expect(by.open("add2")).toBe(true);
     const place = by.place();
     expect(by.place()).toBeUndefined();
+    expect(place?.mine()).toBe(true);
     place?.free();
     expect(by.place()).toBeDefined();
+    // One still being read as its wait ended isn't the next one's.
+    by.close();
+    expect(place?.mine()).toBe(false);
+    by.open("add3");
+    expect(place?.mine()).toBe(false);
   });
 });
 
@@ -290,7 +296,7 @@ describe("two machines by name", () => {
     expect(typeof code).toBe("object");
     const third = person("third");
     await agent("third");
-    expect(await joinRouter([mac.said.out.trim().split(" ").at(-1) as string], third.io, third.sys)).toBe(1);
+    expect(await joinRouter([(" " + mac.said.out.trim().split(" ").at(-1)) as string], third.io, third.sys)).toBe(1);
     expect(third.said.err).toContain("it works once, for 15 minutes");
   }, 20_000);
 
@@ -476,6 +482,7 @@ describe("two machines by name", () => {
     await server.stop(true);
     await expect(asks()).rejects.toThrow(`can't reach the router at https://127.0.0.1:${port}: `);
     // Away for a moment, then there; and away for good.
+    expect(asked.left()).toBe(ASK_MS);
     const back = asked.right();
     await Bun.sleep(50);
     answer = { state: "right" };

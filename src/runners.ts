@@ -109,7 +109,7 @@ export function serveRunners(options: {
       const { seal } = it.body;
       if (typeof seal !== "string" || !NONCE.test(seal)) return no(400, "`seal` is a hash, in hex");
       place.free();
-      const asked = byName.ask(it.text, seal, it.name, it.about, address);
+      const asked = place.mine() ? byName.ask(it.text, seal, it.name, it.about, address) : undefined;
       // The one that waited is gone.
       if (asked === undefined) return refused(404, "no such path");
       say(`${it.name} asks to join by name, from ${printable(address)}: ${it.about.system} ${it.about.arch}`);
