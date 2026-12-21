@@ -1,6 +1,6 @@
 ---
-title: Watch a branch
-description: Have the Towerline agent check a branch such as main on the code host and run a set of jobs for each new commit there, merges included.
+title: Watch branches
+description: Have the Towerline agent check branches on the code host and run a set of jobs for each new commit there. Merges into main, or every push, with no git hook.
 ---
 
 A merge happens on the code host, where no git hook on your machine sees it. `watch:` has the agent check a branch and run a set of jobs for each new commit there (since 0.11.0).
@@ -53,7 +53,7 @@ watch main: its new commits run the set pre-push (while the agent runs)
 
 ## What the agent does
 
-Every 2 minutes, and as it starts, the agent asks the repository's `origin` for each watched branch's head (`git ls-remote`, with your own git access, so any code host works).
+Every 30 seconds, and as it starts, the agent asks the repository's `origin` for the watched branches' heads (`git ls-remote`, with your own git access, so any code host works).
 
 When the head is a commit it hasn't seen, and no job here ran that commit (a push from this machine already queued its own), the agent:
 
@@ -74,6 +74,29 @@ The agent sees the branch's head, not every commit that came. After your laptop 
 ## The first head is kept, not run
 
 The agent checks what changes once it watches, not what was there before. The first head it sees of a branch is kept, not run. It keeps the heads it saw in `watched.json` in Towerline's folder, so a restart starts from there. A head it couldn't queue (no agent to take it, a fetch that failed) is tried again on the next look.
+
+## Every branch, with no hook
+
+With a pattern, the agent runs CI for every push, as a hosted CI does, and you need no pre-push hook (since 0.23.0):
+
+```yaml title=".towerline/towerline.yml"
+watch:
+  main: ci
+  "*": ci # every other branch
+  "dependabot/*": false # but not these
+```
+
+- **A `*`** stands for any characters, `/` too, once per name. Quote it, since YAML gives a bare `*` another meaning.
+- **Which entry counts:** the branch's own name, or else the pattern with the most other characters.
+- **`false`** leaves branches out. Bots such as Dependabot push branches to the repository itself, and `"*"` would run their updates on your machine.
+- **New branches** run from their first commit. The branches already there when you add the pattern run from their next one, and a new branch with no commit of its own runs nothing yet.
+- **Any push counts,** from any machine or tool. A push from here that a hook already queued isn't run twice.
+
+<Callout type="warn">
+With `"*"`, whoever can push to the repository can run code on your machine. Forks can't: only the repository's own branches are watched.
+</Callout>
+
+Run the set in the background once, as above, so the agent knows the repository, and keep the agent running with `towerline agent install`.
 
 ## Limits
 

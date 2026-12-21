@@ -733,12 +733,20 @@ sets:
   it("runs each of its jobs in order, those several need once, and lists the sets", async () => {
     agent = startAgent({ dir: home });
     workflow(CI);
-    settings(`${SETS}watch:\n  main: pre-push\n`);
+    settings(`${SETS}watch:\n  main: pre-push\n  "*": pre-push\n  "bot/*": false\n`);
     const { sys } = machine();
     const listed = await towerline(sys, "jobs");
     expect(listed.out).toContain("set pre-push: ci/changes, ci/test, checks/lint\n");
     expect(listed.out).toContain("watch main: its new commits run the set pre-push (while the agent runs)\n");
-    expect(JSON.parse((await towerline(sys, "jobs", "--json")).out).watch).toEqual({ main: "pre-push" });
+    expect(listed.out).toContain(
+      "watch *: new commits of the branches it matches run the set pre-push (while the agent runs)\n",
+    );
+    expect(listed.out).toContain("watch bot/*: not watched\n");
+    expect(JSON.parse((await towerline(sys, "jobs", "--json")).out).watch).toEqual({
+      main: "pre-push",
+      "*": "pre-push",
+      "bot/*": false,
+    });
     expect(JSON.parse((await towerline(sys, "jobs", "--json")).out).sets).toEqual({
       "pre-push": ["ci/changes", "ci/test", "checks/lint"],
       mixed: ["ci/broken", "checks/lint", "ci/test"],

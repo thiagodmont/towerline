@@ -4,6 +4,11 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **CI on every push, with no hook.** `watch:` takes patterns: with `"*": ci`, the agent runs the set `ci` for each new
+  commit on any branch of the repository, a new branch's first too, whichever machine pushed it, and the results show on
+  the pull request. `"dependabot/*": false` leaves branches out. Only the repository's own branches run, never a fork's;
+  whoever can push to it can then run code on your machine. An older Towerline refuses settings with a pattern.
+- **Watched branches are looked at every 30 seconds**, not 2 minutes: a merge into `main` starts its jobs sooner.
 - **Limit a machine to some projects.** `towerline machines limit phone web` has it run only that project's jobs, and it is
   never sent the code of another; `--off` lets it run every project again, and `machines add --only web` limits it before
   its first job. A project is known by its repository's address, not its folder's name. `towerline machines` says what each

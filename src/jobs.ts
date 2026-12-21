@@ -49,7 +49,15 @@ import {
   type Stopped,
 } from "./run.ts";
 import { serviceOf, starter } from "./service.ts";
-import { commitFiles, NO_SETTINGS, readSettings, SETTINGS_FILE, type Settings, treeFiles } from "./settings.ts";
+import {
+  commitFiles,
+  isPattern,
+  NO_SETTINGS,
+  readSettings,
+  SETTINGS_FILE,
+  type Settings,
+  treeFiles,
+} from "./settings.ts";
 import type { JobResult, StepsSpec } from "./steps.ts";
 import type { StopSignal, System } from "./system.ts";
 import { cloudTargetKind } from "./targets.ts";
@@ -263,7 +271,11 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
     listJobs(found, io, runsJobsHere(known));
     for (const [name, keys] of Object.entries(sets)) io.out(`set ${name}: ${keys.join(", ")}\n`);
     for (const [branch, set] of Object.entries(watch)) {
-      io.out(`watch ${branch}: its new commits run the set ${set} (while the agent runs)\n`);
+      io.out(
+        set === false
+          ? `watch ${branch}: not watched\n`
+          : `watch ${branch}: ${isPattern(branch) ? "new commits of the branches it matches" : "its new commits"} run the set ${set} (while the agent runs)\n`,
+      );
     }
     for (const [name, most] of Object.entries(maxJobs)) {
       io.out(`target ${name}: at most ${most} of its jobs at once\n`);

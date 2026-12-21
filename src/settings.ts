@@ -98,10 +98,11 @@ export interface Settings {
   /** The dispatcher's file in `.github/workflows` (`dispatcher:`): what GitHub's machines run a job with. */
   dispatcher?: string;
   /**
-   * The branches of the repository's `origin` the agent watches (`watch:`), each with the set it runs for a new commit
-   * there that no job here ran: a merge on the code host, a push from elsewhere (docs/PLAN.md › Watched branches).
+   * The branches of the repository's `origin` the agent watches (`watch:`), by name or by pattern (`*`, `release/*`),
+   * each with the set it runs for a new commit there that no job here ran: a merge on the code host, a push no hook
+   * queued; or `false`, not watched (docs/PLAN.md › Watched branches).
    */
-  watch?: Record<string, string>;
+  watch?: Record<string, string | false>;
 }
 
 /** A project's settings when it has none. */
@@ -154,24 +155,49 @@ export function readSettings(root: string, files: Files = treeFiles(root)): Sett
   };
 }
 
-/** `watch:` as the settings give it: a branch's name to a set's of `sets:`, checked; or what is wrong. */
+/**
+ * What `watch:` says of a branch: its own name's entry, else the pattern's that has the most characters besides its
+ * `*` (the first of equals), which stands for any characters, `/` too, as in git's refspecs. Nothing when none is it.
+ */
+export function watchedBy(
+  watch: Readonly<Record<string, string | false>>,
+  branch: string,
+): { name: string; set: string | false } | undefined {
+  if (Object.hasOwn(watch, branch)) return { name: branch, set: watch[branch] as string | false };
+  let best: { name: string; set: string | false } | undefined;
+  for (const [name, set] of Object.entries(watch)) {
+    if (!isPattern(name) || (best !== undefined && name.length <= best.name.length)) continue;
+    const [start, end] = name.split("*") as [string, string];
+    if (branch.length >= start.length + end.length && branch.startsWith(start) && branch.endsWith(end))
+      best = { name, set };
+  }
+  return best;
+}
+
+/** Whether a name of `watch:` is a pattern: no branch's name has a `*`. */
+export function isPattern(name: string): boolean {
+  return name.includes("*");
+}
+
+/** `watch:` as the settings give it: a branch's name or pattern to a set's of `sets:` or `false`, checked; or what is wrong. */
 function parseWatch(
   watch: unknown,
   sets: Readonly<Record<string, readonly string[]>>,
-): Record<string, string> | string {
+): Record<string, string | false> | string {
   if (watch === undefined || watch === null) return {};
   if (typeof watch !== "object" || Array.isArray(watch)) {
     return "`watch:` maps a branch (`main`) to the set its new commits run (`pre-push`)";
   }
-  const watched: [string, string][] = [];
+  const watched: [string, string | false][] = [];
   for (const [branch, set] of Object.entries(watch)) {
-    if (!BRANCH.test(branch)) return `\`watch: ${branch}\`: not a branch's name`;
-    if (typeof set !== "string" || !Object.hasOwn(sets, set)) {
+    if (branch.split("*").length > 2) return `\`watch: ${branch}\`: a pattern has one \`*\``;
+    if (!BRANCH.test(branch.replace("*", "x"))) return `\`watch: ${branch}\`: not a branch's name`;
+    if (set !== false && (typeof set !== "string" || !Object.hasOwn(sets, set))) {
       return `\`watch: ${branch}\`: names a set of \`sets:\` (${
         Object.keys(sets)
           .map((s) => `\`${s}\``)
           .join(", ") || "none"
-      })`;
+      }), or is \`false\` (not watched)`;
     }
     watched.push([branch, set]);
   }

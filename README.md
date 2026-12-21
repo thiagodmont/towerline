@@ -76,6 +76,9 @@ Put `towerline run --` in front of a git hook's or a coding agent's heavy comman
    done
    ```
 
+   Or with no hook: `watch: { "*": pre-push }` in `towerline.yml` has the agent find each push by itself
+   ([Watch branches](https://towerline.dev/docs/guides/watched-branches)).
+
 3. Push. Each check runs in a checkout of the commit when it has a slot, and posts `towerline/<name>` on the pull
    request beside CI's.
 

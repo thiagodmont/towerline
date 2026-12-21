@@ -15,7 +15,7 @@ The file never holds steps, `needs`, a matrix or expressions: those stay in the 
     jobs: { type: "mapping", description: "Settings for one job, keyed <workflow>/<job>. A key with run: is a one-command job." },
     sets: { type: "mapping", description: "Named lists of jobs run together: towerline run --set <name>. Since 0.8.0." },
     targets: { type: "mapping", description: "Per target other than local, the project's settings: max_jobs. Since 0.12.0." },
-    watch: { type: "mapping", description: "Branches of origin the agent checks, each with the set a new commit there runs. Since 0.11.0." },
+    watch: { type: "mapping", description: "Branches of origin the agent checks, by name or pattern, each with the set a new commit there runs. Since 0.11.0." },
     actions: { type: "mapping", description: "The project's own action table: an action's name, then skip or tool <program>. Since 0.8.0." },
     pull_requests: { type: '"forks" | "all"', description: "Which pull requests GitHub's machines run the jobs of, when the dispatcher has the pull_request trigger. Since 0.9.0.", default: '"forks"' },
     dispatcher: { type: "string", description: "The dispatcher's file name in .github/workflows, when it isn't towerline.yml. Since 0.9.0.", default: '"towerline.yml"' },
@@ -125,11 +125,11 @@ The target names are `github`, `instabox`, `boat`, and `machine` (your other mac
 
 ## watch
 
-A branch of the repository's `origin` maps to a set of `sets:`. While the agent runs, it checks the branch every 2 minutes; a new head that no job here ran runs that set for it, as the pre-push hook's run would (`--detach --report --replace`). See [Watched branches](/docs/guides/watched-branches).
+A branch of the repository's `origin`, or a pattern such as `"*"` or `release/*` (since 0.23.0), maps to a set of `sets:`. While the agent runs, it checks the branches every 30 seconds; a new head that no job here ran runs that set for it, as the pre-push hook's run would (`--detach --report --replace`). See [Watched branches](/docs/guides/watched-branches).
 
 <TypeTable
   type={{
-    "<branch>": { type: "string", description: "The name of a set in sets:. The branch is a valid git branch name (letters, digits, _, -, . and /).", required: true },
+    "<branch>": { type: "string | false", description: "The name of a set in sets:, or false: not watched (since 0.23.0). The branch is a valid git branch name (letters, digits, _, -, . and /), with at most one *, which stands for any characters. A branch's own name wins, then the pattern with the most other characters.", required: true },
   }}
 />
 
@@ -166,7 +166,7 @@ Towerline reads the file before it queues anything. An error names the key, and 
 - A job key that isn't `<workflow>/<job>`.
 - A set's name with other characters, an empty set, a set listing a job twice or a name that isn't `<workflow>/<job>`.
 - `targets: local`, or a target Towerline doesn't have.
-- `watch:` with a name that isn't a branch, or naming no set of `sets:`.
+- `watch:` with a name that isn't a branch or a pattern with one `*`, or a value that is no set of `sets:` nor `false`.
 - `actions:` with a value other than `skip` or `tool <program>`.
 - `pull_requests` other than `forks` or `all`; `dispatcher` not a `.yml` or `.yaml` file name.
 
@@ -213,7 +213,7 @@ sets:
 targets:
   github: { max_jobs: 10 }
 
-# A new commit on origin's main runs the set pre-push.
+# A new commit on origin's main runs the set pre-push. `"*": pre-push` would run it on every other branch too.
 watch:
   main: pre-push
 
