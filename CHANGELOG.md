@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.23.0
+
+You say which projects each of your machines may run, and the code of the others is never sent to it.
 
 - **Limit a machine to some projects.** `towerline machines limit phone web` has it run only that project's jobs, and it is
   never sent the code of another; `--off` lets it run every project again, and `machines add --only web` limits it before
