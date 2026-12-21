@@ -684,7 +684,7 @@ interface Context {
 export const KEEP_MS = 60 * 24 * 3600_000;
 const PRUNE_EVERY_MS = 24 * 3600_000;
 
-const JOINED = /^\/v1\/machines\/joined\/([^/]+)$/;
+const JOINED = /^\/v1\/joins\/([^/]+)$/;
 const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;

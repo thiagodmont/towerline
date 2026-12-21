@@ -965,6 +965,41 @@ describe("towerline machines", () => {
     expect((await towerline("mac", "machines", "add", "other")).err).toStartWith("On other, ");
   });
 
+  it("removes one whatever it is called", async () => {
+    await router();
+    for (const name of ["joined", "remove", "machines"]) {
+      await joinWith(await added(name));
+      const { code, err } = await towerline("mac", "machines", "remove", name);
+      expect({ code, err }).toEqual({ code: 0, err: `towerline machines: ${name} may connect no more\n` });
+    }
+    expect((await list("mac")).machines).toHaveLength(1);
+  });
+
+  it("asks for a restart of an agent from before codes", async () => {
+    const p = paths(home("mac"));
+    mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+    const { version, ...info } = { api: 1, version: "0.21.0", pid: process.pid, slots: 1, leaving: null };
+    const before = Bun.serve({
+      unix: p.socket,
+      fetch: async (req) => {
+        if (!req.url.endsWith("/v1/machines")) return Response.json({ ...info, version });
+        const { name } = (await req.json()) as { name?: string };
+        return name === undefined
+          ? Response.json({ error: "`name` is a string" }, { status: 400 })
+          : Response.json({ line: "https://…", until: 0, version });
+      },
+    });
+    try {
+      for (const args of [[], ["phone"]]) {
+        const { code, out, err } = await towerline("mac", "machines", "add", ...args);
+        expect({ code, out }).toEqual({ code: 1, out: "" });
+        expect(err).toBe("towerline machines: the agent is from before this: `towerline agent restart`\n");
+      }
+    } finally {
+      await before.stop(true);
+    }
+  });
+
   it("listens no more than before when one can't be added", async () => {
     const taken = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     let address: string | undefined;

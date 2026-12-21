@@ -471,8 +471,10 @@ export async function machines(
           : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
     const res = await client.request(method, path, body, AbortSignal.timeout(10_000));
     const said = (await res.json()) as MachinesView & Added & { removed: string[]; error?: string };
-    if (!res.ok) {
-      const old = res.status === 404 && said.error?.startsWith("no such endpoint");
+    // One from before codes answers with a line, or has no such path, or wants a name.
+    const before = what === "add" && said.code === undefined && (res.ok || (res.status === 400 && name === undefined));
+    if (!res.ok || before) {
+      const old = before || (res.status === 404 && said.error?.startsWith("no such endpoint"));
       throw new Error(
         old
           ? "the agent is from before this: `towerline agent restart`"
@@ -549,7 +551,7 @@ async function joins(
   io.err(`\nWaiting for ${asked ?? "it"}… (Ctrl-C stops waiting; the code stays good)\n`);
   for (let seen = 0; ; await Bun.sleep(pollMs)) {
     // The name first: a machine that joined is in a list asked for after.
-    const [name, view] = await get<{ name: string | null }>(`/v1/machines/joined/${id}`)
+    const [name, view] = await get<{ name: string | null }>(`/v1/joins/${id}`)
       .then(async (joined) => [joined.name, await get<MachinesView>("/v1/machines")] as const)
       .catch(() => {
         const its = `If ${asked ?? "it"} hadn't joined yet, its code is no longer good: add it again`;
