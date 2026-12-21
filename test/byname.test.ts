@@ -5,15 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { askToJoin, findByName, parseName } from "../src/ask.ts";
-import { ASK_MS, ByName, MOST_ASKS, nonce, numberOf, sealOf } from "../src/byname.ts";
+import { ASK_MS, ByName, MOST_ASKS, nonce, numberOf, sealOf, spaced } from "../src/byname.ts";
 import { fingerprintOf, keptCertificate, makeCertificate } from "../src/certificate.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
-import { codeText, parseCode } from "../src/code.ts";
+import { type Code, codeText, parseCode } from "../src/code.ts";
 import { machines } from "../src/commands.ts";
-import { answerFinds, beside, findRouters } from "../src/find.ts";
+import { answerFinds, beside, findRouters, MOST_FOUND } from "../src/find.ts";
 import { joinRouter } from "../src/join.ts";
-import { reach, readRouter } from "../src/link.ts";
+import { join as joinWith, reach, readRouter } from "../src/link.ts";
 import type { About, MachinesView } from "../src/machines.ts";
 import { paths } from "../src/paths.ts";
 import { RUNNER_API } from "../src/runners.ts";
@@ -267,8 +267,11 @@ describe("two machines by name", () => {
     // Nothing is there yet, on either.
     expect(existsSync(home("phone"))).toBe(false);
     mac.type(number);
-    await until("the other question", () => phone.said.err.includes('Does it show "✓ That is its number"? [y/N] '));
-    expect(mac.said.err).toContain("✓ That is its number. Now say yes on ");
+    // Both name the number: a `✓` left on the screen from before is of another.
+    await until("the other question", () =>
+      phone.said.err.includes(`Does it show "✓ ${number} is its number", with this number? [y/N] `),
+    );
+    expect(mac.said.err).toContain(`✓ ${number} is its number. Now say yes on `);
     expect(((await get("/v1/machines")) as MachinesView).machines).toHaveLength(1);
     expect(existsSync(home("phone"))).toBe(false);
     await agent("phone");
@@ -277,7 +280,8 @@ describe("two machines by name", () => {
     expect(phone.said.out).toMatch(/^✓ Joined mac as \S+, over your network\n$/);
     expect(await added).toBe(0);
     expect(mac.said.err).toContain(" is connected: ");
-    expect(mac.said.err).not.toContain("any more");
+    expect(mac.said.err).toContain(" said yes: it is joining. The code above opens nothing any more\n");
+    expect(mac.said.err).not.toContain("No machine may join by name");
     expect(mac.said.err).not.toContain("asks no more");
     // The code it printed is used by this one.
     const code = parseCode(mac.said.out.trim().split(" ").at(-1) as string);
@@ -348,7 +352,7 @@ describe("two machines by name", () => {
     await until("the next question", () => questions() === 2);
     mac.type(second.number);
     await right;
-    expect(mac.said.err).toContain("✓ That is its number. Now say yes on two\n");
+    expect(mac.said.err).toContain(`✓ ${spaced(second.number)} is its number. Now say yes on two\n`);
     // Its yes, and then nothing.
     const code = parseCode(await second.yes());
     expect(code).toMatchObject({ addresses: [`127.0.0.1:${port}`] });
@@ -532,11 +536,24 @@ describe("two machines by name", () => {
       expect((await client("mac").request("POST", `/v1/joins/${id}`, wrong)).status).toBe(400);
     }
     expect((await client("mac").request("DELETE", `/v1/joins/${id}`)).status).toBe(405);
+    // Where it listens changed: it waits for none, and is found nowhere.
+    const another = `127.0.0.1:${port + 1 > 65_535 ? port - 1 : port + 1}`;
+    await post("/v1/config", { listen: another });
+    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: false });
+    expect(await find("mac", port)).toEqual([]);
+    await post("/v1/config", { listen: `127.0.0.1:${port}` });
+    // Nor once one joined with the code.
+    const used = (await post("/v1/machines", { waits: true })) as { id: string; code: string };
+    expect(await get(`/v1/joins/${used.id}`)).toEqual({ name: null, open: true });
+    await joinWith(parseCode(used.code) as Code, about, "phone");
+    expect(await get(`/v1/joins/${used.id}`)).toEqual({ name: "phone", open: false });
+    const { id: next } = (await post("/v1/machines", { waits: true })) as { id: string };
+    expect(await get(`/v1/joins/${next}`)).toEqual({ name: null, open: true });
     // Every machine removed: it waits for none.
     await post("/v1/machines/remove", undefined);
     const { cert: now } = keptCertificate(paths(home("mac")).certificate);
     expect(now).not.toBe(cert);
-    expect((await get(`/v1/joins/${id}`)) as object).toEqual({ name: null, open: false });
+    expect((await get(`/v1/joins/${next}`)) as object).toEqual({ name: null, open: false });
     await expect(reach([`https://127.0.0.1:${port}`], fingerprint)).rejects.toThrow();
   }, 20_000);
 
@@ -595,6 +612,13 @@ describe("two machines by name", () => {
       }
     });
     expect(await findRouters("mac", port, { to: "127.0.0.1", waitMs: 100 })).toEqual(["127.0.0.1:81"]);
+    // Any number of answers is a few addresses.
+    free.removeAllListeners("message");
+    free.on("message", (bytes, from) => {
+      const id = bytes.toString().split("\n")[1];
+      for (let i = 1; i <= 50; i++) free.send(`${id}\n${i}`, from.port, from.address);
+    });
+    expect(await findRouters("mac", port, { to: "127.0.0.1", waitMs: 100 })).toHaveLength(MOST_FOUND);
     // A port that is taken: it answers no one, and says no more of it.
     const taken = answerFinds({ name: "mac", port, hosts: ["127.0.0.1"] });
     await taken.ready;

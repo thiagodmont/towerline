@@ -934,8 +934,9 @@ answers do (decided by the user on 2026-12-21: the new machine's number is typed
    its part to make them the same: one ask has one chance in a million.
 4. The person types the number the new machine shows on the router, which never shows its own, nor says it to anyone. A
    wrong one may be typed again: it tells nothing to the machine that asks.
-5. **Then a yes on the new machine, default no**, once the router's screen shows `✓`. The number convinces the router
-   alone: a false one could answer that it was typed. Nothing is written or started there before that yes.
+5. **Then a yes on the new machine, default no**, once the router's screen shows `✓` and that number. The number convinces
+   the router alone: a false one could answer that it was typed. The `✓` names the number, since one from an earlier try
+   may still be on that screen (found by the security review on 2026-12-21). What was typed before the question isn't an answer. Nothing is written or started there before that yes.
 6. The router then makes the code of that `machines add` anew and hands it over, and the machine joins with it as with any.
    The one printed ends. The machine takes it only when it is for the certificate whose number was compared.
 
@@ -943,8 +944,9 @@ answers do (decided by the user on 2026-12-21: the new machine's number is typed
   again until its number is another's has 3 chances in a million. A stranger can use them up; the code still works.
 - **To be found by its name, the router listens for a question on every network** (UDP, on its port), since a system gives
   a broadcast to no other socket. It is there only while it waits, answers only a machine on the network of its own home
-  address, only for its name, and only with its port. (Tried: an Android phone finds a Mac so, and not by multicast.)
-- **A code that lost its beginning is never looked up** as a name: whoever answers for names would be told its secret.
+  address, only for its name, and only with its port, and it closes when `listen` changes. (Tried: an Android phone finds a Mac so, and not by multicast.)
+- **A code that lost its beginning isn't looked up** as a name, when it is longer than one (32 letters); a shorter end of
+  one has none of its secret, which comes first in it.
 
 #### What protects it
 

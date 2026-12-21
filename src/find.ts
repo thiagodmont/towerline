@@ -54,18 +54,27 @@ export function answerFinds(options: {
     if (open) socket.close();
     open = false;
   };
+  // Only what keeps it from listening ends it: an answer that can't be sent is one less.
+  let bound = false;
   socket.on("error", () => {
-    close();
+    if (!bound) close();
     ready.resolve();
   });
   socket.on("message", (bytes: Buffer, from: RemoteInfo) => {
     const [word, id, asked] = bytes.length > MOST_BYTES ? [] : bytes.toString("latin1").split("\n");
     if (word !== WORD || !/^[0-9a-f]{32}$/.test(id ?? "") || asked?.toLowerCase() !== name.toLowerCase()) return;
-    if (open && beside(from.address, hosts, interfaces())) socket.send(`${id}\n${port}`, from.port, from.address);
+    if (!open || from.port === 0 || !beside(from.address, hosts, interfaces())) return;
+    socket.send(`${id}\n${port}`, from.port, from.address, () => {});
   });
-  socket.bind(port, "0.0.0.0", () => ready.resolve());
+  socket.bind(port, "0.0.0.0", () => {
+    bound = true;
+    ready.resolve();
+  });
   return { ready: ready.promise, close };
 }
+
+/** How many answers are taken: anyone may send any number, and each is an address to try. */
+export const MOST_FOUND = 4;
 
 /** The addresses of the routers on this network that say they are called `name`. `to`: whom it asks. */
 export function findRouters(
@@ -89,7 +98,9 @@ export function findRouters(
     socket.on("error", end);
     socket.on("message", (bytes: Buffer, from: RemoteInfo) => {
       const [, its, at] = /^([0-9a-f]{32})\n([0-9]{1,5})$/.exec(bytes.toString("latin1")) ?? [];
-      if (its === id && Number(at) >= 1 && Number(at) <= 65_535) found.add(`${from.address}:${Number(at)}`);
+      if (its === id && Number(at) >= 1 && Number(at) <= 65_535 && found.size < MOST_FOUND) {
+        found.add(`${from.address}:${Number(at)}`);
+      }
     });
     socket.bind(0, () => {
       socket.setBroadcast(true);

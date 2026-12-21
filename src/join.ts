@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { hostPort, inTailscale } from "./address.ts";
 import { askToJoin, findByName, parseName } from "./ask.ts";
+import { RIGHT, spaced } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { PREFIX, parseCode } from "./code.ts";
@@ -62,6 +63,9 @@ export async function joinRouter(
   }
 }
 
+/** What was typed before a question can't be an answer to it, nor is what comes sooner than it can be read. */
+const AHEAD_MS = 300;
+
 /**
  * The code of the router called `word`, which a person let this machine have: its number typed there, and a yes here,
  * since whoever answers to that name could say that it was. Nothing when they said no.
@@ -82,7 +86,7 @@ async function byName(
   const { config } = changeConfig(p, { router: "https://router:1" });
   const found = await findByName(name, find);
   const asked = await askToJoin(found, machineName(hostname()), aboutNow({ slots: config.slots }));
-  const number = `${asked.number.slice(0, 3)} ${asked.number.slice(3)}`;
+  const number = spaced(asked.number);
   io.err(
     `${word} answers at ${hostPort(found.address.slice("https://".length)).host}. The machine you join decides what runs here, as your user.\n\n` +
       `  Type this number on ${word}: ${number}\n\nWaiting for ${word}… (2 minutes; Ctrl-C stops)\n`,
@@ -90,9 +94,9 @@ async function byName(
   await asked.right();
   io.err(
     `It says the number was typed. Another machine could say so too, so look at the screen of ${word}.\n` +
-      `Does it show "✓ That is its number"? [y/N] `,
+      `Does it show "${RIGHT(asked.number)}", with this number? [y/N] `,
   );
-  if (/^\s*y(es)?\s*$/i.test((await sys.line()) ?? "")) return asked.yes();
+  if (/^\s*y(es)?\s*$/i.test((await sys.line(AHEAD_MS)) ?? "")) return asked.yes();
   await asked.no();
   io.err(
     `towerline join: nothing was joined, and nothing changed here. The code \`towerline machines add\` makes needs no number\n`,

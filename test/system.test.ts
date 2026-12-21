@@ -247,6 +247,15 @@ describe("what is typed", () => {
     const typed = new PassThrough();
     typed.write("tl_one\nmore\n");
     expect(await lineOf(typed)).toBe("tl_one");
+    // What was there before the question, and what came too soon after it, is no answer to it.
+    const ahead = new PassThrough();
+    ahead.write("y\n");
+    const answer = lineOf(ahead, 100);
+    await Bun.sleep(20);
+    ahead.write("y\n");
+    await Bun.sleep(150);
+    ahead.write("n\n");
+    expect(await answer).toBe("n");
     const ended = new PassThrough();
     ended.end();
     expect(await lineOf(ended)).toBeUndefined();

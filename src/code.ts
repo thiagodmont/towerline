@@ -58,8 +58,9 @@ function readAddresses(bytes: Uint8Array): string[] | undefined {
 export function codeText({ addresses, fingerprint, secret }: Code): string {
   const body = Buffer.concat([
     Buffer.from([FORMAT]),
-    Buffer.from(fingerprint, "hex"),
+    // First, so that the end of a code, given alone and taken for a name, has none of it.
     Buffer.from(secret, "hex"),
+    Buffer.from(fingerprint, "hex"),
     Buffer.from(addresses.flatMap(addressBytes)),
   ]);
   let rest = BigInt(`0x${Buffer.concat([body, check(body)]).toString("hex")}`);
@@ -94,7 +95,7 @@ export function parseCode(text: string): Code | string {
   }
   return {
     addresses,
-    fingerprint: body.subarray(1, 33).toString("hex"),
-    secret: body.subarray(33, 49).toString("hex"),
+    fingerprint: body.subarray(17, 49).toString("hex"),
+    secret: body.subarray(1, 17).toString("hex"),
   };
 }

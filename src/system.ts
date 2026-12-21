@@ -40,8 +40,8 @@ export interface System {
   ): Child;
   /** Whether this process's `output`, or its input, is a terminal. */
   terminal(stream: Output | "stdin"): boolean;
-  /** The next line of this process's input; nothing when it ends without one. */
-  line(): Promise<string | undefined>;
+  /** The next line of this process's input, but for those there within `aheadMs`; nothing when it ends without one. */
+  line(aheadMs?: number): Promise<string | undefined>;
   /** Where others may reach this machine (`ownAddresses`). */
   addresses(): Promise<string[]>;
   /** Every process now, for measuring a command (`Sampler`): none when the system can't say. */
@@ -165,13 +165,15 @@ export async function notify(
   }
 }
 
-/** The next line of `input`; nothing when it ends without one. */
-export function lineOf(input: NodeJS.ReadableStream = process.stdin): Promise<string | undefined> {
+/** The next line of `input` that comes after `aheadMs`; nothing when it ends without one. */
+export function lineOf(input: NodeJS.ReadableStream, aheadMs = 0): Promise<string | undefined> {
   // Ended before: it says so no more.
   if ("readableEnded" in input && input.readableEnded) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     const lines = createInterface({ input, terminal: false });
-    lines.once("line", (line) => {
+    const since = Date.now();
+    lines.on("line", (line) => {
+      if (Date.now() - since < aheadMs) return;
       resolve(line);
       lines.close();
     });
@@ -241,7 +243,7 @@ export function realSystem(): System {
       };
     },
     terminal: (stream) => isatty(stream === "stdin" ? 0 : FD[stream]),
-    line: lineOf,
+    line: (aheadMs) => lineOf(process.stdin, aheadMs),
     addresses: () => ownAddresses(),
     processes: () => readProcs(),
     cores: cpus().length,

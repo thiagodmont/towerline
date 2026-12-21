@@ -1,6 +1,6 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { inWords } from "./address.ts";
-import type { Asking } from "./byname.ts";
+import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { HISTORY_STATES, historyText, historyView, parseStretch, readSince, statsText, statsView } from "./history.ts";
@@ -628,7 +628,7 @@ function byNumber(
       const number = line.trim() === "" ? null : line;
       const right = await typed(its.n, number).catch(() => null);
       if (right === true) {
-        io.err(`✓ That is its number. Now say yes on ${its.name}\n`);
+        io.err(`${RIGHT(line.replace(/\s/g, ""))}. Now say yes on ${its.name}\n`);
         break;
       }
       if (number === null) {
@@ -646,8 +646,12 @@ function byNumber(
   return (joining) => {
     // Its person said yes there: it joins now, and none asks after it.
     if (joining.taken) {
+      if (taken === undefined) {
+        const who = asking?.name ?? "The machine";
+        io.err(`${who} said yes: it is joining. The code above opens nothing any more\n`);
+        taken = now();
+      }
       asking = undefined;
-      taken ??= now();
       if (joining.name === null && now() - taken > TAKEN_MS) {
         throw new Error("a yes was said there, but the machine didn't join: `towerline machines add` again");
       }

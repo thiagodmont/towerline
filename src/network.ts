@@ -292,6 +292,8 @@ export class Network {
 
   async #unlisten(): Promise<void> {
     this.#turn++;
+    this.#byName.close();
+    this.#finds?.close();
     for (const { again } of this.#failed.values()) clearTimeout(again);
     this.#failed.clear();
     const servers = [...this.#servers.values()];
@@ -434,7 +436,10 @@ export class Network {
   /** How the `machines add` of this `id` is. Asked again and again by the command that waits, which keeps it open. */
   joining(id: string): Joining {
     const name = this.#known().joined(id) ?? null;
-    return { name, ...(name === null ? this.#byName.watch(id) : { open: false }) };
+    const by = this.#byName.watch(id);
+    // One that joined with the code: none is waited for by name any more.
+    if (name !== null && by.open) this.#byName.close();
+    return name === null ? { name, ...by } : { name, open: false, ...(by.taken ? { taken: true } : {}) };
   }
 
   /** What a person typed for the `n`th machine that asks: whether it is its number, or nothing when it asks no more. */
@@ -462,7 +467,6 @@ export class Network {
     if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: it has no machines of its own`);
     // The machines first: whatever fails after, their keys open nothing.
     const names = this.#known().removeAll();
-    this.#byName.close();
     for (const name of names) this.#work.removed(name);
     this.#certificate = newCertificate(this.#p.certificate);
     await this.#relisten();
@@ -471,8 +475,6 @@ export class Network {
   }
 
   async stop(): Promise<void> {
-    this.#byName.close();
-    this.#finds?.close();
     await Promise.all([this.#unlisten(), this.#unlink()]);
   }
 }

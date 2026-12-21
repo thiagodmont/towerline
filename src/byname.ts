@@ -34,6 +34,12 @@ export function numberOf(seen: { fingerprint: string; asked: string; machine: st
   return String(bytes.readUIntBE(0, 6) % 1_000_000).padStart(6, "0");
 }
 
+/** A number as both screens show it. */
+export const spaced = (number: string) => `${number.slice(0, 3)} ${number.slice(3)}`;
+
+/** What the router's screen says of a number typed right. It names it: one left there from before is another's. */
+export const RIGHT = (number: string) => `✓ ${spaced(number)} is its number`;
+
 /** A machine that asks, as the command that waits shows it. */
 export interface Asking {
   /** Which it is, of those that asked: what is typed is for one of them. */

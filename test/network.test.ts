@@ -288,6 +288,15 @@ describe("the list of machines", () => {
   });
 });
 
+/** A code's bytes, as it writes them. */
+function parseBytes(text: string): Uint8Array {
+  const letters = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let value = 0n;
+  for (const letter of text.slice("tl_".length)) value = value * 58n + BigInt(letters.indexOf(letter));
+  const hex = value.toString(16);
+  return Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, "hex");
+}
+
 describe("the code that joins a machine", () => {
   const its: Code = {
     addresses: ["192.168.1.10:7433", "100.64.1.2:7433", "[::1]:80", "mac.local:65535"],
@@ -302,6 +311,15 @@ describe("the code that joins a machine", () => {
     expect(parseCode(` ${text.slice(0, 40)}\n${text.slice(40)}\n`)).toEqual(its);
     const usual = codeText({ ...its, addresses: its.addresses.slice(0, 2) });
     expect(usual.length).toBeLessThan(100);
+  });
+
+  it("has none of its secret in its end, which might be given alone and taken for a name", () => {
+    const usual = { ...its, addresses: its.addresses.slice(0, 2) };
+    const ends = [its.secret, "f".repeat(32)].map((secret) => codeText({ ...usual, secret }));
+    // The checksum is of all of it, and is the last few letters: before it, they are the same for any secret.
+    const bytes = ends.map((text) => Buffer.from(parseBytes(text)));
+    for (const all of bytes) expect(all.subarray(1, 17).toString("hex")).toMatch(/^(00b+|f+)$/);
+    expect(bytes[0]?.subarray(17, -4).equals(bytes[1]?.subarray(17, -4) as Buffer)).toBe(true);
   });
 
   it("is known to be cut or mistyped before anything is asked of the network, and isn't repeated", () => {

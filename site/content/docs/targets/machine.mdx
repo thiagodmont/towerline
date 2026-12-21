@@ -62,7 +62,7 @@ On the same network, and with someone at both, you need no code. While `towerlin
 towerline join mac
 ```
 
-It shows a number of six digits. Type it on the first machine, then say yes on the new one once the first shows `✓ That is its number`. [Why both](#how-the-connection-is-protected).
+It shows a number of six digits. Type it on the first machine, then say yes on the new one once the first shows `✓` with the same number. [Why both](#how-the-connection-is-protected).
 
 The code works once, and opens nothing after that. The first machine waits meanwhile, and says when the other is connected:
 
@@ -144,7 +144,7 @@ A job runs as the user who runs the runner's agent, and can read what that user 
 ## How the connection is protected
 
 - **TLS 1.3 only**, on Tailscale too. The router makes its own certificate. The code carries its fingerprint, and the runner sends nothing to a machine that shows another one: on another network, your router's address may be someone else's.
-- **Joining by name takes a person on both sides**, since any machine may answer to a name. The number is made of what each side saw, the router's certificate too, so with a machine in between the two aren't the same. Your yes on the new machine comes after the router's screen shows `✓`: a false router could claim that the number was typed, but not on that screen. It works only while `towerline machines add` waits, for one machine at a time and three in all, and never gives the permission to push. Since 0.22.0.
+- **Joining by name takes a person on both sides**, since any machine may answer to a name. The number is made of what each side saw, the router's certificate too, so with a machine in between the two aren't the same. Your yes on the new machine comes after the router's screen shows `✓`: a false router could claim that the number was typed, but not on that screen. Check that the `✓` there has this number, and isn't an earlier one's. It works only while `towerline machines add` waits, for one machine at a time and three in all, and never gives the permission to push. Since 0.22.0.
 - **A key per runner**, kept by the router only as a hash. `towerline machines remove phone` ends that key alone, and what the phone ran is `lost`.
 - **A key does little**: it asks for a job, reads the commit of a job it was given, and reports on that job. It can't queue or cancel jobs, or read the history or other jobs' logs.
 - **Without a key, a machine can only try to join**, and nothing more of what it sends is read when its code isn't good. A code has 128 random bits, works once, and for 15 minutes. Since 0.22.0.
