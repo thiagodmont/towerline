@@ -1,0 +1,19 @@
+test/instabox.test.ts
+  s_412582af8b471c::t_1bd8961613104b 853-859,864
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3ac9c513f6e6cbe56e321dad239b731096356886",
+  "prompts": {},
+  "sessions": {
+    "s_412582af8b471c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bbe06de8-7b9c-45bf-a760-e285abc9ae09",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
