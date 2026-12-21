@@ -166,7 +166,7 @@ export async function notify(
 }
 
 /** The next line of `input` that comes after `aheadMs`; nothing when it ends without one. */
-export function lineOf(input: NodeJS.ReadableStream, aheadMs = 0): Promise<string | undefined> {
+export function lineOf(aheadMs = 0, input: NodeJS.ReadableStream = process.stdin): Promise<string | undefined> {
   // Ended before: it says so no more.
   if ("readableEnded" in input && input.readableEnded) return Promise.resolve(undefined);
   return new Promise((resolve) => {
@@ -243,7 +243,7 @@ export function realSystem(): System {
       };
     },
     terminal: (stream) => isatty(stream === "stdin" ? 0 : FD[stream]),
-    line: (aheadMs) => lineOf(process.stdin, aheadMs),
+    line: lineOf,
     addresses: () => ownAddresses(),
     processes: () => readProcs(),
     cores: cpus().length,
