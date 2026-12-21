@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.22.0
+
+Adding a machine takes two commands, or its name and a number, and your machines find each other at home and away.
 
 - **Two commands add a machine.** `towerline machines add` prints a code, and `towerline join <code>` on the other machine
   joins, starts taking jobs, and offers to keep running after a restart. It needs no name: the machine says its own.
