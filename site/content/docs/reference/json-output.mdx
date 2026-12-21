@@ -872,6 +872,7 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
 | `machines[].slots`, `used` | number or `null` | Its slots, and those in use (`null` when it isn't connected). |
 | `machines[].running[]` | array | The jobs it runs: `project` and `name`. |
 | `machines[].mayPush` | boolean or `null` | Whether what is pushed from it runs on the router. `null` for the router itself, or when a runner hasn't heard yet. |
+| `machines[].projects` | array or `null` | The addresses of the repositories whose jobs it may run ([`machines limit`](/docs/reference/cli#machines)). `null` for all of them, for the router itself, and on a runner, which isn't told. Since 0.23.0. |
 
 ```json title="docs/samples/machines.json"
 {
@@ -889,7 +890,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "slots": 2,
       "used": 1,
       "running": [{ "project": "web", "name": "e2e" }],
-      "mayPush": null
+      "mayPush": null,
+      "projects": null
     },
     {
       "name": "old-mac",
@@ -903,7 +905,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "slots": 2,
       "used": null,
       "running": [],
-      "mayPush": true
+      "mayPush": true,
+      "projects": null
     },
     {
       "name": "phone",
@@ -917,7 +920,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "slots": 1,
       "used": 0,
       "running": [],
-      "mayPush": false
+      "mayPush": false,
+      "projects": ["https://github.com/acme/web.git"]
     }
   ]
 }

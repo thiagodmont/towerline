@@ -1,13 +1,25 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { inWords } from "./address.ts";
+import type { Limited } from "./agent.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
-import { HISTORY_STATES, historyText, historyView, parseStretch, readSince, statsText, statsView } from "./history.ts";
+import {
+  HISTORY_STATES,
+  historyText,
+  historyView,
+  parseStretch,
+  readSince,
+  statsText,
+  statsView,
+  title,
+} from "./history.ts";
 import { atOnce, type MachinesView, machinesText, olderOf } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
 import type { Adding, Joining } from "./network.ts";
 import { folder, paths } from "./paths.ts";
+import { repositoryNames, shownRepository } from "./repositories.ts";
+import { madeFor, printable } from "./run.ts";
 import { lockWaits } from "./scheduler.ts";
 import { starter } from "./service.ts";
 import { signalsText, signalsView } from "./signals.ts";
@@ -436,7 +448,7 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
 }
 
 const MACHINES_USAGE =
-  "usage: towerline machines [--json] | machines add [name] [--may-push] | machines rename <name> <new name> | machines remove <name> | machines remove --all";
+  "usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines rename <name> <new name> | machines remove <name> | machines remove --all";
 
 /** `towerline machines`: every machine that shares this queue, with how it is; or one added, renamed or removed. */
 export async function machines(
@@ -446,13 +458,18 @@ export async function machines(
   now: () => number = Date.now,
   pollMs = 1000,
 ): Promise<number> {
-  const mayPush = args[0] === "add" && args.includes("--may-push");
-  const [what, name, ...rest] = args.filter((arg) => !mayPush || arg !== "--may-push");
+  const asked = args[0] === "add" ? addOptions(args) : { words: [...args], mayPush: false };
+  const { mayPush, only } = asked;
+  const [what, name, ...rest] = asked.words;
   const list = what === undefined || (what === "--json" && name === undefined);
   const all = what === "remove" && name === "--all";
   const named = name === undefined ? what === "add" : all || !name.startsWith("-");
-  const words = what === "rename" ? 1 : 0;
-  if (!list && (!["add", "rename", "remove"].includes(what) || !named || rest.length !== words)) {
+  const off = what === "limit" && rest.length === 1 && rest[0] === "--off";
+  const right =
+    what === "limit"
+      ? off || (rest.length > 0 && rest.every((word) => word !== "" && !word.startsWith("-")))
+      : rest.length === (what === "rename" ? 1 : 0);
+  if (!list && (!["add", "limit", "rename", "remove"].includes(what) || !named || !right)) {
     io.err(`towerline machines: ${MACHINES_USAGE}\n`);
     return EXIT.usage;
   }
@@ -460,6 +477,7 @@ export async function machines(
   try {
     await ensureAgent(dir, { self: sys.self, start: starter(sys) });
     const client = new AgentClient(paths(dir).socket);
+    const projects = await projectsAsked(only ?? (what === "limit" && !off ? rest : []), sys);
     const [method, path, body] = list
       ? (["GET", "/v1/machines", undefined] as const)
       : what === "add"
@@ -469,21 +487,32 @@ export async function machines(
             {
               ...(name === undefined ? {} : { name }),
               ...(mayPush ? { mayPush } : {}),
+              ...(only === undefined ? {} : { only: projects }),
               // Someone is here to type a number, and this command waits: a machine may ask by name.
               ...((["stdin", "stdout", "stderr"] as const).every((stream) => sys.terminal(stream))
                 ? { waits: true }
                 : {}),
             },
           ] as const)
-        : what === "rename"
-          ? (["POST", `/v1/machines/${encodeURIComponent(name as string)}/rename`, { name: rest[0] }] as const)
-          : all
-            ? (["POST", "/v1/machines/remove", undefined] as const)
-            : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
+        : what === "limit"
+          ? ([
+              "POST",
+              `/v1/machines/${encodeURIComponent(name as string)}/limit`,
+              { only: off ? null : projects },
+            ] as const)
+          : what === "rename"
+            ? (["POST", `/v1/machines/${encodeURIComponent(name as string)}/rename`, { name: rest[0] }] as const)
+            : all
+              ? (["POST", "/v1/machines/remove", undefined] as const)
+              : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
     const res = await client.request(method, path, body, AbortSignal.timeout(10_000));
-    const said = (await res.json()) as MachinesView & Added & { removed: string[]; error?: string };
+    const said = (await res.json()) as MachinesView & Added & Limited & { removed: string[]; error?: string };
     // One from before codes answers with a line, or has no such path, or wants a name.
-    const before = what === "add" && said.code === undefined && (res.ok || (res.status === 400 && name === undefined));
+    // One from before limits makes a code with none: it is said nowhere, so no machine joins with it.
+    const before =
+      what === "add" &&
+      ((said.code === undefined && (res.ok || (res.status === 400 && name === undefined))) ||
+        (res.ok && only !== undefined && !Array.isArray(said.projects)));
     if (!res.ok || before) {
       const old = before || (res.status === 404 && said.error?.startsWith("no such endpoint"));
       throw new Error(
@@ -500,7 +529,8 @@ export async function machines(
       io.out(`${watched ? "  " : ""}towerline join ${said.code}\n`);
       io.err(after);
       if (watched) return await joins(name, said, client, io, sys, now, pollMs);
-    } else if (what === "rename") io.err(`✓ ${name} is ${rest[0]} now\n`);
+    } else if (what === "limit") io.err(limitedText(name as string, said));
+    else if (what === "rename") io.err(`✓ ${name} is ${rest[0]} now\n`);
     else if (all) {
       const { removed } = said;
       const those =
@@ -512,6 +542,54 @@ export async function machines(
     io.err(`towerline machines: ${(error as Error).message}\n`);
     return EXIT.error;
   }
+}
+
+/** What `machines add` was given: its words, and its options, which may stand anywhere among them. */
+function addOptions(args: readonly string[]): { words: string[]; mayPush: boolean; only?: string[] } {
+  const words: string[] = [];
+  const only: string[] = [];
+  let mayPush = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    const next = args[i + 1];
+    if (arg === "--may-push") mayPush = true;
+    // With no project after it, it is left among the words: a mistake, never a machine with no limit.
+    else if (arg === "--only" && next !== undefined && next !== "" && !next.startsWith("-")) {
+      only.push(next);
+      i++;
+    } else words.push(arg);
+  }
+  return { words, mayPush, ...(only.length === 0 ? {} : { only }) };
+}
+
+/** The projects as they were given, but this folder's (`.`), which only this command knows: its repository's address. */
+async function projectsAsked(given: readonly string[], sys: System): Promise<string[]> {
+  if (!given.includes(".")) return [...given];
+  const { repo } = await madeFor({}, sys);
+  if (repo === undefined) throw new Error("`.` is this folder's repository: it has no remote, or isn't one");
+  return given.map((project) => (project === "." ? repo : project));
+}
+
+/** What a machine's limit changed, a line each. */
+function limitedText(name: string, { projects, mayPush, running, waiting }: Limited): string {
+  const what =
+    projects === null
+      ? "may run every project"
+      : `runs only ${repositoryNames(projects)
+          .map((its, i) => {
+            const whole = shownRepository(projects[i] as string);
+            return printable(its === whole ? its : `${its} (${whole})`);
+          })
+          .join(", ")}`;
+  return [
+    `✓ ${name} ${what} from now on`,
+    ...(mayPush && projects !== null
+      ? ["  It may push, so what it pushes of these runs here, and can read what this machine can, other projects too"]
+      : []),
+    ...running.map((job) => `  ${title(job)} runs there now, and will finish`),
+    ...waiting.map((job) => `  ${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``),
+    "",
+  ].join("\n");
 }
 
 /** What the agent says of a machine it made a code for. */
@@ -526,7 +604,7 @@ interface Added extends Adding {
 function addedText(
   name: string | undefined,
   mayPush: boolean,
-  { version, listening, tailscale, byName }: Added,
+  { version, listening, tailscale, byName, projects }: Added,
   platform: string,
   watched: boolean,
 ) {
@@ -535,7 +613,10 @@ function addedText(
     listening === undefined
       ? ""
       : `${here} now listens on ${inWords(listening)} (found by itself; \`towerline config unset listen\` turns it off).\n\n`;
-  const can = `It can read the code of the jobs it runs${mayPush ? ", and have this one run any commit" : ""}`;
+  const runs = projects ? `runs only ${projects.map((one) => printable(shownRepository(one))).join(", ")}, and ` : "";
+  // What it pushes runs here, as this user: no limit holds that.
+  const pushes = projects ? "of those, which can read what this one can" : "";
+  const can = `It ${runs}can read the code of the jobs it runs${mayPush ? `, and have this one run any commit ${pushes}`.trimEnd() : ""}`;
   return {
     before:
       `${on}On ${name ?? "the other machine"}, with git and Towerline ${version} (https://towerline.dev/docs/quickstart), run this.\n` +

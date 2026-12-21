@@ -33,6 +33,17 @@ export class AgentClient {
     });
   }
 
+  /** Its targets, as they are for the jobs of one repository, or nothing when it doesn't answer. */
+  async targetsFor(repo: string, timeoutMs = 2000): Promise<AgentInfo["targets"]> {
+    try {
+      const path = `/v1/agent?${new URLSearchParams({ repo })}`;
+      const res = await this.request("GET", path, undefined, AbortSignal.timeout(timeoutMs));
+      return res.ok ? ((await res.json()) as AgentInfo).targets : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** What the agent says about itself, or nothing when no agent answers within `timeoutMs`. */
   async info(timeoutMs = 2000): Promise<AgentInfo | undefined> {
     const probe = await this.probe(timeoutMs);

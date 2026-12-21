@@ -263,6 +263,13 @@ export class Store {
     this.#db.query("update jobs set reported = $reported where id = $id").run({ id, reported });
   }
 
+  /** The repositories jobs were of, each with the projects' names they had, the last ones first. */
+  repositories(): { project: string; repo: string }[] {
+    return this.#db
+      .query("select project, repo from jobs where repo is not null group by project, repo order by max(seq) desc")
+      .all() as { project: string; repo: string }[];
+  }
+
   /** Whether a job of this repository ran (or runs, or waits) for this commit: a canceled one doesn't count. */
   hasCommit(commit: string, repo: string): boolean {
     const row = this.#db

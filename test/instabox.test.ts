@@ -241,6 +241,60 @@ describe("the commits sent to a box", () => {
     expect(await run(mirror, "for-each-ref", "refs/towerline")).toBe("");
   });
 
+  it("come from the address itself alone when they must, not from one it sends git on to", async () => {
+    const [web, secret] = ["web", "secret"].map((name) => join(dir, `${name}.git`)) as [string, string];
+    const first = await commit("a");
+    await run(work, "push", "-q", "origin", "HEAD:main");
+    await run(dir, "clone", "-q", "--bare", origin, web);
+    await commit("not for that machine");
+    await run(work, "push", "-q", "origin", "HEAD:main");
+    await run(dir, "clone", "-q", "--bare", origin, secret);
+    for (const repo of [web, secret]) await run(repo, "update-server-info");
+    let sendsOn = false;
+    const server: Bun.Server<undefined> = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (req): Promise<Response> => {
+        const { pathname, search } = new URL(req.url);
+        if (sendsOn && pathname === "/web.git/info/refs")
+          return Response.redirect(`http://localhost:${server.port}/secret.git/info/refs${search}`, 302);
+        const file = Bun.file(join(dir, pathname));
+        return (await file.exists()) ? new Response(await file.bytes()) : new Response("no", { status: 404 });
+      },
+    });
+    try {
+      const address = `http://127.0.0.1:${server.port}/web.git`;
+      let exact = false;
+      const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: join(dir, "gitconfig") };
+      const commits = mirrorCommits(mirrors, gitWith(env), () => exact);
+      const branches = async () => {
+        const [into, box] = [mkdtempSync(join(dir, "into-")), mkdtempSync(join(dir, "box-"))];
+        await commits.bundle(address, first, "job/j", into);
+        await run(box, "init", "-q");
+        await run(box, "fetch", "-q", join(into, "job.bundle"), "refs/*:refs/*");
+        return run(box, "log", "--format=%s", "refs/remotes/origin/main");
+      };
+      sendsOn = true;
+      expect(await branches()).toContain("not for that machine");
+      // Whatever this machine's git is set to do for that host.
+      await run(
+        dir,
+        "config",
+        "--file",
+        join(dir, "gitconfig"),
+        `http.http://127.0.0.1:${server.port}/.followRedirects`,
+        "true",
+      );
+      // From now on it must: git says it was sent on, and what came so before is in no bundle.
+      exact = true;
+      await expect(branches()).rejects.toThrow("`git fetch` failed: ");
+      sendsOn = false;
+      expect(await branches()).not.toContain("not for that machine");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   it("aren't there before the remote has the commit, and fetch by id one on no branch", async () => {
     await commit("a");
     await run(work, "push", "-q", "origin", "HEAD:main");

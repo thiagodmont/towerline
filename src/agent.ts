@@ -30,6 +30,7 @@ import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
+import { repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { LOCAL, MACHINE } from "./routing.ts";
 import { MoveRefused, Store } from "./store.ts";
@@ -260,7 +261,7 @@ export function startAgent({
         );
         return before.filter((other) => other.state === "queued" && other.targets.includes(MACHINE));
       },
-      commits: mirrorCommits(p.mirrors, gitWith(env)),
+      commits: mirrorCommits(p.mirrors, gitWith(env), () => network.machines().some((m) => m.projects !== null)),
       version: VERSION,
       onRoom: () => queue.look(),
       onEnd: (id) =>
@@ -306,12 +307,12 @@ export function startAgent({
     const network: Network = new Network({
       paths: p,
       name,
-      about: () => {
+      about: (may = () => true) => {
         const running = queue.list("running").filter((job) => job.target === queue.local.name);
         return aboutNow({
           slots: queue.local.slots,
           used: running.reduce((used, job) => used + job.weight, 0),
-          running: running.map(({ project, name }) => ({ project, name })),
+          running: running.filter(({ repo }) => may(repo)).map(({ project, name }) => ({ project, name })),
         });
       },
       say,
@@ -404,7 +405,7 @@ export function startAgent({
       }
     };
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
-    const info = (): AgentInfo => {
+    const info = (repo?: string): AgentInfo => {
       // Only those that run and wait: not every job kept (60 days of them).
       const jobs = queue.list("queued", "running");
       return {
@@ -417,7 +418,7 @@ export function startAgent({
         slots: queue.local.slots,
         slotsFrom,
         ...(targetsFrom === undefined ? {} : { targetsFrom }),
-        targets: queue.targets(),
+        targets: queue.targets(repo),
         running: jobs.filter((j) => j.state === "running").length,
         queued: jobs.filter((j) => j.state === "queued").length,
         launchd: service === "launchd",
@@ -505,18 +506,28 @@ export function startAgent({
       return { url: dashboard.url(), open: dashboard.open() };
     };
     // Adding a machine is what listening is for: it turns it on, or changes nothing when the machine can't be added.
-    const addMachine = async (name: string | undefined, mayPush: boolean, waits: boolean) => {
+    const addMachine = async (name: string | undefined, mayPush: boolean, waits: boolean, only?: string[]) => {
       network.check(name);
-      if (network.listening().on) return network.add(name, mayPush, waits);
+      const projects = only === undefined ? null : repositoriesOf(only, (store as Store).repositories());
+      if (network.listening().on) return network.add(name, mayPush, waits, projects);
       const found = await addresses();
       if (found.length === 0) throw new Error(NO_ADDRESS);
       const { value } = (await configure({ listen: found.join(",") })).listen;
       try {
-        return { ...(await network.add(name, mayPush, waits)), listening: value as string };
+        return { ...(await network.add(name, mayPush, waits, projects)), listening: value as string };
       } catch (error) {
         await configure({ listen: null });
         throw error;
       }
+    };
+    // Which waiting jobs that leaves with nowhere to go is said, not a reason to refuse: a limit holds at once.
+    const limitMachine = (name: string, only: string[] | null): Limited => {
+      const projects = only === null ? null : repositoriesOf(only, (store as Store).repositories());
+      const before = new Set(queue.nowhere().map((job) => job.id));
+      const running = network.limit(name, projects);
+      const waiting = queue.nowhere().filter((job) => !before.has(job.id));
+      const mayPush = network.machines().some((m) => m.name.toLowerCase() === name.toLowerCase() && m.mayPush === true);
+      return { projects, mayPush, running, waiting: waiting.map(({ id, project, name }) => ({ id, project, name })) };
     };
     const renameMachine = async (from: string, to: string) => {
       if (!network.rename(from, to)) await configure({ name: to });
@@ -539,6 +550,7 @@ export function startAgent({
           configure,
           network,
           addMachine,
+          limitMachine,
           renameMachine,
           logs,
         }),
@@ -679,7 +691,7 @@ function watchProgram(watch: Watch, upgrade: (version: string | undefined, seen?
 
 interface Context {
   queue: Queue;
-  info: () => AgentInfo;
+  info: (repo?: string) => AgentInfo;
   heartbeatMs: number;
   /** How to end each open stream, for `stop`. */
   streams: Set<() => void>;
@@ -696,11 +708,29 @@ interface Context {
   /** The machines that share this queue (`/v1/machines`). */
   network: { view(): MachinesView } & Pick<Network, "joining" | "typed" | "remove" | "removeAll" | "push">;
   /** A code for another machine to join this one with (`POST /v1/machines`): `listening` says where, if only from now. */
-  addMachine: (name: string | undefined, mayPush: boolean, waits: boolean) => Promise<Adding & { listening?: string }>;
+  addMachine: (
+    name: string | undefined,
+    mayPush: boolean,
+    waits: boolean,
+    only?: string[],
+  ) => Promise<Adding & { listening?: string }>;
+  /** Limits a machine to some projects, or to none with null (`POST /v1/machines/<name>/limit`). Throws when it can't. */
+  limitMachine: (name: string, only: string[] | null) => Limited;
   /** Gives a machine, this one too, another name (`POST /v1/machines/<name>/rename`). Throws when it can't. */
   renameMachine: (from: string, to: string) => Promise<void>;
   /** The logs folder, when it has one. */
   logs: string | undefined;
+}
+
+/** What came of a machine's limit: its repositories, and the jobs it changes something for. */
+export interface Limited {
+  projects: string[] | null;
+  /** Whether it may push: then what it pushes runs here, and a limit holds back only what it is given. */
+  mayPush: boolean;
+  /** Those the machine has already, of projects it may run no more: they go on. */
+  running: { project: string; name: string }[];
+  /** Those waiting that no target would ever start now. */
+  waiting: { id: string; project: string; name: string }[];
 }
 
 /** How long the agent keeps a job that ended (docs/PLAN.md › History and stats), and how often it prunes older ones. */
@@ -710,16 +740,22 @@ const PRUNE_EVERY_MS = 24 * 3600_000;
 const JOINED = /^\/v1\/joins\/([^/]+)$/;
 const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const RENAME = /^\/v1\/machines\/([^/]+)\/rename$/;
+const LIMIT = /^\/v1\/machines\/([^/]+)\/limit$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
 const LOG = /^\/v1\/jobs\/([^/]+)\/log$/;
 
+const areWords = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((word) => typeof word === "string");
+
 async function route(req: Request, ctx: Context): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method;
-  if (path === "/v1/agent") return method === "GET" ? json(200, ctx.info()) : notAllowed("GET");
+  // For the jobs of a repository (`repo`), with what its targets are for them.
+  if (path === "/v1/agent")
+    return method === "GET" ? json(200, ctx.info(url.searchParams.get("repo") ?? undefined)) : notAllowed("GET");
   if (path === "/v1/agent/stop") {
     if (method !== "POST") return notAllowed("POST");
     const request = parseStop(await body(req));
@@ -743,11 +779,12 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (typeof asked !== "object" || asked === null || Array.isArray(asked)) {
       return json(400, { error: "the body is a JSON object" });
     }
-    const { name, mayPush = false, waits = false } = asked as { name?: unknown; mayPush?: unknown; waits?: unknown };
+    const { name, mayPush = false, waits = false, only } = asked as Record<string, unknown>;
     if (name !== undefined && typeof name !== "string") return json(400, { error: "`name` is a string" });
     if (typeof mayPush !== "boolean") return json(400, { error: "`mayPush` is true or false" });
+    if (only !== undefined && !areWords(only)) return json(400, { error: "`only` is a list of projects" });
     try {
-      return json(200, { ...(await ctx.addMachine(name, mayPush, waits === true)), version: VERSION });
+      return json(200, { ...(await ctx.addMachine(name, mayPush, waits === true, only)), version: VERSION });
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }
@@ -784,6 +821,18 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     return ctx.network.remove(name)
       ? json(200, ctx.network.view())
       : json(404, { error: `no machine is called \`${name}\`` });
+  }
+  const limited = LIMIT.exec(path);
+  if (limited !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const { only } = Object(await body(req)) as { only?: unknown };
+    // None said is a mistake, never no limit: that is null.
+    if (only !== null && !areWords(only)) return json(400, { error: "`only` is a list of projects, or null for all" });
+    try {
+      return json(200, ctx.limitMachine(decodeURIComponent(limited[1] as string), only));
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
   }
   const renamed = RENAME.exec(path);
   if (renamed !== null) {

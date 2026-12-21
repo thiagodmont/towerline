@@ -166,7 +166,7 @@ export interface Started {
 }
 
 /** What a target is told of a job to say whether it has room for it. */
-export type Placed = Pick<Job, "id" | "weight" | "steps">;
+export type Placed = Pick<Job, "id" | "weight" | "steps" | "repo">;
 
 /**
  * A place a job can run: this machine, and later a cloud provider. Every target answers the same questions, so the
@@ -176,7 +176,7 @@ export interface Target {
   /** Its name, as jobs list it ("local"). */
   readonly name: string;
   /** Whether it could ever run `job`, with nothing else running on it. */
-  fits(job: Pick<Job, "weight" | "steps">): boolean;
+  fits(job: Pick<Job, "weight" | "steps" | "repo">): boolean;
   /**
    * Whether it has room for `job` now, while `running` (the jobs it was given that haven't ended) run on it. `ahead`:
    * the jobs that wait for it already, told only to a target of several machines (`severalMachines`).
@@ -206,6 +206,10 @@ export interface Target {
   refuses?(job: JobRequest): string | undefined;
   /** Why it can't run any job now (its login is missing), or nothing when it can: said at once, from what it checked last. */
   unavailable?(): string | undefined;
+  /** What it is for the jobs of one repository (`Job.repo`), when it doesn't take every one's. */
+  forRepository?(
+    repo: string,
+  ): Pick<Target, "systems" | "mostSlots"> & { /** Why it can't run them now. */ unavailable?: string };
   /** Checks again whether it can run jobs (`unavailable`): the agent asks now and then. */
   check?(): Promise<void>;
   /**

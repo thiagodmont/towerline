@@ -13,7 +13,8 @@
       "slots": 2,
       "used": 1,
       "running": [{ "project": "web", "name": "e2e" }],
-      "mayPush": null
+      "mayPush": null,
+      "projects": null
     },
     {
       "name": "old-mac",
@@ -27,7 +28,8 @@
       "slots": 2,
       "used": null,
       "running": [],
-      "mayPush": true
+      "mayPush": true,
+      "projects": null
     },
     {
       "name": "phone",
@@ -41,7 +43,8 @@
       "slots": 1,
       "used": 0,
       "running": [],
-      "mayPush": false
+      "mayPush": false,
+      "projects": ["https://github.com/acme/web.git"]
     }
   ]
 }

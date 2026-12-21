@@ -85,6 +85,11 @@ Usage:
                                                         here (its code works once, for 15 minutes), and, in a
                                                         terminal, when it is connected
   towerline machines add [name] --may-push              the same, for one whose pushes run on this machine too
+  towerline machines add [name] --only <project>        the same, for one that runs only this project's jobs
+                                                        (several: \`--only\` for each)
+  towerline machines limit <name> <project>... | --off  the projects a machine may run, from now: it is sent
+                                                        no other's code (a project by its name, owner/repo,
+                                                        its address, or . for this folder's); --off: any
   towerline machines rename <name> <new name>           call one otherwise, this one too, even while it runs jobs
   towerline machines remove <name> | --all              that machine may connect no more; or none may, and this
                                                         one gets a new certificate

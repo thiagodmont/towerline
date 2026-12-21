@@ -50,7 +50,10 @@ export function serveRunners(options: {
   /** Takes a push of a machine that may: whether it did. */
   push: (name: string, push: Push) => boolean;
   /** The router itself. */
-  router: () => RouterSays;
+  /** This router's name now: no machine that joins gets it. */
+  own: () => string;
+  /** What this router says of itself to a machine: of its jobs, only those that one may run. */
+  router: (to: string) => RouterSays;
   /** Where it may be reached now, told to each runner as it asks: one that comes back to none finds it so. */
   addresses?: () => readonly string[];
   /** The agent's log: who joined. Never a code or a key. */
@@ -95,11 +98,11 @@ export function serveRunners(options: {
     const it = await introduced(req, joinMs);
     if ("status" in it) return no(it.status, it.error, it.why);
     const { about, name } = it;
-    const joined = machines.join(code, about, name, router().name);
+    const joined = machines.join(code, about, name, options.own());
     // Used by another while this one's body came.
     if (joined === undefined) return no(401, "no such code", "its code to join was used meanwhile");
     say(`${joined.name} joined, from ${printable(address)}: ${about.system} ${about.arch}`);
-    return says(200, { ...joined, router: router() });
+    return says(200, { ...joined, router: router(joined.name) });
   };
   /** A machine that asks to join by name (`ByName`): one at a time, and nothing is read of any other. */
   const asking = async (req: Request, address: string): Promise<Response> => {
@@ -194,6 +197,9 @@ export function serveRunners(options: {
       if (pushes) {
         const asked = parsePush(body);
         if (typeof asked === "string") return says(400, { error: asked });
+        if (!machines.mayRun(name, asked.repo)) {
+          return says(403, { error: "it runs only some projects for this machine, and not this one" });
+        }
         return push(name, asked) ? says(202, {}) : says(503, { error: "its agent is stopping" });
       }
       const about = parseAbout(body.about);
@@ -212,7 +218,7 @@ export function serveRunners(options: {
       if (name === undefined) return refused(401, "no machine has this key");
       return says(200, {
         name,
-        router: router(),
+        router: router(name),
         addresses: options.addresses?.() ?? [],
         mayPush: machines.mayPush(name),
         ...(job === undefined ? {} : { job }),
