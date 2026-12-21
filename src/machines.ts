@@ -182,7 +182,9 @@ export class Machines {
 
   /** `name`, or with a number after it when a machine has it, may join as it, or it is the router's `own`. */
   #free(name: string, own: string): string {
-    const waits = [...this.#codes.values()].flatMap((code) => (code.joined === undefined ? (code.name ?? []) : []));
+    const waits = [...this.#codes.values()]
+      .filter((code) => code.joined === undefined && code.until >= this.#now())
+      .flatMap((code) => code.name ?? []);
     const taken = [own, ...waits, ...this.#kept.map((m) => m.name)];
     let free = name;
     for (let n = 2; taken.some((other) => same(other, free)); n++) free = `${name.slice(0, 31 - `${n}`.length)}-${n}`;

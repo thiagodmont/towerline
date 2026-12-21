@@ -250,6 +250,8 @@ describe("what is typed", () => {
     const ended = new PassThrough();
     ended.end();
     expect(await lineOf(ended)).toBeUndefined();
+    expect(ended.readableEnded).toBe(true);
+    expect(await lineOf(ended)).toBeUndefined();
   });
 });
 

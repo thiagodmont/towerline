@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
 import { type Certificate, makeCertificate } from "../src/certificate.ts";
-import { type About, Machines, MOST_SLOTS, parseAbout } from "../src/machines.ts";
+import { type About, CODE_MS, Machines, MOST_SLOTS, parseAbout } from "../src/machines.ts";
 import { RUNNER_API, type RunnersServer, serveRunners } from "../src/runners.ts";
 import { JOIN_BYTES, MOST_KNOWN, MOST_SAID, Strangers, sourceOf } from "../src/strangers.ts";
 
@@ -208,6 +208,17 @@ describe("the runners' server", () => {
     expect(machines.remove("phone")).toBe(true);
     for (const code of [first, second]) expect((await joins(code)).status).toBe(401);
     expect((await joins(other)).status).toBe(200);
+  });
+
+  it("keeps a name for a code only while it is good", () => {
+    let now = 0;
+    const kept = new Machines(join(root, "timed.json"), () => now);
+    kept.code("phone");
+    now = 1000;
+    const [soon, late] = [kept.code().code, kept.code().code];
+    expect(kept.join(soon, about, "phone")?.name).toBe("phone-2");
+    now = CODE_MS + 500;
+    expect(kept.join(late, about, "phone")?.name).toBe("phone");
   });
 
   it("gives a code's place to one machine alone, of several that come at once", async () => {

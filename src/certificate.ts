@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from "node:crypto";
-import { closeSync, fchmodSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, fchmodSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 /*
  * The router's own certificate (docs/PLAN.md › Your machines): made here, with no tool to install, and trusted by its
@@ -80,7 +80,8 @@ export function writeSecret(path: string, text: string): void {
   try {
     try {
       fchmodSync(fd, 0o600);
-      writeSync(fd, text);
+      // All of it, or it throws: `writeSync` may write a part, on a disk that is full.
+      writeFileSync(fd, text);
     } finally {
       closeSync(fd);
     }

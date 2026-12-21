@@ -167,6 +167,8 @@ export async function notify(
 
 /** The next line of `input`; nothing when it ends without one. */
 export function lineOf(input: NodeJS.ReadableStream = process.stdin): Promise<string | undefined> {
+  // Ended before: it says so no more.
+  if ("readableEnded" in input && input.readableEnded) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     const lines = createInterface({ input, terminal: false });
     lines.once("line", (line) => {

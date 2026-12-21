@@ -25,8 +25,8 @@ const LETTERS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 /** The longest one read: a few addresses take a hundred letters or two. */
 const MOST = 1000;
 const CHECK_BYTES = 4;
-/** How many addresses one has at most: each is asked at once. */
-const MOST_ADDRESSES = 8;
+/** How many addresses one has at most: a runner asks them all at once. */
+export const MOST_ADDRESSES = 8;
 
 const check = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest().subarray(0, CHECK_BYTES);
 

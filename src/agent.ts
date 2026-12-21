@@ -714,7 +714,12 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/machines") {
     if (method === "GET") return json(200, ctx.network.view());
     if (method !== "POST") return notAllowed("GET, POST");
-    const { name, mayPush = false } = Object(await body(req)) as { name?: unknown; mayPush?: unknown };
+    const asked = await body(req);
+    // With no name, a machine says its own: only one asked for so, never what couldn't be read.
+    if (typeof asked !== "object" || asked === null || Array.isArray(asked)) {
+      return json(400, { error: "the body is a JSON object" });
+    }
+    const { name, mayPush = false } = asked as { name?: unknown; mayPush?: unknown };
     if (name !== undefined && typeof name !== "string") return json(400, { error: "`name` is a string" });
     if (typeof mayPush !== "boolean") return json(400, { error: "`mayPush` is true or false" });
     try {

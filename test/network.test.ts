@@ -8,7 +8,7 @@ import { type Agent, startAgent } from "../src/agent.ts";
 import { type Certificate, keptCertificate, makeCertificate } from "../src/certificate.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
-import { type Code, codeText, parseCode } from "../src/code.ts";
+import { type Code, codeText, MOST_ADDRESSES, parseCode } from "../src/code.ts";
 import { machines } from "../src/commands.ts";
 import { changeConfig, readConfig } from "../src/config.ts";
 import { configView, joinedText, joining } from "../src/configure.ts";
@@ -28,6 +28,7 @@ import { Network, networkText } from "../src/network.ts";
 import { machinesPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { realSystem, type System } from "../src/system.ts";
+import { systemd } from "../src/systemd.ts";
 import { VERSION } from "../src/version.ts";
 
 const about: About = { version: "1.0.0", system: "linux", arch: "arm64", slots: 1, used: 0, running: [] };
@@ -677,6 +678,21 @@ describe("towerline join", () => {
     expect(failed.code).toBe(0);
     expect(failed.err).toContain("It couldn't be made a service: ");
     expect((await joined([], linux(true))).err).toContain("keep `towerline agent` open here.");
+    // A service that is another folder's agent stays so; this folder's own leaves nothing to say.
+    const unit = join(root, "user", ".config", "systemd", "user", "towerline-agent.service");
+    const { log } = paths(home("other"));
+    for (const [dir, said] of [
+      [root, true],
+      [home("other"), false],
+    ] as const) {
+      const text = systemd({ exec: async () => ({ code: 0, out: "", err: "" }), home: join(root, "user"), uid: 1 });
+      mkdirSync(join(unit, ".."), { recursive: true });
+      writeFileSync(unit, text.text(["towerline"], paths(dir).log, {}));
+      const { err } = await joined(["y"], linux(false));
+      expect(err.includes("keep `towerline agent` open here.")).toBe(said);
+      expect(err).not.toContain(asked);
+      expect(readFileSync(unit, "utf8").includes(log)).toBe(!said);
+    }
   });
 });
 
@@ -854,6 +870,9 @@ describe("a router's address", () => {
       addresses: [`192.168.1.10:${port}`, `100.64.1.2:${port}`],
     });
     expect((await towerline("mac", "machines", "add", "MAC")).err).toContain("is this machine's own name");
+    // However many there are, the code has as many as it is read with.
+    addresses = Array.from({ length: 20 }, (_, i) => `192.168.1.${i + 1}`);
+    expect(parseCode(await added("nas"))).toMatchObject({ addresses: { length: MOST_ADDRESSES } });
     // On no network, there is no code another machine could use.
     addresses = [];
     const none = await towerline("mac", "machines", "add", "other");
@@ -984,6 +1003,13 @@ describe("towerline machines", () => {
         err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] | machines remove <name> | machines remove --all\n",
       });
     }
+    // A request that can't be read isn't one for a machine with no name.
+    const { socket: unix } = paths(home("mac"));
+    for (const body of ["{", "[]", "null", '"phone"', ""]) {
+      const res = await fetch("http://agent/v1/machines", { unix, method: "POST", body });
+      expect(res.status).toBe(400);
+    }
+    expect(readConfig(paths(home("mac"))).listen).toBeUndefined();
     const none = await towerline("mac", "machines", "remove", "phone");
     expect({ code: none.code, err: none.err }).toEqual({
       code: 1,

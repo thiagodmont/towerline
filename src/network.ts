@@ -1,6 +1,6 @@
 import { addressesOf, hostPort, inTailscale, inWords, isGone, NO_ADDRESS, ownAddresses } from "./address.ts";
 import { type Certificate, keptCertificate, newCertificate } from "./certificate.ts";
-import { codeText } from "./code.ts";
+import { codeText, MOST_ADDRESSES } from "./code.ts";
 import { Link, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
@@ -354,7 +354,7 @@ export class Network {
     const tailscale = own.find(inTailscale);
     const there = tailscale === undefined || listens.some(({ host }) => every(host) || host === tailscale);
     return {
-      code: codeText({ addresses: [...new Set(addresses)], fingerprint, secret }),
+      code: codeText({ addresses: [...new Set(addresses)].slice(0, MOST_ADDRESSES), fingerprint, secret }),
       until,
       id,
       ...(there ? {} : { tailscale }),

@@ -338,6 +338,8 @@ describe("a push from a runner", () => {
       env: { ...env, TOWERLINE_HOME: home(name) },
       self: [process.execPath, MAIN],
       cwd,
+      // Whoever runs the tests is asked nothing, and gets no service.
+      terminal: () => false,
     };
     const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
     return { code, ...said };

@@ -6,7 +6,7 @@ import { apply, upgradeText } from "./configure.ts";
 import { type RouterFile, readRouter } from "./link.ts";
 import { atOnce } from "./machines.ts";
 import { folder, paths } from "./paths.ts";
-import { install, installed, managerOf, starter } from "./service.ts";
+import { install, installed, managerOf, serves, starter } from "./service.ts";
 import type { System } from "./system.ts";
 
 /** `towerline join`: this machine runs the jobs of the router whose code it is given, from now. */
@@ -46,10 +46,11 @@ export async function joinRouter(args: readonly string[], io: Io, sys: System): 
 
 /** Has the agent come back after a restart, when a person says so; else says how. It joined, whatever comes of this. */
 async function keepRunning(dir: string, io: Io, sys: System, person: boolean): Promise<void> {
-  if (installed(sys) !== undefined) return;
+  if (serves(sys, dir)) return;
   const say = (text: string) => io.err(`${text}\n`);
   const manager = managerOf(sys);
-  if (manager === undefined || (await manager.missing()) !== undefined) {
+  // A service installed is another folder's agent: this one isn't put in its place.
+  if (manager === undefined || installed(sys) !== undefined || (await manager.missing()) !== undefined) {
     return say("Its agent runs until this machine restarts, or your session ends: keep `towerline agent` open here.");
   }
   const how = "`towerline agent install` keeps it running after a restart.";
