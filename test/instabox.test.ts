@@ -850,12 +850,18 @@ cp "${release}/$(basename "$url")" "$out"
     fakeSudo();
     env.STEPS_WAIT = "1";
     writeFileSync(join(base, "idle-limit"), "2");
-    await start().exited;
+    const proc = start();
+    // Asked after until its steps run, however long its setup takes here: then no more.
+    for (let i = 0; i < 400 && !(existsSync(join(base, "log")) && log().includes("waiting to be stopped")); i++) {
+      writeFileSync(join(base, "seen"), String(Math.floor(Date.now() / 1000)));
+      await Bun.sleep(50);
+    }
+    await proc.exited;
     for (let i = 0; i < 100 && !existsSync(join(dir, "sudo")); i++) await Bun.sleep(50);
     expect(log()).toContain("towerline: no agent asked for 2 seconds: its steps stopped, and the box powered off");
     expect(readFileSync(join(dir, "sudo"), "utf8")).toBe("-n poweroff\n");
     expect(results()).toEqual(['towerline-result: {"v":1,"exitCode":null,"result":"cancelled","outputs":{}}']);
-  });
+  }, 15_000);
 
   it("fails steps that run past its limit, and says how they ended once", async () => {
     fakeSudo();

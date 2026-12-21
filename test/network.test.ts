@@ -918,9 +918,14 @@ describe("a router whose address changed", () => {
         gone: (host) => goneHosts.has(host),
         listenAgainMs,
       });
-    // At home: it knows its network by its gateway, and keeps only a hash of it.
-    const atHome = network(["127.0.0.1", "100.64.1.2"]);
+    // At home: it knows its network by its gateway, and keeps only a hash of it; once it knows the gateway, if not as
+    // it began to listen.
+    gateway = undefined;
+    const atHome = network(["127.0.0.1", "100.64.1.2"], 50);
     await atHome.follow({ listen: `127.0.0.1:${port}` });
+    await Bun.sleep(150);
+    expect(readHome(p.home)).toBeUndefined();
+    gateway = "a".repeat(64);
     await until("its home to be kept", () => readHome(p.home));
     expect(readHome(p.home)).toEqual({ address: "127.0.0.1", gateway: "a".repeat(64) });
     await atHome.stop();
@@ -942,25 +947,31 @@ describe("a router whose address changed", () => {
     await until("it to listen there again", () => listened() === 2);
     await Bun.sleep(50);
     expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
-    // Nor when it was told while its gateway couldn't be found.
+    // Told while its gateway couldn't be found: that network is its home once it is, but not another it goes to.
     gateway = undefined;
     await cafe.follow({ listen: `127.0.0.1:${port}` });
     await until("it to listen", () => said.at(-1) === `listening on 127.0.0.1:${port} for other machines`);
-    gateway = "d".repeat(64);
     const before = said.length;
     goneHosts.add("127.0.0.1");
     await until("it to let it go", () => said.slice(before).some((line) => line.startsWith("can't listen")));
+    gateway = "d".repeat(64);
     goneHosts.delete("127.0.0.1");
     await until("it to listen there again", () => said.slice(before).some((line) => line.startsWith("listening")));
-    await Bun.sleep(50);
+    await Bun.sleep(150);
     expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
+    gateway = undefined;
+    await cafe.follow({ listen: chosen });
+    await Bun.sleep(150);
+    expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
+    gateway = "f".repeat(64);
+    await until("its home to be where it was told", () => readHome(p.home)?.gateway === "f".repeat(64));
     // Nor when it listens again for another reason: all its machines removed.
     gateway = "e".repeat(64);
     const again = said.length;
     await cafe.removeAll();
     await until("it to listen there again", () => said.slice(again).some((line) => line.startsWith("listening")));
     await Bun.sleep(50);
-    expect(readHome(p.home)?.gateway).toBe("b".repeat(64));
+    expect(readHome(p.home)?.gateway).toBe("f".repeat(64));
     await cafe.stop();
     gateway = "a".repeat(64);
     writeHome(p.home, { address: "127.0.0.1", gateway });
