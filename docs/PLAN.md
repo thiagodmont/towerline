@@ -932,7 +932,9 @@ none of the addresses they know, must find it again, and it must listen at the n
   machine that sent nothing to its gateway since its address changed follows only once it does (a quiet Linux machine
   in a trial: none for a minute; at once with any traffic, then within 30 seconds). One that didn't know it as it began
   to listen keeps its home at its next look, once it does; one told where to listen then, that home in place of the one
-  it had, while it still listens there. When that address is gone and it
+  it had, while it still listens there. Left as it is (narrow): told so, then on another network that gives it the
+  same address within the 30 seconds between two looks, that one is its home; `config set listen` at home again mends
+  it. When that address is gone and it
   has another behind the same gateway, it changes `listen` as
   `config set listen` would, and says so. Behind another (a café) or none it doesn't: it is reached over Tailscale.
   Never an address it didn't find (one typed for another card), `0.0.0.0`, a name or Tailscale's. The hash tells which
