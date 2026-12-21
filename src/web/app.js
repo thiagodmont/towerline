@@ -490,6 +490,7 @@ async function addMachine() {
 async function changeMachines(form, submitter) {
   if (form.dataset.saving === "1") return;
   form.dataset.saving = "1";
+  const { hash } = location;
   const said = form.querySelector(".said");
   said.replaceChildren();
   said.classList.remove("refused");
@@ -519,6 +520,8 @@ async function changeMachines(form, submitter) {
     if (done !== undefined) location.hash = "/machines";
   } finally {
     delete form.dataset.saving;
+    // A refresh asked for meanwhile was dropped: the page asks again, or a wait by name would end unseen.
+    if (location.hash === hash) show();
   }
 }
 
