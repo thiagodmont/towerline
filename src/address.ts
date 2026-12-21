@@ -59,6 +59,9 @@ export function hostPort(address: string): { host: string; port: number } {
   return { host: address.slice(0, at), port: Number(address.slice(at + 1)) };
 }
 
+/** Whether a host is every network this machine is on. */
+export const everyNetwork = (host: string): boolean => host === "0.0.0.0" || host === "[::]";
+
 /** The addresses of a `listen`: one, or several with commas. */
 export const addressesOf = (listen: string): string[] => listen.split(",");
 

@@ -179,7 +179,7 @@ describe("a machine's name or address", () => {
       no: undefined,
     };
     expect(beside("192.168.1.77", ["192.168.1.10"], its)).toBe(true);
-    expect(beside("10.1.255.7", ["0.0.0.0"], its)).toBe(true);
+    for (const every of ["0.0.0.0", "[::]"]) expect(beside("10.1.255.7", [every], its)).toBe(true);
     // Another network's, though this machine is on it too; the internet's; Tailscale's.
     for (const no of ["10.1.255.7", "192.168.2.1", "203.0.113.9", "100.64.1.2", "fe80::2", "10.9.0.1"]) {
       expect(beside(no, ["192.168.1.10", "100.64.1.2", "10.9.0.1"], its)).toBe(false);
@@ -329,10 +329,54 @@ describe("two machines by name", () => {
     expect(((await get("/v1/machines")) as MachinesView).machines).toHaveLength(1);
   }, 20_000);
 
+  it("take a number for the machine that asks as it is typed, and say when one that said yes didn't join", async () => {
+    await router();
+    const mac = person("mac");
+    let later = 0;
+    const added = machines(["add"], mac.io, mac.sys, () => Date.now() + later, 10);
+    await until("it to wait", () => mac.said.err.includes("Waiting for it"));
+    const questions = () => mac.said.err.split("only Enter to refuse it: ").length - 1;
+    const found = await findByName({ host: "127.0.0.1", port });
+    // One asks and leaves, with the question still there; the next one's number is taken the first time.
+    const first = await askToJoin(found, "one", about, { holdMs: 100 });
+    const gone = first.right().catch(() => "gone");
+    await until("the question", () => questions() === 1);
+    await first.no();
+    expect(await gone).toBe("gone");
+    const second = await askToJoin(found, "two", about, { holdMs: 100 });
+    const right = second.right();
+    await until("the next question", () => questions() === 2);
+    mac.type(second.number);
+    await right;
+    expect(mac.said.err).toContain("✓ That is its number. Now say yes on two\n");
+    // Its yes, and then nothing.
+    const code = parseCode(await second.yes());
+    expect(code).toMatchObject({ addresses: [`127.0.0.1:${port}`] });
+    await Bun.sleep(50);
+    later = 31_000;
+    expect(await added).toBe(1);
+    expect(mac.said.err).toContain("a yes was said there, but the machine didn't join: `towerline machines add` again");
+  });
+
+  it("aren't asked for a number again once no one types", async () => {
+    await router();
+    let lines = 0;
+    const mac = person("mac", { line: async () => void lines++ });
+    void machines(["add"], mac.io, mac.sys, Date.now, 5);
+    await until("it to wait", () => mac.said.err.includes("Waiting for it"));
+    const asked = await askToJoin(await findByName({ host: "127.0.0.1", port }), "one", about, { holdMs: 50 });
+    const over = asked.right().catch(() => "over");
+    await until("a line to be asked for", () => lines === 1);
+    await Bun.sleep(100);
+    expect(lines).toBe(1);
+    await asked.no();
+    expect(await over).toBe("over");
+  });
+
   it("can't be in between: a relay's number is another on each side", async () => {
     await router();
     const { id } = (await post("/v1/machines", { waits: true })) as { id: string };
-    const watching = setInterval(() => void get(`/v1/joins/${id}`), 100);
+    const watching = setInterval(() => get(`/v1/joins/${id}`).catch(() => {}), 100);
     const own = makeCertificate();
     const real = keptCertificate(paths(home("mac")).certificate);
     // It passes on all that either says, over a connection of its own to each.

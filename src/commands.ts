@@ -558,7 +558,7 @@ async function joins(
 ): Promise<number> {
   const get = async <T>(path: string) =>
     (await (await client.request("GET", path, undefined, AbortSignal.timeout(10_000))).json()) as T;
-  const asks = byNumber(io, sys, byName !== undefined, async (n, number) => {
+  const asks = byNumber(io, sys, now, byName !== undefined, async (n, number) => {
     const res = await client.request("POST", `/v1/joins/${id}`, { n, number }, AbortSignal.timeout(10_000));
     return ((await res.json()) as { right: boolean | null }).right;
   });
@@ -595,6 +595,9 @@ async function joins(
   }
 }
 
+/** How long a machine has to join once its person said yes there: its agent may have to start first. The code made here is used by then. */
+const TAKEN_MS = 30_000;
+
 /**
  * Has a person type the number of each machine that asks to join by name, as the wait goes on: given how it is each time
  * it is asked. What is typed is for the machine it was asked for: once that asks no more, it is for none.
@@ -602,10 +605,13 @@ async function joins(
 function byNumber(
   io: Io,
   sys: System,
+  now: () => number,
   open: boolean,
   typed: (n: number, number: string | null) => Promise<boolean | null>,
 ): (joining: Joining) => void {
   let asking: Asking | undefined;
+  /** Since when one whose person said yes there is joining. */
+  let taken: number | undefined;
   /** The last one refused here: a wait that was asked before says it still. */
   let refused = 0;
   let reading = false;
@@ -613,14 +619,12 @@ function byNumber(
   const read = async () => {
     reading = true;
     while (asking?.state === "waits") {
-      const its = asking;
       const line = await sys.line();
-      // No one is here any more.
-      if (line === undefined) break;
-      if (asking?.n !== its.n) {
-        if (asking !== undefined) io.err(question(asking));
-        continue;
-      }
+      // No one types here any more: it isn't asked again.
+      if (line === undefined) return;
+      // For the machine that asks now, which may not be the one that did as the line began: a number is one machine's.
+      const its = asking;
+      if (its?.state !== "waits") break;
       const number = line.trim() === "" ? null : line;
       const right = await typed(its.n, number).catch(() => null);
       if (right === true) {
@@ -631,11 +635,11 @@ function byNumber(
         refused = its.n;
         asking = undefined;
         io.err(`${its.name} was refused\n`);
+      } else if (right === false) {
+        io.err(
+          `That isn't the number of the machine that asks here. If ${its.name} shows it, another machine is in between.\n${question(its)}`,
+        );
       }
-      if (right !== false) break;
-      io.err(
-        `That isn't the number of the machine that asks here. If ${its.name} shows it, another machine is in between.\n${question(its)}`,
-      );
     }
     reading = false;
   };
@@ -643,6 +647,10 @@ function byNumber(
     // Its person said yes there: it joins now, and none asks after it.
     if (joining.taken) {
       asking = undefined;
+      taken ??= now();
+      if (joining.name === null && now() - taken > TAKEN_MS) {
+        throw new Error("a yes was said there, but the machine didn't join: `towerline machines add` again");
+      }
       return;
     }
     const before = asking;

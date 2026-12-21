@@ -1,7 +1,7 @@
 import { createSocket, type RemoteInfo } from "node:dgram";
 import { isIPv4 } from "node:net";
 import { networkInterfaces } from "node:os";
-import { inTailscale } from "./address.ts";
+import { everyNetwork, inTailscale } from "./address.ts";
 
 /*
  * Finding a router by its name on the network (docs/PLAN.md › Your machines): the new machine asks everyone there, and a
@@ -17,16 +17,17 @@ const WORD = "towerline: which router is called";
 
 const bits = (address: string) => address.split(".").reduce((all, part) => all * 256 + Number(part), 0);
 
-/** Whether an address is on the network of one of these hosts of this machine (of any with `0.0.0.0`), and not on Tailscale. */
+/** Whether an address is on the network of one of these hosts of this machine (of any, with every network's), and not on Tailscale. */
 export function beside(
   address: string,
   hosts: readonly string[],
   interfaces: Interfaces = networkInterfaces(),
 ): boolean {
   if (!isIPv4(address)) return false;
+  const every = hosts.some(everyNetwork);
   return Object.values(interfaces).some((all) =>
     all?.some(({ family, address: own, netmask }) => {
-      if (family !== "IPv4" || inTailscale(own) || !(hosts.includes(own) || hosts.includes("0.0.0.0"))) return false;
+      if (family !== "IPv4" || inTailscale(own) || !(every || hosts.includes(own))) return false;
       // As a number, since a shift is of 32 bits with a sign: how many addresses its network has.
       const size = 2 ** 32 - bits(netmask);
       return size > 1 && Math.floor(bits(address) / size) === Math.floor(bits(own) / size);

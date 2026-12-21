@@ -1,4 +1,13 @@
-import { addressesOf, hostPort, inTailscale, inWords, isGone, NO_ADDRESS, ownAddresses } from "./address.ts";
+import {
+  addressesOf,
+  everyNetwork,
+  hostPort,
+  inTailscale,
+  inWords,
+  isGone,
+  NO_ADDRESS,
+  ownAddresses,
+} from "./address.ts";
 import { type Asking, ByName } from "./byname.ts";
 import { type Certificate, keptCertificate, newCertificate } from "./certificate.ts";
 import { codeText, MOST_ADDRESSES } from "./code.ts";
@@ -467,9 +476,6 @@ export class Network {
     await Promise.all([this.#unlisten(), this.#unlink()]);
   }
 }
-
-/** Whether a host is every network this machine is on. */
-const everyNetwork = (host: string) => host === "0.0.0.0" || host === "[::]";
 
 /** How this machine is with the others, a line each. */
 export function networkText({ listen, router }: NetworkStatus): string[] {
