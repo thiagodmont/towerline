@@ -1,8 +1,9 @@
 import { type ByName, NONCE } from "./byname.ts";
 import { type Certificate, TLS_1_3 } from "./certificate.ts";
 import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
-import { type About, MACHINE_NAME, type Machines, parseAbout } from "./machines.ts";
+import { type About, type Machines, parseAbout } from "./machines.ts";
 import { type Push, parsePush } from "./pushes.ts";
+import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
 import { JOIN_MS, type Strangers, smallBody, sourceOf } from "./strangers.ts";
 
@@ -162,7 +163,7 @@ export function serveRunners(options: {
       }
       // Its key first: whoever has none is told nothing of what a body should be, and none is read.
       const key = /^Bearer ([0-9a-f]{1,128})$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
-      const name = machines.of(key);
+      let name = machines.of(key);
       if (name === undefined) {
         strangers.refused(sourceOf(address), "its key is no machine's (removed?)");
         return refused(401, "no machine has this key");
@@ -180,8 +181,9 @@ export function serveRunners(options: {
       } catch {
         return says(400, { error: "the body is JSON" });
       }
-      // Removed while its body came: its name may be another machine's by now.
-      if (machines.of(key) !== name) return refused(401, "no machine has this key");
+      // While its body came, it may have been removed, and its name given to another; or it has another name.
+      name = machines.of(key);
+      if (name === undefined) return refused(401, "no machine has this key");
       if (what === "report") {
         const report = parseReport(body);
         if (typeof report === "string") return says(400, { error: report });
@@ -203,9 +205,11 @@ export function serveRunners(options: {
       // Never more than it has: the one with the most free slots is given a job first.
       const free = Math.min(ask.free, about.slots);
       const job = await work.next(name, { ...ask, free }, over);
-      // Removed while it waited.
-      if (machines.of(key) === undefined) return refused(401, "no machine has this key");
+      // Removed while it waited, or named otherwise: it is told its name each time.
+      name = machines.of(key);
+      if (name === undefined) return refused(401, "no machine has this key");
       return says(200, {
+        name,
         router: router(),
         mayPush: machines.mayPush(name),
         ...(job === undefined ? {} : { job }),

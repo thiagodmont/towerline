@@ -1039,14 +1039,30 @@ its runners, so one must never join a router that isn't its owner's.
 `towerline machines` (and `--json`), and the dashboard's Machines page, from the same answer:
 
 ```
-NAME        ROLE               SYSTEM       VERSION  SLOTS   NOW
-mac (here)  router and runner  macos arm64  0.18.0   1 of 2  web › e2e
-old-mac     runner, may push   macos x64    0.18.0   2       not connected, last seen 3 h ago
-phone       runner             linux arm64  0.17.0   0 of 1  idle; gets no job: upgrade it to 0.18.0
+NAME        STATUS                     SLOTS   NOW
+mac (here)  router                     1 of 2  web › e2e
+old-mac     offline for 3 h, may push  2       -
+phone       needs upgrade              0 of 1  to 0.18.0
 ```
+
+The table says what one looks for; each one's system, processor and version are in `--json`.
 
 The router is first, and the machine it is asked on is marked. One that isn't connected stays in the list: a phone asleep
 is seen, not missing. Asked on a runner, it says its router and itself, which is all a runner knows.
+
+#### Their names
+
+A machine's name is on the commits' statuses, for anyone to see (TOW-49). So the one it has until its user says is short,
+and leaves out its user's own as well as it can tell: a Mac's is its model (`macbook-pro`), another's its host's name
+without the words that are its user's name, and one whose host says nothing (`localhost`) is called after its system.
+
+`towerline machines rename phone pixel`, on the router, also while the machine runs jobs:
+
+- **A machine is known by its key**, so a rename changes nothing of what it may do. What it asks and reports goes on.
+- **A job keeps the name its machine had when it started**, in its status, its log and the history.
+- **The runner hears its name with each answer**, and keeps it with its key.
+- **The router's own** is `name` in its `config.json`, written by the same command.
+- **A name is one machine's**: not the router's, nor one a code still waits for.
 
 #### Running without anyone there
 

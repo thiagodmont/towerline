@@ -44,6 +44,10 @@ description: The machine's own Towerline settings in config.json, slots, cloud t
       type: "string",
       description: "The router this machine runs jobs for (https://192.168.1.10:7433). towerline join writes it, with the key it needs in a file of its own. It can't be set with listen, or with 0 slots. Since 0.18.0.",
     },
+    name: {
+      type: "string",
+      description: "This machine's name among your others, and on the commits' statuses: 1 to 32 letters, digits and -. towerline machines rename writes it. Not used on a machine with a router, which names it. By default, a short one from the computer's own name. Since 0.22.0.",
+    },
   }}
 />
 
@@ -87,11 +91,12 @@ The agent doesn't start on a configuration it can't follow. It says why, and `to
 
 - it can't be read, or isn't JSON;
 - it isn't a JSON object;
-- it has a key other than `slots`, `targets`, `keys`, `listen` and `router` (a typo);
+- it has a key other than `slots`, `targets`, `keys`, `listen`, `router` and `name` (a typo);
 - `slots` isn't a whole number, 0 or more;
 - `targets` isn't a list of names (lowercase letters, digits and `-`), each once;
 - `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name;
-- `listen` isn't a host and a port, or several with commas, each once, `router` isn't an `https://` address with a port, both are set, or `router` is set with 0 slots.
+- `listen` isn't a host and a port, or several with commas, each once, `router` isn't an `https://` address with a port, both are set, or `router` is set with 0 slots;
+- `name` isn't 1 to 32 letters, digits and `-`.
 
 ## What's in Towerline's folder
 

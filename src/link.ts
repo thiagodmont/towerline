@@ -5,8 +5,9 @@ import { hostPort } from "./address.ts";
 import { fingerprintOf, TLS_1_3 } from "./certificate.ts";
 import type { Code } from "./code.ts";
 import type { Answer, Ask, GivenJob } from "./machine.ts";
-import { type About, MACHINE_NAME, parseAbout } from "./machines.ts";
+import { type About, parseAbout } from "./machines.ts";
 import type { Push } from "./pushes.ts";
+import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
 import { HOLD_MS, type RouterSays, RUNNER_API } from "./runners.ts";
 import type { RouterSide } from "./worker.ts";
@@ -233,6 +234,9 @@ export async function join(code: Code, about: About, name: string, timeoutMs?: n
   return { address, addresses, name: said.name, cert, key: String(said.key), ...router };
 }
 
+/** What is kept of a router, as its file has it. */
+export const routerText = (router: RouterFile): string => `${JSON.stringify(router, null, 2)}\n`;
+
 /** What a runner keeps of its router, or nothing when it has none, or a file that isn't one. */
 export function readRouter(path: string): RouterFile | undefined {
   try {
@@ -273,6 +277,7 @@ export class Link {
   readonly #fingerprint: string;
   readonly #about: () => About;
   readonly #say: (line: string) => void;
+  readonly #renamed: ((name: string) => void) | undefined;
   readonly #retryMs: number;
   readonly #work: LinkWork;
   /** What the ask held now said, and how to end it. */
@@ -286,6 +291,8 @@ export class Link {
     about: () => About;
     say: (line: string) => void;
     work: LinkWork;
+    /** Hears that the router calls this machine otherwise, and `router.name` with it. */
+    renamed?: (name: string) => void;
     retryMs?: number;
   }) {
     this.#router = options.router;
@@ -293,6 +300,7 @@ export class Link {
     this.#about = options.about;
     this.#say = options.say;
     this.#work = options.work;
+    this.#renamed = options.renamed;
     this.#retryMs = options.retryMs ?? 1000;
     this.#ended = this.#run();
   }
@@ -355,7 +363,13 @@ export class Link {
       }
       const res = await ask(this.#router, "/next", { ...JSON.parse(held.said), wait }, signal, bearer(this.#router));
       if (res.status === 401) return "it doesn't know this machine any more (removed there?): join it again";
-      const { router, job, mayPush } = (await res.json()) as {
+      const {
+        router,
+        job,
+        mayPush,
+        name: its,
+      } = (await res.json()) as {
+        name?: unknown;
         router?: { name?: unknown; about?: unknown };
         job?: GivenJob;
         mayPush?: unknown;
@@ -367,6 +381,11 @@ export class Link {
       const name = String(router?.name);
       if (!this.#state.connected) this.#say(`connected to the router ${name}, at ${this.#router.address}`);
       this.#state = { connected: true, router: { name, about }, mayPush: mayPush === true, seenAt: Date.now() };
+      if (typeof its === "string" && its !== this.#router.name && MACHINE_NAME.test(its)) {
+        this.#say(`the router calls this machine ${its} now`);
+        this.#router.name = its;
+        this.#renamed?.(its);
+      }
       if (job !== undefined) this.#work.take(job);
       return undefined;
     } catch (error) {

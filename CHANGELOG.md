@@ -12,6 +12,11 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Your machines connect at home and away.** `towerline machines add` and `towerline config set listen` find this machine's
   address on Tailscale too, and a machine that joined tries every address. A router that listened already goes on as it was:
   run `towerline config set listen` once to have both, then add again the machines that joined before.
+- **Machines have names you choose.** `towerline machines rename phone pixel` works while it runs jobs, and for this machine
+  too. Until you choose, a name is short and leaves out your user name (`macbook-pro`), since it is on your commits'
+  statuses: this machine's may change with this version. A job that ran keeps the name it ran under.
+- **`towerline machines` is easier to read**: how each machine is, and what it does or needs. Its system and version are in
+  `--json`, which is as it was.
 - **`towerline machines remove --all`** cuts off every machine and makes a new certificate.
 - **The connection between your machines is stricter.** Only TLS 1.3 is spoken. A machine with no key can only try to join,
   and nothing it sends is read when its code isn't good. The agent's log says who joined, was removed or was refused (20

@@ -436,9 +436,9 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
 }
 
 const MACHINES_USAGE =
-  "usage: towerline machines [--json] | machines add [name] [--may-push] | machines remove <name> | machines remove --all";
+  "usage: towerline machines [--json] | machines add [name] [--may-push] | machines rename <name> <new name> | machines remove <name> | machines remove --all";
 
-/** `towerline machines`: every machine that shares this queue, with its role; or one added, or removed. */
+/** `towerline machines`: every machine that shares this queue, with how it is; or one added, renamed or removed. */
 export async function machines(
   args: readonly string[],
   io: Io,
@@ -451,7 +451,8 @@ export async function machines(
   const list = what === undefined || (what === "--json" && name === undefined);
   const all = what === "remove" && name === "--all";
   const named = name === undefined ? what === "add" : all || !name.startsWith("-");
-  if (!list && (!["add", "remove"].includes(what) || !named || rest.length > 0)) {
+  const words = what === "rename" ? 1 : 0;
+  if (!list && (!["add", "rename", "remove"].includes(what) || !named || rest.length !== words)) {
     io.err(`towerline machines: ${MACHINES_USAGE}\n`);
     return EXIT.usage;
   }
@@ -474,9 +475,11 @@ export async function machines(
                 : {}),
             },
           ] as const)
-        : all
-          ? (["POST", "/v1/machines/remove", undefined] as const)
-          : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
+        : what === "rename"
+          ? (["POST", `/v1/machines/${encodeURIComponent(name as string)}/rename`, { name: rest[0] }] as const)
+          : all
+            ? (["POST", "/v1/machines/remove", undefined] as const)
+            : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
     const res = await client.request(method, path, body, AbortSignal.timeout(10_000));
     const said = (await res.json()) as MachinesView & Added & { removed: string[]; error?: string };
     // One from before codes answers with a line, or has no such path, or wants a name.
@@ -497,7 +500,8 @@ export async function machines(
       io.out(`${watched ? "  " : ""}towerline join ${said.code}\n`);
       io.err(after);
       if (watched) return await joins(name, said, client, io, sys, now, pollMs);
-    } else if (all) {
+    } else if (what === "rename") io.err(`✓ ${name} is ${rest[0]} now\n`);
+    else if (all) {
       const { removed } = said;
       const those =
         removed.length === 0 ? "there was no machine to remove" : `${removed.join(", ")} may connect no more`;
@@ -579,6 +583,7 @@ async function joins(
       const its = view.machines.find((m) => m.here)?.version ?? VERSION;
       const can = version === its ? "" : `. It gets no job yet: upgrade ${olderOf(version as string, its)}`;
       io.err(`✓ ${name} is connected: ${system} ${arch}, ${atOnce(slots as number)}${can}\n`);
+      if (asked === undefined) io.err(`To call it otherwise: \`towerline machines rename ${name} <new name>\`\n`);
       return EXIT.ok;
     }
     if (name !== null && machine === undefined) throw new Error(`${name} was removed`);

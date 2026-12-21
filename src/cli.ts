@@ -79,12 +79,13 @@ Usage:
                                                         Tailscale, or at those you give, with commas
                                                         (\`machines add\` does it when nothing listens)
   towerline config unset <setting>                      back to its default
-  towerline machines [--json]                           every machine connected: which is the router, which are
-                                                        runners, and what each does
+  towerline machines [--json]                           every machine of yours that shares this queue: how it
+                                                        is, and what it does
   towerline machines add [name]                         what to run on another machine to have it take jobs
                                                         here (its code works once, for 15 minutes), and, in a
                                                         terminal, when it is connected
   towerline machines add [name] --may-push              the same, for one whose pushes run on this machine too
+  towerline machines rename <name> <new name>           call one otherwise, this one too, even while it runs jobs
   towerline machines remove <name> | --all              that machine may connect no more; or none may, and this
                                                         one gets a new certificate
   towerline join [code]                                 run the jobs of the machine whose \`machines add\` made

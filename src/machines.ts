@@ -1,8 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { hostname, release, userInfo } from "node:os";
 import { writeSecret } from "./certificate.ts";
 import { ago, title } from "./history.ts";
+import { systemsOf } from "./model.ts";
 import type { Role } from "./role.ts";
+import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
 
 /*
@@ -48,16 +51,50 @@ export interface MachinesView {
   machines: MachineView[];
 }
 
-/** How a machine is named: letters, digits and `-`. */
-export const MACHINE_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
+/** A Mac's model in its host's name, wherever its owner's is ("Anas-MacBook-Pro", "MacBook-Pro-de-Ana"). */
+const A_MAC = /(?:^|-)(macbook(?:-(?:pro|air))?|imac|mac-(?:mini|studio|pro)|mac)(?=-|$)/;
 
-/** This machine's name, from its host's: without its domain, and what a name can't have as `-`. */
-export function machineName(host: string): string {
-  const name = (host.split(".")[0] as string)
-    .replace(/[^A-Za-z0-9-]+/g, "-")
-    .replace(/^-+/, "")
-    .slice(0, 32);
-  return name === "" ? "this-machine" : name;
+/**
+ * This machine's name until its user gives it one, from its host's: short, and without its user's own, since it is on the
+ * commits' statuses for anyone to see. A host with no name of its own is named after its system.
+ */
+export function machineName(
+  host: string,
+  { user, system, release }: { user: string; system: string; release: string } = own(),
+): string {
+  const words = (host.split(".")[0] as string)
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word !== "");
+  const mac = system === "macos" ? A_MAC.exec(words.join("-"))?.[1] : undefined;
+  if (mac !== undefined) return mac;
+  const its = user.toLowerCase();
+  const isUser = (word: string) => {
+    const name = word.replace(/s$/, "");
+    return name.length > 2 && (its.includes(name) || (its.length > 2 && name.startsWith(its)));
+  };
+  const name = words
+    .filter((word) => !isUser(word))
+    .join("-")
+    .slice(0, 32)
+    .replace(/-+$/, "");
+  if (/[a-z]/.test(name) && name !== "localhost") return name;
+  return /android|proot/i.test(release) ? "android" : system === "macos" ? "mac" : system;
+}
+
+/** This machine's name: the one its settings keep, or one from its host's. */
+export const ownName = (config: { name?: string }): string => config.name ?? machineName(hostname());
+
+/** Whose machine this is, and what it runs. */
+function own(): { user: string; system: string; release: string } {
+  const system = systemsOf(process.platform)[0] ?? process.platform;
+  let user = "";
+  try {
+    user = userInfo().username;
+  } catch {
+    // One with no entry among the system's users has no name to leave out.
+  }
+  return { user, system, release: release() };
 }
 
 /** The most slots a machine is taken to have: one that says more has these. */
@@ -192,13 +229,10 @@ export class Machines {
   }
 
   /** `name`, or with a number after it when a machine has it, may join as it, or it is the router's `own`. */
-  #free(name: string, own: string): string {
-    const waits = [...this.#codes.values()]
-      .filter((code) => code.joined === undefined && code.until >= this.#now())
-      .flatMap((code) => code.name ?? []);
-    const taken = [own, ...waits, ...this.#kept.map((m) => m.name)];
+  free(name: string, own = ""): string {
+    const taken = (its: string) => same(own, its) || this.#mayJoin(its) || this.#find(its) !== undefined;
     let free = name;
-    for (let n = 2; taken.some((other) => same(other, free)); n++) free = `${name.slice(0, 31 - `${n}`.length)}-${n}`;
+    for (let n = 2; taken(free); n++) free = `${name.slice(0, 31 - `${n}`.length)}-${n}`;
     return free;
   }
 
@@ -209,7 +243,7 @@ export class Machines {
   join(code: string, about: About, suggested: string, own = ""): { name: string; key: string } | undefined {
     const found = this.#codes.get(hash(code));
     if (found === undefined || !this.takes(code)) return undefined;
-    const name = found.name ?? this.#free(suggested, own);
+    const name = found.name ?? this.free(suggested, own);
     const key = secret() + secret();
     this.#kept.push({ name, key: hash(key), seenAt: null, about: null, mayPush: found.mayPush });
     try {
@@ -277,6 +311,37 @@ export class Machines {
       this.#kept = before;
       throw error;
     }
+  }
+
+  /** Gives a machine another name, its key and what it may do as they were. Throws, saying why, when it can't. */
+  rename(from: string, to: string): string {
+    const found = this.#find(from);
+    if (found === undefined) throw new Error(`no machine is called \`${from}\``);
+    // `phone` may be `Phone`: it is no other machine's.
+    if (!same(from, to)) this.checkFree(to);
+    const before = found.name;
+    this.#keep(this.#kept.map((m) => (m === found ? { ...m, name: to } : m)));
+    const live = this.#live.get(before);
+    this.#live.delete(before);
+    if (live !== undefined) this.#live.set(to, live);
+    for (const code of this.#codes.values()) if (code.joined === before) code.joined = to;
+    return before;
+  }
+
+  /** Throws, saying why, when no machine can be called `name` from now: one has it, or may join as it with a code. */
+  checkFree(name: string): void {
+    this.check(name);
+    if (this.#mayJoin(name)) {
+      throw new Error(`a machine may still join as \`${name}\`: \`towerline machines remove ${name}\` ends that`);
+    }
+  }
+
+  /** Whether a machine may still join as `name`, with a code made for it. */
+  #mayJoin(name: string): boolean {
+    return [...this.#codes.values()].some(
+      (code) =>
+        code.joined === undefined && code.until >= this.#now() && code.name !== undefined && same(code.name, name),
+    );
   }
 
   /** The machines known, by name. */
@@ -387,16 +452,20 @@ function before(a: string, b: string): boolean {
   return false;
 }
 
+/** The jobs a machine runs, in words. */
+function doing({ running: [first, ...more] }: MachineView): string {
+  return first === undefined ? "idle" : `${title(first)}${more.length === 0 ? "" : ` and ${more.length} more`}`;
+}
+
 /** What a machine does now, in words: a runner of another version than its router is given no job, and why is said. */
 export function machineNow(machine: MachineView, router: MachineView | undefined, now: number): string {
   if (!machine.connected) {
     return machine.seenAt === null ? "not connected" : `not connected, last seen ${ago(now - machine.seenAt)} ago`;
   }
-  const [first, ...more] = machine.running;
-  const doing = first === undefined ? "idle" : `${title(first)}${more.length === 0 ? "" : ` and ${more.length} more`}`;
+  const does = doing(machine);
   const theirs = router?.version ?? null;
-  if (machine === router || machine.version === null || theirs === null || machine.version === theirs) return doing;
-  return `${doing}; gets no job: upgrade ${olderOf(machine.version, theirs)}`;
+  if (machine === router || machine.version === null || theirs === null || machine.version === theirs) return does;
+  return `${does}; gets no job: upgrade ${olderOf(machine.version, theirs)}`;
 }
 
 /** Which of a runner and its router to upgrade, and to what: both have one version, or the runner gets no job. */
@@ -409,18 +478,31 @@ export function atOnce(slots: number): string {
   return slots === 0 ? "no job (its `slots` are 0)" : `${slots} job${slots === 1 ? "" : "s"} at a time`;
 }
 
-/** The machines as a table. */
+/** How a machine is, and what it does now or what it needs, for the table. */
+function machineStatus(machine: MachineView, router: MachineView | undefined, now: number): [string, string] {
+  const { connected, seenAt, mayPush, here } = machine;
+  const pushes = mayPush === true ? ", may push" : "";
+  const is = machine === router ? "router" : here ? "runner" : "connected";
+  if (!connected) {
+    const off = seenAt === null ? "never connected" : `offline for ${ago(now - seenAt)}`;
+    return [`${machine === router ? "router, " : ""}${off}${pushes}`, "-"];
+  }
+  const theirs = router?.version ?? null;
+  if (machine !== router && machine.version !== null && theirs !== null && machine.version !== theirs) {
+    return [`needs upgrade${pushes}`, olderOf(machine.version, theirs, "").trim()];
+  }
+  return [`${is}${pushes}`, doing(machine)];
+}
+
+/** The machines as a table: the rest of what is known of each is in `--json`. */
 export function machinesText(view: MachinesView, now: number): string {
   const router = view.machines.find((m) => m.role.router);
-  const rows = view.machines.map((m) => [
-    `${m.name}${m.here ? " (here)" : ""}`,
-    machineRole(m),
-    m.system === null ? "-" : `${m.system} ${m.arch}`,
-    m.version ?? "-",
-    m.slots === null ? "-" : m.used === null ? `${m.slots}` : `${m.used} of ${m.slots}`,
-    machineNow(m, router, now),
-  ]);
-  const table = [["NAME", "ROLE", "SYSTEM", "VERSION", "SLOTS", "NOW"], ...rows];
+  const rows = view.machines.map((m) => {
+    const [status, does] = machineStatus(m, router, now);
+    const slots = m.slots === null ? "-" : m.used === null ? `${m.slots}` : `${m.used} of ${m.slots}`;
+    return [`${m.name}${m.here ? " (here)" : ""}`, status, slots, does];
+  });
+  const table = [["NAME", "STATUS", "SLOTS", "NOW"], ...rows];
   const widths = (table[0] as string[]).map((_, i) => Math.max(...table.map((row) => (row[i] as string).length)));
   return table
     .map(

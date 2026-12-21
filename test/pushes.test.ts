@@ -384,7 +384,7 @@ describe("a push from a runner", () => {
     // Both say it may; the list's words too.
     expect((await list("mac")).machines.map((m) => m.mayPush)).toEqual([null, true]);
     expect((await list("laptop")).machines.map((m) => m.mayPush)).toEqual([null, true]);
-    expect((await towerline("mac", root, "machines")).out).toMatch(/\nlaptop +runner, may push /);
+    expect((await towerline("mac", root, "machines")).out).toMatch(/\nlaptop +connected, may push /);
     // A mistake is said here, before anything is sent.
     const no = await towerline("laptop", made.repo, "run", "--detach", "--set", "none");
     expect(no.code).not.toBe(0);

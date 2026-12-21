@@ -437,7 +437,13 @@ export function startAgent({
           );
         }
       };
-      const { change, keep } = await joining(p, asked, aboutNow({ slots: queue.local.slots }), name, refuseStranding);
+      const { change, keep } = await joining(
+        p,
+        asked,
+        aboutNow({ slots: queue.local.slots }),
+        readConfig(p).name ?? name,
+        refuseStranding,
+      );
       const { config: next, write } = changeConfig(p, change);
       refuseStranding(next);
       write();
@@ -501,6 +507,9 @@ export function startAgent({
         throw error;
       }
     };
+    const renameMachine = async (from: string, to: string) => {
+      if (!network.rename(from, to)) await configure({ name: to });
+    };
     const server = Bun.serve({
       unix: p.socket,
       // A run holds its stream open, silent, for as long as its job waits and runs: no idle timeout (10 s by
@@ -519,6 +528,7 @@ export function startAgent({
           configure,
           network,
           addMachine,
+          renameMachine,
           logs,
         }),
       error: (error) => json(500, { error: error.message }),
@@ -676,6 +686,8 @@ interface Context {
   network: { view(): MachinesView } & Pick<Network, "joining" | "typed" | "remove" | "removeAll" | "push">;
   /** A code for another machine to join this one with (`POST /v1/machines`): `listening` says where, if only from now. */
   addMachine: (name: string | undefined, mayPush: boolean, waits: boolean) => Promise<Adding & { listening?: string }>;
+  /** Gives a machine, this one too, another name (`POST /v1/machines/<name>/rename`). Throws when it can't. */
+  renameMachine: (from: string, to: string) => Promise<void>;
   /** The logs folder, when it has one. */
   logs: string | undefined;
 }
@@ -686,6 +698,7 @@ const PRUNE_EVERY_MS = 24 * 3600_000;
 
 const JOINED = /^\/v1\/joins\/([^/]+)$/;
 const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
+const RENAME = /^\/v1\/machines\/([^/]+)\/rename$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
@@ -760,6 +773,18 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     return ctx.network.remove(name)
       ? json(200, ctx.network.view())
       : json(404, { error: `no machine is called \`${name}\`` });
+  }
+  const renamed = RENAME.exec(path);
+  if (renamed !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const { name } = Object(await body(req)) as { name?: unknown };
+    if (typeof name !== "string") return json(400, { error: "`name` is its new name" });
+    try {
+      await ctx.renameMachine(decodeURIComponent(renamed[1] as string), name);
+      return json(200, ctx.network.view());
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
   }
   if (path === "/v1/dashboard") {
     if (method !== "POST") return notAllowed("POST");
