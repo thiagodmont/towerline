@@ -441,7 +441,7 @@ export function startAgent({
         p,
         asked,
         aboutNow({ slots: queue.local.slots }),
-        network.name,
+        readConfig(p).name ?? name,
         refuseStranding,
       );
       const { config: next, write } = changeConfig(p, change);

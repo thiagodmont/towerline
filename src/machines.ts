@@ -229,7 +229,7 @@ export class Machines {
   }
 
   /** `name`, or with a number after it when a machine has it, may join as it, or it is the router's `own`. */
-  #free(name: string, own: string): string {
+  free(name: string, own = ""): string {
     const taken = (its: string) => same(own, its) || this.#mayJoin(its) || this.#find(its) !== undefined;
     let free = name;
     for (let n = 2; taken(free); n++) free = `${name.slice(0, 31 - `${n}`.length)}-${n}`;
@@ -243,7 +243,7 @@ export class Machines {
   join(code: string, about: About, suggested: string, own = ""): { name: string; key: string } | undefined {
     const found = this.#codes.get(hash(code));
     if (found === undefined || !this.takes(code)) return undefined;
-    const name = found.name ?? this.#free(suggested, own);
+    const name = found.name ?? this.free(suggested, own);
     const key = secret() + secret();
     this.#kept.push({ name, key: hash(key), seenAt: null, about: null, mayPush: found.mayPush });
     try {
@@ -334,11 +334,6 @@ export class Machines {
     if (this.#mayJoin(name)) {
       throw new Error(`a machine may still join as \`${name}\`: \`towerline machines remove ${name}\` ends that`);
     }
-  }
-
-  /** Whether there is a machine called so. */
-  has(name: string): boolean {
-    return this.#find(name) !== undefined;
   }
 
   /** Whether a machine may still join as `name`, with a code made for it. */

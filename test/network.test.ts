@@ -1181,6 +1181,18 @@ describe("towerline machines", () => {
     expect((await fetch(path, { unix, method: "POST", body: "{}" })).status).toBe(400);
   });
 
+  it("is called otherwise than a machine it knows already, until it is given a name", async () => {
+    // As an upgrade leaves it: a machine added before has the name this one's host gives it now.
+    const known = new Machines(paths(home("mac")).machines);
+    mkdirSync(home("mac"), { recursive: true });
+    known.join(known.code("Mac").code, about, "x");
+    machine("mac");
+    const names = async () => (await list("mac")).machines.map((m) => m.name);
+    expect(await names()).toEqual(["mac-2", "Mac"]);
+    expect((await towerline("mac", "machines", "rename", "mac-2", "desk")).code).toBe(0);
+    expect(await names()).toEqual(["desk", "Mac"]);
+  });
+
   it("says that a new name couldn't be kept on the machine that has it", async () => {
     const { line } = await router();
     const said: string[] = [];

@@ -155,9 +155,13 @@ export class Network {
     }
   }
 
-  /** This machine's name, as its settings give it or its host does: its router may call it otherwise. */
+  /**
+   * This machine's name, as its settings give it or its host does (with a number when one of its machines has that):
+   * its router may call it otherwise.
+   */
   get name(): string {
-    return this.#config.name ?? this.#ownName;
+    const { name, router } = this.#config;
+    return name ?? (router === undefined ? this.#known().free(this.#ownName) : this.#ownName);
   }
 
   /** Connects to the router, whose jobs run here from now. */
@@ -489,7 +493,7 @@ export class Network {
       throw new Error(`this machine runs jobs for ${its}, which names it: run \`towerline machines rename\` there`);
     }
     const isOwn = (name: string) => name.toLowerCase() === this.name.toLowerCase();
-    if (isOwn(from) && !this.#known().has(from)) {
+    if (isOwn(from)) {
       this.#known().checkFree(to);
       return false;
     }
