@@ -255,6 +255,15 @@ describe("the dashboard's server", () => {
         calls.push(["remove", name]);
         return name === "phone";
       },
+      repositories: () => ["https://git.example.com/ana/notes", "git@github.com:Acme/web.git"],
+      limit: (name, only) => {
+        calls.push(["limit", name, only]);
+        if (name !== "phone") throw new Error(`no machine is called \`${name}\``);
+        return { projects: only, mayPush: false, running: [], waiting: [] };
+      },
+      limitAdding: (id, only) => {
+        calls.push(["limitAdding", id, only]);
+      },
     });
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "machines.json"), "utf8"));
     const of = (): DashboardSource => ({ ...source(), machines: () => sample, changeMachines: changes() });
@@ -277,7 +286,7 @@ describe("the dashboard's server", () => {
         JSON.stringify({ code: "tl_x", until: 1, id: ID, projects: null }),
       ]);
       expect(calls).toEqual([["add"]]);
-      for (const path of ["add", "rename", "remove", `joins/${ID}`]) {
+      for (const path of ["add", "limit", "rename", "remove", `joins/${ID}`, `joins/${ID}/limit`]) {
         expect((await post(path, "{}", { key: null })).status).toBe(401);
         for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"]) {
           expect((await post(path, "{}", { headers: { origin } })).status).toBe(403);
@@ -314,6 +323,69 @@ describe("the dashboard's server", () => {
       ]);
     });
 
+    it("are limited to the projects given, or to none with null, and never by what is left out", async () => {
+      const limit = (body: unknown, path = "limit") => post(path, JSON.stringify(body)).then(said);
+      expect(await limit({ name: "phone", only: ["a"] })).toEqual([
+        200,
+        '{"projects":["a"],"mayPush":false,"running":[],"waiting":[]}',
+      ]);
+      expect(await limit({ name: "phone", only: null })).toEqual([
+        200,
+        '{"projects":null,"mayPush":false,"running":[],"waiting":[]}',
+      ]);
+      expect(await limit({ name: "nas", only: null })).toEqual([409, "no machine is called `nas`"]);
+      expect((await limit({ only: null }))[0]).toBe(400);
+      expect(await limit({ only: [] }, `joins/${ID}/limit`)).toEqual([200, "{}"]);
+      expect(calls).toEqual([
+        ["limit", "phone", ["a"]],
+        ["limit", "phone", null],
+        ["limit", "nas", null],
+        ["limitAdding", ID, []],
+      ]);
+      for (const wrong of [{}, { only: "a" }, { only: [1] }, { only: { 0: "a" } }]) {
+        expect(await limit({ name: "phone", ...wrong })).toEqual([
+          400,
+          "`only` is a list of repositories, or null for every project",
+        ]);
+        expect((await limit(wrong, `joins/${ID}/limit`))[0]).toBe(400);
+      }
+      expect(calls).toHaveLength(4);
+    });
+
+    it("show what one may run in its row, chosen from the repositories jobs ran of here", async () => {
+      const page = async (query: string, machines = sample) =>
+        (await serve(ask(`/api/machines?${query}`), { ...of(), machines: () => machines }, ACCESS, PORT)).text();
+      const phone = await page("limit=phone");
+      expect(phone).toContain('<form data-part="list" data-machines="limit" data-from="phone">');
+      expect(phone).toContain("<legend>What may phone run?</legend>");
+      expect(phone).toContain('value="only" checked>');
+      // In the order they ran, each once and ticked or not as it is.
+      const boxes = [
+        ...phone.matchAll(/name="only" value="([^"]*)"( checked)?> <b>([^<]*)<\/b> <span class="sub">([^<]*)/g),
+      ];
+      expect(boxes.map(([, repo, is, ...its]) => [repo, is === undefined, ...its])).toEqual([
+        ["https://git.example.com/ana/notes", true, "notes", "git.example.com/ana/notes"],
+        ["https://github.com/acme/web.git", false, "web", "acme/web"],
+      ]);
+      expect(phone).not.toContain("will finish");
+      expect(phone).not.toContain("it may push");
+      expect(await page("limit=old-mac")).toContain("But it may push: what it pushes runs on this machine");
+      const [mac, , last] = sample.machines;
+      const of2 = (more: object) => ({ schema: 1, machines: [mac, { ...last, ...more }] });
+      const running = [{ project: "<i>", name: "one" }];
+      const open = await page("limit=phone", of2({ projects: null, running }));
+      expect(open).toContain('value="all" checked>');
+      expect(open).toContain('<p class="stays"><b>&lt;i&gt; › one</b> runs there now, and will finish.');
+      expect(await page("limit=phone", of2({ running: [...running, ...running] }))).toContain(
+        "run there now, and will",
+      );
+      const none = await page("", of2({ projects: [] }));
+      expect(none).toContain(">Nothing yet</a>");
+      // Never this machine, nor one that is none.
+      expect(await page("limit=mac")).not.toContain("<form");
+      expect(await page("limit=nas")).not.toContain("<form");
+    });
+
     it("show the one being added as its add goes, asked for again and again while it waits", async () => {
       const page = async (query: string) => (await serve(ask(`/api/machines?${query}`), of(), ACCESS, PORT)).text();
       const waiting = await page(`join=${ID}`);
@@ -322,6 +394,13 @@ describe("the dashboard's server", () => {
       expect(waiting).toContain("towerline join mac</code>");
       expect(waiting).toContain("for 10 min 0 s more");
       expect(waiting).toContain(">Close</a>");
+      // What it may run comes first: every project until it is chosen, and as it was.
+      expect(waiting.indexOf("What may it run?")).toBeLessThan(waiting.indexOf("join-code"));
+      expect(waiting).toContain('value="all" checked>');
+      joining = { ...joining, projects: ["https://github.com/acme/web"] };
+      const chosen = await page(`join=${ID}`);
+      expect(chosen).toContain('value="only" checked>');
+      expect(chosen).toContain('value="https://github.com/acme/web" checked>');
       // Not one asked for by another page's address.
       expect(await page("join=../remove")).not.toContain("join-code");
       joining = { name: null, open: false, until: historyAt + 1000 };

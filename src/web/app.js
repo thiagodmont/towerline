@@ -80,7 +80,7 @@ let replacing = false;
 
 /** What a setting's field says now, beside what its page gave it: a form with one that differs is being changed. */
 function differs(field) {
-  if (field.type === "checkbox") return field.checked !== field.defaultChecked;
+  if (field.type === "checkbox" || field.type === "radio") return field.checked !== field.defaultChecked;
   return field.tagName === "INPUT" && field.value.trim() !== field.defaultValue;
 }
 const changing = (form) => [...form.elements].some(differs);
@@ -100,10 +100,15 @@ function putSettings(body) {
   next.innerHTML = body;
   const parts = [...view.querySelectorAll("[data-part]")];
   if (parts.length === 0 || next.content.querySelector("[data-part]") === null) return undefined;
+  // A part that came or went (a machine joined: what it may run is asked no more): the page is put whole.
+  const names = (list) => [...list].map((part) => part.dataset.part).join(" ");
+  if (names(parts) !== names(next.content.querySelectorAll("[data-part]"))) return undefined;
   const again = focused();
   let all = true;
   for (const part of parts) {
-    const typing = part.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+    // A box clicked keeps the focus, but nothing is being typed there: left alone, it would go on showing an old choice.
+    const at = document.activeElement;
+    const typing = part.contains(at) && at.tagName === "INPUT" && !["checkbox", "radio"].includes(at.type);
     const after = next.content.querySelector(`[data-part="${part.dataset.part}"]`);
     // The same form still, for the same machine: one that asks after another is another's.
     const same =
@@ -426,10 +431,16 @@ view.addEventListener("change", (event) => {
   if (replacing) return;
   const form = event.target.closest("form[data-route]");
   if (form !== null) filter(form);
+  const choice = event.target.closest(".pick")?.closest("form");
+  if (choice == null) return;
+  // One ticked is one of only these.
+  if (event.target.name === "only") choice.elements.may.value = "only";
+  if (choice.dataset.machines === "adding") limitAdding(choice);
 });
 view.addEventListener("submit", (event) => {
   event.preventDefault();
   if (event.target.matches("form[data-setting]")) save(event.target);
+  else if (event.target.matches("form[data-machines='adding']")) limitAdding(event.target);
   else if (event.target.matches("form[data-machines]")) changeMachines(event.target, event.submitter);
   else filter(event.target);
 });
@@ -444,8 +455,13 @@ view.addEventListener("keydown", (event) => {
 /** The code of the machine being added: only the page that asked has it, for as long as it is open. */
 let joinCode;
 
-/** Puts the code in its place on the Machines page, when this page has it. */
+/** Puts the code in its place on the Machines page, when this page has it, and says what the last change left to say. */
 function showCode() {
+  const said = document.getElementById("machines-said");
+  if (said !== null && toSay !== "") {
+    said.replaceChildren(...quoted(toSay));
+    toSay = "";
+  }
   const el = document.getElementById("join-code");
   if (el === null) return;
   const mine = joinCode?.id === el.dataset.id;
@@ -472,7 +488,7 @@ async function change(path, body, said) {
     });
     const text = await res.text();
     if (res.ok) return JSON.parse(text);
-    said?.replaceChildren(...quoted(`${text}.`));
+    said?.replaceChildren(...quoted(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`));
     said?.classList.add("refused");
   } catch {
     said?.replaceChildren("The agent didn't answer: try again.");
@@ -491,7 +507,49 @@ async function addMachine() {
   location.hash = `/machines?join=${added.id}`;
 }
 
-/** Sends what a form of the Machines page asks: the number typed, or refused; a new name; a machine removed. */
+/** What a machine may run, as it is chosen in this form: null for every project, else the repositories ticked. */
+function chosenIn(form) {
+  if (form.elements.may.value === "all") return null;
+  return [...form.querySelectorAll("[name='only']:checked")].map((box) => box.value);
+}
+
+/** What the last change left to say once the list is there again. */
+let toSay = "";
+
+/**
+ * Keeps what the machine being added may run, as it is chosen: it may join at any moment. One change at a time, the
+ * latest last. What couldn't be kept isn't shown as if it were.
+ */
+async function limitAdding(form) {
+  if (form.dataset.saving === "1") {
+    form.dataset.again = "1";
+    return;
+  }
+  form.dataset.saving = "1";
+  const said = document.getElementById("may-said");
+  const fields = [...form.elements].filter((field) => field.tagName === "INPUT");
+  try {
+    do {
+      delete form.dataset.again;
+      said.replaceChildren();
+      said.classList.remove("refused");
+      const only = chosenIn(form);
+      const sent = fields.map((field) => field.checked);
+      if ((await change(`joins/${form.dataset.id}/limit`, { only }, said)) === undefined) {
+        // As the page gave it, or was last kept.
+        if (form.dataset.again === undefined) for (const field of fields) field.checked = field.defaultChecked;
+        continue;
+      }
+      for (const [i, field] of fields.entries()) field.defaultChecked = sent[i];
+      if (only?.length === 0) said.replaceChildren("With none ticked, it runs nothing.");
+    } while (form.dataset.again !== undefined);
+  } finally {
+    delete form.dataset.saving;
+    show();
+  }
+}
+
+/** Sends what a form of the Machines page asks: the number typed, or refused; a limit; a new name; a machine removed. */
 async function changeMachines(form, submitter) {
   if (form.dataset.saving === "1") return;
   form.dataset.saving = "1";
@@ -521,8 +579,14 @@ async function changeMachines(form, submitter) {
     const done =
       what === "rename"
         ? await change("rename", { from: form.dataset.from, to: form.elements.name.value }, said)
-        : await change("remove", { name: form.dataset.name }, said);
-    if (done !== undefined) location.hash = "/machines";
+        : what === "limit"
+          ? await change("limit", { name: form.dataset.from, only: chosenIn(form) }, said)
+          : await change("remove", { name: form.dataset.name }, said);
+    if (done === undefined) return;
+    toSay = (done.waiting ?? [])
+      .map((job) => `${job.project} › ${job.name} waits, and can run nowhere now: \`towerline cancel ${job.id}\`. `)
+      .join("");
+    location.hash = "/machines";
   } finally {
     delete form.dataset.saving;
     // A refresh asked for meanwhile was dropped: the page asks again, or a wait by name would end unseen.

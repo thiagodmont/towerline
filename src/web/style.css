@@ -1439,6 +1439,87 @@ details ul {
   margin-left: 8px;
 }
 
+/* What a machine may run: under its row, or first in the panel of the one being added. */
+.machines .may .act {
+  margin: 0;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choose legend {
+  margin-bottom: 12px;
+  padding: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.machines .choose td {
+  padding: 18px 20px;
+}
+
+.machines .choose div {
+  display: block;
+  padding: 0;
+}
+
+.pick label,
+.panel .pick label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.pick input {
+  width: 20px;
+  height: 20px;
+  margin: 0 4px 0 0;
+  accent-color: var(--ink);
+}
+
+.pick .list {
+  max-width: 640px;
+  margin: 0 0 12px 32px;
+  border-top: 1px solid var(--rule);
+}
+
+.pick .list label {
+  min-height: 42px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.choose p {
+  max-width: 80ch;
+  margin-top: 8px;
+}
+
+.choose .said:empty,
+.panel .said:empty {
+  margin: 0;
+}
+
+.choose .stays {
+  padding: 10px 14px;
+  border-left: 6px solid var(--signal);
+}
+
+.choose .do {
+  margin-top: 16px;
+}
+
+.panel .choose {
+  margin: 0 0 20px;
+}
+
 .panel {
   margin: 20px 0 22px;
   padding: 20px 24px;
@@ -1450,7 +1531,8 @@ details ul {
 }
 
 .panel > p + p,
-.panel > .holding {
+.panel > div > p + p,
+.panel > div > .holding {
   max-width: 80ch;
   margin-top: 10px;
 }
@@ -1664,6 +1746,16 @@ details ul {
     grid-column: 2;
     white-space: normal;
   }
+  .machines td.may {
+    grid-column: 1 / -1;
+  }
+  .machines td.may::before {
+    content: "May run: ";
+    color: var(--quiet);
+  }
+  .machines td.may.none {
+    display: none;
+  }
   .machines tr.ask {
     display: block;
     padding: 0;
@@ -1672,6 +1764,12 @@ details ul {
     display: block;
     padding: 0 12px;
     text-align: left;
+  }
+  .machines tr.choose td {
+    padding: 14px 12px;
+  }
+  .pick .list {
+    margin-left: 0;
   }
   .bar .right {
     margin-left: 0;

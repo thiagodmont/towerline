@@ -1119,10 +1119,15 @@ project it may not run.
   changes.
 - **A new job that only machines could run, and none may, is refused** as it is queued, with why. With `local` or a cloud
   among its targets it goes there.
+- **On the dashboard's Machines page** too: what each machine may run is a column, and opens the choice under its row, of
+  the repositories jobs ran of here. While a machine is added the same choice comes first and is kept at each click, by the
+  add's id, since the machine may join at any moment; one that joined meanwhile is limited itself. "Only these"
+  with none ticked yet means no project at all, never all of them.
 - **Kept in `machines.json`**, by the router alone: no request of a runner's sets it, and `--json` on a runner says
   `null`. A list there that isn't one, or two machines of one name, is an error, and the agent says so: never "every
   project".
-- **Not protected**: anything from a machine that may push (above); code a machine was sent before; a machine removed and added again without `--only`, which may run
+- **Not protected**: anything from a machine that may push (above); code a machine was sent before; a machine removed and
+  added again without `--only`, which may run
   every project; and a router put back to a Towerline before 0.23.0, which doesn't know of limits and ignores them.
   A repository's bundle has all its branches, as before: a limit is by repository, no finer.
 

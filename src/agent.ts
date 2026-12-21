@@ -30,7 +30,7 @@ import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
-import { repositoriesOf } from "./repositories.ts";
+import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { LOCAL, MACHINE } from "./routing.ts";
 import { MoveRefused, Store } from "./store.ts";
@@ -498,6 +498,12 @@ export function startAgent({
             typed: (id, n, number) => network.typed(id, n, number),
             rename: renameMachine,
             remove: (name) => network.remove(name),
+            repositories: () => eachOnce((store as Store).repositories().map(({ repo }) => repo)),
+            limit: limitMachine,
+            limitAdding: (id, only) => {
+              // None ticked so far: nothing, never everything.
+              network.limitAdding(id, only === null || only.length === 0 ? only : repositoriesHere(only));
+            },
           },
           configure,
         },
@@ -505,10 +511,12 @@ export function startAgent({
       );
       return { url: dashboard.url(), open: dashboard.open() };
     };
+    /** The repositories a user means, by their addresses, or by what those whose jobs ran here are called. */
+    const repositoriesHere = (asked: string[]) => repositoriesOf(asked, (store as Store).repositories());
     // Adding a machine is what listening is for: it turns it on, or changes nothing when the machine can't be added.
     const addMachine = async (name: string | undefined, mayPush: boolean, waits: boolean, only?: string[]) => {
       network.check(name);
-      const projects = only === undefined ? null : repositoriesOf(only, (store as Store).repositories());
+      const projects = only === undefined ? null : repositoriesHere(only);
       if (network.listening().on) return network.add(name, mayPush, waits, projects);
       const found = await addresses();
       if (found.length === 0) throw new Error(NO_ADDRESS);
@@ -522,7 +530,7 @@ export function startAgent({
     };
     // Which waiting jobs that leaves with nowhere to go is said, not a reason to refuse: a limit holds at once.
     const limitMachine = (name: string, only: string[] | null): Limited => {
-      const projects = only === null ? null : repositoriesOf(only, (store as Store).repositories());
+      const projects = only === null ? null : repositoriesHere(only);
       const before = new Set(queue.nowhere().map((job) => job.id));
       const running = network.limit(name, projects);
       const waiting = queue.nowhere().filter((job) => !before.has(job.id));

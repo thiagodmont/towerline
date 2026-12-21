@@ -8,6 +8,7 @@ Each release's notes are its section here; the release workflow publishes them.
   never sent the code of another; `--off` lets it run every project again, and `machines add --only web` limits it before
   its first job. A project is known by its repository's address, not its folder's name. `towerline machines` says what each
   may run, and `--json` has `projects`. Machines you have go on running every project.
+- **Choose it on the dashboard too:** the Machines page has what each machine may run, and the choice while you add one.
 - **A limited machine hears and asks for no more than its projects.** The names of the router's other running jobs aren't told
   to it, and what it pushes of other projects (`--may-push`) runs on that machine itself. But one that may push isn't held by a
   limit: what it pushes runs on the router, and can read every project there.
