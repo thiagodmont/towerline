@@ -261,7 +261,7 @@ export function startAgent({
         );
         return before.filter((other) => other.state === "queued" && other.targets.includes(MACHINE));
       },
-      commits: mirrorCommits(p.mirrors, gitWith(env)),
+      commits: mirrorCommits(p.mirrors, gitWith(env), () => network.machines().some((m) => m.projects !== null)),
       version: VERSION,
       onRoom: () => queue.look(),
       onEnd: (id) =>
@@ -526,7 +526,8 @@ export function startAgent({
       const before = new Set(queue.nowhere().map((job) => job.id));
       const running = network.limit(name, projects);
       const waiting = queue.nowhere().filter((job) => !before.has(job.id));
-      return { projects, running, waiting: waiting.map(({ id, project, name }) => ({ id, project, name })) };
+      const mayPush = network.machines().some((m) => m.name.toLowerCase() === name.toLowerCase() && m.mayPush === true);
+      return { projects, mayPush, running, waiting: waiting.map(({ id, project, name }) => ({ id, project, name })) };
     };
     const renameMachine = async (from: string, to: string) => {
       if (!network.rename(from, to)) await configure({ name: to });
@@ -724,6 +725,8 @@ interface Context {
 /** What came of a machine's limit: its repositories, and the jobs it changes something for. */
 export interface Limited {
   projects: string[] | null;
+  /** Whether it may push: then what it pushes runs here, and a limit holds back only what it is given. */
+  mayPush: boolean;
   /** Those the machine has already, of projects it may run no more: they go on. */
   running: { project: string; name: string }[];
   /** Those waiting that no target would ever start now. */

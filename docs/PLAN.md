@@ -1097,6 +1097,11 @@ project it may not run.
 - **A project is its repository's address here**, never its name: a name is a folder's, so one repository has several
   (worktrees), and `--project` lets any run take any. The address is what the commit is fetched from. A name given to the
   command is looked up among the repositories jobs ran of here, and one that is two repositories' is refused, with both.
+- **Only that address answers for it.** Git follows an HTTP address that sends it on to another, signed in there as the
+  router's user, so an allowed address's server could have had the code of a forbidden one sent. Once a machine has a
+  limit, no commit is fetched so for a machine, but from GitHub (which sends a renamed repository on to itself), and
+  the mirrors made before aren't used. An address its server only corrects (`http` for `https`, no `.git`) has to be
+  the right one then.
 - **Two addresses are one repository only when that is certain**: letter for letter, or GitHub's https and ssh forms
   of one `owner/name`. For any other host, which may tell `Web` from `web`, another form is another repository. Any doubt,
   or a job with no address, means it may not.
@@ -1105,16 +1110,18 @@ project it may not run.
 - **It limits what the router tells, too**: a machine hears of the router's running jobs only those it might have run
   (the others count in its used slots, with no name).
 - **And what it pushes** (`--may-push`): the router refuses a push of a project the machine may not run, so it runs there, as
-  when the router can't be reached. Else it could have the router send it any job by pushing it.
+  when the router can't be reached. That is order, not protection: what it does push runs on the router, as its user, and
+  can read any project there, and lift the limit. The command says so when such a machine is limited.
 - **As a limit is set**, a job the machine was offered goes to another; one it took whose commit it hasn't asked for ends
   `lost`; and one it has the commit of goes on to its end, since it has the code already (decided 2026-12-21).
   The command says those, and the waiting jobs that can now run nowhere: they wait until they are canceled, or the limit
   changes.
 - **A new job that only machines could run, and none may, is refused** as it is queued, with why. With `local` or a cloud
   among its targets it goes there.
-- **Kept in `machines.json`**, by the router alone: no request of a runner's sets or reads it, and `--json` on a runner says
-  `null`. A list there that isn't one is an error, and the agent says so: never "every project".
-- **Not protected**: code a machine was sent before; a machine removed and added again without `--only`, which may run
+- **Kept in `machines.json`**, by the router alone: no request of a runner's sets it, and `--json` on a runner says
+  `null`. A list there that isn't one, or two machines of one name, is an error, and the agent says so: never "every
+  project".
+- **Not protected**: anything from a machine that may push (above); code a machine was sent before; a machine removed and added again without `--only`, which may run
   every project; and a router put back to a Towerline before 0.23.0, which doesn't know of limits and ignores them.
   A repository's bundle has all its branches, as before: a limit is by repository, no finer.
 

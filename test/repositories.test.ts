@@ -116,6 +116,10 @@ describe("the projects a limit is given", () => {
     expect(() => repositoriesOf(["api"], ran)).toThrow(
       "`api` is several repositories: say which (acme/api, https://git.example.com/bo/api.git)",
     );
+    // One that only looks like GitHub's is shown as what it is.
+    const like = "https://github.com:444/acme/web";
+    expect(shownRepository(like)).toBe("github.com:444/acme/web");
+    expect(() => repositoriesOf(["web"], [...ran, { project: "web", repo: like }])).toThrow(`(acme/web, ${like})`);
     expect(() => repositoriesOf(["web", "wbe"], ran)).toThrow("no repository whose jobs ran here is called `wbe`");
     // Not taken for GitHub's: no job says so.
     expect(() => repositoriesOf(["acme/new"], ran)).toThrow("no repository whose jobs ran here is called `acme/new`");

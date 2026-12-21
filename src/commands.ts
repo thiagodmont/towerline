@@ -571,7 +571,7 @@ async function projectsAsked(given: readonly string[], sys: System): Promise<str
 }
 
 /** What a machine's limit changed, a line each. */
-function limitedText(name: string, { projects, running, waiting }: Limited): string {
+function limitedText(name: string, { projects, mayPush, running, waiting }: Limited): string {
   const what =
     projects === null
       ? "may run every project"
@@ -583,6 +583,9 @@ function limitedText(name: string, { projects, running, waiting }: Limited): str
           .join(", ")}`;
   return [
     `✓ ${name} ${what} from now on`,
+    ...(mayPush && projects !== null
+      ? ["  It may push, so what it pushes of these runs here, and can read what this machine can, other projects too"]
+      : []),
     ...running.map((job) => `  ${title(job)} runs there now, and will finish`),
     ...waiting.map((job) => `  ${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``),
     "",
@@ -611,7 +614,9 @@ function addedText(
       ? ""
       : `${here} now listens on ${inWords(listening)} (found by itself; \`towerline config unset listen\` turns it off).\n\n`;
   const runs = projects ? `runs only ${projects.map((one) => printable(shownRepository(one))).join(", ")}, and ` : "";
-  const can = `It ${runs}can read the code of the jobs it runs${mayPush ? ", and have this one run any commit" : ""}`;
+  // What it pushes runs here, as this user: no limit holds that.
+  const pushes = projects ? "of those, which can read what this one can" : "";
+  const can = `It ${runs}can read the code of the jobs it runs${mayPush ? `, and have this one run any commit ${pushes}`.trimEnd() : ""}`;
   return {
     before:
       `${on}On ${name ?? "the other machine"}, with git and Towerline ${version} (https://towerline.dev/docs/quickstart), run this.\n` +

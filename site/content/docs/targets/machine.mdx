@@ -166,10 +166,12 @@ phone       connected  0 of 2  web      idle
 - **A job that can't go there** runs on the router, another machine or a cloud, when its `targets` have one. When none may run it, `towerline run` refuses it and says why.
 - **What runs there when you set a limit goes on** to its end, since that machine has the code already: `towerline cancel` stops it. The command says which jobs these are, and which waiting ones can now run nowhere.
 - **It hears nothing of the others**: in its own `towerline machines`, the router's jobs of other projects have no name.
-- **One that [may push](#push-from-another-machine)** has the router run only its own projects. What it pushes of the others runs on that machine itself.
+- **One that [may push](#push-from-another-machine)** has the router run only its own projects. What it pushes of the others runs on that machine itself. But a limit doesn't keep the others from it: see below.
+- **Give the address the server really has.** While a machine has a limit, the router doesn't follow an address that sends it on to another, except on GitHub: `http` for `https`, or a missing `.git`, can then fail a job for your machines.
 
 What a limit can't do:
 
+- **Hold a machine that may push.** What it pushes runs on the router, as your user, and can read every project there, and lift the limit. To keep projects from a machine, don't give it `--may-push`.
 - **Take code back.** A machine keeps what it could copy from jobs it ran before.
 - **Outlast its machine.** One you remove and add again may run every project, unless you add it with `--only`.
 - **Hold in an older version.** A router put back to a Towerline before 0.23.0 ignores the limits.

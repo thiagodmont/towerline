@@ -1,4 +1,4 @@
-import { githubRepo, repoUrl } from "./codehost.ts";
+import { repoUrl } from "./codehost.ts";
 
 /*
  * Which repositories a machine may run jobs of (docs/PLAN.md › Limiting a machine to some projects). A project is known
@@ -15,12 +15,18 @@ const MOST_LETTERS = 2000;
  */
 const ON_GITHUB = /^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
 
+/** `owner/name` of an address that is surely GitHub's own, or nothing. */
+export function onGitHub(repo: string): string | undefined {
+  const [, owner, name] = ON_GITHUB.exec(repo) ?? [];
+  if (owner === undefined || name === undefined || /^\.+$/.test(owner) || /^\.+$/.test(name)) return undefined;
+  return `${owner}/${name}`;
+}
+
 /** What two addresses of one repository have in common: only GitHub's are known to be one, any other is as written. */
 function keyOf(repo: string): string {
-  const [, owner, name] = ON_GITHUB.exec(repo) ?? [];
-  if (owner === undefined || name === undefined || /^\.+$/.test(owner) || /^\.+$/.test(name)) return repo;
+  const its = onGitHub(repo);
   // Begun as no address is: a folder may be called `github.com/acme/web`.
-  return `\0github/${owner}/${name}`.toLowerCase();
+  return its === undefined ? repo : `\0github/${its}`.toLowerCase();
 }
 
 /** Whether two addresses are surely one repository's. */
@@ -45,7 +51,7 @@ function isAddress(value: unknown): value is string {
 /** A repository's address as it is shown: `acme/web` on GitHub, else without its scheme, its account and `.git`. */
 export function shownRepository(repo: string): string {
   return (
-    githubRepo(repo) ??
+    onGitHub(repo) ??
     (repo
       .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
       .replace(/^[^@/]*@/, "")
@@ -104,7 +110,7 @@ export function repositoriesOf(asked: readonly string[], ran: readonly Ran[]): s
     throw new Error(
       those.length === 0
         ? `no repository whose jobs ran here is called \`${its}\`: give its address (\`git remote get-url origin\`), or \`.\` in its folder`
-        : `\`${its}\` is several repositories: say which (${those.map((repo) => githubRepo(repo) ?? repo).join(", ")})`,
+        : `\`${its}\` is several repositories: say which (${those.map((repo) => onGitHub(repo) ?? repo).join(", ")})`,
     );
   });
   if (found.length === 0) throw new Error("a limit names one project at least");

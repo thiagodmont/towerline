@@ -432,7 +432,11 @@ describe("a push from a runner", () => {
     await expect(pushTo(router, push, AbortSignal.timeout(5000))).rejects.toThrow("runs only some projects");
     expect(jobs(mac)).toEqual([]);
     // Its own projects' pushes are taken.
-    expect((await towerline("mac", root, "machines", "limit", "laptop", URL_HERE)).code).toBe(0);
+    const limited = await towerline("mac", root, "machines", "limit", "laptop", URL_HERE);
+    expect([limited.code, limited.err]).toEqual([
+      0,
+      expect.stringContaining("\n  It may push, so what it pushes of these runs here"),
+    ]);
     expect((await run()).err).toContain("pushed to the router mac");
     await until("the router to run them", () => jobs(mac).filter((job) => job.endsWith("passed")).length === 2);
   }, 30_000);

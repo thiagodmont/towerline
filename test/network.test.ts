@@ -341,6 +341,9 @@ describe("the machines a router knows", () => {
       writeFileSync(file, kept.replace(/"projects": \[[^\]]*\]/, `"projects": ${wrong}`));
       expect(() => new Machines(file)).toThrow("isn't the list of machines it was");
     }
+    // Nor are two of one name, where a key could have the other's.
+    writeFileSync(file, kept.replace('"nas"', '"Pixel"'));
+    expect(() => new Machines(file)).toThrow("isn't the list of machines it was");
     rmSync(root, { recursive: true });
     expect(() => machines.limit("pixel", null)).toThrow();
     expect(may(machines, "pixel")).toEqual([true, false, false]);

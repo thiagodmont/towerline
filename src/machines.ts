@@ -454,6 +454,8 @@ function readKept(file: string): Kept[] {
     const isKept = ({ name, key, projects }: Kept) =>
       MACHINE_NAME.test(name) && /^[0-9a-f]{64}$/.test(key) && (projects === undefined || isLimit(projects));
     if (!machines.every(isKept)) throw new Error();
+    // Each is found by its name: of two with one, a key could have the other's limit.
+    if (new Set(machines.map(({ name }) => name.toLowerCase())).size < machines.length) throw new Error();
     return machines;
   } catch {
     throw new Error(

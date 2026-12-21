@@ -14,6 +14,7 @@ import {
   type Target,
 } from "./model.ts";
 import { endOf, resultIn } from "./remote.ts";
+import { onGitHub } from "./repositories.ts";
 
 /*
  * What every target that runs a job on a box of its own shares (docs/PLAN.md › Cloud targets): the box's client
@@ -75,6 +76,10 @@ export interface Commits {
  * Commits sent from mirrors of their repositories, kept in `mirrors` (one bare repository by URL): each fetched from
  * its remote with this machine's own git access, as `git fetch` in the project would. One repository is fetched once
  * at a time.
+ *
+ * `exact`: whether only a repository's own address may answer for it, now. Git follows an address that sends it on to
+ * another, signed in there as this machine's user: a machine limited to the first would be sent the second's code
+ * (docs/PLAN.md › Limiting a machine to some projects). GitHub's own only send a renamed repository's on to itself.
  */
 /**
  * What each mirror is doing, by its folder: one thing at a time, whoever asks. Every box target of an agent sends
@@ -82,20 +87,21 @@ export interface Commits {
  */
 const busy = new Map<string, Promise<unknown>>();
 
-export function mirrorCommits(mirrors: string, git: Git): Commits {
-  const mirrorOf = (repo: string) =>
-    join(mirrors, `${createHash("sha256").update(repo).digest("hex").slice(0, 16)}.git`);
+export function mirrorCommits(mirrors: string, git: Git, exact: () => boolean = () => false): Commits {
+  // What came by another address before stays out of the mirrors of those that are exact.
+  const mirrorOf = (repo: string, only: boolean) =>
+    join(mirrors, `${createHash("sha256").update(repo).digest("hex").slice(0, 16)}${only ? "-exact" : ""}.git`);
   const fails = async (args: readonly string[], cwd: string) => {
     const said = await git(args, cwd);
     if (said.code !== 0)
       throw new Error(`\`git ${args[0]}\` failed: ${said.err.split("\n").at(-1) || `exit ${said.code}`}`);
   };
-  const bundle = async (repo: string, commit: string, name: string, into: string) => {
-    const dir = mirrorOf(repo);
+  const bundle = async (dir: string, only: boolean, repo: string, commit: string, name: string, into: string) => {
     if (!existsSync(join(dir, "HEAD"))) {
       mkdirSync(mirrors, { recursive: true, mode: 0o700 });
       await fails(["init", "-q", "--bare", dir], mirrors);
     }
+    if (only) await fails(["config", "http.followRedirects", "false"], dir);
     const fetch = ["fetch", "-q", "--no-write-fetch-head", "--prune", "--end-of-options", repo];
     await fails([...fetch, "+refs/heads/*:refs/remotes/origin/*"], dir);
     const has = async () => (await git(["cat-file", "-e", `${commit}^{commit}`], dir)).code === 0;
@@ -113,9 +119,10 @@ export function mirrorCommits(mirrors: string, git: Git): Commits {
   };
   return {
     bundle(repo, commit, name, into) {
-      const dir = mirrorOf(repo);
+      const only = exact() && onGitHub(repo) === undefined;
+      const dir = mirrorOf(repo, only);
       const after = busy.get(dir) ?? Promise.resolve();
-      const mine = after.catch(() => {}).then(() => bundle(repo, commit, name, into));
+      const mine = after.catch(() => {}).then(() => bundle(dir, only, repo, commit, name, into));
       busy.set(dir, mine);
       void mine.finally(() => busy.get(dir) === mine && busy.delete(dir)).catch(() => {});
       return mine;
