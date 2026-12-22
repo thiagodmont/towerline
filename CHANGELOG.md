@@ -2,8 +2,14 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.25.0
 
+A security fix: upgrade every machine that runs Towerline. And a job can run in a container of its own.
+
+- **Security: Towerline ran code from the folder it was started in.** Every release before this one read the project's
+  `bunfig.toml`, which can name code to run, and its `.env`. So any `towerline` command in a project's folder, even
+  `towerline --version`, ran what that project's commit said, as you. Now it reads neither. Until you upgrade, run
+  `towerline` only in projects you trust: don't start it in one you cloned and haven't read.
 - **A job can run in a container of its own**, on any machine of yours: Docker on Linux, Apple's `container` on a Mac (Apple
   silicon, macOS 26). It is off unless you ask: `towerline run --job ci/test --container node:24-bookworm` once, or
   `container: node:24-bookworm` on a job in towerline.yml. The job sees its own copy of the repository and nothing else of
@@ -11,7 +17,6 @@ Each release's notes are its section here; the release workflow publishes them.
   it ends, however it ends, its container is removed with all it installed, and so is an image Towerline downloaded for it.
   On your machines, a job that asks for a container never runs without one: it goes only to a machine that can make it, and
   `towerline agent status` there says why it can't.
-- **Towerline reads no `bunfig.toml` or `.env` of the project it is run in.** They are for the project's own programs.
 
 ## 0.24.0
 
