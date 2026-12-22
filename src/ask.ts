@@ -9,6 +9,7 @@ import { ask, reason, saidIn, shown } from "./link.ts";
 import type { About } from "./machines.ts";
 import { printable } from "./run.ts";
 import { HOLD_MS } from "./runners.ts";
+import { tailscaleHost } from "./tailnames.ts";
 
 /*
  * Joining a router by its name, with no code (docs/PLAN.md › Your machines): the new machine's side of `byname.ts`.
@@ -34,6 +35,7 @@ const SHOW_MS = 4_000;
 export async function findByName(
   { host, port }: { host: string; port: number },
   find: typeof findRouters = findRouters,
+  onTailscale: (name: string) => Promise<string | undefined> = tailscaleHost,
 ): Promise<{ address: string; raw: Buffer }> {
   const name = host.replace(/\.local$/i, "");
   const bare = /^[A-Za-z0-9-]+$/.test(name);
@@ -54,13 +56,20 @@ export async function findByName(
   const there = bare ? await find(name, port) : [];
   // Not all of them are here: which one isn't is for whoever answered first to choose.
   if (there.length > MOST_FOUND) throw several();
-  // With no answer on the network, the system may know the name (its own list, Tailscale's names).
-  const addresses = there.length > 0 ? there : [`${host}:${port}`];
-  const all = (await Promise.all(addresses.map((at) => show(`https://${at}`)))).filter((one) => one !== undefined);
+  const shows = async (addresses: string[]) =>
+    (await Promise.all(addresses.map((at) => show(`https://${at}`)))).filter((one) => one !== undefined);
+  let all = await shows(there);
+  if (there.length === 0) {
+    // With no answer on the network, Tailscale may know the name; then the system, whose answer may be that of the
+    // network it is on (a café's).
+    const its = await onTailscale(host);
+    if (its !== undefined) all = await shows([`${its}:${port}`]);
+    if (all.length === 0) all = await shows([`${host}:${port}`]);
+  }
   const [first] = all;
   if (first === undefined) {
     throw new Error(
-      `found no machine called \`${host}\` that waits for one${bare ? " on this network" : `: ${[...why].join("; ")}`}.\n` +
+      `found no machine called \`${host}\` that waits for one${bare ? " on this network, or on Tailscale" : `: ${[...why].join("; ")}`}.\n` +
         "Run `towerline machines add` there first, and leave it open. On another network, or when that isn't enough, use the code it prints.",
     );
   }

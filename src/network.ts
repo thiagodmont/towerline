@@ -25,6 +25,7 @@ import { shownRepository } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
 import { Strangers } from "./strangers.ts";
+import { tailscaleName } from "./tailnames.ts";
 
 const GONE = "this machine doesn't have that address now (`towerline config set listen` finds those it has)";
 
@@ -74,6 +75,8 @@ export interface Adding {
   tailscale?: string;
   /** What this machine is joined by with no code, while the command that adds one waits (`ByName`). */
   byName?: string;
+  /** The same over Tailscale, by the name that gives it. `byName` is this one too when it listens nowhere else. */
+  overTailscale?: string;
 }
 
 /** How a `machines add` that waits is: the machine that joined, and with no code yet, the one that asks. */
@@ -87,6 +90,9 @@ export interface Joining {
   /** Until when its code is good, while no machine used it; and the repositories whose jobs it may run (null: any). */
   until?: number;
   projects?: string[] | null;
+  /** The names a machine may ask by now, as `Adding` has them. */
+  byName?: string;
+  overTailscale?: string;
 }
 
 /**
@@ -111,6 +117,7 @@ export class Network {
   readonly #pushed = new Set<string>();
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
   readonly #addresses: () => Promise<string[]>;
+  readonly #onTailscale: (own: string) => Promise<string | undefined>;
   #config: NetworkConfig = {};
   #machines: Machines | undefined;
   #certificate: Certificate | undefined;
@@ -123,6 +130,8 @@ export class Network {
   readonly #strangers: Strangers;
   readonly #byName = new ByName(() => (this.#certificate as Certificate).fingerprint);
   #finds: { close: () => void } | undefined;
+  /** The names this machine is joined by, for the add that waits. */
+  #called: Pick<Adding, "byName" | "overTailscale"> = {};
   /** Answers its runners that look for it again, on its home networks, while it listens there. */
   #answers: { close: () => void } | undefined;
   /** Where it may be reached now: told to its runners as they ask. */
@@ -154,6 +163,8 @@ export class Network {
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
     /** Where others may reach this machine (`ownAddresses`). */
     addresses?: () => Promise<string[]>;
+    /** What Tailscale calls this machine, whose address there is this one (`tailscaleName`). */
+    onTailscale?: (own: string) => Promise<string | undefined>;
     /** The hash of its gateway's hardware address (`gatewayOf`): which network it is on. */
     gateway?: () => Promise<string | undefined>;
     /** Has it listen at these addresses from now, as `config set listen` does: its home address changed. */
@@ -174,6 +185,7 @@ export class Network {
       push,
       worker,
       addresses,
+      onTailscale,
       gateway,
       follow,
       gone,
@@ -189,6 +201,7 @@ export class Network {
     this.#push = push;
     this.#worker = worker;
     this.#addresses = addresses ?? ownAddresses;
+    this.#onTailscale = onTailscale ?? tailscaleName;
     this.#gateway = gateway ?? (() => gatewayOf(process.platform, systemAsks));
     this.#follow = follow;
     this.#gone = gone ?? isGone;
@@ -599,7 +612,7 @@ export class Network {
       id,
       projects,
       ...(there ? {} : { tailscale }),
-      ...(waits && !mayPush && this.#waitByName(id) ? { byName: await this.#find(listens) } : {}),
+      ...(waits && !mayPush && this.#waitByName(id) ? await this.#find(listens, tailscale) : {}),
     };
   }
 
@@ -609,8 +622,15 @@ export class Network {
     return this.#byName.open(id);
   }
 
-  /** Has machines on its network find this router by its name for as long as it waits. Says the name to give there. */
-  async #find(listens: { host: string; port: number }[]): Promise<string> {
+  /** Has machines on its network find this router by its name for as long as it waits. Says the names to give there. */
+  async #find(
+    listens: { host: string; port: number }[],
+    tailscale: string | undefined,
+  ): Promise<Pick<Adding, "byName" | "overTailscale">> {
+    const at = (name: string, port: number) => (port === DEFAULT_PORT ? name : `${name}:${port}`);
+    const far =
+      tailscale === undefined ? undefined : listens.find(({ host }) => everyNetwork(host) || host === tailscale);
+    const its = far === undefined ? undefined : this.#onTailscale(tailscale as string);
     const near = listens.filter(({ host }) => !inTailscale(host));
     const port = (near[0] ?? listens[0])?.port as number;
     this.#finds?.close();
@@ -628,7 +648,13 @@ export class Network {
       };
       await finds.ready;
     }
-    return port === DEFAULT_PORT ? this.name : `${this.name}:${port}`;
+    const name = await its;
+    const over = name === undefined ? undefined : at(name, (far as { port: number }).port);
+    this.#called = {
+      byName: near.length === 0 && over !== undefined ? over : at(this.name, port),
+      ...(over === undefined ? {} : { overTailscale: over }),
+    };
+    return this.#called;
   }
 
   /** How the `machines add` of this `id` is. Asked again and again by the command that waits, which keeps it open. */
@@ -644,7 +670,7 @@ export class Network {
       if (by.open) this.#byName.close();
       return { name, open: false };
     }
-    return { name, ...by, until, projects: this.#known().codeMayRun(id) };
+    return { name, ...by, until, projects: this.#known().codeMayRun(id), ...(by.open ? this.#called : {}) };
   }
 
   /** What a person typed for the `n`th machine that asks: whether it is its number, or nothing when it asks no more. */

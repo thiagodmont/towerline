@@ -304,7 +304,7 @@ towerline join <name>
 
 Given no code, it asks for it, or reads it from stdin when that isn't a terminal: the code is then in no shell's history and no list of processes. What it joined is on stdout. In a terminal, it then offers to keep the agent running after a restart (`towerline agent install`). It starts the agent when none runs, and exits 1 when it can't join: the code stays good unless it was used.
 
-With a name, or an address (`mac`, `mac.example.ts.net`, `192.168.1.10`; with a port when it isn't 7433), it shows a number to type on the other machine, then asks whether that machine took it: only `y` joins. It needs a person at a terminal on both, and exits 1 when either says no, or after 2 minutes. See [how it is protected](/docs/targets/machine#how-the-connection-is-protected).
+With a name, or an address (`mac`, `mac.example.ts.net`, `192.168.1.10`; with a port when it isn't 7433), it shows a number to type on the other machine, then asks whether that machine took it: only `y` joins. It needs a person at a terminal on both, and exits 1 when either says no, or after 2 minutes. See [how it is protected](/docs/targets/machine#how-the-connection-is-protected). It looks for that name on this network, then on Tailscale when this machine is on it (since 0.24.0; before, only a system that uses Tailscale's DNS knew those), then asks the system.
 
 To stop running that machine's jobs: `towerline config unset router`.
 

@@ -604,7 +604,7 @@ interface Added extends Adding {
 function addedText(
   name: string | undefined,
   mayPush: boolean,
-  { version, listening, tailscale, byName, projects }: Added,
+  { version, listening, tailscale, byName, overTailscale, projects }: Added,
   platform: string,
   watched: boolean,
 ) {
@@ -622,7 +622,13 @@ function addedText(
       `${on}On ${name ?? "the other machine"}, with git and Towerline ${version} (https://towerline.dev/docs/quickstart), run this.\n` +
       "It works once, for 15 minutes:\n\n",
     after:
-      (byName === undefined ? "" : `\nOr, on the same network, while this waits: \`towerline join ${byName}\`\n`) +
+      (byName === undefined ? "" : "\n") +
+      (byName === undefined || byName === overTailscale
+        ? ""
+        : `Or, on the same network, while this waits: \`towerline join ${byName}\`\n`) +
+      (overTailscale === undefined
+        ? ""
+        : `Or, over Tailscale, from anywhere, while this waits: \`towerline join ${overTailscale}\`\n`) +
       `\n${can}: add only a machine of yours.\n` +
       (tailscale === undefined
         ? ""

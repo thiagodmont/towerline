@@ -66,6 +66,8 @@ towerline join mac
 
 It shows a number of six digits. Type it on the first machine, then say yes on the new one once the first shows `✓` with the same number. [Why both](#how-the-connection-is-protected).
 
+From another network, with Tailscale on both, give the name Tailscale has for the first machine, which `machines add` prints too (since 0.24.0): see [Over Tailscale](#over-tailscale).
+
 The code works once, and opens nothing after that. The first machine waits meanwhile, and says when the other is connected:
 
 ```text
@@ -116,6 +118,32 @@ towerline config set listen 192.168.1.10
 - **On another network** this machine doesn't listen at its home address, and says so in `towerline agent status`. Its address on Tailscale stays the same everywhere.
 - **When its address at home changes**, it listens at the new one, but only behind the same Wi-Fi router, which it knows by that router's hardware address (kept only as a hash). That takes up to 30 seconds once it has talked to the Wi-Fi router again, which a machine in use does at once. Home is the network where it first listened, or where you last changed `listen`: on a café's Wi-Fi it never follows, even one that gives it the same address. With a new Wi-Fi router at home, run `towerline config unset listen` and `towerline config set listen` there once, while its agent runs. Your other machines find it again by themselves, usually within a minute: each asks its own network, in words only the router it joined can answer, and connects only where that router's certificate is. Since 0.22.0; before, you ran `towerline config set listen` again and added the machines again.
 - **A phone can't be such a router**: Android keeps the Wi-Fi router's hardware address from its programs.
+
+## Over Tailscale
+
+[Tailscale](https://tailscale.com) gives your machines a private network that works from anywhere, with no port open to the internet. Towerline needs nothing from it but to run on both machines: no plugin, no `tailscale` command and no sign-in. Without it, everything works on your home network.
+
+1. Install Tailscale on both machines and sign in to the same account. On Android, its app is enough for a Debian inside Termux too.
+2. On the router, run `towerline config set listen` once if it listened before Tailscale was there: `towerline config` shows its addresses.
+3. Run `towerline machines add` there. The code it prints works over Tailscale.
+
+With no code, from any network, use the name Tailscale has for the router. `machines add` prints it while it waits (since 0.24.0), and it can differ from Towerline's name:
+
+```sh
+towerline join mac-mini
+```
+
+You type the number and say yes as at home: a name proves nothing on Tailscale either. A machine that joined at home needs nothing more to connect when it is away: it has both addresses.
+
+**Who can reach the router** is Tailscale's to say, in your [access rules](https://tailscale.com/docs/reference/syntax/grants). If others share your Tailscale network, this rule has each person's devices reach only their own, at Towerline's port:
+
+```json
+{
+  "grants": [{ "src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["tcp:7433"] }]
+}
+```
+
+Such rules only allow. One that lets every device reach every other makes this one mean nothing, so change that one first, and mind what else uses it. `autogroup:self` leaves out devices with a tag. A machine that gets through still needs a code, or its number typed by you: Towerline trusts no one for being on your Tailscale network.
 
 ## Keep it running
 

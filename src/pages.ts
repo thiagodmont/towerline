@@ -1194,7 +1194,7 @@ function joinPanel(
   repositories: readonly string[],
   now: number,
 ): Html {
-  const { name, open, asking, taken, until } = joining;
+  const { name, open, asking, taken, until, byName, overTailscale } = joining;
   const part = (body: Part, done = false) =>
     html`<div class="panel${done ? " done" : ""}" data-part="join" aria-live="polite">${body}</div>`;
   // Before the machine joins, what it may run comes first, and is kept as it is chosen.
@@ -1239,7 +1239,15 @@ function joinPanel(
 <div class="cmd" id="join-code" data-id="${id}"><pre>…</pre><button type="button" class="b copy" data-copy>Copy</button></div>
 ${
   open
-    ? html`<p class="or"><b>Or, on the same network, with no code:</b> <code>towerline join ${view.machines.find((m) => m.here)?.name ?? ""}</code></p>`
+    ? html`${
+        byName === overTailscale
+          ? ""
+          : html`<p class="or"><b>Or, on the same network, with no code:</b> <code>towerline join ${byName ?? ""}</code></p>`
+      }${
+        overTailscale === undefined
+          ? ""
+          : html`<p class="or"><b>Or, over Tailscale, from anywhere:</b> <code>towerline join ${overTailscale}</code></p>`
+      }`
     : html`<p class="or quiet">No machine may join by name now (it works while this page is seen, for three machines at most). The code still works.</p>`
 }
 <p class="quiet" id="join-listening" hidden></p>

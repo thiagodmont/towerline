@@ -1342,7 +1342,7 @@ describe("the dashboard", () => {
     const { code, id } = (await change("add", { mayPush: true })) as { code: string; id: string };
     const page = async (of = id) => (await fetch(`${at}/api/machines?join=${of}`, { headers })).text();
     expect(await page(before.id)).toContain("No machine may join by name now");
-    expect(await page()).toContain("towerline join mac</code>");
+    expect(await page()).toContain(`towerline join mac:${listen.split(":")[1]}</code>`);
     // What it may run is kept as it is chosen, with nothing ticked yet too; and once it joined, for the machine itself.
     const web = "https://example.com/acme/web.git";
     expect(await page()).toContain('value="all" checked>');

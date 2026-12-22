@@ -3,7 +3,7 @@ import { createSocket } from "node:dgram";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Agent, startAgent } from "../src/agent.ts";
+import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
 import { askToJoin, findByName, parseName } from "../src/ask.ts";
 import { ASK_MS, ByName, MOST_ASKS, nonce, numberOf, sealOf, spaced } from "../src/byname.ts";
 import { fingerprintOf, keptCertificate, makeCertificate } from "../src/certificate.ts";
@@ -210,8 +210,8 @@ describe("two machines by name", () => {
   const post = async (path: string, body: unknown) => (await client("mac").request("POST", path, body)).json();
   const get = async (path: string) => (await client("mac").request("GET", path)).json();
   let port: number;
-  async function agent(name: string) {
-    const network = { name, addresses: async () => [], holdMs: 100, retryMs: 10, listenAgainMs: 20 };
+  async function agent(name: string, more: AgentOptions["network"] = {}) {
+    const network = { name, addresses: async () => [], holdMs: 100, retryMs: 10, listenAgainMs: 20, ...more };
     agents.push(startAgent({ dir: home(name), targets: [], targetsFrom: "TOWERLINE_TARGETS", network }));
   }
   async function router() {
@@ -541,7 +541,13 @@ describe("two machines by name", () => {
     expect(await ask(`/ask/${its.id}`, '{"random":"x"}')).toStartWith("[400");
     // One that opens another seal is over.
     expect(await ask(`/ask/${its.id}`, JSON.stringify({ random: nonce() }))).toStartWith("[410");
-    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: true, until: expect.any(Number), projects: null });
+    expect(await get(`/v1/joins/${id}`)).toEqual({
+      name: null,
+      open: true,
+      until: expect.any(Number),
+      projects: null,
+      byName: `mac:${port}`,
+    });
     for (const wrong of [{}, { n: "1", number: "1" }, { n: 1 }]) {
       expect((await client("mac").request("POST", `/v1/joins/${id}`, wrong)).status).toBe(400);
     }
@@ -564,6 +570,7 @@ describe("two machines by name", () => {
       open: true,
       until: expect.any(Number),
       projects: null,
+      byName: `mac:${port}`,
     });
     await joinWith(parseCode(used.code) as Code, about, "phone");
     expect(await get(`/v1/joins/${used.id}`)).toEqual({ name: "phone", open: false });
@@ -573,6 +580,7 @@ describe("two machines by name", () => {
       open: true,
       until: expect.any(Number),
       projects: null,
+      byName: `mac:${port}`,
     });
     // Every machine removed: it waits for none.
     await post("/v1/machines/remove", undefined);
@@ -582,9 +590,71 @@ describe("two machines by name", () => {
     await expect(reach([`https://127.0.0.1:${port}`], fingerprint)).rejects.toThrow();
   }, 20_000);
 
+  it("find the router by its name on Tailscale when none answers here, before the system's word for it", async () => {
+    await router();
+    const [asked, none] = [[] as string[], async () => []];
+    const tailscale = (address?: string) => async (name: string) => {
+      asked.push(name);
+      return address;
+    };
+    const cert = keptCertificate(paths(home("mac")).certificate);
+    // `localhost` is a name the system knows: only asked when Tailscale's leads nowhere.
+    for (const [host, its] of [
+      ["mac-mini", "127.0.0.1"],
+      ["mac-mini.tail1234.ts.net", "127.0.0.1"],
+      ["localhost", undefined],
+    ] as const) {
+      const found = await findByName({ host, port }, none, tailscale(its));
+      expect(fingerprintOf(found.raw)).toBe(cert.fingerprint);
+      expect(found.address).toBe(`https://${its ?? host}:${port}`);
+    }
+    expect(asked).toEqual(["mac-mini", "mac-mini.tail1234.ts.net", "localhost"]);
+    // One found on this network is the one meant: Tailscale isn't asked.
+    await findByName({ host: "mac", port }, async () => [`127.0.0.1:${port}`], tailscale("127.0.0.2"));
+    expect(asked).toHaveLength(3);
+    await expect(findByName({ host: "no-such-host.invalid", port }, none, tailscale())).rejects.toThrow(
+      "found no machine called `no-such-host.invalid` that waits for one: ",
+    );
+  });
+
+  it("are told both of the router's names, on the network and on Tailscale, by the command and to the page", async () => {
+    let called: string | undefined = "mac-mini";
+    const own: string[] = [];
+    const onTailscale = async (address: string) => {
+      own.push(address);
+      return called;
+    };
+    await agent("mac", { addresses: async () => ["192.168.1.10", "100.64.1.2"], onTailscale });
+    const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    port = free.port as number;
+    await free.stop(true);
+    await post("/v1/config", { listen: `0.0.0.0:${port}` });
+    let later = 0;
+    const mac = person("mac");
+    const added = machines(["add"], mac.io, mac.sys, () => Date.now() + later, 10);
+    await until("it to wait", () => mac.said.err.includes("Waiting for it"));
+    expect(mac.said.err).toContain(
+      `\nOr, on the same network, while this waits: \`towerline join mac:${port}\`\n` +
+        `Or, over Tailscale, from anywhere, while this waits: \`towerline join mac-mini:${port}\`\n`,
+    );
+    // Its code is over: the command leaves.
+    later = 60 * 60_000;
+    expect(await added).toBe(1);
+    const names = { byName: `mac:${port}`, overTailscale: `mac-mini:${port}` };
+    const { id } = (await post("/v1/machines", { waits: true })) as { id: string };
+    expect(await get(`/v1/joins/${id}`)).toMatchObject({ open: true, ...names });
+    expect(own).toEqual(["100.64.1.2", "100.64.1.2"]);
+    // Tailscale says no name, or none is waited for: nothing is said of one.
+    called = undefined;
+    expect(await post("/v1/machines", { waits: true })).not.toHaveProperty("overTailscale");
+    expect(await get(`/v1/joins/${id}`)).not.toHaveProperty("byName");
+    expect(await post("/v1/machines", {})).not.toHaveProperty("overTailscale");
+    expect(own).toHaveLength(3);
+  });
+
   it("say why a name leads nowhere, or to several", async () => {
     await expect(findByName({ host: "mac", port: 1 }, async () => ["127.0.0.1:1"])).rejects.toThrow(
-      "found no machine called `mac` that waits for one on this network.\nRun `towerline machines add` there first",
+      "found no machine called `mac` that waits for one on this network, or on Tailscale.\nRun `towerline machines add` there first",
     );
     await expect(findByName({ host: "127.0.0.1", port: 1 })).rejects.toThrow("nothing listens there");
     const two = [makeCertificate(), makeCertificate()].map(({ cert, key }) =>
