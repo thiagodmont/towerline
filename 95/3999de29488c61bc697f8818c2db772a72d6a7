@@ -1,0 +1,23 @@
+site/content/docs/targets/keys.mdx
+  s_41ec7ef0ede7ac::t_b06155ce907c86 33
+src/agent.ts
+  s_41ec7ef0ede7ac::t_58de899b0e0b0e 319,475
+test/paths.test.ts
+  s_41ec7ef0ede7ac::t_b685fe01aa4a5e 101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "953999de29488c61bc697f8818c2db772a72d6a7",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
