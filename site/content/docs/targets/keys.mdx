@@ -53,7 +53,7 @@ The CLI tells you when it sees a key the agent lacks: for a target that can't ru
 ## Where the key goes
 
 - **Instabox's** goes to the `instabox` CLI in the CLI's own variable, `INSTABOX_API_KEY`.
-- **Boat's** goes over stdin to `boat login --key-stdin`, which reads no variable. The agent runs `boat` in a home of its own (`boat/<pid>` in Towerline's folder, readable by your user alone), so your own `boat` sign-in and the agent's never mix. See [Boat boxes](/docs/targets/boat).
+- **Boat's** goes over stdin to `boat login --key-stdin`, which reads no variable. The agent runs `boat` in a home of its own (`boat/<pid>` in Towerline's folder, readable by your user alone), so your own `boat` sign-in and the agent's never mix. See [how the agent signs in to Boat](/docs/targets/boat#sign-in).
 - **GitHub's** is sent to GitHub's API over HTTPS as a bearer token.
 
 A key is never anyone else's:

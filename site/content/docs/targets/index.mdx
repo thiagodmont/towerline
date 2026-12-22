@@ -20,7 +20,7 @@ This machine runs commands and workflow jobs, of your working tree as it is. Eve
 
 `local` was this machine only before 0.20.0.
 
-Each has its own page: [your other machines](/docs/targets/machine), [GitHub's machines](/docs/targets/github), [Instabox boxes](/docs/targets/instabox), [Boat boxes](/docs/targets/boat). A machine with no browser uses [API keys](/docs/targets/keys).
+New here? [Choose where your jobs run](/docs/targets/choose) compares them, and says what each costs. Each has its own page: [your other machines](/docs/targets/machine), [GitHub's machines](/docs/targets/github), [Instabox](/docs/targets/instabox), [Boat](/docs/targets/boat). A machine with no browser uses [API keys](/docs/targets/keys).
 
 ## How a job is routed
 
@@ -151,14 +151,7 @@ A run with `--detach` (the pre-push hook's) is queued as the push goes. Its star
 
 ## What another machine receives
 
-| Target     | What leaves this machine                                                                                     | What it never gets                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| `github`   | A `workflow_dispatch` of your dispatcher with the commit's id, the job's recipe, its `runs-on` and its tools | Your repository's secrets, the agent's token          |
-| `machine`  | The commit as a git bundle (its history and the remote's branches), the job's recipe, the remote's address  | Your environment and credentials                      |
-| `instabox` | The commit as a git bundle (its history and the remote's branches), the job's recipe, the remote's address  | Your environment and credentials, Instabox's vault and stored secrets |
-| `boat`     | The same as `instabox`, through Boat's file API                                                              | Your environment and credentials, Boat's stored secrets and snapshots |
-
-The recipe is what `towerline steps` runs there: the workflow file and job, its matrix entry, its `github`, `inputs` and `strategy` contexts, and the results and outputs of the jobs it needs. It has no path, user name or folder of this machine, and none of its environment variables. The steps, and your settings for that target, are read there from the commit itself. Each target's page says more.
+The commit, and the job's recipe: never your environment, files or credentials. [How a cloud job works](/docs/targets/cloud-jobs#what-leaves-your-machine) has it for GitHub, Instabox and Boat, and [Your other machines](/docs/targets/machine#what-a-runner-receives) for those.
 
 ## Read more
 

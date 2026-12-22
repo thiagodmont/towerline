@@ -1,0 +1,98 @@
+---
+title: How a cloud job works
+description: What leaves your machine, what tools a job gets, how long it may run, and how its machine is cleaned up, on GitHub's machines, Instabox and Boat.
+---
+
+The cloud targets differ in how you sign up and what you pay. What happens to a job there is the same on all of them, and this page has it once. You don't need it to [set one up](/docs/targets/choose).
+
+## From start to end
+
+1. **The queue picks the place**: the first of the job's `targets` with room. Only a workflow job of a pushed commit goes to a cloud, from a clean working tree.
+2. **The agent asks for a new machine, for this job alone.** On GitHub that is a run of your repository's dispatcher; on Instabox and Boat, a box tagged with the job.
+3. **The machine gets the commit, Towerline and the tools.** Towerline is the agent's version, downloaded from its GitHub releases and checked against their checksums.
+4. **It runs the job's steps**, as your own machine would. They see `TOWERLINE_TARGET` (`github`, `instabox` or `boat`), and your settings under `on:` for that target apply.
+5. **The agent brings back** how it ended, its log (`towerline logs`) and, from a box, the [files it keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) (since 0.28.0).
+6. **The machine is deleted.**
+
+A start that fails is never tried twice, since the job may have started there. When a provider says it has no room, or no money left, nothing ran: the job goes to its next target, or waits. See [When a target can't take a job](/docs/targets#when-a-target-cant-take-a-job).
+
+## What leaves your machine
+
+| Target | What it gets | What it never gets |
+| --- | --- | --- |
+| **GitHub** | The commit's id, the job's recipe, its `runs-on` and its tools. GitHub has the code already | Your repository's secrets, the agent's token |
+| **Instabox** and **Boat** | The commit with its history, the job's recipe, the remote's address | Your environment, files and credentials; what you stored with the provider; the provider's key |
+
+The **recipe** is what `towerline steps` runs there: the workflow file and job, its matrix entry, its `github`, `inputs` and `strategy` contexts, and the results and outputs of the jobs it needs. It has no path, folder or user name of your machine, and none of its environment variables. The steps, and your settings, are read there from the commit itself.
+
+<Accordions>
+<Accordion title="What a box gets, file by file">
+
+- **The commit, as a git bundle.** The agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's own git access, and sends the commit with its history and the remote's branches (`refs/remotes/origin/*`), as a checkout here has them. The box never fetches from your remote, so a private repository needs nothing more.
+- **A few files beside it**: the script that runs the job, the recipe (`spec.json`), the Towerline version, the commit's id, and the remote's address, with any password taken out. Over HTTPS the user name goes too; an SSH address keeps its `git@`.
+- **Nothing you stored with the provider.** Instabox makes the box with `--no-vault --secrets none`, Boat with `--no-env --no-snapshots`.
+- **All of it goes as files**, through the provider's own CLI, and never in a command line: Instabox keeps a history of commands. On Boat that is `boat files put`, not `boat push`, which uses SSH with a key it makes on this machine.
+
+</Accordion>
+<Accordion title="What GitHub gets, input by input">
+
+The agent sends the dispatch's inputs, and nothing else:
+
+| Input       | What it is                                                         |
+| ----------- | ------------------------------------------------------------------ |
+| `name`      | The job's name and id, which becomes the run's name                |
+| `commit`    | The commit's full id                                               |
+| `runs-on`   | The job's `runs-on`, as JSON (`"ubuntu-latest"` when it says none) |
+| `towerline` | The agent's version, which the run installs                        |
+| `spec`      | The recipe                                                         |
+| `tools`     | The tools its setup steps ask for (`{"node": {"version": "24"}}`)  |
+
+The dispatcher's scripts read them as variables, never written into them. GitHub takes at most 65,535 characters of inputs: a job whose recipe is longer can't run there.
+
+</Accordion>
+</Accordions>
+
+## The tools a job gets
+
+A setup step installs the version it asks for, as in a plain GitHub workflow. These are known: `actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv`, `dtolnay/rust-toolchain` and `actions-rust-lang/setup-rust-toolchain`.
+
+**On GitHub's machines**, the dispatcher sets the tools up before the job's steps, with GitHub's own actions and no cache: a cache one job wrote would be read by the next.
+
+**On a box**, since 0.30.0, the step installs its tool when the box doesn't have that version:
+
+```text
+towerline: step 2 of 5, actions/setup-node@v7: installs node 24: 22.23.5 is here
+towerline: step 2 of 5, actions/setup-node@v7: installed node 24.24.0, in 6 s
+```
+
+- **With no version, a step takes it from the file its action reads by itself**: `.python-version` for Python, `package.json` for pnpm, `.ruby-version` or `.tool-versions` for Ruby, `uv.toml` or `pyproject.toml` for uv.
+- **`lts/*`, `latest`, `stable`, or no version anywhere** takes the box's own when it has one, and the newest otherwise. A nightly or beta isn't taken for `stable`, nor a version that an earlier step of the job asked for.
+- **A version that can't be installed fails the step**, which says why. One with no build ready for Linux on x86-64 does too: nothing is built from its source.
+- **[mise](https://mise.jdx.dev) installs them**, at a version Towerline fixes and checks. Your project's own `mise.toml` isn't read, and its `.tool-versions` only for Ruby, or for a step that names it (`node-version-file: .tool-versions`). [The plan › The tools of a box](https://github.com/thiagodmont/towerline/blob/main/docs/plan/boxes.md#the-tools-of-a-box-tow-72) says where each tool comes from and how it is checked.
+- **To keep the box's own**, leave the step out there: `on: { boat: { skip: [<the step's id or name>] } }` in [towerline.yml](/docs/reference/towerline-yml).
+
+Before 0.30.0, a setup step used what the box had, and its log said when that wasn't the version asked for.
+
+## How long it may run
+
+**120 minutes, on every cloud.** Then it is stopped, and fails. A job's own `timeout-minutes` can stop it sooner.
+
+A box's log is 50 MB at most (since 0.30.0). A longer one keeps its end, which says how the job ended, and its first line says so. A box that sends more all the same, or takes over 5 minutes to send it, is stopped: the job fails, and its log says why.
+
+## How it is cleaned up
+
+`towerline cancel` stops the job and ends its machine, and so does a newer push with `--replace`. If anything goes wrong instead, no machine is left running, and paid for:
+
+- **On GitHub's machines**, the run ends, and GitHub throws the machine away.
+- **On Instabox**, the agent deletes the box when the job ends, when the agent stops, and when it starts again after a crash. If no agent asks after the job for 10 minutes, the box stops the steps and powers itself off. And each box is made with a delete time: 130 minutes later, whatever happens.
+- **On Boat**, a box is made to live 10 minutes, and the agent gives it 10 more each minute while it asks after the job. When the agent stops or crashes, Boat erases the box at most 10 minutes later.
+
+Only a box tagged with its job (`towerline-job`) is ever deleted. One you made by hand is left as it is.
+
+A job is its box's administrator, so the agent doesn't rely on the box alone (since 0.30.0). A box that still runs its job 5 minutes after you canceled it is deleted, and the job is canceled. On Boat, which has no fixed delete time, one that still runs it 155 minutes after the job began is deleted, and the job fails. A box that is gone, or that stopped without saying how the job went, ends the job `lost`.
+
+## Read more
+
+- [Choose where your jobs run](/docs/targets/choose)
+- [Targets and routing](/docs/targets): how the queue picks a place.
+- [The plan › Cloud targets](https://github.com/thiagodmont/towerline/blob/main/docs/plan/targets.md#cloud-targets): how it is built, and why.

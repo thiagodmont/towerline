@@ -1,0 +1,50 @@
+---
+title: Choose where your jobs run
+description: Your own machines, GitHub's, Instabox or Boat, side by side. What each one runs, what it costs, how many jobs at once, and which to pick first.
+---
+
+Your own machine runs your jobs already, free, with nothing to set up. Add another place when yours is busy, or when a job needs a system you don't have.
+
+## Side by side
+
+| | Runs | Cost | Jobs at once | You need |
+| --- | --- | --- | --- | --- |
+| **This machine** | Its own system | Free | As many as its [slots](/docs/guides/slots-and-locks) | Nothing more |
+| **[Your other machines](/docs/targets/machine)** | macOS or Linux, whatever each one is | Free | Each one's slots | Towerline on both, connected once |
+| **[GitHub](/docs/targets/github)** | Linux and macOS | Free for public repositories. For private ones, [what your plan includes](https://docs.github.com/en/billing/concepts/product-billing/github-actions), then per minute | 20, of them 5 on macOS | A `gh` login, and one file in your repository |
+| **[Instabox](/docs/targets/instabox)** | Linux on x64 (Debian) | [Free plan](https://instabox.sh/pricing), then from $20 a month, which includes $20 of use | 1 on the free plan, 100 on Pro | An account and its CLI |
+| **[Boat](/docs/targets/boat)** | Linux on x64 (Ubuntu) | [7-day trial](https://boat.dev/pricing), then from $20 a month | 2 in the trial, 100 on the $20 plan | An account, a card and its CLI |
+
+Prices and plans are the providers' own, as read on 26 December 2026. Follow the links for today's.
+
+## Which one first?
+
+- **You have another computer at home or at work:** [use it](/docs/targets/machine). It's free, and the only other place that runs one-command jobs (`run:`).
+- **Your repository is public, or a job needs macOS:** [GitHub](/docs/targets/github).
+- **You want to try a cloud machine without paying:** [Instabox](/docs/targets/instabox)'s free plan, one job at a time.
+- **You push often and want many jobs at once, away from GitHub:** [Boat](/docs/targets/boat), or a paid plan of Instabox.
+
+You can use several. A job lists its places in order, and goes to the first with room:
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/test:
+    targets: [local, boat] # your machines first, Boat when they're full
+```
+
+## What can go where
+
+| | Your machines | GitHub, Instabox, Boat |
+| --- | --- | --- |
+| A job of a workflow (`ci/test`) | Yes | Yes |
+| A one-command job (`run:`) | Yes | No |
+| Changes you haven't committed | This machine only | No: a pushed commit only |
+| `sudo` in a step | Only if you allow it | Yes: the machine is deleted after the job |
+
+Another machine gets your code at that commit, with its history. It never gets your environment variables, your sign-ins or your keys, whichever you pick.
+
+## Next
+
+- Set one up: [your other machines](/docs/targets/machine), [GitHub](/docs/targets/github), [Instabox](/docs/targets/instabox) or [Boat](/docs/targets/boat).
+- [How a cloud job works](/docs/targets/cloud-jobs): what leaves your machine, and how a cloud machine is always cleaned up.
+- [Targets and routing](/docs/targets): every rule of how the queue picks a place.
