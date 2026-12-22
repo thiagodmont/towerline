@@ -589,8 +589,8 @@ function tidy(path: string): boolean {
 }
 
 /** Whether another user has anything in a folder: Docker makes the folders of an image's volumes as root. */
-export function notOurs(path: string): boolean {
+export function notOurs(path: string, uid = process.getuid?.()): boolean {
   const its = lstatSync(path);
-  if (its.uid !== process.getuid?.()) return true;
-  return its.isDirectory() && readdirSync(path).some((name) => notOurs(join(path, name)));
+  if (its.uid !== uid) return true;
+  return its.isDirectory() && readdirSync(path).some((name) => notOurs(join(path, name), uid));
 }
