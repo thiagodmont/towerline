@@ -54,10 +54,26 @@ Keyed by the job's name as `towerline run --job` takes it: `<workflow>/<job>` fo
     run: { type: "string", description: "Makes this a one-command job: sh -c the command, in the repository's root, with its env and TOWERLINE=1. Runs on your own machines only: this one, and the others when it says runs-on." },
     "runs-on": { type: "string | string[]", description: "For a run: job, what it may run on: macos, linux, or both, with x64 or arm64 when the processor matters. Without it the job stays on this machine. Since 0.20.0.", default: "this machine only" },
     on: { type: "mapping", description: "Per target, what applies there only: env, skip, sudo. Each target must be one of the job's targets." },
+    container: { type: "string | mapping", description: "The image of the container it runs in on your own machine, or a mapping of image, network, cpus and memory (below). Since 0.25.0.", default: "none: it runs in no container" },
   }}
 />
 
 A lock's name is 1 to 64 letters, digits and `. _ - : / @ +`, starting with a letter or a digit (`db`, `port:5432`, `web:db`).
+
+### A job's container
+
+`container: node:24-bookworm` names an image alone. The mapping says what the container may use:
+
+<TypeTable
+  type={{
+    image: { type: "string", description: "The image: Debian or Ubuntu based (it needs glibc), with the tools the job uses.", required: true },
+    network: { type: "boolean", description: "false cuts it from every network, your machine included.", default: "true" },
+    cpus: { type: "integer", description: "The CPUs it may use. At least 1, and never more than the machine has.", default: "the job's share of the machine's slots" },
+    memory: { type: "string", description: "The memory it may use, as 512m or 8g. At least 256m, and never more than the machine has.", default: "the job's share of the machine's slots" },
+  }}
+/>
+
+No other key is taken: a project can't mount a folder or ask for privileges. `sudo: true` on such a job is an error, and `defaults:` takes no `container`. `towerline run --container <image>` names the image for one run. See [Containers](/docs/guides/containers).
 
 ### Your own machines
 

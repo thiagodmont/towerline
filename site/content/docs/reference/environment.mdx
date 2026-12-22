@@ -18,6 +18,7 @@ This page lists every environment variable Towerline reads or sets, and where ea
 | Any name in `keys` | Agent | `keys` in config.json can name another variable for a provider's key (`{"boat": "MY_BOAT_KEY"}`). |
 | `TOWERLINE_NOTIFY` | `towerline run --detach` | `0` turns off the macOS notification a background job shows when it doesn't pass. |
 | `TOWERLINE_MENUBAR` | `towerline menu` | The path to the menu bar helper, when it isn't beside the binary or in its Homebrew keg. |
+| `TOWERLINE_LINUX` | `towerline run`, for a job in a [container](/docs/guides/containers) | The path to a Towerline built for Linux, when this one runs from its source. A released one needs none. Since 0.25.0. |
 | `PATH` | CLI, agent | Where a run's command, `git`, `gh`, `instabox` and `boat` are looked for. The agent also looks in `~/.local/bin` (from `HOME`) for `instabox` and `boat`. |
 
 A blank key variable counts as not set. A key is never given to a job: every key's variable is removed from a job's environment.
@@ -46,6 +47,7 @@ Towerline sets these for what a job runs. A workflow can use them to tell Towerl
 | -------- | ------- | ----- |
 | `TOWERLINE` | Workflow steps, and one-command jobs (`run:` in towerline.yml) | `1`. `if: ${{ !env.TOWERLINE }}` leaves a step out under Towerline. A plain `towerline run -- <command>` doesn't set it. |
 | `TOWERLINE_TARGET` | Every job's command and steps | The target that gave it its slot: `local` (this machine), `machine` (another of yours), `github`, `instabox` or `boat`. Since 0.9.0. |
+| `TOWERLINE_CONTAINER` | A job that runs in a [container](/docs/guides/containers) | `1`. Since 0.25.0. |
 | `TOWERLINE_JOB` | The command of a job that runs on this machine | The job's id. A `towerline run` inside it uses this job's slot instead of waiting for another. |
 | `env:` from towerline.yml | Workflow steps, one-command jobs | As [towerline.yml](/docs/reference/towerline-yml#how-a-jobs-settings-resolve) resolves it for the target. |
 
@@ -66,6 +68,7 @@ Workflow steps also get the variables scripts read on GitHub's machines:
 
 ### What a job doesn't get
 
+- **In a container, anything of this machine's environment.** It gets the image's variables, `HOME` (a folder of its own), and those of the first table but `TOWERLINE_JOB`.
 - **Provider keys.** Every key variable (the defaults and those `keys` names) is removed.
 - **Git's repository variables**, for a `--detach` run: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other repository-local ones a hook may export. They would point the command's git at the hook's repository instead of its checkout.
 - **Secrets.** Towerline gives a job's steps no secrets, on any target.

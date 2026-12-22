@@ -41,6 +41,8 @@ describe("Towerline's folder", () => {
       home: "/d/home.json",
       runs: "/d/runs",
       pushed: "/d/pushed",
+      containers: "/d/containers",
+      linux: "/d/linux",
     });
   });
 

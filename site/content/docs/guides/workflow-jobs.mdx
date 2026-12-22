@@ -74,7 +74,7 @@ With `--detach`, the plan is checked against the commit's own workflows and sett
 
 ## What runs on your machine
 
-A job's steps run on this machine, in the repository's root, never in a container. The workflow is read with GitHub's own parser and expression evaluator, so a workflow GitHub would refuse is refused, and `${{ }}` means what it means on GitHub.
+A job's steps run on this machine, in the repository's root, or in [a container of its own](/docs/guides/containers) when it asks for one. The workflow is read with GitHub's own parser and expression evaluator, so a workflow GitHub would refuse is refused, and `${{ }}` means what it means on GitHub.
 
 - **`run:` steps** in order, with their shell as GitHub runs it. No shell said is `bash -e` (`sh -e` without bash); `bash` is `bash --noprofile --norc -eo pipefail`; `sh` is `sh -e`; `python` runs the script with `python` or `python3`.
 - **`working-directory`, `defaults.run`, `env`** (the workflow's, the job's and the step's), **`if:`**, **`continue-on-error`** and **`timeout-minutes`**.
@@ -108,7 +108,7 @@ actions:
 
 A job that uses one of these doesn't run here, and says which. `towerline jobs` says it before you run anything, and a step the job reaches fails it with exit code 125.
 
-- `services` and `container` (Towerline runs no containers)
+- `services`, and a workflow's own `container` (to run a job in a container, name its image in towerline.yml: [Containers](/docs/guides/containers))
 - a reusable workflow
 - a Docker action (`docker://…`) or an action in the repository (`./…`)
 - an action the table doesn't have and `actions:` doesn't map

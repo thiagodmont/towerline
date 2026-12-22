@@ -58,6 +58,10 @@ export interface Paths {
   machines: string;
   /** The folders of the jobs a runner runs for its router, one each, for as long as it runs. */
   runs: string;
+  /** The jobs that run in a container, a folder each, and the images downloaded for them (`contain`). */
+  containers: string;
+  /** Towerline's program for Linux, on a Mac: what a job's container runs. */
+  linux: string;
   /** On a router: its clones of what its runners push (`Pushes`). */
   pushed: string;
   /** What a runner keeps of its router: its address, its certificate and this machine's key there. */
@@ -86,6 +90,8 @@ export function paths(dir: string): Paths {
     certificate: join(dir, "certificate.pem"),
     machines: join(dir, "machines.json"),
     runs: join(dir, "runs"),
+    containers: join(dir, "containers"),
+    linux: join(dir, "linux"),
     pushed: join(dir, "pushed"),
     router: join(dir, "router.json"),
     home: join(dir, "home.json"),

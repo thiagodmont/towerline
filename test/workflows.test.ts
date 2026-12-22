@@ -63,13 +63,13 @@ describe("the workflows", () => {
       ["sample/changes", [], [], []],
       ["sample/check", ["changes"], [], ["step 4 runs `sudo`, which Towerline refuses"]],
       ["sample/e2e", ["changes"], [], []],
-      ["sample/database", ["changes", "check"], ["services (postgres): Towerline runs no containers"], []],
+      ["sample/database", ["changes", "check"], ["services (postgres): Towerline starts none"], []],
       [
         "sample/deploy",
         [],
         [
-          "a container: Towerline runs no containers",
-          "the Docker action `docker://alpine:3` (Towerline runs no containers)",
+          "a `container:` of its workflow's: towerline.yml says the one a job runs in here",
+          "the Docker action `docker://alpine:3` (Towerline runs no action)",
           "the action `./.github/actions/local` in the repository (not yet)",
           "the action `acme/unknown@v1`",
           "the secrets `TOKEN`, `KEY`",

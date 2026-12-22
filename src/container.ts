@@ -1,0 +1,444 @@
+import type { Database } from "bun:sqlite";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { totalmem } from "node:os";
+import { join } from "node:path";
+import { type Git, gitWith, lock } from "./checkout.ts";
+import type { Io } from "./cli.ts";
+import { morePath, repoUrl } from "./codehost.ts";
+import { type Engine, type EngineSystem, engineHere } from "./engines.ts";
+import { folder, paths } from "./paths.ts";
+import { linuxProgram } from "./program.ts";
+import { isStepsResult, type StepsResult } from "./remote.ts";
+import { CONTAINER_VAR, type Container, LOCAL, TARGET_VAR } from "./routing.ts";
+import { realSystem, type System } from "./system.ts";
+
+/*
+ * A job in a container of its own (docs/PLAN.md › In a container): made for it, given the job's folder and Towerline's
+ * program and nothing else of this machine, and removed with all it had, however the job ended.
+ */
+
+/** What `towerline contain` runs, in a file. */
+export interface ContainSpec {
+  container: Container;
+  /** The job's share of this machine: its weight, of the slots there are. */
+  share: number;
+  /** A folder that has its commit checked out already; without one, it is made from the repository it is run in. */
+  folder?: string;
+  /** What `towerline steps` runs there, without its result's path. */
+  steps: Record<string, unknown>;
+  /** Where to write how its steps ended. */
+  result: string;
+}
+
+/** Towerline's own exit code when it couldn't run a job (`RUN_EXIT.failed`). */
+const FAILED = 125;
+/** Where a container sees its job, what its run gives it, and Towerline. */
+const INSIDE = { job: "/towerline/job", run: "/towerline/run", bin: "/towerline/bin" } as const;
+/** The largest result a job may give: its outputs, and what is around them. */
+const MOST_RESULT = 2 * 1024 * 1024;
+/** How long a job asked to stop has before its container is removed: less than its run has (10 s). */
+const GRACE_MS = 5_000;
+/** How long a folder may have no lock: its run is making it. */
+const NEW_MS = 60_000;
+const IMAGES = "images";
+
+/** What one container's folder says of it, for whoever has to clear it. */
+interface Kept {
+  image: string;
+}
+
+export interface ContainOptions {
+  engine?: Engine | string;
+  memory?: number;
+  graceMs?: number;
+  program?: typeof linuxProgram;
+}
+
+/** Why a job can't have a container on this machine now, or nothing when it can. */
+export async function noContainers(sys: EngineSystem): Promise<string | undefined> {
+  const engine = engineHere(sys);
+  return typeof engine === "string" ? engine : engine.unavailable();
+}
+
+/**
+ * `towerline contain <spec>`: runs a job's steps in a container of its own, for the commit of the repository it is run
+ * in (and the changes of its working tree), and exits as they do. Not for people to run.
+ */
+export async function contain(
+  args: readonly string[],
+  io: Io,
+  sys: System,
+  { engine = engineHere(sys), memory = totalmem(), graceMs = GRACE_MS, program = linuxProgram }: ContainOptions = {},
+): Promise<number> {
+  const say = (line: string) => io.err(`towerline: ${line}\n`);
+  let spec: ContainSpec;
+  try {
+    spec = JSON.parse(readFileSync(args[0] ?? "", "utf8")) as ContainSpec;
+  } catch (error) {
+    io.err(`towerline contain: usage: towerline contain <spec> (towerline run runs it): ${(error as Error).message}\n`);
+    return 2;
+  }
+  const why = typeof engine === "string" ? engine : await engine.unavailable();
+  if (typeof engine === "string" || why !== undefined) {
+    say(`it needs a container, and this machine can't make one: ${why}`);
+    return FAILED;
+  }
+  const dir = folder(sys.env, sys.platform, sys.home);
+  const { image, network } = spec.container;
+  const stopping = new AbortController();
+  const off = sys.onSignal(() => stopping.abort());
+  let own: Own | undefined;
+  try {
+    await sweep(dir, engine);
+    own = Own.make(dir, { image });
+    const { name } = own;
+    const work = spec.folder ?? join(own.folder, "job");
+    if (spec.folder === undefined) await checkOutInto(work, sys);
+    const run = join(own.folder, "run");
+    mkdirSync(join(run, "home"), { recursive: true, mode: 0o700 });
+    const steps = { ...spec.steps, result: `${INSIDE.run}/result.json` };
+    writeFileSync(join(run, "steps.json"), JSON.stringify(steps), { mode: 0o600 });
+    const bin = join(own.folder, "bin");
+    mkdirSync(bin, { mode: 0o700 });
+    await program(sys, dir, join(bin, "towerline"), stopping.signal);
+    chmodSync(join(bin, "towerline"), 0o755);
+    if (!stopping.signal.aborted) await own.images.hold(image, engine, sys, say, stopping.signal);
+    const size = sized(spec, sys.cores, memory);
+    if (network !== false && !stopping.signal.aborted) await engine.addNetwork(name);
+    if (stopping.signal.aborted) return stopped();
+    say(
+      `in a container of ${image} (${engine.called}): ${size.cpus} ${size.cpus === 1 ? "CPU" : "CPUs"}, ${size.memory} MB${network === false ? ", no network" : ""}`,
+    );
+    const command = await engine.run({
+      name,
+      image,
+      ...(network === false ? {} : { network: name }),
+      ...size,
+      mounts: [
+        { from: work, to: INSIDE.job },
+        { from: run, to: INSIDE.run },
+        { from: bin, to: INSIDE.bin, readOnly: true },
+      ],
+      // Nothing of this machine's own environment.
+      env: { HOME: `${INSIDE.run}/home`, [CONTAINER_VAR]: "1", [TARGET_VAR]: sys.env[TARGET_VAR] || LOCAL },
+      workdir: INSIDE.job,
+      command: [`${INSIDE.bin}/towerline`, "steps", `${INSIDE.run}/steps.json`],
+    });
+    const code = await runToEnd(command, sys, stopping.signal, graceMs, () => engine.remove(name));
+    const result = resultOf(join(run, "result.json"));
+    if (result !== undefined) writeFileSync(spec.result, JSON.stringify(result), { mode: 0o600 });
+    if (stopping.signal.aborted) return stopped();
+    if (result !== undefined) return code ?? FAILED;
+    say(
+      "it didn't say how its steps ended: its image may lack what Towerline needs (glibc, as Debian and Ubuntu have; not Alpine), or it ran out of memory",
+    );
+    return code || FAILED;
+  } catch (error) {
+    if (stopping.signal.aborted) return stopped();
+    say(`it couldn't run in a container: ${(error as Error).message}`);
+    return FAILED;
+  } finally {
+    // Its signals are heard still: one that comes now stops nothing of this.
+    if (own !== undefined && !(await own.clear(engine))) {
+      say(`its container isn't removed yet: Towerline tries again (\`${own.name}\`)`);
+    }
+    off();
+  }
+}
+
+/** The exit code of a job that was stopped, as a command stopped by SIGTERM has. */
+function stopped(): number {
+  return 128 + 15;
+}
+
+/** Runs the engine's command to its end; asked to stop, its container has `graceMs`, then is removed. */
+async function runToEnd(
+  command: readonly string[],
+  sys: System,
+  signal: AbortSignal,
+  graceMs: number,
+  remove: () => Promise<unknown>,
+): Promise<number | null> {
+  const child = sys.spawn(command, sys.env, sys.cwd);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    child.kill("SIGTERM");
+    timer = setTimeout(() => void remove().catch(() => {}), graceMs);
+  };
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
+  try {
+    return (await child.exited).code;
+  } finally {
+    signal.removeEventListener("abort", stop);
+    clearTimeout(timer);
+  }
+}
+
+/** What a job's container may use: what its settings say, else its share of the machine; never more than there is. */
+export function sized(
+  { container, share }: Pick<ContainSpec, "container" | "share">,
+  cores: number,
+  memory: number,
+): { cpus: number; memory: number } {
+  const total = Math.floor(memory / 1024 ** 2);
+  const part = Math.min(1, share);
+  return {
+    cpus: Math.min(cores, container.cpus ?? Math.max(1, Math.floor(cores * part))),
+    memory: Math.min(total, container.memory ?? Math.max(512, Math.floor(total * part))),
+  };
+}
+
+/** How a job's steps ended, from a file the job could write as it liked: a plain one, not too large, or nothing. */
+export function resultOf(path: string): StepsResult | undefined {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const { size } = fstatSync(fd);
+    if (!fstatSync(fd).isFile() || size > MOST_RESULT) return undefined;
+    const said: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    return isStepsResult(said) ? { result: said.result, outputs: said.outputs } : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Makes a repository of its own in `into`, with the commit `sys.cwd` is at, its history and the branches of its remote,
+ * and the files of its working tree as they are, changes and new files too (but for those git ignores). Nothing is
+ * shared with the repository it is from, whose files a container must never reach: no link, and no path to it.
+ */
+async function checkOutInto(into: string, sys: System): Promise<void> {
+  const git = gitWith(sys.env);
+  const from = await said(git, ["rev-parse", "--show-toplevel"], sys.cwd);
+  await said(git, ["init", "-q", into], sys.cwd);
+  const url = await git(["remote", "get-url", "origin"], from);
+  if (url.code === 0) await said(git, ["remote", "add", "origin", repoUrl(url.out)], into);
+  const branches = "+refs/remotes/origin/*:refs/remotes/origin/*";
+  await said(git, ["fetch", "-q", "--no-tags", "--end-of-options", from, "+HEAD:refs/towerline/job", branches], into);
+  await said(git, ["update-ref", "--no-deref", "HEAD", "refs/towerline/job"], into);
+  await said(git, ["update-ref", "-d", "refs/towerline/job"], into);
+  await said(git, ["read-tree", "HEAD"], into);
+  // What only that repository ignores is ignored here too.
+  const exclude = await said(git, ["rev-parse", "--git-path", "info/exclude"], from);
+  const ignored = join(exclude.startsWith("/") ? "" : from, exclude);
+  if (existsSync(ignored)) {
+    mkdirSync(join(into, ".git", "info"), { recursive: true });
+    copyFileSync(ignored, join(into, ".git", "info", "exclude"));
+  }
+  await said(git, [`--git-dir=${join(into, ".git")}`, `--work-tree=${from}`, "add", "--all"], from);
+  await said(git, ["checkout-index", "--all", "--force", "-u"], into);
+}
+
+/** What git said, or an error with why it failed. */
+async function said(git: Git, args: readonly string[], cwd: string): Promise<string> {
+  const { code, out, err } = await git(args, cwd);
+  if (code !== 0)
+    throw new Error(`couldn't check its commit out: ${err.split("\n").at(-1) || `git ended with ${code}`}`);
+  return out;
+}
+
+/** One container's folder: held by its run's lock, which the system lets go when the run ends, however it ends. */
+class Own {
+  private constructor(
+    readonly name: string,
+    readonly folder: string,
+    readonly images: Images,
+    private readonly held: Database,
+  ) {}
+
+  static make(dir: string, kept: Kept): Own {
+    const all = paths(dir).containers;
+    const id = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+    const at = join(all, id);
+    mkdirSync(at, { recursive: true, mode: 0o700 });
+    // No one else knows its name yet.
+    const held = lock(join(at, "lock")) as Database;
+    writeWhole(join(at, "kept.json"), JSON.stringify(kept));
+    return new Own(`towerline-${id}`, at, new Images(all), held);
+  }
+
+  /** The folder of a run that ended without clearing it, or nothing when its run goes on. */
+  static left(all: string, id: string): (Own & { kept: Kept | undefined }) | undefined {
+    const at = join(all, id);
+    try {
+      if (!existsSync(join(at, "lock")) && Date.now() - statSync(at).mtimeMs < NEW_MS) return undefined;
+      const held = lock(join(at, "lock"));
+      if (held === undefined) return undefined;
+      return Object.assign(new Own(`towerline-${id}`, at, new Images(all), held), { kept: keptIn(at) });
+    } catch {
+      // Cleared meanwhile, by another.
+      return undefined;
+    }
+  }
+
+  /** Removes the container and all it had: whether it is gone. Its folder stays until then, for the next to try. */
+  async clear(engine: Engine): Promise<boolean> {
+    const kept = keptIn(this.folder);
+    try {
+      const gone = await engine.remove(this.name).catch(() => false);
+      for (const name of ["job", "run", "bin"]) removeTree(join(this.folder, name));
+      if (!gone) return false;
+      removeTree(this.folder);
+      if (kept !== undefined) await this.images.letGo(kept.image, engine);
+      return true;
+    } finally {
+      this.held.close();
+    }
+  }
+}
+
+function keptIn(at: string): Kept | undefined {
+  try {
+    const { image } = JSON.parse(readFileSync(join(at, "kept.json"), "utf8")) as Partial<Kept>;
+    return typeof image === "string" ? { image } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The images Towerline downloaded: each has a file here from before its download until it is deleted, once no job uses
+ * it. One that was there already has none, and stays.
+ */
+class Images {
+  readonly #all: string;
+  constructor(all: string) {
+    this.#all = all;
+  }
+
+  #at(image: string): string {
+    return join(this.#all, IMAGES, new Bun.CryptoHasher("sha256").update(image).digest("hex").slice(0, 16));
+  }
+
+  /** Does `what` alone among the runs of this machine that use an image. */
+  async #alone<T>(image: string, what: (mark: string) => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
+    mkdirSync(join(this.#all, IMAGES), { recursive: true, mode: 0o700 });
+    const at = this.#at(image);
+    let held = lock(`${at}.lock`);
+    while (held === undefined) {
+      if (signal?.aborted) return undefined;
+      await Bun.sleep(100);
+      held = lock(`${at}.lock`);
+    }
+    try {
+      return await what(`${at}.json`);
+    } finally {
+      held.close();
+    }
+  }
+
+  /** Has an image there for a job, downloaded when it isn't. */
+  async hold(image: string, engine: Engine, sys: System, say: (line: string) => void, signal: AbortSignal) {
+    await this.#alone(
+      image,
+      async (mark) => {
+        if (await engine.hasImage(image)) return;
+        say(`downloading the image ${image}`);
+        writeWhole(mark, JSON.stringify({ image }));
+        const quiet = openSync("/dev/null", "w");
+        try {
+          const child = sys.spawn(engine.pull(image), sys.env, sys.cwd, { stdout: quiet });
+          const stop = () => child.kill("SIGTERM");
+          if (signal.aborted) stop();
+          signal.addEventListener("abort", stop, { once: true });
+          const { code } = await child.exited;
+          signal.removeEventListener("abort", stop);
+          if (code !== 0) throw new Error(`its image ${image} couldn't be downloaded`);
+        } finally {
+          closeSync(quiet);
+        }
+      },
+      signal,
+    );
+  }
+
+  /** A job is done with an image: deleted when Towerline downloaded it and no other job uses it. */
+  async letGo(image: string, engine: Engine): Promise<void> {
+    await this.#alone(image, async (mark) => {
+      if (!existsSync(mark) || idsIn(this.#all).some((id) => keptIn(join(this.#all, id))?.image === image)) return;
+      await engine.removeImage(image);
+      rmSync(mark, { force: true });
+    });
+  }
+}
+
+function idsIn(all: string): string[] {
+  try {
+    return readdirSync(all).filter((name) => /^[0-9a-f]{16}$/.test(name));
+  } catch {
+    return [];
+  }
+}
+
+/** Whether this machine has containers of jobs, running or left: nothing to sweep without. */
+export function hasContainers(dir: string): boolean {
+  return idsIn(paths(dir).containers).length > 0;
+}
+
+/**
+ * Removes the containers of runs that ended without doing it (killed, or a machine switched off), with their folders
+ * and images. One whose run goes on is left alone, and so is one the engine can't remove now: it is tried again.
+ */
+export async function sweep(dir: string, engine: Engine): Promise<void> {
+  const all = paths(dir).containers;
+  for (const id of idsIn(all)) await Own.left(all, id)?.clear(engine);
+}
+
+/** How often an agent looks for what killed runs left. */
+export const SWEEP_MS = 60_000;
+
+/** `sweep` with this machine's own engine, from an agent: when there is something to sweep, and an engine that runs. */
+export async function sweepHere(
+  dir: string,
+  env: System["env"],
+  sys: Pick<EngineSystem, "exec" | "platform" | "uid"> = realSystem(),
+): Promise<void> {
+  if (!hasContainers(dir)) return;
+  const engine = engineHere({
+    exec: sys.exec,
+    platform: sys.platform,
+    uid: sys.uid,
+    env: { ...env, PATH: morePath(env.PATH) },
+  });
+  if (typeof engine === "string" || (await engine.unavailable()) !== undefined) return;
+  await sweep(dir, engine);
+}
+
+/** Written whole, or not at all: a run may be killed as it writes. */
+function writeWhole(path: string, text: string): void {
+  writeFileSync(`${path}.tmp`, text, { mode: 0o600 });
+  renameSync(`${path}.tmp`, path);
+}
+
+/** Deletes a job's folder, though the job made some of it read-only (Go's modules are). */
+export function removeTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    // Never through a link the job made: `chmod -R` follows none.
+    Bun.spawnSync(["chmod", "-R", "u+rwX", path], { stdout: "ignore", stderr: "ignore" });
+    rmSync(path, { recursive: true, force: true });
+  }
+}

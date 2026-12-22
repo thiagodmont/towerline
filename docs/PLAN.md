@@ -593,7 +593,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   and the artifacts are skipped; `setup-node`, `pnpm/action-setup`, `setup-python`, `setup-go`, `setup-java`,
   `setup-bun`, `setup-deno`, `setup-ruby`, `setup-uv` and the Rust toolchains use the tool installed here, and say
   when its version isn't the one asked for (an input, or a file it names). A project adds its own (`actions:`).
-- **What doesn't run, by name**: services, a container, a reusable workflow, a Docker action or one in the
+- **What doesn't run, by name**: services, a workflow's own `container:` (a job's is named in the settings: › In a
+  container), a reusable workflow, a Docker action or one in the
   repository, an action the table doesn't have, a secret, `sudo` (here and on the user's other machines, unless the settings
   allow it; on a cloud target it runs: › Routing › Per target). `towerline jobs` says it before; a step the job
   reaches says it and the job fails (125). Never pretended: what was skipped or mapped is said, so a pass here isn't
@@ -602,7 +603,7 @@ no job language of its own. Towerline is the only one that starts them, and rout
   entries for this machine's system run (`macos-*` on a Mac, `ubuntu-*` on Linux; every label that names a system
   must name this one), or the first's when none is. `strategy.job-index` and `job-total` count all the entries, as
   GitHub's do. A matrix whose `exclude` leaves nothing skips the job.
-- **Not in this version**: composite actions and reusable workflows, services and containers, secrets, artifacts
+- **Not in this version**: composite actions and reusable workflows, services, secrets, artifacts
   between jobs, `concurrency`.
 - **`--detach` with `--job`**: the plan is checked against the commit's own files (its workflows and settings, read
   with `git`, not the working tree), then a background run queues the jobs, each run in a checkout of
@@ -658,7 +659,7 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   `weight` (how much of a target it takes; `--weight` says it this once), `env` (over the workflow's, the job's and
   the step's: what this machine needs), `skip` (steps left out, by `id` or `name`: a step a job can't run here, such as
   an upload, without changing the workflow), `sudo` (its steps may run `sudo`, refused otherwise), `locks` (what it needs alone, as `--lock`
-  names it: the defaults', its own and the run's together). `defaults:` gives `targets`, `weight`, `env`, `sudo` and
+  names it: the defaults', its own and the run's together), `container` (› In a container). `defaults:` gives `targets`, `weight`, `env`, `sudo` and
   `locks` to every job.
 - **Per target** (decided 2026-12-16, TOW-10): what is said at a job's top level applies on every target it runs on.
   `on:`, a map of target names (each one of the job's targets; under `defaults:`, one of `defaults: targets`, which
@@ -870,6 +871,44 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
   120 minutes, as everywhere, by the script's watchdog.
 - **As many boxes at once as its plan runs** (`currentLimits.activeSandboxes` in `boat limits`: two on the trial).
   Boat also limits how many boxes start a minute, an hour and a day; a start past one fails.
+
+### In a container (TOW-43)
+
+A job may ask for a container of its own on the user's machines, to run apart from them. It is off (decided 2026-12-21):
+only `--container <image>` for one run, or a job's `container:` in the settings, turns it on.
+
+- **One command does it all**: `towerline contain <file>`, which a run starts in its slot in place of the job's steps, as
+  any command: its log, its cancel and its exit code are the run's own. It makes a folder for the job, has the image there,
+  makes a network and the container, runs `towerline steps` in it, reads its result, and removes everything.
+- **The engine**: Docker on Linux, Apple's `container` on a Mac (Apple silicon, macOS 26), through their command lines,
+  which take nearly the same words (`src/engines.ts`). Podman may come. Docker on a Mac isn't used: its containers share
+  one virtual machine, which has the user's home folder in it.
+- **What it sees**: three folders, the job's (`/towerline/job`), its run's (`/towerline/run`: the recipe, the result, its
+  `HOME`) and Towerline's program, read-only (`/towerline/bin`). None of this machine's environment.
+- **Its files are its own**: a new repository, fetched from the one it is of, then the working tree's changes and new files
+  added on top, but for the ignored ones. Never a clone with links: the job could change the user's own objects through
+  them, since it has the user's id. No remote's password goes with it.
+- **No privilege**: the user's own id, no capability, no new privilege (Docker), a limit on processes, CPU and memory, a
+  network of its own or none. Rootless, Docker's root is the user, and any other id couldn't write in the job's folder:
+  the job is root there, with no capability. As root, Towerline makes none: the job would be root on its files here.
+- **The settings can't loosen it**: an image, `network: false`, `cpus` and `memory`, and no other key.
+- **Its result is read as a stranger's**: a plain file, never through a link, up to 2 MB, of a result's shape.
+- **Never without**: a job that asks for one goes only where one can be made, asked of the engine before it is queued and
+  again as it is. With none, it goes to a cloud its settings list (each job has a machine of its own there; the image isn't
+  used), or is refused. One whose engine stops after that fails.
+- **Removed however it ends**: a run holds a lock on its container's folder, which the system lets go when the run ends,
+  killed or not. Whoever finds one free (the next such job, or the agent, each minute) removes the container and the network
+  by the name in it, and nothing else. While the engine can't, the folder stays, to try again.
+- **Images**: one Towerline downloads is marked first, and deleted when its last job ends (decided 2026-12-21: disk over
+  time). One that was there has no mark, and stays.
+- **The program inside** is this machine's own on Linux. A Mac downloads the Linux one of its release once, and checks it
+  against the checksum its own program was built with. Run from its source, Towerline needs `TOWERLINE_LINUX`.
+- **Name servers on a Mac**: the job is given the Mac's own. The one Apple's networks have doesn't answer on every Mac
+  (tried 2026-12-21).
+- **Limits**: a commit can take `container:` out of the settings, so it keeps mistakes away, not an attacker: a machine
+  that asks for one for every job may come later. With a network, a job reaches the home network. Nothing is cached. How
+  heavy the job was isn't measured. A tool may count the machine's CPUs rather than its own share (Docker).
+- **Not yet**: the user's other machines (they are next), a workflow's `container:` and `services:`, macOS inside.
 
 ### Your machines (`machine`, TOW-41)
 

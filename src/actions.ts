@@ -71,7 +71,7 @@ export function actionName(uses: string): string {
 
 /** Why a step's `uses` can't run anywhere here, whatever the table: a Docker action, or one in the repository. */
 export function unrunnableAction(uses: string): string | undefined {
-  if (uses.startsWith("docker://")) return `the Docker action \`${uses}\` (Towerline runs no containers)`;
+  if (uses.startsWith("docker://")) return `the Docker action \`${uses}\` (Towerline runs no action)`;
   if (uses.startsWith("./") || uses.startsWith("../")) return `the action \`${uses}\` in the repository (not yet)`;
   return undefined;
 }

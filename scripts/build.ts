@@ -54,10 +54,14 @@ if (process.platform === "darwin") {
 } else console.warn("no menu bar helper (no swiftc here): don't release this build");
 
 const sums = {} as Record<Target, string>;
-for (const target of TARGETS) {
+// Linux first: a Mac's program is told the checksum of the Linux one its containers run (src/program.ts).
+for (const target of [...TARGETS].sort((a, b) => Number(b.startsWith("linux")) - Number(a.startsWith("linux")))) {
   const dir = join(dist, "bin", target);
   mkdirSync(dir, { recursive: true });
-  await $`${process.execPath} build --compile --target=bun-${target} ${join(root, "src", "main.ts")} --outfile ${join(dir, "towerline")}`.quiet();
+  const told = target.startsWith("darwin")
+    ? ["--define", `TOWERLINE_LINUX_ARM64_SHA256=${JSON.stringify(sums["linux-arm64"])}`]
+    : [];
+  await $`${process.execPath} build --compile --target=bun-${target} ${told} ${join(root, "src", "main.ts")} --outfile ${join(dir, "towerline")}`.quiet();
   if (target.startsWith("darwin")) {
     // Signed again, ad hoc: a binary built for the other architecture carries a signature Bun's payload broke, and
     // Apple silicon runs no binary without a valid one. Only a Mac has codesign: the release workflow builds there.

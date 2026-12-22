@@ -1,0 +1,534 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { lock, withoutGitEnv } from "../src/checkout.ts";
+import {
+  type ContainOptions,
+  type ContainSpec,
+  contain,
+  hasContainers,
+  noContainers,
+  removeTree,
+  resultOf,
+  sized,
+  sweep,
+  sweepHere,
+} from "../src/container.ts";
+import type { Box, Engine } from "../src/engines.ts";
+import { paths } from "../src/paths.ts";
+import { realSystem, type StopSignal, type System } from "../src/system.ts";
+
+let top: string;
+let repo: string;
+let home: string;
+beforeEach(() => {
+  top = mkdtempSync(join(tmpdir(), "tl-box-"));
+  [repo, home] = [join(top, "repo"), join(top, "home")];
+  mkdirSync(repo);
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "one\n");
+  writeFileSync(join(repo, "gone.txt"), "gone\n");
+  git("add", "-A");
+  git("commit", "-qm", "one");
+});
+afterEach(() => removeTree(top));
+
+function git(...args: string[]): string {
+  const env = { ...withoutGitEnv(process.env), GIT_CONFIG_GLOBAL: "/dev/null" };
+  const { stdout, stderr, exitCode } = Bun.spawnSync(
+    ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", repo, ...args],
+    { env },
+  );
+  if (exitCode !== 0) throw new Error(stderr.toString());
+  return stdout.toString().trim();
+}
+
+/** The host's folder a container sees as `/towerline/<name>`. */
+const seen = (box: Box, name: string) => box.mounts.find(({ to }) => to === `/towerline/${name}`)?.from as string;
+const quoted = (path: string) => `'${path}'`;
+/** What a job that passed leaves. */
+const passes = (box: Box, outputs = "{}") =>
+  `printf '%s' '{"result":"success","outputs":${outputs}}' > ${quoted(join(seen(box, "run"), "result.json"))}`;
+
+/** An engine that runs a script on this machine in place of the container, and remembers what it has. */
+class FakeEngine implements Engine {
+  readonly called = "a fake";
+  readonly has = { images: new Set<string>(), networks: new Set<string>(), containers: new Set<string>() };
+  readonly boxes: Box[] = [];
+  readonly pulled: string[] = [];
+  why: string | undefined;
+  removes = true;
+  constructor(readonly script: (box: Box) => string = passes) {}
+  unavailable = async () => this.why;
+  hasImage = async (image: string) => this.has.images.has(image);
+  pull(image: string): string[] {
+    this.pulled.push(image);
+    if (image === "missing") return ["sh", "-c", "exit 1"];
+    this.has.images.add(image);
+    return image === "slow" ? ["sleep", "30"] : ["sh", "-c", "sleep 0.05; echo quiet"];
+  }
+  removeImage = async (image: string) => void this.has.images.delete(image);
+  addNetwork = async (name: string) => void this.has.networks.add(name);
+  async remove(name: string): Promise<boolean> {
+    if (!this.removes) return false;
+    this.has.containers.delete(name);
+    this.has.networks.delete(name);
+    return true;
+  }
+  async run(box: Box): Promise<string[]> {
+    this.boxes.push(box);
+    this.has.containers.add(box.name);
+    return ["sh", "-c", this.script(box)];
+  }
+}
+
+function start(
+  engine: Engine | string,
+  change: Partial<ContainSpec> = {},
+  options: ContainOptions = {},
+  sys: Partial<System> = {},
+) {
+  const handlers = new Set<(signal: StopSignal) => void>();
+  const id = crypto.randomUUID();
+  const [file, result] = [join(top, `${id}.json`), join(top, `${id}.result.json`)];
+  const spec: ContainSpec = {
+    container: { image: "node:24" },
+    share: 0.5,
+    steps: { command: "t/a" },
+    result,
+    ...change,
+  };
+  writeFileSync(file, JSON.stringify(spec));
+  let err = "";
+  const ended = contain(
+    [file],
+    { out: () => {}, err: (text) => (err += text) },
+    {
+      ...realSystem(),
+      cwd: repo,
+      env: { ...process.env, TOWERLINE_HOME: home, SECRET: "hidden", TOWERLINE_TARGET: "machine" },
+      cores: 8,
+      onSignal(handler) {
+        handlers.add(handler);
+        return () => handlers.delete(handler);
+      },
+      ...sys,
+    },
+    {
+      engine,
+      memory: 16 * 1024 ** 3,
+      graceMs: 50,
+      program: async (_s, _d, to) => writeFileSync(to, "bin"),
+      ...options,
+    },
+  );
+  return {
+    stop: () => [...handlers].forEach((h) => h("SIGTERM")),
+    ended: ended.then((code) => ({
+      code,
+      err,
+      result: existsSync(result) ? JSON.parse(readFileSync(result, "utf8")) : undefined,
+    })),
+    said: () => err,
+  };
+}
+const until = async (yes: () => boolean) => {
+  for (const end = Date.now() + 5000; !yes(); await Bun.sleep(5)) if (Date.now() > end) throw new Error("too late");
+};
+const left = () => readdirSync(paths(home).containers).filter((name) => name !== "images");
+
+describe("a job in a container", () => {
+  it("runs towerline's steps there, and all it had is removed", async () => {
+    const engine = new FakeEngine((box) => `echo hello; ${passes(box, '{"n":"1"}')}`);
+    const { code, err, result } = await start(engine).ended;
+    expect({ code, result }).toEqual({ code: 0, result: { result: "success", outputs: { n: "1" } } });
+    expect(err).toBe(
+      "towerline: downloading the image node:24\ntowerline: in a container of node:24 (a fake): 4 CPUs, 8192 MB\n",
+    );
+    const box = engine.boxes[0] as Box;
+    expect(box.network).toBe(box.name);
+    expect(box.command).toEqual(["/towerline/bin/towerline", "steps", "/towerline/run/steps.json"]);
+    // Nothing of this machine: neither its environment nor any folder but the job's own.
+    expect(box.env).toEqual({ HOME: "/towerline/run/home", TOWERLINE_CONTAINER: "1", TOWERLINE_TARGET: "machine" });
+    expect(box.mounts.map(({ to, readOnly }) => [to, readOnly])).toEqual([
+      ["/towerline/job", undefined],
+      ["/towerline/run", undefined],
+      ["/towerline/bin", true],
+    ]);
+    for (const { from } of box.mounts) expect(from).toStartWith(`${paths(home).containers}/`);
+    expect(engine.has).toEqual({ images: new Set(), networks: new Set(), containers: new Set() });
+    expect(left()).toEqual([]);
+  });
+
+  it("is told its recipe, with its result's place there", async () => {
+    let steps = "";
+    const engine = new FakeEngine((box) => {
+      steps = readFileSync(join(seen(box, "run"), "steps.json"), "utf8");
+      return passes(box);
+    });
+    await start(engine).ended;
+    expect(JSON.parse(steps)).toEqual({ command: "t/a", result: "/towerline/run/result.json" });
+  });
+
+  it("has the commit, its history and the working tree's changes, in files of its own", async () => {
+    git("remote", "add", "origin", "https://someone:secret@example.com/acme/web.git");
+    git("update-ref", "refs/remotes/origin/next", "HEAD");
+    writeFileSync(join(repo, "a.txt"), "two\n");
+    writeFileSync(join(repo, "new.txt"), "new\n");
+    writeFileSync(join(repo, "ignored.txt"), "ignored\n");
+    writeFileSync(join(repo, ".git", "info", "exclude"), "ignored.txt\n");
+    rmSync(join(repo, "gone.txt"));
+    const head = git("rev-parse", "HEAD");
+    const before = git("count-objects");
+    let shared = "";
+    const engine = new FakeEngine((box) => {
+      const job = seen(box, "job");
+      const objects = readdirSync(join(job, ".git", "objects"), { recursive: true }) as string[];
+      shared = objects
+        .map((name) => statSync(join(job, ".git", "objects", name)))
+        .filter((s) => s.isFile() && s.nlink > 1)
+        .join();
+      return `cd ${quoted(job)}; ls; cat a.txt; git rev-parse HEAD; git branch -r; git remote -v; git status --short;
+        ls .git/objects/info; ${passes(box)}`;
+    });
+    const log = join(top, "log");
+    const real = realSystem();
+    const { code } = await start(
+      engine,
+      {},
+      {},
+      {
+        spawn: (command, env, cwd, outputs) =>
+          real.spawn(["sh", "-c", '"$@" > "$0" 2>&1', log, ...command], env, cwd, outputs),
+      },
+    ).ended;
+    expect(code).toBe(0);
+    const out = readFileSync(log, "utf8");
+    expect(out).toStartWith(`a.txt\nnew.txt\ntwo\n${head}\n`);
+    expect(out).toContain("origin/next");
+    expect(out).toContain("https://example.com/acme/web.git");
+    expect(out).not.toContain("secret");
+    expect(out).toContain("D  gone.txt");
+    expect(out).not.toContain("alternates");
+    // A file with two names would be the repository's own, there for the job to change.
+    expect(shared).toBe("");
+    expect(git("count-objects")).toBe(before);
+    expect(git("status", "--short")).toBe("M a.txt\n D gone.txt\n?? new.txt");
+  });
+
+  it("uses a folder that is made already", async () => {
+    const work = join(top, "made");
+    mkdirSync(work);
+    const engine = new FakeEngine();
+    expect((await start(engine, { folder: work }, {}, { cwd: top }).ended).code).toBe(0);
+    expect(seen(engine.boxes[0] as Box, "job")).toBe(work);
+    expect(existsSync(work)).toBe(true);
+  });
+
+  it("has no network when its settings say so", async () => {
+    const engine = new FakeEngine();
+    const { err } = await start(engine, { container: { image: "x", network: false, cpus: 1, memory: 512 } }).ended;
+    expect(engine.boxes[0]?.network).toBeUndefined();
+    expect(err).toContain("1 CPU, 512 MB, no network");
+  });
+
+  it("fails as its steps do, and when they don't say how they ended", async () => {
+    const failed = await start(new FakeEngine((box) => `${passes(box).replace("success", "failure")}; exit 7`)).ended;
+    expect(failed).toMatchObject({ code: 7, result: { result: "failure" } });
+    const silent = await start(new FakeEngine(() => "exit 0")).ended;
+    expect(silent).toMatchObject({ code: 125, result: undefined });
+    expect(silent.err).toContain("may lack what Towerline needs (glibc");
+    expect((await start(new FakeEngine(() => "exit 127")).ended).code).toBe(127);
+  });
+
+  it("isn't run at all when no container can be made", async () => {
+    const stopped = new FakeEngine();
+    stopped.why = "it is stopped";
+    for (const [engine, why] of [
+      ["none here", "none here"],
+      [stopped, "it is stopped"],
+    ] as const) {
+      const { code, err } = await start(engine).ended;
+      expect(code).toBe(125);
+      expect(err).toContain(`this machine can't make one: ${why}`);
+    }
+    const { code, err } = await start(new FakeEngine(), { container: { image: "missing" } }).ended;
+    expect(code).toBe(125);
+    expect(err).toContain("its image missing couldn't be downloaded");
+    expect(left()).toEqual([]);
+    const bare = await start(new FakeEngine(), {}, {}, { cwd: top }).ended;
+    expect(bare.code).toBe(125);
+    expect(bare.err).toContain("couldn't check its commit out");
+  });
+
+  it("asks for its file", async () => {
+    let err = "";
+    const code = await contain([], { out: () => {}, err: (text) => (err += text) }, realSystem(), {
+      engine: "none",
+    });
+    expect(code).toBe(2);
+    expect(err).toContain("usage: towerline contain <spec>");
+  });
+});
+
+describe("a job in a container, stopped", () => {
+  it("is asked to stop, then its container is removed", async () => {
+    const engine = new FakeEngine((box) => `trap 'exit 3' TERM; touch ${quoted(join(top, box.name))}; sleep 30 & wait`);
+    const run = start(engine);
+    await until(() => engine.boxes[0] !== undefined && existsSync(join(top, engine.boxes[0].name)));
+    run.stop();
+    expect((await run.ended).code).toBe(143);
+    expect(engine.has.containers.size).toBe(0);
+    expect(left()).toEqual([]);
+  });
+
+  it("is removed after its grace when it doesn't stop", async () => {
+    const pid = join(top, "pid");
+    const engine = new FakeEngine(() => `trap '' TERM; echo $$ > ${quoted(pid)}; while :; do sleep 0.05; done`);
+    const { remove } = engine;
+    // What removing the container does to the engine's own command.
+    engine.remove = async (name) => {
+      if (engine.has.containers.has(name)) process.kill(Number(readFileSync(pid, "utf8")), "SIGKILL");
+      return remove.call(engine, name);
+    };
+    const run = start(engine);
+    await until(() => existsSync(pid) && readFileSync(pid, "utf8") !== "");
+    run.stop();
+    expect((await run.ended).code).toBe(143);
+  });
+
+  it("never starts when it was stopped as its image came", async () => {
+    const engine = new FakeEngine();
+    const run = start(engine, { container: { image: "slow" } });
+    await until(() => engine.pulled.length > 0);
+    await Bun.sleep(20);
+    run.stop();
+    expect((await run.ended).code).toBe(143);
+    expect(engine.boxes).toEqual([]);
+    expect(left()).toEqual([]);
+  });
+
+  it("never starts when it was stopped as it was made ready", async () => {
+    const engine = new FakeEngine();
+    let stop = () => {};
+    const run = start(engine, {}, { program: async () => stop() });
+    stop = run.stop;
+    const { code } = await run.ended;
+    expect(code).toBe(143);
+    expect(engine.boxes).toEqual([]);
+  });
+
+  it("is stopped at once when that came as the engine made its command", async () => {
+    const engine = new FakeEngine(() => "sleep 30");
+    const { run: making } = engine;
+    let stop = () => {};
+    engine.run = async (box) => {
+      stop();
+      return making.call(engine, box);
+    };
+    const run = start(engine);
+    stop = run.stop;
+    expect((await run.ended).code).toBe(143);
+  });
+});
+
+describe("the images Towerline downloaded", () => {
+  it("are deleted once no job uses them, and one that was there stays", async () => {
+    const engine = new FakeEngine(
+      (box) => `while [ ! -e ${quoted(join(top, `go-${box.cpus}`))} ]; do sleep 0.01; done; ${passes(box)}`,
+    );
+    const runs = [1, 2].map((cpus) => start(engine, { container: { image: "node:24", cpus } }));
+    await until(() => engine.boxes.length === 2);
+    expect(engine.pulled).toEqual(["node:24"]);
+    writeFileSync(join(top, "go-1"), "");
+    await runs[0]?.ended;
+    expect(engine.has.images.has("node:24")).toBe(true);
+    writeFileSync(join(top, "go-2"), "");
+    await runs[1]?.ended;
+    expect(engine.has.images.has("node:24")).toBe(false);
+
+    engine.has.images.add("mine");
+    await start(engine, { container: { image: "mine", cpus: 1 } }).ended;
+    expect(engine.has.images.has("mine")).toBe(true);
+    expect(engine.pulled).toEqual(["node:24"]);
+  });
+
+  it("aren't waited for by a job that was stopped", async () => {
+    const engine = new FakeEngine();
+    const first = start(engine, { container: { image: "slow" } });
+    await until(() => engine.pulled.length > 0);
+    const second = start(engine, { container: { image: "slow" } });
+    await until(() => left().length === 2);
+    await Bun.sleep(50);
+    second.stop();
+    // Its image is let go after the one that downloads it: that one stops too.
+    await Bun.sleep(50);
+    first.stop();
+    expect((await second.ended).code).toBe(143);
+    expect((await first.ended).code).toBe(143);
+    expect(engine.pulled).toEqual(["slow"]);
+    expect(engine.has.images.size).toBe(0);
+  });
+});
+
+describe("what killed runs left", () => {
+  /** A run killed as its container ran, `ageMs` ago. */
+  function killed(id: string, { kept = '{"image":"node:24"}', locked = true, ageMs = 0 } = {}): string {
+    const at = join(paths(home).containers, id);
+    mkdirSync(join(at, "job"), { recursive: true });
+    if (locked) writeFileSync(join(at, "lock"), "");
+    writeFileSync(join(at, "kept.json"), kept);
+    const then = new Date(Date.now() - ageMs);
+    utimesSync(at, then, then);
+    return at;
+  }
+  const image = () => {
+    const images = join(paths(home).containers, "images");
+    mkdirSync(images, { recursive: true });
+    const name = new Bun.CryptoHasher("sha256").update("node:24").digest("hex").slice(0, 16);
+    writeFileSync(join(images, `${name}.json`), "{}");
+  };
+
+  it("is removed, with its folder and its image, but not a run's that goes on", async () => {
+    const engine = new FakeEngine();
+    engine.has.images.add("node:24");
+    engine.has.containers.add("towerline-00000000000000aa").add("towerline-00000000000000bb");
+    image();
+    const mine = killed("00000000000000aa");
+    const running = lock(join(killed("00000000000000bb", { kept: '{"image":"other"}' }), "lock"));
+    // One being made has no lock yet; one from long ago never will.
+    killed("00000000000000cc", { locked: false, kept: "half" });
+    killed("00000000000000dd", { locked: false, kept: "{}", ageMs: 120_000 });
+    await sweep(home, engine);
+    expect(existsSync(mine)).toBe(false);
+    expect(left().sort()).toEqual(["00000000000000bb", "00000000000000cc"]);
+    expect([...engine.has.containers]).toEqual(["towerline-00000000000000bb"]);
+    expect(engine.has.images.size).toBe(0);
+    running?.close();
+  });
+
+  it("is kept to be tried again while the engine can't remove it, without the job's files", async () => {
+    const engine = new FakeEngine();
+    engine.removes = false;
+    const { err } = await start(engine).ended;
+    expect(err).toContain("its container isn't removed yet");
+    const [id] = left();
+    expect(readdirSync(join(paths(home).containers, id as string)).sort()).toEqual(["kept.json", "lock"]);
+    expect(engine.has.images.size).toBe(1);
+    engine.remove = async () => {
+      throw new Error("gone away");
+    };
+    await sweep(home, engine);
+    expect(left()).toEqual([id as string]);
+    const back = new FakeEngine();
+    back.has.images.add("node:24");
+    await sweep(home, back);
+    expect(left()).toEqual([]);
+    expect(back.has.images.size).toBe(0);
+  });
+
+  it("is looked for by an agent only when there is some, with this machine's engine", async () => {
+    const bin = join(top, "bin");
+    mkdirSync(bin);
+    const asked: string[] = [];
+    let code = 0;
+    const sys = {
+      platform: "linux",
+      uid: 501,
+      exec: async (command: readonly string[]) => {
+        asked.push(command.slice(1).join(" "));
+        return { code, out: command[1] === "info" ? "linux []" : "", err: "" };
+      },
+    };
+    expect(hasContainers(home)).toBe(false);
+    await sweepHere(home, { PATH: bin }, sys);
+    expect(asked).toEqual([]);
+    killed("00000000000000aa");
+    for (const name of ["docker", "container"]) {
+      writeFileSync(join(bin, name), "#!/bin/sh\n");
+      chmodSync(join(bin, name), 0o755);
+    }
+    code = 1;
+    await sweepHere(home, { PATH: bin }, sys);
+    expect(hasContainers(home)).toBe(true);
+    code = 0;
+    expect(await noContainers({ ...sys, env: { PATH: bin } })).toBeUndefined();
+    await sweepHere(home, { PATH: bin }, sys);
+    expect(hasContainers(home)).toBe(false);
+    expect(asked).toContain("rm --force --volumes towerline-00000000000000aa");
+  });
+
+  it("can't be removed by a machine with no engine", async () => {
+    killed("00000000000000aa");
+    const none = { platform: "darwin", uid: 501, exec: async () => ({ code: 1, out: "", err: "" }) };
+    await sweepHere(home, { PATH: "/nowhere" }, none);
+    expect(hasContainers(home)).toBe(true);
+    expect(await noContainers({ ...none, platform: "linux", env: { PATH: "/nowhere" } })).toBe(
+      "Docker isn't installed",
+    );
+  });
+});
+
+describe("a container's size", () => {
+  const of = (share: number, container = {}) =>
+    sized({ share, container: { image: "x", ...container } }, 8, 8 * 1024 ** 3);
+  it("is its job's share of the machine, or what its settings say, never more than there is", () => {
+    expect(of(0.5)).toEqual({ cpus: 4, memory: 4096 });
+    expect(of(3)).toEqual({ cpus: 8, memory: 8192 });
+    expect(of(0.01)).toEqual({ cpus: 1, memory: 512 });
+    expect(of(0.5, { cpus: 2, memory: 1024 })).toEqual({ cpus: 2, memory: 1024 });
+    expect(of(0.5, { cpus: 99, memory: 99_999 })).toEqual({ cpus: 8, memory: 8192 });
+  });
+});
+
+describe("a result the job wrote", () => {
+  it("is read from a plain file of a result's shape, and nothing else", () => {
+    const file = join(top, "r.json");
+    writeFileSync(file, '{"result":"success","outputs":{"a":"b"},"more":1}');
+    expect(resultOf(file)).toEqual({ result: "success", outputs: { a: "b" } });
+    symlinkSync(file, join(top, "link.json"));
+    expect(resultOf(join(top, "link.json"))).toBeUndefined();
+    Bun.spawnSync(["mkfifo", join(top, "pipe.json")]);
+    expect(resultOf(join(top, "pipe.json"))).toBeUndefined();
+    expect(resultOf(top)).toBeUndefined();
+    writeFileSync(file, JSON.stringify({ result: "success", outputs: { a: "x".repeat(3 * 1024 * 1024) } }));
+    expect(resultOf(file)).toBeUndefined();
+    writeFileSync(file, "{");
+    expect(resultOf(file)).toBeUndefined();
+    writeFileSync(file, '{"result":"passed","outputs":{}}');
+    expect(resultOf(file)).toBeUndefined();
+  });
+});
+
+describe("a job's folder", () => {
+  it("is deleted though the job made it read-only, and never what a link in it leads to", () => {
+    const outside = join(top, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep"), "");
+    chmodSync(outside, 0o500);
+    const at = join(top, "job");
+    mkdirSync(join(at, "mod", "deep"), { recursive: true });
+    writeFileSync(join(at, "mod", "deep", "file"), "");
+    symlinkSync(outside, join(at, "mod", "link"));
+    chmodSync(join(at, "mod", "deep"), 0o500);
+    chmodSync(join(at, "mod"), 0o000);
+    removeTree(at);
+    expect(existsSync(at)).toBe(false);
+    expect(readdirSync(outside)).toEqual(["keep"]);
+    expect(statSync(outside).mode & 0o777).toBe(0o500);
+    chmodSync(outside, 0o700);
+  });
+});
