@@ -108,7 +108,7 @@ export async function contain(
     own = Own.make(dir, { image });
     const { name } = own;
     const work = spec.folder ?? join(own.folder, "job");
-    if (spec.folder === undefined) await checkOutInto(work, sys);
+    if (spec.folder === undefined) await checkOutInto(work, sys, say);
     const run = join(own.folder, "run");
     mkdirSync(join(run, "home"), { recursive: true, mode: 0o700 });
     const steps = { ...spec.steps, result: `${INSIDE.run}/result.json` };
@@ -227,16 +227,21 @@ export function resultOf(path: string): StepsResult | undefined {
 /**
  * Makes a repository of its own in `into`, with the commit `sys.cwd` is at, its history and the branches of its remote,
  * and the files of its working tree as they are, changes and new files too (but for those git ignores). Nothing is
- * shared with the repository it is from, whose files a container must never reach: no link, and no path to it.
+ * shared with the repository it is from, whose files a container must never reach: no link, and no path to it. A
+ * repository in a folder of it (a submodule) is said, and its folder is empty, as in any clone.
  */
-async function checkOutInto(into: string, sys: System): Promise<void> {
+async function checkOutInto(into: string, sys: System, say: (line: string) => void): Promise<void> {
   const git = gitWith(sys.env);
   const from = await said(git, ["rev-parse", "--show-toplevel"], sys.cwd);
   await said(git, ["init", "-q", into], sys.cwd);
   const url = await git(["remote", "get-url", "origin"], from);
   if (url.code === 0) await said(git, ["remote", "add", "origin", repoUrl(url.out)], into);
   const branches = "+refs/remotes/origin/*:refs/remotes/origin/*";
-  await said(git, ["fetch", "-q", "--no-tags", "--end-of-options", from, "+HEAD:refs/towerline/job", branches], into);
+  await said(
+    git,
+    ["fetch", "-q", "--no-tags", "--update-shallow", "--end-of-options", from, "+HEAD:refs/towerline/job", branches],
+    into,
+  );
   await said(git, ["update-ref", "--no-deref", "HEAD", "refs/towerline/job"], into);
   await said(git, ["update-ref", "-d", "refs/towerline/job"], into);
   await said(git, ["read-tree", "HEAD"], into);
@@ -249,6 +254,10 @@ async function checkOutInto(into: string, sys: System): Promise<void> {
   }
   await said(git, [`--git-dir=${join(into, ".git")}`, `--work-tree=${from}`, "add", "--all"], from);
   await said(git, ["checkout-index", "--all", "--force", "-u"], into);
+  const inside = (await said(git, ["ls-files", "--stage"], into))
+    .split("\n")
+    .flatMap((line) => /^160000 .*\t(.*)$/.exec(line)?.[1] ?? []);
+  if (inside.length > 0) say(`not in the container: the files of ${inside.join(", ")}, a repository of its own`);
 }
 
 /** What git said, or an error with why it failed. */

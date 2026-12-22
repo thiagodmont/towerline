@@ -229,6 +229,22 @@ describe("a job in a container", () => {
     expect(git("status", "--short")).toBe("M a.txt\n D gone.txt\n?? new.txt");
   });
 
+  it("starts from a shallow clone, and says which repositories inside it have no files there", async () => {
+    git("commit", "-qm", "two", "--allow-empty");
+    const shallow = join(top, "shallow");
+    git("clone", "-q", "--depth", "1", `file://${repo}`, shallow);
+    git("clone", "-q", repo, join(shallow, "vendor", "lib"));
+    let there: string[] = [];
+    const engine = new FakeEngine((box) => {
+      there = [...readdirSync(seen(box, "job")), ...readdirSync(join(seen(box, "job"), "vendor", "lib"))];
+      return passes(box);
+    });
+    const { code, err } = await start(engine, {}, {}, { cwd: shallow }).ended;
+    expect(code).toBe(0);
+    expect(there.sort()).toEqual([".git", "a.txt", "gone.txt", "vendor"]);
+    expect(err).toContain("not in the container: the files of vendor/lib, a repository of its own");
+  });
+
   it("uses a folder that is made already", async () => {
     const work = join(top, "made");
     mkdirSync(work);
