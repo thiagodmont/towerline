@@ -1,0 +1,19 @@
+test/fixtures/engine.ts
+  s_412582af8b471c::t_1652921fb6e731 8,11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "82466d3bbffba8a4b8b4d22917d3afe22adde420",
+  "prompts": {},
+  "sessions": {
+    "s_412582af8b471c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bbe06de8-7b9c-45bf-a760-e285abc9ae09",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
