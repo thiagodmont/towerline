@@ -1,0 +1,55 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_d3478aa79c8117 12-14
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_46f8911872266e 887-891,905-910,917-918,921-923
+scripts/build.ts
+  s_41ec7ef0ede7ac::t_f29cdadc317ff3 20,65
+scripts/release.ts
+  s_41ec7ef0ede7ac::t_6f85b9778a64a8 3-8
+site/content/docs/guides/containers.mdx
+  s_41ec7ef0ede7ac::t_adcd9818de64d5 49,57
+src/client.ts
+  s_41ec7ef0ede7ac::t_959eb0ff6418cb 123-125,134
+src/container.ts
+  s_41ec7ef0ede7ac::t_be1d932272f5e3 19,23,56-57,122-126,163-164,169-173,250-251,254-257,260,321-325,327-331,333,335-337,353-358,360-362,391-399,402-403,405-406,419-423,429-449
+src/engines.ts
+  s_41ec7ef0ede7ac::t_cb42d2b0a2533f 24-29,35-38,41,95-100,146-151,164-170,174,219-226,230
+src/jobs.ts
+  s_41ec7ef0ede7ac::t_727a7f9651e0ad 28,118-119,178-179,182-183,251-256,336-339,369,875-876,1317-1323
+src/menu.ts
+  s_41ec7ef0ede7ac::t_ace9980d4bccd1 24-25
+src/worker.ts
+  s_41ec7ef0ede7ac::t_369c01242e10d3 257,268-269
+test/client.test.ts
+  s_41ec7ef0ede7ac::t_705f2efef0d818 49-54,57
+test/contained.test.ts
+  s_41ec7ef0ede7ac::t_8db04b799c4c08 49,109-111,206-210,241-244,248-252,263-280,286-289
+test/container.test.ts
+  s_41ec7ef0ede7ac::t_e5ebcdbf5df032 30,72-74,79-82,86-88,204,212-215,240-241,399-439,447-450,453-454,471,475,482,496-531,535,537-544
+test/engines.test.ts
+  s_41ec7ef0ede7ac::t_8cb3987978afa2 152-155,158-162,164-166,169,176,183-194
+test/fixtures/engine-program.ts
+  s_41ec7ef0ede7ac::t_58c3a4120611cc 6,14-22
+test/fixtures/engine.ts
+  s_41ec7ef0ede7ac::t_29e5adafdc5dbf 8,11
+test/machine.test.ts
+  s_41ec7ef0ede7ac::t_b623099fad5496 875-881,897
+test/release.test.ts
+  s_41ec7ef0ede7ac::t_1286d231f8390a 7,19,62-84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b8a487c560f0e71903d239a4bb655bb88f10c316",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
