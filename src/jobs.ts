@@ -66,7 +66,6 @@ import type { JobResult, StepsSpec } from "./steps.ts";
 import type { StopSignal, System } from "./system.ts";
 import { cloudTargetKind } from "./targets.ts";
 import {
-  archsNamed,
   type Entry,
   entriesHere,
   entryKey,
@@ -197,23 +196,37 @@ async function containerPlaces(
   key: string,
   places: readonly string[],
   options: Pick<Options, "container">,
+  known: readonly KnownTarget[] | undefined,
   sys: System,
 ): Promise<{ places: string[]; why?: string } | string> {
   const own: string[] = places.filter((name) => name === LOCAL || name === MACHINE);
   if (own.length === 0 && options.container !== undefined)
     return `${key}: \`--container\` is for your own machines, and it goes to ${places.join(", ")}`;
-  const others = places.filter((name) => !own.includes(name));
-  const why = own.includes(LOCAL) ? await noContainers(sys) : "your other machines run none for this one yet";
-  if (why === undefined) return { places: places.filter((name) => name !== MACHINE) };
-  if (others.length === 0) return `${key} needs a container, and ${why}: it never runs without`;
-  return { places: others, ...(own.includes(LOCAL) ? { why } : {}) };
+  // An agent from before containers doesn't say its machines can make one: they get no such job.
+  const theirs = known?.some((k) => k.name === MACHINE && k.containers === true) === true;
+  const here = own.includes(LOCAL) ? await noContainers(sys) : undefined;
+  const able = places.filter((name) => (name === LOCAL ? here === undefined : name !== MACHINE || theirs));
+  const why = here ?? (own.includes(MACHINE) && !theirs ? "none of your other machines can make one now" : undefined);
+  if (able.length === 0) return `${key} needs a container, and ${why}: it never runs without`;
+  return { places: able, ...(here === undefined ? {} : { why: here }) };
 }
 
 /** Whether a container here runs what a `runs-on` asks for: Linux, on this machine's processor. */
 function containerSuits(runsOn: Value): boolean {
-  const labels = labelsOf(runsOn);
-  const [systems, archs] = [systemsNamed(labels), archsNamed(labels)];
-  return [...systems].every((name) => name === "linux") && [...archs].every((arch) => arch === process.arch);
+  return suits({ runsOn: labelsOf(runsOn) }, { system: "linux", arch: process.arch });
+}
+
+/** The agent's targets as a job in a container finds them: the user's other machines run Linux, whatever theirs is. */
+function knownTo(container: Container | string | undefined, known: readonly KnownTarget[] | undefined) {
+  if (container === undefined) return known;
+  return known?.map((k) => (k.name === MACHINE ? { ...k, systems: ["linux"] } : k));
+}
+
+/**
+ * What a command may run on: in a container it has nothing of one machine's own, so any that makes one will do.
+ */
+function commandSystems({ runsOn, container }: { runsOn?: string[]; container?: unknown }): string[] | undefined {
+  return runsOn ?? (container === undefined ? undefined : ["linux"]);
 }
 
 export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): ProjectJob {
@@ -254,8 +267,8 @@ function mayRunHere(targets: readonly string[]): boolean {
 }
 
 /** Whether a command's targets have a machine of the user's it may run on: a provider's run none. */
-function runsCommand({ targets, runsOn }: Pick<JobRouting, "targets" | "runsOn">): boolean {
-  return mayRunHere(targets) || (runsOn !== undefined && targets.includes(MACHINE));
+function runsCommand(job: Pick<ProjectJob, "targets" | "runsOn"> & { container?: unknown }): boolean {
+  return mayRunHere(job.targets) || (commandSystems(job) !== undefined && job.targets.includes(MACHINE));
 }
 
 /** This machine's system and processor. */
@@ -442,7 +455,7 @@ export async function jobPlan(
   const elsewhere = (job: string) => {
     const routing = jobRouting(settings.routing, job);
     const targets = targetsOf(options, routing);
-    if (runsCommand({ ...routing, targets })) return undefined;
+    if (runsCommand({ ...routing, targets, container: containerOf(options, routing, sys) })) return undefined;
     const said =
       options.on === undefined ? `its targets in ${SETTINGS_FILE} are ${targets.join(", ")}` : `--on ${options.on}`;
     return {
@@ -821,9 +834,10 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
   const asked = targetsOf(run.options, routing);
   const container = containerOf(run.options, routing, run.sys);
   const platform = platformOf(key, settings, run.options, run.sys);
-  let could = commandPlaces(key, asked, routing.runsOn, run.known, platform);
+  const runsOn = commandSystems({ ...routing, container });
+  let could = commandPlaces(key, asked, runsOn, knownTo(container, run.known), platform);
   if (typeof could !== "string" && container !== undefined) {
-    const contained = await containerPlaces(key, could, run.options, run.sys);
+    const contained = await containerPlaces(key, could, run.options, run.known, run.sys);
     could = typeof contained === "string" ? contained : contained.places;
   }
   if (typeof could === "string") {
@@ -847,8 +861,9 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
             steps: {
               request: {
                 spec: { command: key },
-                runsOn: routing.runsOn as string[],
+                runsOn: runsOn as string[],
                 command: true,
+                ...(container === undefined ? {} : { container }),
                 ...(pushed ? { pushed: true } : {}),
               },
               result: `${file}.result.json`,
@@ -950,7 +965,7 @@ async function runWorkflowJob(
   const container = containerOf(options, routing, run.sys);
   let wanted = queueTargets(asked, othersRun(run.known));
   if (container !== undefined) {
-    const contained = await containerPlaces(job.key, wanted, options, run.sys);
+    const contained = await containerPlaces(job.key, wanted, options, run.known, run.sys);
     if (typeof contained === "string") {
       // Since it was checked: its engine stopped.
       say(contained);
@@ -980,7 +995,8 @@ async function runWorkflowJob(
     const local = onlyOwn(asked);
     // A pull request's machine runs the entries its plan gave it, of the jobs it named.
     const only = options.pull?.entries[job.key];
-    const systemsOf = (name: string) => run.known?.find((k) => k.name === name)?.systems;
+    const known = knownTo(container, run.known);
+    const systemsOf = (name: string) => known?.find((k) => k.name === name)?.systems;
     const theirs = all.filter((entry) => runsOnSystems(runsOnFor(entry), systemsOf(MACHINE)));
     const own = runsJobsHere(run.known ?? []) || theirs.length === 0 ? here : theirs;
     const mine = (local ? own : all).filter((entry) => only === undefined || only.includes(entryKey(entry)));
@@ -1231,6 +1247,7 @@ async function runEntry(
     ...(Object.keys(tools).length === 0 ? {} : { tools }),
     ...(pushed ? { pushed: true } : {}),
     ...(settings.dispatcher === undefined ? {} : { dispatcher: settings.dispatcher }),
+    ...(container === undefined ? {} : { container }),
   };
   const { code, as } = await queueJob(
     {
@@ -1281,11 +1298,17 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
     const places =
       job.run === undefined
         ? queueTargets(job.targets, othersRun(known))
-        : commandPlaces(job.key, job.targets, job.runsOn, known, systemOf(job) ?? sys.platform);
+        : commandPlaces(
+            job.key,
+            job.targets,
+            commandSystems(job),
+            knownTo(job.container, known),
+            systemOf(job) ?? sys.platform,
+          );
     const able =
       typeof places === "string" || job.container === undefined
         ? places
-        : await containerPlaces(job.key, places, {}, sys);
+        : await containerPlaces(job.key, places, {}, known, sys);
     const problem =
       typeof able === "string"
         ? able
@@ -1359,14 +1382,15 @@ export async function misplacement(
   for (const key of keys) {
     const routing = jobRouting(found.settings.routing, key);
     const listed = targetsOf(options, routing);
+    const container = containerOf(options, routing, sys);
     const platform = platformOf(key, found.settings, options, sys);
     let places =
       found.command === undefined
         ? queueTargets(listed, othersRun(known))
-        : commandPlaces(key, listed, routing.runsOn, known, platform);
+        : commandPlaces(key, listed, commandSystems({ ...routing, container }), knownTo(container, known), platform);
     if (typeof places === "string") return places;
-    if (containerOf(options, routing, sys) !== undefined) {
-      const contained = await containerPlaces(key, places, options, sys);
+    if (container !== undefined) {
+      const contained = await containerPlaces(key, places, options, known, sys);
       if (typeof contained === "string") return contained;
       if (contained.why !== undefined)
         once(`${key} needs a container, and ${contained.why}: it goes to ${contained.places.join(", ")}`);

@@ -213,7 +213,10 @@ describe("towerline agent", () => {
   it("installs and uninstalls the launchd service", async () => {
     const { sys, ran } = machine();
     expect((await agentCall(sys, "install")).out).toContain("installed: the agent starts with your session");
-    expect((await agentCall(sys, "status")).out).toContain("launchd: installed, and serving\n");
+    const { out } = await agentCall({ ...sys, env: { ...sys.env, PATH: "/nowhere" } }, "status");
+    expect(out).toContain("launchd: installed, and serving\n");
+    // Whether a job can have a container here, or why not: nothing is asked of an engine that isn't there.
+    expect(out).toMatch(/^containers: (Docker isn't|Apple's `container` isn't|a Mac runs containers with) /m);
     expect((await agentCall(sys, "uninstall")).out).toContain("uninstalled");
     // Its agent left first, as asked: bootout found nothing loaded, and print said so.
     expect(ran.map((c) => c[1])).toEqual(["bootout", "bootstrap", "bootout", "print"]);

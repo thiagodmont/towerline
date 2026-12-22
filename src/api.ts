@@ -2,7 +2,7 @@ import { type PullRequest, repoUrl } from "./codehost.ts";
 import { type Job, type JobRequest, type JobState, lockList, type Steps, type Usage } from "./model.ts";
 import type { NetworkStatus } from "./network.ts";
 import type { Role } from "./role.ts";
-import type { KnownTarget } from "./routing.ts";
+import { isContainer, type KnownTarget } from "./routing.ts";
 import { DISPATCHER } from "./settings.ts";
 
 /**
@@ -50,6 +50,8 @@ export interface AgentInfo {
   /** Where it listens for other machines, and its router: each only when its settings have it (since 0.18.0). */
   listen?: NetworkStatus["listen"];
   router?: NetworkStatus["router"];
+  /** Whether it can make containers for its router's jobs, or `why` not: a runner's alone, once it looked (since 0.25.0). */
+  containers?: { why?: string };
 }
 
 /**
@@ -145,7 +147,7 @@ export function parseRequest(body: unknown): JobRequest | string {
     return '`maxJobs` is an object of whole numbers from 1, by target (`{"instabox": 5}`)';
   }
   if (b.steps !== undefined && !isSteps(b.steps)) {
-    return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?}`: an object, a list of strings, objects of strings by tool, true or false, and a workflow file's name";
+    return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
   }
   if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
     return "a job that reports its status needs a `commit` and a `repo`";
@@ -232,6 +234,7 @@ function isSteps(value: unknown): value is Steps {
     return false;
   }
   if (value.command !== undefined && value.command !== true) return false;
+  if (value.container !== undefined && !isContainer(value.container)) return false;
   // A command's recipe is said to be one: a provider's machines run none.
   if ("command" in value.spec !== (value.command === true)) return false;
   const { tools } = value;

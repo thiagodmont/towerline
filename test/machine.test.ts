@@ -9,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus as cores, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
 import { type Event, parseRequest } from "../src/api.ts";
@@ -17,6 +17,7 @@ import type { Commits } from "../src/boxes.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { type Code, parseCode } from "../src/code.ts";
+import { aboutNow } from "../src/configure.ts";
 import { placesSent } from "../src/jobs.ts";
 import { join as joinRouter, routerSide } from "../src/link.ts";
 import { LOG_CAP } from "../src/logs.ts";
@@ -28,15 +29,17 @@ import {
   parseReport,
   type SaidEnd,
 } from "../src/machine.ts";
-import { type MachineView, viewOf } from "../src/machines.ts";
+import { type About, type MachineView, parseAbout, viewOf } from "../src/machines.ts";
 import { invalid, type Job, type JobRequest, type Steps, systemsOf, whyNot } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
+import { LINUX_VAR } from "../src/program.ts";
 import { jobRouting, noTargetHere } from "../src/routing.ts";
 import { schedule } from "../src/scheduler.ts";
 import { NO_SETTINGS } from "../src/settings.ts";
 import { realSystem } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 import { clearRuns, Worker, type WorkerOptions } from "../src/worker.ts";
+import { fakeEngines } from "./fixtures/engine.ts";
 
 const COMMIT = "a".repeat(40);
 const MAIN = join(import.meta.dir, "..", "src", "main.ts");
@@ -624,6 +627,69 @@ describe("a command of the settings", () => {
   });
 });
 
+describe("a job that asks for a container", () => {
+  const container = { image: "node:24" };
+  const role = { router: false, runner: true };
+  const view = (name: string, about: Partial<About> = {}, connected = true) =>
+    viewOf(
+      name,
+      role,
+      { connected, seenAt: 1 },
+      { version: VERSION, system: "macos", arch: "arm64", slots: 2, ...about },
+    );
+  const of = (...views: MachineView[]) =>
+    new MachineTarget({
+      machines: () => views,
+      listening: () => ({ on: true }),
+      commits: {} as Commits,
+      version: VERSION,
+    });
+  const job = (runsOn: string[], more: Partial<Steps> = {}): Job =>
+    ({
+      id: "j",
+      weight: 1,
+      commit: "a".repeat(40),
+      repo: "https://example.com/acme/web.git",
+      steps: { spec: {}, runsOn, pushed: true, container, ...more },
+    }) as unknown as Job;
+
+  it("goes only to a machine that can make one, which runs Linux whatever it is itself", () => {
+    const able = view("mac", { containers: true });
+    const not = view("linux", { system: "linux" });
+    expect(of(able).fits(job(["ubuntu-latest"]))).toBe(true);
+    expect(of(able).fits(job(["ubuntu-24.04-arm"]))).toBe(true);
+    expect(of(able).fits(job(["linux"], { command: true }))).toBe(true);
+    // A command that may run on macOS too has Linux there: that is what its container is.
+    expect(of(able).fits(job(["macos", "linux"], { command: true }))).toBe(true);
+    for (const labels of [["macos-latest"], ["ubuntu-latest", "x64"]]) expect(of(able).fits(job(labels))).toBe(false);
+    expect(of(not).fits(job(["ubuntu-latest"]))).toBe(false);
+    expect(of(not).refuses(job(["ubuntu-latest"]))).toBe("none of them can make the container it needs");
+    // One that can, for another processor: its engine isn't what is missing.
+    expect(of(able, not).refuses(job(["linux", "x64"]))).toBe("none of them runs linux, x64 in a container");
+    expect(of(not, able).refuses(job(["ubuntu-latest"]))).toBeUndefined();
+    // And one with none goes by the machine's own system, as ever.
+    const { container: _, ...plain } = job(["ubuntu-latest"]).steps as Steps;
+    expect(of(able).fits({ ...job([]), steps: plain })).toBe(false);
+    expect(of(not).fits({ ...job([]), steps: plain })).toBe(true);
+  });
+
+  it("is said to be possible while such a machine is connected", () => {
+    expect(of(view("a", { containers: true })).containers).toBe(true);
+    expect(of(view("a", { containers: true }, false)).containers).toBe(false);
+    expect(of(view("a")).containers).toBe(false);
+    const web = "https://example.com/acme/web.git";
+    expect(of(view("a", { containers: true })).forRepository(web)).toMatchObject({ containers: true });
+  });
+
+  it("is said by a machine that can, and by no other", () => {
+    const about = aboutNow({ slots: 1, containers: true });
+    expect(parseAbout(about)).toMatchObject({ containers: true });
+    expect(parseAbout({ ...about, containers: "yes" })).not.toHaveProperty("containers");
+    expect(aboutNow({ slots: 1 })).not.toHaveProperty("containers");
+    expect(viewOf("new", role, { connected: false, seenAt: null }, null).containers).toBeNull();
+  });
+});
+
 describe("two machines", () => {
   let agents: Agent[];
   let errors: typeof console.error;
@@ -795,6 +861,64 @@ describe("two machines", () => {
     });
     expect(phone.queue.recent(1)).toMatchObject([{ name: "ci/check", state: "passed", exitCode: 0 }]);
   }, 30_000);
+
+  it("run a job in a container when it asks for one, on a machine that can make it", async () => {
+    const bin = fakeEngines(root);
+    let why: string | undefined = "Docker doesn't run";
+    const mac = await router();
+    const phone = await runner({
+      env: { ...env, PATH: `${bin}:${env.PATH}`, [LINUX_VAR]: MAIN },
+      canContain: async () => why,
+      sweepMs: 10,
+    });
+    await post("phone", "/v1/config", { slots: 2 });
+    const of = repository(
+      [
+        'echo "said=$TOWERLINE_TARGET$TOWERLINE_CONTAINER" >> "$GITHUB_OUTPUT"; echo "[$MY_SECRET]"',
+        // Where its commit came from is a path of that machine, and git's log names its user.
+        'echo "told [$(grep -rl job.bundle .git; ls .git | grep logs)]"',
+      ].join("\n"),
+    );
+    const { steps, ...rest } = request(of);
+    const asks = { ...rest, steps: { ...(steps as Steps), container: { image: "node:24" } } };
+    const able = () => mac.queue.targets().find((t) => t.name === "machine")?.containers === true;
+    await connected(mac);
+    expect(able()).toBe(false);
+    // It can't now: refused, and nothing ran there.
+    await expect(post("mac", "/v1/jobs", asks)).rejects.toThrow("none of them can make the container it needs");
+    // Its status there says what it told its router, whatever engine the shell that asks would find.
+    const status = async () => {
+      let out = "";
+      const sys = { ...realSystem(), env: { ...env, PATH: "/nowhere", TOWERLINE_HOME: home("phone") } };
+      await cli(["agent", "status"], { out: (text) => (out += text), err: () => {} }, sys);
+      return /^containers: .*$/m.exec(out)?.[0];
+    };
+    expect(await status()).toBe("containers: Docker doesn't run");
+    why = undefined;
+    await until("it to say it can", able);
+    expect(await status()).toBe("containers: yes, for the jobs that ask for one");
+    const { ended, log } = queued(mac, asks);
+    expect(await ended).toMatchObject({
+      job: { state: "passed", exitCode: 0 },
+      result: { outputs: { said: "machine1" } },
+    });
+    expect(log()).toContain("in a container of node:24 (");
+    expect(log()).toContain("\n[]\ntold []\n");
+    // Half of a machine with two slots.
+    const [, cpus] = /--cpus (\d+)/.exec(readFileSync(join(root, "asked"), "utf8")) as unknown as [string, string];
+    expect(Number(cpus)).toBe(Math.max(1, Math.floor(cores().length / 2)));
+    expect(readdirSync(paths(home("phone")).containers)).toEqual(["images"]);
+    expect(phone.queue.recent(1)).toMatchObject([{ name: "ci/check", state: "passed" }]);
+    // It stops running: no such job is given to it again.
+    why = "gone";
+    await until("it to say it can't", () => !able());
+  }, 30_000);
+
+  it("say as they join whether they can make a container, not at their next look", async () => {
+    const mac = await router();
+    await runner({ canContain: async () => undefined, sweepMs: 3600_000 });
+    await until("it to say so", () => mac.queue.targets().find((t) => t.name === "machine")?.containers);
+  });
 
   it("share a project's `local` jobs: this one first, then the other, a command only when it says what it runs on", async () => {
     const other = HERE === "linux" ? "macos" : "linux";
@@ -1241,6 +1365,7 @@ describe("a runner's job", () => {
       dir: root,
       queue,
       self: [process.execPath, MAIN],
+      slots: () => 1,
       env: { PATH: process.env.PATH },
       name: () => "phone",
       router: {
@@ -1332,6 +1457,7 @@ describe("a runner's job that git or its own output would hold up", () => {
       runs: join(root, "runs"),
       dir: root,
       queue,
+      slots: () => 1,
       self: [process.execPath, MAIN],
       env: { PATH: `${bin}:${process.env.PATH}` },
       name: () => "phone",

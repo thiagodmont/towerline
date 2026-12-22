@@ -17,14 +17,14 @@ import {
 } from "node:fs";
 import { totalmem } from "node:os";
 import { join, posix } from "node:path";
-import { type Git, gitWith, lock } from "./checkout.ts";
+import { type Git, gitWith, lock, NO_LOG } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { morePath, repoUrl } from "./codehost.ts";
 import { type Engine, type EngineSystem, engineHere, type Image } from "./engines.ts";
 import { folder, paths } from "./paths.ts";
 import { linuxProgram } from "./program.ts";
 import { isStepsResult, type StepsResult } from "./remote.ts";
-import { CONTAINER_VAR, type Container, LOCAL, TARGET_VAR } from "./routing.ts";
+import { CONTAINER_VAR, type Container, isContainer, LOCAL, TARGET_VAR } from "./routing.ts";
 import { realSystem, type System } from "./system.ts";
 
 /*
@@ -94,6 +94,11 @@ export async function contain(
   } catch (error) {
     io.err(`towerline contain: usage: towerline contain <spec> (towerline run runs it): ${(error as Error).message}\n`);
     return 2;
+  }
+  // On a runner it is its router's word: no option may come to the engine as an image's name.
+  if (!isContainer(spec.container)) {
+    say("it needs a container, and what it asks for is none");
+    return FAILED;
   }
   const why = typeof engine === "string" ? engine : await engine.unavailable();
   if (typeof engine === "string" || why !== undefined) {
@@ -241,22 +246,22 @@ export function resultOf(path: string): StepsResult | undefined {
  * repository in a folder of it (a submodule) is said, and its folder is empty, as in any clone.
  */
 async function checkOutInto(into: string, sys: System, say: (line: string) => void): Promise<void> {
-  const git = gitWith(sys.env);
+  const run = gitWith(sys.env);
+  const git: Git = (args, cwd) => run([...NO_LOG, ...args], cwd);
   const from = await said(git, ["rev-parse", "--show-toplevel"], sys.cwd);
   await said(git, ["init", "-q", into], sys.cwd);
   const url = await git(["remote", "get-url", "origin"], from);
   if (url.code === 0) await said(git, ["remote", "add", "origin", repoUrl(url.out)], into);
   const branches = "+refs/remotes/origin/*:refs/remotes/origin/*";
-  // Where it came from is a path of this machine: git writes it in no file there.
-  const silent = ["-c", "core.logAllRefUpdates=false"];
   await said(
     git,
     [
-      ...[...silent, "fetch", "-q", "--no-tags", "--update-shallow", "--end-of-options", from],
+      ...["fetch", "-q", "--no-tags", "--update-shallow", "--end-of-options", from],
       ...["+HEAD:refs/towerline/job", branches],
     ],
     into,
   );
+  // The path it came from.
   rmSync(join(into, ".git", "FETCH_HEAD"), { force: true });
   await said(git, ["update-ref", "--no-deref", "HEAD", "refs/towerline/job"], into);
   await said(git, ["update-ref", "-d", "refs/towerline/job"], into);
@@ -490,6 +495,20 @@ export async function sweep(dir: string, engine: Engine): Promise<void> {
 /** How often an agent looks for what killed runs left. */
 export const SWEEP_MS = 60_000;
 
+/** What an engine needs of this machine, from an agent, whose `PATH` may be short. */
+const fromAgent = (
+  env: System["env"],
+  { exec, platform, uid }: Pick<EngineSystem, "exec" | "platform" | "uid">,
+): EngineSystem => ({ exec, platform, uid, env: { ...env, PATH: morePath(env.PATH) } });
+
+/** `noContainers`, from an agent. */
+export function noContainersHere(
+  env: System["env"],
+  sys: Pick<EngineSystem, "exec" | "platform" | "uid"> = realSystem(),
+): Promise<string | undefined> {
+  return noContainers(fromAgent(env, sys));
+}
+
 /** `sweep` with this machine's own engine, from an agent: when there is something to sweep, and an engine that runs. */
 export async function sweepHere(
   dir: string,
@@ -497,12 +516,7 @@ export async function sweepHere(
   sys: Pick<EngineSystem, "exec" | "platform" | "uid"> = realSystem(),
 ): Promise<void> {
   if (!hasContainers(dir)) return;
-  const engine = engineHere({
-    exec: sys.exec,
-    platform: sys.platform,
-    uid: sys.uid,
-    env: { ...env, PATH: morePath(env.PATH) },
-  });
+  const engine = engineHere(fromAgent(env, sys));
   if (typeof engine === "string" || (await engine.unavailable()) !== undefined) return;
   await sweep(dir, engine);
 }

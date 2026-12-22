@@ -98,7 +98,7 @@ describe("the API's bodies", () => {
     const { tools: _, ...bare } = steps;
     expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: bare })).toMatchObject({ steps: bare });
     const wrongSteps =
-      "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?}`: an object, a list of strings, objects of strings by tool, true or false, and a workflow file's name";
+      "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
     const withDispatcher = { ...bare, pushed: true, dispatcher: "ci.yml" };
     expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: withDispatcher })).toMatchObject({
       steps: withDispatcher,

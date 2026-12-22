@@ -1,5 +1,6 @@
 import type { PullRequest } from "./codehost.ts";
 import { NO_SLOTS } from "./role.ts";
+import type { Container } from "./routing.ts";
 
 /** A job's states. `queued` waits for a slot; the last four are final. */
 export const STATES = ["queued", "running", "passed", "failed", "canceled", "lost"] as const;
@@ -103,6 +104,8 @@ export interface Steps {
    * lists the systems it may run on, any of them, where a workflow's lists what one runner must have.
    */
   command?: true;
+  /** The container it runs in on the user's machines, when it asks for one: never without it there. */
+  container?: Container;
 }
 
 /** A job's run at the provider of a target that runs it itself: its id there, and its page when it has one. */
@@ -200,6 +203,8 @@ export interface Target {
   readonly runsCommands?: boolean;
   /** For a target of several machines, the most slots one of them has, when each has said: a heavier job never fits. */
   readonly mostSlots?: number | undefined;
+  /** For a target of several machines, whether one of them can make a container for a job now. */
+  readonly containers?: boolean;
   /** What it is called in a message, when its name isn't a word the project's settings may have used. */
   readonly called?: string;
   /** Why it won't run this job (one it can't run as it is: a commit not pushed), or nothing when it will. */
@@ -209,7 +214,7 @@ export interface Target {
   /** What it is for the jobs of one repository (`Job.repo`), when it doesn't take every one's. */
   forRepository?(
     repo: string,
-  ): Pick<Target, "systems" | "mostSlots"> & { /** Why it can't run them now. */ unavailable?: string };
+  ): Pick<Target, "systems" | "mostSlots" | "containers"> & { /** Why it can't run them now. */ unavailable?: string };
   /** Checks again whether it can run jobs (`unavailable`): the agent asks now and then. */
   check?(): Promise<void>;
   /**

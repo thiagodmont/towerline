@@ -43,6 +43,20 @@ export interface Container {
   memory?: number;
 }
 
+/** Whether a value is a job's container, as another part of Towerline says it. */
+export function isContainer(value: unknown): value is Container {
+  if (!isMapping(value)) return false;
+  const { image, network, cpus, memory, ...rest } = value;
+  const count = (n: unknown) => n === undefined || (Number.isSafeInteger(n) && (n as number) >= 1);
+  return (
+    Object.keys(rest).length === 0 &&
+    isImage(image) &&
+    (network === undefined || network === false) &&
+    count(cpus) &&
+    count(memory)
+  );
+}
+
 /** An image's name, as the engines take it: never what they would take for an option. */
 export function isImage(value: unknown): value is string {
   return typeof value === "string" && value.length <= 512 && /^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/.test(value);
@@ -462,6 +476,8 @@ export interface KnownTarget {
   name: string;
   slots?: number;
   systems?: string[];
+  /** Whether a machine of `machine` can make a container for a job now: only when one can. */
+  containers?: true;
   /** Why it can't run jobs now, when it can't (its login is missing). */
   unavailable?: string;
   /** How many jobs a target that runs them itself runs at once (its provider's limit, or its own). */

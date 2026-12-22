@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { parseRequest } from "../src/api.ts";
 import {
+  isContainer,
   jobRouting,
   noTargetHere,
   onlyOwn,
@@ -418,5 +420,28 @@ describe("a job's `container`", () => {
     expect(read("a", { run: "true", "runs-on": "macos" })).toContain("a container runs Linux");
     expect(typeof read("a", { run: "true", "runs-on": ["macos", "linux"] })).toBe("object");
     expect(parseRouting({ container: "a" }, {})).toContain("`defaults: container`: unknown key");
+  });
+
+  it("is checked again where another part of Towerline says it", () => {
+    for (const right of [{ image: "a" }, { image: "a", network: false, cpus: 2, memory: 512 }])
+      expect(isContainer(right)).toBe(true);
+    for (const wrong of [
+      "a",
+      {},
+      { image: "--privileged" },
+      { image: "a", network: true },
+      { image: "a", cpus: "2" },
+      { image: "a", memory: 0 },
+      { image: "a", mounts: ["/"] },
+    ])
+      expect(isContainer(wrong)).toBe(false);
+    const steps = { spec: {}, runsOn: ["linux"] };
+    const asked = { project: "p", name: "n", command: ["x"] };
+    expect(parseRequest({ ...asked, steps: { ...steps, container: { image: "a" } } })).toMatchObject({
+      steps: { container: { image: "a" } },
+    });
+    expect(parseRequest({ ...asked, steps: { ...steps, container: { image: "a", mounts: [] } } })).toContain(
+      "`steps` is",
+    );
   });
 });

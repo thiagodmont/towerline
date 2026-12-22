@@ -44,6 +44,7 @@ It restarts once its jobs end; new runs wait for the next agent meanwhile. `towe
 running: pid 64626, Towerline 0.24.0 (API v1), 0 running, 0 waiting, 2 slots
 role: router and runner: it decides where jobs go, and runs some itself
 slots: from /Users/you/Library/Application Support/towerline/config.json
+containers: Apple's `container` isn't installed (`brew install container`)
 ```
 
 A file the agent can't follow (not JSON, a setting it doesn't know, a wrong value) and the agent doesn't start, saying why. `TOWERLINE_HOME` puts Towerline's folder elsewhere. Every key is in the [config.json reference](/docs/reference/config-json).

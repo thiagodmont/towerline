@@ -20,7 +20,7 @@ container system start         # answer yes: it installs a Linux kernel for them
 brew services start container  # to have it start when you sign in
 ```
 
-An Intel Mac, or one with an older macOS, can't run these jobs.
+An Intel Mac, or one with an older macOS, can't run these jobs. `towerline agent status` says whether a machine can, and why not.
 
 ## Ask for one
 
@@ -73,7 +73,7 @@ Nothing is cached between runs: each one installs from the start.
 
 A job that asks for a container and can't have one is refused, with the reason: no engine, or one that isn't started. It doesn't run on your machine instead. When its `targets` list a cloud, it goes there: a cloud gives each job a machine of its own already, and doesn't use the image.
 
-[Your other machines](/docs/targets/machine) run no containers yet, so such a job stays on this one.
+[Your other machines](/docs/targets/machine#in-a-container) can run these jobs too, each with its own engine.
 
 ## What it doesn't protect you from
 

@@ -30,7 +30,7 @@ The value is a variable's name (capital letters, digits and `_`), never the key 
 The agent reads its keys as it starts. Which variables it has depends on how it was started:
 
 - **Under a service manager of your own** (`towerline agent`, in the foreground): it has the variables that one gives it, the keys among them.
-- **Started on demand by the CLI**: it gets a short list of the caller's variables (`HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`) and the keys' variables by name. It never gets the other secrets a hook or a shell was given, and not `GH_TOKEN`.
+- **Started on demand by the CLI**: it gets a short list of the caller's variables (`HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`, `DOCKER_HOST`, `DOCKER_CONTEXT`) and the keys' variables by name. It never gets the other secrets a hook or a shell was given, and not `GH_TOKEN`.
 - **Started by its service** (`towerline agent install`): of your shell's variables it has `PATH` only, as it was when you installed it. On a Mac, sign the CLIs in instead. On Linux, give the service an environment file of your own, readable by you alone:
 
   ```sh

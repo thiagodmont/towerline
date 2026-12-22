@@ -29,6 +29,7 @@ import {
 } from "../src/container.ts";
 import type { Box, Engine, Image } from "../src/engines.ts";
 import { paths } from "../src/paths.ts";
+import type { Container } from "../src/routing.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 
 let top: string;
@@ -202,6 +203,7 @@ describe("a job in a container", () => {
     const before = git("count-objects");
     let shared = "";
     let telling: string[] = [];
+    let logs = true;
     const engine = new FakeEngine((box) => {
       const job = seen(box, "job");
       const objects = readdirSync(join(job, ".git", "objects"), { recursive: true }) as string[];
@@ -209,6 +211,7 @@ describe("a job in a container", () => {
         .map((name) => statSync(join(job, ".git", "objects", name)))
         .filter((s) => s.isFile() && s.nlink > 1)
         .join();
+      logs = existsSync(join(job, ".git", "logs"));
       telling = (readdirSync(join(job, ".git"), { recursive: true }) as string[]).filter((name) => {
         const path = join(job, ".git", name);
         return statSync(path).isFile() && readFileSync(path, "utf8").includes(repo);
@@ -237,8 +240,9 @@ describe("a job in a container", () => {
     expect(out).not.toContain("alternates");
     // A file with two names would be the repository's own, there for the job to change.
     expect(shared).toBe("");
-    // Nor is it told where that one is.
+    // Nor is it told where that one is, or whose: git's own log would say.
     expect(telling).toEqual([]);
+    expect(logs).toBe(false);
     expect(git("count-objects")).toBe(before);
     expect(git("status", "--short")).toBe("M a.txt\n D gone.txt\n?? new.txt");
   });
@@ -302,6 +306,21 @@ describe("a job in a container", () => {
     const bare = await start(new FakeEngine(), {}, {}, { cwd: top }).ended;
     expect(bare.code).toBe(125);
     expect(bare.err).toContain("couldn't check its commit out");
+  });
+
+  it("isn't made of what no settings could ask for: the word of another machine's Towerline", async () => {
+    const engine = new FakeEngine();
+    for (const container of [
+      { image: "--volume=/:/x" },
+      { image: "a", cpus: "2" },
+      { image: "a", privileged: true },
+      null,
+    ]) {
+      const { code, err } = await start(engine, { container: container as unknown as Container }).ended;
+      expect(code).toBe(125);
+      expect(err).toContain("what it asks for is none");
+    }
+    expect([engine.boxes.length, engine.pulled.length]).toEqual([0, 0]);
   });
 
   it("asks for its file", async () => {

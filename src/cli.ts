@@ -5,7 +5,7 @@ import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, machines, report } from "./commands.ts";
 import { readConfig } from "./config.ts";
 import { configure } from "./configure.ts";
-import { contain } from "./container.ts";
+import { contain, noContainers } from "./container.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { joinRouter } from "./join.ts";
@@ -377,6 +377,8 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
           .join("") +
         `slots: ${slotsFrom(info)}\n` +
         targetsText(info, sys.env) +
+        // A runner's agent says what it told its router: its `PATH` isn't this shell's.
+        `containers: ${(info.containers === undefined ? await noContainers(sys) : info.containers.why) ?? "yes, for the jobs that ask for one"}\n` +
         `socket: ${socket}\n`,
     );
     const version = versionText(info);
