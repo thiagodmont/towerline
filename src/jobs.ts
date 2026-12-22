@@ -117,6 +117,8 @@ export interface ProjectJob {
   container?: string;
   /** This machine can't make that one now, and another of its places takes it: not in `--json`, whose `runsHere` says it. */
   uncontained?: true;
+  /** The workflow's job it is, when it asks for a container, whose entries' `runs-on` say where: not in `--json` either. */
+  job?: WorkflowJob;
 }
 
 /** The first source: the workflows in `.towerline/workflows`, read with GitHub's own parser. */
@@ -230,6 +232,7 @@ function commandSystems({ runsOn, container }: { runsOn?: string[]; container?: 
 }
 
 export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): ProjectJob {
+  const placed = placement(jobRouting(settings.routing, job.key));
   return {
     key: job.key,
     file: job.workflow.file,
@@ -237,7 +240,8 @@ export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): 
     needs: job.needs,
     blockers: job.blockers,
     notes: job.notes,
-    ...placement(jobRouting(settings.routing, job.key)),
+    ...placed,
+    ...(placed.container === undefined ? {} : { job }),
   };
 }
 
@@ -334,7 +338,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const maxJobs = typeof settings === "string" ? {} : (settings.routing.maxJobs ?? {});
   if (json) {
     const listed = found.map((job) => {
-      const { uncontained: _, ...said } = job;
+      const { uncontained: _, job: _job, ...said } = job;
       return { ...said, runsHere: runsHereNow(job, runsJobsHere(known)) };
     });
     io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
@@ -402,19 +406,32 @@ export function queuesMore(
   github: Record<string, Value> = {},
 ): boolean {
   if (planned.length !== 1) return planned.length > 1;
-  const job = planned[0] as WorkflowJob;
+  return (asksBefore(planned[0] as WorkflowJob, platform, github)?.filter(({ here }) => here).length ?? 2) > 1;
+}
+
+/** What one entry of a job asks to run on, and whether it is one of those for a system (`entriesHere`). */
+interface Ask {
+  runsOn: Value;
+  here: boolean;
+}
+
+/**
+ * What a job's entries ask to run on, before it runs, with the `github` context its run will have; nothing when that
+ * can't be told yet (a matrix made from a needed job's outputs).
+ */
+function asksBefore(job: WorkflowJob, platform: string, github: Record<string, Value>): Ask[] | undefined {
   const contexts = { github, inputs: dispatchInputs(job.workflow), vars: {}, secrets: {}, needs: {} };
   const scope: Scope = { contexts, status: "success" };
   try {
     const runsOn = field(job.token, "runs-on");
-    const here = entriesHere(
-      matrixOf(job, scope),
-      (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
-      platform,
-    );
-    return here.length > 1;
+    // An output that isn't there is empty, not an error: an expression may have another value in its place.
+    if (/\bneeds\s*[.[]/.test(JSON.stringify([runsOn, field(job.token, "strategy")]))) return undefined;
+    const asks = (entry: Entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } });
+    const all = matrixOf(job, scope);
+    const here = entriesHere(all, asks, platform);
+    return all.map((entry) => ({ runsOn: asks(entry), here: here.includes(entry) }));
   } catch {
-    return true;
+    return undefined;
   }
 }
 
@@ -1292,6 +1309,13 @@ function targetsOf(options: Options, routing: JobRouting): string[] {
  */
 export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<KnownTarget[]> {
   const known = await knownTargets(sys);
+  // Asked of git once for each workflow, not for each of its jobs.
+  const contexts = new Map<Workflow, Promise<Record<string, Value>>>();
+  const contextOf = (workflow: Workflow) => {
+    const context = contexts.get(workflow) ?? githubContext(workflow, { command: [] }, sys);
+    contexts.set(workflow, context);
+    return context;
+  };
   for (const job of found) {
     // A command whose targets have none of the user's machines is said as such by the listing.
     if (job.run !== undefined && !runsCommand(job)) continue;
@@ -1309,20 +1333,49 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
       typeof places === "string" || job.container === undefined
         ? places
         : await containerPlaces(job.key, places, {}, known, sys);
-    const problem =
-      typeof able === "string"
-        ? able
-        : placementProblem(job.key, Array.isArray(able) ? able : able.places, job.weight, known);
+    const suited = typeof able === "string" ? able : await containedPlaces(job, able, known, contextOf);
+    const problem = typeof suited === "string" ? suited : placementProblem(job.key, suited.places, job.weight, known);
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length).replace(/^: /, "").trim());
     else {
-      if (typeof able === "object" && "why" in able) {
+      if (typeof suited === "object" && suited.why !== undefined) {
         job.uncontained = true;
-        job.notes.push(`not here, where it would be in a container: ${able.why}`);
+        job.notes.push(`not here, where it would be in a container: ${suited.why}`);
       }
       if (job.run === undefined) job.notes.push(...awayNotes(queueTargets(job.targets), known));
     }
   }
   return known;
+}
+
+/**
+ * Of the places of a listed job, those its entries go to once it is in a container, as its run finds them: this
+ * machine's is Linux, on its processor. Why this one isn't among them, or why an entry has none.
+ */
+async function containedPlaces(
+  { key, job, container, targets }: ProjectJob,
+  able: string[] | { places: string[]; why?: string },
+  known: readonly KnownTarget[],
+  contextOf: (workflow: Workflow) => Promise<Record<string, Value>>,
+): Promise<{ places: string[]; why?: string } | string> {
+  const { places, ...rest } = Array.isArray(able) ? { places: able } : able;
+  const asks = job && asksBefore(job, "linux", await contextOf(job.workflow));
+  // Unknown yet, or none at all: its run skips one whose `exclude` leaves no entry.
+  if (asks === undefined || asks.length === 0) return { places, ...rest };
+  const theirs = knownTo(container, known);
+  const goes = (name: string, { runsOn, here }: Ask) =>
+    name === LOCAL
+      ? here && containerSuits(runsOn)
+      : runsOnSystems(runsOn, theirs?.find((k) => k.name === name)?.systems);
+  // One for the user's machines alone leaves out its entries for other systems, as its run does.
+  const mine = onlyOwn(targets) ? asks.filter(({ here }) => here) : asks;
+  const said = (some: Ask[]) => [...new Set(some.map(({ runsOn }) => labelsOf(runsOn).join(", ")))].join("; ");
+  const nowhere = mine.filter((ask) => !places.some((name) => goes(name, ask)));
+  if (nowhere.length > 0) {
+    return `${key}: none of its targets (${targets.join(", ")}) runs ${said(nowhere)}, in the container it asks for (Linux, ${process.arch})`;
+  }
+  const suited = places.filter((name) => mine.some((ask) => goes(name, ask)));
+  if (!places.includes(LOCAL) || suited.includes(LOCAL)) return { places: suited, ...rest };
+  return { places: suited, why: `it runs on ${said(mine)}, and this machine's are Linux ${process.arch}` };
 }
 
 /**

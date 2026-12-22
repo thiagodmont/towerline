@@ -241,7 +241,8 @@ export class MachineTarget implements Target, RunnersWork {
       return `none of them runs ${runsOn.join(", ")}${contained ? " in a container" : ""}`;
     }
     if (able.some((m) => mayRun(m.projects, job.repo))) return undefined;
-    return noneMayRun(job.repo as string, able.length === known.length ? "" : runsOn.join(", "));
+    const those = job.steps?.container === undefined ? `run ${runsOn.join(", ")}` : "can make the container it needs";
+    return noneMayRun(job.repo as string, able.length === known.length ? "" : those);
   }
 
   fits(job: Pick<Job, "weight" | "steps" | "repo">): boolean {
@@ -566,9 +567,9 @@ function mostOf(machines: readonly MachineView[]): number | undefined {
   return slots.length === 0 || slots.includes(null) ? undefined : Math.max(...slots.map(Number));
 }
 
-/** Why no machine takes a job that some could run, and what changes it. `system`: of those that run it alone. */
-function noneMayRun(repo: string, system = ""): string {
-  const those = system === "" ? "none of them" : `none of those that run ${system}`;
+/** Why no machine takes a job that some could run, and what changes it. `can`: what those that could do. */
+function noneMayRun(repo: string, can = ""): string {
+  const those = can === "" ? "none of them" : `none of those that ${can}`;
   return `${those} may run ${printable(shownRepository(repo))} (\`towerline machines limit\` changes that)`;
 }
 

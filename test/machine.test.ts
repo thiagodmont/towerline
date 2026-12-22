@@ -667,6 +667,11 @@ describe("a job that asks for a container", () => {
     // One that can, for another processor: its engine isn't what is missing.
     expect(of(able, not).refuses(job(["linux", "x64"]))).toBe("none of them runs linux, x64 in a container");
     expect(of(not, able).refuses(job(["ubuntu-latest"]))).toBeUndefined();
+    // One that can may not run its project, and one that may can't: the system isn't what is missing.
+    const kept = { ...view("mac", { containers: true }), projects: ["https://example.com/acme/api.git"] };
+    expect(of(not, kept).refuses(job(["ubuntu-latest"]))).toBe(
+      "none of those that can make the container it needs may run example.com/acme/web (`towerline machines limit` changes that)",
+    );
     // And one with none goes by the machine's own system, as ever.
     const { container: _, ...plain } = job(["ubuntu-latest"]).steps as Steps;
     expect(of(able).fits({ ...job([]), steps: plain })).toBe(false);
@@ -916,8 +921,37 @@ describe("two machines", () => {
 
   it("say as they join whether they can make a container, not at their next look", async () => {
     const mac = await router();
-    await runner({ canContain: async () => undefined, sweepMs: 3600_000 });
+    // Though it still removes what killed runs left, which may take long.
+    let sweeps = 0;
+    const sweepContainers = () => {
+      sweeps++;
+      return new Promise<void>(() => {});
+    };
+    let looks: () => Promise<string | undefined> = async () => undefined;
+    machine("phone", { canContain: () => looks(), sweepMs: 3600_000, sweepContainers });
+    await until("its first look to be over", () => sweeps === 1);
+    await post("phone", "/v1/config", { router: code });
     await until("it to say so", () => mac.queue.targets().find((t) => t.name === "machine")?.containers);
+    const said = async () => {
+      const res = await new AgentClient(paths(home("phone")).socket).request("GET", "/v1/machines");
+      const { machines } = (await res.json()) as { machines: MachineView[] };
+      return Object.fromEntries(machines.map((m) => [m.name, m.containers]));
+    };
+    // Its router isn't said to be unable: it doesn't look.
+    expect(await said()).toEqual({ mac: null, phone: true });
+    // With no router, nor does it.
+    await post("phone", "/v1/config", { router: null });
+    expect(Object.values(await said())).toEqual([null]);
+    // One that can't even look can't make any, and says why.
+    looks = async () => {
+      throw new Error("no more files");
+    };
+    const { code: again } = (await post("mac", "/v1/machines", { name: "phone2" })) as { code: string };
+    await post("phone", "/v1/config", { router: again });
+    await until("it to say why", async () => {
+      const info = await new AgentClient(paths(home("phone")).socket).info();
+      return info?.containers?.why === "no more files";
+    });
   });
 
   it("share a project's `local` jobs: this one first, then the other, a command only when it says what it runs on", async () => {

@@ -316,7 +316,21 @@ export function startAgent({
     let stopping = false;
     // Whether it can make a container for a job of its router's, as it says with each ask.
     let containers: { why?: string } | undefined;
-    let lookAtContainers: (() => void) | undefined;
+    const lookAtContainers = async () => {
+      const asks = routed;
+      if (asks === undefined) return;
+      let why: string | undefined;
+      try {
+        why = await canContain(env);
+      } catch (error) {
+        why = (error as Error).message;
+      }
+      // Another router's by now: its own look says it.
+      if (routed !== asks) return;
+      const could = containers !== undefined && containers.why === undefined;
+      containers = why === undefined ? {} : { why };
+      if (could !== (why === undefined)) network.changed();
+    };
     // The other machines: those that run its jobs, or the router it runs jobs for.
     const network: Network = new Network({
       paths: p,
@@ -470,10 +484,12 @@ export function startAgent({
       refuseStranding(next);
       write();
       keep();
-      const joined = next.router !== undefined && next.router !== routed;
-      routed = next.router;
-      // Its new router hears at once whether it can make containers.
-      if (joined) lookAtContainers?.();
+      if (next.router !== routed) {
+        routed = next.router;
+        // Its new router hears at once whether it can make containers; with none, no one asks.
+        containers = undefined;
+        void lookAtContainers();
+      }
       if (slotsAsked) {
         slotsFrom = next.slotsFrom;
         queue.resize(next.slots);
@@ -595,22 +611,13 @@ export function startAgent({
     // time.
     let sweeping: Promise<void> | undefined;
     const sweepNow = () => {
-      const look = async () => {
-        if (routed !== undefined) {
-          const why = await canContain(env);
-          const could = containers !== undefined && containers.why === undefined;
-          containers = why === undefined ? {} : { why };
-          if (could !== (why === undefined)) network.changed();
-        }
-        await sweepContainers(dir, env);
-      };
-      sweeping ??= look()
+      sweeping ??= lookAtContainers()
+        .then(() => sweepContainers(dir, env))
         .catch((error: Error) => say(`couldn't remove what a job's container left: ${error.message}`))
         .finally(() => {
           sweeping = undefined;
         });
     };
-    lookAtContainers = sweepNow;
     sweepNow();
     const sweeps = setInterval(sweepNow, sweepMs);
     sweeps.unref?.();

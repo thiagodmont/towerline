@@ -570,12 +570,16 @@ export class Network {
     }
     const link = this.#link?.link.state;
     const said = link?.router;
-    const its = viewOf(
-      said?.name ?? router,
-      { router: true, runner: said === undefined || said.about.slots > 0 },
-      { connected: link?.connected === true, seenAt: link?.seenAt ?? null },
-      said?.about ?? null,
-    );
+    const its: MachineView = {
+      ...viewOf(
+        said?.name ?? router,
+        { router: true, runner: said === undefined || said.about.slots > 0 },
+        { connected: link?.connected === true, seenAt: link?.seenAt ?? null },
+        said?.about ?? null,
+      ),
+      // A router doesn't look, so it never says.
+      containers: null,
+    };
     return { schema: 1, machines: [its, here] };
   }
 
