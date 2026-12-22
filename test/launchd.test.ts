@@ -252,6 +252,29 @@ describe("the launchd service", () => {
     expect(launchd.ran.map((c) => c[1])).toContain("kickstart");
   });
 
+  it("isn't installed when another user's program holds its agent's socket, whose word is worth nothing", async () => {
+    const { sys, launchd } = mac();
+    const getuid = process.getuid as () => number;
+    const taken: System = {
+      ...sys,
+      async exec(command) {
+        const out = await launchd.exec(command);
+        // The socket is there, and this user is another than the one it belongs to.
+        if (command[1] === "bootstrap") {
+          for (let i = 0; i < 200 && !existsSync(paths(folder()).socket); i++) await Bun.sleep(5);
+          process.getuid = () => 4242;
+        }
+        return out;
+      },
+    };
+    try {
+      await expect(install(taken, folder())).rejects.toThrow("couldn't check its agent: ");
+    } finally {
+      process.getuid = getuid;
+    }
+    expect(existsSync(plistPath(home))).toBe(false);
+  });
+
   it("says when that agent still has jobs: launchd's serves once they end", async () => {
     const { sys, launchd } = mac();
     let job: Awaited<ReturnType<typeof holdJob>> | undefined;

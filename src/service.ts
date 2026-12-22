@@ -59,6 +59,9 @@ async function managed(sys: System): Promise<Manager> {
   return manager;
 }
 
+/** Says nothing: for one who asked for no words of the wait. */
+const quiet = () => {};
+
 /** The service's file, when it is installed. */
 function fileOf(sys: System): string | undefined {
   const path = managerOf(sys)?.path;
@@ -141,7 +144,7 @@ async function handOver(
 export async function install(
   sys: System,
   dir: string,
-  { say = () => {}, retryMs = 250, waitMs = 10_000 }: ServiceOptions = {},
+  { say = quiet, retryMs = 250, waitMs = 10_000 }: ServiceOptions = {},
 ): Promise<string> {
   const manager = await managed(sys);
   const { name, path } = manager;
@@ -262,7 +265,7 @@ async function answers(client: AgentClient, waitMs: number): Promise<string | un
  * Stops the service and removes it. Says what it did. Its agent leaves first, once its jobs end, so none is
  * lost; the next run starts one on its own.
  */
-export async function uninstall(sys: System, dir: string, { say = () => {} }: ServiceOptions = {}): Promise<string> {
+export async function uninstall(sys: System, dir: string, { say = quiet }: ServiceOptions = {}): Promise<string> {
   const manager = managerOf(sys);
   if (manager === undefined || !existsSync(manager.path)) return "not installed: nothing to do";
   const { path } = manager;
