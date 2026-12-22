@@ -403,7 +403,8 @@ watch:
   agent to take it, a fetch that failed) is tried again on the next look.
 - **A new branch** a pattern matches runs from its first head. Those there when the pattern is first watched are kept, as
   above, and so is one with no commit of its own (it is where another branch was seen) until it has one. A branch that is
-  gone is forgotten: made again, it is new.
+  gone is forgotten: made again, it is new. One left out (`false`, or no pattern's) that comes to be watched waits for
+  its next commit. A pattern taken out and put back goes on from where it was: what was pushed meanwhile runs.
 - **The agent's environment.** A watched head's jobs get what the agent was started with (`HOME`, `PATH`, the
   locale), not a shell's or a hook's: what they need besides goes in their settings (`env:`), as on any target.
 - **While an agent runs.** It is the agent's: a machine asleep or without one checks nothing, and catches up with the

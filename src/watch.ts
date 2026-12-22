@@ -228,6 +228,13 @@ export class Watcher {
       changed = true;
       this.#say(`watching ${project} ${pattern}: new commits from now on (${there} there already)`);
     }
+    // Where the branches not watched are: once one is, it waits for its next commit too.
+    for (const [branch, head] of heads) {
+      const key = `${root}\n${branch}`;
+      if (watchedBy(watch, branch)?.set || seen[key] === head) continue;
+      seen[key] = head;
+      changed = true;
+    }
     if (changed) writeSeen(this.#file, seen);
   }
 

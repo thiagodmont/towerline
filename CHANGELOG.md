@@ -6,6 +6,9 @@ Each release's notes are its section here; the release workflow publishes them.
 
 CI can start by itself for every push: a project needs no pre-push hook.
 
+To use it, add the pattern, then once, in the repository: `towerline run --detach --set ci`, so the agent knows it. Keep
+the agent running with `towerline agent install`.
+
 - **CI on every push, with no hook.** `watch:` takes patterns: with `"*": ci`, the agent runs the set `ci` for each new
   commit on any branch of the repository, a new branch's first too, whichever machine pushed it, and the results show on
   the pull request. `"dependabot/*": false` leaves branches out. Only the repository's own branches run, never a fork's;

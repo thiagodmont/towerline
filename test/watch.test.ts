@@ -503,6 +503,24 @@ describe("the branches a pattern matches", () => {
     expect(started.at(-1)).toBe(`empty ${own}`);
   });
 
+  it("wait for their next commit when they were left out until now", async () => {
+    const { w, started } = await watching();
+    await w.pass();
+    const there = await branch("bot/bump");
+    await w.pass();
+    expect(readSeen(paths(home).watched)[`${root}\nbot/bump`]).toBe(there);
+    // The settings of the branches too: what a commit runs is its own to say.
+    const all = PATTERNS.replace('  "bot/*": false', "");
+    await run(elsewhere, "checkout", "-q", "main");
+    const merged = await push(elsewhere, { [SETTINGS_FILE]: all });
+    writeFileSync(join(root, SETTINGS_FILE), all);
+    await w.pass();
+    expect(started).toEqual([`main ${merged}`]);
+    const next = await branch("bot/bump", { "b.txt": "b" });
+    await w.pass();
+    expect(started.at(-1)).toBe(`bot/bump ${next}`);
+  });
+
   it("try a new branch again when its set couldn't be queued", async () => {
     const { w, started, fail } = await watching();
     await w.pass();
