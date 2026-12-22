@@ -109,6 +109,17 @@ jobs:
   labels:
     runs-on: { labels: [macos-latest] }
     steps: [{ run: 'echo ran' }]
+  chip:
+    runs-on: [linux, ${process.arch === "arm64" ? "x64" : "arm64"}]
+    steps: [{ run: 'echo ran' }]
+  own:
+    runs-on: [self-hosted, macOS]
+    steps: [{ run: 'echo ran' }]
+  later:
+    needs: look
+    strategy: { matrix: { os: "\${{ fromJSON(needs.look.outputs.where) }}" } }
+    runs-on: \${{ matrix.os }}
+    steps: [{ run: 'echo ran' }]
   root:
     runs-on: ${LINUX}
     steps: [{ run: 'sudo true' }]
@@ -250,6 +261,34 @@ describe.if(able)("a job that asks for a container", () => {
       expect(code).toBe(125);
       expect(err).toMatch(new RegExp(`macos-latest.*, in the container it asks for \\(Linux, ${process.arch}\\)`));
     }
+  });
+
+  it("is listed as it runs: here only when its container is what it asks to run on", async () => {
+    const jobs = ["look", "mixed", "later", "mac", "labels", "own", "chip"];
+    project(`jobs:\n${jobs.map((id) => `  ci/${id}: { container: node:24 }\n`).join("")}`, CI);
+    agent = startAgent({ dir: home });
+    const listed = JSON.parse((await towerline(["jobs", "--json"])).out).jobs as Record<string, unknown>[];
+    const of = (id: string) => listed.find((j) => j.key === `ci/${id}`) as Record<string, unknown>;
+    // One whose matrix comes from another job can't be told yet.
+    expect(jobs.filter((id) => of(id).runsHere)).toEqual(["look", "mixed", "later"]);
+    expect(of("look")).not.toHaveProperty("asks");
+    for (const id of ["mac", "labels", "own", "chip"]) {
+      expect(String(of(id).blockers)).toMatch(
+        /none of its targets \(local\) runs .+, in the container it asks for \(Linux/,
+      );
+      // And so its run says.
+      const { code, err } = await towerline(["run", "--job", `ci/${id}`]);
+      expect([code, err.includes("in the container it asks for (Linux")]).toEqual([125, true]);
+    }
+  });
+
+  it("is listed elsewhere when another of its targets runs it", async () => {
+    project("jobs:\n  ci/mac: { targets: [local, cloud], container: node:24 }\n", CI);
+    agent = startAgent({ dir: home, targets: [new FakeTarget("cloud", 2, ["macos"])] });
+    const { out } = await towerline(["jobs"]);
+    expect(out).toMatch(
+      /ci\/mac +runs elsewhere .*not here, .*: it runs on macos-latest, and this machine's are Linux/,
+    );
   });
 
   it("has no `sudo`, and says where what it installs goes", async () => {

@@ -117,6 +117,8 @@ export interface ProjectJob {
   container?: string;
   /** This machine can't make that one now, and another of its places takes it: not in `--json`, whose `runsHere` says it. */
   uncontained?: true;
+  /** What each entry of a workflow's job in a container asks to run on, when it can be read: not in `--json` either. */
+  asks?: { all: Value[]; here: Value[] };
 }
 
 /** The first source: the workflows in `.towerline/workflows`, read with GitHub's own parser. */
@@ -230,6 +232,8 @@ function commandSystems({ runsOn, container }: { runsOn?: string[]; container?: 
 }
 
 export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): ProjectJob {
+  const placed = placement(jobRouting(settings.routing, job.key));
+  const asks = placed.container === undefined ? undefined : asksBefore(job, "linux");
   return {
     key: job.key,
     file: job.workflow.file,
@@ -237,7 +241,8 @@ export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): 
     needs: job.needs,
     blockers: job.blockers,
     notes: job.notes,
-    ...placement(jobRouting(settings.routing, job.key)),
+    ...placed,
+    ...(asks === undefined ? {} : { asks }),
   };
 }
 
@@ -334,7 +339,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const maxJobs = typeof settings === "string" ? {} : (settings.routing.maxJobs ?? {});
   if (json) {
     const listed = found.map((job) => {
-      const { uncontained: _, ...said } = job;
+      const { uncontained: _, asks: _asks, ...said } = job;
       return { ...said, runsHere: runsHereNow(job, runsJobsHere(known)) };
     });
     io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
@@ -402,19 +407,27 @@ export function queuesMore(
   github: Record<string, Value> = {},
 ): boolean {
   if (planned.length !== 1) return planned.length > 1;
-  const job = planned[0] as WorkflowJob;
+  return (asksBefore(planned[0] as WorkflowJob, platform, github)?.here.length ?? 2) > 1;
+}
+
+/**
+ * What the entries of a job ask to run on, all of them and those for a system (`entriesHere`), before it runs; nothing
+ * when that can't be told yet (a matrix made from a needed job's outputs).
+ */
+function asksBefore(
+  job: WorkflowJob,
+  platform: string,
+  github: Record<string, Value> = {},
+): { all: Value[]; here: Value[] } | undefined {
   const contexts = { github, inputs: dispatchInputs(job.workflow), vars: {}, secrets: {}, needs: {} };
   const scope: Scope = { contexts, status: "success" };
   try {
     const runsOn = field(job.token, "runs-on");
-    const here = entriesHere(
-      matrixOf(job, scope),
-      (entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } }),
-      platform,
-    );
-    return here.length > 1;
+    const asks = (entry: Entry) => valueOf(runsOn, { ...scope, contexts: { ...contexts, matrix: entry } });
+    const all = matrixOf(job, scope);
+    return { all: all.map(asks), here: entriesHere(all, asks, platform).map(asks) };
   } catch {
-    return true;
+    return undefined;
   }
 }
 
@@ -1309,20 +1322,44 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
       typeof places === "string" || job.container === undefined
         ? places
         : await containerPlaces(job.key, places, {}, known, sys);
-    const problem =
-      typeof able === "string"
-        ? able
-        : placementProblem(job.key, Array.isArray(able) ? able : able.places, job.weight, known);
+    const suited = typeof able === "string" ? able : containedPlaces(job, able, known);
+    const problem = typeof suited === "string" ? suited : placementProblem(job.key, suited.places, job.weight, known);
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length).replace(/^: /, "").trim());
     else {
-      if (typeof able === "object" && "why" in able) {
+      if (typeof suited === "object" && suited.why !== undefined) {
         job.uncontained = true;
-        job.notes.push(`not here, where it would be in a container: ${able.why}`);
+        job.notes.push(`not here, where it would be in a container: ${suited.why}`);
       }
       if (job.run === undefined) job.notes.push(...awayNotes(queueTargets(job.targets), known));
     }
   }
   return known;
+}
+
+/**
+ * Of the places of a listed job, those that run what it asks for once it is in a container, as its run finds them: this
+ * machine's is Linux, on its processor. Why this one isn't among them, or why none is.
+ */
+function containedPlaces(
+  { key, asks, container, targets }: ProjectJob,
+  able: string[] | { places: string[]; why?: string },
+  known: readonly KnownTarget[],
+): { places: string[]; why?: string } | string {
+  const { places, why } = Array.isArray(able) ? { places: able, why: undefined } : able;
+  if (asks === undefined || asks.all.length === 0) return { places, ...(why === undefined ? {} : { why }) };
+  const theirs = knownTo(container, known);
+  const suited = places.filter((name) =>
+    name === LOCAL
+      ? asks.here.some(containerSuits)
+      : asks.all.some((runsOn) => runsOnSystems(runsOn, theirs?.find((k) => k.name === name)?.systems)),
+  );
+  const said = [...new Set(asks.all.flatMap(labelsOf))].join(", ");
+  if (suited.length === 0) {
+    return `${key}: none of its targets (${targets.join(", ")}) runs ${said}, in the container it asks for (Linux, ${process.arch})`;
+  }
+  if (!places.includes(LOCAL) || suited.includes(LOCAL))
+    return { places: suited, ...(why === undefined ? {} : { why }) };
+  return { places: suited, why: `it runs on ${said}, and this machine's are Linux ${process.arch}` };
 }
 
 /**
