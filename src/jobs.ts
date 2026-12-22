@@ -1309,6 +1309,13 @@ function targetsOf(options: Options, routing: JobRouting): string[] {
  */
 export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<KnownTarget[]> {
   const known = await knownTargets(sys);
+  // Asked of git once for each workflow, not for each of its jobs.
+  const contexts = new Map<Workflow, Promise<Record<string, Value>>>();
+  const contextOf = (workflow: Workflow) => {
+    const context = contexts.get(workflow) ?? githubContext(workflow, { command: [] }, sys);
+    contexts.set(workflow, context);
+    return context;
+  };
   for (const job of found) {
     // A command whose targets have none of the user's machines is said as such by the listing.
     if (job.run !== undefined && !runsCommand(job)) continue;
@@ -1326,7 +1333,7 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
       typeof places === "string" || job.container === undefined
         ? places
         : await containerPlaces(job.key, places, {}, known, sys);
-    const suited = typeof able === "string" ? able : await containedPlaces(job, able, known, sys);
+    const suited = typeof able === "string" ? able : await containedPlaces(job, able, known, contextOf);
     const problem = typeof suited === "string" ? suited : placementProblem(job.key, suited.places, job.weight, known);
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length).replace(/^: /, "").trim());
     else {
@@ -1348,11 +1355,12 @@ async function containedPlaces(
   { key, job, container, targets }: ProjectJob,
   able: string[] | { places: string[]; why?: string },
   known: readonly KnownTarget[],
-  sys: System,
+  contextOf: (workflow: Workflow) => Promise<Record<string, Value>>,
 ): Promise<{ places: string[]; why?: string } | string> {
   const { places, ...rest } = Array.isArray(able) ? { places: able } : able;
-  const asks = job && asksBefore(job, "linux", await githubContext(job.workflow, { command: [] }, sys));
-  if (asks === undefined) return { places, ...rest };
+  const asks = job && asksBefore(job, "linux", await contextOf(job.workflow));
+  // Unknown yet, or none at all: its run skips one whose `exclude` leaves no entry.
+  if (asks === undefined || asks.length === 0) return { places, ...rest };
   const theirs = knownTo(container, known);
   const goes = (name: string, { runsOn, here }: Ask) =>
     name === LOCAL

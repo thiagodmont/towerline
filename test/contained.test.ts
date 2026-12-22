@@ -125,6 +125,10 @@ jobs:
     strategy: { matrix: { arch: [x64, arm64] } }
     runs-on: [linux, "\${{ matrix.arch }}"]
     steps: [{ run: 'echo ran' }]
+  none:
+    strategy: { matrix: { os: [macos-latest], exclude: [{ os: macos-latest }] } }
+    runs-on: \${{ matrix.os }}
+    steps: [{ run: 'echo ran' }]
   either:
     needs: look
     runs-on: \${{ needs.look.outputs.os || 'macos-latest' }}
@@ -278,13 +282,26 @@ describe.if(able)("a job that asks for a container", () => {
   });
 
   it("is listed as it runs: here only when its container is what it asks to run on", async () => {
-    const jobs = ["look", "mixed", "other", "later", "either", "mac", "labels", "own", "chip", "branch", "chips"];
+    const jobs = [
+      "look",
+      "mixed",
+      "other",
+      "later",
+      "either",
+      "none",
+      "mac",
+      "labels",
+      "own",
+      "chip",
+      "branch",
+      "chips",
+    ];
     project(`jobs:\n${jobs.map((id) => `  ci/${id}: { container: node:24 }\n`).join("")}`, CI);
     agent = startAgent({ dir: home });
     const listed = JSON.parse((await towerline(["jobs", "--json"])).out).jobs as Record<string, unknown>[];
     const of = (id: string) => listed.find((j) => j.key === `ci/${id}`) as Record<string, unknown>;
     // Those that go by another job's outputs can't be told yet.
-    expect(jobs.filter((id) => of(id).runsHere)).toEqual(["look", "mixed", "other", "later", "either"]);
+    expect(jobs.filter((id) => of(id).runsHere)).toEqual(["look", "mixed", "other", "later", "either", "none"]);
     expect(of("look")).not.toHaveProperty("job");
     // The last has an entry that runs here, and one for another processor, which would fail it.
     for (const id of ["mac", "labels", "own", "chip", "branch", "chips"]) {
