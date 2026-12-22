@@ -115,6 +115,20 @@ jobs:
   own:
     runs-on: [self-hosted, macOS]
     steps: [{ run: 'echo ran' }]
+  branch:
+    runs-on: \${{ github.ref_name == 'main' && 'macos-latest' || '${LINUX}' }}
+    steps: [{ run: 'echo ran' }]
+  other:
+    runs-on: \${{ github.ref_name != 'main' && 'macos-latest' || '${LINUX}' }}
+    steps: [{ run: 'echo ran' }]
+  chips:
+    strategy: { matrix: { arch: [x64, arm64] } }
+    runs-on: [linux, "\${{ matrix.arch }}"]
+    steps: [{ run: 'echo ran' }]
+  either:
+    needs: look
+    runs-on: \${{ needs.look.outputs.os || 'macos-latest' }}
+    steps: [{ run: 'echo ran' }]
   later:
     needs: look
     strategy: { matrix: { os: "\${{ fromJSON(needs.look.outputs.where) }}" } }
@@ -264,15 +278,16 @@ describe.if(able)("a job that asks for a container", () => {
   });
 
   it("is listed as it runs: here only when its container is what it asks to run on", async () => {
-    const jobs = ["look", "mixed", "later", "mac", "labels", "own", "chip"];
+    const jobs = ["look", "mixed", "other", "later", "either", "mac", "labels", "own", "chip", "branch", "chips"];
     project(`jobs:\n${jobs.map((id) => `  ci/${id}: { container: node:24 }\n`).join("")}`, CI);
     agent = startAgent({ dir: home });
     const listed = JSON.parse((await towerline(["jobs", "--json"])).out).jobs as Record<string, unknown>[];
     const of = (id: string) => listed.find((j) => j.key === `ci/${id}`) as Record<string, unknown>;
-    // One whose matrix comes from another job can't be told yet.
-    expect(jobs.filter((id) => of(id).runsHere)).toEqual(["look", "mixed", "later"]);
-    expect(of("look")).not.toHaveProperty("asks");
-    for (const id of ["mac", "labels", "own", "chip"]) {
+    // Those that go by another job's outputs can't be told yet.
+    expect(jobs.filter((id) => of(id).runsHere)).toEqual(["look", "mixed", "other", "later", "either"]);
+    expect(of("look")).not.toHaveProperty("job");
+    // The last has an entry that runs here, and one for another processor, which would fail it.
+    for (const id of ["mac", "labels", "own", "chip", "branch", "chips"]) {
       expect(String(of(id).blockers)).toMatch(
         /none of its targets \(local\) runs .+, in the container it asks for \(Linux/,
       );
@@ -289,6 +304,12 @@ describe.if(able)("a job that asks for a container", () => {
     expect(out).toMatch(
       /ci\/mac +runs elsewhere .*not here, .*: it runs on macos-latest, and this machine's are Linux/,
     );
+  });
+
+  it("is listed here when each of its entries has a place, here or elsewhere", async () => {
+    project("jobs:\n  ci/chips: { targets: [local, cloud], container: node:24 }\n", CI);
+    agent = startAgent({ dir: home, targets: [new FakeTarget("cloud", 2, ["linux"])] });
+    expect((await towerline(["jobs"])).out).toMatch(/ci\/chips +runs here · on local, cloud/);
   });
 
   it("has no `sudo`, and says where what it installs goes", async () => {
