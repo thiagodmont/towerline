@@ -330,7 +330,7 @@ describe.if(able)("a job that asks for a container", () => {
     project(`jobs:\n  t/a: { container: node:24, env: ${env}, run: 'echo "[$PATH]"' }\n`);
     agent = startAgent({ dir: home });
     const { code, log } = await towerline(["run", "--job", "t/a"]);
-    expect(code).toBe(0);
+    expect(code, log).toBe(0);
     expect(log).toContain(`[${theirs}:/usr/bin:/bin]`);
     expect(existsSync(join(top, "ran"))).toBe(false);
     expect(existsSync(elsewhere)).toBe(false);
