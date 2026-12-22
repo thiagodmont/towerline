@@ -65,6 +65,8 @@ The settings can't change the rest: there is no key to mount a folder or add a p
 
 The container, its network, the copy of the repository and all the job installed are removed, whether it passed, failed or was canceled. If Towerline was killed, the agent removes them within a minute of running again.
 
+With the usual Docker (not rootless), an image made for it can leave empty folders that belong to root, which Towerline can't delete. The job's output then gives the `sudo rm -r` command for them, once.
+
 The image is deleted too when Towerline downloaded it and no other job is using it. So each run downloads it again. To keep one, download it yourself once (`docker pull node:24-bookworm`, or `container image pull node:24-bookworm`): Towerline never deletes an image that was there before. Do it while no job is using that image.
 
 Nothing is cached between runs: each one installs from the start.

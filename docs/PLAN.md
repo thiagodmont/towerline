@@ -904,7 +904,9 @@ only `--container <image>` for one run, or a job's `container:` in the settings,
 - **Removed however it ends**: a run holds a lock on its container's folder, which the system lets go when the run ends,
   killed or not. Whoever finds one free (the next such job, or the agent, each minute) removes the container and the network
   by the name in it, and nothing else. While the engine can't, the folder stays whole, to try again. What can't be deleted
-  is said, and stops no other job.
+  is said, and stops no other job. What another user has in it (root, by an image whose volume goes through a link) no try
+  would delete: it is set aside (`<id>.left`) and said once, with the `sudo rm -r` for it. Never by a container as root:
+  that is more power for the image that did it.
 - **Images**: one Towerline downloads is marked, by its id, and deleted when its last job ends (decided 2026-12-21: disk
   over time). One that was there, by that name or another, has no mark, and stays. So does one whose download was killed as
   it ended: whose it is can't be told. One that asks for a volume in `/towerline` is refused: Docker would make root's

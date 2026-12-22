@@ -612,7 +612,7 @@ export function startAgent({
     let sweeping: Promise<void> | undefined;
     const sweepNow = () => {
       sweeping ??= lookAtContainers()
-        .then(() => sweepContainers(dir, env))
+        .then(() => sweepContainers(dir, env, undefined, say))
         .catch((error: Error) => say(`couldn't remove what a job's container left: ${error.message}`))
         .finally(() => {
           sweeping = undefined;

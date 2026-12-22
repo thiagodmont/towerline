@@ -6,6 +6,7 @@ import {
   copyFileSync,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -69,6 +70,7 @@ export interface ContainOptions {
   memory?: number;
   graceMs?: number;
   program?: typeof linuxProgram;
+  tidy?: typeof tidy;
 }
 
 /** Why a job can't have a container on this machine now, or nothing when it can. */
@@ -85,7 +87,13 @@ export async function contain(
   args: readonly string[],
   io: Io,
   sys: System,
-  { engine = engineHere(sys), memory = totalmem(), graceMs = GRACE_MS, program = linuxProgram }: ContainOptions = {},
+  {
+    engine = engineHere(sys),
+    memory = totalmem(),
+    graceMs = GRACE_MS,
+    program = linuxProgram,
+    tidy: remove = tidy,
+  }: ContainOptions = {},
 ): Promise<number> {
   const say = (line: string) => io.err(`towerline: ${line}\n`);
   let spec: ContainSpec;
@@ -111,7 +119,7 @@ export async function contain(
   const off = sys.onSignal(() => stopping.abort());
   let own: Own | undefined;
   try {
-    await sweep(dir, engine);
+    await sweep(dir, engine, say, remove);
     own = Own.make(dir, { image });
     const { name } = own;
     const work = spec.folder ?? join(own.folder, "job");
@@ -165,8 +173,8 @@ export async function contain(
     return FAILED;
   } finally {
     // Its signals are heard still: one that comes now stops nothing of this.
-    const left = await own?.clear(engine);
-    if (left !== undefined) say(`${left}: Towerline tries again`);
+    const left = await own?.clear(engine, remove);
+    if (left !== undefined) say(left.why);
     off();
   }
 }
@@ -325,25 +333,44 @@ class Own {
 
   /**
    * Removes the container and all it had: what is left of it, or nothing. Its folder stays until then, for the next to
-   * try, whole while its container may still write in it. It never throws: what one job left stops no other.
+   * try, whole while its container may still write in it; but for what another user has in it, which no try would delete:
+   * that is set aside, and said once. It never throws: what one job left stops no other.
    */
-  async clear(engine: Engine): Promise<string | undefined> {
+  async clear(engine: Engine, remove: typeof tidy): Promise<Left | undefined> {
+    const again = (what: string): Left => ({ why: `${what}: Towerline tries again` });
     try {
-      if (!(await engine.remove(this.name).catch(() => false))) return `its container ${this.name} isn't removed yet`;
+      if (!(await engine.remove(this.name).catch(() => false))) {
+        return again(`its container ${this.name} isn't removed yet`);
+      }
       const image = keptIn(this.folder)?.image;
       const mark = join(this.folder, "kept.json");
       const why =
         image && (await this.images.letGo(image, engine, () => rmSync(mark)).catch((error: Error) => error.message));
-      for (const name of ["job", "run", "bin"]) removeTree(join(this.folder, name));
-      if (why) return `its image ${image} isn't deleted yet (${why})`;
-      removeTree(this.folder);
-      return undefined;
+      const theirs = ["job", "run", "bin"].filter((name) => !remove(join(this.folder, name)));
+      if (why) return again(`its image ${image} isn't deleted yet (${why})`);
+      if (theirs.length === 0) {
+        removeTree(this.folder);
+        return undefined;
+      }
+      const aside = `${this.folder}.left`;
+      renameSync(this.folder, aside);
+      const quoted = `'${aside.replaceAll("'", "'\\''")}'`;
+      return {
+        why: `its image made folders here as another user, which Towerline can't delete: \`sudo rm -r ${quoted}\` does`,
+        aside: true,
+      };
     } catch (error) {
-      return `what it left in ${this.folder} isn't deleted yet (${(error as Error).message})`;
+      return again(`what it left in ${this.folder} isn't deleted yet (${(error as Error).message})`);
     } finally {
       this.held.close();
     }
   }
+}
+
+/** What is left of a job's container, said to its user; `aside` when no one tries to delete it again. */
+interface Left {
+  why: string;
+  aside?: true;
 }
 
 function keptIn(at: string): Kept | undefined {
@@ -485,11 +512,20 @@ export function hasContainers(dir: string): boolean {
 
 /**
  * Removes the containers of runs that ended without doing it (killed, or a machine switched off), with their folders
- * and images. One whose run goes on is left alone, and so is one the engine can't remove now: it is tried again.
+ * and images. One whose run goes on is left alone, and so is one the engine can't remove now: it is tried again. Only
+ * what is set aside for good is said.
  */
-export async function sweep(dir: string, engine: Engine): Promise<void> {
+export async function sweep(
+  dir: string,
+  engine: Engine,
+  say?: (line: string) => void,
+  remove: typeof tidy = tidy,
+): Promise<void> {
   const all = paths(dir).containers;
-  for (const id of idsIn(all)) await Own.left(all, id)?.clear(engine);
+  for (const id of idsIn(all)) {
+    const left = await Own.left(all, id)?.clear(engine, remove);
+    if (left?.aside) say?.(`a job that ended before: ${left.why}`);
+  }
 }
 
 /** How often an agent looks for what killed runs left. */
@@ -514,11 +550,12 @@ export async function sweepHere(
   dir: string,
   env: System["env"],
   sys: Pick<EngineSystem, "exec" | "platform" | "uid"> = realSystem(),
+  say?: (line: string) => void,
 ): Promise<void> {
   if (!hasContainers(dir)) return;
   const engine = engineHere(fromAgent(env, sys));
   if (typeof engine === "string" || (await engine.unavailable()) !== undefined) return;
-  await sweep(dir, engine);
+  await sweep(dir, engine, say);
 }
 
 /** Written whole, or not at all: a run may be killed as it writes. */
@@ -534,6 +571,26 @@ export function removeTree(path: string): void {
   } catch {
     // Never through a link the job made: `chmod -R` follows none.
     Bun.spawnSync(["chmod", "-R", "u+rwX", path], { stdout: "ignore", stderr: "ignore" });
+    // It goes on past what it can't delete.
+    Bun.spawnSync(["rm", "-rf", path], { stdout: "ignore", stderr: "ignore" });
     rmSync(path, { recursive: true, force: true });
   }
+}
+
+/** Deletes what a job's container had: false when what is left is another user's, an error for any other reason. */
+function tidy(path: string): boolean {
+  try {
+    removeTree(path);
+    return true;
+  } catch (error) {
+    if (notOurs(path)) return false;
+    throw error;
+  }
+}
+
+/** Whether another user has anything in a folder: Docker makes the folders of an image's volumes as root. */
+export function notOurs(path: string): boolean {
+  const its = lstatSync(path);
+  if (its.uid !== process.getuid?.()) return true;
+  return its.isDirectory() && readdirSync(path).some((name) => notOurs(join(path, name)));
 }

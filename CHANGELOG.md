@@ -2,6 +2,11 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **Folders an image made as root are said once**, with the command that deletes them, rather than tried again every minute.
+  Only an image made for it leaves any, with the usual Docker on Linux.
+
 ## 0.25.0
 
 A security fix: upgrade every machine that runs Towerline. And a job can run in a container of its own.
