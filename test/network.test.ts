@@ -394,7 +394,7 @@ describe("the list of machines", () => {
       '<b>mac</b> <span class="sub">this machine</span></td><td><span aria-hidden="true" class="mark on"></span>Router</td><td>macOS arm64',
     );
     expect(text).toContain(
-      "<b>Needs upgrade</b></td><td>Linux arm64</td><td>0 of 1</td><td>Gets no job: upgrade it to 0.18.0",
+      '<b>Needs upgrade</b></td><td>Linux arm64</td><td>0 of 1</td><td class="may"><a class="act" href="#/machines?limit=phone" aria-label="What phone may run: web">web</a></td><td>Gets no job: upgrade it to 0.18.0',
     );
     expect(text).toContain("Offline for 3 h, may push");
     expect(text).toContain("<b>web › e2e</b>");
@@ -416,6 +416,8 @@ describe("the list of machines", () => {
     expect(runner).toContain("&lt;b&gt;");
     expect(runner).toContain("plan9 arm64");
     expect(runner).toContain("A runner knows its router and itself.");
+    // Which isn't told what it may run.
+    expect(runner).not.toContain("May run");
     const unknown = {
       ...phone,
       connected: false,
@@ -426,7 +428,7 @@ describe("the list of machines", () => {
       used: null,
     } as never;
     expect(machinesPage({ schema: 1, machines: [unknown] }, now).text).toContain(
-      "Never connected</td><td>-</td><td>-</td><td>-</td>",
+      'Never connected</td><td>-</td><td>-</td><td class="may"><a class="act" href="#/machines?limit=phone" aria-label="What phone may run: web">web</a></td><td>-</td>',
     );
   });
 });
@@ -1341,10 +1343,35 @@ describe("the dashboard", () => {
     const page = async (of = id) => (await fetch(`${at}/api/machines?join=${of}`, { headers })).text();
     expect(await page(before.id)).toContain("No machine may join by name now");
     expect(await page()).toContain("towerline join mac</code>");
+    // What it may run is kept as it is chosen, with nothing ticked yet too; and once it joined, for the machine itself.
+    const web = "https://example.com/acme/web.git";
+    expect(await page()).toContain('value="all" checked>');
+    for (const only of [[web], [], null, [web]]) {
+      expect(await change(`joins/${id}/limit`, { only })).toEqual({});
+      expect(await page()).toContain(only === null ? 'value="all" checked>' : 'value="only" checked>');
+    }
+    expect(await page()).toContain(`value="${web}" checked>`);
+    expect(await change(`joins/${"0".repeat(36)}/limit`, { only: null })).toBe(
+      "409 this code is no longer good: add the machine again",
+    );
     // None asks: it says nothing of a number.
     expect(await change(`joins/${id}`, { n: 1, number: "123456" })).toEqual({ right: null });
     await joinWith(code);
     expect(await page()).toContain("<b>phone joined.</b>");
+    const mayRun = async () => (await list("mac")).machines[1]?.projects;
+    expect(await mayRun()).toEqual([web]);
+    expect(await change(`joins/${id}/limit`, { only: [] })).toEqual({});
+    expect(await mayRun()).toEqual([]);
+    expect(await change("limit", { name: "phone", only: [] })).toBe(
+      "400 tick one project at least, or choose all of them",
+    );
+    expect(await change("limit", { name: "phone", only: null })).toEqual({
+      projects: null,
+      mayPush: false,
+      running: [],
+      waiting: [],
+    });
+    expect(await mayRun()).toBeNull();
     expect(await change(`joins/${id}`, { n: 1, number: null })).toEqual({ right: null });
     expect((await list("mac")).machines[1]?.mayPush).toBe(false);
     expect(await change("rename", { from: "phone", to: "pixel" })).toEqual({});

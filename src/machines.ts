@@ -317,6 +317,19 @@ export class Machines {
     return found.name;
   }
 
+  /** What the machine of this `id`'s code may run, while no machine used it. */
+  codeMayRun(id: string): string[] | null {
+    return [...this.#codes.values()].find((code) => code.id === id)?.projects ?? null;
+  }
+
+  /** Limits the machine that is to join with the code of this `id`. Says whether there is one still to be used. */
+  limitCode(id: string, projects: string[] | null): boolean {
+    const its = [...this.#codes.values()].find((code) => code.id === id);
+    if (its === undefined || this.until(id) === undefined) return false;
+    its.projects = projects;
+    return true;
+  }
+
   /** A machine was heard, and said this of itself. */
   heard(name: string, about: About): void {
     const found = this.#find(name);

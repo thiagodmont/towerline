@@ -85,7 +85,7 @@ To have it take more jobs at once, run `towerline config set slots 2` there. Whe
 NAME        STATUS           SLOTS   NOW
 mac (here)  router           1 of 2  web › ci/e2e
 phone       connected        0 of 2  idle
-nas         needs upgrade    0 of 4  to 0.22.0
+nas         needs upgrade    0 of 4  to 0.23.0
 old-mac     offline for 3 h  2       -
 ```
 
@@ -151,6 +151,8 @@ towerline machines limit phone web          # only this project's jobs
 towerline machines limit phone web api      # these two: it replaces the list
 towerline machines limit phone --off        # every project again
 ```
+
+Or on the dashboard's Machines page, click what it may run. While you add a machine there, choose it above the command: it is kept at each click.
 
 To limit one before its first job, add it so: `towerline machines add tablet --only web`. Give `--only` once for each project. Since 0.23.0.
 

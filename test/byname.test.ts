@@ -541,7 +541,7 @@ describe("two machines by name", () => {
     expect(await ask(`/ask/${its.id}`, '{"random":"x"}')).toStartWith("[400");
     // One that opens another seal is over.
     expect(await ask(`/ask/${its.id}`, JSON.stringify({ random: nonce() }))).toStartWith("[410");
-    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: true, until: expect.any(Number) });
+    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: true, until: expect.any(Number), projects: null });
     for (const wrong of [{}, { n: "1", number: "1" }, { n: 1 }]) {
       expect((await client("mac").request("POST", `/v1/joins/${id}`, wrong)).status).toBe(400);
     }
@@ -549,16 +549,31 @@ describe("two machines by name", () => {
     // Where it listens changed: it waits for none, and is found nowhere.
     const another = `127.0.0.1:${port + 1 > 65_535 ? port - 1 : port + 1}`;
     await post("/v1/config", { listen: another });
-    expect(await get(`/v1/joins/${id}`)).toEqual({ name: null, open: false, until: expect.any(Number) });
+    expect(await get(`/v1/joins/${id}`)).toEqual({
+      name: null,
+      open: false,
+      until: expect.any(Number),
+      projects: null,
+    });
     expect(await find("mac", port)).toEqual([]);
     await post("/v1/config", { listen: `127.0.0.1:${port}` });
     // Nor once one joined with the code.
     const used = (await post("/v1/machines", { waits: true })) as { id: string; code: string };
-    expect(await get(`/v1/joins/${used.id}`)).toEqual({ name: null, open: true, until: expect.any(Number) });
+    expect(await get(`/v1/joins/${used.id}`)).toEqual({
+      name: null,
+      open: true,
+      until: expect.any(Number),
+      projects: null,
+    });
     await joinWith(parseCode(used.code) as Code, about, "phone");
     expect(await get(`/v1/joins/${used.id}`)).toEqual({ name: "phone", open: false });
     const { id: next } = (await post("/v1/machines", { waits: true })) as { id: string };
-    expect(await get(`/v1/joins/${next}`)).toEqual({ name: null, open: true, until: expect.any(Number) });
+    expect(await get(`/v1/joins/${next}`)).toEqual({
+      name: null,
+      open: true,
+      until: expect.any(Number),
+      projects: null,
+    });
     // Every machine removed: it waits for none.
     await post("/v1/machines/remove", undefined);
     const { cert: now } = keptCertificate(paths(home("mac")).certificate);

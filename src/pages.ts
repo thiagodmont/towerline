@@ -19,9 +19,10 @@ import {
   waitedMs,
 } from "./history.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
-import { type MachinesView, type MachineView, machineStatus } from "./machines.ts";
+import { type MachinesView, type MachineView, machineStatus, mayRunText } from "./machines.ts";
 import type { Job } from "./model.ts";
 import { type Joining, type NetworkStatus, networkText } from "./network.ts";
+import { eachOnce, repositoryNames, sameRepository, shownRepository } from "./repositories.ts";
 import { roleText } from "./role.ts";
 import { CLOUD_NAMES, KEY_VARS, type KnownTarget, LOCAL, MACHINE } from "./routing.ts";
 import { duration } from "./run.ts";
@@ -77,7 +78,7 @@ export function html(strings: TemplateStringsArray, ...values: Part[]): Html {
 }
 
 /** What a page's query may say, in the order a link says it. */
-const QUERY = ["project", "branch", "pr", "name", "state", "since", "join", "rename", "remove"] as const;
+const QUERY = ["project", "branch", "pr", "name", "state", "since", "join", "limit", "rename", "remove"] as const;
 type Query = { [K in (typeof QUERY)[number]]?: string | undefined };
 
 /** A link to a page of the dashboard: its route (after `#`), with a query of the values given. */
@@ -1033,15 +1034,20 @@ ${
 }
 
 /** Every machine that shares this queue: the router first, each with its role and what it does now. */
-/** What the Machines page shows beside the list: the machine being added (`join`, its `machines add`), one renamed or removed. */
+/**
+ * What the Machines page shows beside the list: the machine being added (`join`, its `machines add`), one limited, renamed
+ * or removed; and the repositories to choose from.
+ */
 export interface MachinesAsked {
   join?: { id: string; joining: Joining };
+  limit?: string;
+  repositories?: readonly string[];
   rename?: string;
   remove?: string;
 }
 
 /**
- * The machines that share this queue. On a router it adds, approves, renames and removes them; its parts (`data-part`)
+ * The machines that share this queue. On a router it adds, approves, limits, renames and removes them; its parts (`data-part`)
  * are each put in place alone, so one being typed in stays. The code that joins is never in it: only the page that
  * asked for it has it (`app.js`).
  */
@@ -1050,9 +1056,11 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
   const here = view.machines.find((m) => m.here);
   // A runner's machines are its router's to change.
   const changes = here?.role.router !== false;
-  const { join, rename, remove } = asked;
+  const { join, limit, rename, remove, repositories = [] } = asked;
   const named = (name: string | undefined) => view.machines.find((m) => name !== undefined && m.name === name);
   const [renamed, removed] = [named(rename), named(remove)];
+  const its = named(limit);
+  const limited = its?.here === true || !changes ? undefined : its;
   const edit = (m: MachineView) =>
     !changes
       ? ""
@@ -1063,6 +1071,10 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
               ? ""
               : html`<a class="act" href="${route("/machines", { remove: m.name })}" aria-label="Remove ${m.name}">Remove</a>`
           }`;
+  const may = (m: MachineView) =>
+    m.here
+      ? html`<td class="may none">-</td>`
+      : html`<td class="may"><a class="act" href="${route("/machines", { limit: m.name })}" aria-label="What ${m.name} may run: ${mayRunWords(m)}">${mayRunWords(m)}</a></td>`;
   const row = (m: MachineView) => {
     const [status, does] = machineStatus(m, router, now);
     const upgrade = status.startsWith("needs upgrade");
@@ -1079,7 +1091,7 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
         : ""
     }</td><td><span aria-hidden="true" class="mark${
       m.connected ? " on" : ""
-    }"></span>${upgrade ? html`<b>${capital(status)}</b>` : capital(status)}</td><td>${system}</td><td>${slots}</td><td>${
+    }"></span>${upgrade ? html`<b>${capital(status)}</b>` : capital(status)}</td><td>${system}</td><td>${slots}</td>${changes ? may(m) : ""}<td>${
       upgrade
         ? `Gets no job: upgrade ${does.startsWith("to ") ? `it ${does}` : does}`
         : m.running.length === 0
@@ -1087,11 +1099,15 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
           : html`<b>${does}</b>`
     }</td>${changes ? html`<td class="acts">${edit(m)}</td>` : ""}</tr>${
       m === removed && !m.here
-        ? html`<tr class="ask" data-key="${m.name} remove"><td colspan="6"><div><p><b>Remove ${m.name}?</b> It can't connect again until you add it. A job it runs now would be lost.</p><span><button class="b solid small" name="remove">Remove it</button> <a class="b small" href="${route("/machines")}">Keep it</a></span></div></td></tr>`
-        : ""
+        ? html`<tr class="ask" data-key="${m.name} remove"><td colspan="7"><div><p><b>Remove ${m.name}?</b> It can't connect again until you add it. A job it runs now would be lost.</p><span><button class="b solid small" name="remove">Remove it</button> <a class="b small" href="${route("/machines")}">Keep it</a></span></div></td></tr>`
+        : m === limited
+          ? limitRow(m, repositories)
+          : ""
     }`;
   };
-  const table = html`<div class="scroll"><table class="rows machines"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">System</th><th scope="col">Slots</th><th scope="col">Now</th>${
+  const table = html`<div class="scroll"><table class="rows machines"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">System</th><th scope="col">Slots</th>${
+    changes ? html`<th scope="col">May run</th>` : ""
+  }<th scope="col">Now</th>${
     changes ? html`<th scope="col"><span class="sr">Change</span></th>` : ""
   }</tr></thead><tbody>${view.machines.map(row)}</tbody></table></div>`;
   // Renaming, the list is a form whose field stays while it is typed in; removing, one that asks first.
@@ -1100,14 +1116,16 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
       ? html`<form data-part="list" data-machines="rename" data-from="${renamed.name}">${table}<p class="said" role="status"></p></form>`
       : removed !== undefined && !removed.here
         ? html`<form data-part="list" data-machines="remove" data-name="${removed.name}">${table}<p class="said" role="status"></p></form>`
-        : html`<div data-part="list">${table}</div>`;
+        : limited !== undefined
+          ? html`<form data-part="list" data-machines="limit" data-from="${limited.name}">${table}</form>`
+          : html`<div data-part="list">${table}</div>`;
   const top =
     join === undefined
       ? html`<button type="button" class="b solid" data-machines="add">Add a machine</button>`
       : html`<a class="b" href="${route("/machines")}">Close</a>`;
   return html`<div class="bar top"><h1 tabindex="-1">Machines</h1>${changes ? html`<span class="right">${top}</span>` : ""}</div>
 <p class="said" id="machines-said" role="status"></p>
-${join === undefined ? "" : joinPanel(join.id, join.joining, view, now)}
+${join === undefined ? "" : joinPanel(join.id, join.joining, view, repositories, now)}
 ${list}
 <p class="quiet in-terminal">${
     changes
@@ -1116,16 +1134,80 @@ ${list}
   }</p>`;
 }
 
+/** What a machine may run, as the page says it. */
+function mayRunWords({ projects }: Pick<MachineView, "projects">): string {
+  if (projects === null) return "All projects";
+  return projects.length === 0 ? "Nothing yet" : mayRunText(projects);
+}
+
+/** Every project, or only those ticked of the repositories jobs ran of here, with those it may run already. */
+function choosing(projects: readonly string[] | null, repositories: readonly string[]): Html {
+  const all = eachOnce([...(projects ?? []), ...repositories]);
+  // In the order they ran, as they were: one ticked doesn't move.
+  const order = (repo: string) => {
+    const at = repositories.findIndex((one) => sameRepository(one, repo));
+    return at < 0 ? repositories.length : at;
+  };
+  const list = all.toSorted((a, b) => order(a) - order(b));
+  const names = repositoryNames(list);
+  const ticked = (repo: string) => projects?.some((one) => sameRepository(one, repo)) === true;
+  const checked = (is: boolean) => (is ? html` checked` : "");
+  return html`<div class="pick"><label><input type="radio" name="may" value="all"${checked(projects === null)}> <span><b>All projects</b>, and any new one</span></label>
+<label><input type="radio" name="may" value="only"${checked(projects !== null)}> <b>Only these</b></label>
+${
+  list.length === 0
+    ? html`<p class="quiet">None is known yet: one shows here once a job of it ran on this machine.</p>`
+    : html`<div class="list" role="group" aria-label="Projects">${list.map(
+        (repo, i) =>
+          html`<label><input type="checkbox" name="only" value="${repo}"${checked(ticked(repo))}> <b>${names[i]}</b> <span class="sub">${shownRepository(repo)}</span></label>`,
+      )}</div>`
+}</div>`;
+}
+
+/** Under a machine's row: what it may run, to be chosen. */
+function limitRow(m: MachineView, repositories: readonly string[]): Html {
+  const runs = m.running.map((job, i) => html`${i === 0 ? "" : ", "}<b>${title(job)}</b>`);
+  return html`<tr class="ask choose" data-key="${m.name} limit"><td colspan="7"><fieldset><legend>What may ${m.name} run?</legend>${choosing(
+    m.projects,
+    repositories,
+  )}
+<p class="quiet">It receives the whole repository of each job it runs. One not ticked here, or new, is never sent to it from now on.</p>
+${
+  m.mayPush === true
+    ? html`<p class="quiet">But it may push: what it pushes runs on this machine, and can read every project here. This doesn't hold that back.</p>`
+    : ""
+}
+${
+  runs.length === 0
+    ? ""
+    : html`<p class="stays">${runs} ${runs.length === 1 ? "runs there now, and" : "run there now, and"} will finish. What it already received can't be taken back.</p>`
+}
+<p class="said" role="status"></p>
+<p class="do"><button class="b solid small" name="save">Save</button> <a class="b small" href="${route("/machines")}">Cancel</a></p></fieldset></td></tr>`;
+}
+
 /** The machine being added: the code to run there, the one that asks by name, or the one that joined. */
-function joinPanel(id: string, joining: Joining, view: MachinesView, now: number): Html {
+function joinPanel(
+  id: string,
+  joining: Joining,
+  view: MachinesView,
+  repositories: readonly string[],
+  now: number,
+): Html {
   const { name, open, asking, taken, until } = joining;
   const part = (body: Part, done = false) =>
     html`<div class="panel${done ? " done" : ""}" data-part="join" aria-live="polite">${body}</div>`;
+  // Before the machine joins, what it may run comes first, and is kept as it is chosen.
+  const chosen = (body: Html) =>
+    html`<div class="panel"><form class="choose" data-part="may" data-machines="adding" data-id="${id}"><fieldset><legend>What may it run?</legend>${choosing(
+      joining.projects ?? null,
+      repositories,
+    )}</fieldset></form><p class="said" id="may-said" role="status">${joining.projects?.length === 0 ? "With none ticked, it runs nothing." : ""}</p>${body}</div>`;
   if (name !== null) {
     const m = view.machines.find((one) => one.name === name);
     const is =
       m?.connected === true && m.system !== null
-        ? `${Object.hasOwn(SYSTEM_NAMES, m.system) ? SYSTEM_NAMES[m.system] : m.system} ${m.arch}, ${plural(m.slots ?? 0, "slot")}. It can take jobs now.`
+        ? `${Object.hasOwn(SYSTEM_NAMES, m.system) ? SYSTEM_NAMES[m.system] : m.system} ${m.arch}, ${plural(m.slots ?? 0, "slot")}. ${m.projects?.length === 0 ? "It runs no job until you say what it may run, in the list below." : "It can take jobs now."}`
         : html`Its agent isn't connected yet: run <code>towerline agent install</code> there (on a phone, <code>towerline agent</code>, left open).`;
     return part(
       html`<p><b>${name} joined.</b> ${is}</p><a class="act" href="${route("/machines", { rename: name })}">Rename</a>`,
@@ -1138,7 +1220,7 @@ function joinPanel(id: string, joining: Joining, view: MachinesView, now: number
     return part(html`<p class="big">${RIGHT(asking.number)}</p><p>Now say yes on the new machine.</p>`, true);
   }
   if (asking !== undefined) {
-    return html`<form class="panel asks" data-part="join" data-machines="number" data-id="${id}" data-n="${asking.n}" aria-labelledby="asks-title"><h2 id="asks-title">A machine asks to join</h2>
+    return chosen(html`<form class="asks" data-part="join" data-machines="number" data-id="${id}" data-n="${asking.n}" aria-labelledby="asks-title"><h2 id="asks-title">A machine asks to join</h2>
 <dl><div><dt>Calls itself</dt><dd>“${asking.name}”</dd></div><div><dt>System</dt><dd>${
       Object.hasOwn(SYSTEM_NAMES, asking.system) ? SYSTEM_NAMES[asking.system] : asking.system
     } ${asking.arch}</dd></div><div><dt>Address</dt><dd>${asking.from}</dd></div></dl>
@@ -1146,14 +1228,14 @@ function joinPanel(id: string, joining: Joining, view: MachinesView, now: number
 <p class="said" id="number-said" role="status"></p>
 <p class="quiet">Do it only for a machine in front of you now. It will read the code of the jobs it runs. This ends in ${duration(
       Math.max(0, asking.until - now),
-    )}.</p></form>`;
+    )}.</p></form>`);
   }
   if (until === undefined) {
     return part(
       html`<p><b>This code is no longer good:</b> it was used, or is older than 15 minutes. <button type="button" class="act" data-machines="add">Add a machine</button></p>`,
     );
   }
-  return part(html`<h2>On the other machine, install Towerline ${view.machines.find((m) => m.here)?.version ?? ""} and run</h2>
+  return chosen(html`<div data-part="join" aria-live="polite"><h2>On the other machine, install Towerline ${view.machines.find((m) => m.here)?.version ?? ""} and run</h2>
 <div class="cmd" id="join-code" data-id="${id}"><pre>…</pre><button type="button" class="b copy" data-copy>Copy</button></div>
 ${
   open
@@ -1164,7 +1246,7 @@ ${
 <p class="holding"><span class="pulse" aria-hidden="true"></span><b>Waiting for it…</b> <span class="quiet">The code works once, for ${duration(
     Math.max(0, until - now),
   )} more.</span></p>
-<p class="quiet">It connects over Tailscale or your home network, whichever it can reach. If you will push from it too, run <code>towerline machines add --may-push</code> in a terminal instead.</p>`);
+<p class="quiet">It connects over Tailscale or your home network, whichever it can reach. If you will push from it too, run <code>towerline machines add --may-push</code> in a terminal instead.</p></div>`);
 }
 
 /** The systems' names, in words. */
