@@ -302,7 +302,15 @@ export async function joining(
 }
 
 /** What this machine says of itself to another. */
-export function aboutNow({ slots, used = 0, running = [] }: Pick<About, "slots"> & Partial<About>): About {
+export function aboutNow({ slots, used = 0, running = [], containers }: Pick<About, "slots"> & Partial<About>): About {
   const system = systemsOf(process.platform)[0] ?? process.platform;
-  return { version: VERSION, system, arch: process.arch, slots, used, running: runningJobs(running) };
+  return {
+    version: VERSION,
+    system,
+    arch: process.arch,
+    slots,
+    used,
+    running: runningJobs(running),
+    ...(containers === true ? { containers } : {}),
+  };
 }

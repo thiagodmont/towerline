@@ -220,7 +220,18 @@ So a runner sees the whole repository. Add only machines you trust with it, or [
 - **A short environment**: `PATH`, `HOME`, the language and a few more, never the API keys or other variables the runner's agent has. Its steps see `TOWERLINE_TARGET=machine`, and `on: { machine: … }` holds its settings there.
 - **No `sudo`**, unless the job's settings allow it (`on: { machine: { sudo: true } }`): the machine is still yours after the job.
 
-A job runs as the user who runs the runner's agent, and can read what that user can. Give it a user account of its own, and join only a router you trust: it decides what runs there.
+A job runs as the user who runs the runner's agent, and can read what that user can. Give it a user account of its own, and join only a router you trust: it decides what runs there. To keep a job apart from that user's files, run it [in a container](#in-a-container).
+
+## In a container
+
+A job that asks for [a container](/docs/guides/containers) (`container:` in towerline.yml, or `--container`) gets one on your other machines too: Docker on Linux, Apple's `container` on a Mac. Since 0.25.0.
+
+- **It goes only to a machine that can make one**, and never runs there without. A runner says whether it can as it joins, and looks again every minute. With none, and no engine on this machine, the run is refused.
+- **A Mac takes `ubuntu-*` jobs this way**, since its containers run Linux.
+- **A one-command job needs no `runs-on`** to leave this machine: in a container it has nothing of this machine's anyway.
+- **To see why a machine can't**, run `towerline agent status` there: its `containers:` line says what is missing, for example `Docker isn't installed`.
+
+Rootless Docker is found by its context (`docker context use rootless`), or by `DOCKER_HOST` where the runner's agent starts.
 
 ## How the connection is protected
 

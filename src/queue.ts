@@ -233,13 +233,14 @@ export class Queue {
   targets(repo?: string): KnownTarget[] {
     return this.#on().map((t) => {
       const its = repo === undefined ? undefined : t.forRepository?.(repo);
-      const { systems, mostSlots } = its ?? t;
+      const { systems, mostSlots, containers } = its ?? t;
       const unavailable = its === undefined ? t.unavailable?.() : its.unavailable;
       const slots = t instanceof LocalTarget ? t.slots : mostSlots;
       return {
         name: t.name,
         ...(slots === undefined ? {} : { slots }),
         ...(systems === undefined ? {} : { systems: [...systems] }),
+        ...(containers === true ? { containers } : {}),
         ...(unavailable === undefined ? {} : { unavailable }),
         ...(t.room === undefined ? {} : { room: t.room }),
         ...(t.key === undefined ? {} : { key: t.key }),

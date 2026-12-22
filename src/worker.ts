@@ -16,6 +16,7 @@ import { join } from "node:path";
 import type { Event } from "./api.ts";
 import { agentEnv } from "./client.ts";
 import { morePath } from "./codehost.ts";
+import { type ContainSpec, removeTree } from "./container.ts";
 import { LOG_CAP } from "./logs.ts";
 import type { Answer, Ask, GivenJob, SaidEnd } from "./machine.ts";
 import type { JobRequest } from "./model.ts";
@@ -63,6 +64,8 @@ export interface WorkerOptions {
   name: () => string;
   router: RouterSide;
   say: (line: string) => void;
+  /** This machine's slots: a job's container has its share of them. */
+  slots: () => number;
   /** Hears that it has one job fewer. */
   onIdle?: () => void;
   reportMs?: number;
@@ -152,7 +155,7 @@ export class Worker {
       })
       .finally(() => {
         try {
-          rmSync(run.folder, { recursive: true, force: true });
+          removeTree(run.folder);
         } catch (error) {
           this.#o.say(`couldn't delete \`${run.folder}\`, tried again at the next start: ${(error as Error).message}`);
         }
@@ -251,7 +254,7 @@ export class Worker {
     const setUp: string[][] = [
       ["init", "-q", work],
       ["-C", work, "remote", "add", "origin", job.repo],
-      ["-C", work, "fetch", "-q", bundle, "refs/*:refs/*"],
+      ["-C", work, "-c", "core.logAllRefUpdates=false", "fetch", "-q", bundle, "refs/*:refs/*"],
       ["-C", work, "update-ref", "-d", `refs/towerline/job/${job.id}`],
       ["-C", work, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", job.commit],
     ];
@@ -262,10 +265,21 @@ export class Worker {
       if (code !== 0 && !signal.aborted) throw new Error(`couldn't check out its commit: git ended with ${code}`);
     }
     rmSync(bundle, { force: true });
+    // Git says there where the commit came from, a path of this machine: nothing to a job.
+    rmSync(join(work, ".git", "FETCH_HEAD"), { force: true });
     const [spec, result] = [join(folder, "spec.json"), join(folder, "result.json")];
-    writeFileSync(spec, JSON.stringify({ ...job.spec, result }), { mode: 0o600 });
+    // In a container when it asks for one, which is made and removed there: there is no other way for it.
+    const contained: ContainSpec | undefined = job.container && {
+      container: job.container,
+      share: job.weight / Math.max(1, this.#o.slots()),
+      folder: work,
+      steps: job.spec,
+      result,
+    };
+    writeFileSync(spec, JSON.stringify(contained ?? { ...job.spec, result }), { mode: 0o600 });
     if (signal.aborted) return over();
-    const code = await this.#spawn(run, [...this.#o.self, "steps", spec], work, here);
+    const steps = contained === undefined ? "steps" : "contain";
+    const code = await this.#spawn(run, [...this.#o.self, steps, spec], work, here);
     if (this.#left) return { exitCode: code, state: "lost" };
     let said: unknown;
     try {
@@ -452,7 +466,7 @@ export function clearRuns(runs: string, say: (line: string) => void): void {
       // It never began, or there is no `ps`.
     }
     try {
-      rmSync(folder, { recursive: true, force: true });
+      removeTree(folder);
     } catch (error) {
       say(`couldn't delete \`${folder}\`, left by a job: ${(error as Error).message}`);
     }

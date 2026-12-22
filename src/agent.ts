@@ -18,7 +18,7 @@ import { selfCommand } from "./client.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
-import { SWEEP_MS, sweepHere } from "./container.ts";
+import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
@@ -107,6 +107,8 @@ export interface AgentOptions {
   machineTimes?: Pick<MachineTargetOptions, "pushWaitMs" | "pushPollMs" | "takeMs" | "noTakerMs" | "lostMs">;
   /** How long a push's commit is waited for, and how often it is looked for. */
   pushTimes?: Pick<PushesOptions, "arrivesMs" | "lookMs">;
+  /** Why it can make no container for a job now, or nothing when it can. */
+  canContain?: typeof noContainersHere;
   /** How it removes the containers killed runs left, and how often it looks for them, in milliseconds. */
   sweepContainers?: typeof sweepHere;
   sweepMs?: number;
@@ -227,6 +229,7 @@ export function startAgent({
   workerTimes = {},
   pushTimes = {},
   sweepContainers = sweepHere,
+  canContain = noContainersHere,
   sweepMs = SWEEP_MS,
 }: AgentOptions): Agent {
   const p = paths(dir);
@@ -311,6 +314,9 @@ export function startAgent({
     });
     let leaving: (Leaving & Left) | undefined;
     let stopping = false;
+    // Whether it can make a container for a job of its router's, as it says with each ask.
+    let containers = false;
+    let lookAtContainers: (() => void) | undefined;
     // The other machines: those that run its jobs, or the router it runs jobs for.
     const network: Network = new Network({
       paths: p,
@@ -321,6 +327,7 @@ export function startAgent({
           slots: queue.local.slots,
           used: running.reduce((used, job) => used + job.weight, 0),
           running: running.filter(({ repo }) => may(repo)).map(({ project, name }) => ({ project, name })),
+          ...(containers ? { containers } : {}),
         });
       },
       say,
@@ -348,6 +355,7 @@ export function startAgent({
           name,
           router,
           say,
+          slots: () => queue.local.slots,
           onIdle: () => network.changed(),
           ...workerTimes,
         }),
@@ -461,7 +469,10 @@ export function startAgent({
       refuseStranding(next);
       write();
       keep();
+      const joined = next.router !== undefined && next.router !== routed;
       routed = next.router;
+      // Its new router hears at once whether it can make containers.
+      if (joined) lookAtContainers?.();
       if (slotsAsked) {
         slotsFrom = next.slotsFrom;
         queue.resize(next.slots);
@@ -579,15 +590,27 @@ export function startAgent({
     pruning = setInterval(prune, PRUNE_EVERY_MS);
     pruning.unref?.();
     load.start();
-    // The containers of runs that were killed: now, then on a timer, one look at a time.
+    // The containers of runs that were killed, and whether a runner can make one: now, then on a timer, one look at a
+    // time.
     let sweeping: Promise<void> | undefined;
     const sweepNow = () => {
-      sweeping ??= sweepContainers(dir, env)
+      const look = async () => {
+        if (routed !== undefined) {
+          const can = (await canContain(env)) === undefined;
+          if (can !== containers) {
+            containers = can;
+            network.changed();
+          }
+        }
+        await sweepContainers(dir, env);
+      };
+      sweeping ??= look()
         .catch((error: Error) => say(`couldn't remove what a job's container left: ${error.message}`))
         .finally(() => {
           sweeping = undefined;
         });
     };
+    lookAtContainers = sweepNow;
     sweepNow();
     const sweeps = setInterval(sweepNow, sweepMs);
     sweeps.unref?.();

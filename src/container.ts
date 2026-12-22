@@ -490,6 +490,20 @@ export async function sweep(dir: string, engine: Engine): Promise<void> {
 /** How often an agent looks for what killed runs left. */
 export const SWEEP_MS = 60_000;
 
+/** What an engine needs of this machine, from an agent, whose `PATH` may be short. */
+const fromAgent = (
+  env: System["env"],
+  { exec, platform, uid }: Pick<EngineSystem, "exec" | "platform" | "uid">,
+): EngineSystem => ({ exec, platform, uid, env: { ...env, PATH: morePath(env.PATH) } });
+
+/** `noContainers`, from an agent. */
+export function noContainersHere(
+  env: System["env"],
+  sys: Pick<EngineSystem, "exec" | "platform" | "uid"> = realSystem(),
+): Promise<string | undefined> {
+  return noContainers(fromAgent(env, sys));
+}
+
 /** `sweep` with this machine's own engine, from an agent: when there is something to sweep, and an engine that runs. */
 export async function sweepHere(
   dir: string,
@@ -497,12 +511,7 @@ export async function sweepHere(
   sys: Pick<EngineSystem, "exec" | "platform" | "uid"> = realSystem(),
 ): Promise<void> {
   if (!hasContainers(dir)) return;
-  const engine = engineHere({
-    exec: sys.exec,
-    platform: sys.platform,
-    uid: sys.uid,
-    env: { ...env, PATH: morePath(env.PATH) },
-  });
+  const engine = engineHere(fromAgent(env, sys));
   if (typeof engine === "string" || (await engine.unavailable()) !== undefined) return;
   await sweep(dir, engine);
 }

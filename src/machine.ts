@@ -7,7 +7,7 @@ import type { MachineView } from "./machines.ts";
 import type { EndState, Job, JobRequest, Placed, Started, Status, Target } from "./model.ts";
 import { endOf, isStepsResult, type StepsResult } from "./remote.ts";
 import { mayRun, shownRepository } from "./repositories.ts";
-import { MACHINE } from "./routing.ts";
+import { type Container, MACHINE } from "./routing.ts";
 import { printable } from "./run.ts";
 import { suits } from "./workflows.ts";
 
@@ -39,6 +39,8 @@ export interface GivenJob {
   repo: string;
   /** What `towerline steps` runs, without its result's path. */
   spec: Record<string, unknown>;
+  /** The container its steps run in there: never without it. */
+  container?: Container;
 }
 
 /** What a runner says as it asks for a job, besides what it is. */
@@ -200,13 +202,22 @@ export class MachineTarget implements Target, RunnersWork {
     return mostOf(this.#options.machines());
   }
 
+  /** Whether a machine connected now can make a container. */
+  get containers(): boolean {
+    return canContain(this.#options.machines());
+  }
+
   /** The same for the jobs of one repository: of the machines that may run them alone. */
-  forRepository(repo: string): Pick<Target, "systems" | "mostSlots"> & { unavailable?: string } {
+  forRepository(repo: string): Pick<Target, "systems" | "mostSlots" | "containers"> & { unavailable?: string } {
     const why = this.unavailable();
     if (why !== undefined) return { unavailable: why };
     const those = this.#options.machines().filter((m) => mayRun(m.projects, repo));
     if (those.length === 0) return { unavailable: noneMayRun(repo) };
-    return { systems: this.#systemsOf((m) => mayRun(m.projects, repo)), mostSlots: mostOf(those) };
+    return {
+      systems: this.#systemsOf((m) => mayRun(m.projects, repo)),
+      mostSlots: mostOf(those),
+      ...(canContain(those) ? { containers: true } : {}),
+    };
   }
 
   #systemsOf(which: (machine: MachineView) => boolean): readonly string[] | undefined {
@@ -224,6 +235,8 @@ export class MachineTarget implements Target, RunnersWork {
     const known = this.#options.machines().filter((m) => m.system !== null);
     if (known.length === 0) return undefined;
     const able = known.filter((m) => runs(m, job));
+    if (able.length === 0 && job.steps?.container !== undefined)
+      return `none of them can make the container it needs (${runsOn.join(", ")})`;
     if (able.length === 0) return `none of them runs ${runsOn.join(", ")}`;
     if (able.some((m) => mayRun(m.projects, job.repo))) return undefined;
     return noneMayRun(job.repo as string, able.length === known.length ? "" : runsOn.join(", "));
@@ -557,8 +570,17 @@ function noneMayRun(repo: string, system = ""): string {
   return `${those} may run ${printable(shownRepository(repo))} (\`towerline machines limit\` changes that)`;
 }
 
-/** Whether a machine runs the system, and the processor, a job asks for. */
-function runs({ system, arch }: MachineView, { steps }: { steps?: Job["steps"] | undefined }): boolean {
+/** Whether one of these machines, connected now, can make a container. */
+function canContain(machines: readonly MachineView[]): boolean {
+  return machines.some((m) => m.connected && m.containers === true);
+}
+
+/**
+ * Whether a machine runs the system, and the processor, a job asks for. A job in a container has Linux on any that can
+ * make one, and nothing on one that can't.
+ */
+function runs({ system, arch, containers }: MachineView, { steps }: { steps?: Job["steps"] | undefined }): boolean {
+  if (steps?.container !== undefined) return containers === true && suits(steps, { system: "linux", arch });
   return system !== null && suits(steps ?? { runsOn: [] }, { system, arch });
 }
 
@@ -573,6 +595,7 @@ function given(job: Job): GivenJob {
     ...(branch === undefined ? {} : { branch }),
     repo: repo as string,
     spec: steps?.spec ?? {},
+    ...(steps?.container === undefined ? {} : { container: steps.container }),
   };
 }
 

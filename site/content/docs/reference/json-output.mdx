@@ -871,6 +871,7 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
 | `machines[].seenAt` | number or `null` | When it was last heard; `null` for this machine, or one never heard. |
 | `machines[].system`, `arch`, `version` | string or `null` | `macos` or `linux`, `arm64` or `x64`, and its Towerline version. |
 | `machines[].slots`, `used` | number or `null` | Its slots, and those in use (`null` when it isn't connected). |
+| `machines[].containers` | boolean or `null` | Whether it can run a job in [a container](/docs/guides/containers), as it last said. `null` for a router itself. Since 0.25.0. |
 | `machines[].running[]` | array | The jobs it runs: `project` and `name`. |
 | `machines[].mayPush` | boolean or `null` | Whether what is pushed from it runs on the router. `null` for the router itself, or when a runner hasn't heard yet. |
 | `machines[].projects` | array or `null` | The addresses of the repositories whose jobs it may run ([`machines limit`](/docs/reference/cli#machines)). `null` for all of them, for the router itself, and on a runner, which isn't told. Since 0.23.0. |
@@ -889,6 +890,7 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "arch": "arm64",
       "version": "0.18.0",
       "slots": 2,
+      "containers": null,
       "used": 1,
       "running": [{ "project": "web", "name": "e2e" }],
       "mayPush": null,
@@ -904,6 +906,7 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "arch": "x64",
       "version": "0.18.0",
       "slots": 2,
+      "containers": false,
       "used": null,
       "running": [],
       "mayPush": true,
@@ -919,6 +922,7 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "arch": "arm64",
       "version": "0.17.0",
       "slots": 1,
+      "containers": true,
       "used": 0,
       "running": [],
       "mayPush": false,
@@ -944,7 +948,7 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `agent.service` | string or `null` | The service that started this agent: `launchd`, `systemd`, or `null` when a run or you did. Since 0.18.0. |
 | `agent.slotsFrom` | string | Where the slot count came from: config.json's path, `default`, or `option`. |
 | `agent.targetsFrom` | string | Where the cloud targets' names came from: config.json's path, `default`, or `TOWERLINE_TARGETS`. Since 0.15.0. |
-| `agent.targets[]` | array | Each target: `name`, `slots` (of `local`; of `machine`, since 0.20.0, the most one of them has), `systems`, `room` (how many it runs at once), `key` (`variable`, `set`), and `unavailable` (why it can't run jobs now) when it can't. |
+| `agent.targets[]` | array | Each target: `name`, `slots` (of `local`; of `machine`, since 0.20.0, the most one of them has), `systems`, `containers` (`true` when one of `machine`'s can run a job in a container, since 0.25.0), `room` (how many it runs at once), `key` (`variable`, `set`), and `unavailable` (why it can't run jobs now) when it can't. |
 | `agent.listen` | object | When it listens for other machines: its `address` (several with commas, since 0.22.0), and `why` it can't now. When it can't at some of them only, `except` has each one's `address` and `why` (since 0.22.0). Since 0.18.0. |
 | `agent.router` | object | When it runs a router's jobs: its `address` and `name`, whether it is `connected`, and `why` not. `at` is where it is connected, when that is another of its addresses (since 0.22.0). Since 0.18.0. |
 | `agent.leaving` | object or `null` | When it is leaving: `why` (`upgrade` or `asked`) and, for an upgrade, `version`. |

@@ -3,6 +3,7 @@ import { closeSync, existsSync, lstatSync } from "node:fs";
 import type { AgentInfo, Event } from "./api.ts";
 import { keysIn } from "./keys.ts";
 import { openLog, ownFolder, paths } from "./paths.ts";
+import { LINUX_VAR } from "./program.ts";
 
 /** A socket in Towerline's folder that isn't the user's: not their agent, so not talked to. */
 export class ForeignSocket extends Error {
@@ -176,7 +177,19 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<void> 
 }
 
 /** What a started agent needs from the environment, and no more: not the secrets a hook was given for its command. */
-const AGENT_ENV = ["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "XDG_STATE_HOME"] as const;
+const AGENT_ENV = [
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "PATH",
+  "LANG",
+  "LC_ALL",
+  "TMPDIR",
+  "XDG_STATE_HOME",
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  LINUX_VAR,
+] as const;
 
 export function agentEnv(
   dir: string,

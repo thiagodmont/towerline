@@ -24,7 +24,12 @@ export interface About {
   /** The slots in use, and the jobs that use them. */
   used: number;
   running: { project: string; name: string }[];
+  /** Whether it can make a container for a job now: only when it can. */
+  containers?: true;
 }
+
+/** What a router keeps of what a machine says. */
+type Known = Pick<About, "version" | "system" | "arch" | "slots" | "containers">;
 
 /** One machine, as the list says it. What isn't known of one that never connected is null. */
 export interface MachineView {
@@ -39,6 +44,8 @@ export interface MachineView {
   arch: string | null;
   version: string | null;
   slots: number | null;
+  /** Whether it can make a container for a job, as it last said. Null for a router itself, which doesn't look. */
+  containers: boolean | null;
   /** Null when it isn't connected: what it runs now isn't known. */
   used: number | null;
   running: { project: string; name: string }[];
@@ -120,7 +127,7 @@ export function runningJobs(jobs: readonly { project: string; name: string }[]):
 /** What another machine says of itself, checked: it is shown here, and goes on to the dashboard. */
 export function parseAbout(value: unknown): About | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "a machine says what it is";
-  const { version, system, arch, slots, used, running } = value as Record<string, unknown>;
+  const { version, system, arch, slots, used, running, containers } = value as Record<string, unknown>;
   if (!isWord(version, A_VERSION) || !isWord(system, A_KIND) || !isWord(arch, A_KIND)) {
     return "a machine says its `version`, `system` and `arch`";
   }
@@ -134,7 +141,15 @@ export function parseAbout(value: unknown): About | string {
   if (!Array.isArray(running) || !running.every(named))
     return "`running` is a list of jobs, each with a `project` and a `name`";
   const most = (n: number) => Math.min(n, MOST_SLOTS);
-  return { version, system, arch, slots: most(slots), used: most(used), running: runningJobs(running) };
+  return {
+    version,
+    system,
+    arch,
+    slots: most(slots),
+    used: most(used),
+    running: runningJobs(running),
+    ...(containers === true ? { containers } : {}),
+  };
 }
 
 /** A machine the router knows, as it keeps it: its key only as a hash. */
@@ -143,7 +158,7 @@ interface Kept {
   /** The SHA-256 of its key, in hex. */
   key: string;
   seenAt: number | null;
-  about: Pick<About, "version" | "system" | "arch" | "slots"> | null;
+  about: Known | null;
   /** Whether it may have the router run what it pushes: not, unless it says so. */
   mayPush?: boolean;
   /** The repositories whose jobs it may run, by their addresses: any, unless it says so. */
@@ -427,11 +442,12 @@ export class Machines {
   }
 
   #seen(machine: Kept, about: About, write: boolean): void {
-    const { version, system, arch, slots } = about;
+    const { version, system, arch, slots, containers } = about;
+    const known: Known = { version, system, arch, slots, ...(containers === true ? { containers } : {}) };
     const before = { seenAt: machine.seenAt, about: machine.about };
-    const changed = JSON.stringify(machine.about) !== JSON.stringify({ version, system, arch, slots });
+    const changed = JSON.stringify(machine.about) !== JSON.stringify(known);
     machine.seenAt = this.#now();
-    machine.about = { version, system, arch, slots };
+    machine.about = known;
     if (write || changed) {
       try {
         this.#write();
@@ -482,7 +498,7 @@ export function viewOf(
   name: string,
   role: Role,
   { here = false, connected, seenAt }: { here?: boolean; connected: boolean; seenAt: number | null },
-  about: (Pick<About, "version" | "system" | "arch" | "slots"> & Partial<About>) | null,
+  about: (Known & Partial<About>) | null,
   mayPush: boolean | null = null,
   projects: string[] | null = null,
 ): MachineView {
@@ -496,6 +512,8 @@ export function viewOf(
     arch: about?.arch ?? null,
     version: about?.version ?? null,
     slots: about?.slots ?? null,
+    // Of the machine asked, only a runner looks: what isn't known isn't said to be no.
+    containers: about === null || (here && about.containers === undefined) ? null : about.containers === true,
     used: connected ? (about?.used ?? null) : null,
     running: connected ? (about?.running ?? []) : [],
     mayPush,

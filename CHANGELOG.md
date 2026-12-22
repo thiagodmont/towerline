@@ -4,12 +4,13 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
-- **A job can run in a container of its own**, on this machine: Docker on Linux, Apple's `container` on a Mac (Apple
+- **A job can run in a container of its own**, on any machine of yours: Docker on Linux, Apple's `container` on a Mac (Apple
   silicon, macOS 26). It is off unless you ask: `towerline run --job ci/test --container node:24-bookworm` once, or
   `container: node:24-bookworm` on a job in towerline.yml. The job sees its own copy of the repository and nothing else of
   the machine, has no `sudo`, and may be cut from the network (`network: false`) or given a size (`cpus`, `memory`). When
   it ends, however it ends, its container is removed with all it installed, and so is an image Towerline downloaded for it.
-  On your machine, a job that asks for a container never runs without one.
+  On your machines, a job that asks for a container never runs without one: it goes only to a machine that can make it, and
+  `towerline agent status` there says why it can't.
 - **Towerline reads no `bunfig.toml` or `.env` of the project it is run in.** They are for the project's own programs.
 
 ## 0.24.0

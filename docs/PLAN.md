@@ -916,7 +916,12 @@ only `--container <image>` for one run, or a job's `container:` in the settings,
   that asks for one for every job may come later. With a network, a job reaches the home network. Nothing is cached. How
   heavy the job was isn't measured. A tool may count the machine's CPUs rather than its own share (Docker). A rootless Docker
   with no cgroup driver limits nothing (its processes, CPU, memory): Docker warns, and the job still sees no more.
-- **Not yet**: the user's other machines (they are next), a workflow's `container:` and `services:`, macOS inside.
+- **On the user's other machines** too: a runner says with each ask whether it can make one (it looks as it joins, then
+  every minute), and the router gives such a job to no other. There the runner has checked the commit out, and starts
+  the same command in place of the steps; it has no way to run the job without. A machine that can takes `ubuntu-*` jobs
+  whatever its own system is, and a command with no `runs-on`, which has nothing of one machine's in a container. An
+  agent from before containers says none of its machines can.
+- **Not yet**: a workflow's `container:` and `services:`, macOS inside.
 
 ### Your machines (`machine`, TOW-41)
 

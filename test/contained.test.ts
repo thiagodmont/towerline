@@ -224,12 +224,17 @@ describe.if(able)("a job that asks for a container", () => {
     expect(err).toContain("`--container` is for your own machines, and it goes to cloud");
   });
 
-  it("isn't given one by the user's other machines yet", async () => {
-    project("jobs:\n  ci/look: { targets: [machine], container: node:24 }\n", CI);
+  it("isn't sent to the user's other machines when none can make one", async () => {
+    project(
+      "jobs:\n  ci/look: { targets: [machine], container: node:24 }\n  t/a: { targets: [machine], container: node:24, run: 'true' }\n",
+      CI,
+    );
     agent = startAgent({ dir: home });
-    const { code, err } = await towerline(["run", "--job", "ci/look"]);
-    expect(code).toBe(2);
-    expect(err).toContain("your other machines run none for this one yet: it never runs without");
+    for (const key of ["ci/look", "t/a"]) {
+      const { code, err } = await towerline(["run", "--job", key]);
+      expect(code).toBe(2);
+      expect(err).toContain("none of your other machines can make one now: it never runs without");
+    }
   });
 
   it("runs Linux only: its matrix's other entries are left out, and a job for macOS fails", async () => {
