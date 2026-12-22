@@ -885,3 +885,40 @@ describe("an agent leaving", () => {
     expect(await programVersion(program, 50)).toBeUndefined();
   });
 });
+
+describe("the agent and jobs' containers", () => {
+  it("removes what killed runs left, at its start and then on a timer, one look at a time", async () => {
+    const looks: string[] = [];
+    let free = () => {};
+    const said: string[] = [];
+    const { error } = console;
+    console.error = (line: string) => said.push(line);
+    try {
+      agent = startAgent({
+        dir,
+        sweepMs: 5,
+        sweepContainers: (at) => {
+          looks.push(at);
+          if (looks.length === 2) return Promise.reject(new Error("no engine"));
+          return new Promise((resolve) => {
+            free = resolve;
+          });
+        },
+      });
+      await Bun.sleep(40);
+      expect(looks).toEqual([dir]);
+      free();
+      for (let i = 0; i < 200 && looks.length < 3; i++) await Bun.sleep(5);
+      expect(looks).toEqual([dir, dir, dir]);
+      expect(said.join()).toContain("couldn't remove what a job's container left: no engine");
+      free();
+      await agent.stop();
+      agent = undefined;
+      const { length } = looks;
+      await Bun.sleep(30);
+      expect(looks).toHaveLength(length);
+    } finally {
+      console.error = error;
+    }
+  });
+});

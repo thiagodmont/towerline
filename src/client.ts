@@ -119,7 +119,9 @@ export async function stopAgent(
 
 /**
  * How to start this program again: the compiled binary alone, or Bun with the script it runs. `main` is what Bun ran
- * (`Bun.main`), which in a compiled binary is a path inside it.
+ * (`Bun.main`), which in a compiled binary is a path inside it. Either is started in a project's folder, whose
+ * `bunfig.toml` (it may name code to run) and `.env` are none of its own: Bun is told so here, a binary as it is built
+ * (`APART` in scripts/release.ts).
  */
 export function selfCommand(
   main: string = Bun.main,
@@ -128,7 +130,7 @@ export function selfCommand(
 ): string[] {
   return main.startsWith("/$bunfs/") || /^[A-Z]:[\\/]~BUN[\\/]/.test(main)
     ? [lasting(execPath, exists)]
-    : [execPath, main];
+    : [execPath, "--config=/dev/null", "--no-env-file", main];
 }
 
 /**

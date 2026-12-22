@@ -221,9 +221,10 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>,
   const services = token.find("services");
   if (services !== undefined && isMapping(services)) {
     const names = [...services].flatMap(({ key }) => (isString(key) ? [key.value] : []));
-    job.blockers.push(`services (${names.join(", ")}): Towerline runs no containers`);
+    job.blockers.push(`services (${names.join(", ")}): Towerline starts none`);
   }
-  if (token.find("container") !== undefined) job.blockers.push("a container: Towerline runs no containers");
+  if (token.find("container") !== undefined)
+    job.blockers.push("a `container:` of its workflow's: towerline.yml says the one a job runs in here");
   // The workflow's env is every job's: a secret there is the job's too.
   const secrets = new Set([...secretsIn(field(job.workflow.root, "env")), ...secretsIn(token.find("env"))]);
   const vars = new Set([...varsIn(field(job.workflow.root, "env")), ...varsIn(token)]);
@@ -245,7 +246,7 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>,
       const script = literal(run) ?? (run !== undefined && isBasicExpression(run) ? run.expression : "");
       if (/(^|[\s;&|(`])sudo\s/m.test(script)) {
         job.notes.push(
-          routing.sudo
+          routing.sudo && routing.container === undefined
             ? `step ${i + 1} runs \`sudo\` (towerline.yml allows it)`
             : `step ${i + 1} runs \`sudo\`, which Towerline refuses`,
         );

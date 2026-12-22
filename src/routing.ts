@@ -29,14 +29,34 @@ export interface JobSettings {
   runsOn?: string[];
   /** What applies on one target only, by its name (`on: { local: { skip: [...] } }`): over what applies on all. */
   on?: Record<string, TargetSettings>;
+  /** The container of its own it runs in on the user's machines. Without it, it runs in none. */
+  container?: Container;
 }
+
+/** A job's container, as its settings say it. How it is kept apart from the machine is no one's to say. */
+export interface Container {
+  image: string;
+  /** `false`: it reaches nothing, this machine neither. */
+  network?: false;
+  cpus?: number;
+  /** In MiB. */
+  memory?: number;
+}
+
+/** An image's name, as the engines take it: never what they would take for an option. */
+export function isImage(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 512 && /^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/.test(value);
+}
+
+/** The variable that tells a job's steps they run in a container. */
+export const CONTAINER_VAR = "TOWERLINE_CONTAINER";
 
 /** What the settings may say of a job on one target: its env and skipped steps add, its `sudo` replaces. */
 export type TargetSettings = Pick<JobSettings, "env" | "skip" | "sudo">;
 
 /** A project's routing: its defaults, each job's own, and its named sets of jobs. */
 export interface Routing {
-  defaults: Omit<JobSettings, "skip" | "run" | "runsOn">;
+  defaults: Omit<JobSettings, "skip" | "run" | "runsOn" | "container">;
   jobs: Record<string, JobSettings>;
   /** Jobs run together by name (`towerline run --set pre-push`), in order. */
   sets: Record<string, string[]>;
@@ -63,6 +83,7 @@ export interface JobRouting {
   locks: string[];
   run?: string;
   runsOn?: string[];
+  container?: Container;
   /** The most of the project's jobs that run at once on each of its targets that says (`Routing.maxJobs`). */
   maxJobs?: Record<string, number>;
 }
@@ -197,7 +218,7 @@ export const HERE_VAR = "TOWERLINE_HERE";
 export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;
 
 const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks", "on"];
-const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run", "runs-on"];
+const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run", "runs-on", "container"];
 
 /** What a one-command job's `runs-on` may name. */
 const RUNS_ON_SYSTEMS: readonly string[] = ["macos", "linux"];
@@ -236,6 +257,14 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
     }
     if (job.run === undefined && job.runsOn !== undefined) {
       return `\`jobs: ${key}: runs-on\` is for a \`run:\` job: a workflow job says its own, in its workflow`;
+    }
+    if (job.container !== undefined) {
+      if (job.runsOn !== undefined && !job.runsOn.includes("linux")) {
+        return `\`jobs: ${key}\`: a container runs Linux: its \`runs-on\` has no \`linux\``;
+      }
+      if (steps.some((s) => s.sudo === true)) {
+        return `\`jobs: ${key}\`: a container has no \`sudo\`: what it would install goes in its image`;
+      }
     }
     // The defaults' and its own together, as it is queued with them.
     if (lockList([...(read.locks ?? []), ...(job.locks ?? [])]).length > MAX_LOCKS)
@@ -301,6 +330,10 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
         return `${at} names a system too (${RUNS_ON_SYSTEMS.map((n) => `\`${n}\``).join(" or ")}), not a processor alone`;
       }
       job.runsOn = [...new Set(names)];
+    } else if (key === "container") {
+      const container = readContainer(at, value);
+      if (typeof container === "string") return container;
+      job.container = container;
     } else if (key === "sudo") {
       if (typeof value !== "boolean") return `${at} is true or false`;
       job.sudo = value;
@@ -321,6 +354,32 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
     }
   }
   return job;
+}
+
+/** `container:` as the settings give it: an image, or a mapping with one; or what is wrong. */
+function readContainer(at: string, value: unknown): Container | string {
+  const said = isMapping(value) ? value : { image: value };
+  const { image, network, cpus, memory, ...rest } = said;
+  const unknown = Object.keys(rest)[0];
+  if (unknown !== undefined) return `${at}: unknown key \`${unknown}\` (\`image\`, \`network\`, \`cpus\`, \`memory\`)`;
+  if (!isImage(image)) return `${at} is an image (\`node:24-bookworm\`), or a mapping with an \`image\``;
+  const container: Container = { image };
+  if (network !== undefined) {
+    if (typeof network !== "boolean") return `${at}: \`network\` is true or false`;
+    if (!network) container.network = false;
+  }
+  if (cpus !== undefined) {
+    if (typeof cpus !== "number" || !Number.isInteger(cpus) || cpus < 1)
+      return `${at}: \`cpus\` is a whole number, at least 1`;
+    container.cpus = cpus;
+  }
+  if (memory !== undefined) {
+    const [, count, unit] = /^(\d{1,7})([mg])b?$/i.exec(String(memory)) ?? [];
+    const size = Number(count) * (unit?.toLowerCase() === "g" ? 1024 : 1);
+    if (!(size >= 256)) return `${at}: \`memory\` is a size, at least 256m: \`512m\`, \`8g\``;
+    container.memory = size;
+  }
+  return container;
 }
 
 /**
@@ -390,6 +449,7 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     locks: lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]),
     ...(own.run === undefined ? {} : { run: own.run }),
     ...(own.runsOn === undefined ? {} : { runsOn: own.runsOn }),
+    ...(own.container === undefined ? {} : { container: own.container }),
     ...maxJobsOf(routing, own.targets ?? defaults.targets ?? [LOCAL]),
   };
 }

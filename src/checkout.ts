@@ -83,7 +83,7 @@ export interface Lease {
  * Takes the lock of a checkout: an exclusive SQLite lock on its own file, held while a job uses the checkout and freed
  * by the system when the process ends, however it ends. Nothing when another job holds it.
  */
-function lock(path: string): Database | undefined {
+export function lock(path: string): Database | undefined {
   let db: Database | undefined;
   try {
     db = new Database(path, { create: true });

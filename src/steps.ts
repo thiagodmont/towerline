@@ -26,7 +26,7 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { type JobRouting, jobRouting, LOCAL, skipped, TARGET_VAR } from "./routing.ts";
+import { CONTAINER_VAR, type JobRouting, jobRouting, LOCAL, skipped, TARGET_VAR } from "./routing.ts";
 import { NO_SETTINGS, readSettings } from "./settings.ts";
 import type { System } from "./system.ts";
 import { type Entry, field, literal, readWorkflow, secretsIn, type WorkflowJob } from "./workflows.ts";
@@ -295,7 +295,13 @@ export async function runSteps(
           code = await useAction(uses, inputs, actions, workspace, (line) => say(`${where}: ${line}`), sys);
         } else {
           const script = textOf(run, scope);
-          if (!routing.sudo && /(^|[\s;&|(`])sudo\s/m.test(script)) {
+          const contained = sys.env[CONTAINER_VAR] !== undefined;
+          if ((!routing.sudo || contained) && /(^|[\s;&|(`])sudo\s/m.test(script)) {
+            if (contained) {
+              throw new CantRun(
+                "it runs `sudo`, and a container has none: put what it installs in the image; `if: ${{ !env.TOWERLINE }}` skips it here",
+              );
+            }
             throw new CantRun(
               `it runs \`sudo\`, which Towerline doesn't on \`${routing.target}\` unless towerline.yml allows it (\`sudo: true\`, or \`on: { ${routing.target}: { sudo: true } }\`); \`if: \${{ !env.TOWERLINE }}\` skips it here`,
             );

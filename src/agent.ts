@@ -18,6 +18,7 @@ import { selfCommand } from "./client.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
+import { SWEEP_MS, sweepHere } from "./container.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
@@ -106,6 +107,9 @@ export interface AgentOptions {
   machineTimes?: Pick<MachineTargetOptions, "pushWaitMs" | "pushPollMs" | "takeMs" | "noTakerMs" | "lostMs">;
   /** How long a push's commit is waited for, and how often it is looked for. */
   pushTimes?: Pick<PushesOptions, "arrivesMs" | "lookMs">;
+  /** How it removes the containers killed runs left, and how often it looks for them, in milliseconds. */
+  sweepContainers?: typeof sweepHere;
+  sweepMs?: number;
   workerTimes?: Pick<WorkerOptions, "reportMs" | "aloneMs" | "limitMs" | "graceMs" | "freeBytes">;
 }
 
@@ -222,6 +226,8 @@ export function startAgent({
   machineTimes = {},
   workerTimes = {},
   pushTimes = {},
+  sweepContainers = sweepHere,
+  sweepMs = SWEEP_MS,
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -573,6 +579,18 @@ export function startAgent({
     pruning = setInterval(prune, PRUNE_EVERY_MS);
     pruning.unref?.();
     load.start();
+    // The containers of runs that were killed: now, then on a timer, one look at a time.
+    let sweeping: Promise<void> | undefined;
+    const sweepNow = () => {
+      sweeping ??= sweepContainers(dir, env)
+        .catch((error: Error) => say(`couldn't remove what a job's container left: ${error.message}`))
+        .finally(() => {
+          sweeping = undefined;
+        });
+    };
+    sweepNow();
+    const sweeps = setInterval(sweepNow, sweepMs);
+    sweeps.unref?.();
     // The watched branches: looked at now, which keeps their heads (a first look runs nothing), then on a timer. Not
     // while the agent leaves: the runs a look starts would be refused.
     let branchLooks: ReturnType<typeof setInterval> | undefined;
@@ -605,6 +623,7 @@ export function startAgent({
         clearInterval(check);
         clearInterval(pruning);
         clearInterval(branchLooks);
+        clearInterval(sweeps);
         load.stop();
         watching?.stop();
         await network.stop();

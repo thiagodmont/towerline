@@ -20,7 +20,7 @@ import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
 import { readConfig } from "./config.ts";
 import type { Value } from "./expressions.ts";
-import { githubContext, jobPlan, jobsOf, misplacement, queuesMore, runJobs } from "./jobs.ts";
+import { githubContext, jobPlan, jobsOf, misplacement, platformOf, queuesMore, runJobs } from "./jobs.ts";
 import { withoutKeys } from "./keys.ts";
 import { PUSH_WAIT_MS } from "./link.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
@@ -30,7 +30,7 @@ import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Push } from "./pushes.ts";
 import { isStepsResult } from "./remote.ts";
-import { HERE_VAR, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
+import { HERE_VAR, isImage, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
 import { starter } from "./service.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
@@ -52,7 +52,7 @@ export const RUN_EXIT = {
 export const MIN_FREE_BYTES = 1024 ** 3;
 
 const USAGE =
-  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] [--on TARGET] (-- <command> | --job <workflow>/<job> | --set NAME)";
+  "towerline run [--detach] [--report] [--replace[=running]] [--lock NAME]... [--name N] [--weight W] [--project P] [--log] [--commit SHA] [--branch B] [--repo URL] [--pr N|URL] [--on TARGET] [--container IMAGE] (-- <command> | --job <workflow>/<job> | --set NAME)";
 
 /**
  * Set for the background run of `towerline run --detach`: the file it says there that its job was queued (or why it
@@ -76,6 +76,7 @@ const VALUED = {
   "--job": "job",
   "--on": "on",
   "--set": "set",
+  "--container": "container",
 } as const;
 
 /** How a job of the project's says it was stopped (`Options.stopped`), and hears that its run was. */
@@ -113,6 +114,10 @@ export interface Options {
   set?: string;
   /** The target it runs on this once, over what the project's settings say (`--on`). */
   on?: string;
+  /** The image of the container it runs in this once, over what the project's settings say (`--container`). */
+  container?: string;
+  /** Its command makes a container and waits for it: how heavy it is isn't its command's to say. */
+  contained?: true;
   /** Where it may run, in the order it prefers them: a job of the project's, as its settings say. */
   targets?: string[];
   /** The most of its project's jobs that run at once on its targets, as its settings say (`targets:`). */
@@ -194,8 +199,13 @@ export function parseRun(args: readonly string[]): Options | string {
       if (!SET_NAME.test(value))
         return "`--set` is a set's name in .towerline/towerline.yml (`towerline jobs` lists them)";
       options.set = value;
+    } else if (option === "container") {
+      if (!isImage(value)) return "`--container` is an image (`node:24-bookworm`)";
+      options.container = value;
     } else options[option] = value;
   }
+  if (options.container !== undefined && options.job === undefined && options.set === undefined)
+    return "`--container` is for a job of the project's (`--job`, `--set`), not a command";
   if (options.set !== undefined) {
     if (options.job !== undefined) return "`--set` runs the jobs of a set: give it no `--job`";
     if (split >= 0) return "`--set` runs the jobs of a set: give it no command";
@@ -466,7 +476,11 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       more ||=
         keys.length > 1 ||
         (first !== undefined &&
-          queuesMore(found.jobs, sys.platform, await githubContext(first.workflow, { ...options, ...made }, sys)));
+          queuesMore(
+            found.jobs,
+            platformOf(first.key, found.settings, options, sys),
+            await githubContext(first.workflow, { ...options, ...made }, sys),
+          ));
     }
   }
   const p = paths(dir);
@@ -706,8 +720,19 @@ export async function runHere(
     case "started":
       if (held.remote) return followThere(held, options, io, sys);
       // The command run is the one given here and checked above: the agent only gives the slot.
-      if (background === undefined) return runHeld(held, command, dir, sys, io, options.log === true, options.stopped);
-      return runHeld(held, command, dir, sys, io, true, options.stopped, (job) => checkoutFor(job, sys, dir));
+      return runHeld(
+        held,
+        command,
+        dir,
+        sys,
+        io,
+        {
+          keepLog: options.log === true || background !== undefined,
+          measure: options.contained === undefined,
+          stopped: options.stopped,
+        },
+        background === undefined ? undefined : (job) => checkoutFor(job, sys, dir),
+      );
   }
 }
 
@@ -995,8 +1020,7 @@ async function runHeld(
   dir: string,
   sys: System,
   io: Io,
-  keepLog: boolean,
-  stopped: Stopped | undefined,
+  { keepLog, measure, stopped }: { keepLog: boolean; measure: boolean; stopped: Stopped | undefined },
   where?: (job: Job) => Promise<Where>,
 ): Promise<number> {
   const log = keepLog ? openJobLog(held.job, dir, io) : undefined;
@@ -1056,7 +1080,7 @@ async function runHeld(
           io,
           cancel,
           log === undefined ? undefined : { log, dir: paths(dir).logs },
-          true,
+          measure,
         )
       : undefined;
   at?.release();

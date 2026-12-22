@@ -3,6 +3,7 @@
   "pages": [
     "push-first",
     "workflow-jobs",
+    "containers",
     "slots-and-locks",
     "coding-agents",
     "watched-branches",

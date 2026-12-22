@@ -193,7 +193,7 @@ describe("towerline jobs", () => {
     // Keys padded to the longest (`ci/bad-matrix`, 13) and two spaces.
     expect(text.out).toContain("ci/changes     runs here\n");
     expect(text.out).toContain("ci/test        runs here · needs changes\n");
-    expect(text.out).toContain("ci/services    can't run here: services (db): Towerline runs no containers\n");
+    expect(text.out).toContain("ci/services    can't run here: services (db): Towerline starts none\n");
     const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
     expect(json).toMatchObject({ schema: 1, root: repo, problems: [] });
     expect(json.jobs[1]).toEqual({
@@ -233,6 +233,9 @@ describe("towerline run --job", () => {
     expect(parseRun(["--job", "ci"])).toContain("`--job` is `<workflow>/<job>`");
     expect(parseRun(["--job", "ci/test", "--", "x"])).toContain("give it no command");
     expect(parseRun(["--job", "ci/test", "--name", "x"])).toContain("names its jobs");
+    expect(parseRun(["--job", "ci/test", "--container", "node:24"])).toMatchObject({ container: "node:24" });
+    expect(parseRun(["--job", "ci/test", "--container", "--privileged"])).toContain("`--container` is an image");
+    expect(parseRun(["--container", "node:24", "--", "x"])).toContain("for a job of the project's");
   });
 
   it("runs the job and those it needs, each matrix entry a job of the queue, with outputs and the github context", async () => {

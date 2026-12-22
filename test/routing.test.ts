@@ -378,3 +378,45 @@ describe("a project's routing", () => {
     expect(skipped(["x"], {})).toBe(false);
   });
 });
+
+describe("a job's `container`", () => {
+  const read = (container: unknown, more: object = {}) => parseRouting({}, { "ci/x": { container, ...more } });
+  const own = (container: unknown) => (read(container) as Routing).jobs["ci/x"]?.container;
+
+  it("is an image, or one with what it may use", () => {
+    expect(own("node:24-bookworm")).toEqual({ image: "node:24-bookworm" });
+    expect(own("ghcr.io/acme/ci@sha256:abc")).toEqual({ image: "ghcr.io/acme/ci@sha256:abc" });
+    expect(own({ image: "a", network: false, cpus: 4, memory: "8g" })).toEqual({
+      image: "a",
+      network: false,
+      cpus: 4,
+      memory: 8192,
+    });
+    expect(own({ image: "a", network: true, memory: "512MB" })).toEqual({ image: "a", memory: 512 });
+    expect(jobRouting(read("a") as Routing, "ci/x").container).toEqual({ image: "a" });
+    expect(jobRouting(read("a") as Routing, "ci/y").container).toBeUndefined();
+  });
+
+  it("is refused when it isn't one, or asks for more than a container gives", () => {
+    const wrong: [unknown, string][] = [
+      [true, "is an image"],
+      [null, "is an image"],
+      ["", "is an image"],
+      ["--privileged", "is an image"],
+      ["a b", "is an image"],
+      [{ network: false }, "with an `image`"],
+      [{ image: "a", privileged: true }, "unknown key `privileged`"],
+      [{ image: "a", volumes: ["/:/host"] }, "unknown key `volumes`"],
+      [{ image: "a", network: "host" }, "`network` is true or false"],
+      [{ image: "a", cpus: 0.5 }, "`cpus` is a whole number"],
+      [{ image: "a", memory: 8 }, "`memory` is a size"],
+      [{ image: "a", memory: "10m" }, "at least 256m"],
+    ];
+    for (const [container, why] of wrong) expect(read(container)).toContain(why);
+    expect(read("a", { sudo: true })).toContain("a container has no `sudo`");
+    expect(read("a", { on: { local: { sudo: true } } })).toContain("a container has no `sudo`");
+    expect(read("a", { run: "true", "runs-on": "macos" })).toContain("a container runs Linux");
+    expect(typeof read("a", { run: "true", "runs-on": ["macos", "linux"] })).toBe("object");
+    expect(parseRouting({ container: "a" }, {})).toContain("`defaults: container`: unknown key");
+  });
+});

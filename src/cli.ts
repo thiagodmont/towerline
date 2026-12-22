@@ -5,6 +5,7 @@ import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
 import { command, dashboard, machines, report } from "./commands.ts";
 import { readConfig } from "./config.ts";
 import { configure } from "./configure.ts";
+import { contain } from "./container.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { joinRouter } from "./join.ts";
@@ -48,6 +49,10 @@ Usage:
                                                         .towerline/towerline.yml with \`run:\` (one command).
                                                         towerline.yml says its targets, weight and env (--on:
                                                         its targets, this once; --on here: this machine)
+  towerline run --job <workflow>/<job> --container <image> […]
+                                                        the same, its steps in a container of their own on
+                                                        this machine, with nothing else of it, removed at the
+                                                        end (\`container:\` in towerline.yml: each time)
   towerline run --set <name> [--detach] […]             the jobs of a set in .towerline/towerline.yml, at the
                                                         same time where there is room: all of them, exiting
                                                         with the first failure's code
@@ -125,6 +130,8 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "import") return importWorkflow(args.slice(1), io, sys);
   // A job's steps, as `towerline run --job` runs them in its slot: not for people to run.
   if (first === "steps") return steps(args.slice(1), io, sys);
+  // Those steps in a container of their own: not for people to run.
+  if (first === "contain") return contain(args.slice(1), io, sys);
   // A pull request's jobs, in the dispatcher's run GitHub starts for it: not for people to run either.
   if (first === "pull-request") return pullRequest(args.slice(1), io, sys);
   if (first === "ls" || first === "status" || first === "logs" || first === "cancel") {

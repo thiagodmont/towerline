@@ -1,0 +1,81 @@
+---
+title: Run a job in a container
+description: Give a job a Linux container of its own on your machine, with Docker or Apple's container, what it can and can't reach, and what is removed when it ends.
+---
+
+A job usually runs as you, with everything you can reach: your home folder, your sign-ins, the programs you installed. In a container it sees its own copy of the repository and nothing else of your machine. Since 0.25.0, and off unless you ask for it.
+
+## Get an engine
+
+| Your machine | It uses |
+| --- | --- |
+| Linux | [Docker](https://docs.docker.com/engine/install/). [Rootless](https://docs.docker.com/engine/security/rootless/) is safer: whoever may use the usual Docker has, in effect, root on the machine. |
+| A Mac with Apple silicon and macOS 26 | Apple's [`container`](https://github.com/apple/container), which gives each container a small virtual machine of its own. |
+
+On a Mac:
+
+```sh
+brew install container
+container system start         # answer yes: it installs a Linux kernel for them
+brew services start container  # to have it start when you sign in
+```
+
+An Intel Mac, or one with an older macOS, can't run these jobs.
+
+## Ask for one
+
+Once, for a job of the project (and those it needs):
+
+```sh
+towerline run --job ci/test --container node:24-bookworm
+```
+
+Each time, in the project's settings:
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/test: { container: node:24-bookworm }
+  ci/lint:
+    container:
+      image: node:24-bookworm
+      network: false # it reaches nothing
+      cpus: 4
+      memory: 8g
+```
+
+- **The image is yours to choose.** It needs glibc (Debian and Ubuntu have it, Alpine doesn't) and the tools the job uses, `git` too if a step calls it. `setup-node` and the like use what the image has.
+- **Containers run Linux**, on your Mac too. So `ubuntu-*` jobs and one-command jobs (`run:`) can have one. A `macos-*` job that asks for one fails.
+- **On the processor you have.** A Mac with Apple silicon runs `arm64` images.
+- **CPU and memory** are the job's share of your [slots](/docs/guides/slots-and-locks) when you don't say: with 2 slots, a job of weight 1 gets half the machine. Rootless Docker keeps to them [only with cgroup v2 and systemd](https://docs.docker.com/engine/security/rootless/tips/#limiting-resources).
+
+## What it can reach
+
+| | In the container |
+| --- | --- |
+| The repository | A copy of its own: the commit, its history, and your uncommitted changes when you run it in your terminal. What it changes stays there. A submodule's folder is empty, and the job's output says so. |
+| Your home folder, keys, sign-ins and other projects | Not there |
+| Your environment variables | Not there. Those of `env:` in towerline.yml are, and the [proxies](https://docs.docker.com/engine/cli/proxy/) you set for Docker's containers, if any. |
+| Docker itself | Not there |
+| `sudo` | Refused. The job isn't root on your machine and has no privileges. What it would install goes in the image. |
+| The network | Yes, so it can install packages. With `network: false`, none. |
+
+The settings can't change the rest: there is no key to mount a folder or add a privilege.
+
+## When it ends
+
+The container, its network, the copy of the repository and all the job installed are removed, whether it passed, failed or was canceled. If Towerline was killed, the agent removes them within a minute of running again.
+
+The image is deleted too when Towerline downloaded it and no other job is using it. So each run downloads it again. To keep one, download it yourself once (`docker pull node:24-bookworm`, or `container image pull node:24-bookworm`): Towerline never deletes an image that was there before. Do it while no job is using that image.
+
+Nothing is cached between runs: each one installs from the start.
+
+## It never runs without
+
+A job that asks for a container and can't have one is refused, with the reason: no engine, or one that isn't started. It doesn't run on your machine instead. When its `targets` list a cloud, it goes there: a cloud gives each job a machine of its own already, and doesn't use the image.
+
+[Your other machines](/docs/targets/machine) run no containers yet, so such a job stays on this one.
+
+## What it doesn't protect you from
+
+- **A commit made to harm you.** The settings that ask for the container are in the project, so a commit can take them out. It keeps mistakes away from your machine: a script that deletes the wrong folder, a package that writes in your home.
+- **Your network.** With the network on, a job reaches what your machine reaches: the internet, and the other devices at home.
