@@ -358,8 +358,8 @@ interface Mark {
 
 /**
  * The images Towerline downloaded: each has a file here (`Mark`) until it is deleted, once no job uses it. One that was
- * there already, by this name or another, has none, and stays. So does one the user downloaded since: only the image
- * whose id the file has is deleted.
+ * there already, by this name or another, has none, and stays. So does another the user downloaded by its name since: only
+ * the image whose id the file has is deleted. The same one, downloaded by the user as a job uses it, can't be told apart.
  */
 class Images {
   readonly #all: string;
@@ -386,6 +386,12 @@ class Images {
     } finally {
       held.close();
     }
+  }
+
+  /** Whether Towerline downloaded an image, by any name: two names of one are deleted one by one. */
+  #downloaded(id: string): boolean {
+    const at = join(this.#all, IMAGES);
+    return readdirSync(at).some((name) => name.endsWith(".json") && markIn(join(at, name)).id === id);
   }
 
   /** Has an image there for a job, downloaded when it isn't; nothing when the job was stopped as it waited. */
@@ -418,7 +424,7 @@ class Images {
         }
         const got = await engine.image(image);
         if (got === undefined) throw new Error(`its image ${image} isn't there once downloaded`);
-        if (before.has(got.id)) rmSync(mark, { force: true });
+        if (before.has(got.id) && !this.#downloaded(got.id)) rmSync(mark, { force: true });
         else writeWhole(mark, JSON.stringify({ image, id: got.id } satisfies Mark));
         return got;
       },
@@ -437,7 +443,7 @@ class Images {
       async (mark) => {
         const users = idsIn(this.#all).filter((id) => keptIn(join(this.#all, id))?.image === image);
         if (existsSync(mark) && users.length <= 1) {
-          const { id } = JSON.parse(readFileSync(mark, "utf8")) as Mark;
+          const { id } = markIn(mark);
           if (id !== undefined && (await engine.image(image))?.id === id) await engine.removeImage(image);
           rmSync(mark, { force: true });
         }
@@ -447,6 +453,15 @@ class Images {
       AbortSignal.timeout(BUSY_MS),
     );
     if (alone === undefined) throw new Error("another job is downloading it");
+  }
+}
+
+function markIn(path: string): Partial<Mark> {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as Mark;
+  } catch {
+    // Deleted meanwhile, with its image.
+    return {};
   }
 }
 

@@ -177,11 +177,11 @@ function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight" |
 
 /**
  * The container a job runs in on the user's machines: `--container`'s image this once, else its settings'. The settings
- * give it none on GitHub's machines (`towerline pulls` there says so), which are the job's own already.
+ * give it none on GitHub's machines (what runs a pull request there says so), which are the job's own already.
  */
 function containerOf(options: Options, routing: JobRouting, sys: System): Container | undefined {
   if (options.container !== undefined) return { ...routing.container, image: options.container };
-  return sys.env[HERE_VAR] === GITHUB ? undefined : routing.container;
+  return sys.env[HERE_VAR] === GITHUB && sys.env.GITHUB_ACTIONS === "true" ? undefined : routing.container;
 }
 
 /** The system a job of the settings runs on here: a container's is Linux, whatever this machine's is. */

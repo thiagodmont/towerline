@@ -273,14 +273,18 @@ describe.if(able)("a job that asks for a container", () => {
   });
 
   it("runs in none on a machine that is its own already, unless it is asked for there", async () => {
+    const github = { [HERE_VAR]: "github", GITHUB_ACTIONS: "true" };
     project("jobs:\n  t/a: { container: node:24, run: 'echo \"in [$TOWERLINE_CONTAINER]\"' }\n");
     agent = startAgent({ dir: home });
-    const { log } = await towerline(["run", "--job", "t/a"], { [HERE_VAR]: "github" });
+    const { log } = await towerline(["run", "--job", "t/a"], github);
     expect(log).toBe("in []\n");
     expect(asked()).toBe("");
-    const said = await towerline(["run", "--job", "t/a", "--container", "node:24"], { [HERE_VAR]: "github" });
+    const said = await towerline(["run", "--job", "t/a", "--container", "node:24"], github);
     expect(said.log).toContain("in [1]");
-    // Any other word there is no reason to go without.
-    expect((await towerline(["run", "--job", "t/a"], { [HERE_VAR]: "elsewhere" })).log).toContain("in [1]");
+    // Any other word is no reason to go without, nor is that one on another machine.
+    for (const here of ["elsewhere", "github"]) {
+      const env = { [HERE_VAR]: here, GITHUB_ACTIONS: "" };
+      expect((await towerline(["run", "--job", "t/a"], env)).log).toContain("in [1]");
+    }
   });
 });

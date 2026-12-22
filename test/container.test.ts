@@ -420,6 +420,21 @@ describe("the images Towerline downloaded", () => {
     }
   });
 
+  it("are deleted by each name Towerline downloaded them by", async () => {
+    const engine = new FakeEngine((box) =>
+      box.cpus === 1 ? `until [ -e ${quoted(join(top, "go"))} ]; do sleep 0.01; done; ${passes(box)}` : passes(box),
+    );
+    engine.ids["node:24"] = "sha256:same";
+    engine.ids["node:lts"] = "sha256:same";
+    const first = start(engine, { container: { image: "node:24", cpus: 1 } });
+    await until(() => engine.boxes.length === 1);
+    await start(engine, { container: { image: "node:lts", cpus: 2 } }).ended;
+    expect([...engine.has.images]).toEqual(["node:24"]);
+    writeFileSync(join(top, "go"), "");
+    await first.ended;
+    expect(engine.has.images.size).toBe(0);
+  });
+
   it("must be there once downloaded, with no volume where the job is", async () => {
     const engine = new FakeEngine();
     const { code, err } = await start(engine, { container: { image: "nowhere" } }).ended;
