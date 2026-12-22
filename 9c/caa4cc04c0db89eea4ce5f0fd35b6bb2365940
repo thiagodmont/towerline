@@ -1,0 +1,45 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_7ef8918786be9e 7,12-13
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_85f5de48f91974 911-916
+docs/samples/machines.json
+  s_41ec7ef0ede7ac::t_da28236c121337 14,30,46
+site/content/docs/guides/containers.mdx
+  s_41ec7ef0ede7ac::t_8f9f8e7c9c7ae9 23,76
+site/content/docs/guides/slots-and-locks.mdx
+  s_41ec7ef0ede7ac::t_361ca1995368f6 47
+site/content/docs/reference/environment.mdx
+  s_41ec7ef0ede7ac::t_703b184abe95d4 37
+site/content/docs/reference/json-output.mdx
+  s_41ec7ef0ede7ac::t_5a80fdd7fbde6c 874,893,909,925,951
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_229ba19f2b8cf7 223-234
+src/agent.ts
+  s_41ec7ef0ede7ac::t_8338d4ced5dd46 319,472,474-475,613
+src/client.ts
+  s_41ec7ef0ede7ac::t_00719faa6768f4 178-190
+src/jobs.ts
+  s_41ec7ef0ede7ac::t_77e90b0cd3a0e0 219
+src/machines.ts
+  s_41ec7ef0ede7ac::t_08c330e2c2a2ea 47,515-516
+test/contained.test.ts
+  s_41ec7ef0ede7ac::t_401fea8dd331ea 225-229
+test/machine.test.ts
+  s_41ec7ef0ede7ac::t_aeb35f0d889807 902-907
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9ccaa4cc04c0db89eea4ce5f0fd35b6bb2365940",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
