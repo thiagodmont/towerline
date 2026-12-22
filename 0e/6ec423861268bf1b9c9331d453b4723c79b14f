@@ -1,0 +1,59 @@
+src/agent.ts
+  s_41ec7ef0ede7ac::t_b16b81b6839561 21,110-111,232,317-318,329,357,589-590,593-603
+src/api.ts
+  s_c1abe9f1d29389::t_cef9fb470869e6 5,148,235
+src/cli.ts
+  s_c1abe9f1d29389::t_d3e4660085f612 8,380
+src/client.ts
+  s_41ec7ef0ede7ac::t_c1b767889fb7df 6,178
+src/configure.ts
+  s_c1abe9f1d29389::t_1f5a6d7278417a 305,307-315
+src/container.ts
+  s_c1abe9f1d29389::t_f607a46d9de3bf 412-425,433
+src/jobs.ts
+  s_41ec7ef0ede7ac::t_77937d1ee38695 196,202-208,213-226,262-263,447,826-827,829,853,855,956,986-987,1238,1289-1295,1299,1367,1372,1374-1375
+src/machine.ts
+  s_41ec7ef0ede7ac::t_e864c7b9659422 10,42-43,205-209,211,216-220,238-239,573-583,598
+src/machines.ts
+  s_c1abe9f1d29389::t_4589a579946c7e 27-28,31-33,47-48,130,144-152,161,445-446,448,450,501,515
+src/model.ts
+  s_41ec7ef0ede7ac::t_e1ac22cd3b1a21 3,107-108,206-207,217
+src/queue.ts
+  s_c1abe9f1d29389::t_189ef3d9610026 236,243
+src/routing.ts
+  s_c1abe9f1d29389::t_086720f889472f 46-59,479-480
+src/worker.ts
+  s_c1abe9f1d29389::t_eed992e73b0e6f 19,67-68,158,269-277,279-280,467
+test/cli.test.ts
+  s_41ec7ef0ede7ac::t_ea907cb03f1962 216-219
+test/contained.test.ts
+  s_41ec7ef0ede7ac::t_b9928bb9b6ac10 219-223,227
+test/machine.test.ts
+  s_41ec7ef0ede7ac::t_eb3ea698937732 12,20,32,35,42,630-692,865-901,1347,1439
+test/routing.test.ts
+  s_41ec7ef0ede7ac::t_fd8392651064d9 2,4,424-446
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0e6ec423861268bf1b9c9331d453b4723c79b14f",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_c1abe9f1d29389": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c61d61f1-c4c1-4ad5-8294-4dc0f8f61a95",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
