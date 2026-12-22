@@ -5,9 +5,10 @@ import { join } from "node:path";
 export function fakeEngines(dir: string): string {
   const bin = join(dir, "bin");
   const program = join(import.meta.dir, "engine-program.ts");
+  const quoted = [process.execPath, program, dir].map((path) => `'${path.replaceAll("'", "'\\''")}'`).join(" ");
   mkdirSync(bin, { recursive: true });
   for (const name of ["docker", "container"]) {
-    writeFileSync(join(bin, name), `#!/bin/sh\nexec '${process.execPath}' '${program}' '${dir}' "$@"\n`);
+    writeFileSync(join(bin, name), `#!/bin/sh\nexec ${quoted} "$@"\n`);
     chmodSync(join(bin, name), 0o755);
   }
   return bin;
