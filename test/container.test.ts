@@ -690,8 +690,8 @@ describe("a job's folder", () => {
     // A link is the user's own, whatever it leads to.
     symlinkSync("/", join(top, "own", "in", "root"));
     expect(notOurs(join(top, "own"))).toBe(false);
-    // Root's, but for root itself.
-    if (process.getuid?.() !== 0) expect(notOurs("/usr")).toBe(true);
+    // To another user. Whose a system's folder is differs: on a phone (proot), all are the user's own.
+    expect(notOurs(join(top, "own"), (process.getuid?.() as number) + 1)).toBe(true);
   });
 
   it("is deleted though the job made it read-only, and never what a link in it leads to", () => {
