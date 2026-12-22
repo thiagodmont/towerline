@@ -44,12 +44,18 @@ export async function tailscaleHost(
   return (await asked(own, (its) => its.resolve4(name), server)).find(inTailscale);
 }
 
-/** What Tailscale calls this machine, whose address there is `own`: its short name, when `join` takes it. */
-export async function tailscaleName(own: string, server?: Names): Promise<string | undefined> {
-  const [whole] = await asked(own, (its) => its.reverse(own), server);
+/**
+ * What Tailscale calls this machine, whose address there is `own`: its short name, when `join` takes it. Nothing when
+ * that address is another network's, which may use the same range: its name server would choose what is shown here.
+ */
+export async function tailscaleName(
+  own: string,
+  { on = tailscaleAddress(), server }: { on?: string | undefined; server?: Names } = {},
+): Promise<string | undefined> {
+  const [whole] = await asked(own === on ? own : null, (its) => its.reverse(own), server);
   if (whole === undefined) return undefined;
   const [short] = whole.split(".") as [string];
   // One word that is long may be a code that lost its beginning (`parseName`).
   const name = short.length <= 32 ? short : whole.replace(/\.$/, "");
-  return isHost(name) ? name : undefined;
+  return /^[A-Za-z0-9]/.test(name) && isHost(name) ? name : undefined;
 }

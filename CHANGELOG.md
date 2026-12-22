@@ -2,6 +2,13 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **Join by name from anywhere on Tailscale.** `towerline machines add` prints this machine's name on Tailscale too, and
+  `towerline join <that name>` finds it from any network, also on a phone, whose system doesn't know Tailscale's names. The
+  number to type and the yes stay. The dashboard says both names while you add a machine, now with the port when it isn't
+  7433.
+
 ## 0.23.1
 
 CI can start by itself for every push: a project needs no pre-push hook.
@@ -14,13 +21,6 @@ the agent running with `towerline agent install`.
   the pull request. `"dependabot/*": false` leaves branches out. Only the repository's own branches run, never a fork's;
   whoever can push to it can then run code on your machine. An older Towerline refuses settings with a pattern.
 - **Watched branches are looked at every 30 seconds**, not 2 minutes: a merge into `main` starts its jobs sooner.
-
-## Unreleased
-
-- **Join by name from anywhere on Tailscale.** `towerline machines add` prints this machine's name on Tailscale too, and
-  `towerline join <that name>` finds it from any network, also on a phone, whose system doesn't know Tailscale's names. The
-  number to type and the yes stay. The dashboard says both names while you add a machine, now with the port when it isn't
-  7433.
 
 ## 0.23.0
 

@@ -398,10 +398,17 @@ describe("the dashboard's server", () => {
       joining = { ...joining, overTailscale: "mac-mini:7434" };
       const both = await page(`join=${ID}`);
       expect(both).toContain("Or, on the same network, with no code:</b> <code>towerline join mac</code>");
-      expect(both).toContain("Or, over Tailscale, from anywhere:</b> <code>towerline join mac-mini:7434</code>");
-      // One that listens on Tailscale alone is called nothing else.
-      joining = { ...joining, byName: "mac-mini:7434" };
-      expect(await page(`join=${ID}`)).not.toContain("on the same network, with no code");
+      expect(both).toContain(
+        "Or, over Tailscale, from anywhere, with no code:</b> <code>towerline join mac-mini:7434</code>",
+      );
+      // One that listens on Tailscale alone has no name on a network, and one name may be both.
+      const { byName: _, ...far } = joining;
+      joining = far;
+      expect(await page(`join=${ID}`)).not.toContain("on the same network");
+      joining = { ...far, byName: "Mac-mini:7434" };
+      const one = await page(`join=${ID}`);
+      expect(one).toContain("Or, on the same network, or over Tailscale from anywhere, with no code:</b>");
+      expect(one.match(/towerline join /g)).toHaveLength(1);
       // What it may run comes first: every project until it is chosen, and as it was.
       expect(waiting.indexOf("What may it run?")).toBeLessThan(waiting.indexOf("join-code"));
       expect(waiting).toContain('value="all" checked>');

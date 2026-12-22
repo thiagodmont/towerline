@@ -988,12 +988,13 @@ answers do (decided by the user on 2026-12-21: the new machine's number is typed
 
 - **One machine asks at a time, for 2 minutes, and 3 in all** for one `machines add`, however each ends: one that starts
   again until its number is another's has 3 chances in a million. A stranger can use them up; the code still works.
-- **From another network, by its name on Tailscale** (TOW-42). `machines add` says that name too when this machine listens
-  there, which may be another than Towerline's. It is asked of Tailscale's own name server (`100.100.100.100`, on every
-  machine that runs it), with no `tailscale` command and no sign-in: a phone's Debian uses another server, which doesn't know these
-  names (tried). Only a machine on Tailscale asks, and only an answer in Tailscale's range is taken. It is asked before
-  the system, whose answer may be a café's. A hint all the same, as on the network: the number says whether it is the
-  router. The name may have its owner's in it, so it is on that screen alone, and in no log, status or code.
+- **From another network, by its name on Tailscale** (TOW-42). `machines add` says that name too when this machine
+  listens there, which may be another than Towerline's. It is asked of Tailscale's own name server (`100.100.100.100`,
+  on every machine that runs it), with no `tailscale` command and no sign-in: a phone's Debian uses another server,
+  which doesn't know these names (tried). Only a machine on Tailscale asks (one with an address in the same range from
+  its provider isn't), and only an answer in Tailscale's range is taken. It is asked before the system, whose answer may
+  be a café's. A hint all the same, as on the network: the number says whether it is the router. The name may have its
+  owner's in it, so the router says it on that screen alone, and in no log, status or code.
 - **Tailscale's word on who calls isn't used** (decided by the user on 2026-12-21). In the place of a key it would be
   weaker: whoever gets into that account would be sent the code. Beside it, it adds little, needs the `tailscale` command,
   and says nothing of those that connect at home. Tailscale's own access rules say who may reach the port (the docs have one).

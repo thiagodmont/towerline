@@ -16,7 +16,7 @@ import {
 } from "./history.ts";
 import { atOnce, type MachinesView, machinesText, olderOf } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
-import type { Adding, Joining } from "./network.ts";
+import { type Adding, type Joining, namesToJoin } from "./network.ts";
 import { folder, paths } from "./paths.ts";
 import { repositoryNames, shownRepository } from "./repositories.ts";
 import { madeFor, printable } from "./run.ts";
@@ -604,10 +604,11 @@ interface Added extends Adding {
 function addedText(
   name: string | undefined,
   mayPush: boolean,
-  { version, listening, tailscale, byName, overTailscale, projects }: Added,
+  { version, listening, tailscale, projects, ...called }: Added,
   platform: string,
   watched: boolean,
 ) {
+  const names = namesToJoin(called);
   const here = platform === "darwin" ? "This Mac" : "This machine";
   const on =
     listening === undefined
@@ -622,13 +623,8 @@ function addedText(
       `${on}On ${name ?? "the other machine"}, with git and Towerline ${version} (https://towerline.dev/docs/quickstart), run this.\n` +
       "It works once, for 15 minutes:\n\n",
     after:
-      (byName === undefined ? "" : "\n") +
-      (byName === undefined || byName === overTailscale
-        ? ""
-        : `Or, on the same network, while this waits: \`towerline join ${byName}\`\n`) +
-      (overTailscale === undefined
-        ? ""
-        : `Or, over Tailscale, from anywhere, while this waits: \`towerline join ${overTailscale}\`\n`) +
+      (names.length === 0 ? "" : "\n") +
+      names.map(({ where, name }) => `Or, ${where}, while this waits: \`towerline join ${name}\`\n`).join("") +
       `\n${can}: add only a machine of yours.\n` +
       (tailscale === undefined
         ? ""
@@ -640,7 +636,7 @@ function addedText(
 /** Waits for the machine a code was made for, and says when it joined and when it is connected. */
 async function joins(
   asked: string | undefined,
-  { id, until, byName }: Added,
+  { id, until, ...called }: Added,
   client: AgentClient,
   io: Io,
   sys: System,
@@ -649,7 +645,7 @@ async function joins(
 ): Promise<number> {
   const get = async <T>(path: string) =>
     (await (await client.request("GET", path, undefined, AbortSignal.timeout(10_000))).json()) as T;
-  const asks = byNumber(io, sys, now, byName !== undefined, async (n, number) => {
+  const asks = byNumber(io, sys, now, namesToJoin(called).length > 0, async (n, number) => {
     const res = await client.request("POST", `/v1/joins/${id}`, { n, number }, AbortSignal.timeout(10_000));
     return ((await res.json()) as { right: boolean | null }).right;
   });

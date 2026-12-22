@@ -33,22 +33,31 @@ describe("the names Tailscale gives its machines", () => {
 
   it("say this machine's own: in short, unless `join` would take that for a code", async () => {
     const long = "a".repeat(33);
-    const of = (name: string) => tailscaleName(own, server({ [own]: [name] }));
+    const of = (name: string) => tailscaleName(own, { on: own, server: server({ [own]: [name] }) });
     expect(await of("mac-mini.tail1234.ts.net")).toBe("mac-mini");
     expect(await of("mac-mini.tail1234.ts.net.")).toBe("mac-mini");
     expect(await of(`${long}.tail1234.ts.net.`)).toBe(`${long}.tail1234.ts.net`);
     // Shown in a command to run: nothing that isn't a name.
-    for (const wrong of ["mac;ls.tail1234.ts.net", "$(id)", ""]) expect(await of(wrong)).toBeUndefined();
-    expect(await tailscaleName(own, server({}))).toBeUndefined();
+    for (const wrong of ["mac;ls.tail1234.ts.net", "$(id)", "", "-h", "[::1]"]) expect(await of(wrong)).toBeUndefined();
+    expect(await tailscaleName(own, { on: own, server: server({}) })).toBeUndefined();
+    // An address of the same range, but of the network this machine is on: that network's name server isn't asked.
+    const provider = server({ "100.72.3.4": ["evil-host.example"] });
+    for (const on of ["100.64.1.1", ""]) {
+      expect(await tailscaleName("100.72.3.4", { on, server: provider })).toBeUndefined();
+    }
+    expect(provider.asked).toEqual([]);
   });
 
   it("aren't waited for long", async () => {
     const never = () => new Promise<never>(() => {});
     const silent = { resolve4: never, reverse: never } as unknown as Names;
     const from = performance.now();
-    expect(await Promise.all([tailscaleHost("mac-mini", { own, server: silent }), tailscaleName(own, silent)])).toEqual(
-      [undefined, undefined],
-    );
+    expect(
+      await Promise.all([
+        tailscaleHost("mac-mini", { own, server: silent }),
+        tailscaleName(own, { on: own, server: silent }),
+      ]),
+    ).toEqual([undefined, undefined]);
     expect(performance.now() - from).toBeLessThan(4000);
     // The real one, asked for what no name server has, answers or doesn't: nothing either way.
     expect(await tailscaleHost("no-such-host.invalid", { own })).toBeUndefined();

@@ -51,6 +51,19 @@ interface MachinesHeard {
   limited(name: string): Pick<Job, "project" | "name">[];
 }
 
+/** Where each name this machine is joined by works, in words: one line where both are the same. */
+export function namesToJoin({
+  byName,
+  overTailscale,
+}: Pick<Adding, "byName" | "overTailscale">): { where: string; name: string }[] {
+  if (byName !== undefined && byName.toLowerCase() === overTailscale?.toLowerCase())
+    return [{ where: "on the same network, or over Tailscale from anywhere", name: byName }];
+  return [
+    { where: "on the same network", name: byName },
+    { where: "over Tailscale, from anywhere", name: overTailscale },
+  ].filter((one): one is { where: string; name: string } => one.name !== undefined);
+}
+
 /** What came of a push: the router that took it, or why none did (nothing when it was never to go to one). */
 export type Pushed = { router: string } | { why?: string };
 
@@ -73,9 +86,11 @@ export interface Adding {
   projects: string[] | null;
   /** This machine's address on Tailscale, when it has one and doesn't listen there. */
   tailscale?: string;
-  /** What this machine is joined by with no code, while the command that adds one waits (`ByName`). */
+  /**
+   * What this machine is joined by with no code, while the command that adds one waits (`ByName`): on its network, and
+   * over Tailscale, by the name that gives it. Each when it listens there; one of them at least while it waits.
+   */
   byName?: string;
-  /** The same over Tailscale, by the name that gives it. `byName` is this one too when it listens nowhere else. */
   overTailscale?: string;
 }
 
@@ -201,7 +216,7 @@ export class Network {
     this.#push = push;
     this.#worker = worker;
     this.#addresses = addresses ?? ownAddresses;
-    this.#onTailscale = onTailscale ?? tailscaleName;
+    this.#onTailscale = onTailscale ?? ((address) => tailscaleName(address));
     this.#gateway = gateway ?? (() => gatewayOf(process.platform, systemAsks));
     this.#follow = follow;
     this.#gone = gone ?? isGone;
@@ -604,7 +619,8 @@ export class Network {
     const { code: secret, until, id } = this.#known().code(name, mayPush, projects);
     const only = projects === null ? "" : `, to run only ${projects.map(shownRepository).join(", ")}`;
     this.#say(`${name ?? "a machine"} may join within 15 minutes${mayPush ? ", and push here" : ""}${only}`);
-    const tailscale = own.find(inTailscale);
+    // The last: one before it is this network's own, which may use the same range (`ownAddresses`).
+    const tailscale = own.findLast(inTailscale);
     const there = tailscale === undefined || listens.some(({ host }) => everyNetwork(host) || host === tailscale);
     return {
       code: this.#code(secret, addresses),
@@ -651,7 +667,7 @@ export class Network {
     const name = await its;
     const over = name === undefined ? undefined : at(name, (far as { port: number }).port);
     this.#called = {
-      byName: near.length === 0 && over !== undefined ? over : at(this.name, port),
+      ...(near.length === 0 && over !== undefined ? {} : { byName: at(this.name, port) }),
       ...(over === undefined ? {} : { overTailscale: over }),
     };
     return this.#called;
