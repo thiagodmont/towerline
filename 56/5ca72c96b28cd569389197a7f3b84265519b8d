@@ -1,0 +1,91 @@
+CHANGELOG.md
+  s_41ec7ef0ede7ac::t_bc6df429762e5a 5-13
+docs/PLAN.md
+  s_41ec7ef0ede7ac::t_970084a5528e17 596-597,606,662,875-912
+scripts/build.ts
+  s_41ec7ef0ede7ac::t_bca42cd53c6a66 57-58,61-64
+site/content/docs/guides/containers.mdx
+  s_c1abe9f1d29389::t_6056b55597001f 1-81
+site/content/docs/guides/meta.json
+  s_41ec7ef0ede7ac::t_84d4c578aacf41 6
+site/content/docs/guides/workflow-jobs.mdx
+  s_41ec7ef0ede7ac::t_a3ada52d510bc8 77,111
+site/content/docs/reference/cli.mdx
+  s_41ec7ef0ede7ac::t_b2ec645f6d4b43 68
+site/content/docs/reference/environment.mdx
+  s_41ec7ef0ede7ac::t_ce8d5b7acc34ed 21,50,71
+site/content/docs/reference/json-output.mdx
+  s_41ec7ef0ede7ac::t_3dc096e81bee48 760-761
+site/content/docs/reference/towerline-yml.mdx
+  s_41ec7ef0ede7ac::t_93fae1abff456c 57,63-77
+src/actions.ts
+  s_41ec7ef0ede7ac::t_559d76169424b9 74
+src/agent.ts
+  s_c1abe9f1d29389::t_09ad85cad51111 21,110-112,229-230,582-593,626
+src/checkout.ts
+  s_41ec7ef0ede7ac::t_c9d655072cbbf1 86
+src/cli.ts
+  s_41ec7ef0ede7ac::t_61a88bbb9909aa 8,52-55,133-134
+src/container.ts
+  s_c1abe9f1d29389::t_3d25c7445f1204 1-444
+src/engines.ts
+  s_41ec7ef0ede7ac::t_1e840e5b78c4cf 1-223
+src/jobs.ts
+  s_c1abe9f1d29389::t_687a80940456ae 9,26,29,68,116-117,170-212,234-239,344,358,610-613,810-816,824,828-830,842,861-878,937-947,965-966,976,1013-1016,1181,1225-1227,1271-1279,1343-1344,1347,1349-1355,1395
+src/paths.ts
+  s_41ec7ef0ede7ac::t_33e477b1413b81 61-64,93-94
+src/program.ts
+  s_41ec7ef0ede7ac::t_21236a96451f1d 1-82
+src/routing.ts
+  s_41ec7ef0ede7ac::t_00df0ee0f8b94d 32-33,36-53,59,86,221,261-268,333-336,359-384,452
+src/run.ts
+  s_41ec7ef0ede7ac::t_68d7df5423401a 23,33,55,79,117-120,202-204,207-208,479-483,723-735,1023,1083
+src/steps.ts
+  s_41ec7ef0ede7ac::t_bb3d2ca8f81c63 29,298-304
+src/workflows.ts
+  s_c1abe9f1d29389::t_86404781d900e8 224,226-227,249
+test/agent.test.ts
+  s_41ec7ef0ede7ac::t_3d21ccf3340142 888-924
+test/contained.test.ts
+  s_c1abe9f1d29389::t_4598bf4a58a1a5 1-252
+test/container.test.ts
+  s_41ec7ef0ede7ac::t_9181d96deceb73 1-534
+test/engines.test.ts
+  s_41ec7ef0ede7ac::t_2cfaa4599a0310 1-182
+test/fixtures/engine.ts
+  s_41ec7ef0ede7ac::t_f42a9ea82bed93 1-45
+test/jobs.test.ts
+  s_41ec7ef0ede7ac::t_f43f7fa0857cb9 196,236-238
+test/paths.test.ts
+  s_41ec7ef0ede7ac::t_8b23399847fa07 44-45
+test/program.test.ts
+  s_41ec7ef0ede7ac::t_19323cb7251ee7 1-74
+test/routing.test.ts
+  s_41ec7ef0ede7ac::t_fe0075422adfbc 381-422
+test/workflows.test.ts
+  s_41ec7ef0ede7ac::t_a91be09662517f 66,71-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "565ca72c96b28cd569389197a7f3b84265519b8d",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_c1abe9f1d29389": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c61d61f1-c4c1-4ad5-8294-4dc0f8f61a95",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
