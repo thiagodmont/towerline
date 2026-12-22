@@ -125,11 +125,11 @@ The target names are `github`, `instabox`, `boat`, and `machine` (your other mac
 
 ## watch
 
-A branch of the repository's `origin`, or a pattern such as `"*"` or `release/*` (since 0.23.0), maps to a set of `sets:`. While the agent runs, it checks the branches every 30 seconds; a new head that no job here ran runs that set for it, as the pre-push hook's run would (`--detach --report --replace`). See [Watched branches](/docs/guides/watched-branches).
+A branch of the repository's `origin`, or a pattern such as `"*"` or `release/*` (since 0.23.1), maps to a set of `sets:`. While the agent runs, it checks the branches every 30 seconds; a new head that no job here ran runs that set for it, as the pre-push hook's run would (`--detach --report --replace`). See [Watched branches](/docs/guides/watched-branches).
 
 <TypeTable
   type={{
-    "<branch>": { type: "string | false", description: "The name of a set in sets:, or false: not watched (since 0.23.0). The branch is a valid git branch name (letters, digits, _, -, . and /), with at most one *, which stands for any characters. A branch's own name wins, then the pattern with the most other characters.", required: true },
+    "<branch>": { type: "string | false", description: "The name of a set in sets:, or false: not watched (since 0.23.1). The branch is a valid git branch name (letters, digits, _, -, . and /), with at most one *, which stands for any characters. A branch's own name wins, then the pattern with the most other characters.", required: true },
   }}
 />
 
