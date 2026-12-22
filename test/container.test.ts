@@ -450,7 +450,7 @@ describe("what killed runs left", () => {
       uid: 501,
       exec: async (command: readonly string[]) => {
         asked.push(command.slice(1).join(" "));
-        return { code, out: command[1] === "info" ? "linux []" : "", err: "" };
+        return { code, out: command[1] === "version" ? "linux" : "", err: "" };
       },
     };
     expect(hasContainers(home)).toBe(false);

@@ -9,7 +9,8 @@ import { join } from "node:path";
 const [dir, ...args] = process.argv.slice(2) as [string, ...string[]];
 appendFileSync(join(dir, "asked"), `${args.join(" ")}\n`);
 if (existsSync(join(dir, "down"))) process.exit(1);
-if (args[0] === "info") console.log("linux []");
+if (args[0] === "version") console.log("linux");
+if (args[0] === "info") console.log("[]");
 if (args[0] === "image" && args[1] === "inspect") process.exit(1);
 if (args[0] === "run") {
   const given = (flag: string) => args.flatMap((arg, i) => (arg === flag ? [args[i + 1] as string] : []));

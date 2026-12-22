@@ -53,7 +53,7 @@ const box = (change: Partial<Box> = {}): Box => ({
 });
 
 const gid = process.getgid?.();
-const INFO = "info --format {{.OSType}} {{json .SecurityOptions}}";
+const INFO = "info --format {{json .SecurityOptions}}";
 const COMMON = (user: string, network: string) =>
   `run --rm --init --name towerline-1 --label dev.towerline=job --user ${user} --cap-drop ALL --cpus 2 --memory 1024M ` +
   `--network ${network} --mount type=bind,source=/h/job,target=/towerline/job ` +
@@ -84,10 +84,10 @@ describe("this machine's engine", () => {
   it("says why it can't run a container now", async () => {
     const why = (platform: string, code: number, out = "", err = "", uid = 501) =>
       made(platform, () => ({ code, out, err }), { uid }).engine.unavailable();
-    expect(await why("linux", 0, 'linux ["name=seccomp"]')).toBeUndefined();
+    expect(await why("linux", 0, "linux\n")).toBeUndefined();
     expect(await why("linux", 1, "", "x\npermission denied\n")).toContain("permission denied");
-    expect(await why("linux", 0, "windows []")).toContain("doesn't run Linux");
-    expect(await why("linux", 0, "linux []", "", 0)).toContain("as root");
+    expect(await why("linux", 0, "windows")).toContain("doesn't run Linux");
+    expect(await why("linux", 0, "linux", "", 0)).toContain("as root");
     expect(await why("darwin", 0)).toBeUndefined();
     expect(await why("darwin", 1)).toContain("container system start");
     expect(await why("darwin", 0, "", "", 0)).toContain("as root");
@@ -106,7 +106,7 @@ describe("this machine's engine", () => {
 
 describe("a container", () => {
   it("of Docker has no privilege, its own user, its limits, and only what it is given", async () => {
-    const { engine } = made("linux", (args) => (args === INFO ? { out: 'linux ["name=seccomp"]' } : undefined));
+    const { engine } = made("linux", (args) => (args === INFO ? { out: '["name=seccomp"]' } : undefined));
     const command = await engine.run(box());
     expect(command[0]).toBe(join(bin, "docker"));
     expect(command.slice(1).join(" ")).toBe(
@@ -116,7 +116,7 @@ describe("a container", () => {
   });
 
   it("of a rootless Docker is its root, who is this user on the machine", async () => {
-    const { engine } = made("linux", () => ({ out: 'linux ["name=seccomp","name=rootless"]' }));
+    const { engine } = made("linux", () => ({ out: '["name=seccomp","name=rootless"]' }));
     const command = (await engine.run(box())).join(" ");
     expect(command).toContain("--user 0:0 --cap-drop ALL");
     expect(command).toContain("no-new-privileges");
@@ -132,7 +132,7 @@ describe("a container", () => {
 
   it("without a network has none at all", async () => {
     const { network: _, ...alone } = box();
-    const linux = made("linux", () => ({ out: "linux []" })).engine;
+    const linux = made("linux", () => ({ out: "[]" })).engine;
     expect((await linux.run(alone)).join(" ")).toContain("--network none ");
     const mac = (await made("darwin", () => undefined).engine.run(alone)).join(" ");
     expect(mac).toContain("--network none ");

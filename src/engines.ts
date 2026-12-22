@@ -129,14 +129,14 @@ function ownUser(sys: EngineSystem): string {
 }
 
 function docker(program: string, sys: EngineSystem, answerMs: number): Engine {
-  const info = [program, "info", "--format", "{{.OSType}} {{json .SecurityOptions}}"];
+  const info = [program, "info", "--format", "{{json .SecurityOptions}}"];
   return {
     called: "Docker",
     async unavailable() {
-      const said = await answer(sys, info, answerMs);
+      const said = await answer(sys, [program, "version", "--format", "{{.Server.Os}}"], answerMs);
       if (said === undefined) return "Docker doesn't answer";
       if (said.code !== 0) return `Docker doesn't run, or this user may not use it: ${lastLine(said.err)}`;
-      if (!said.out.startsWith("linux ")) return "Docker here doesn't run Linux containers";
+      if (said.out.trim() !== "linux") return "Docker here doesn't run Linux containers";
       if (sys.uid === 0) return "Towerline runs as root here: a job would be root on this machine's files too";
       return undefined;
     },
