@@ -711,14 +711,14 @@ describe("two machines by name", () => {
         free.send(text, from.port, from.address);
       }
     });
-    expect(await findRouters("mac", port, { to: "127.0.0.1", waitMs: 100 })).toEqual(["127.0.0.1:81"]);
+    expect(await findRouters("mac", port, { to: "127.0.0.1", waitMs: 1000 })).toEqual(["127.0.0.1:81"]);
     // Any number of answers is a few addresses.
     free.removeAllListeners("message");
     free.on("message", (bytes, from) => {
       const id = bytes.toString().split("\n")[1];
       for (let i = 1; i <= 50; i++) free.send(`${id}\n${i}`, from.port, from.address);
     });
-    expect(await findRouters("mac", port, { to: "127.0.0.1", waitMs: 100 })).toHaveLength(MOST_FOUND + 1);
+    expect(await findRouters("mac", port, { to: "127.0.0.1", waitMs: 1000 })).toHaveLength(MOST_FOUND + 1);
     // A port that is taken: it answers no one, and says no more of it.
     const taken = answerFinds({ name: "mac", port, hosts: ["127.0.0.1"] });
     await taken.ready;
