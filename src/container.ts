@@ -53,6 +53,8 @@ const INSIDE = { job: "/towerline/job", run: "/towerline/run", bin: "/towerline/
 const MOST_RESULT = 2 * 1024 * 1024;
 /** How long a job asked to stop has before its container is removed: less than its run has (10 s). */
 const GRACE_MS = 5_000;
+/** How long a job that ends waits for its image, when another has it. */
+const BUSY_MS = 1_000;
 /** How long a folder may have no lock: its run is making it. */
 const NEW_MS = 60_000;
 const IMAGES = "images";
@@ -323,9 +325,12 @@ class Own {
   async clear(engine: Engine): Promise<string | undefined> {
     try {
       if (!(await engine.remove(this.name).catch(() => false))) return `its container ${this.name} isn't removed yet`;
-      const kept = keptIn(this.folder);
-      rmSync(join(this.folder, "kept.json"), { force: true });
-      if (kept !== undefined) await this.images.letGo(kept.image, engine);
+      const image = keptIn(this.folder)?.image;
+      const mark = join(this.folder, "kept.json");
+      const why =
+        image && (await this.images.letGo(image, engine, () => rmSync(mark)).catch((error: Error) => error.message));
+      for (const name of ["job", "run", "bin"]) removeTree(join(this.folder, name));
+      if (why) return `its image ${image} isn't deleted yet (${why})`;
       removeTree(this.folder);
       return undefined;
     } catch (error) {
@@ -421,14 +426,27 @@ class Images {
     );
   }
 
-  /** A job is done with an image: deleted when Towerline downloaded it and no other job uses it. */
-  async letGo(image: string, engine: Engine): Promise<void> {
-    await this.#alone(image, async (mark) => {
-      if (!existsSync(mark) || idsIn(this.#all).some((id) => keptIn(join(this.#all, id))?.image === image)) return;
-      const { id } = JSON.parse(readFileSync(mark, "utf8")) as Mark;
-      if (id !== undefined && (await engine.image(image))?.id === id) await engine.removeImage(image);
-      rmSync(mark, { force: true });
-    });
+  /**
+   * A job is done with an image: deleted when Towerline downloaded it and no other job uses it. `done` says so in the
+   * job's folder, once it is: a job killed before that is found by it. It isn't waited for long: whoever tries again
+   * finds it as well.
+   */
+  async letGo(image: string, engine: Engine, done: () => void): Promise<void> {
+    const alone = await this.#alone(
+      image,
+      async (mark) => {
+        const users = idsIn(this.#all).filter((id) => keptIn(join(this.#all, id))?.image === image);
+        if (existsSync(mark) && users.length <= 1) {
+          const { id } = JSON.parse(readFileSync(mark, "utf8")) as Mark;
+          if (id !== undefined && (await engine.image(image))?.id === id) await engine.removeImage(image);
+          rmSync(mark, { force: true });
+        }
+        done();
+        return true;
+      },
+      AbortSignal.timeout(BUSY_MS),
+    );
+    if (alone === undefined) throw new Error("another job is downloading it");
   }
 }
 

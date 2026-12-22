@@ -116,6 +116,8 @@ export interface ProjectJob {
   runsOn?: string[];
   /** The image of the container it runs in on the user's machines, when it asks for one. */
   container?: string;
+  /** This machine can't make that one now, and another of its places takes it: not in `--json`, whose `runsHere` says it. */
+  uncontained?: true;
 }
 
 /** The first source: the workflows in `.towerline/workflows`, read with GitHub's own parser. */
@@ -209,7 +211,8 @@ async function containerPlaces(
 
 /** Whether a container here runs what a `runs-on` asks for: Linux, on this machine's processor. */
 function containerSuits(runsOn: Value): boolean {
-  const [systems, archs] = [systemsNamed(runsOn), archsNamed(labelsOf(runsOn))];
+  const labels = labelsOf(runsOn);
+  const [systems, archs] = [systemsNamed(labels), archsNamed(labels)];
   return [...systems].every((name) => name === "linux") && [...archs].every((arch) => arch === process.arch);
 }
 
@@ -232,7 +235,12 @@ export function runsJobsHere(known: readonly KnownTarget[]): boolean {
 
 /** Whether a job runs on this machine (one that runs jobs: `here`): nothing keeps it from it, and it lists `local`. */
 export function runsHereNow(job: ProjectJob, here = true): boolean {
-  return here && job.blockers.length === 0 && mayRunHere(job.targets) && commandSuits(job.runsOn, systemOf(job));
+  return here && job.blockers.length === 0 && listedHere(job);
+}
+
+/** Whether this machine is one of a job's places, by its targets, its `runs-on` and the container it asks for. */
+function listedHere(job: ProjectJob): boolean {
+  return !job.uncontained && mayRunHere(job.targets) && commandSuits(job.runsOn, systemOf(job));
 }
 
 /** The system a listed job runs on here, when it isn't this machine's. */
@@ -312,7 +320,10 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const watch = typeof settings === "string" ? {} : (settings.watch ?? {});
   const maxJobs = typeof settings === "string" ? {} : (settings.routing.maxJobs ?? {});
   if (json) {
-    const listed = found.map((j) => ({ ...j, runsHere: runsHereNow(j, runsJobsHere(known)) }));
+    const listed = found.map((job) => {
+      const { uncontained: _, ...said } = job;
+      return { ...said, runsHere: runsHereNow(job, runsJobsHere(known)) };
+    });
     io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
   } else {
     for (const problem of problems) io.err(`towerline jobs: ${problem}\n`);
@@ -342,7 +353,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
 export function listJobs(found: readonly ProjectJob[], io: Io, here = true): void {
   const width = Math.max(0, ...found.map((j) => j.key.length));
   for (const job of found) {
-    const local = here && mayRunHere(job.targets) && commandSuits(job.runsOn, systemOf(job));
+    const local = here && listedHere(job);
     const only = job.targets.length === 1 ? job.targets[0] : undefined;
     const said = [
       job.blockers.length > 0
@@ -1280,7 +1291,13 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
         ? able
         : placementProblem(job.key, Array.isArray(able) ? able : able.places, job.weight, known);
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length).replace(/^: /, "").trim());
-    else if (job.run === undefined) job.notes.push(...awayNotes(queueTargets(job.targets), known));
+    else {
+      if (typeof able === "object" && "why" in able) {
+        job.uncontained = true;
+        job.notes.push(`not here, where it would be in a container: ${able.why}`);
+      }
+      if (job.run === undefined) job.notes.push(...awayNotes(queueTargets(job.targets), known));
+    }
   }
   return known;
 }

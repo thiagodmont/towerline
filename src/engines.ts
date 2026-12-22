@@ -38,7 +38,7 @@ export interface Engine {
   imageIds(): Promise<Set<string>>;
   /** The command that downloads an image. */
   pull(image: string): string[];
-  /** Deletes an image: one that another container uses stays. */
+  /** Deletes an image; an error when it can't, as one that another container uses. */
   removeImage(image: string): Promise<void>;
   addNetwork(name: string): Promise<void>;
   /** Removes a container and its network, whatever it is doing: whether neither is there any more. */
@@ -171,7 +171,7 @@ function docker(program: string, sys: EngineSystem, answerMs: number): Engine {
     },
     pull: (image) => [program, "pull", "--quiet", image],
     async removeImage(image) {
-      await sys.exec([program, "image", "rm", image]);
+      await done(sys, [program, "image", "rm", image]);
     },
     async addNetwork(name) {
       await done(sys, [program, "network", "create", "--label", LABEL, name]);
@@ -227,7 +227,7 @@ function apple(program: string, sys: EngineSystem, answerMs: number, resolvers?:
     },
     pull: (image) => [program, "image", "pull", "--progress", "none", image],
     async removeImage(image) {
-      await sys.exec([program, "image", "rm", image]);
+      await done(sys, [program, "image", "rm", image]);
     },
     async addNetwork(name) {
       await done(sys, [program, "network", "create", "--label", LABEL, name]);

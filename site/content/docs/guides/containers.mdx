@@ -46,7 +46,7 @@ jobs:
 - **The image is yours to choose.** It needs glibc (Debian and Ubuntu have it, Alpine doesn't) and the tools the job uses, `git` too if a step calls it. `setup-node` and the like use what the image has.
 - **Containers run Linux**, on your Mac too. So `ubuntu-*` jobs and one-command jobs (`run:`) can have one. A `macos-*` job that asks for one fails.
 - **On the processor you have.** A Mac with Apple silicon runs `arm64` images.
-- **CPU and memory** are the job's share of your [slots](/docs/guides/slots-and-locks) when you don't say: with 2 slots, a job of weight 1 gets half the machine.
+- **CPU and memory** are the job's share of your [slots](/docs/guides/slots-and-locks) when you don't say: with 2 slots, a job of weight 1 gets half the machine. Rootless Docker keeps to them [only with cgroup v2 and systemd](https://docs.docker.com/engine/security/rootless/tips/#limiting-resources).
 
 ## What it can reach
 

@@ -166,12 +166,14 @@ describe("what an engine has", () => {
       expect(await engine.image("missing")).toBeUndefined();
       expect(engine.pull("x").at(-1)).toBe("x");
       await engine.removeImage("x");
+      await expect(engine.removeImage("taken")).rejects.toThrow("`image rm` ended with 1");
       await engine.addNetwork("n");
       await expect(engine.addNetwork("taken")).rejects.toThrow("`network create` ended with 1");
       expect(asked).toEqual([
         "image inspect there",
         "image inspect missing",
         "image rm x",
+        "image rm taken",
         "network create --label dev.towerline=job n",
         "network create --label dev.towerline=job taken",
       ]);

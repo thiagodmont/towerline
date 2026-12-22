@@ -436,7 +436,7 @@ describe("the images Towerline downloaded", () => {
     expect(engine.has.images.size).toBe(0);
   });
 
-  it("aren't waited for by a job that was stopped", async () => {
+  it("aren't waited for by a job that was stopped, which leaves its own to the next", async () => {
     const engine = new FakeEngine();
     const first = start(engine, { container: { image: "slow" } });
     await until(() => engine.pulled.length > 0);
@@ -444,11 +444,14 @@ describe("the images Towerline downloaded", () => {
     await until(() => left().length === 2);
     await Bun.sleep(50);
     second.stop();
-    // Its image is let go after the one that downloads it: that one stops too.
-    await Bun.sleep(50);
+    const { code, err } = await second.ended;
+    expect(code).toBe(143);
+    expect(err).toContain("its image slow isn't deleted yet (another job is downloading it): Towerline tries again");
+    expect(left()).toHaveLength(2);
     first.stop();
-    expect((await second.ended).code).toBe(143);
     expect((await first.ended).code).toBe(143);
+    await sweep(home, engine);
+    expect(left()).toEqual([]);
     expect(engine.pulled).toEqual(["slow"]);
     expect(engine.has.images.size).toBe(0);
   });
@@ -508,13 +511,21 @@ describe("what killed runs left", () => {
     engine.removeImage = async () => {
       throw new Error("not now");
     };
-    const { code, err } = await start(engine, { container: { image: "node:24" } }).ended;
-    expect(code).toBe(0);
-    expect(err).toContain("isn't deleted yet (not now): Towerline tries again");
+    // Another still has to delete it: it is no matter of this one's.
+    expect((await start(engine).ended).code).toBe(0);
+    expect(left()).toEqual(["00000000000000aa"]);
+    const own = await start(engine, { container: { image: "own" } }).ended;
+    expect(own.code).toBe(0);
+    expect(own.err).toContain("its image own isn't deleted yet (not now): Towerline tries again");
+    // Of each, only what says which image it is: what the job left is gone.
     expect(left()).toHaveLength(2);
-    engine.removeImage = async () => {};
+    for (const id of left()) {
+      expect(readdirSync(join(paths(home).containers, id)).sort()).toEqual(["kept.json", "lock"]);
+    }
+    engine.removeImage = async (image) => void engine.has.images.delete(image);
     await sweep(home, engine);
     expect(left()).toEqual([]);
+    expect(engine.has.images.size).toBe(0);
   });
 
   it("is kept whole to be tried again while the engine can't remove its container", async () => {

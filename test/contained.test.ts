@@ -46,7 +46,7 @@ function project(settings: string, workflow = "") {
   if (workflow !== "") writeFileSync(join(repo, ".towerline", "workflows", "ci.yml"), workflow);
   const git = (...args: string[]) => {
     const done = Bun.spawnSync(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
-      env: withoutGitEnv(process.env),
+      env: { ...withoutGitEnv(process.env), GIT_CONFIG_GLOBAL: "/dev/null" },
     });
     if (done.exitCode !== 0) throw new Error(done.stderr.toString());
   };
@@ -105,6 +105,9 @@ jobs:
     steps: [{ run: 'echo ran' }]
   mac:
     runs-on: macos-latest
+    steps: [{ run: 'echo ran' }]
+  labels:
+    runs-on: { labels: [macos-latest] }
     steps: [{ run: 'echo ran' }]
   root:
     runs-on: ${LINUX}
@@ -200,6 +203,11 @@ describe.if(able)("a job that asks for a container", () => {
     const cloud = new FakeTarget("cloud", 2, ["linux"]);
     agent = startAgent({ dir: home, targets: [cloud], followMs: 5 });
     writeFileSync(join(top, "down"), "");
+    const listed = JSON.parse((await towerline(["jobs", "--json"])).out).jobs as Record<string, unknown>[];
+    const look = listed.find((j) => j.key === "ci/look") as Record<string, unknown>;
+    expect([look.runsHere, look.blockers, look.uncontained]).toEqual([false, [], undefined]);
+    expect(String(look.notes)).toContain("not here, where it would be in a container: ");
+    expect((await towerline(["jobs"])).out).toMatch(/ci\/look +runs elsewhere/);
     const run = towerline(["run", "--job", "ci/look"]);
     for (const end = Date.now() + 5000; cloud.started.length === 0 && Date.now() < end; ) await Bun.sleep(5);
     cloud.end(cloud.started[0]?.id as string, { state: "failed", exitCode: 1 });
@@ -225,13 +233,18 @@ describe.if(able)("a job that asks for a container", () => {
   });
 
   it("runs Linux only: its matrix's other entries are left out, and a job for macOS fails", async () => {
-    project("jobs:\n  ci/mixed: { container: node:24 }\n  ci/mac: { container: node:24 }\n", CI);
+    project(
+      "jobs:\n  ci/mixed: { container: node:24 }\n  ci/mac: { container: node:24 }\n  ci/labels: { container: node:24 }\n",
+      CI,
+    );
     agent = startAgent({ dir: home });
     expect((await towerline(["run", "--job", "ci/mixed"])).code).toBe(0);
     expect(agent.queue.list().map((j) => j.name)).toEqual([`ci/mixed (${LINUX})`]);
-    const { code, err } = await towerline(["run", "--job", "ci/mac"]);
-    expect(code).toBe(125);
-    expect(err).toContain(`runs macos-latest, in the container it asks for (Linux, ${process.arch})`);
+    for (const job of ["ci/mac", "ci/labels"]) {
+      const { code, err } = await towerline(["run", "--job", job]);
+      expect(code).toBe(125);
+      expect(err).toMatch(new RegExp(`macos-latest.*, in the container it asks for \\(Linux, ${process.arch}\\)`));
+    }
   });
 
   it("has no `sudo`, and says where what it installs goes", async () => {

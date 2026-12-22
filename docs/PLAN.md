@@ -914,7 +914,8 @@ only `--container <image>` for one run, or a job's `container:` in the settings,
   (tried 2026-12-21).
 - **Limits**: a commit can take `container:` out of the settings, so it keeps mistakes away, not an attacker: a machine
   that asks for one for every job may come later. With a network, a job reaches the home network. Nothing is cached. How
-  heavy the job was isn't measured. A tool may count the machine's CPUs rather than its own share (Docker).
+  heavy the job was isn't measured. A tool may count the machine's CPUs rather than its own share (Docker). A rootless Docker
+  with no cgroup driver limits nothing (its processes, CPU, memory): Docker warns, and the job still sees no more.
 - **Not yet**: the user's other machines (they are next), a workflow's `container:` and `services:`, macOS inside.
 
 ### Your machines (`machine`, TOW-41)
