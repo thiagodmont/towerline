@@ -884,7 +884,11 @@ only `--container <image>` for one run, or a job's `container:` in the settings,
   which take nearly the same words (`src/engines.ts`). Podman may come. Docker on a Mac isn't used: its containers share
   one virtual machine, which has the user's home folder in it.
 - **What it sees**: three folders, the job's (`/towerline/job`), its run's (`/towerline/run`: the recipe, the result, its
-  `HOME`) and Towerline's program, read-only (`/towerline/bin`). None of this machine's environment.
+  `HOME`) and Towerline's program, read-only (`/towerline/bin`). None of this machine's environment, but for the proxies
+  the user's own Docker settings give every container.
+- **What makes it isn't the commit's to change**: a job's `env:` is set inside alone, never on `towerline contain`, which
+  finds its engine by `PATH`. And Towerline's program reads no `bunfig.toml` or `.env` of the folder it runs in, which Bun's
+  binaries do unless they are built not to (`APART`): the first may name code to run.
 - **Its files are its own**: a new repository, fetched from the one it is of, then the working tree's changes and new files
   added on top, but for the ignored ones. Never a clone with links: the job could change the user's own objects through
   them, since it has the user's id. No remote's password goes with it.
@@ -898,9 +902,12 @@ only `--container <image>` for one run, or a job's `container:` in the settings,
   used), or is refused. One whose engine stops after that fails.
 - **Removed however it ends**: a run holds a lock on its container's folder, which the system lets go when the run ends,
   killed or not. Whoever finds one free (the next such job, or the agent, each minute) removes the container and the network
-  by the name in it, and nothing else. While the engine can't, the folder stays, to try again.
-- **Images**: one Towerline downloads is marked first, and deleted when its last job ends (decided 2026-12-21: disk over
-  time). One that was there has no mark, and stays.
+  by the name in it, and nothing else. While the engine can't, the folder stays whole, to try again. What can't be deleted
+  is said, and stops no other job.
+- **Images**: one Towerline downloads is marked, by its id, and deleted when its last job ends (decided 2026-12-21: disk
+  over time). One that was there, by that name or another, has no mark, and stays. So does one whose download was killed as
+  it ended: whose it is can't be told. One that asks for a volume in `/towerline` is refused: Docker would make root's
+  folders in the job's.
 - **The program inside** is this machine's own on Linux. A Mac downloads the Linux one of its release once, and checks it
   against the checksum its own program was built with. Run from its source, Towerline needs `TOWERLINE_LINUX`.
 - **Name servers on a Mac**: the job is given the Mac's own. The one Apple's networks have doesn't answer on every Mac

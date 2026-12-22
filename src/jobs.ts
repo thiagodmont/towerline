@@ -25,6 +25,7 @@ import {
   awayNotes,
   type Container,
   cloudTargetNames,
+  GITHUB,
   HERE,
   HERE_VAR,
   type JobRouting,
@@ -173,12 +174,12 @@ function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight" |
 }
 
 /**
- * The container a job runs in on the user's machines: `--container`'s image this once, else its settings'. None on a
- * machine another target gave it, which is its own already.
+ * The container a job runs in on the user's machines: `--container`'s image this once, else its settings'. The settings
+ * give it none on GitHub's machines (`towerline pulls` there says so), which are the job's own already.
  */
 function containerOf(options: Options, routing: JobRouting, sys: System): Container | undefined {
-  if (sys.env[HERE_VAR] && sys.env[HERE_VAR] !== LOCAL) return undefined;
-  return options.container === undefined ? routing.container : { ...routing.container, image: options.container };
+  if (options.container !== undefined) return { ...routing.container, image: options.container };
+  return sys.env[HERE_VAR] === GITHUB ? undefined : routing.container;
 }
 
 /** The system a job of the settings runs on here: a container's is Linux, whatever this machine's is. */
@@ -845,7 +846,8 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
         : {}),
     },
     routing,
-    { ...run.sys.env, ...routing.env, TOWERLINE: "1" },
+    // A container's steps have its `env` inside: out here it would change how Towerline makes it (`PATH`).
+    { ...run.sys.env, ...(container === undefined ? routing.env : {}), TOWERLINE: "1" },
     run,
     turn,
     stopped,

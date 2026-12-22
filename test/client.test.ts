@@ -46,10 +46,15 @@ async function stop(pid: number): Promise<void> {
 
 describe("how to start this program again", () => {
   it("is Bun with its script, or the compiled binary alone", () => {
-    expect(selfCommand("/repo/src/main.ts", "/bin/bun")).toEqual(["/bin/bun", "/repo/src/main.ts"]);
+    expect(selfCommand("/repo/src/main.ts", "/bin/bun")).toEqual([
+      "/bin/bun",
+      "--config=/dev/null",
+      "--no-env-file",
+      "/repo/src/main.ts",
+    ]);
     expect(selfCommand("/$bunfs/root/towerline", "/usr/local/bin/towerline")).toEqual(["/usr/local/bin/towerline"]);
     expect(selfCommand("B:/~BUN/root/towerline.exe", "C:\\towerline.exe")).toEqual(["C:\\towerline.exe"]);
-    expect(selfCommand()).toHaveLength(2);
+    expect(selfCommand().at(-1)).toBe(Bun.main);
   });
 
   it("is Homebrew's lasting link to the binary, not its version's folder, which an upgrade deletes", () => {

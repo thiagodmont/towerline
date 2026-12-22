@@ -1,5 +1,11 @@
 /** What a release is made of: its targets, the Homebrew formula that installs them, and its notes. */
 
+/**
+ * What keeps a binary apart from the folder it is run in: Bun would read its `bunfig.toml`, which may name code to run,
+ * and its `.env`, before Towerline's first line. A project's commit writes both.
+ */
+export const APART = ["--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv"];
+
 /** The platforms a release has a binary for, as Bun names them (`bun build --compile --target=bun-<target>`). */
 export const TARGETS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"] as const;
 export type Target = (typeof TARGETS)[number];

@@ -16,11 +16,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { totalmem } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { type Git, gitWith, lock } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { morePath, repoUrl } from "./codehost.ts";
-import { type Engine, type EngineSystem, engineHere } from "./engines.ts";
+import { type Engine, type EngineSystem, engineHere, type Image } from "./engines.ts";
 import { folder, paths } from "./paths.ts";
 import { linuxProgram } from "./program.ts";
 import { isStepsResult, type StepsResult } from "./remote.ts";
@@ -117,7 +117,11 @@ export async function contain(
     mkdirSync(bin, { mode: 0o700 });
     await program(sys, dir, join(bin, "towerline"), stopping.signal);
     chmodSync(join(bin, "towerline"), 0o755);
-    if (!stopping.signal.aborted) await own.images.hold(image, engine, sys, say, stopping.signal);
+    if (!stopping.signal.aborted) {
+      const volume = (await own.images.hold(image, engine, sys, say, stopping.signal))?.volumes.find(isOurs);
+      // Docker would make its folders in the job's as root, and this user couldn't delete them.
+      if (volume !== undefined) throw new Error(`its image has a volume in Towerline's own folder: ${volume}`);
+    }
     const size = sized(spec, sys.cores, memory);
     if (network !== false && !stopping.signal.aborted) await engine.addNetwork(name);
     if (stopping.signal.aborted) return stopped();
@@ -154,11 +158,15 @@ export async function contain(
     return FAILED;
   } finally {
     // Its signals are heard still: one that comes now stops nothing of this.
-    if (own !== undefined && !(await own.clear(engine))) {
-      say(`its container isn't removed yet: Towerline tries again (\`${own.name}\`)`);
-    }
+    const left = await own?.clear(engine);
+    if (left !== undefined) say(`${left}: Towerline tries again`);
     off();
   }
+}
+
+/** Whether a path in a container is where Towerline puts the job, its run or itself. */
+function isOurs(path: string): boolean {
+  return `${posix.resolve("/", path)}/`.startsWith("/towerline/");
 }
 
 /** The exit code of a job that was stopped, as a command stopped by SIGTERM has. */
@@ -237,11 +245,17 @@ async function checkOutInto(into: string, sys: System, say: (line: string) => vo
   const url = await git(["remote", "get-url", "origin"], from);
   if (url.code === 0) await said(git, ["remote", "add", "origin", repoUrl(url.out)], into);
   const branches = "+refs/remotes/origin/*:refs/remotes/origin/*";
+  // Where it came from is a path of this machine: git writes it in no file there.
+  const silent = ["-c", "core.logAllRefUpdates=false"];
   await said(
     git,
-    ["fetch", "-q", "--no-tags", "--update-shallow", "--end-of-options", from, "+HEAD:refs/towerline/job", branches],
+    [
+      ...[...silent, "fetch", "-q", "--no-tags", "--update-shallow", "--end-of-options", from],
+      ...["+HEAD:refs/towerline/job", branches],
+    ],
     into,
   );
+  rmSync(join(into, ".git", "FETCH_HEAD"), { force: true });
   await said(git, ["update-ref", "--no-deref", "HEAD", "refs/towerline/job"], into);
   await said(git, ["update-ref", "-d", "refs/towerline/job"], into);
   await said(git, ["read-tree", "HEAD"], into);
@@ -302,16 +316,20 @@ class Own {
     }
   }
 
-  /** Removes the container and all it had: whether it is gone. Its folder stays until then, for the next to try. */
-  async clear(engine: Engine): Promise<boolean> {
-    const kept = keptIn(this.folder);
+  /**
+   * Removes the container and all it had: what is left of it, or nothing. Its folder stays until then, for the next to
+   * try, whole while its container may still write in it. It never throws: what one job left stops no other.
+   */
+  async clear(engine: Engine): Promise<string | undefined> {
     try {
-      const gone = await engine.remove(this.name).catch(() => false);
-      for (const name of ["job", "run", "bin"]) removeTree(join(this.folder, name));
-      if (!gone) return false;
-      removeTree(this.folder);
+      if (!(await engine.remove(this.name).catch(() => false))) return `its container ${this.name} isn't removed yet`;
+      const kept = keptIn(this.folder);
+      rmSync(join(this.folder, "kept.json"), { force: true });
       if (kept !== undefined) await this.images.letGo(kept.image, engine);
-      return true;
+      removeTree(this.folder);
+      return undefined;
+    } catch (error) {
+      return `what it left in ${this.folder} isn't deleted yet (${(error as Error).message})`;
     } finally {
       this.held.close();
     }
@@ -327,9 +345,16 @@ function keptIn(at: string): Kept | undefined {
   }
 }
 
+/** What an image's file says: the id of what was downloaded, once it was. */
+interface Mark {
+  image: string;
+  id?: string;
+}
+
 /**
- * The images Towerline downloaded: each has a file here from before its download until it is deleted, once no job uses
- * it. One that was there already has none, and stays.
+ * The images Towerline downloaded: each has a file here (`Mark`) until it is deleted, once no job uses it. One that was
+ * there already, by this name or another, has none, and stays. So does one the user downloaded since: only the image
+ * whose id the file has is deleted.
  */
 class Images {
   readonly #all: string;
@@ -358,14 +383,22 @@ class Images {
     }
   }
 
-  /** Has an image there for a job, downloaded when it isn't. */
-  async hold(image: string, engine: Engine, sys: System, say: (line: string) => void, signal: AbortSignal) {
-    await this.#alone(
+  /** Has an image there for a job, downloaded when it isn't; nothing when the job was stopped as it waited. */
+  hold(
+    image: string,
+    engine: Engine,
+    sys: System,
+    say: (line: string) => void,
+    signal: AbortSignal,
+  ): Promise<Image | undefined> {
+    return this.#alone(
       image,
       async (mark) => {
-        if (await engine.hasImage(image)) return;
+        const there = await engine.image(image);
+        if (there !== undefined) return there;
         say(`downloading the image ${image}`);
-        writeWhole(mark, JSON.stringify({ image }));
+        const before = await engine.imageIds();
+        writeWhole(mark, JSON.stringify({ image } satisfies Mark));
         const quiet = openSync("/dev/null", "w");
         try {
           const child = sys.spawn(engine.pull(image), sys.env, sys.cwd, { stdout: quiet });
@@ -378,6 +411,11 @@ class Images {
         } finally {
           closeSync(quiet);
         }
+        const got = await engine.image(image);
+        if (got === undefined) throw new Error(`its image ${image} isn't there once downloaded`);
+        if (before.has(got.id)) rmSync(mark, { force: true });
+        else writeWhole(mark, JSON.stringify({ image, id: got.id } satisfies Mark));
+        return got;
       },
       signal,
     );
@@ -387,7 +425,8 @@ class Images {
   async letGo(image: string, engine: Engine): Promise<void> {
     await this.#alone(image, async (mark) => {
       if (!existsSync(mark) || idsIn(this.#all).some((id) => keptIn(join(this.#all, id))?.image === image)) return;
-      await engine.removeImage(image);
+      const { id } = JSON.parse(readFileSync(mark, "utf8")) as Mark;
+      if (id !== undefined && (await engine.image(image))?.id === id) await engine.removeImage(image);
       rmSync(mark, { force: true });
     });
   }

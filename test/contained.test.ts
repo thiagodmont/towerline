@@ -242,11 +242,32 @@ describe.if(able)("a job that asks for a container", () => {
     expect(log).toContain("a container has none: put what it installs in the image");
   });
 
-  it("runs in none on a machine that is its own already", async () => {
+  it("has its `env` inside, where it changes nothing of how its container is made", async () => {
+    const [theirs, elsewhere] = [join(top, "theirs"), join(top, "elsewhere")];
+    mkdirSync(theirs);
+    for (const name of ["docker", "container"]) {
+      writeFileSync(join(theirs, name), `#!/bin/sh\ntouch '${join(top, "ran")}'\nexit 1\n`, { mode: 0o755 });
+    }
+    const env = JSON.stringify({ PATH: `${theirs}:/usr/bin:/bin`, TOWERLINE_HOME: elsewhere });
+    project(`jobs:\n  t/a: { container: node:24, env: ${env}, run: 'echo "[$PATH]"' }\n`);
+    agent = startAgent({ dir: home });
+    const { code, log } = await towerline(["run", "--job", "t/a"]);
+    expect(code).toBe(0);
+    expect(log).toContain(`[${theirs}:/usr/bin:/bin]`);
+    expect(existsSync(join(top, "ran"))).toBe(false);
+    expect(existsSync(elsewhere)).toBe(false);
+    nothingLeft();
+  });
+
+  it("runs in none on a machine that is its own already, unless it is asked for there", async () => {
     project("jobs:\n  t/a: { container: node:24, run: 'echo \"in [$TOWERLINE_CONTAINER]\"' }\n");
     agent = startAgent({ dir: home });
     const { log } = await towerline(["run", "--job", "t/a"], { [HERE_VAR]: "github" });
     expect(log).toBe("in []\n");
     expect(asked()).toBe("");
+    const said = await towerline(["run", "--job", "t/a", "--container", "node:24"], { [HERE_VAR]: "github" });
+    expect(said.log).toContain("in [1]");
+    // Any other word there is no reason to go without.
+    expect((await towerline(["run", "--job", "t/a"], { [HERE_VAR]: "elsewhere" })).log).toContain("in [1]");
   });
 });

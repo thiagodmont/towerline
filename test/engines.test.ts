@@ -149,12 +149,21 @@ describe("a container", () => {
 
 describe("what an engine has", () => {
   it("is asked for, and made, by name", async () => {
+    const images: Record<string, string> = {
+      linux: JSON.stringify([{ Id: "sha256:aa", Config: { Volumes: { "/data": {} } } }]),
+      darwin: JSON.stringify([{ id: "sha256:aa", variants: [] }]),
+    };
     for (const platform of ["linux", "darwin"]) {
       const { asked, engine } = made(platform, (args) =>
-        args.endsWith("missing") ? { code: 1 } : args.endsWith("taken") ? { code: 1, err: "" } : undefined,
+        /missing$|taken$/.test(args)
+          ? { code: 1 }
+          : args.startsWith("image ")
+            ? { out: images[platform] as string }
+            : undefined,
       );
-      expect(await engine.hasImage("there")).toBe(true);
-      expect(await engine.hasImage("missing")).toBe(false);
+      const volumes = platform === "linux" ? ["/data"] : [];
+      expect(await engine.image("there")).toEqual({ id: "sha256:aa", volumes });
+      expect(await engine.image("missing")).toBeUndefined();
       expect(engine.pull("x").at(-1)).toBe("x");
       await engine.removeImage("x");
       await engine.addNetwork("n");
@@ -167,6 +176,18 @@ describe("what an engine has", () => {
         "network create --label dev.towerline=job taken",
       ]);
     }
+  });
+
+  it("is told from what the user has by its id, whatever its name", async () => {
+    const docker = made("linux", () => ({ out: "sha256:aa\nsha256:bb\n" }));
+    expect(await docker.engine.imageIds()).toContain("sha256:bb");
+    expect(docker.asked).toEqual(["image ls --all --quiet --no-trunc"]);
+    const apple = made("darwin", () => ({ out: '[{"id":"aa"},{"id":"bb"}]' }));
+    expect(await apple.engine.imageIds()).toEqual(new Set(["aa", "bb"]));
+    expect(apple.asked).toEqual(["image ls --format json"]);
+    // No volume at all, as Docker says it.
+    const none = made("linux", () => ({ out: '[{"Id":"sha256:aa","Config":{"Volumes":null}}]' }));
+    expect(await none.engine.image("x")).toEqual({ id: "sha256:aa", volumes: [] });
   });
 
   it("is gone only once neither the container nor its network is listed", async () => {

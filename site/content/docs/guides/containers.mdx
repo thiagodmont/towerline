@@ -54,7 +54,7 @@ jobs:
 | --- | --- |
 | The repository | A copy of its own: the commit, its history, and your uncommitted changes when you run it in your terminal. What it changes stays there. A submodule's folder is empty, and the job's output says so. |
 | Your home folder, keys, sign-ins and other projects | Not there |
-| Your environment variables | Not there. Those of `env:` in towerline.yml are. |
+| Your environment variables | Not there. Those of `env:` in towerline.yml are, and the [proxies](https://docs.docker.com/engine/cli/proxy/) you set for Docker's containers, if any. |
 | Docker itself | Not there |
 | `sudo` | Refused. The job isn't root on your machine and has no privileges. What it would install goes in the image. |
 | The network | Yes, so it can install packages. With `network: false`, none. |

@@ -27,7 +27,7 @@ import {
   sweep,
   sweepHere,
 } from "../src/container.ts";
-import type { Box, Engine } from "../src/engines.ts";
+import type { Box, Engine, Image } from "../src/engines.ts";
 import { paths } from "../src/paths.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 
@@ -69,16 +69,23 @@ class FakeEngine implements Engine {
   readonly has = { images: new Set<string>(), networks: new Set<string>(), containers: new Set<string>() };
   readonly boxes: Box[] = [];
   readonly pulled: string[] = [];
+  /** The ids of images, but for those whose id is their name's. */
+  readonly ids: Record<string, string> = {};
+  volumes: string[] = [];
   why: string | undefined;
   removes = true;
   constructor(readonly script: (box: Box) => string = passes) {}
   unavailable = async () => this.why;
-  hasImage = async (image: string) => this.has.images.has(image);
+  readonly #id = (image: string) => this.ids[image] ?? `sha256:${image}`;
+  image = async (name: string): Promise<Image | undefined> =>
+    this.has.images.has(name) ? { id: this.#id(name), volumes: this.volumes } : undefined;
+  imageIds = async () => new Set([...this.has.images].map(this.#id));
   pull(image: string): string[] {
     this.pulled.push(image);
     if (image === "missing") return ["sh", "-c", "exit 1"];
-    this.has.images.add(image);
-    return image === "slow" ? ["sleep", "30"] : ["sh", "-c", "sleep 0.05; echo quiet"];
+    if (image === "slow") return ["sleep", "30"];
+    if (image !== "nowhere") this.has.images.add(image);
+    return ["sh", "-c", "sleep 0.05; echo quiet"];
   }
   removeImage = async (image: string) => void this.has.images.delete(image);
   addNetwork = async (name: string) => void this.has.networks.add(name);
@@ -194,6 +201,7 @@ describe("a job in a container", () => {
     const head = git("rev-parse", "HEAD");
     const before = git("count-objects");
     let shared = "";
+    let telling: string[] = [];
     const engine = new FakeEngine((box) => {
       const job = seen(box, "job");
       const objects = readdirSync(join(job, ".git", "objects"), { recursive: true }) as string[];
@@ -201,6 +209,10 @@ describe("a job in a container", () => {
         .map((name) => statSync(join(job, ".git", "objects", name)))
         .filter((s) => s.isFile() && s.nlink > 1)
         .join();
+      telling = (readdirSync(join(job, ".git"), { recursive: true }) as string[]).filter((name) => {
+        const path = join(job, ".git", name);
+        return statSync(path).isFile() && readFileSync(path, "utf8").includes(repo);
+      });
       return `cd ${quoted(job)}; ls; cat a.txt; git rev-parse HEAD; git branch -r; git remote -v; git status --short;
         ls .git/objects/info; ${passes(box)}`;
     });
@@ -225,6 +237,8 @@ describe("a job in a container", () => {
     expect(out).not.toContain("alternates");
     // A file with two names would be the repository's own, there for the job to change.
     expect(shared).toBe("");
+    // Nor is it told where that one is.
+    expect(telling).toEqual([]);
     expect(git("count-objects")).toBe(before);
     expect(git("status", "--short")).toBe("M a.txt\n D gone.txt\n?? new.txt");
   });
@@ -382,6 +396,46 @@ describe("the images Towerline downloaded", () => {
     expect(engine.pulled).toEqual(["node:24"]);
   });
 
+  it("stay when the user has them, by another name or since", async () => {
+    const engine = new FakeEngine();
+    // The same image, under a name of the user's own: Docker would delete it with its last name.
+    engine.has.images.add("mine");
+    engine.ids.mine = "sha256:same";
+    engine.ids["node:24"] = "sha256:same";
+    await start(engine).ended;
+    expect([...engine.has.images]).toEqual(["mine", "node:24"]);
+
+    // Another of that name, which the user downloaded as the job ran.
+    const newer = new FakeEngine((box) => {
+      newer.ids["node:24"] = "sha256:newer";
+      return passes(box);
+    });
+    await start(newer).ended;
+    expect([...newer.has.images]).toEqual(["node:24"]);
+    // Neither is taken for Towerline's later.
+    for (const e of [engine, newer]) {
+      await start(e).ended;
+      expect(e.has.images.has("node:24")).toBe(true);
+      expect(e.pulled).toHaveLength(1);
+    }
+  });
+
+  it("must be there once downloaded, with no volume where the job is", async () => {
+    const engine = new FakeEngine();
+    const { code, err } = await start(engine, { container: { image: "nowhere" } }).ended;
+    expect([code, engine.boxes.length]).toEqual([125, 0]);
+    expect(err).toContain("its image nowhere isn't there once downloaded");
+    for (const volume of ["/towerline/job/a", "//towerline/./run", "/x/../towerline"]) {
+      engine.volumes = ["/data", volume];
+      const run = await start(engine).ended;
+      expect([run.code, engine.boxes.length]).toEqual([125, 0]);
+      expect(run.err).toContain(`its image has a volume in Towerline's own folder: ${volume}`);
+    }
+    engine.volumes = ["/data", "/towerlines"];
+    expect((await start(engine).ended).code).toBe(0);
+    expect(engine.has.images.size).toBe(0);
+  });
+
   it("aren't waited for by a job that was stopped", async () => {
     const engine = new FakeEngine();
     const first = start(engine, { container: { image: "slow" } });
@@ -411,18 +465,18 @@ describe("what killed runs left", () => {
     utimesSync(at, then, then);
     return at;
   }
-  const image = () => {
+  const image = (id?: string) => {
     const images = join(paths(home).containers, "images");
     mkdirSync(images, { recursive: true });
     const name = new Bun.CryptoHasher("sha256").update("node:24").digest("hex").slice(0, 16);
-    writeFileSync(join(images, `${name}.json`), "{}");
+    writeFileSync(join(images, `${name}.json`), JSON.stringify({ image: "node:24", id }));
   };
 
   it("is removed, with its folder and its image, but not a run's that goes on", async () => {
     const engine = new FakeEngine();
     engine.has.images.add("node:24");
     engine.has.containers.add("towerline-00000000000000aa").add("towerline-00000000000000bb");
-    image();
+    image("sha256:node:24");
     const mine = killed("00000000000000aa");
     const running = lock(join(killed("00000000000000bb", { kept: '{"image":"other"}' }), "lock"));
     // One being made has no lock yet; one from long ago never will.
@@ -436,13 +490,47 @@ describe("what killed runs left", () => {
     running?.close();
   });
 
-  it("is kept to be tried again while the engine can't remove it, without the job's files", async () => {
+  it("isn't its image when it was killed as that came: the user may have downloaded it since", async () => {
+    const engine = new FakeEngine();
+    engine.has.images.add("node:24");
+    image();
+    killed("00000000000000aa");
+    await sweep(home, engine);
+    expect(left()).toEqual([]);
+    expect(engine.has.images.size).toBe(1);
+  });
+
+  it("stops no other job when it can't be deleted", async () => {
+    const engine = new FakeEngine();
+    engine.has.images.add("node:24");
+    image("sha256:node:24");
+    killed("00000000000000aa");
+    engine.removeImage = async () => {
+      throw new Error("not now");
+    };
+    const { code, err } = await start(engine, { container: { image: "node:24" } }).ended;
+    expect(code).toBe(0);
+    expect(err).toContain("isn't deleted yet (not now): Towerline tries again");
+    expect(left()).toHaveLength(2);
+    engine.removeImage = async () => {};
+    await sweep(home, engine);
+    expect(left()).toEqual([]);
+  });
+
+  it("is kept whole to be tried again while the engine can't remove its container", async () => {
     const engine = new FakeEngine();
     engine.removes = false;
     const { err } = await start(engine).ended;
-    expect(err).toContain("its container isn't removed yet");
+    expect(err).toContain("isn't removed yet: Towerline tries again");
     const [id] = left();
-    expect(readdirSync(join(paths(home).containers, id as string)).sort()).toEqual(["kept.json", "lock"]);
+    // A container that is still there may write in them.
+    expect(readdirSync(join(paths(home).containers, id as string)).sort()).toEqual([
+      "bin",
+      "job",
+      "kept.json",
+      "lock",
+      "run",
+    ]);
     expect(engine.has.images.size).toBe(1);
     engine.remove = async () => {
       throw new Error("gone away");

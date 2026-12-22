@@ -21,12 +21,21 @@ export interface Box {
   command: readonly [string, ...string[]];
 }
 
+/** An image an engine has: what tells it from any other, and the folders it asks to be volumes. */
+export interface Image {
+  id: string;
+  volumes: string[];
+}
+
 export interface Engine {
   /** What it is called, in a sentence. */
   readonly called: string;
   /** Why it can't run a container now, or nothing when it can. */
   unavailable(): Promise<string | undefined>;
-  hasImage(image: string): Promise<boolean>;
+  /** An image by its name, or nothing when it isn't there. */
+  image(name: string): Promise<Image | undefined>;
+  /** The ids of all it has, whatever their names. */
+  imageIds(): Promise<Set<string>>;
   /** The command that downloads an image. */
   pull(image: string): string[];
   /** Deletes an image: one that another container uses stays. */
@@ -83,6 +92,12 @@ async function done(sys: EngineSystem, command: readonly string[]): Promise<stri
   return out;
 }
 
+/** What a command says in JSON, or nothing when it failed. */
+async function json(sys: EngineSystem, command: readonly string[]): Promise<unknown> {
+  const { code, out } = await sys.exec(command);
+  return code === 0 ? JSON.parse(out) : undefined;
+}
+
 function lastLine(text: string): string {
   return text.trim().split("\n").at(-1) ?? "";
 }
@@ -128,6 +143,12 @@ function ownUser(sys: EngineSystem): string {
   return `${sys.uid}:${process.getgid?.() ?? sys.uid}`;
 }
 
+/** What Docker says of an image, of what is read here. */
+interface DockerImage {
+  Id: string;
+  Config?: { Volumes?: Record<string, unknown> | null };
+}
+
 function docker(program: string, sys: EngineSystem, answerMs: number): Engine {
   const info = [program, "info", "--format", "{{json .SecurityOptions}}"];
   return {
@@ -140,8 +161,13 @@ function docker(program: string, sys: EngineSystem, answerMs: number): Engine {
       if (sys.uid === 0) return "Towerline runs as root here: a job would be root on this machine's files too";
       return undefined;
     },
-    async hasImage(image) {
-      return (await sys.exec([program, "image", "inspect", image])).code === 0;
+    async image(name) {
+      const said = (await json(sys, [program, "image", "inspect", name])) as DockerImage[] | undefined;
+      return said?.[0] && { id: said[0].Id, volumes: Object.keys(said[0].Config?.Volumes ?? {}) };
+    },
+    async imageIds() {
+      const out = await done(sys, [program, "image", "ls", "--all", "--quiet", "--no-trunc"]);
+      return new Set(out.split("\n").map((line) => line.trim()));
     },
     pull: (image) => [program, "pull", "--quiet", image],
     async removeImage(image) {
@@ -190,8 +216,14 @@ function apple(program: string, sys: EngineSystem, answerMs: number, resolvers?:
       if (sys.uid === 0) return "Towerline runs as root here: a job would be root on this machine's files too";
       return undefined;
     },
-    async hasImage(image) {
-      return (await sys.exec([program, "image", "inspect", image])).code === 0;
+    async image(name) {
+      const said = (await json(sys, [program, "image", "inspect", name])) as { id: string }[] | undefined;
+      // It makes no volume an image asks for.
+      return said?.[0] && { id: said[0].id, volumes: [] };
+    },
+    async imageIds() {
+      const all = JSON.parse(await done(sys, [program, "image", "ls", "--format", "json"])) as { id: string }[];
+      return new Set(all.map(({ id }) => id));
     },
     pull: (image) => [program, "image", "pull", "--progress", "none", image],
     async removeImage(image) {

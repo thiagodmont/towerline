@@ -21,7 +21,8 @@ export function helperPath(
   real: (path: string) => string = realpathSync,
 ): string | undefined {
   if (sys.env.TOWERLINE_MENUBAR) return sys.env.TOWERLINE_MENUBAR;
-  const [program, main] = sys.self as [string, string?];
+  const program = sys.self[0] as string;
+  const main = sys.self.length > 1 ? sys.self.at(-1) : undefined;
   let places: string[];
   if (main === undefined) {
     let bin: string;

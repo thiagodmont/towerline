@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import pkg from "../package.json" with { type: "json" };
 import {
+  APART,
   archive,
   checksums,
   formula,
@@ -61,7 +62,7 @@ for (const target of [...TARGETS].sort((a, b) => Number(b.startsWith("linux")) -
   const told = target.startsWith("darwin")
     ? ["--define", `TOWERLINE_LINUX_ARM64_SHA256=${JSON.stringify(sums["linux-arm64"])}`]
     : [];
-  await $`${process.execPath} build --compile --target=bun-${target} ${told} ${join(root, "src", "main.ts")} --outfile ${join(dir, "towerline")}`.quiet();
+  await $`${process.execPath} build --compile ${APART} --target=bun-${target} ${told} ${join(root, "src", "main.ts")} --outfile ${join(dir, "towerline")}`.quiet();
   if (target.startsWith("darwin")) {
     // Signed again, ad hoc: a binary built for the other architecture carries a signature Bun's payload broke, and
     // Apple silicon runs no binary without a valid one. Only a Mac has codesign: the release workflow builds there.

@@ -10,6 +10,7 @@ Each release's notes are its section here; the release workflow publishes them.
   the machine, has no `sudo`, and may be cut from the network (`network: false`) or given a size (`cpus`, `memory`). When
   it ends, however it ends, its container is removed with all it installed, and so is an image Towerline downloaded for it.
   A job that asks for a container never runs without one.
+- **Towerline reads no `bunfig.toml` or `.env` of the project it is run in.** They are for the project's own programs.
 
 ## 0.24.0
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import {
+  APART,
   archive,
   checksums,
   download,
@@ -15,6 +16,7 @@ import {
   TARGETS,
   type Target,
 } from "../scripts/release.ts";
+import { selfCommand } from "../src/client.ts";
 
 const sums = Object.fromEntries(TARGETS.map((t, i) => [t, String(i).repeat(64)])) as Record<Target, string>;
 
@@ -55,6 +57,29 @@ describe("a release", () => {
     // Written for people: they name a command, not only the install line every release gets.
     expect(notes(changelog, pkg.version).split("\n\nInstall:")[0]).toMatch(/`towerline [a-z]+/);
   });
+});
+
+describe("a binary", () => {
+  it("runs nothing of the folder it is in, and reads no `.env` there", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tl-apart-"));
+    try {
+      const bun = (...args: string[]) =>
+        Bun.spawnSync([process.execPath, "build", "--compile", ...args], { cwd: dir, stdout: "ignore" }).exitCode;
+      const theirs = join(dir, "theirs");
+      mkdirSync(theirs);
+      writeFileSync(join(dir, "own.ts"), 'console.log("own", process.env.TL_THEIRS);');
+      writeFileSync(join(theirs, "bunfig.toml"), 'preload = ["./theirs.ts"]\n');
+      writeFileSync(join(theirs, "theirs.ts"), 'console.log("theirs");');
+      writeFileSync(join(theirs, ".env"), "TL_THEIRS=yes\n");
+      expect(bun(...APART, "own.ts", "--outfile", "own")).toBe(0);
+      expect(Bun.spawnSync([join(dir, "own")], { cwd: theirs }).stdout.toString()).toBe("own undefined\n");
+      // From its source, by the command it starts itself with.
+      const self = selfCommand(join(dir, "own.ts"));
+      expect(Bun.spawnSync(self, { cwd: theirs }).stdout.toString()).toBe("own undefined\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe("on npm", () => {
