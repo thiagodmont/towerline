@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.24.0
+
+A new machine finds yours by its name on Tailscale, from any network.
 
 - **Join by name from anywhere on Tailscale.** `towerline machines add` prints this machine's name on Tailscale too, and
   `towerline join <that name>` finds it from any network, also on a phone, whose system doesn't know Tailscale's names. The
