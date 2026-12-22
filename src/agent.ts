@@ -91,6 +91,8 @@ export interface AgentOptions {
   network?: {
     name?: string;
     addresses?: () => Promise<string[]>;
+    /** What Tailscale calls it (`tailscaleName`). */
+    onTailscale?: (own: string) => Promise<string | undefined>;
     /** Which network it is on (`gatewayOf`). */
     gateway?: () => Promise<string | undefined>;
     holdMs?: number;

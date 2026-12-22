@@ -972,8 +972,8 @@ answers do (decided by the user on 2026-12-21: the new machine's number is typed
    machine ask by name, and the router be found by it. Without a terminal, with `--may-push`, once the command ends (5
    seconds after it is last heard), or its code is over, the paths are ones there aren't. One wait at a time: the last
    add asked for takes it, and the one before says it ended.
-2. The new machine asks its network which router has that name, or the system for an address when no one answers. It
-   takes the certificate it is shown, tells that router its name and system, and gives a random part **sealed** (its hash). The router answers with
+2. The new machine asks its network which router has that name; when no one answers, Tailscale (below); then the system
+   for an address. It takes the certificate it is shown, tells that router its name and system, and gives a random part **sealed** (its hash). The router answers with
    its own random part, and only then does the machine open its seal.
 3. Both make a number of six digits: a hash of the certificate as each saw it, all that the machine asked with, and both
    random parts. With another machine in between, there are two certificates, so two numbers. The seal keeps either end from choosing
@@ -988,6 +988,16 @@ answers do (decided by the user on 2026-12-21: the new machine's number is typed
 
 - **One machine asks at a time, for 2 minutes, and 3 in all** for one `machines add`, however each ends: one that starts
   again until its number is another's has 3 chances in a million. A stranger can use them up; the code still works.
+- **From another network, by its name on Tailscale** (TOW-42). `machines add` says that name too when this machine
+  listens there, which may be another than Towerline's. It is asked of Tailscale's own name server (`100.100.100.100`,
+  on every machine that runs it), with no `tailscale` command and no sign-in: a phone's Debian uses another server,
+  which doesn't know these names (tried). Only a machine on Tailscale asks (one with an address in the same range from
+  its provider isn't), and only an answer in Tailscale's range is taken. It is asked before the system, whose answer may
+  be a café's. A hint all the same, as on the network: the number says whether it is the router. The name may have its
+  owner's in it, so the router says it on that screen alone, and in no log, status or code.
+- **Tailscale's word on who calls isn't used** (decided by the user on 2026-12-21). In the place of a key it would be
+  weaker: whoever gets into that account would be sent the code. Beside it, it adds little, needs the `tailscale` command,
+  and says nothing of those that connect at home. Tailscale's own access rules say who may reach the port (the docs have one).
 - **To be found by its name, the router listens for a question on every network** (UDP, on its port), since a system gives
   a broadcast to no other socket. It is there only while it waits, answers only a machine on the network of its own home
   address, only for its name, and only with its port, and it closes when `listen` changes. (Tried: an Android phone finds a Mac so, and not by multicast.)

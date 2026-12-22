@@ -277,7 +277,7 @@ describe("the dashboard's server", () => {
     const said = async (res: Response) => [res.status, await res.text()] as const;
     beforeEach(() => {
       calls = [];
-      joining = { name: null, open: true, until: historyAt + 600_000 };
+      joining = { name: null, open: true, until: historyAt + 600_000, byName: "mac" };
     });
 
     it("are changed with its key, from its own page alone, and never given the permission to push", async () => {
@@ -394,6 +394,21 @@ describe("the dashboard's server", () => {
       expect(waiting).toContain("towerline join mac</code>");
       expect(waiting).toContain("for 10 min 0 s more");
       expect(waiting).toContain(">Close</a>");
+      expect(waiting).not.toContain("over Tailscale, from anywhere");
+      joining = { ...joining, overTailscale: "mac-mini:7434" };
+      const both = await page(`join=${ID}`);
+      expect(both).toContain("Or, on the same network, with no code:</b> <code>towerline join mac</code>");
+      expect(both).toContain(
+        "Or, over Tailscale, from anywhere, with no code:</b> <code>towerline join mac-mini:7434</code>",
+      );
+      // One that listens on Tailscale alone has no name on a network, and one name may be both.
+      const { byName: _, ...far } = joining;
+      joining = far;
+      expect(await page(`join=${ID}`)).not.toContain("on the same network");
+      joining = { ...far, byName: "Mac-mini:7434" };
+      const one = await page(`join=${ID}`);
+      expect(one).toContain("Or, on the same network, or over Tailscale from anywhere, with no code:</b>");
+      expect(one.match(/towerline join /g)).toHaveLength(1);
       // What it may run comes first: every project until it is chosen, and as it was.
       expect(waiting.indexOf("What may it run?")).toBeLessThan(waiting.indexOf("join-code"));
       expect(waiting).toContain('value="all" checked>');
