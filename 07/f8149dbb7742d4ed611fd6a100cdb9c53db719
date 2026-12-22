@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_519ada39cdb45e::t_a443b465153e8b 5,7,14-18
+package.json
+  s_519ada39cdb45e::t_1c326c127d884b 3
+site/PRODUCT.md
+  s_519ada39cdb45e::t_1b9edae4f1c182 64
+site/content/docs/add-to-your-project.mdx
+  s_519ada39cdb45e::t_56274db5740d0e 177
+site/content/docs/guides/menu-bar-and-dashboard.mdx
+  s_519ada39cdb45e::t_a844e4167a58f9 41
+site/content/docs/guides/slots-and-locks.mdx
+  s_519ada39cdb45e::t_b289576cc0f18c 44
+site/content/docs/guides/watched-branches.mdx
+  s_519ada39cdb45e::t_88f97c6a23cc01 80
+site/content/docs/index.mdx
+  s_519ada39cdb45e::t_a3fa0d1f3720e8 45
+site/content/docs/quickstart.mdx
+  s_519ada39cdb45e::t_fc8d6523eabb36 29-30,55
+site/content/docs/reference/towerline-yml.mdx
+  s_519ada39cdb45e::t_cd4af26a3fc062 128,132
+site/content/docs/targets/machine.mdx
+  s_519ada39cdb45e::t_89d26aaee93d09 88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "07f8149dbb7742d4ed611fd6a100cdb9c53db719",
+  "prompts": {},
+  "sessions": {
+    "s_519ada39cdb45e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c8b2bbfd-03b0-479b-b5ea-31f37d3ece3d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
