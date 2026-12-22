@@ -377,7 +377,8 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
           .join("") +
         `slots: ${slotsFrom(info)}\n` +
         targetsText(info, sys.env) +
-        `containers: ${(await noContainers(sys)) ?? "yes, for the jobs that ask for one"}\n` +
+        // A runner's agent says what it told its router: its `PATH` isn't this shell's.
+        `containers: ${(info.containers === undefined ? await noContainers(sys) : info.containers.why) ?? "yes, for the jobs that ask for one"}\n` +
         `socket: ${socket}\n`,
     );
     const version = versionText(info);

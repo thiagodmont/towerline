@@ -663,9 +663,9 @@ describe("a job that asks for a container", () => {
     expect(of(able).fits(job(["macos", "linux"], { command: true }))).toBe(true);
     for (const labels of [["macos-latest"], ["ubuntu-latest", "x64"]]) expect(of(able).fits(job(labels))).toBe(false);
     expect(of(not).fits(job(["ubuntu-latest"]))).toBe(false);
-    expect(of(not).refuses(job(["ubuntu-latest"]))).toBe(
-      "none of them can make the container it needs (ubuntu-latest)",
-    );
+    expect(of(not).refuses(job(["ubuntu-latest"]))).toBe("none of them can make the container it needs");
+    // One that can, for another processor: its engine isn't what is missing.
+    expect(of(able, not).refuses(job(["linux", "x64"]))).toBe("none of them runs linux, x64 in a container");
     expect(of(not, able).refuses(job(["ubuntu-latest"]))).toBeUndefined();
     // And one with none goes by the machine's own system, as ever.
     const { container: _, ...plain } = job(["ubuntu-latest"]).steps as Steps;
@@ -875,8 +875,8 @@ describe("two machines", () => {
     const of = repository(
       [
         'echo "said=$TOWERLINE_TARGET$TOWERLINE_CONTAINER" >> "$GITHUB_OUTPUT"; echo "[$MY_SECRET]"',
-        // Where its commit came from is a path of that machine.
-        'echo "told [$(grep -rl job.bundle .git)]"',
+        // Where its commit came from is a path of that machine, and git's log names its user.
+        'echo "told [$(grep -rl job.bundle .git; ls .git | grep logs)]"',
       ].join("\n"),
     );
     const { steps, ...rest } = request(of);
@@ -886,8 +886,17 @@ describe("two machines", () => {
     expect(able()).toBe(false);
     // It can't now: refused, and nothing ran there.
     await expect(post("mac", "/v1/jobs", asks)).rejects.toThrow("none of them can make the container it needs");
+    // Its status there says what it told its router, whatever engine the shell that asks would find.
+    const status = async () => {
+      let out = "";
+      const sys = { ...realSystem(), env: { ...env, PATH: "/nowhere", TOWERLINE_HOME: home("phone") } };
+      await cli(["agent", "status"], { out: (text) => (out += text), err: () => {} }, sys);
+      return /^containers: .*$/m.exec(out)?.[0];
+    };
+    expect(await status()).toBe("containers: Docker doesn't run");
     why = undefined;
     await until("it to say it can", able);
+    expect(await status()).toBe("containers: yes, for the jobs that ask for one");
     const { ended, log } = queued(mac, asks);
     expect(await ended).toMatchObject({
       job: { state: "passed", exitCode: 0 },

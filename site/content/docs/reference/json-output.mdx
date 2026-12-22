@@ -943,7 +943,7 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `socket` | string | The agent's socket path. |
 | `launchd` | boolean | Whether the launchd service is installed (macOS). |
 | `service` | string or `null` | The service that is installed: `launchd`, `systemd`, or `null` with none. Since 0.18.0. |
-| `agent` | object or `null` | The agent: `api`, `version`, `pid`, `startedAt`, `role`, `slots`, `slotsFrom`, `targetsFrom`, `targets`, `running`, `queued`, `launchd`, `service`, `leaving`, `listen`, `router`. |
+| `agent` | object or `null` | The agent: `api`, `version`, `pid`, `startedAt`, `role`, `slots`, `slotsFrom`, `targetsFrom`, `targets`, `running`, `queued`, `launchd`, `service`, `leaving`, `listen`, `router`, `containers`. |
 | `agent.role` | object | What the machine is: `router` and `runner`, as in `config --json`. Since 0.17.0. |
 | `agent.service` | string or `null` | The service that started this agent: `launchd`, `systemd`, or `null` when a run or you did. Since 0.18.0. |
 | `agent.slotsFrom` | string | Where the slot count came from: config.json's path, `default`, or `option`. |
@@ -951,6 +951,7 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `agent.targets[]` | array | Each target: `name`, `slots` (of `local`; of `machine`, since 0.20.0, the most one of them has), `systems`, `containers` (`true` when one of `machine`'s can run a job in a container, since 0.25.0), `room` (how many it runs at once), `key` (`variable`, `set`), and `unavailable` (why it can't run jobs now) when it can't. |
 | `agent.listen` | object | When it listens for other machines: its `address` (several with commas, since 0.22.0), and `why` it can't now. When it can't at some of them only, `except` has each one's `address` and `why` (since 0.22.0). Since 0.18.0. |
 | `agent.router` | object | When it runs a router's jobs: its `address` and `name`, whether it is `connected`, and `why` not. `at` is where it is connected, when that is another of its addresses (since 0.22.0). Since 0.18.0. |
+| `agent.containers` | object | When it runs a router's jobs: empty when it can run one in a container, or `why` it can't. Since 0.25.0. |
 | `agent.leaving` | object or `null` | When it is leaving: `why` (`upgrade` or `asked`) and, for an upgrade, `version`. |
 
 </Accordion>

@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { Event } from "./api.ts";
+import { NO_LOG } from "./checkout.ts";
 import { agentEnv } from "./client.ts";
 import { morePath } from "./codehost.ts";
 import { type ContainSpec, removeTree } from "./container.ts";
@@ -254,13 +255,13 @@ export class Worker {
     const setUp: string[][] = [
       ["init", "-q", work],
       ["-C", work, "remote", "add", "origin", job.repo],
-      ["-C", work, "-c", "core.logAllRefUpdates=false", "fetch", "-q", bundle, "refs/*:refs/*"],
+      ["-C", work, "fetch", "-q", bundle, "refs/*:refs/*"],
       ["-C", work, "update-ref", "-d", `refs/towerline/job/${job.id}`],
       ["-C", work, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", job.commit],
     ];
     for (const args of setUp) {
       if (signal.aborted) return over();
-      const code = await this.#spawn(run, ["git", ...args], folder, here);
+      const code = await this.#spawn(run, ["git", ...NO_LOG, ...args], folder, here);
       // What git said is in the log.
       if (code !== 0 && !signal.aborted) throw new Error(`couldn't check out its commit: git ended with ${code}`);
     }

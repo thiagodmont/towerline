@@ -235,9 +235,11 @@ export class MachineTarget implements Target, RunnersWork {
     const known = this.#options.machines().filter((m) => m.system !== null);
     if (known.length === 0) return undefined;
     const able = known.filter((m) => runs(m, job));
-    if (able.length === 0 && job.steps?.container !== undefined)
-      return `none of them can make the container it needs (${runsOn.join(", ")})`;
-    if (able.length === 0) return `none of them runs ${runsOn.join(", ")}`;
+    if (able.length === 0) {
+      const contained = job.steps?.container !== undefined;
+      if (contained && !known.some((m) => m.containers === true)) return "none of them can make the container it needs";
+      return `none of them runs ${runsOn.join(", ")}${contained ? " in a container" : ""}`;
+    }
     if (able.some((m) => mayRun(m.projects, job.repo))) return undefined;
     return noneMayRun(job.repo as string, able.length === known.length ? "" : runsOn.join(", "));
   }

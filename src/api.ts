@@ -50,6 +50,8 @@ export interface AgentInfo {
   /** Where it listens for other machines, and its router: each only when its settings have it (since 0.18.0). */
   listen?: NetworkStatus["listen"];
   router?: NetworkStatus["router"];
+  /** Whether it can make containers for its router's jobs, or `why` not: a runner's alone, once it looked (since 0.25.0). */
+  containers?: { why?: string };
 }
 
 /**

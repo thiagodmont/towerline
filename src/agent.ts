@@ -315,7 +315,7 @@ export function startAgent({
     let leaving: (Leaving & Left) | undefined;
     let stopping = false;
     // Whether it can make a container for a job of its router's, as it says with each ask.
-    let containers = false;
+    let containers: { why?: string } | undefined;
     let lookAtContainers: (() => void) | undefined;
     // The other machines: those that run its jobs, or the router it runs jobs for.
     const network: Network = new Network({
@@ -327,7 +327,7 @@ export function startAgent({
           slots: queue.local.slots,
           used: running.reduce((used, job) => used + job.weight, 0),
           running: running.filter(({ repo }) => may(repo)).map(({ project, name }) => ({ project, name })),
-          ...(containers ? { containers } : {}),
+          ...(containers !== undefined && containers.why === undefined ? { containers: true } : {}),
         });
       },
       say,
@@ -431,6 +431,7 @@ export function startAgent({
         startedAt,
         role: roleOf(queue.local.slots, routed),
         ...network.status(),
+        ...(routed === undefined || containers === undefined ? {} : { containers }),
         slots: queue.local.slots,
         slotsFrom,
         ...(targetsFrom === undefined ? {} : { targetsFrom }),
@@ -596,11 +597,10 @@ export function startAgent({
     const sweepNow = () => {
       const look = async () => {
         if (routed !== undefined) {
-          const can = (await canContain(env)) === undefined;
-          if (can !== containers) {
-            containers = can;
-            network.changed();
-          }
+          const why = await canContain(env);
+          const could = containers !== undefined && containers.why === undefined;
+          containers = why === undefined ? {} : { why };
+          if (could !== (why === undefined)) network.changed();
         }
         await sweepContainers(dir, env);
       };

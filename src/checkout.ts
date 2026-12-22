@@ -40,6 +40,9 @@ export function withoutGitEnv(env: Readonly<Record<string, string | undefined>>)
   );
 }
 
+/** Git's options to keep no log of what it does to a job's repository: it would say who this machine's user is. */
+export const NO_LOG = ["-c", "core.logAllRefUpdates=false"];
+
 /** How git went: its exit code, and what it wrote. Stopped (SIGTERM) once `signal` is aborted, when one is given. */
 export type Git = (
   args: readonly string[],

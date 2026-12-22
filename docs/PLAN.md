@@ -891,7 +891,8 @@ only `--container <image>` for one run, or a job's `container:` in the settings,
   binaries do unless they are built not to (`APART`): the first may name code to run.
 - **Its files are its own**: a new repository, fetched from the one it is of, then the working tree's changes and new files
   added on top, but for the ignored ones. Never a clone with links: the job could change the user's own objects through
-  them, since it has the user's id. No remote's password goes with it.
+  them, since it has the user's id. No remote's password goes with it, nor the original's path or git's own log, which
+  names the machine's user.
 - **No privilege**: the user's own id, no capability, no new privilege (Docker), a limit on processes, CPU and memory, a
   network of its own or none. Rootless, Docker's root is the user, and any other id couldn't write in the job's folder:
   the job is root there, with no capability. As root, Towerline makes none: the job would be root on its files here.
