@@ -21,6 +21,7 @@ import {
   contain,
   hasContainers,
   noContainers,
+  notOurs,
   removeTree,
   resultOf,
   sized,
@@ -562,6 +563,27 @@ describe("what killed runs left", () => {
     expect(engine.has.images.size).toBe(0);
   });
 
+  it("is set aside, and said once with how to delete it, when another user has some of it", async () => {
+    // As a container's root would: a folder in the job's that this user can't delete.
+    const theirs = { tidy: (path: string) => (path.endsWith("/job") ? false : (removeTree(path), true)) };
+    const engine = new FakeEngine();
+    const { code, err } = await start(engine, {}, theirs).ended;
+    expect(code).toBe(0);
+    const [aside] = readdirSync(paths(home).containers).filter((name) => name.endsWith(".left"));
+    expect(err).toContain(`\`sudo rm -r '${join(paths(home).containers, aside as string)}'\` does`);
+    expect(err).not.toContain("tries again");
+    // Its image is gone all the same, and no one tries it again.
+    expect(engine.has.images.size).toBe(0);
+    expect(hasContainers(home)).toBe(false);
+    expect((await start(engine).ended).err).not.toContain("sudo");
+    // A killed run's, found by an agent or the next job.
+    killed("00000000000000aa");
+    const said: string[] = [];
+    await sweep(home, engine, (line) => said.push(line), theirs.tidy);
+    expect(said).toEqual([expect.stringMatching(/^a job that ended before: .* `sudo rm -r '.*00aa\.left'` does$/)]);
+    expect(hasContainers(home)).toBe(false);
+  });
+
   it("is kept whole to be tried again while the engine can't remove its container", async () => {
     const engine = new FakeEngine();
     engine.removes = false;
@@ -663,6 +685,14 @@ describe("a result the job wrote", () => {
 });
 
 describe("a job's folder", () => {
+  it("is this user's alone, or not", () => {
+    mkdirSync(join(top, "own", "in"), { recursive: true });
+    // A link is the user's own, whatever it leads to.
+    symlinkSync("/", join(top, "own", "in", "root"));
+    expect(notOurs(join(top, "own"))).toBe(false);
+    expect(notOurs("/usr")).toBe(true);
+  });
+
   it("is deleted though the job made it read-only, and never what a link in it leads to", () => {
     const outside = join(top, "outside");
     mkdirSync(outside);
