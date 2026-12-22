@@ -2,10 +2,13 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Git, gitWith, type Repository, repositories, withoutGitEnv } from "./checkout.ts";
 import { repoUrl } from "./codehost.ts";
 import { paths } from "./paths.ts";
-import { commitFiles, readSettings } from "./settings.ts";
+import { commitFiles, isPattern, readSettings, watchedBy } from "./settings.ts";
 
-/** How often the agent asks the code host for the watched branches' heads: a merge is checked within a few minutes. */
-export const WATCH_MS = 120_000;
+/** How often the agent asks the code host for the watched branches' heads: a push's jobs start within a minute. */
+export const WATCH_MS = 30_000;
+
+/** What `watched.json` keeps for a pattern (`<root>\n<pattern>`): the branches it found first are kept, later ones new. */
+const WATCHED = "watched";
 
 /** How long the run that queues a watched branch's set may take to say it queued it. */
 const START_MS = 60_000;
@@ -42,7 +45,9 @@ export interface WatcherOptions {
  * branches its settings watch (`watch:`) are asked after on its `origin`. A new head no job here ran (a merge on the
  * code host, a push from elsewhere) runs the set the head's own settings name for it, as the pre-push hook's run
  * would: `towerline run --detach --report --replace --set …` for that commit. The first head seen of a branch is only
- * kept: the agent checks what changes once it watches, not what was there before.
+ * kept: the agent checks what changes once it watches, not what was there before. So it is for the branches a pattern
+ * (`*`) finds at first; one that appears later is new, and its first head runs, which is how CI starts for every push
+ * with no hook.
  */
 export class Watcher {
   readonly #dir: string;
@@ -51,7 +56,7 @@ export class Watcher {
   readonly #env: Readonly<Record<string, string | undefined>>;
   readonly #say: (line: string) => void;
   readonly #git: Git;
-  readonly #start: (command: readonly string[], cwd: string) => Promise<Ran>;
+  readonly #command: (command: readonly string[], cwd: string) => Promise<Ran>;
   #passing = false;
   /** The settings errors said already, by repository: each is said once, not on every look. */
   readonly #said = new Map<string, string>();
@@ -63,7 +68,7 @@ export class Watcher {
     this.#env = options.env ?? process.env;
     this.#say = options.say;
     this.#git = options.git ?? gitWith(this.#env);
-    this.#start = options.start ?? ((command, cwd) => startCommand(command, cwd, this.#env));
+    this.#command = options.start ?? ((command, cwd) => startCommand(command, cwd, this.#env));
   }
 
   /** One look at every watched branch; nothing when the last look hasn't ended. What fails is said, not thrown. */
@@ -107,9 +112,18 @@ export class Watcher {
     // The repository as its settings name it (not what `insteadOf` makes of it): its jobs' and statuses'.
     const configured = (await this.#git(["config", "--get", "remote.origin.url"], root)).out;
     const repo = configured === "" ? undefined : repoUrl(configured);
-    for (const branch of Object.keys(settings.watch)) {
+    const watch = settings.watch;
+    const patterns = Object.keys(watch).filter((name) => isPattern(name) && watch[name] !== false);
+    const named = Object.keys(watch).filter((name) => !isPattern(name) && watch[name] !== false);
+    const heads = await this.#heads(root, patterns.length > 0 ? ["*"] : named);
+    if (heads === undefined || heads.size === 0) return;
+    if (patterns.length > 0) this.#begin(repository, { watch, patterns, heads }, seen);
+    // The branches with a name of their own first: a commit both `main` and a new branch are at is `main`'s, whose
+    // set may do more.
+    const others = [...heads.keys()].filter((b) => !Object.hasOwn(watch, b) && watchedBy(watch, b)?.set);
+    for (const branch of [...named, ...others]) {
       const key = `${root}\n${branch}`;
-      const head = await this.#head(root, branch);
+      const head = heads.get(branch);
       if (head === undefined || seen[key] === head) continue;
       const keep = () => {
         seen[key] = head;
@@ -117,9 +131,16 @@ export class Watcher {
       };
       const at = `${project} ${branch} at ${head.slice(0, 12)}`;
       if (seen[key] === undefined) {
-        keep();
-        this.#say(`watching ${project} ${branch} from ${head.slice(0, 12)}`);
-        continue;
+        if (Object.hasOwn(watch, branch)) {
+          keep();
+          this.#say(`watching ${project} ${branch} from ${head.slice(0, 12)}`);
+          continue;
+        }
+        // A new branch with no commit of its own yet: made where another is.
+        if (Object.entries(seen).some(([k, at]) => at === head && k.startsWith(`${root}\n`))) {
+          keep();
+          continue;
+        }
       }
       if (repo !== undefined && this.#ranCommit(head, repo)) {
         keep();
@@ -137,13 +158,13 @@ export class Watcher {
         continue;
       }
       const own = readSettings(root, files);
-      const set = typeof own === "string" || !Object.hasOwn(own.watch ?? {}, branch) ? undefined : own.watch?.[branch];
-      if (set === undefined) {
+      const set = typeof own === "string" ? undefined : watchedBy(own.watch ?? {}, branch)?.set;
+      if (set === undefined || set === false) {
         keep();
         this.#say(`${at}: not run: ${typeof own === "string" ? own : "its settings don't watch it"}`);
         continue;
       }
-      const ran = await this.#start(
+      const ran = await this.#command(
         [
           ...this.#self,
           "run",
@@ -174,21 +195,73 @@ export class Watcher {
     }
   }
 
-  /** The branch's head on `origin`, or nothing when it can't be known now (no such branch, no network). */
-  async #head(root: string, branch: string): Promise<string | undefined> {
-    const ref = `refs/heads/${branch}`;
-    const listed = await this.#git(["ls-remote", "origin", ref], root);
+  /**
+   * The patterns' branches: when one is first watched, those it matches now are kept, not run. A branch that is gone is
+   * forgotten: made again, it is new.
+   */
+  #begin(
+    { project, root }: Repository,
+    {
+      watch,
+      patterns,
+      heads,
+    }: { watch: Record<string, string | false>; patterns: string[]; heads: Map<string, string> },
+    seen: Record<string, string>,
+  ): void {
+    let changed = false;
+    for (const key of Object.keys(seen)) {
+      if (!key.startsWith(`${root}\n`)) continue;
+      const name = key.slice(root.length + 1);
+      if (isPattern(name) || Object.hasOwn(watch, name) || heads.has(name)) continue;
+      delete seen[key];
+      changed = true;
+    }
+    for (const pattern of patterns) {
+      if (seen[`${root}\n${pattern}`] !== undefined) continue;
+      let there = 0;
+      for (const [branch, head] of heads) {
+        if (watchedBy(watch, branch)?.name !== pattern) continue;
+        there++;
+        seen[`${root}\n${branch}`] ??= head;
+      }
+      seen[`${root}\n${pattern}`] = WATCHED;
+      changed = true;
+      this.#say(`watching ${project} ${pattern}: new commits from now on (${there} there already)`);
+    }
+    // Where the branches not watched are: once one is, it waits for its next commit too.
+    for (const [branch, head] of heads) {
+      const key = `${root}\n${branch}`;
+      if (watchedBy(watch, branch)?.set || seen[key] === head) continue;
+      seen[key] = head;
+      changed = true;
+    }
+    if (changed) writeSeen(this.#file, seen);
+  }
+
+  /**
+   * The heads on `origin` of these branches (`*`: all of them), or nothing when they can't be known now (no network).
+   * Branches only (`refs/heads`): what a fork's pull request brings (`refs/pull`) never runs here.
+   */
+  async #heads(root: string, branches: readonly string[]): Promise<Map<string, string> | undefined> {
+    if (branches.length === 0) return undefined;
+    const listed = await this.#git(["ls-remote", "origin", ...branches.map((b) => `${HEADS}${b}`)], root);
     if (listed.code !== 0) return undefined;
-    // That ref alone: git lists every ref that ends with it too (a branch `x/refs/heads/main`), and one may come first.
-    const head = listed.out
-      .split("\n")
-      .map((line) => line.split("\t"))
-      .find(([, name]) => name === ref)?.[0];
-    return head !== undefined && /^[0-9a-f]{40,64}$/.test(head) ? head : undefined;
+    const heads = new Map<string, string>();
+    for (const line of listed.out.split("\n")) {
+      const [head = "", ref = ""] = line.split("\t");
+      // Those refs alone: git lists every ref that ends with one too (a branch `x/refs/heads/main`).
+      if (!ref.startsWith(HEADS) || !/^[0-9a-f]{40,64}$/.test(head)) continue;
+      const branch = ref.slice(HEADS.length);
+      if (branches.includes("*") || branches.includes(branch)) heads.set(branch, head);
+    }
+    return heads;
   }
 }
 
-/** The heads seen of each watched branch (`<root>\n<branch>`), or none when the file isn't there or can't be read. */
+/** Where a repository's branches are among its refs. */
+const HEADS = "refs/heads/";
+
+/** The heads seen of each watched branch (`<root>\n<branch>`), and the patterns watched, or none when the file isn't there or can't be read. */
 export function readSeen(file: string): Record<string, string> {
   try {
     const said = JSON.parse(readFileSync(file, "utf8")) as unknown;

@@ -16,7 +16,7 @@ import { checkoutsOf, gitWith, lease, REPOSITORY_FILE, repositories } from "../s
 import { PullRequests } from "../src/codehost.ts";
 import { changeConfig } from "../src/config.ts";
 import { paths } from "../src/paths.ts";
-import { readSettings, SETTINGS_FILE } from "../src/settings.ts";
+import { readSettings, SETTINGS_FILE, watchedBy } from "../src/settings.ts";
 import { type Ran, readSeen, Watcher } from "../src/watch.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -123,6 +123,38 @@ describe("watch: in the settings", () => {
     expect(Object.hasOwn((readSettings(root) as { watch: object }).watch, "__proto__")).toBe(true);
     write(`${sets}watch:\n  main: constructor\n`);
     expect(readSettings(root)).toContain("`watch: main`: names a set of `sets:` (`p`)");
+  });
+
+  it("takes patterns with one *, and false for what isn't watched", () => {
+    const sets = "jobs:\n  a/b: { run: x }\nsets:\n  p: [a/b]\n";
+    write(`${sets}watch:\n  main: p\n  "*": p\n  "dependabot/*": false\n  gh-pages: false\n`);
+    expect(readSettings(root)).toMatchObject({
+      watch: { main: "p", "*": "p", "dependabot/*": false, "gh-pages": false },
+    });
+    write(`${sets}watch:\n  "**": p\n`);
+    expect(readSettings(root)).toContain("`watch: **`: a pattern has one `*`");
+    for (const bad of ["-*", "a//*", "*.lock", "*/"]) {
+      write(`${sets}watch:\n  ${JSON.stringify(bad)}: p\n`);
+      expect(readSettings(root)).toContain("not a branch's name");
+    }
+    write(`${sets}watch:\n  "*": true\n`);
+    expect(readSettings(root)).toContain("names a set of `sets:` (`p`), or is `false` (not watched)");
+  });
+
+  it("finds a branch by its name, then by the pattern that says the most of it", () => {
+    const watch = { "*": "all", "release/*": "release", "*/x": "ends", "release/1": false as const, "a*a": "both" };
+    const name = (branch: string) => watchedBy(watch, branch)?.name;
+    expect(name("fix")).toBe("*");
+    expect(name("feat/deep/one")).toBe("*");
+    expect(name("release/2")).toBe("release/*");
+    expect(name("release/x")).toBe("release/*");
+    expect(name("feat/x")).toBe("*/x");
+    expect(watchedBy(watch, "release/1")).toEqual({ name: "release/1", set: false });
+    // The `*` stands for any characters, none too, but the two ends don't share one.
+    expect(name("aa")).toBe("a*a");
+    expect(name("a")).toBe("*");
+    expect(watchedBy({ main: "p" }, "fix")).toBeUndefined();
+    expect(watchedBy({ "x*": "p" }, "constructor")).toBeUndefined();
   });
 
   it("says what is wrong", () => {
@@ -384,6 +416,142 @@ describe("the watched branches", () => {
     gitless = false;
     await w.pass();
     expect(starts).toBe(1);
+  });
+});
+
+describe("the branches a pattern matches", () => {
+  const PATTERNS = SETTINGS.replace("main: pre-push", 'main: pre-push\n  "*": pre-push\n  "bot/*": false');
+
+  /** A commit of its own on `branch`, pushed from elsewhere: its id. */
+  async function branch(name: string, files: Record<string, string> = {}): Promise<string> {
+    await run(elsewhere, "checkout", "-q", "-B", name, "main");
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(elsewhere, file), text);
+    await run(elsewhere, "add", "-A");
+    await run(elsewhere, "commit", "-q", "--allow-empty", "-m", name);
+    await run(elsewhere, "push", "-q", "-f", "origin", `HEAD:refs/heads/${name}`);
+    return run(elsewhere, "rev-parse", "HEAD");
+  }
+
+  /** Watches with these patterns, and says which branch at which commit was run. */
+  async function watching() {
+    known();
+    await push(root, { [SETTINGS_FILE]: PATTERNS });
+    await run(elsewhere, "fetch", "-q", "origin");
+    await run(elsewhere, "checkout", "-q", "-B", "main", "origin/main");
+    const started: string[] = [];
+    const asked: string[][] = [];
+    const after = (command: readonly string[], flag: string) => command[command.indexOf(flag) + 1];
+    let code = 0;
+    const { w, said } = watcher(
+      async (command) => {
+        if (code === 0) started.push(`${after(command, "--branch")} ${after(command, "--commit")}`);
+        return { code, out: "j\n", err: "" };
+      },
+      new Set(),
+      async (args, cwd) => {
+        if (args[0] === "ls-remote") asked.push([...args]);
+        return git(args, cwd);
+      },
+    );
+    return { w, said, started, asked, fail: (with_: number) => (code = with_) };
+  }
+
+  it("run for each new commit, a new branch's first too, but not for those there already", async () => {
+    await branch("old");
+    const { w, said, started, asked } = await watching();
+    await w.pass();
+    expect(started).toEqual([]);
+    expect(said).toContain("watching web *: new commits from now on (1 there already)");
+    // One question for all of them.
+    expect(asked).toEqual([["ls-remote", "origin", "refs/heads/*"]]);
+
+    const fresh = await branch("feat/deep/new");
+    const moved = await branch("old", { "o.txt": "o" });
+    await w.pass();
+    expect(started.sort()).toEqual([`feat/deep/new ${fresh}`, `old ${moved}`]);
+    await w.pass();
+    expect(started).toHaveLength(2);
+  });
+
+  it("leave out those set to false, and what isn't a branch of the repository (a fork's pull request)", async () => {
+    const { w, started } = await watching();
+    await w.pass();
+    const commit = await branch("bot/bump");
+    await run(elsewhere, "push", "-q", "origin", `${commit}:refs/pull/1/head`);
+    await w.pass();
+    expect(started).toEqual([]);
+    // Nor when only the branch's own settings leave it out.
+    await branch("quiet", { [SETTINGS_FILE]: SETTINGS });
+    await w.pass();
+    expect(started).toEqual([]);
+  });
+
+  it("run nothing for a new branch until it has a commit of its own, and main's commit as main's", async () => {
+    const { w, started } = await watching();
+    await w.pass();
+    await run(elsewhere, "push", "-q", "origin", "main:refs/heads/empty");
+    await w.pass();
+    expect(started).toEqual([]);
+    // A merge, and a branch made at it before the next look: `a` is listed before `main`.
+    await run(elsewhere, "checkout", "-q", "main");
+    const merged = await push(elsewhere, { "m.txt": "m" });
+    await run(elsewhere, "push", "-q", "origin", "main:refs/heads/a");
+    await w.pass();
+    expect(started).toEqual([`main ${merged}`]);
+    const own = await branch("empty");
+    await w.pass();
+    expect(started.at(-1)).toBe(`empty ${own}`);
+  });
+
+  it("wait for their next commit when they were left out until now", async () => {
+    const { w, started } = await watching();
+    await w.pass();
+    const there = await branch("bot/bump");
+    await w.pass();
+    expect(readSeen(paths(home).watched)[`${root}\nbot/bump`]).toBe(there);
+    // The settings of the branches too: what a commit runs is its own to say.
+    const all = PATTERNS.replace('  "bot/*": false', "");
+    await run(elsewhere, "checkout", "-q", "main");
+    const merged = await push(elsewhere, { [SETTINGS_FILE]: all });
+    writeFileSync(join(root, SETTINGS_FILE), all);
+    await w.pass();
+    expect(started).toEqual([`main ${merged}`]);
+    const next = await branch("bot/bump", { "b.txt": "b" });
+    await w.pass();
+    expect(started.at(-1)).toBe(`bot/bump ${next}`);
+  });
+
+  it("try a new branch again when its set couldn't be queued", async () => {
+    const { w, started, fail } = await watching();
+    await w.pass();
+    const fresh = await branch("new");
+    fail(3);
+    await w.pass();
+    fail(0);
+    await w.pass();
+    expect(started).toEqual([`new ${fresh}`]);
+  });
+
+  it("are forgotten once deleted, and new when made again; none is when nothing could be listed", async () => {
+    const { w, started } = await watching();
+    await branch("gone");
+    await w.pass();
+    const key = `${root}\ngone`;
+    expect(readSeen(paths(home).watched)).toHaveProperty([key]);
+    await run(root, "remote", "set-url", "origin", join(dir, "nowhere"));
+    await w.pass();
+    await run(dir, "init", "-q", "--bare", join(dir, "empty.git"));
+    await run(root, "remote", "set-url", "origin", join(dir, "empty.git"));
+    await w.pass();
+    expect(readSeen(paths(home).watched)).toHaveProperty([key]);
+    await run(root, "remote", "set-url", "origin", origin);
+    await run(elsewhere, "push", "-q", "origin", ":gone");
+    await w.pass();
+    expect(readSeen(paths(home).watched)).not.toHaveProperty([key]);
+    expect(readSeen(paths(home).watched)).toHaveProperty([`${root}\nmain`]);
+    const again = await branch("gone", { "again.txt": "x" });
+    await w.pass();
+    expect(started).toEqual([`gone ${again}`]);
   });
 });
 

@@ -167,12 +167,14 @@ ci/check        runs elsewhere · on github
 
 [Targets and routing](/docs/targets) says what each target needs.
 
-A merge happens on the code host, where no hook sees it. `watch:` (since 0.11.0) has the agent check a branch every 2 minutes and run a set for a new commit there:
+A merge happens on the code host, where no hook sees it. `watch:` (since 0.11.0) has the agent check a branch every 30 seconds and run a set for a new commit there:
 
 ```yaml title=".towerline/towerline.yml"
 watch:
   main: pre-push
 ```
+
+To have every push checked this way, from any machine and with no hook, add `"*": pre-push` (since 0.23.1).
 
 [Watched branches](/docs/guides/watched-branches) says which repositories are watched and when.
 

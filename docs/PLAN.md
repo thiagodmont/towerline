@@ -375,13 +375,20 @@ set a new commit there runs:
 ```yaml
 watch:
   main: pre-push # a new commit on origin's main: the set pre-push, for it
+  "*": pre-push # one on any other branch (TOW-53)
+  "dependabot/*": false # but not on these
 ```
+
+- **Patterns: CI with no hook** (TOW-53). A `*` in a name stands for any characters, `/` too, as in git's refspecs, once
+  per name. A branch is watched as its own name says, else as the pattern with the most other characters does. With `"*"`
+  every push starts its jobs, whichever machine or tool made it, as a hosted CI does, and a project needs no pre-push
+  hook. `false` leaves branches out: a bot's are in the repository itself, and its updates would run here.
 
 - **Which repositories.** Those the agent's background runs have checkouts of: making one says the repository's
   folder and the project beside it (`checkouts/<project>-<hash>/repository.json`). Which of their branches: what the
   working tree's settings watch.
-- **How it knows.** Every 2 minutes, and as it starts, it asks the repository's `origin` for each branch's head
-  (`git ls-remote`), with the user's own git access: any code host. What it can't ask (no network) is asked again on
+- **How it knows.** Every 30 seconds, and as it starts, it asks the repository's `origin` for the branches' heads (one
+  `git ls-remote`), with the user's own git access: any code host. What it can't ask (no network) is asked again on
   the next look.
 - **What runs.** A head it hasn't seen whose commit no job here ran (a push from this machine queued its own): its
   commit is fetched (by its id: `origin/<branch>` and `FETCH_HEAD` don't move), and the set its own settings name for
@@ -394,12 +401,17 @@ watch:
 - **The first head seen** is kept, not run: the agent checks what changes once it watches, not what was there before
   (a restart, too, starts from what it kept: `watched.json` in Towerline's folder). A head it couldn't queue (no
   agent to take it, a fetch that failed) is tried again on the next look.
+- **A new branch** a pattern matches runs from its first head. Those there when the pattern is first watched are kept, as
+  above, and so is one with no commit of its own (it is where another branch was seen) until it has one. A branch that is
+  gone is forgotten: made again, it is new. One left out (`false`, or no pattern's) that comes to be watched waits for
+  its next commit. A pattern taken out and put back goes on from where it was: what was pushed meanwhile runs.
 - **The agent's environment.** A watched head's jobs get what the agent was started with (`HOME`, `PATH`, the
   locale), not a shell's or a hook's: what they need besides goes in their settings (`env:`), as on any target.
 - **While an agent runs.** It is the agent's: a machine asleep or without one checks nothing, and catches up with the
   newest head when it is back. Every machine that watches a branch runs it: a team watches from one.
-- **Only the repository's own branches**: a watched branch's commits run here, with this machine's access, as the
-  team's own pushes do.
+- **Only the repository's own branches** (`refs/heads`), never a fork's pull request: a watched branch's commits run here,
+  with this machine's access, as the team's own pushes do. With `"*"`, whoever can push to the repository can run code
+  on this machine.
 
 ## Locks
 
