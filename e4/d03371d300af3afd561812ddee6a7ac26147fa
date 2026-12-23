@@ -1,0 +1,452 @@
+.agents/skills/modern-web-guidance/SKILL.md
+  h_5539fd3470b479 1-83
+.agents/skills/modern-web-guidance/guides/accessibility/accessibility.md
+  h_5539fd3470b479 1-585
+.agents/skills/modern-web-guidance/guides/accessibility/accessible-error-announcement.md
+  h_5539fd3470b479 1-302
+.agents/skills/modern-web-guidance/guides/accessibility/accessible-generated-content.md
+  h_5539fd3470b479 1-41
+.agents/skills/modern-web-guidance/guides/accessibility/respect-os-text-scale.md
+  h_5539fd3470b479 1-127
+.agents/skills/modern-web-guidance/guides/built-in-ai/language-detection.md
+  h_5539fd3470b479 1-114
+.agents/skills/modern-web-guidance/guides/built-in-ai/language-model.md
+  h_5539fd3470b479 1-424
+.agents/skills/modern-web-guidance/guides/built-in-ai/prompt-api.md
+  h_5539fd3470b479 1-424
+.agents/skills/modern-web-guidance/guides/built-in-ai/summarizer.md
+  h_5539fd3470b479 1-180
+.agents/skills/modern-web-guidance/guides/built-in-ai/translator.md
+  h_5539fd3470b479 1-218
+.agents/skills/modern-web-guidance/guides/css/animate-to-intrinsic-sizes.md
+  h_5539fd3470b479 1-134
+.agents/skills/modern-web-guidance/guides/css/atrule-support-conditionals.md
+  h_5539fd3470b479 1-146
+.agents/skills/modern-web-guidance/guides/css/calculate-with-intrinsic-sizes.md
+  h_5539fd3470b479 1-209
+.agents/skills/modern-web-guidance/guides/css/child-state-based-styling.md
+  h_5539fd3470b479 1-103
+.agents/skills/modern-web-guidance/guides/css/content-based-styling.md
+  h_5539fd3470b479 1-120
+.agents/skills/modern-web-guidance/guides/css/css-layout.md
+  h_5539fd3470b479 1-321
+.agents/skills/modern-web-guidance/guides/css/css.md
+  h_5539fd3470b479 1-251
+.agents/skills/modern-web-guidance/guides/css/design-token-reactivity.md
+  h_5539fd3470b479 1-176
+.agents/skills/modern-web-guidance/guides/css/dynamic-sibling-styling.md
+  h_5539fd3470b479 1-97
+.agents/skills/modern-web-guidance/guides/css/fluid-scaling.md
+  h_5539fd3470b479 1-82
+.agents/skills/modern-web-guidance/guides/css/individual-transform-properties.md
+  h_5539fd3470b479 1-94
+.agents/skills/modern-web-guidance/guides/css/overflow-clipping-control.md
+  h_5539fd3470b479 1-181
+.agents/skills/modern-web-guidance/guides/css/reduce-style-repetition.md
+  h_5539fd3470b479 1-87
+.agents/skills/modern-web-guidance/guides/css/responsive-design.md
+  h_5539fd3470b479 1-16
+.agents/skills/modern-web-guidance/guides/css/selector-atrule-combinations.md
+  h_5539fd3470b479 1-150
+.agents/skills/modern-web-guidance/guides/css/size-aware-styling.md
+  h_5539fd3470b479 1-106
+.agents/skills/modern-web-guidance/guides/css/style-parent-with-has.md
+  h_5539fd3470b479 1-345
+.agents/skills/modern-web-guidance/guides/css/usage-aware-component-variations.md
+  h_5539fd3470b479 1-108
+.agents/skills/modern-web-guidance/guides/forms/animated-select-picker.md
+  h_5539fd3470b479 1-185
+.agents/skills/modern-web-guidance/guides/forms/autofill-address-form.md
+  h_5539fd3470b479 1-86
+.agents/skills/modern-web-guidance/guides/forms/autofill-highlight-inputs.md
+  h_5539fd3470b479 1-63
+.agents/skills/modern-web-guidance/guides/forms/autofill-payment-form.md
+  h_5539fd3470b479 1-142
+.agents/skills/modern-web-guidance/guides/forms/autofill-sign-in-form.md
+  h_5539fd3470b479 1-145
+.agents/skills/modern-web-guidance/guides/forms/autofill-sign-up-form.md
+  h_5539fd3470b479 1-155
+.agents/skills/modern-web-guidance/guides/forms/brand-consistent-forms.md
+  h_5539fd3470b479 1-255
+.agents/skills/modern-web-guidance/guides/forms/branded-select-styling.md
+  h_5539fd3470b479 1-115
+.agents/skills/modern-web-guidance/guides/forms/custom-select-picker-layouts.md
+  h_5539fd3470b479 1-165
+.agents/skills/modern-web-guidance/guides/forms/form-fields-automatically-fit-contents.md
+  h_5539fd3470b479 1-122
+.agents/skills/modern-web-guidance/guides/forms/forms.md
+  h_5539fd3470b479 1-415
+.agents/skills/modern-web-guidance/guides/forms/ime-safe-enter-submit.md
+  h_5539fd3470b479 1-115
+.agents/skills/modern-web-guidance/guides/forms/rating.md
+  h_5539fd3470b479 1-260
+.agents/skills/modern-web-guidance/guides/forms/required-field-feedback.md
+  h_5539fd3470b479 1-317
+.agents/skills/modern-web-guidance/guides/forms/rich-media-picker.md
+  h_5539fd3470b479 1-184
+.agents/skills/modern-web-guidance/guides/forms/select-menu-interaction.md
+  h_5539fd3470b479 1-310
+.agents/skills/modern-web-guidance/guides/forms/slider.md
+  h_5539fd3470b479 1-184
+.agents/skills/modern-web-guidance/guides/forms/sms-otp-form.md
+  h_5539fd3470b479 1-208
+.agents/skills/modern-web-guidance/guides/forms/switch.md
+  h_5539fd3470b479 1-60
+.agents/skills/modern-web-guidance/guides/forms/validate-input-after-interaction.md
+  h_5539fd3470b479 1-406
+.agents/skills/modern-web-guidance/guides/html/accessible-web-components.md
+  h_5539fd3470b479 1-61
+.agents/skills/modern-web-guidance/guides/html/custom-elements.md
+  h_5539fd3470b479 1-132
+.agents/skills/modern-web-guidance/guides/html/form-associated-custom-elements.md
+  h_5539fd3470b479 1-83
+.agents/skills/modern-web-guidance/guides/html/html.md
+  h_5539fd3470b479 1-428
+.agents/skills/modern-web-guidance/guides/html/prerendering-custom-elements.md
+  h_5539fd3470b479 1-64
+.agents/skills/modern-web-guidance/guides/html/shadow-dom.md
+  h_5539fd3470b479 1-79
+.agents/skills/modern-web-guidance/guides/html/styling-web-components.md
+  h_5539fd3470b479 1-130
+.agents/skills/modern-web-guidance/guides/html/web-components.md
+  h_5539fd3470b479 1-50
+.agents/skills/modern-web-guidance/guides/js/calculate-event-differentials.md
+  h_5539fd3470b479 1-117
+.agents/skills/modern-web-guidance/guides/js/capture-location-agnostic-data.md
+  h_5539fd3470b479 1-149
+.agents/skills/modern-web-guidance/guides/js/coordinate-global-events.md
+  h_5539fd3470b479 1-80
+.agents/skills/modern-web-guidance/guides/js/js.md
+  h_5539fd3470b479 1-394
+.agents/skills/modern-web-guidance/guides/js/sort-high-precision-timestamps.md
+  h_5539fd3470b479 1-92
+.agents/skills/modern-web-guidance/guides/js/support-global-calendar-systems.md
+  h_5539fd3470b479 1-103
+.agents/skills/modern-web-guidance/guides/performance/batch-analytics-events.md
+  h_5539fd3470b479 1-154
+.agents/skills/modern-web-guidance/guides/performance/break-up-long-tasks.md
+  h_5539fd3470b479 1-64
+.agents/skills/modern-web-guidance/guides/performance/calculate-total-foreground-time.md
+  h_5539fd3470b479 1-69
+.agents/skills/modern-web-guidance/guides/performance/conditional-async-dependencies.md
+  h_5539fd3470b479 1-74
+.agents/skills/modern-web-guidance/guides/performance/custom-ml-model-inference.md
+  h_5539fd3470b479 1-342
+.agents/skills/modern-web-guidance/guides/performance/data-parallel-computation.md
+  h_5539fd3470b479 1-337
+.agents/skills/modern-web-guidance/guides/performance/defer-rendering-heavy-content.md
+  h_5539fd3470b479 1-106
+.agents/skills/modern-web-guidance/guides/performance/defer-work-until-scroll-ends.md
+  h_5539fd3470b479 1-78
+.agents/skills/modern-web-guidance/guides/performance/deliver-optimized-decorative-images.md
+  h_5539fd3470b479 1-51
+.agents/skills/modern-web-guidance/guides/performance/deprioritize-background-fetches.md
+  h_5539fd3470b479 1-37
+.agents/skills/modern-web-guidance/guides/performance/detect-initial-visibility-state.md
+  h_5539fd3470b479 1-101
+.agents/skills/modern-web-guidance/guides/performance/efficient-background-processing.md
+  h_5539fd3470b479 1-119
+.agents/skills/modern-web-guidance/guides/performance/faster-spa-view-transitions.md
+  h_5539fd3470b479 1-82
+.agents/skills/modern-web-guidance/guides/performance/flicker-free-client-side-ab-testing.md
+  h_5539fd3470b479 1-168
+.agents/skills/modern-web-guidance/guides/performance/full-session-analytics.md
+  h_5539fd3470b479 1-135
+.agents/skills/modern-web-guidance/guides/performance/identify-heavy-scripts.md
+  h_5539fd3470b479 1-69
+.agents/skills/modern-web-guidance/guides/performance/identify-inp-causes.md
+  h_5539fd3470b479 1-105
+.agents/skills/modern-web-guidance/guides/performance/improve-next-page-load-performance.md
+  h_5539fd3470b479 1-124
+.agents/skills/modern-web-guidance/guides/performance/interaction-paint-timing.md
+  h_5539fd3470b479 1-200
+.agents/skills/modern-web-guidance/guides/performance/interactions-in-complex-layouts.md
+  h_5539fd3470b479 1-78
+.agents/skills/modern-web-guidance/guides/performance/large-scene-rendering.md
+  h_5539fd3470b479 1-350
+.agents/skills/modern-web-guidance/guides/performance/lazy-load-video-and-audio.md
+  h_5539fd3470b479 1-194
+.agents/skills/modern-web-guidance/guides/performance/optimize-image-priority.md
+  h_5539fd3470b479 1-73
+.agents/skills/modern-web-guidance/guides/performance/optimize-preload-priority.md
+  h_5539fd3470b479 1-41
+.agents/skills/modern-web-guidance/guides/performance/optimize-script-priority.md
+  h_5539fd3470b479 1-38
+.agents/skills/modern-web-guidance/guides/performance/out-of-order-html-streaming.md
+  h_5539fd3470b479 1-212
+.agents/skills/modern-web-guidance/guides/performance/performance.md
+  h_5539fd3470b479 1-384
+.agents/skills/modern-web-guidance/guides/performance/resolution-optimized-pseudo-elements.md
+  h_5539fd3470b479 1-49
+.agents/skills/modern-web-guidance/guides/performance/schedule-tasks-by-priority.md
+  h_5539fd3470b479 1-71
+.agents/skills/modern-web-guidance/guides/privacy/privacy.md
+  h_5539fd3470b479 1-251
+.agents/skills/modern-web-guidance/guides/pwa/install-web-app.md
+  h_5539fd3470b479 1-408
+.agents/skills/modern-web-guidance/guides/pwa/migrate-web-app-origin.md
+  h_5539fd3470b479 1-96
+.agents/skills/modern-web-guidance/guides/security/client-side-encryption.md
+  h_5539fd3470b479 1-348
+.agents/skills/modern-web-guidance/guides/security/digital-signatures.md
+  h_5539fd3470b479 1-243
+.agents/skills/modern-web-guidance/guides/security/local-network-access.md
+  h_5539fd3470b479 1-192
+.agents/skills/modern-web-guidance/guides/security/passkey-authentication.md
+  h_5539fd3470b479 1-223
+.agents/skills/modern-web-guidance/guides/security/passkey-conditional-create.md
+  h_5539fd3470b479 1-139
+.agents/skills/modern-web-guidance/guides/security/passkey-management.md
+  h_5539fd3470b479 1-310
+.agents/skills/modern-web-guidance/guides/security/passkey-reauthentication.md
+  h_5539fd3470b479 1-142
+.agents/skills/modern-web-guidance/guides/security/passkey-registration.md
+  h_5539fd3470b479 1-200
+.agents/skills/modern-web-guidance/guides/security/passkeys.md
+  h_5539fd3470b479 1-42
+.agents/skills/modern-web-guidance/guides/security/quick-sign-ins.md
+  h_5539fd3470b479 1-248
+.agents/skills/modern-web-guidance/guides/security/restrict-outbound-connections.md
+  h_5539fd3470b479 1-169
+.agents/skills/modern-web-guidance/guides/security/sanitize-untrusted-html.md
+  h_5539fd3470b479 1-122
+.agents/skills/modern-web-guidance/guides/security/secure-external-subresources.md
+  h_5539fd3470b479 1-202
+.agents/skills/modern-web-guidance/guides/security/security.md
+  h_5539fd3470b479 1-432
+.agents/skills/modern-web-guidance/guides/security/trusted-types.md
+  h_5539fd3470b479 1-141
+.agents/skills/modern-web-guidance/guides/security/validate-origins.md
+  h_5539fd3470b479 1-197
+.agents/skills/modern-web-guidance/guides/security/verify-email-ownership.md
+  h_5539fd3470b479 1-235
+.agents/skills/modern-web-guidance/guides/ui-atoms/carousel-slide-effects.md
+  h_5539fd3470b479 1-207
+.agents/skills/modern-web-guidance/guides/ui-atoms/component-specific-light-dark-theme.md
+  h_5539fd3470b479 1-184
+.agents/skills/modern-web-guidance/guides/ui-atoms/icons.md
+  h_5539fd3470b479 1-291
+.agents/skills/modern-web-guidance/guides/ui-atoms/position-aware-tooltips.md
+  h_5539fd3470b479 1-192
+.agents/skills/modern-web-guidance/guides/ui-atoms/pull-to-reveal.md
+  h_5539fd3470b479 1-84
+.agents/skills/modern-web-guidance/guides/ui-atoms/responsive-table.md
+  h_5539fd3470b479 1-122
+.agents/skills/modern-web-guidance/guides/ui-atoms/scroll-position-aware-elements.md
+  h_5539fd3470b479 1-136
+.agents/skills/modern-web-guidance/guides/ui-atoms/scroll-progress-indicator.md
+  h_5539fd3470b479 1-131
+.agents/skills/modern-web-guidance/guides/ui-atoms/scrollability-affordance-hints.md
+  h_5539fd3470b479 1-278
+.agents/skills/modern-web-guidance/guides/ui-atoms/shrinking-header-on-scroll.md
+  h_5539fd3470b479 1-127
+.agents/skills/modern-web-guidance/guides/ui-atoms/single-line-overflow.md
+  h_5539fd3470b479 1-393
+.agents/skills/modern-web-guidance/guides/ui-atoms/state-aware-sticky-headers.md
+  h_5539fd3470b479 1-148
+.agents/skills/modern-web-guidance/guides/ui-atoms/viewport-aware-dropdowns.md
+  h_5539fd3470b479 1-197
+.agents/skills/modern-web-guidance/guides/ui-behaviors/2d-panning.md
+  h_5539fd3470b479 1-153
+.agents/skills/modern-web-guidance/guides/ui-behaviors/anchor-positioning-tab-underline.md
+  h_5539fd3470b479 1-117
+.agents/skills/modern-web-guidance/guides/ui-behaviors/animate-element-entry-exit.md
+  h_5539fd3470b479 1-193
+.agents/skills/modern-web-guidance/guides/ui-behaviors/animate-to-from-top-layer.md
+  h_5539fd3470b479 1-261
+.agents/skills/modern-web-guidance/guides/ui-behaviors/carousel-snap-highlights.md
+  h_5539fd3470b479 1-147
+.agents/skills/modern-web-guidance/guides/ui-behaviors/consistent-cross-document-transitions.md
+  h_5539fd3470b479 1-259
+.agents/skills/modern-web-guidance/guides/ui-behaviors/cross-document-transitions.md
+  h_5539fd3470b479 1-129
+.agents/skills/modern-web-guidance/guides/ui-behaviors/custom-button-actions.md
+  h_5539fd3470b479 1-189
+.agents/skills/modern-web-guidance/guides/ui-behaviors/declarative-dialog-popover-control.md
+  h_5539fd3470b479 1-172
+.agents/skills/modern-web-guidance/guides/ui-behaviors/directional-navigation-transitions.md
+  h_5539fd3470b479 1-128
+.agents/skills/modern-web-guidance/guides/ui-behaviors/drag-and-drop.md
+  h_5539fd3470b479 1-108
+.agents/skills/modern-web-guidance/guides/ui-behaviors/drag.md
+  h_5539fd3470b479 1-118
+.agents/skills/modern-web-guidance/guides/ui-behaviors/dynamic-sibling-animations.md
+  h_5539fd3470b479 1-86
+.agents/skills/modern-web-guidance/guides/ui-behaviors/dynamic-sort.md
+  h_5539fd3470b479 1-131
+.agents/skills/modern-web-guidance/guides/ui-behaviors/group-element-transitions.md
+  h_5539fd3470b479 1-138
+.agents/skills/modern-web-guidance/guides/ui-behaviors/highlight-text-ranges.md
+  h_5539fd3470b479 1-139
+.agents/skills/modern-web-guidance/guides/ui-behaviors/interactive-content-reveal.md
+  h_5539fd3470b479 1-127
+.agents/skills/modern-web-guidance/guides/ui-behaviors/interest-triggered-action-previews.md
+  h_5539fd3470b479 1-103
+.agents/skills/modern-web-guidance/guides/ui-behaviors/light-dismiss-a-dialog.md
+  h_5539fd3470b479 1-89
+.agents/skills/modern-web-guidance/guides/ui-behaviors/motion.md
+  h_5539fd3470b479 1-97
+.agents/skills/modern-web-guidance/guides/ui-behaviors/move-dom-element-without-losing-state.md
+  h_5539fd3470b479 1-69
+.agents/skills/modern-web-guidance/guides/ui-behaviors/parallax-scroll-effects.md
+  h_5539fd3470b479 1-233
+.agents/skills/modern-web-guidance/guides/ui-behaviors/persistent-top-layer-ui.md
+  h_5539fd3470b479 1-50
+.agents/skills/modern-web-guidance/guides/ui-behaviors/physics-based-easing.md
+  h_5539fd3470b479 1-120
+.agents/skills/modern-web-guidance/guides/ui-behaviors/platform-controls-dismiss-dialog.md
+  h_5539fd3470b479 1-50
+.agents/skills/modern-web-guidance/guides/ui-behaviors/prevent-page-scroll-under-modal-dialog.md
+  h_5539fd3470b479 1-59
+.agents/skills/modern-web-guidance/guides/ui-behaviors/same-document-transitions.md
+  h_5539fd3470b479 1-177
+.agents/skills/modern-web-guidance/guides/ui-behaviors/scoped-component-transitions.md
+  h_5539fd3470b479 1-230
+.agents/skills/modern-web-guidance/guides/ui-behaviors/scroll-completion-effects.md
+  h_5539fd3470b479 1-103
+.agents/skills/modern-web-guidance/guides/ui-behaviors/scroll-entry-exit-effects.md
+  h_5539fd3470b479 1-204
+.agents/skills/modern-web-guidance/guides/ui-behaviors/scroll-snap-realtime-feedback.md
+  h_5539fd3470b479 1-219
+.agents/skills/modern-web-guidance/guides/ui-behaviors/scroll-snap-state-sync.md
+  h_5539fd3470b479 1-123
+.agents/skills/modern-web-guidance/guides/ui-behaviors/scroll-target-on-load.md
+  h_5539fd3470b479 1-85
+.agents/skills/modern-web-guidance/guides/ui-behaviors/scrollytelling.md
+  h_5539fd3470b479 1-185
+.agents/skills/modern-web-guidance/guides/ui-behaviors/search-hidden-content.md
+  h_5539fd3470b479 1-129
+.agents/skills/modern-web-guidance/guides/ui-behaviors/sortable-table.md
+  h_5539fd3470b479 1-157
+.agents/skills/modern-web-guidance/guides/ui-behaviors/spatial-navigation.md
+  h_5539fd3470b479 1-65
+.agents/skills/modern-web-guidance/guides/ui-behaviors/swipe-to-remove.md
+  h_5539fd3470b479 1-643
+.agents/skills/modern-web-guidance/guides/ui-behaviors/swipe-to-reveal.md
+  h_5539fd3470b479 1-224
+.agents/skills/modern-web-guidance/guides/ui-components/accordion.md
+  h_5539fd3470b479 1-343
+.agents/skills/modern-web-guidance/guides/ui-components/app-menus.md
+  h_5539fd3470b479 1-240
+.agents/skills/modern-web-guidance/guides/ui-components/breadcrumbs.md
+  h_5539fd3470b479 1-168
+.agents/skills/modern-web-guidance/guides/ui-components/card.md
+  h_5539fd3470b479 1-132
+.agents/skills/modern-web-guidance/guides/ui-components/carousel.md
+  h_5539fd3470b479 1-206
+.agents/skills/modern-web-guidance/guides/ui-components/checkbox.md
+  h_5539fd3470b479 1-144
+.agents/skills/modern-web-guidance/guides/ui-components/context-menu.md
+  h_5539fd3470b479 1-283
+.agents/skills/modern-web-guidance/guides/ui-components/copy-button.md
+  h_5539fd3470b479 1-247
+.agents/skills/modern-web-guidance/guides/ui-components/dark-mode-toggle.md
+  h_5539fd3470b479 1-138
+.agents/skills/modern-web-guidance/guides/ui-components/dialog.md
+  h_5539fd3470b479 1-239
+.agents/skills/modern-web-guidance/guides/ui-components/hovercard.md
+  h_5539fd3470b479 1-410
+.agents/skills/modern-web-guidance/guides/ui-components/menu.md
+  h_5539fd3470b479 1-440
+.agents/skills/modern-web-guidance/guides/ui-components/navbar.md
+  h_5539fd3470b479 1-299
+.agents/skills/modern-web-guidance/guides/ui-components/navigation-drawer.md
+  h_5539fd3470b479 1-429
+.agents/skills/modern-web-guidance/guides/ui-components/persistent-app-tours.md
+  h_5539fd3470b479 1-203
+.agents/skills/modern-web-guidance/guides/ui-components/persistent-toast-notifications.md
+  h_5539fd3470b479 1-204
+.agents/skills/modern-web-guidance/guides/ui-components/progress-ring.md
+  h_5539fd3470b479 1-196
+.agents/skills/modern-web-guidance/guides/ui-components/progress.md
+  h_5539fd3470b479 1-181
+.agents/skills/modern-web-guidance/guides/ui-components/scrollspy.md
+  h_5539fd3470b479 1-142
+.agents/skills/modern-web-guidance/guides/ui-components/skeleton.md
+  h_5539fd3470b479 1-324
+.agents/skills/modern-web-guidance/guides/ui-components/spinner.md
+  h_5539fd3470b479 1-179
+.agents/skills/modern-web-guidance/guides/ui-components/stack-drill-down.md
+  h_5539fd3470b479 1-732
+.agents/skills/modern-web-guidance/guides/ui-components/tabs.md
+  h_5539fd3470b479 1-371
+.agents/skills/modern-web-guidance/guides/ui-components/toolbar.md
+  h_5539fd3470b479 1-295
+.agents/skills/modern-web-guidance/guides/ui-components/tooltip.md
+  h_5539fd3470b479 1-316
+.agents/skills/modern-web-guidance/guides/user-experience/content-first-noise-reduction.md
+  h_5539fd3470b479 1-166
+.agents/skills/modern-web-guidance/guides/user-experience/form-factor-adaptation.md
+  h_5539fd3470b479 1-120
+.agents/skills/modern-web-guidance/guides/user-experience/natural-interactions.md
+  h_5539fd3470b479 1-174
+.agents/skills/modern-web-guidance/guides/visual-design/adapt-scrollbar-to-contrast-preferences.md
+  h_5539fd3470b479 1-76
+.agents/skills/modern-web-guidance/guides/visual-design/apply-webgl-shaders.md
+  h_5539fd3470b479 1-277
+.agents/skills/modern-web-guidance/guides/visual-design/browser-ui-theming.md
+  h_5539fd3470b479 1-43
+.agents/skills/modern-web-guidance/guides/visual-design/color.md
+  h_5539fd3470b479 1-43
+.agents/skills/modern-web-guidance/guides/visual-design/complex-shapes.md
+  h_5539fd3470b479 1-75
+.agents/skills/modern-web-guidance/guides/visual-design/contrast-color.md
+  h_5539fd3470b479 1-193
+.agents/skills/modern-web-guidance/guides/visual-design/custom-text-decorations.md
+  h_5539fd3470b479 1-336
+.agents/skills/modern-web-guidance/guides/visual-design/customize-scrollbar-color-and-thickness.md
+  h_5539fd3470b479 1-67
+.agents/skills/modern-web-guidance/guides/visual-design/dark-mode.md
+  h_5539fd3470b479 1-350
+.agents/skills/modern-web-guidance/guides/visual-design/element-shape.md
+  h_5539fd3470b479 1-404
+.agents/skills/modern-web-guidance/guides/visual-design/equal-width-text-lines.md
+  h_5539fd3470b479 1-97
+.agents/skills/modern-web-guidance/guides/visual-design/export-html-media-from-canvas.md
+  h_5539fd3470b479 1-326
+.agents/skills/modern-web-guidance/guides/visual-design/expose-canvas-content-to-browser-features.md
+  h_5539fd3470b479 1-432
+.agents/skills/modern-web-guidance/guides/visual-design/improve-text-layout-and-legibility.md
+  h_5539fd3470b479 1-77
+.agents/skills/modern-web-guidance/guides/visual-design/interactive-content-in-3d-scenes.md
+  h_5539fd3470b479 1-444
+.agents/skills/modern-web-guidance/guides/visual-design/precise-text-alignment.md
+  h_5539fd3470b479 1-99
+.agents/skills/modern-web-guidance/guides/visual-design/shaped-cutouts.md
+  h_5539fd3470b479 1-150
+.agents/skills/modern-web-guidance/guides/visual-design/teaser.md
+  h_5539fd3470b479 1-109
+.agents/skills/modern-web-guidance/guides/visual-design/typography.md
+  h_5539fd3470b479 1-39
+.agents/skills/modern-web-guidance/guides/visual-design/visual-effects.md
+  h_5539fd3470b479 1-114
+.agents/skills/modern-web-guidance/guides/visual-design/visually-stable-font-fallbacks.md
+  h_5539fd3470b479 1-51
+.agents/skills/modern-web-guidance/guides/visual-design/visually-stable-mixed-fonts.md
+  h_5539fd3470b479 1-63
+.agents/skills/modern-web-guidance/guides/visual-design/visually-texture-content.md
+  h_5539fd3470b479 1-79
+.agents/skills/modern-web-guidance/guides/wasm/cpp-on-the-web.md
+  h_5539fd3470b479 1-187
+.agents/skills/modern-web-guidance/guides/webmcp/agentic-forms.md
+  h_5539fd3470b479 1-127
+.agents/skills/modern-web-guidance/guides/webmcp/agentic-javascript-tools.md
+  h_5539fd3470b479 1-529
+.agents/skills/modern-web-guidance/guides/webmcp/webmcp.md
+  h_5539fd3470b479 1-45
+.claude/skills/modern-web-guidance
+  h_5539fd3470b479 1
+skills-lock.json
+  h_5539fd3470b479 1-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e4d03371d300af3afd561812ddee6a7ac26147fa",
+  "prompts": {},
+  "humans": {
+    "h_5539fd3470b479": {
+      "author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
