@@ -1078,10 +1078,10 @@ async function come(req: Request, ctx: Context): Promise<Response> {
   const encoder = new TextEncoder();
   const id = ctx.coming.add(run);
   let beat: ReturnType<typeof setInterval> | undefined;
-  let close = () => {};
+  let close: (() => void) | undefined;
   const over = () => {
     clearInterval(beat);
-    ctx.streams.delete(close);
+    if (close !== undefined) ctx.streams.delete(close);
     ctx.coming.remove(id);
   };
   const stream = new ReadableStream<Uint8Array>({

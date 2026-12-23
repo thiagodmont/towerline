@@ -98,6 +98,22 @@ describe("a run telling the agent of them", () => {
     expect(await kept()).toEqual([]);
   });
 
+  it("loses a change said while no agent runs, and says the next to the one there then", async () => {
+    agent = startAgent({ dir: home });
+    const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
+    telling.say([job("b"), job("c")]);
+    await until([["b", "c"]]);
+    await agent.stop();
+    telling.say([job("c")]);
+    await Bun.sleep(20);
+    agent = startAgent({ dir: home });
+    expect(await kept()).toEqual([]);
+    telling.say([job("d")]);
+    await until([["d"]]);
+    telling.close();
+    await until([]);
+  });
+
   it("does nothing without an agent, nor with one from before it", async () => {
     let asked = 0;
     const alone = new Telling(paths(home).socket, async () => ({ project: "web" }));
