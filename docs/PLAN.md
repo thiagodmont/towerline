@@ -335,7 +335,9 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   their last job (a lease stamps its lock file as the job starts and ends). It waits seven days when it can't tell: the
   folder it was in is gone too, as when a disk isn't mounted, or nothing says which folder it was (before 0.11.0). A
   folder the system won't let it look at counts as there. It holds each checkout's lock meanwhile, as a job does, and
-  removes it with `git worktree remove`. It looks at nothing in them: what is there was made by jobs, from a commit the
+  leaves them all when a job used one since it looked. It removes each with `git worktree remove`, given ten minutes, and
+  never follows a link. A job says whose the checkouts are (`repository.json`) once it has its lock, so one that comes
+  meanwhile keeps that. It looks at nothing in them: what is there was made by jobs, from a commit the
   repository has, and a job already moves a checkout with no question. Not chosen: waiting until the commit is merged
   (which branch is the main one isn't known here, what is known of the remote may be old, and a squashed branch never
   is), or keeping those with changed files (jobs leave some, so those would stay for good).

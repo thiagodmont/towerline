@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
-import { existsSync, readdirSync, rmdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmdirSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { type Git, lock, REPOSITORY_FILE, readRepository } from "./checkout.ts";
+import { type Git, lock, REPOSITORY_FILE, readRepository, remember } from "./checkout.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -17,6 +17,9 @@ export const UNSURE_MS = 7 * DAY_MS;
 
 /** How often what the checkouts take on disk is measured. */
 const MEASURE_MS = DAY_MS;
+
+/** How long git may take to remove one checkout: past it, only its files are deleted. One that hangs would keep the locks. */
+const GIT_MS = 10 * 60_000;
 
 /**
  * Whether a folder is there. `gone`: deleted, since the folder it was in is there without it. `unsure`: that one isn't
@@ -46,6 +49,8 @@ export interface OldCheckouts {
   root?: string;
   /** The checkouts, by their number: none when only their folder is left. */
   copies: number[];
+  /** When they were last used, as far as their files say. */
+  used: number;
 }
 
 /** What `read` says, or `otherwise` where the files don't let it: no permission, not a folder, or gone just now. */
@@ -57,7 +62,8 @@ function orElse<T>(read: () => T, otherwise: T): T {
   }
 }
 
-const isFolder = (path: string) => orElse(() => statSync(path).isDirectory(), false);
+/** Whether it is a folder itself: a link to one isn't, or what it leads to would be deleted. */
+const isFolder = (path: string) => orElse(() => lstatSync(path).isDirectory(), false);
 
 /** The numbers of the checkouts in `base`; with `locks`, of the lock files whose checkout is gone too. */
 function numbers(base: string, locks = false): number[] {
@@ -68,7 +74,10 @@ function numbers(base: string, locks = false): number[] {
   return [...new Set(found)].sort((a, b) => a - b);
 }
 
-/** When a job last used the checkouts in `base`, as far as their files say: a lease stamps its lock file. */
+/**
+ * When a job last used the checkouts in `base`, as far as their files say: a lease stamps its lock file. The folder's own
+ * time counts too: a job that makes it has no lock in it yet.
+ */
 function usedAt(base: string): number {
   const files = numbers(base, true).flatMap((n) => [join(base, `${n}.lock`), join(base, String(n))]);
   return Math.max(...[base, ...files].map((file) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0));
@@ -90,8 +99,9 @@ export function oldCheckouts(checkouts: string, now = Date.now()): OldCheckouts[
   const old = (base: string): OldCheckouts[] => {
     const of = readRepository(join(base, REPOSITORY_FILE));
     const after = oldAfter(of?.root);
-    if (after === undefined || now - usedAt(base) < after) return [];
-    return [{ base, ...of, copies: numbers(base).filter((n) => isFolder(join(base, String(n)))) }];
+    const used = usedAt(base);
+    if (after === undefined || now - used < after) return [];
+    return [{ base, ...of, copies: numbers(base).filter((n) => isFolder(join(base, String(n)))), used }];
   };
   // Only what `checkoutsOf` names. One that can't be read is left, and the others looked at.
   const names = orElse(() => readdirSync(checkouts), []).filter((name) => /-[0-9a-f]{10}$/.test(name));
@@ -102,31 +112,42 @@ export function oldCheckouts(checkouts: string, now = Date.now()): OldCheckouts[
 
 /**
  * Deletes these checkouts and their folder, holding the lock of each, as a job that uses one does. False when a job has
- * one, or the folder they are of came back.
+ * one or had one since they were found, or the folder they are of came back.
  */
-export async function removeCheckouts({ base, root, copies }: OldCheckouts, git: Git): Promise<boolean> {
+export async function removeCheckouts({ base, root, copies, used }: OldCheckouts, git: Git): Promise<boolean> {
   const held: Database[] = [];
   const locked = numbers(base, true);
   try {
     for (const n of locked) {
-      const its = lock(join(base, `${n}.lock`));
+      const file = join(base, `${n}.lock`);
+      const made = !existsSync(file);
+      const its = lock(file);
       if (its === undefined) return false;
       held.push(its);
+      // A job ended since they were found, and stamped it. One this lock made says nothing.
+      if (!made && statSync(file).mtimeMs > used) return false;
     }
-    if (readRepository(join(base, REPOSITORY_FILE))?.root !== root || oldAfter(root) === undefined) return false;
+    const of = readRepository(join(base, REPOSITORY_FILE));
+    if (of?.root !== root || oldAfter(root) === undefined) return false;
+    const limit = () => AbortSignal.timeout(GIT_MS);
     for (const n of copies) {
       const path = join(base, String(n));
       // By git, from the repository it is a worktree of, so that one doesn't list it any more. Its repository may be
       // gone too, or not know it: only its files then.
-      const common = await git(["rev-parse", "--git-common-dir"], path);
+      const common = await git(["rev-parse", "--git-common-dir"], path, limit());
       if (common.code === 0) {
         const repository = resolve(path, common.out);
-        await git([`--git-dir=${repository}`, "worktree", "remove", "--force", "--force", path], base);
+        await git([`--git-dir=${repository}`, "worktree", "remove", "--force", "--force", path], base, limit());
       }
       await rm(path, { recursive: true, force: true });
     }
     for (const n of locked) await rm(join(base, `${n}.lock`), { force: true });
-    await rm(join(base, REPOSITORY_FILE), { force: true });
+    if (of !== undefined) {
+      await rm(join(base, REPOSITORY_FILE), { force: true });
+      // The folder came back and a job took a new checkout meanwhile: it is that one's too. A job says it once it has its
+      // lock, so either it finds none and says it, or its lock is seen here.
+      if (numbers(base, true).length > 0) remember(base, of);
+    }
     // A lock has a file of its own beside it (SQLite's journal) for as long as it is held.
     for (const its of held.splice(0)) its.close();
     try {

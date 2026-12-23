@@ -125,7 +125,7 @@ export interface Repository {
 export const REPOSITORY_FILE = "repository.json";
 
 /** Says what the checkouts in `base` are of: once, unless what is there can't be read (written whole, never half). */
-function remember(base: string, repository: Repository): void {
+export function remember(base: string, repository: Repository): void {
   const file = join(base, REPOSITORY_FILE);
   if (readRepository(file) !== undefined) return;
   try {
@@ -192,7 +192,6 @@ let leasing: Promise<unknown> = Promise.resolve();
 async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git): Promise<Lease> {
   const base = checkoutsOf(checkouts, project, repo);
   mkdirSync(base, { recursive: true, mode: 0o700 });
-  remember(base, { project, root: repo });
   const numbers = readdirSync(base)
     .filter((f) => /^\d+$/.test(f))
     .map(Number)
@@ -227,6 +226,8 @@ async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git)
     }
   };
   used();
+  // Once the lock is held, as the agent may be deleting what was there (`removeCheckouts`).
+  remember(base, { project, root: repo });
   try {
     await checkOut(path, repo, commit, git);
   } catch (error) {

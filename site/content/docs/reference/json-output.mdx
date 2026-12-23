@@ -947,7 +947,7 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `agent.listen` | object | When it listens for other machines: its `address` (several with commas, since 0.22.0), and `why` it can't now. When it can't at some of them only, `except` has each one's `address` and `why` (since 0.22.0). Since 0.18.0. |
 | `agent.router` | object | When it runs a router's jobs: its `address` and `name`, whether it is `connected`, and `why` not. `at` is where it is connected, when that is another of its addresses (since 0.22.0). Since 0.18.0. |
 | `agent.containers` | object | When it runs a router's jobs: empty when it can run one in a container, or `why` it can't. Since 0.25.0. |
-| `agent.checkouts` | object | The [checkouts](/docs/guides/push-first) it keeps for background jobs, when it has some: their `count` and, once measured (at most a day ago), their size on disk in `bytes`. Since 0.27.0. |
+| `agent.checkouts` | object | The [checkouts](/docs/guides/push-first) it keeps for background jobs, when it has some: their `count` and, once measured, their size on disk in `bytes`, as last measured (about once a day). Since 0.27.0. |
 | `agent.leaving` | object or `null` | When it is leaving: `why` (`upgrade` or `asked`) and, for an upgrade, `version`. |
 
 </Accordion>

@@ -9,12 +9,13 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkoutsOf, gitWith, lease } from "../src/checkout.ts";
+import { checkoutsOf, type Git, gitWith, lease, readRepository } from "../src/checkout.ts";
 import { folderAt, GONE_MS, oldCheckouts, removeCheckouts, sizeOf, Tidier, UNSURE_MS } from "../src/tidy.ts";
 
 let dir: string;
@@ -92,7 +93,7 @@ describe("old checkouts", () => {
     await run(main, "worktree", "remove", root);
     expect(bases(after(GONE_MS - 60_000))).toEqual([]);
     expect(oldCheckouts(checkouts, after(GONE_MS))).toEqual([
-      { base: checkoutsOf(checkouts, "web", root), project: "web", root, copies: [1] },
+      { base: checkoutsOf(checkouts, "web", root), project: "web", root, copies: [1], used: expect.any(Number) },
     ]);
   });
 
@@ -114,6 +115,21 @@ describe("old checkouts", () => {
     mkdirSync(join(checkouts, "notes"), { recursive: true });
     writeFileSync(join(checkouts, "web-0123456789"), "a file");
     expect(bases(after(UNSURE_MS))).toEqual([]);
+  });
+
+  it("are never what a link leads to, as a project's folder or as a checkout", async () => {
+    const mine = await task("mine");
+    symlinkSync(dir, join(dir, "1"));
+    mkdirSync(join(checkouts, "web-0123456789"), { recursive: true });
+    symlinkSync(dir, join(checkouts, "web-abcdef0123"));
+    symlinkSync(mine, join(checkouts, "web-0123456789", "1"));
+    const old = oldCheckouts(checkouts, after(UNSURE_MS));
+    expect(old.map(({ base, copies }) => ({ base, copies }))).toEqual([
+      { base: join(checkouts, "web-0123456789"), copies: [] },
+    ]);
+    for (const one of old) await removeCheckouts(one, git);
+    expect(existsSync(join(mine, "a"))).toBe(true);
+    expect(await run(main, "worktree", "list")).toContain(mine);
   });
 
   it("are left where they can't be read, and the others are found", async () => {
@@ -184,6 +200,47 @@ describe("deleting them", () => {
     expect(existsSync(join(path, "deps", "installed"))).toBe(true);
     // Nothing is left locked.
     (await lease({ checkouts, project: "web", repo: root, commit: sha }, git)).release();
+  });
+
+  it("leaves them where a job ended since they were found", async () => {
+    const root = await task("task");
+    const path = await job(root);
+    const base = checkoutsOf(checkouts, "web", root);
+    const past = new Date(Date.now() - 2 * GONE_MS);
+    const held = await lease({ checkouts, project: "web", repo: root, commit: sha }, git);
+    await run(main, "worktree", "remove", root);
+    for (const file of [`${path}.lock`, path, base]) utimesSync(file, past, past);
+    const [old] = oldCheckouts(checkouts);
+    if (old === undefined) throw new Error("none is old");
+    held.release();
+    expect(await removeCheckouts(old, git)).toBe(false);
+    expect(existsSync(path)).toBe(true);
+  });
+
+  it("keeps what says whose they are for a job that came meanwhile, and gives git a limit", async () => {
+    const root = await task("task");
+    const path = await job(root);
+    const base = checkoutsOf(checkouts, "web", root);
+    await run(main, "worktree", "remove", root);
+    const [old] = oldCheckouts(checkouts, after(GONE_MS));
+    if (old === undefined) throw new Error("none is old");
+    let came: Awaited<ReturnType<typeof lease>> | undefined;
+    const signals: unknown[] = [];
+    const slow: Git = async (args, cwd, signal) => {
+      signals.push(signal);
+      if (came === undefined) {
+        await task("task");
+        came = await lease({ checkouts, project: "web", repo: root, commit: sha }, git);
+      }
+      return git(args, cwd, signal);
+    };
+    expect(await removeCheckouts(old, slow)).toBe(true);
+    expect(existsSync(path)).toBe(false);
+    expect(came?.path).toBe(join(base, "2"));
+    expect(existsSync(join(base, "2", "a"))).toBe(true);
+    expect(readRepository(join(base, "repository.json"))).toEqual({ project: "web", root });
+    expect(signals).toEqual([expect.any(AbortSignal), expect.any(AbortSignal)]);
+    came?.release();
   });
 
   it("goes without git where the repository is gone too, and leaves a file that isn't Towerline's", async () => {
