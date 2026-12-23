@@ -68,6 +68,8 @@ describe("the launchd service", () => {
     expect(text).toContain(
       "<string>/bin/bun</string>\n    <string>/a &amp; b/main.ts</string>\n    <string>agent</string>",
     );
+    // Else macOS slows down the jobs of watched branches, which are the agent's.
+    expect(text).toContain("<key>ProcessType</key>\n  <string>Interactive</string>");
     expect(text).toContain("<key>RunAtLoad</key>\n  <true/>");
     expect(text).toContain("<key>SuccessfulExit</key>\n    <false/>");
     expect(text).toContain("<key>ThrottleInterval</key>\n  <integer>1</integer>");

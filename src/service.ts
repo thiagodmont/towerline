@@ -85,6 +85,12 @@ export function marked(sys: System): boolean {
   return text?.includes(LAUNCHD_ENV) === true || text?.includes(SYSTEMD_ENV) === true;
 }
 
+/** Whether the system slows down the service installed, on macOS: one that names no `ProcessType` (`plist`). */
+export function slowed(sys: System): boolean {
+  const text = fileOf(sys);
+  return text !== undefined && managerOf(sys)?.slowed(text) === true;
+}
+
 /**
  * What the service gives its agent. `PATH` is the installing shell's: a manager's own is short, and a job that another
  * machine's router sends finds its tools there. Only its whole paths: the agent runs in another folder. No other variable
