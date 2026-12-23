@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.27.0
+
+Less disk: the agent deletes the checkouts of folders you deleted.
 
 - **Checkouts nobody can use any more are deleted.** Background jobs run in checkouts Towerline keeps for each folder they
   are started from. When you delete that folder, such as a worktree made for one task, the agent now deletes its checkouts
