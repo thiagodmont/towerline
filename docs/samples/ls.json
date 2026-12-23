@@ -12,6 +12,7 @@
       "name": "local",
       "slots": 2,
       "used": 1,
+      "room": null,
       "running": [
         {
           "id": "jmxm8fcg7613925b0",
@@ -98,7 +99,8 @@
           "endsAt": null,
           "startsAt": 1800000311000
         }
-      ]
+      ],
+      "toCome": []
     }
   ],
   "recent": [

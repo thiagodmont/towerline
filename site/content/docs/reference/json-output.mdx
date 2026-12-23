@@ -41,13 +41,15 @@ Common conventions:
 <Accordions>
 <Accordion title="ls --json">
 
-What runs and waits, by target. A waiting job is listed under the first target it lists.
+What runs and waits, by target. A waiting job is listed under the first target it lists. Each cloud target turned on is there too, idle or not (since 0.26.0; not an idle one that can't run jobs now).
 
 | Field | Type | What it is |
 | ----- | ---- | ---------- |
 | `agent` | object or `null` | The agent that answered (`pid`, `version`, `api`); `null` when none runs. |
 | `running`, `queued` | number | How many jobs run and wait. |
 | `targets[]` | array | Each target: `name`, `slots` (`null` when not known), `used`, and its `running` and `queued` jobs. |
+| `targets[].room` | number or `null` | How many jobs a cloud target runs at once, when it says; `null` for your own machines. Since 0.26.0. |
+| `targets[].toCome[]` | array | The jobs that runs will queue for this target first, once those they wait for end: `project`, `name`, `targets`, `commit`, `branch`, `repo`, `pr`, and `after`, the jobs they wait for (each a `name`, and `jobs`, its ids in the queue, empty before it is queued). In neither `running` nor `queued`. Since 0.26.0. |
 | `targets[].running[].machine` | string or `null` | The machine that runs it, by name, when its target is `machine`; `null` elsewhere. Since 0.18.0. |
 | `targets[].queued[].position` | number or `null` | A waiting job's place in its target's line, from 1; `null` for one of weight 0 on `local`, which is in no line (since 0.26.0). |
 | `targets[].queued[].waitsFor` | object or `null` | The `lock` it waits for and the `job` holding it; `null` when it waits for a slot. |
@@ -72,6 +74,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
       "name": "local",
       "slots": 2,
       "used": 1,
+      "room": null,
       "running": [
         {
           "id": "jmxm8fcg7613925b0",
@@ -80,9 +83,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "state": "running",
           "target": "local",
           "machine": null,
-          "targets": [
-            "local"
-          ],
+          "targets": ["local"],
           "weight": 1,
           "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
           "branch": "fix/login",
@@ -96,9 +97,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "since": 1800000061000,
           "position": null,
           "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
-          "locks": [
-            "port:8787"
-          ],
+          "locks": ["port:8787"],
           "waitsFor": null,
           "usualMs": 130000,
           "endsAt": 1800000191000,
@@ -113,9 +112,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "state": "queued",
           "target": null,
           "machine": null,
-          "targets": [
-            "local"
-          ],
+          "targets": ["local"],
           "weight": 2,
           "commit": null,
           "branch": null,
@@ -139,9 +136,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "state": "queued",
           "target": null,
           "machine": null,
-          "targets": [
-            "local"
-          ],
+          "targets": ["local"],
           "weight": 1,
           "commit": null,
           "branch": null,
@@ -152,9 +147,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "since": 1800000130000,
           "position": 2,
           "log": null,
-          "locks": [
-            "port:8787"
-          ],
+          "locks": ["port:8787"],
           "waitsFor": {
             "lock": "port:8787",
             "job": {
@@ -168,7 +161,8 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "endsAt": null,
           "startsAt": 1800000311000
         }
-      ]
+      ],
+      "toCome": []
     }
   ],
   "recent": [

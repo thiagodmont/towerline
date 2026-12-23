@@ -91,7 +91,11 @@ async function ls({ args, io, client }: Call): Promise<number> {
   const answered =
     info === undefined
       ? { jobs: [] }
-      : await answer<{ jobs: Job[] } & LsExtra>(client, "GET", "/v1/jobs?state=queued,running&usual=1&recent=5");
+      : await answer<{ jobs: Job[] } & LsExtra>(
+          client,
+          "GET",
+          "/v1/jobs?state=queued,running&usual=1&recent=5&coming=1",
+        );
   // With this Towerline's version: the menu bar's icon, asking, sees an upgrade.
   const view = lsView(info, answered.jobs, { ...answered, towerline: VERSION }, Date.now());
   io.out(args.includes("--json") ? `${JSON.stringify(view)}\n` : lsText(view, Date.now()));

@@ -12,8 +12,10 @@
       "name": "local",
       "slots": 2,
       "used": 0,
+      "room": null,
       "running": [],
-      "queued": []
+      "queued": [],
+      "toCome": []
     }
   ],
   "recent": [],

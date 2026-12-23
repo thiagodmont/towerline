@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.1.0",
+    "api": 1
+  },
+  "running": 1,
+  "queued": 2,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 2,
+      "used": 1,
+      "room": null,
+      "running": [
+        {
+          "id": "jmxm8fcg7613925b0",
+          "project": "web",
+          "name": "e2e",
+          "state": "running",
+          "target": "local",
+          "machine": null,
+          "targets": ["local"],
+          "weight": 1,
+          "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+          "branch": "fix/login",
+          "repo": "https://github.com/acme/web.git",
+          "pr": {
+            "number": 12,
+            "url": "https://github.com/acme/web/pull/12"
+          },
+          "createdAt": 1800000060000,
+          "startedAt": 1800000061000,
+          "since": 1800000061000,
+          "position": null,
+          "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
+          "locks": ["port:8787"],
+          "waitsFor": null,
+          "usualMs": null,
+          "endsAt": null,
+          "startsAt": null
+        }
+      ],
+      "queued": [
+        {
+          "id": "jmxm8fcot0cce706e",
+          "project": "api",
+          "name": "unit",
+          "state": "queued",
+          "target": null,
+          "machine": null,
+          "targets": ["local"],
+          "weight": 2,
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "createdAt": 1800000120000,
+          "startedAt": null,
+          "since": 1800000120000,
+          "position": 1,
+          "log": null,
+          "locks": [],
+          "waitsFor": null,
+          "usualMs": null,
+          "endsAt": null,
+          "startsAt": null
+        },
+        {
+          "id": "jmxm8fd1a2b3c4d5e",
+          "project": "cli",
+          "name": "test",
+          "state": "queued",
+          "target": null,
+          "machine": null,
+          "targets": ["local"],
+          "weight": 1,
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "createdAt": 1800000130000,
+          "startedAt": null,
+          "since": 1800000130000,
+          "position": 2,
+          "log": null,
+          "locks": ["port:8787"],
+          "waitsFor": {
+            "lock": "port:8787",
+            "job": {
+              "id": "jmxm8fcg7613925b0",
+              "project": "web",
+              "name": "e2e",
+              "state": "running"
+            }
+          },
+          "usualMs": null,
+          "endsAt": null,
+          "startsAt": null
+        }
+      ],
+      "toCome": [
+        {
+          "project": "web",
+          "name": "ci/passed",
+          "targets": ["local"],
+          "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+          "branch": "fix/login",
+          "repo": "https://github.com/acme/web.git",
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/browser",
+              "jobs": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "instabox",
+      "slots": null,
+      "used": 0,
+      "room": 1,
+      "running": [],
+      "queued": [],
+      "toCome": [
+        {
+          "project": "web",
+          "name": "ci/browser",
+          "targets": ["instabox", "local"],
+          "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+          "branch": "fix/login",
+          "repo": "https://github.com/acme/web.git",
+          "pr": {
+            "number": 12,
+            "url": "https://github.com/acme/web/pull/12"
+          },
+          "after": [
+            {
+              "name": "e2e",
+              "jobs": ["jmxm8fcg7613925b0"]
+            },
+            {
+              "name": "unit",
+              "jobs": ["jmxm8fcot0cce706e"]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "recent": [],
+  "towerline": {
+    "version": "0.1.0"
+  }
+}

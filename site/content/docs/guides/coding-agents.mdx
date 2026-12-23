@@ -63,7 +63,7 @@ towerline history --project web --name test --json  # the runs that ended
 towerline jobs --json                  # the project's jobs, and whether each runs here
 ```
 
-`ls --json` lists each target's jobs under `targets[].running` and `targets[].queued`; `status --json` gives one job under `job`. Useful fields of a job:
+`ls --json` lists each target's jobs under `targets[].running` and `targets[].queued`, and those a run is still to queue under `targets[].toCome` (since 0.26.0); `status --json` gives one job under `job`. Useful fields of a job:
 
 | Field | In | What it says |
 | --- | --- | --- |

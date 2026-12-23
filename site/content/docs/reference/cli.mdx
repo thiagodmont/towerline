@@ -109,6 +109,17 @@ towerline import .github/workflows/ci.yml
 
 What runs and waits, by target. A waiting job shows under the first target it lists, with its place in that target's line. It doesn't start an agent.
 
+Since 0.26.0 it also shows the jobs still **to come**: those a run will queue once the jobs they need end. They hold no place, slot or lock yet, and a job's `if:` may still skip them. Each cloud target you turned on shows how much of it is in use, idle ones too:
+
+```text
+local: 2 of 2 slots in use
+  running  api › ci/test     jmxm8fcg7613925b0  for 3 min 2 s
+  running  api › ci/lint     jmxm8fch11b22c33d  for 12 s
+  waiting  web › ci/changes  jmxm8fcot0cce706e  for 40 s, 1st in line  fix/login
+instabox: 0 of 1 in use
+  to come  web › ci/e2e  after ci/changes (1st in line here)  fix/login
+```
+
 ```sh
 towerline ls [--json]
 ```

@@ -1,4 +1,5 @@
 import type { AgentInfo } from "../../src/api.ts";
+import type { RunToCome } from "../../src/coming.ts";
 import type { Job } from "../../src/model.ts";
 
 /** A fixed agent and its jobs: docs/samples holds what `towerline ls --json` and `status --json` say of them. */
@@ -62,6 +63,35 @@ export const jobs: Job[] = [
     locks: ["port:8787"],
     createdAt: 1_800_000_130_000,
   }),
+];
+
+/** An agent with a cloud target, and what a run of `web` is still to queue there and here: docs/samples/ls-to-come.json. */
+export const cloudInfo: AgentInfo = {
+  ...info,
+  targets: [
+    { name: "local", slots: 2 },
+    { name: "github", unavailable: "not signed in" },
+    { name: "instabox", room: 1 },
+  ],
+};
+export const coming: RunToCome[] = [
+  {
+    project: "web",
+    commit: "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+    branch: "fix/login",
+    repo: "https://github.com/acme/web.git",
+    jobs: [
+      {
+        name: "ci/browser",
+        targets: ["instabox", "local"],
+        after: [
+          { name: "e2e", jobs: ["jmxm8fcg7613925b0"] },
+          { name: "unit", jobs: ["jmxm8fcot0cce706e"] },
+        ],
+      },
+      { name: "ci/passed", targets: ["local"], after: [{ name: "ci/browser", jobs: [] }] },
+    ],
+  },
 ];
 
 /** The running job, once it passed. */
