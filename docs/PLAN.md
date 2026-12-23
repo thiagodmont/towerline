@@ -329,6 +329,16 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   keeps the files git ignores (installed dependencies, build caches) and removes the others, as a runner's work folder
   does. Each is locked while a job uses it, so two jobs never share one. They show in the repository's
   `git worktree list`; deleting the folder and `git worktree prune` removes them.
+- **The checkouts of a folder that is gone** (TOW-61). They are found by their repository folder's path, so a project
+  with a worktree for each task leaves some for every task: 12 sets on the owner's Mac on 2026-12-23, when its disk
+  filled in the middle of a run. The agent looks once an hour and deletes those of a folder that is gone, a day after
+  their last job (a lease stamps its lock file as the job starts and ends). It waits seven days when it can't tell: the
+  folder it was in is gone too, as when a disk isn't mounted, or nothing says which folder it was (before 0.11.0). A
+  folder the system won't let it look at counts as there. It holds each checkout's lock meanwhile, as a job does, and
+  removes it with `git worktree remove`. It looks at nothing in them: what is there was made by jobs, from a commit the
+  repository has, and a job already moves a checkout with no question. Not chosen: waiting until the commit is merged
+  (which branch is the main one isn't known here, what is known of the remote may be old, and a squashed branch never
+  is), or keeping those with changed files (jobs leave some, so those would stay for good).
 - **What the command gets.** The environment `--detach` was run with (what a hook exports for its jobs), without
   git's variables for one repository (`git rev-parse --local-env-vars`: a hook gives some, and they would point the
   command's git at the hook's repository), with `TOWERLINE_JOB` set to its own job's id (not the starter's, whose

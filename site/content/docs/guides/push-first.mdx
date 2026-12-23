@@ -38,6 +38,8 @@ A background job always keeps its log (`towerline logs <job>`). On macOS, a job 
 
 The checkouts show in the repository's `git worktree list`. Deleting the folder and running `git worktree prune` removes them.
 
+When you delete the folder a job was started from, such as a worktree you made for one task, the agent deletes its checkouts too, a day after their last job. When it can't be sure the folder is gone for good (the folder it was in is missing as well, as with a disk that isn't connected), it waits seven days. This includes everything in them, files git ignores too: keep nothing of yours there. The checkouts of a folder that is still there are never deleted. `towerline agent status` says how much disk they take.
+
 ### `--report`
 
 The agent posts the job's status on its commit at the code host: pending while it waits and runs, then success, failure (with its exit code and time) or error (canceled, lost). It shows next to the commit and in the pull request's checks, beside your CI's checks, and a branch rule can require it.

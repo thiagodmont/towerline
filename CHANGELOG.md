@@ -2,6 +2,14 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **Checkouts nobody can use any more are deleted.** Background jobs run in checkouts Towerline keeps for each folder they
+  are started from. When you delete that folder, such as a worktree made for one task, the agent now deletes its checkouts
+  a day after their last job, or after seven days when it can't be sure the folder is gone for good (its parent is
+  missing too). Everything in them goes, files git ignores included. Those of a folder that is still there are never
+  deleted. `towerline agent status` says how much disk they take, and `--json` has it as `agent.checkouts`.
+
 ## 0.26.1
 
 A fix for Macs: the jobs Towerline starts for a watched branch run at full speed.

@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -883,6 +884,33 @@ describe("an agent leaving", () => {
     expect(await programVersion(join(dir, "missing"))).toBeUndefined();
     writeFileSync(program, "#!/bin/sh\nsleep 5\n");
     expect(await programVersion(program, 50)).toBeUndefined();
+  });
+});
+
+describe("the agent and old checkouts", () => {
+  it("deletes those of a folder that is gone, on a timer, and says what the others take", async () => {
+    const { checkouts } = paths(dir);
+    const [old, kept] = [join(checkouts, "web-0123456789"), join(checkouts, "web-abcdef0123")];
+    for (const base of [old, kept]) mkdirSync(join(base, "1"), { recursive: true });
+    writeFileSync(join(kept, "repository.json"), JSON.stringify({ project: "web", root: dir }));
+    const said: string[] = [];
+    const { error } = console;
+    console.error = (line: string) => said.push(line);
+    try {
+      agent = startAgent({ dir, tidyMs: 5 });
+      const client = new AgentClient(agent.socket);
+      expect((await client.info())?.checkouts?.count).toBe(2);
+      const past = new Date(Date.now() - 8 * 24 * 60 * 60_000);
+      for (const base of [old, kept]) for (const at of [join(base, "1"), base]) utimesSync(at, past, past);
+      for (let i = 0; i < 400 && existsSync(old); i++) await Bun.sleep(5);
+      expect(existsSync(old)).toBe(false);
+      expect(existsSync(join(kept, "1"))).toBe(true);
+      for (let i = 0; i < 400 && (await client.info())?.checkouts?.bytes === undefined; i++) await Bun.sleep(5);
+      expect((await client.info())?.checkouts).toEqual({ count: 1, bytes: expect.any(Number) });
+      expect(said.join()).toContain("deleted a checkout of `web-0123456789`: unused");
+    } finally {
+      console.error = error;
+    }
   });
 });
 

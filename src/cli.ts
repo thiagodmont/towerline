@@ -367,6 +367,14 @@ function serviceText(sys: System, dir: string, info: AgentInfo | undefined): str
   return `${servingText(sys, info)}${update}`;
 }
 
+/** The checkouts kept for background jobs, and what they take. Nothing from an agent with none, or from before 0.27.0. */
+function checkoutsText({ checkouts }: AgentInfo, dir: string): string {
+  if (checkouts === undefined) return "";
+  const { count, bytes } = checkouts;
+  const size = bytes === undefined ? "" : `, ${(bytes / 1e9).toFixed(1)} GB`;
+  return `checkouts: ${count} for background jobs${size} (${paths(dir).checkouts})\n`;
+}
+
 /** Whether the agent serving is the service's. */
 function servingText(sys: System, info: AgentInfo | undefined): string {
   if (info === undefined || info.launchd === undefined) return "installed";
@@ -399,6 +407,7 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
         targetsText(info, sys.env) +
         // A runner's agent says what it told its router: its `PATH` isn't this shell's.
         `containers: ${(info.containers === undefined ? await noContainers(sys) : info.containers.why) ?? "yes, for the jobs that ask for one"}\n` +
+        checkoutsText(info, dir) +
         `socket: ${socket}\n`,
     );
     const version = versionText(info);
