@@ -1,0 +1,25 @@
+site/content/docs/guides/watched-branches.mdx
+  s_47ca37e004c19c::t_9a134a433e1039 103
+site/content/docs/reference/cli.mdx
+  s_47ca37e004c19c::t_63a8b672e028e1 359
+src/cli.ts
+  s_47ca37e004c19c::t_9aa4965c8ef3d3 364-371
+test/cli.test.ts
+  s_47ca37e004c19c::t_765178eab7aff1 303-312,315-316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "02632edb4f8852d875fca981640ac7b4b2648cea",
+  "prompts": {},
+  "sessions": {
+    "s_47ca37e004c19c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c37a4c7-abd0-45ea-a80a-5e7bc689c6f8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
