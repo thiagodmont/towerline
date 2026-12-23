@@ -1,0 +1,25 @@
+CHANGELOG.md
+  s_084ba810b6900f::t_9c310b71c35e3b 20-21
+site/content/docs/guides/menu-bar-and-dashboard.mdx
+  s_084ba810b6900f::t_a99512e49450c0 102
+src/views.ts
+  s_084ba810b6900f::t_c1b40262cb8317 5,165-166,171-172
+test/views.test.ts
+  s_084ba810b6900f::t_e490bef61bdd39 60-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c8baaf5a32eb874c6d78d450f152eafe0863a008",
+  "prompts": {},
+  "sessions": {
+    "s_084ba810b6900f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bbb34b6d-9054-49ba-9fbd-bf336fd753b8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
