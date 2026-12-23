@@ -45,6 +45,10 @@ describe("the store", () => {
       log: null,
     });
     expect(store.add(request)).not.toHaveProperty("commit");
+    // Its locks by target: sorted, each once, and none said for a target without one.
+    const locksOn = { local: ["db", "a", "db"], machine: [] };
+    expect(store.add({ ...request, locksOn }).locksOn).toEqual({ local: ["a", "db"] });
+    expect(store.add({ ...request, locksOn: { local: [] } })).not.toHaveProperty("locksOn");
     expect(store.get("nope")).toBeUndefined();
   });
 
@@ -140,7 +144,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 11 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 12 });
     db.close();
   });
 
@@ -197,6 +201,7 @@ describe("the store", () => {
       ${sql.replace(/"jobs"/, "jobs").replace("weight >= 0", "weight >= 1")};
       insert into jobs select * from now; drop table now;
       create index jobs_by_state on jobs (state, seq); create index jobs_by_end on jobs (ended_at);
+      alter table jobs drop column locks_on;
       pragma user_version = 10;`);
     old.close();
     const after = new Store(path);

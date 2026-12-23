@@ -1,4 +1,4 @@
-import { type Job, type Placed, type Target, takes } from "./model.ts";
+import { type Job, locksAt, type Placed, type Target, takes } from "./model.ts";
 
 /** A job the scheduler starts, and where. */
 export interface Start {
@@ -6,36 +6,43 @@ export interface Start {
   target: string;
 }
 
-/** Why a queued job waits for a lock: the lock, and the job that holds it (running) or reserved it first (queued). */
+/**
+ * Why a queued job waits for a lock: the lock, and the job that holds it (running) or reserved it first (queued). `on`:
+ * the target it needs the lock on, when it is for that one only.
+ */
 export interface LockWait {
   lock: string;
   by: Job;
+  on?: string;
 }
 
 /** Who has each lock, as the jobs are walked in order (`locks`). */
 interface Locks {
-  /** The first lock `job` names that another job has, and which: nothing when it may take them all. */
-  blocking(job: Job): LockWait | undefined;
-  /** Gives `job` its locks that no one has yet. */
-  take(job: Job): void;
+  /** The first lock `job` needs on `target` that another job has, and which: nothing when it may take them all. */
+  blocking(job: Job, target: string | null | undefined): LockWait | undefined;
+  /** Gives `job` its locks for these targets that no one has yet, and those it needs on any. */
+  take(job: Job, targets: readonly (string | null)[]): void;
 }
 
 /**
- * Who has each lock, as the jobs are walked in order: a running job holds its locks, and a queued one that didn't
- * start reserves them for itself. Whoever had a lock first keeps it.
+ * Who has each lock, as the jobs are walked in order: a running job holds those of the target it runs on, and a queued
+ * one that didn't start reserves those of each target it may still start on. Whoever had a lock first keeps it.
  */
 function locks(): Locks {
   const by = new Map<string, Job>();
   return {
-    blocking(job) {
-      for (const lock of job.locks ?? []) {
+    blocking(job, target) {
+      for (const lock of locksAt(job, target)) {
         const holder = by.get(lock);
-        if (holder !== undefined && holder.id !== job.id) return { lock, by: holder };
+        if (holder === undefined || holder.id === job.id) continue;
+        return { lock, by: holder, ...(job.locks?.includes(lock) || target == null ? {} : { on: target }) };
       }
       return undefined;
     },
-    take(job) {
-      for (const lock of job.locks ?? []) if (!by.has(lock)) by.set(lock, job);
+    take(job, targets) {
+      for (const target of [null, ...targets]) {
+        for (const lock of locksAt(job, target)) if (!by.has(lock)) by.set(lock, job);
+      }
     },
   };
 }
@@ -52,7 +59,9 @@ function locks(): Locks {
  *
  * Locks are first come, first served too, and all at once (docs/PLAN.md › Locks): a job takes every lock it names when
  * it starts, or none; a queued job reserves its locks, so a later job that names one waits behind it. A job that waits
- * for a lock holds no target: a later job that needs none of its locks may start before it.
+ * for a lock holds no target: a later job that needs none of its locks may start before it. A lock may be for one target
+ * only: it keeps the job from that one, not from the next in its list, and the job reserves it while it may still go
+ * there.
  */
 /**
  * Whether a job's project may run one more job on a target: fewer of its jobs run there than its settings' most
@@ -70,30 +79,23 @@ export function schedule(jobs: readonly Job[], targets: readonly Target[]): Star
   for (const job of jobs) {
     if (job.state !== "running") continue;
     if (job.target !== null) running.get(job.target)?.push(job);
-    taken.take(job);
+    taken.take(job, [job.target]);
   }
   /** The jobs that wait for each target. */
   const ahead = new Map<string, Job[]>();
   const starts: Start[] = [];
   for (const job of jobs) {
     if (job.state !== "queued") continue;
-    if (taken.blocking(job) !== undefined) {
-      taken.take(job);
-      continue;
-    }
-    const candidates = job.targets.flatMap((name) => {
-      const target = byName.get(name);
-      return target !== undefined &&
-        (target.severalMachines === true || target.apart?.(job) === true || !ahead.has(name)) &&
-        takes(target, job) &&
-        target.fits(job) &&
-        underItsMost(job, name, running.get(name) ?? [])
-        ? [target]
-        : [];
-    });
+    const could = ableOf(job, byName);
+    const candidates = could.filter(
+      (target) =>
+        taken.blocking(job, target.name) === undefined &&
+        (target.severalMachines === true || target.apart?.(job) === true || !ahead.has(target.name)) &&
+        underItsMost(job, target.name, running.get(target.name) ?? []),
+    );
     const target = candidates.find((t) => t.hasRoom(job, running.get(t.name) ?? [], ahead.get(t.name) ?? []));
-    // Its locks are its own from here: taken to run with, or reserved while it waits for a slot.
-    taken.take(job);
+    // Its locks are its own from here: taken to run with, or reserved while it waits, for wherever it may go.
+    taken.take(job, target === undefined ? could.map((t) => t.name) : [target.name]);
     if (target === undefined) {
       for (const t of candidates) {
         if (t.apart?.(job) === true) continue;
@@ -107,19 +109,39 @@ export function schedule(jobs: readonly Job[], targets: readonly Target[]): Star
   return starts;
 }
 
+/** The targets of a job that could ever start it, of those there are, in its order. */
+function ableOf(job: Job, targets: ReadonlyMap<string, Target>): Target[] {
+  return job.targets.flatMap((name) => {
+    const target = targets.get(name);
+    return target !== undefined && takes(target, job) && target.fits(job) ? [target] : [];
+  });
+}
+
+/** The names of the targets that could ever start a job, for `lockWaits`, from the targets there are. */
+export function ableAmong(targets: readonly Target[]): (job: Job) => string[] {
+  const byName = new Map(targets.map((t) => [t.name, t]));
+  return (job) => ableOf(job, byName).map((t) => t.name);
+}
+
 /**
  * The queued jobs that wait for a lock, and for which, from the jobs that run and wait (in the order they came) once
- * a scheduling pass has started what it could: every queued job then waits, so each reserves its locks.
+ * a scheduling pass has started what it could: every queued job then waits, so each reserves its locks. A lock is what
+ * a job waits for when it keeps it from the first target it could go to: on the next ones, it may wait for a slot.
+ * `able`: the targets that could start a job, all it lists unless said.
  */
-export function lockWaits(jobs: readonly Job[]): Map<string, LockWait> {
+export function lockWaits(
+  jobs: readonly Job[],
+  able: (job: Job) => readonly string[] = (job) => job.targets,
+): Map<string, LockWait> {
   const taken = locks();
-  for (const job of jobs) if (job.state === "running") taken.take(job);
+  for (const job of jobs) if (job.state === "running") taken.take(job, [job.target]);
   const waits = new Map<string, LockWait>();
   for (const job of jobs) {
     if (job.state !== "queued") continue;
-    const wait = taken.blocking(job);
+    const could = able(job);
+    const wait = taken.blocking(job, could[0]);
     if (wait !== undefined) waits.set(job.id, wait);
-    taken.take(job);
+    taken.take(job, could);
   }
   return waits;
 }

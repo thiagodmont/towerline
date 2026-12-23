@@ -2,8 +2,7 @@ import type { AgentInfo, Ahead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
 import { ago, bytes, percent, usageOf } from "./history.ts";
-import type { Job } from "./model.ts";
-import { LocalTarget } from "./model.ts";
+import { type Job, LocalTarget, lockList, locksByTarget, weightAway } from "./model.ts";
 import { LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
@@ -17,6 +16,8 @@ export const SCHEMA = 1;
 /** The lock a waiting job waits for, and the job that holds it (running) or reserved it first (waiting). */
 export interface WaitsFor {
   lock: string;
+  /** The target it needs the lock on, when it is for that one only; nothing for one it needs anywhere. */
+  on: string | null;
   job: Ahead;
 }
 
@@ -50,6 +51,8 @@ export interface LsJob {
   log: string | null;
   /** What it needs alone (`towerline run --lock`): it runs only when no running job holds one. */
   locks: string[];
+  /** What it needs alone on one target only, by target (`on:` in towerline.yml). */
+  locksOn: Record<string, string[]>;
   /** For a queued job, the lock it waits for, when it waits for one; nothing when it waits for a slot, or runs. */
   waitsFor: WaitsFor | null;
   /** Its usual time: the median of its project and name's passed runs lately; nothing until it has one. */
@@ -81,8 +84,44 @@ export interface LsExtra {
   recent?: readonly Job[];
   /** The jobs the runs connected now are still to queue. */
   coming?: readonly RunToCome[];
+  /** The queued jobs that wait for a lock, by id, as the queue decides it: worked out from the jobs unless said. */
+  waits?: Readonly<Record<string, SaidWait>>;
   /** The version of the Towerline that answers (the CLI). */
   towerline?: string;
+}
+
+/** A lock wait as the agent says it (`GET /v1/jobs?waits=1`): the lock, the id of the job that has it, and on which target. */
+export interface SaidWait {
+  lock: string;
+  by: string;
+  on?: string;
+}
+
+/** The queue's lock waits, to say. */
+export function sayWaits(waits: ReadonlyMap<string, LockWait>): Record<string, SaidWait> {
+  return Object.fromEntries([...waits].map(([id, { by, ...wait }]) => [id, { ...wait, by: by.id }]));
+}
+
+/**
+ * The jobs that wait for a lock, from what the agent says: it knows which targets take which jobs. One from before it
+ * said so has them worked out here, from all that `jobs` list but the targets that can't run jobs now.
+ */
+export function waitsAmong(
+  info: AgentInfo | undefined,
+  jobs: readonly Job[],
+  said: LsExtra["waits"],
+): Map<string, LockWait> {
+  if (said === undefined) {
+    const away = new Set(info?.targets?.flatMap((t) => (t.unavailable === undefined ? [] : [t.name])));
+    return lockWaits(jobs, (job) => job.targets.filter((name) => !away.has(name)));
+  }
+  const byId = new Map(jobs.map((job) => [job.id, job]));
+  return new Map(
+    Object.entries(said).flatMap(([id, { by, ...wait }]) => {
+      const holder = byId.get(by);
+      return holder === undefined ? [] : [[id, { ...wait, by: holder }] as const];
+    }),
+  );
 }
 
 /** A job a run is still to queue, once those it waits for ended (docs/PLAN.md › Jobs to come). */
@@ -153,16 +192,18 @@ export function lsView(
     return found;
   };
   if (info !== undefined) target("local").slots = info.slots;
-  const waits = lockWaits(jobs);
+  const waits = waitsAmong(info, jobs, extra.waits);
   for (const job of jobs) {
     if (job.state === "running") {
       const on = target(job.target ?? "local");
-      on.used += job.weight;
+      // A job of weight 0 takes no slot of this machine, and one place anywhere else.
+      on.used += takesNoSlot(job, on.name) ? 0 : weightAway(job);
       on.running.push(lsJob(job, null, undefined, usual.get(job.id), undefined));
     } else if (job.state === "queued") {
       const on = target(job.targets[0] ?? "local");
       // One that takes no slot is in no line: those that wait for one aren't behind it.
-      const place = takesNoSlot(job, on.name) ? null : 1 + on.queued.filter((j) => j.position !== null).length;
+      const last = on.queued.findLast((j) => j.position !== null)?.position ?? 0;
+      const place = takesNoSlot(job, on.name) ? null : last + 1;
       on.queued.push(lsJob(job, place, waits.get(job.id), usual.get(job.id), starts.get(job.id)));
     }
   }
@@ -230,13 +271,22 @@ export function estimates(
 export function waitsFor(wait: LockWait | undefined): WaitsFor | null {
   if (wait === undefined) return null;
   const { id, project, name, state } = wait.by;
-  return { lock: wait.lock, job: { id, project, name, state } };
+  return { lock: wait.lock, on: wait.on ?? null, job: { id, project, name, state } };
+}
+
+/** What a job needs alone, in words: "web:db, port:3100 on local". */
+export function locksText({ locks = [], locksOn = {} }: Pick<Job, "locks" | "locksOn">): string {
+  const some = lockList(Object.values(locksOn).flat()).map((lock) => {
+    const on = Object.keys(locksOn).filter((target) => locksOn[target]?.includes(lock));
+    return `${lock} on ${on.join(" and ")}`;
+  });
+  return [...locks, ...some].join(", ");
 }
 
 /** The lock wait, in words: "for the lock `web:db`, held by web › database". */
 function waitText(wait: WaitsFor): string {
   const by = wait.job.state === "running" ? "held by" : "after";
-  return `for the lock ${printable(wait.lock)}, ${by} ${title(wait.job)}`;
+  return `for the lock ${printable(wait.lock)}${wait.on === null ? "" : ` on ${printable(wait.on)}`}, ${by} ${title(wait.job)}`;
 }
 
 function lsJob(
@@ -266,6 +316,7 @@ function lsJob(
     position,
     log: job.log,
     locks: [...(job.locks ?? [])],
+    locksOn: locksByTarget(job.locksOn ?? {}),
     waitsFor: waitsFor(wait),
     usualMs: usual ?? null,
     endsAt: running && usual !== undefined ? (job.startedAt ?? job.createdAt) + usual : null,
@@ -385,6 +436,7 @@ export type StatusJob = Omit<
   | "replace"
   | "replacedBy"
   | "locks"
+  | "locksOn"
   | "cpuP95"
   | "cpuAvg"
   | "peakRss"
@@ -398,6 +450,8 @@ export type StatusJob = Omit<
   waitLoad: number | null;
   /** What it needs alone (`run --lock`). */
   locks: string[];
+  /** What it needs alone on one target only, by target. */
+  locksOn: Record<string, string[]>;
   /** For a queued job, the lock it waits for, when it waits for one; nothing otherwise. */
   waitsFor: WaitsFor | null;
   /** Its usual time, while it runs or waits; nothing until it has one. */
@@ -447,6 +501,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       report: job.report === true,
       replacedBy: job.replacedBy ?? null,
       locks: [...(job.locks ?? [])],
+      locksOn: locksByTarget(job.locksOn ?? {}),
       waitsFor: waitsFor(wait),
       usualMs: estimate.usualMs ?? null,
       endsAt:
@@ -498,7 +553,8 @@ export function statusText(job: Job, now: number, wait?: LockWait, estimate: Sta
   if (job.repo !== undefined) rows.push(["repo", printable(job.repo)]);
   if (job.report === true) rows.push(["reports", `its status on its commit, as towerline/${printable(job.name)}`]);
   if (job.weight !== 1) rows.push(["weight", String(job.weight)]);
-  if (job.locks !== undefined) rows.push(["locks", job.locks.map(printable).join(", ")]);
+  const locks = locksText(job);
+  if (locks !== "") rows.push(["locks", printable(locks)]);
   rows.push(["queued", ago(job.createdAt)]);
   const machine = machineOf(job);
   const on = machine === null ? job.target : printable(machine);

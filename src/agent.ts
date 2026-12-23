@@ -38,7 +38,7 @@ import { LOCAL, MACHINE } from "./routing.ts";
 import { MoveRefused, Store } from "./store.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
-import { lsView } from "./views.ts";
+import { lsView, type SaidWait, sayWaits } from "./views.ts";
 import { WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
 import { clearRuns, Worker, type WorkerOptions } from "./worker.ts";
 
@@ -526,7 +526,8 @@ export function startAgent({
           logs,
           ls: (now) => {
             const live = queue.list("queued", "running");
-            return lsView(info(), live, { usual: usualOf(queue, live, now) }, now);
+            const waits = sayWaits(queue.lockWaits(live));
+            return lsView(info(), live, { usual: usualOf(queue, live, now), waits }, now);
           },
           settings: () => ({ config: configView(p, info()), targets: queue.targets(), network: network.status() }),
           machines: () => network.view(),
@@ -944,7 +945,14 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       const jobs = ctx.queue.list(...(states as JobState[]));
       // `usual=1`: each job's usual time, by its id (those with one); `recent=N`: the last N jobs that ended. An agent
       // from before them gives neither, and `ls` shows no estimate.
-      const extra: { usual?: Record<string, number>; recent?: Job[]; coming?: RunToCome[] } = {};
+      const extra: {
+        usual?: Record<string, number>;
+        recent?: Job[];
+        coming?: RunToCome[];
+        waits?: Record<string, SaidWait>;
+      } = {};
+      // `waits=1`: the queued jobs that wait for a lock, and which.
+      if (url.searchParams.get("waits") === "1") extra.waits = sayWaits(ctx.queue.lockWaits());
       // `coming=1`: the jobs the runs connected now are still to queue.
       if (url.searchParams.get("coming") === "1") {
         extra.coming = ctx.coming.list(ctx.queue.targets().map((t) => t.name));

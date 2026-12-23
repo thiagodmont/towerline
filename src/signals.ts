@@ -1,5 +1,5 @@
 import { ended, key, meanwhile, minutes, ranMs, stateOf, stretchText, title, usualTimes, waitedMs } from "./history.ts";
-import type { Job } from "./model.ts";
+import { type Job, locksAt } from "./model.ts";
 import { duration, printable, RUN_EXIT } from "./run.ts";
 import { SCHEMA } from "./views.ts";
 
@@ -94,7 +94,8 @@ export function sinceFlag(ms: number): string {
 
 /** Whether a job waited for a lock: it names one, and a job that held one of them ran while it waited. */
 export function waitedForLock(job: Job, jobs: readonly Job[], now: number): boolean {
-  const locks = job.locks ?? [];
+  // Those of the target it ran on: one it might have gone to held it back no longer than the slot it got.
+  const locks = locksAt(job, job.target ?? job.targets[0]);
   if (locks.length === 0) return false;
   const until = job.startedAt ?? job.endedAt ?? now;
   return jobs.some(
@@ -103,7 +104,7 @@ export function waitedForLock(job: Job, jobs: readonly Job[], now: number): bool
       other.startedAt !== null &&
       other.startedAt < until &&
       (other.endedAt ?? now) > job.createdAt &&
-      (other.locks ?? []).some((lock) => locks.includes(lock)),
+      locksAt(other, other.target).some((lock) => locks.includes(lock)),
   );
 }
 

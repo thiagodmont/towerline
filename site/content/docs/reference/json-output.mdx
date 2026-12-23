@@ -52,7 +52,8 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `targets[].toCome[]` | array | The jobs that runs will queue for this target first, once those they wait for end: `project`, `name`, `targets`, `commit`, `branch`, `repo`, `pr`, and `after`, the jobs they wait for (each a `name`, and `jobs`, its ids in the queue, empty before it is queued). In neither `running` nor `queued`. Since 0.26.0. |
 | `targets[].running[].machine` | string or `null` | The machine that runs it, by name, when its target is `machine`; `null` elsewhere. Since 0.18.0. |
 | `targets[].queued[].position` | number or `null` | A waiting job's place in its target's line, from 1; `null` for one of weight 0 on `local`, which is in no line (since 0.26.0). |
-| `targets[].queued[].waitsFor` | object or `null` | The `lock` it waits for and the `job` holding it; `null` when it waits for a slot. |
+| `targets[].queued[].waitsFor` | object or `null` | The `lock` it waits for and the `job` holding it; `null` when it waits for a slot. `on` is the target it needs the lock on, when it is for that one only, else `null` (since 0.26.0). |
+| `…locks`, `…locksOn` | array, object | The locks it needs wherever it runs, and those it needs on one target only, by target (`{ "local": ["web:db"] }`, since 0.26.0). |
 | `…usualMs` | number or `null` | The job's usual time: the median of its passed runs lately. |
 | `…endsAt`, `…startsAt` | number or `null` | About when a running job ends, or a waiting one starts, from usual times. |
 | `…log` | string or `null` | A log file's path or a URL, once it runs and keeps one. |
@@ -98,6 +99,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "position": null,
           "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
           "locks": ["port:8787"],
+          "locksOn": {},
           "waitsFor": null,
           "usualMs": 130000,
           "endsAt": 1800000191000,
@@ -124,6 +126,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "position": 1,
           "log": null,
           "locks": [],
+          "locksOn": {},
           "waitsFor": null,
           "usualMs": 120000,
           "endsAt": null,
@@ -148,8 +151,10 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "position": 2,
           "log": null,
           "locks": ["port:8787"],
+          "locksOn": {},
           "waitsFor": {
             "lock": "port:8787",
+            "on": null,
             "job": {
               "id": "jmxm8fcg7613925b0",
               "project": "web",
@@ -291,21 +296,15 @@ One job, under `job`.
     },
     "report": false,
     "replacedBy": null,
-    "locks": [
-      "port:8787"
-    ],
+    "locks": ["port:8787"],
+    "locksOn": {},
     "waitsFor": null,
     "usualMs": null,
     "endsAt": null,
     "startsAt": null,
-    "command": [
-      "pnpm",
-      "e2e"
-    ],
+    "command": ["pnpm", "e2e"],
     "weight": 1,
-    "targets": [
-      "local"
-    ],
+    "targets": ["local"],
     "state": "passed",
     "target": "local",
     "machine": null,
@@ -750,7 +749,7 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
 | `jobs[].needs` | string[] | The jobs it needs. |
 | `jobs[].blockers` | string[] | Why it can't run here; empty when it can. |
 | `jobs[].notes` | string[] | What it does here that GitHub wouldn't. |
-| `jobs[].targets`, `weight`, `locks` | | Its settings from towerline.yml. |
+| `jobs[].targets`, `weight`, `locks`, `locksOn` | | Its settings from towerline.yml. `locksOn`, only when it has some: its locks for one target only, by target, where `local` is this machine and `machine` your others (since 0.26.0). |
 | `jobs[].run` | string | A one-command job's command. |
 | `jobs[].runsOn` | string[] | What a one-command job may run on (`runs-on`), when it says. Since 0.20.0. |
 | `jobs[].container` | string | The image of the container it runs in on your machine, when its settings ask for one. Since 0.25.0. |

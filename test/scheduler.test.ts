@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { type Job, type JobState, LocalTarget, MOST_APART, type Target } from "../src/model.ts";
-import { estimateStarts, lockWaits, schedule } from "../src/scheduler.ts";
+import { ableAmong, estimateStarts, lockWaits, schedule } from "../src/scheduler.ts";
 
 let next = 0;
 function job(targets: string[], weight = 1, state: JobState = "queued", target: string | null = null): Job {
@@ -261,6 +261,110 @@ describe("locks", () => {
       const waits = locked(["db"]);
       expect(ids(schedule([ended, waits], [new LocalTarget()]))).toEqual([waits.id]);
     }
+  });
+});
+
+describe("locks for one target only", () => {
+  const cloud = (slots = 1) => new LocalTarget({ name: "cloud", slots });
+  const on = (
+    targets: string[],
+    locksOn: Record<string, string[]>,
+    state: JobState = "queued",
+    target: string | null = null,
+  ): Job => ({ ...job(targets, 1, state, target), locksOn });
+  const db = { local: ["db"] };
+  const both = ["local", "cloud"];
+
+  it("don't keep a job from a cloud target while a job here holds the same lock", () => {
+    const here = on(["local"], db, "running", "local");
+    const there = on(["cloud"], db);
+    const either = on(both, db);
+    const targets = [new LocalTarget({ slots: 2 }), cloud(2)];
+    // The second may not start here, a slot free or not: it goes to the next target in its list.
+    expect(schedule([here, there, either], targets)).toEqual([
+      { job: there.id, target: "cloud" },
+      { job: either.id, target: "cloud" },
+    ]);
+    // One that runs there holds nothing here.
+    const ran = { ...either, state: "running" as const, target: "cloud" };
+    const next = on(["local"], db);
+    expect(schedule([ran, next], targets)).toEqual([{ job: next.id, target: "local" }]);
+  });
+
+  it("are beside those a job needs anywhere, which hold between a cloud and this machine", () => {
+    const staging = { ...on(["cloud"], {}, "running", "cloud"), locks: ["staging"] };
+    const here = { ...on(["local"], db), locks: ["staging"] };
+    const targets = [new LocalTarget({ slots: 2 }), cloud()];
+    expect(schedule([staging, here], targets)).toEqual([]);
+    expect(lockWaits([staging, here]).get(here.id)).toEqual({ lock: "staging", by: staging });
+    // The same lock named here only is the same lock.
+    const named = on(["local"], { local: ["staging"] });
+    expect(schedule([staging, named], targets)).toEqual([]);
+  });
+
+  it("are reserved by a job that waits, wherever it may still go, and let go once it starts elsewhere", () => {
+    const [busyHere, busyThere] = [job(["local"], 1, "running", "local"), job(["cloud"], 1, "running", "cloud")];
+    const either = on(both, db);
+    const later = on(["local"], db);
+    // It waits for both: once a slot here is free, it goes first.
+    expect(schedule([busyHere, busyThere, either, later], [new LocalTarget(), cloud()])).toEqual([]);
+    expect(lockWaits([busyHere, busyThere, either, later])).toEqual(
+      new Map([[later.id, { lock: "db", by: either, on: "local" }]]),
+    );
+    expect(schedule([busyThere, either, later], [new LocalTarget({ slots: 2 }), cloud()])).toEqual([
+      { job: either.id, target: "local" },
+    ]);
+    // Started in the cloud, it needs it no more: the later one starts in the same pass.
+    const holder = job(["local"], 1, "running", "local");
+    expect(schedule([holder, either, later], [new LocalTarget({ slots: 1 }), cloud()])).toEqual([
+      { job: either.id, target: "cloud" },
+    ]);
+    expect(schedule([either, later], [new LocalTarget({ slots: 0 }), cloud()])).toEqual([
+      { job: either.id, target: "cloud" },
+    ]);
+    const cloudFirst = on(["cloud", "local"], db);
+    expect(schedule([cloudFirst, later], [new LocalTarget(), cloud()])).toEqual([
+      { job: cloudFirst.id, target: "cloud" },
+      { job: later.id, target: "local" },
+    ]);
+  });
+
+  it("aren't reserved for a target that could never take the job", () => {
+    const heavy = { ...on(both, db), weight: 3 };
+    const busy = job(["cloud"], 3, "running", "cloud");
+    const later = on(["local"], db);
+    const targets = [new LocalTarget(), cloud(3)];
+    expect(schedule([busy, heavy, later], targets)).toEqual([{ job: later.id, target: "local" }]);
+    expect(lockWaits([busy, heavy, later], ableAmong(targets)).size).toBe(0);
+    // All it lists, when the targets aren't known.
+    expect(lockWaits([busy, heavy, later]).get(later.id)?.by.id).toBe(heavy.id);
+  });
+
+  it("leave no job waiting forever behind later ones that name the same lock", () => {
+    // Before `first`, a job that holds `db`; after it, one more each time that one ends.
+    const first = on(both, db);
+    let queue: Job[] = [job(["cloud"], 1, "running", "cloud"), on(["local"], db, "running", "local"), first];
+    const targets = [new LocalTarget({ slots: 2 }), cloud()];
+    let passes = 0;
+    while (queue.some((j) => j.id === first.id && j.state === "queued") && passes++ < 5) {
+      queue = queue.filter((j) => j.state !== "running" || j.target === "cloud");
+      queue.push(on(["local"], db));
+      for (const start of schedule(queue, targets)) {
+        queue = queue.map((j) => (j.id === start.job ? { ...j, state: "running", target: start.target } : j));
+      }
+    }
+    expect(passes).toBe(1);
+  });
+
+  it("are what a job waits for when they keep it from the first target it could go to", () => {
+    const here = on(["local"], db, "running", "local");
+    const wait = { lock: "db", by: here, on: "local" };
+    const either = on(both, db);
+    expect(lockWaits([here, either]).get(either.id)).toEqual(wait);
+    // For the cloud first, it waits for room there.
+    const other = on(["cloud", "local"], db);
+    expect(lockWaits([here, other]).size).toBe(0);
+    expect(lockWaits([here, other], () => ["local"]).get(other.id)).toEqual(wait);
   });
 });
 

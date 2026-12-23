@@ -4,7 +4,7 @@
  * workflows there are (`routingProblems`), and resolved for one job (`jobRouting`): nothing here asks the machine.
  */
 
-import { badLock, type Job, lockList, MAX_LOCKS } from "./model.ts";
+import { badLock, type Job, lockList, locksByTarget, MAX_LOCKS } from "./model.ts";
 
 /** What the settings may say of a job. */
 export interface JobSettings {
@@ -65,8 +65,8 @@ export function isImage(value: unknown): value is string {
 /** The variable that tells a job's steps they run in a container. */
 export const CONTAINER_VAR = "TOWERLINE_CONTAINER";
 
-/** What the settings may say of a job on one target: its env and skipped steps add, its `sudo` replaces. */
-export type TargetSettings = Pick<JobSettings, "env" | "skip" | "sudo">;
+/** What the settings may say of a job on one target: its env, skipped steps and locks add, its `sudo` replaces. */
+export type TargetSettings = Pick<JobSettings, "env" | "skip" | "sudo" | "locks">;
 
 /** A project's routing: its defaults, each job's own, and its named sets of jobs. */
 export interface Routing {
@@ -93,8 +93,10 @@ export interface JobRouting {
   env: Record<string, string>;
   skip: string[];
   sudo: boolean;
-  /** The defaults' and its own, each once. */
+  /** The defaults' and its own, each once: held wherever it runs. */
   locks: string[];
+  /** Those it needs on one of the queue's targets only (`on:`), by target, beside `locks`: none when it has none. */
+  locksOn?: Record<string, string[]>;
   run?: string;
   runsOn?: string[];
   container?: Container;
@@ -157,10 +159,13 @@ export function othersRun(known: readonly KnownTarget[] | undefined): boolean {
   return known?.some((k) => k.name === MACHINE && k.unavailable === undefined) === true;
 }
 
-/** Whether a block for `name` (`on:`) applies somewhere a job with these targets runs. */
+/**
+ * Whether a block for `name` (`on:`) applies somewhere a job with these targets runs. This machine's always may: any job
+ * can be sent here this once (`--on here`).
+ */
 function runsOnTarget(targets: readonly string[], name: string): boolean {
   if (targets.includes(name)) return true;
-  if (name === LOCAL) return targets.some((t) => OWN.includes(t));
+  if (name === LOCAL || name === HERE) return true;
   return OWN.includes(name) && targets.includes(LOCAL);
 }
 
@@ -264,6 +269,10 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
       routing.sets[name] = keys;
     }
   }
+  // The defaults alone, as a workflow's job with no settings of its own has them.
+  const over = overLocked(routing, "defaults");
+  if (over !== undefined)
+    return `\`defaults: on\`: with those every job needs anywhere, it names more than ${MAX_LOCKS} locks on \`${over}\``;
   if (jobs === undefined || jobs === null) jobs = {};
   if (!isMapping(jobs)) return "`jobs:` maps a job (`ci/check`) to its settings";
   for (const [key, given] of Object.entries(jobs)) {
@@ -294,6 +303,9 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
     if (stray !== undefined)
       return `\`jobs: ${key}: on: ${stray}\`: the job doesn't run there (its targets: ${targets.join(", ")})`;
     routing.jobs[key] = job;
+    const over = overLocked(routing, key);
+    if (over !== undefined)
+      return `\`jobs: ${key}: on\`: with those it needs anywhere, it names more than ${MAX_LOCKS} locks on \`${over}\``;
   }
   // The defaults' blocks: for a target some job runs on.
   const anywhere = [
@@ -303,6 +315,12 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
   if (stray !== undefined)
     return `\`defaults: on: ${stray}\`: no job runs there (their targets: ${anywhere.join(", ")})`;
   return routing;
+}
+
+/** The first target on which a job would need more locks than one may, those it needs anywhere among them. */
+function overLocked(routing: Routing, key: string): string | undefined {
+  const { locks, locksOn = {} } = jobRouting(routing, key);
+  return Object.keys(locksOn).find((target) => locks.length + (locksOn[target]?.length ?? 0) > MAX_LOCKS);
 }
 
 function readJob(where: string, given: unknown, keys: readonly string[]): JobSettings | string {
@@ -357,8 +375,8 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
       if (typeof value !== "boolean") return `${at} is true or false`;
       job.sudo = value;
     } else if (key === "on") {
-      // On one target: the keys that apply as its steps run (env, skip, sudo), each as above; never another `on`.
-      const onKeys = ["env", ...(keys.includes("skip") ? ["skip"] : []), "sudo"];
+      // On one target: the keys that may differ there (env, skip, sudo, locks), each as above; never another `on`.
+      const onKeys = ["env", ...(keys.includes("skip") ? ["skip"] : []), "sudo", "locks"];
       if (!isMapping(value)) return `${at} maps a target's name (\`local\`, \`github\`) to what applies there only`;
       const on: [string, TargetSettings][] = [];
       for (const [target, given] of Object.entries(value)) {
@@ -446,18 +464,30 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
   const own = routing.jobs[key] ?? {};
   const { defaults } = routing;
   // What `local` says holds on all of the user's machines; what `here` or `machine` says goes over it there.
-  const narrower = target === LOCAL ? HERE : target;
-  const there = (on: JobSettings["on"]): TargetSettings => {
-    const [wide, narrow] = [target === MACHINE || target === LOCAL ? on?.[LOCAL] : undefined, on?.[narrower]];
+  const there = (on: JobSettings["on"], at = target): TargetSettings => {
+    const narrower = at === LOCAL ? HERE : at;
+    const [wide, narrow] = [at === MACHINE || at === LOCAL ? on?.[LOCAL] : undefined, on?.[narrower]];
     return {
       env: { ...wide?.env, ...narrow?.env },
       skip: [...(wide?.skip ?? []), ...(narrow?.skip ?? [])],
+      locks: [...(wide?.locks ?? []), ...(narrow?.locks ?? [])],
       ...(narrow?.sudo === undefined && wide?.sudo === undefined
         ? {}
         : { sudo: narrow?.sudo ?? (wide?.sudo as boolean) }),
     };
   };
   const [ownThere, defaultsThere] = [there(own.on), there(defaults.on)];
+  const locks = lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]);
+  // For each of the queue's targets, as the job is queued before one is chosen.
+  const named = [LOCAL, MACHINE, ...Object.keys({ ...defaults.on, ...own.on })].filter((name) => name !== HERE);
+  const locksOn = locksByTarget(
+    Object.fromEntries(
+      named.map((at) => [
+        at,
+        [...(there(defaults.on, at).locks ?? []), ...(there(own.on, at).locks ?? [])].filter((l) => !locks.includes(l)),
+      ]),
+    ),
+  );
   return {
     target,
     targets: own.targets ?? defaults.targets ?? [LOCAL],
@@ -465,7 +495,8 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     env: { ...defaults.env, ...defaultsThere.env, ...own.env, ...ownThere.env },
     skip: [...(own.skip ?? []), ...(ownThere.skip ?? [])],
     sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? (target !== LOCAL && target !== MACHINE),
-    locks: lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]),
+    locks,
+    ...(Object.keys(locksOn).length === 0 ? {} : { locksOn }),
     ...(own.run === undefined ? {} : { run: own.run }),
     ...(own.runsOn === undefined ? {} : { runsOn: own.runsOn }),
     ...(own.container === undefined ? {} : { container: own.container }),

@@ -8,10 +8,17 @@ Each release's notes are its section here; the release workflow publishes them.
   this machine and starts at once, however many jobs wait, so the jobs that need it can go on, those for a cloud target
   first. At most four such jobs run at once, and their locks hold as any job's. On a cloud target or another of your
   machines, such a job counts as one. A Towerline older than this refuses a towerline.yml with `weight: 0`.
+- **A lock can count on one target only**: `on: { local: { locks: ["web:db"] } }` on a job holds `web:db` when it runs on your
+  machines, and not in a cloud box, which has a database of its own. A lock keeps a job from the target it is for, not
+  from the next in its list. `locks` at a job's top level hold wherever it runs, as before. `on: local` and `on: here` may
+  now be said on any job, so `--on here` takes this machine's locks (and its `env` and `skip`) by itself. In `--json`:
+  `locksOn` beside `locks`, and `waitsFor.on`. A Towerline older than this refuses `locks` under `on:`.
 - **`towerline ls` shows the jobs still to come**: those a run will queue once the ones they need end, with what they wait
   for (`to come  web › ci/e2e  after ci/changes (3rd in line here)`), under the target they are for. It also says how
   much of each cloud target is in use, idle ones too (`instabox: 0 of 1 in use`). In `--json`: `targets[].toCome` and
   `targets[].room`. An idle cloud target is now in `targets` too.
+- **Going back to 0.25.0 means starting with an empty queue and no job history** (`state.db` moved away): this release's
+  agent changes that file's schema when it first starts, whether or not you use the settings above.
 - **Folders an image made as root are said once**, with the command that deletes them, rather than tried again every minute.
   Only an image made for it leaves any, with the usual Docker on Linux.
 

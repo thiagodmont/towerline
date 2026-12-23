@@ -154,6 +154,13 @@ describe("the API's bodies", () => {
       locks: ["a", "db"],
     });
     expect(parseRequest({ project: "p", name: "n", command: ["a"], locks: [] })).not.toHaveProperty("locks");
+    const locksOn = { local: ["db", "a"], github: [] };
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], locksOn })).toMatchObject({
+      locksOn: { local: ["a", "db"] },
+    });
+    expect(parseRequest({ project: "p", name: "n", command: ["a"], locksOn: { local: [] } })).not.toHaveProperty(
+      "locksOn",
+    );
   });
 
   it("refuse a job request of the wrong shape, saying why", () => {
@@ -173,6 +180,11 @@ describe("the API's bodies", () => {
       [{ ...ok, background: "yes" }, "`background` is true or false"],
       [{ ...ok, replace: true }, "`replace` is `queued` or `running`"],
       [{ ...ok, locks: "db" }, "`locks` is a list of strings"],
+      [{ ...ok, locksOn: ["db"] }, '`locksOn` is an object of lists of strings, by target (`{"local": ["db"]}`)'],
+      [
+        { ...ok, locksOn: { local: "db" } },
+        '`locksOn` is an object of lists of strings, by target (`{"local": ["db"]}`)',
+      ],
       [{ ...ok, locks: [1] }, "`locks` is a list of strings"],
       [{ ...ok, report: true, commit: "c" }, "a job that reports its status needs a `commit` and a `repo`"],
       [{ ...ok, report: true, commit: " ", repo: "r" }, "a job that reports its status needs a `commit` and a `repo`"],

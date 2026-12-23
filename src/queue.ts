@@ -15,7 +15,7 @@ import {
   type Usage,
 } from "./model.ts";
 import { type KnownTarget, machineOf, noTargetHere, targetsHere } from "./routing.ts";
-import { type LockWait, lockWaits, schedule } from "./scheduler.ts";
+import { ableAmong, type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
 /** A request the queue won't take, and why. */
@@ -333,7 +333,7 @@ export class Queue {
       );
       // A running job it replaces holds its locks until it has stopped; a queued one it replaces reserves none.
       const lock = lockAhead(
-        lockWaits(all.filter((other) => !replaced.has(other.id) || other.state === "running")).get(job.id),
+        this.lockWaits(all.filter((other) => !replaced.has(other.id) || other.state === "running")).get(job.id),
       );
       this.#told.set(job.id, key(ahead, lock));
       listen({ event: "queued", job, ahead, ...(lock === undefined ? {} : { lock }), token });
@@ -831,10 +831,15 @@ export class Queue {
     }
   }
 
+  /** Which of the jobs that run and wait now wait for a lock, given the targets there are and what each takes. */
+  lockWaits(jobs: readonly Job[] = this.#store.list("queued", "running")): Map<string, LockWait> {
+    return lockWaits(jobs, ableAmong(this.#on()));
+  }
+
   /** Tells each waiting run who it waits behind, when that changed. */
   #tellWaiting(): void {
     const jobs = this.#store.list("queued", "running");
-    const waits = lockWaits(jobs);
+    const waits = this.lockWaits(jobs);
     for (const job of jobs) {
       const listen = this.#listeners.get(job.id);
       if (job.state !== "queued" || listen === undefined) continue;
@@ -877,7 +882,9 @@ function aheadOf(job: Job): Ahead {
 }
 
 function lockAhead(wait: LockWait | undefined): LockAhead | undefined {
-  return wait === undefined ? undefined : { name: wait.lock, by: aheadOf(wait.by) };
+  return wait === undefined
+    ? undefined
+    : { name: wait.lock, by: aheadOf(wait.by), ...(wait.on === undefined ? {} : { on: wait.on }) };
 }
 
 /** How long a stopping agent waits before it asks a target again to stop a job. */
@@ -910,5 +917,5 @@ function report(error: unknown): void {
 
 function key(ahead: readonly Ahead[], lock: LockAhead | undefined): string {
   const behind = ahead.map((a) => `${a.id}:${a.state}`).join(",");
-  return lock === undefined ? behind : `${behind};${lock.name}:${lock.by.id}:${lock.by.state}`;
+  return lock === undefined ? behind : `${behind};${lock.name}:${lock.on ?? ""}:${lock.by.id}:${lock.by.state}`;
 }

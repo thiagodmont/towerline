@@ -116,6 +116,24 @@ jobs:
 
 A job's locks are the defaults', its own and the run's (`--lock`) together.
 
+### Locks for one target only
+
+Since 0.26.0. A box in the cloud has its own ports and its own database, so a job there can't clash with one on this machine. Say such locks under `on:`:
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/e2e:
+    targets: [local, instabox]
+    locks: [staging] # held wherever it runs: both would use the one staging server
+    on:
+      local: { locks: ["web:db", "port:3100"] } # held only on your machines
+```
+
+- **A lock keeps the job from its own target only.** While another job here holds `web:db`, this one may still start on Instabox.
+- **`on: local`** is each of your machines, `on: here` this one, and `on: machine` the others. Two jobs that name a lock under `on: local` take turns even when one runs here and the other on your second machine. Use `on: here` for what only this machine has.
+- **`on: local` and `on: here` go on any job**, also one that lists only a cloud target: `towerline run --on here --job ci/e2e` then takes the right locks by itself.
+- **While it waits, a job reserves the locks of every target it could still go to**, so later jobs can't pass it forever. It lets them go once it starts anywhere.
+
 ### Name them for the machine
 
 A lock's name is the machine's, whatever the project: two jobs that name one lock never run at once, even from two projects.
@@ -145,13 +163,14 @@ local: 1 of 2 slots in use
   waiting  cli › test  jmxm8fd1a2b3c4d5e  for 20 s, starts in about 2 min, 2nd in line, for the lock port:8787, held by web › e2e
 ```
 
-Here `api › unit` waits for a slot: it has weight 2, and one of the two slots is in use. `cli › test` waits for the lock `port:8787`, which `web › e2e` holds. A job that waits behind another waiting job's reservation says `after` that job instead of `held by`.
+Here `api › unit` waits for a slot: it has weight 2, and one of the two slots is in use. `cli › test` waits for the lock `port:8787`, which `web › e2e` holds. A job that waits behind another waiting job's reservation says `after` that job instead of `held by`. A lock for one target only is said with it: `for the lock web:db on local`.
 
 `towerline status <job>` says the same for one job, and the `--json` of both gives it as `waitsFor`:
 
 ```json
 "waitsFor": {
   "lock": "port:8787",
+  "on": null,
   "job": { "id": "jmxm8fcg7613925b0", "project": "web", "name": "e2e", "state": "running" }
 }
 ```

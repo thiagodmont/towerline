@@ -8,10 +8,14 @@
     "dirty": false,
     "branch": "fix/login",
     "repo": "https://github.com/acme/web.git",
-    "pr": { "number": 12, "url": "https://github.com/acme/web/pull/12" },
+    "pr": {
+      "number": 12,
+      "url": "https://github.com/acme/web/pull/12"
+    },
     "report": false,
     "replacedBy": null,
     "locks": ["port:8787"],
+    "locksOn": {},
     "waitsFor": null,
     "usualMs": null,
     "endsAt": null,
