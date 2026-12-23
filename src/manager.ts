@@ -21,6 +21,8 @@ export interface Manager {
   text(program: readonly string[], log: string, env: Readonly<Record<string, string>>): string;
   /** Whether a file is the service of the agent that logs to `log`. */
   serves(text: string, log: string): boolean;
+  /** Whether the system slows down the agent of a file, and so the jobs it starts: one from before a Towerline that asks it not to. */
+  slowed(text: string): boolean;
   /** Why it can't have a service here, or nothing. */
   missing(): Promise<string | undefined>;
   /** Loads the service from its file, and starts it. */

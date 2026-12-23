@@ -67,6 +67,7 @@ export function systemd(sys: Pick<System, "exec" | "home" | "uid">): Manager {
     path,
     text: unit,
     serves: (text, log) => text.split("\n").includes(logsTo(log)),
+    slowed: () => false,
     async missing() {
       const out = await ask("show", "--property=Version");
       if (out.code === 0) return undefined;

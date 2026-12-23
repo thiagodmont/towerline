@@ -356,7 +356,7 @@ towerline agent restart
 
 `install` makes the agent a service, which starts by itself and comes back after a crash or an upgrade: launchd's on macOS, started with your session, or systemd's on Linux (`~/.config/systemd/user/towerline-agent.service`), started with the machine, with nobody signed in. `uninstall` takes the service out. Either hands over first: the agent serving leaves once its jobs end.
 
-The service keeps the `PATH` of the shell you run `install` in, and none of its other variables. Run it again after your tools move. `uninstall` leaves systemd's lingering on, which other services of yours may use: `loginctl disable-linger` turns it off. On a Linux without systemd, `install` changes nothing and says so (exit 1).
+The service keeps the `PATH` of the shell you run `install` in, and none of its other variables. Run it again after your tools move, and when `towerline agent status` says to: an upgrade doesn't change the service. On a Mac, a service installed by 0.26.0 or older makes the jobs of [watched branches](/docs/guides/watched-branches) slower: upgrade Towerline first, then run `install` again. `uninstall` leaves systemd's lingering on, which other services of yours may use: `loginctl disable-linger` turns it off. On a Linux without systemd, `install` changes nothing and says so (exit 1).
 
 ```sh
 towerline agent install

@@ -8,6 +8,13 @@ export const LABEL = "dev.towerline.agent";
 /** Set by the service, so its agent knows launchd started it (`AgentInfo.launchd`). */
 export const LAUNCHD_ENV = "TOWERLINE_LAUNCHD";
 
+/**
+ * How launchd has the system treat the agent and all it starts. With none said, macOS holds back their CPU and disk, as
+ * it does for upkeep nobody waits for. A watched branch's jobs are the agent's: measured on 2026-12-23, their CPU work took
+ * over twice as long as the same started from a shell. `Interactive` is what an app gets.
+ */
+const PROCESS_TYPE = "<key>ProcessType</key>";
+
 export function plistPath(home: string): string {
   return join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
 }
@@ -37,6 +44,8 @@ ${strings([...program, "agent"])}
 ${vars.map(([k, v]) => `    <key>${xml(k)}</key>\n    <string>${xml(v)}</string>`).join("\n")}
   </dict>`
   }
+  ${PROCESS_TYPE}
+  <string>Interactive</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -70,6 +79,7 @@ export function launchd(sys: Pick<System, "exec" | "home" | "uid">): Manager {
     path,
     text: plist,
     serves: (text, log) => text.includes(`<string>${xml(log)}</string>`),
+    slowed: (text) => !text.includes(PROCESS_TYPE),
     missing: async () => undefined,
     load: () => ask("bootstrap", domain, path),
     unload: () => ask("bootout", `${domain}/${LABEL}`),

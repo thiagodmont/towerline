@@ -2,6 +2,13 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **Jobs of watched branches run at full speed on a Mac.** They are started by the agent, and macOS slowed down the agent's
+  launchd service and all it started: their CPU work took over twice as long as the same started by a hook or in a
+  terminal, enough for tests to time out on a busy machine. **Run `towerline agent install` once after upgrading**: an
+  upgrade doesn't change the service installed. `towerline agent status` says so until you do. Linux is not affected.
+
 ## 0.26.0
 
 Less waiting: tiny jobs start at once, a lock can count on your machines only, and `towerline ls` shows the jobs still to

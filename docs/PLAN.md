@@ -103,6 +103,9 @@ why: whether anything ran there is unknown, so it is never asked again.
   back, checked the same way. Once installed, the CLI starts the agent through its service (`launchctl kickstart`,
   `systemctl --user start`), so the agent serving is the service's.
 - **What the service has.** One interface, `Manager` (`src/manager.ts`), with launchd's and systemd's own in a file each. The
+  launchd service is of the `ProcessType` `Interactive`: with none, macOS holds back the CPU and disk of the agent and all it
+  starts, a watched branch's jobs among them (measured on 2026-12-23: their CPU work took over twice as long as from a
+  shell). An upgrade doesn't rewrite an installed service, so `towerline agent status` says to install again one without it. The
   service has the `PATH` of the shell it was installed from (its whole folders), as a manager's own is short and a
   runner's jobs find their tools there; no other variable, as one may be a secret. systemd's is a unit of the user's with
   no limit on how often it starts again (systemd gives up after five quick ones, launchd never does), and is stopped
