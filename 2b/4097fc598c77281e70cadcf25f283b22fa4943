@@ -1,0 +1,67 @@
+menubar/test/describe.txt
+  s_084ba810b6900f::t_959b24421a3940 32-54
+menubar/Sources/View.swift
+  s_084ba810b6900f::t_699bf4f8d4d129 191-192
+src/coming.ts
+  s_084ba810b6900f::t_b6932d8881453c 1-206
+src/commands.ts
+  s_084ba810b6900f::t_f34ff108920c30 94-98
+test/views.test.ts
+  s_084ba810b6900f::t_91b28b762fcfbb 6,41-43,62-85
+site/content/docs/guides/coding-agents.mdx
+  s_add769891730b7::t_95418a902789cb 66
+docs/samples/ls-to-come.json
+  s_084ba810b6900f::t_7e17e82472e151 1-158
+test/coming.test.ts
+  s_084ba810b6900f::t_95903ceda86417 1-133
+test/fixtures/jobs.ts
+  s_084ba810b6900f::t_160a559d14a800 2,68-96
+src/jobs.ts
+  s_084ba810b6900f::t_f2009c04e3f29a 8,52,569-570,693-719,722-725,784,789,854,870-873,909,1311
+site/content/docs/reference/json-output.mdx
+  s_add769891730b7::t_47bd64a25aaee8 44,51-52,77,86,100,115,139,150,164
+  s_084ba810b6900f::t_fe7a9065dbd8f7 165
+docs/samples/ls-idle.json
+  s_084ba810b6900f::t_baeb86309ec47b 15,17-18
+docs/samples/ls-router.json
+  s_084ba810b6900f::t_a4da37cb6d46ef 15,17-18
+docs/PLAN.md
+  s_084ba810b6900f::t_5590ee13434988 485
+  s_084ba810b6900f::t_6e5b6cfc78f530 124-126,466-484
+src/agent.ts
+  s_084ba810b6900f::t_20f757cd2c5f9c 19,400,591,758-759,811,930-937,947-951,1071-1102
+docs/samples/ls.json
+  s_084ba810b6900f::t_cd1e40e0c18d38 15,102-103
+test/jobs.test.ts
+  s_084ba810b6900f::t_0aab8783c557bb 1005-1072
+src/views.ts
+  s_084ba810b6900f::t_1f886d76348dd3 3,82-83,88-101,109-110,113-114,150,169-189,300-302,310-313,328-333,338-353
+CHANGELOG.md
+  s_084ba810b6900f::t_ea00fef453aada 11-14
+site/content/docs/reference/cli.mdx
+  s_084ba810b6900f::t_94cf6312e9a8e4 112-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2b4097fc598c77281e70cadcf25f283b22fa4943",
+  "prompts": {},
+  "sessions": {
+    "s_084ba810b6900f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bbb34b6d-9054-49ba-9fbd-bf336fd753b8",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_add769891730b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a11fe218-13ff-4f83-912c-735c8de12b9e",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
