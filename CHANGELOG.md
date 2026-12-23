@@ -8,6 +8,10 @@ Each release's notes are its section here; the release workflow publishes them.
   this machine and starts at once, however many jobs wait, so the jobs that need it can go on, those for a cloud target
   first. At most four such jobs run at once, and their locks hold as any job's. On a cloud target or another of your
   machines, such a job counts as one. A Towerline older than this refuses a towerline.yml with `weight: 0`.
+- **`towerline ls` shows the jobs still to come**: those a run will queue once the ones they need end, with what they wait
+  for (`to come  web › ci/e2e  after ci/changes (3rd in line here)`), under the target they are for. It also says how
+  much of each cloud target is in use, idle ones too (`instabox: 0 of 1 in use`). In `--json`: `targets[].toCome` and
+  `targets[].room`. An idle cloud target is now in `targets` too.
 - **Folders an image made as root are said once**, with the command that deletes them, rather than tried again every minute.
   Only an image made for it leaves any, with the usual Docker on Linux.
 

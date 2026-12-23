@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job } from "../src/model.ts";
 import { lsText, lsView, statusText, statusView } from "../src/views.ts";
-import { info, jobs, lsAt, lsExtra, passed, running } from "./fixtures/jobs.ts";
+import { cloudInfo, coming, info, jobs, lsAt, lsExtra, passed, running } from "./fixtures/jobs.ts";
 
 const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", name), "utf8"));
@@ -38,6 +38,9 @@ describe("ls", () => {
     expect(lsView(undefined, [], { towerline: "0.1.0" })).toEqual(
       sample("ls-no-agent.json") as ReturnType<typeof lsView>,
     );
+    expect(lsView(cloudInfo, jobs, { coming, towerline: "0.1.0" }, lsAt)).toEqual(
+      sample("ls-to-come.json") as ReturnType<typeof lsView>,
+    );
     // A Towerline from before it said its version.
     expect(lsView(undefined, [])).not.toHaveProperty("towerline");
   });
@@ -54,6 +57,30 @@ describe("ls", () => {
     // For a cloud first, it is in line there.
     const cloud = lsView(info, [{ ...tiny, targets: ["instabox", "local"] }], {}, lsAt);
     expect(lsText(cloud, lsAt)).toContain("for 1 min 0 s, 1st in line\n");
+  });
+
+  it("lists the jobs that runs are still to queue under their first target, and an idle cloud's room", () => {
+    const view = lsView(cloudInfo, jobs, { coming }, lsAt);
+    const text = lsText(view, lsAt);
+    expect(text).toContain("  to come  web › ci/passed  after ci/browser  fix/login\n");
+    // The pull request found for a job it waits for is its own. GitHub can't run jobs and has none: not said.
+    expect(text).toEndWith(
+      "instabox: 0 of 1 in use\n  to come  web › ci/browser  after e2e (running), unit (1st in line here)  fix/login #12\n",
+    );
+    expect(view).toMatchObject({ running: 1, queued: 2 });
+    expect(lsText(lsView(cloudInfo, []), lsAt)).toBe(
+      "local: 0 of 2 slots in use\n  nothing runs or waits\ninstabox: 0 of 1 in use\n",
+    );
+    // How each job it waits for is, wherever it waits.
+    const [, unit] = jobs as [Job, Job];
+    const after = (job: Partial<Job>) => {
+      const its = { ...unit, ...job };
+      const run = { project: "web", jobs: [{ name: "x", targets: [], after: [{ name: "a", jobs: [its.id] }] }] };
+      return /after (.*)\n/.exec(lsText(lsView(info, [its], { coming: [run] }, lsAt), lsAt))?.[1];
+    };
+    expect(after({ targets: ["instabox"] })).toBe("a (1st in line for instabox)");
+    expect(after({ targets: ["machine"] })).toBe("a (1st in line for another of your machines)");
+    expect(after({ weight: 0 })).toBe("a (waiting)");
   });
 
   it("names the machine that runs a job of `machine`, there and in its status", () => {

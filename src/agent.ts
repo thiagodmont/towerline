@@ -16,6 +16,7 @@ import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { selfCommand } from "./client.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
+import { Coming, parseJobsToCome, parseRunToCome, type RunToCome } from "./coming.ts";
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
 import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
@@ -396,6 +397,7 @@ export function startAgent({
     const startedAt = Date.now();
     let { slotsFrom } = config;
     const streams = new Set<() => void>();
+    const coming = new Coming();
     let leave!: (left: Left) => void;
     const left = new Promise<Left>((resolve) => {
       leave = resolve;
@@ -586,6 +588,7 @@ export function startAgent({
           queue,
           info,
           heartbeatMs,
+          coming,
           streams,
           refusing: () => stopping || leaving?.why === "asked",
           findPullRequest,
@@ -752,6 +755,8 @@ interface Context {
   queue: Queue;
   info: (repo?: string) => AgentInfo;
   heartbeatMs: number;
+  /** The jobs the runs connected now are still to queue. */
+  coming: Coming;
   /** How to end each open stream, for `stop`. */
   streams: Set<() => void>;
   /** Whether it takes no new job: it is stopping, or was asked to leave (it drains). */
@@ -803,6 +808,7 @@ const LIMIT = /^\/v1\/machines\/([^/]+)\/limit$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
+const COMING = /^\/v1\/coming\/([^/]+)$/;
 const LOG = /^\/v1\/jobs\/([^/]+)\/log$/;
 
 const areWords = (value: unknown): value is string[] =>
@@ -921,6 +927,14 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     }
     return json(200, { jobs: ctx.queue.history(since) });
   }
+  if (path === "/v1/coming") return method === "POST" ? come(req, ctx) : notAllowed("POST");
+  const coming = COMING.exec(path);
+  if (coming !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const jobs = parseJobsToCome(Object(await body(req)).jobs);
+    if (typeof jobs === "string") return json(400, { error: jobs });
+    return ctx.coming.set(coming[1] as string, jobs) ? json(200, {}) : json(404, { error: "no such run" });
+  }
   if (path === "/v1/jobs") {
     if (method === "GET") {
       // `?state=queued,running`: only those (what runs and waits), not every job there was.
@@ -930,7 +944,11 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       const jobs = ctx.queue.list(...(states as JobState[]));
       // `usual=1`: each job's usual time, by its id (those with one); `recent=N`: the last N jobs that ended. An agent
       // from before them gives neither, and `ls` shows no estimate.
-      const extra: { usual?: Record<string, number>; recent?: Job[] } = {};
+      const extra: { usual?: Record<string, number>; recent?: Job[]; coming?: RunToCome[] } = {};
+      // `coming=1`: the jobs the runs connected now are still to queue.
+      if (url.searchParams.get("coming") === "1") {
+        extra.coming = ctx.coming.list(ctx.queue.targets().map((t) => t.name));
+      }
       if (url.searchParams.get("usual") === "1") extra.usual = usualOf(ctx.queue, jobs, Date.now());
       const recent = url.searchParams.get("recent");
       if (recent !== null) {
@@ -1047,6 +1065,38 @@ async function submit(req: Request, ctx: Context): Promise<Response> {
   ctx.findPullRequest(job);
   beat = setInterval(() => send({ event: "heartbeat" }), ctx.heartbeatMs);
   ctx.streams.add(close);
+  return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
+}
+
+/**
+ * `POST /v1/coming`: keeps the jobs a run is still to queue while its connection is open (`Coming`). The first line says
+ * the id its changes go to (`POST /v1/coming/{id}`); then a heartbeat now and then.
+ */
+async function come(req: Request, ctx: Context): Promise<Response> {
+  const run = parseRunToCome(await body(req));
+  if (typeof run === "string") return json(400, { error: run });
+  const encoder = new TextEncoder();
+  const id = ctx.coming.add(run);
+  let beat: ReturnType<typeof setInterval> | undefined;
+  let close: (() => void) | undefined;
+  const over = () => {
+    clearInterval(beat);
+    if (close !== undefined) ctx.streams.delete(close);
+    ctx.coming.remove(id);
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (line: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
+      send({ id });
+      beat = setInterval(() => send({ event: "heartbeat" }), ctx.heartbeatMs);
+      close = () => {
+        over();
+        controller.close();
+      };
+      ctx.streams.add(close);
+    },
+    cancel: over,
+  });
   return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
 }
 

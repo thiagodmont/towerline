@@ -121,6 +121,9 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/agent/stop`        | leave once its jobs end, taking no new one; `{"restart": true}` to be started again             |
 | `GET /v1/jobs`               | every job, in the order they came; `?state=queued,running` for those in some states only        |
 |                              | (`usual=1`: each job's usual time, by id; `recent=N`: the last N jobs that ended, newest first) |
+|                              | (`coming=1`: the jobs that runs connected now are still to queue)                               |
+| `POST /v1/coming`            | say the jobs a run is still to queue, held by its connection (› Jobs to come)                   |
+| `POST /v1/coming/{id}`       | these are its jobs to come now                                                                  |
 | `GET /v1/jobs/{id}`          | one job                                                                                         |
 | `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
 |                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
@@ -459,6 +462,26 @@ far longer than the job).
 - **Shown** as taking no slot (`towerline ls`, the menu bar), with no place in the line (`position` is null), and on
   lanes of their own under the slots' on the dashboard. The jobs in line aren't said to wait behind it.
 - An older Towerline refuses `weight: 0`, in the settings and from a run.
+
+## Jobs to come
+
+A job is queued once those it `needs` ended, so until then nothing but its run knew of it: with a cloud target free and
+its job waiting for one in line here, `towerline ls` showed no sign of it, nor why that cloud did nothing (TOW-58,
+2026-12-22). A run knows every job it will queue before it queues the first, so it tells the agent.
+
+- **A connection says them.** The run opens `POST /v1/coming` with what it was made for and its jobs to come, each with
+  its targets and the jobs it waits for: those it needs that haven't ended, or in the foreground the one whose turn it
+  is. The first line of the answer gives an id, and each change goes to `POST /v1/coming/{id}`. The agent keeps them in
+  memory for as long as the connection is open. So they are gone once queued, skipped, canceled or replaced, when the
+  run says so, and when it ends or dies, with nothing to say. A run with no such job opens none.
+- **They are said, not queued**: they hold no place, slot or lock, count in neither `running` nor `queued`, don't keep
+  an agent from leaving, and a job's `if:` may still skip them.
+- **It never costs the run anything**: what can't be said (an agent from before this, one that went away) isn't shown.
+  The next change is said to the agent there then.
+- **Shown** by `towerline ls` under the first of their targets this agent has, with how each job they wait for is;
+  `--json` has them in `targets[].toCome`, apart from `queued`, which older readers count. `ls` also says the room of
+  each cloud target turned on, idle or not (`0 of 1 in use`, `targets[].room`), but for an idle one that can't run jobs
+  now. The menu bar and the dashboard don't show them yet.
 
 ## History and stats
 

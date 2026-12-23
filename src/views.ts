@@ -1,5 +1,6 @@
 import type { AgentInfo, Ahead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
+import type { RunToCome } from "./coming.ts";
 import { ago, bytes, percent, usageOf } from "./history.ts";
 import type { Job } from "./model.ts";
 import { LocalTarget } from "./model.ts";
@@ -78,8 +79,24 @@ export interface RecentJob {
 export interface LsExtra {
   usual?: Readonly<Record<string, number>>;
   recent?: readonly Job[];
+  /** The jobs the runs connected now are still to queue. */
+  coming?: readonly RunToCome[];
   /** The version of the Towerline that answers (the CLI). */
   towerline?: string;
+}
+
+/** A job a run is still to queue, once those it waits for ended (docs/PLAN.md › Jobs to come). */
+export interface LsToCome {
+  project: string;
+  name: string;
+  /** The targets it may run on, in the order it prefers them. */
+  targets: string[];
+  commit: string | null;
+  branch: string | null;
+  repo: string | null;
+  pr: PullRequest | null;
+  /** The jobs it waits for, by name, each with the ids of the jobs it is in the queue: none before it is queued. */
+  after: { name: string; jobs: string[] }[];
 }
 
 /** A target, with what runs on it and what waits for it. */
@@ -89,8 +106,12 @@ export interface LsTarget {
   slots: number | null;
   /** The slots its running jobs take. */
   used: number;
+  /** How many jobs it runs at once, for a target that runs them itself and says so; nothing for the user's machines. */
+  room: number | null;
   running: LsJob[];
   queued: LsJob[];
+  /** The jobs that runs are still to queue, for this target first: they hold nothing, and may still be skipped. */
+  toCome: LsToCome[];
 }
 
 /** `towerline ls --json`: what runs and waits, by target. */
@@ -126,7 +147,7 @@ export function lsView(
   const target = (name: string): LsTarget => {
     let found = targets.get(name);
     if (found === undefined) {
-      found = { name, slots: null, used: 0, running: [], queued: [] };
+      found = { name, slots: null, used: 0, room: null, running: [], queued: [], toCome: [] };
       targets.set(name, found);
     }
     return found;
@@ -144,6 +165,27 @@ export function lsView(
       const place = takesNoSlot(job, on.name) ? null : 1 + on.queued.filter((j) => j.position !== null).length;
       on.queued.push(lsJob(job, place, waits.get(job.id), usual.get(job.id), starts.get(job.id)));
     }
+  }
+  for (const { jobs: some, project, commit = null, branch = null, repo = null, pr } of extra.coming ?? []) {
+    for (const { name, targets, after } of some) {
+      const needed = jobs.find((job) => after.some((one) => one.jobs.includes(job.id)));
+      target(targets[0] ?? LOCAL).toCome.push({
+        project,
+        name,
+        targets,
+        commit,
+        branch,
+        repo,
+        // Found by the agent for a job of the run's, when the run said none.
+        pr: pr ?? needed?.pr ?? null,
+        after,
+      });
+    }
+  }
+  // The cloud targets turned on, idle too: their room says why nothing waits for them.
+  for (const { name, room, unavailable } of info?.targets ?? []) {
+    if (name === LOCAL || name === MACHINE || (unavailable !== undefined && !targets.has(name))) continue;
+    target(name).room = room ?? null;
   }
   const all = [...targets.values()];
   return {
@@ -255,7 +297,9 @@ export function lsText(view: LsView, now: number): string {
     const theirs = t.name === LOCAL ? others : undefined;
     const slots =
       t.slots === null
-        ? ""
+        ? t.room === null
+          ? ""
+          : `: ${t.running.length} of ${t.room} in use`
         : t.slots === 0
           ? ": no slots"
           : `: ${t.used} of ${t.slots} slot${t.slots === 1 ? "" : "s"} in use`;
@@ -263,8 +307,10 @@ export function lsText(view: LsView, now: number): string {
     const more = elsewhere === 0 ? "" : `, ${elsewhere} job${elsewhere === 1 ? "" : "s"} on your other machines`;
     lines.push(`${t.name}${slots}${more}`);
     const rows = [...t.running, ...(theirs?.running ?? []), ...t.queued, ...(theirs?.queued ?? [])];
-    if (rows.length === 0) lines.push("  nothing runs or waits");
-    const width = Math.max(0, ...rows.map((j) => title(j).length));
+    const toCome = [...t.toCome, ...(theirs?.toCome ?? [])];
+    // An idle cloud's room says it.
+    if (rows.length + toCome.length === 0 && t.room === null) lines.push("  nothing runs or waits");
+    const width = Math.max(0, ...[...rows, ...toCome].map((j) => title(j).length));
     for (const j of rows) {
       const state = j.state === "running" ? "running" : "waiting";
       const line =
@@ -279,8 +325,30 @@ export function lsText(view: LsView, now: number): string {
         `  ${state}  ${title(j).padEnd(width)}  ${j.id}  for ${duration(now - j.since)}${line}${what === "" ? "" : `  ${what}`}`,
       );
     }
+    for (const j of toCome) {
+      const what = madeFor(j);
+      lines.push(
+        `  to come  ${title(j).padEnd(width)}  after ${j.after.map((one) => afterText(one, view)).join(", ")}${what === "" ? "" : `  ${what}`}`,
+      );
+    }
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** A job that one to come waits for, and how it is: "ci/changes (running)", "ci/changes (3rd in line here)". */
+function afterText({ name, jobs }: LsToCome["after"][number], view: LsView): string {
+  const its = view.targets.flatMap((t) => [...t.running, ...t.queued].filter((job) => jobs.includes(job.id)));
+  // Of a matrix's entries, the furthest: those that run, then the first in line.
+  const first = its.find((job) => job.state === "running") ?? its[0];
+  if (first === undefined) return printable(name);
+  const on = first.targets[0] ?? LOCAL;
+  const how =
+    first.state === "running"
+      ? "running"
+      : first.position === null
+        ? "waiting"
+        : `${ordinal(first.position)} in line ${on === LOCAL ? "here" : on === MACHINE ? "for another of your machines" : `for ${printable(on)}`}`;
+  return `${printable(name)} (${how})`;
 }
 
 /** What a job was run for, in words: its branch and pull request (`fix/login #12`), or nothing. */

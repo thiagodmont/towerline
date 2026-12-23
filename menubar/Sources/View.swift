@@ -188,6 +188,8 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
     let others = view.targets.first { $0.name == "machine" }
     let isHere = view.targets.contains { $0.name == "local" }
     for target in view.targets where !(isHere && target.name == "machine") {
+      // A cloud target with nothing on it: `towerline ls` says its room, the menu only what runs or waits.
+      if target.name != "local" && target.running.isEmpty && target.queued.isEmpty { continue }
       list.append(.separator)
       let theirs = target.name == "local" ? others : nil
       let slots = target.slots.map { $0 == 0 ? ": no slots" : ": \(target.used) of \($0) slot\($0 == 1 ? "" : "s") in use" } ?? ""

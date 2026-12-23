@@ -5,6 +5,7 @@ import { ACTIONS, type ActionUse } from "./actions.ts";
 import type { AgentInfo } from "./api.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
+import { Telling } from "./coming.ts";
 import { type Config, readConfig } from "./config.ts";
 import { type ContainSpec, noContainers } from "./container.ts";
 import {
@@ -48,6 +49,7 @@ import {
   isPushed,
   madeFor,
   type Options,
+  projectOf,
   RUN_EXIT,
   runHere,
   type Stopped,
@@ -564,6 +566,8 @@ interface Turn {
 
 /** What the jobs of one run share. */
 interface Run {
+  /** Told each job of the queue that its job `key` is, as it is queued. */
+  queued(key: string, job: Job): void;
   options: Options;
   /** With the repository's root as its folder. */
   sys: System;
@@ -686,8 +690,39 @@ export async function runList(
   const ended = new Map<string, JobEnded>();
   let replaced = false;
   let broken: { error: unknown } | undefined;
+  const left = new Set(planned.values());
+  /** The jobs of the queue each of its jobs is. */
+  const queuedAs = new Map<string, string[]>();
+  // In the slot of the job that started them, its jobs are none of the queue's.
+  const telling =
+    sys.env.TOWERLINE_JOB && background === undefined
+      ? undefined
+      : new Telling(paths(dir).socket, async () => ({
+          project: options.project ?? projectOf(root),
+          ...(await madeFor(options, at)),
+        }));
+  /** Says the jobs it is still to queue, and what each waits for: those it needs, or its turn here. */
+  const tellToCome = () => {
+    const over = signal !== undefined || replaced || broken !== undefined;
+    telling?.say(
+      [...(over ? [] : left)].flatMap(({ key, needs, settings, inTurn }) => {
+        const needed = needs.filter((name) => !ended.has(name));
+        const after = needed.length > 0 ? needed : inTurn && here !== undefined ? [here.key] : [];
+        if (after.length === 0) return [];
+        return {
+          name: key,
+          targets: queueTargets(targetsOf(options, jobRouting(settings.routing, key))),
+          after: after.map((name) => ({ name, jobs: queuedAs.get(name) ?? [] })),
+        };
+      }),
+    );
+  };
   try {
     const run: Run = {
+      queued(key, job) {
+        queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
+        tellToCome();
+      },
       options,
       sys: at,
       dir,
@@ -723,7 +758,6 @@ export async function runList(
         return context;
       },
     };
-    const left = new Set(planned.values());
     const live = new Set<Promise<void>>();
     for (;;) {
       for (const job of left) {
@@ -747,10 +781,12 @@ export async function runList(
           });
         live.add(going);
       }
+      tellToCome();
       if (live.size === 0) break;
       await Promise.race(live);
     }
   } finally {
+    telling?.close();
     off();
     rmSync(temp, { recursive: true, force: true });
   }
@@ -815,6 +851,7 @@ async function runPlanned(
 
 /** One job of the queue, after those before it in the run's order: how its run exits, and its place in a background run. */
 async function queueJob(
+  key: string,
   options: Options,
   routing: JobRouting,
   env: System["env"],
@@ -830,7 +867,10 @@ async function queueJob(
       ...options,
       stopped,
       siblings: run.siblings,
-      onQueued: turn.queued ?? turn.done,
+      onQueued: (job) => {
+        run.queued(key, job);
+        (turn.queued ?? turn.done)(job);
+      },
     },
     run.io(options.name),
     { ...run.sys, env },
@@ -866,6 +906,7 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
   const places = placesSent(could, asked, pushed, run.options, run.background !== undefined);
   const file = join(run.temp, encodeURIComponent(key));
   const { code, as } = await queueJob(
+    key,
     {
       name: key,
       ...(container === undefined
@@ -1267,6 +1308,7 @@ async function runEntry(
     ...(container === undefined ? {} : { container }),
   };
   const { code, as } = await queueJob(
+    job.key,
     {
       name: `${job.key}${entryName(entry)}`,
       ...(container === undefined

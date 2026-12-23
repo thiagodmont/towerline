@@ -1002,6 +1002,74 @@ sets:
     expect(agent.queue.list().every((j) => j.state === "passed")).toBe(true);
   });
 
+  const toCome = async () =>
+    (await towerline(machine().sys, "ls")).out.split("\n").filter((l) => l.includes("to come"));
+  /** Waits until `ls` lists these jobs to come, by what it says of each. */
+  async function comes(...lines: RegExp[]) {
+    let said: string[] = [];
+    for (let i = 0; i < 300; i++) {
+      said = await toCome();
+      if (said.length === lines.length && lines.every((line, i) => line.test(said[i] as string))) break;
+      await Bun.sleep(10);
+    }
+    expect(said).toEqual(lines.map((line) => expect.stringMatching(line)));
+  }
+
+  it("are said by ls before they are queued, with the jobs they wait for, until they are queued or skipped", async () => {
+    const [instabox] = [new FakeTarget("instabox", 1)];
+    agent = startAgent({ dir: home, targets: [instabox], followMs: 5 });
+    settings("jobs:\n  ci/e2e: { targets: [boat, instabox, local] }\n  ci/last: { targets: [instabox] }\n");
+    const go = join(home, "go");
+    const { sha } = committed(`on: push
+jobs:
+  changes: { runs-on: ubuntu-latest, steps: [{ run: 'until [ -e "${go}" ]; do sleep 0.02; done' }] }
+  e2e: { needs: changes, runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  never: { needs: changes, if: "false", runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  last: { needs: [e2e, never], if: always(), runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+`);
+    const { done } = background("--job", "ci/last", "--commit", sha, "--branch", "b");
+    // Under the first target there is here: `boat` isn't.
+    await comes(
+      /ci\/never +after ci\/changes \(running\) {2}b$/,
+      /ci\/e2e +after ci\/changes/,
+      /ci\/last +after ci\/e2e, ci\/never/,
+    );
+    const { targets } = JSON.parse((await towerline(machine().sys, "ls", "--json")).out);
+    expect(targets).toMatchObject([
+      { name: "local", toCome: [{ name: "ci/never" }] },
+      { name: "instabox", room: 1, toCome: [{ name: "ci/e2e", targets: ["instabox", "local"], commit: sha }, {}] },
+    ]);
+    writeFileSync(go, "");
+    await until(() => instabox.started.length === 1);
+    await comes(/ci\/last +after ci\/e2e \(running\)/);
+    instabox.end(instabox.started[0]?.id as string, passed);
+    await until(() => instabox.started.length === 2);
+    await comes();
+    instabox.end(instabox.started[1]?.id as string, passed);
+    expect((await done).code).toBe(0);
+  });
+
+  it("wait for their turn in the foreground, and are no longer to come once their run is stopped, or is gone", async () => {
+    agent = startAgent({ dir: home });
+    settings("sets: { all: [ci/a, ci/b] }\n");
+    const wait = "{ runs-on: ubuntu-latest, steps: [{ run: sleep 30 }] }";
+    workflow(`on: push\njobs:\n  a: ${wait}\n  b: ${wait}\n`);
+    const { sys, signal } = machine();
+    const stopped = towerline(sys, "run", "--set", "all");
+    await comes(/ci\/b +after ci\/a \(running\)/);
+    signal("SIGTERM");
+    expect((await stopped).code).toBe(143);
+    await comes();
+    // Killed, it says nothing: its connection closes.
+    const env = { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" };
+    const killed = Bun.spawn([...sys.self, "run", "--set", "all"], { cwd: sys.cwd, env, stderr: "ignore" });
+    await comes(/ci\/b +after ci\/a \(running\)/);
+    const child = agent.queue.list("running")[0]?.command as string[];
+    killed.kill("SIGKILL");
+    await comes();
+    Bun.spawnSync(["pkill", "-f", child.at(-1) as string]);
+  });
+
   it("queue a job that two of them need once, and each with its outputs", async () => {
     const target = new FakeTarget("cloud", 3);
     agent = startAgent({ dir: home, targets: [target], followMs: 5 });
