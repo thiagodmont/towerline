@@ -52,6 +52,8 @@ export interface AgentInfo {
   router?: NetworkStatus["router"];
   /** Whether it can make containers for its router's jobs, or `why` not: a runner's alone, once it looked (since 0.25.0). */
   containers?: { why?: string };
+  /** The checkouts it keeps for background jobs: how many, and their size on disk in bytes once measured (since 0.27.0). */
+  checkouts?: { count: number; bytes?: number };
 }
 
 /**

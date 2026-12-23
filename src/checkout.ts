@@ -7,6 +7,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -124,7 +125,7 @@ export interface Repository {
 export const REPOSITORY_FILE = "repository.json";
 
 /** Says what the checkouts in `base` are of: once, unless what is there can't be read (written whole, never half). */
-function remember(base: string, repository: Repository): void {
+export function remember(base: string, repository: Repository): void {
   const file = join(base, REPOSITORY_FILE);
   if (readRepository(file) !== undefined) return;
   try {
@@ -137,7 +138,7 @@ function remember(base: string, repository: Repository): void {
 }
 
 /** What a `repository.json` says, or nothing when it isn't there or isn't one. */
-function readRepository(file: string): Repository | undefined {
+export function readRepository(file: string): Repository | undefined {
   try {
     const said = JSON.parse(readFileSync(file, "utf8")) as Partial<Repository>;
     return typeof said.project === "string" && typeof said.root === "string"
@@ -191,7 +192,6 @@ let leasing: Promise<unknown> = Promise.resolve();
 async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git): Promise<Lease> {
   const base = checkoutsOf(checkouts, project, repo);
   mkdirSync(base, { recursive: true, mode: 0o700 });
-  remember(base, { project, root: repo });
   const numbers = readdirSync(base)
     .filter((f) => /^\d+$/.test(f))
     .map(Number)
@@ -217,13 +217,30 @@ async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git)
   }
   const { n, held } = chosen;
   const path = join(base, String(n));
+  // When it was last used, for the agent, which deletes the old ones (`oldCheckouts`): as the job starts, and ends.
+  const used = () => {
+    try {
+      utimesSync(join(base, `${n}.lock`), new Date(), new Date());
+    } catch {
+      // Not needed for the job.
+    }
+  };
+  used();
+  // Once the lock is held, as the agent may be deleting what was there (`removeCheckouts`).
+  remember(base, { project, root: repo });
   try {
     await checkOut(path, repo, commit, git);
   } catch (error) {
     held.close();
     throw error;
   }
-  return { path, release: () => held.close() };
+  return {
+    path,
+    release: () => {
+      used();
+      held.close();
+    },
+  };
 }
 
 /** Whether the folder at `path` is a worktree git knows of the repository whose top folder is `repo`. */

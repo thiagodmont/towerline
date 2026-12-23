@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -291,6 +291,21 @@ describe("towerline agent", () => {
     } finally {
       fake.stop(true);
     }
+  });
+
+  it("says how much disk the checkouts of background jobs take, once there are some", async () => {
+    const { sys } = machine();
+    running = startAgent({ dir });
+    expect((await agentCall(sys, "status")).out).not.toContain("checkouts:");
+    const { checkouts } = paths(dir);
+    mkdirSync(join(checkouts, "web-0123456789", "1"), { recursive: true });
+    expect((await agentCall(sys, "status")).out).toContain(`checkouts: 1 for background jobs (${checkouts})\n`);
+    await running.stop();
+    running = startAgent({ dir });
+    const client = new AgentClient(paths(dir).socket);
+    for (let i = 0; i < 400 && (await client.info())?.checkouts?.bytes === undefined; i++) await Bun.sleep(5);
+    expect((await agentCall(sys, "status")).out).toContain(`checkouts: 1 for background jobs, 0.0 GB (${checkouts})\n`);
+    expect(JSON.parse((await agentCall(sys, "status", "--json")).out).agent.checkouts.count).toBe(1);
   });
 
   it("says whether launchd's agent is the one serving", async () => {

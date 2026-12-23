@@ -36,6 +36,7 @@ import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { LOCAL, MACHINE } from "./routing.ts";
 import { MoveRefused, Store } from "./store.ts";
+import { TIDY_MS, Tidier } from "./tidy.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 import { lsView, type SaidWait, sayWaits } from "./views.ts";
@@ -113,6 +114,8 @@ export interface AgentOptions {
   /** How it removes the containers killed runs left, and how often it looks for them, in milliseconds. */
   sweepContainers?: typeof sweepHere;
   sweepMs?: number;
+  /** How often it looks for the checkouts of folders that are gone, in milliseconds (`TIDY_MS`). */
+  tidyMs?: number;
   workerTimes?: Pick<WorkerOptions, "reportMs" | "aloneMs" | "limitMs" | "graceMs" | "freeBytes">;
 }
 
@@ -232,6 +235,7 @@ export function startAgent({
   sweepContainers = sweepHere,
   canContain = noContainersHere,
   sweepMs = SWEEP_MS,
+  tidyMs = TIDY_MS,
 }: AgentOptions): Agent {
   const p = paths(dir);
   const tooLong = socketTooLong(p.socket);
@@ -436,8 +440,10 @@ export function startAgent({
         network.changed();
       }
     };
+    const tidier = new Tidier(p.checkouts, gitWith(env), say);
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
     const info = (repo?: string): AgentInfo => {
+      const checkouts = tidier.size();
       // Only those that run and wait: not every job kept (60 days of them).
       const jobs = queue.list("queued", "running");
       return {
@@ -448,6 +454,7 @@ export function startAgent({
         role: roleOf(queue.local.slots, routed),
         ...network.status(),
         ...(routed === undefined || containers === undefined ? {} : { containers }),
+        ...(checkouts === undefined ? {} : { checkouts }),
         slots: queue.local.slots,
         slotsFrom,
         ...(targetsFrom === undefined ? {} : { targetsFrom }),
@@ -625,6 +632,19 @@ export function startAgent({
     sweepNow();
     const sweeps = setInterval(sweepNow, sweepMs);
     sweeps.unref?.();
+    // The checkouts of folders that are gone: now, then on a timer, one look at a time.
+    let tidying: Promise<void> | undefined;
+    const tidyNow = () => {
+      tidying ??= tidier
+        .look()
+        .catch((error: Error) => say(`couldn't look at the checkouts: ${error.message}`))
+        .finally(() => {
+          tidying = undefined;
+        });
+    };
+    tidyNow();
+    const tidies = setInterval(tidyNow, tidyMs);
+    tidies.unref?.();
     // The watched branches: looked at now, which keeps their heads (a first look runs nothing), then on a timer. Not
     // while the agent leaves: the runs a look starts would be refused.
     let branchLooks: ReturnType<typeof setInterval> | undefined;
@@ -658,6 +678,8 @@ export function startAgent({
         clearInterval(pruning);
         clearInterval(branchLooks);
         clearInterval(sweeps);
+        clearInterval(tidies);
+        tidier.stop();
         load.stop();
         watching?.stop();
         await network.stop();
