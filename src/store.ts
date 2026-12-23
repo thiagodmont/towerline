@@ -12,6 +12,12 @@ import {
   type Usage,
 } from "./model.ts";
 
+/** The columns there were when the table was made again (below). */
+const KEPT =
+  "seq, id, project, name, commit_sha, command, weight, targets, state, target, created_at, started_at, ended_at, " +
+  "exit_code, log, branch, repo, pr_number, pr_url, report, reported, background, replaced_by, locks, cpu_p95, " +
+  "cpu_avg, peak_rss, wait_load, dirty, steps, remote, max_jobs";
+
 /** The schema, one step per version (SQLite's `user_version`). A step is never changed once released. */
 const MIGRATIONS: readonly string[] = [
   `create table jobs (
@@ -60,6 +66,46 @@ const MIGRATIONS: readonly string[] = [
    alter table jobs add column remote text;`,
   // The most of its project's jobs that run at once on a target (JSON, by target), when its settings say.
   `alter table jobs add column max_jobs text;`,
+  // A job may weigh 0. SQLite changes no check of a table: the table is made again, its rows and their order as they are.
+  `create table jobs_next (
+     seq         integer primary key autoincrement,
+     id          text    not null unique,
+     project     text    not null,
+     name        text    not null,
+     commit_sha  text,
+     command     text    not null,
+     weight      integer not null check (weight >= 0),
+     targets     text    not null,
+     state       text    not null check (state in ('queued', 'running', 'passed', 'failed', 'canceled', 'lost')),
+     target      text,
+     created_at  integer not null,
+     started_at  integer,
+     ended_at    integer,
+     exit_code   integer,
+     log         text,
+     branch      text,
+     repo        text,
+     pr_number   integer,
+     pr_url      text,
+     report      integer not null default 0,
+     reported    text,
+     background  integer not null default 0,
+     replaced_by text,
+     locks       text,
+     cpu_p95     real,
+     cpu_avg     real,
+     peak_rss    integer,
+     wait_load   real,
+     dirty       integer not null default 0,
+     steps       text,
+     remote      text,
+     max_jobs    text
+   );
+   insert into jobs_next (${KEPT}) select ${KEPT} from jobs;
+   drop table jobs;
+   alter table jobs_next rename to jobs;
+   create index jobs_by_state on jobs (state, seq);
+   create index jobs_by_end on jobs (ended_at);`,
 ];
 
 interface Row {

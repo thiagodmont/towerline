@@ -140,7 +140,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 10 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 11 });
     db.close();
   });
 
@@ -164,6 +164,55 @@ describe("the store", () => {
     expect(job).not.toHaveProperty("pr");
     expect(job).not.toHaveProperty("locks");
     store.close();
+  });
+
+  it("keeps every job as it was, and the queue's order, when it makes its table again for jobs that weigh 0", () => {
+    const path = join(dir, "state.db");
+    const store = new Store(path);
+    const full: JobRequest = {
+      ...request,
+      commit: "abc",
+      dirty: true,
+      branch: "main",
+      repo: "https://example.com/web.git",
+      pr: { number: 3, url: "https://example.com/3" },
+      report: true,
+      background: true,
+      locks: ["db"],
+      maxJobs: { github: 2 },
+      steps: { spec: { job: "check" }, runsOn: ["ubuntu-latest"] },
+    };
+    const [first, second] = [store.add(full), store.add(request)];
+    store.setReported(first.id, "pending");
+    store.start(first.id, "local", "/log", 0.5);
+    store.setRemote(first.id, { id: "phone" });
+    store.end(first.id, "failed", 1, second.id, { cpuP95: 0.1, cpuAvg: 0.2, peakRss: 3 });
+    const before = store.list();
+    store.close();
+    // As the version before had it: its table took no weight under 1.
+    const old = new Database(path);
+    const { sql } = old.query("select sql from sqlite_master where name = 'jobs'").get() as { sql: string };
+    old.run(`alter table jobs rename to now;
+      drop index jobs_by_state; drop index jobs_by_end;
+      ${sql.replace(/"jobs"/, "jobs").replace("weight >= 0", "weight >= 1")};
+      insert into jobs select * from now; drop table now;
+      create index jobs_by_state on jobs (state, seq); create index jobs_by_end on jobs (ended_at);
+      pragma user_version = 10;`);
+    old.close();
+    const after = new Store(path);
+    expect(after.list()).toEqual(before);
+    expect(after.reported(first.id)).toBe("pending");
+    const tiny = after.add({ ...request, weight: 0 });
+    expect(after.list().map((j) => [j.id, j.weight])).toEqual([
+      [first.id, 1],
+      [second.id, 1],
+      [tiny.id, 0],
+    ]);
+    after.close();
+    const db = new Database(path);
+    const indexes = db.query("select name from sqlite_master where type = 'index' and name like 'jobs_by%'").all();
+    expect(indexes).toEqual([{ name: "jobs_by_state" }, { name: "jobs_by_end" }]);
+    db.close();
   });
 
   it("gives the jobs that ended since a time and those that run or wait, and deletes those that ended before one", () => {

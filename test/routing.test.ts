@@ -138,7 +138,9 @@ describe("a project's routing", () => {
     expect(wrong({ run: "x" })).toContain("`defaults: run`: unknown key");
     expect(wrong({ targets: [] })).toContain("`defaults: targets` is a list of target names, at least one");
     expect(wrong({ targets: ["a", "a"] })).toContain("lists a target twice");
-    expect(wrong({ weight: 1.5 })).toContain("`defaults: weight` is a whole number, at least 1");
+    expect(wrong({ weight: 1.5 })).toContain("`defaults: weight` is a whole number, 0 or more");
+    expect(wrong({ weight: -1 })).toContain("`defaults: weight` is a whole number, 0 or more");
+    expect(parseRouting({ weight: 0 }, undefined)).toMatchObject({ defaults: { weight: 0 } });
     expect(wrong({ env: [] })).toContain("`defaults: env` maps a variable's name");
     expect(wrong({ env: { "1A": "x" } })).toContain("`1A` isn't a variable's name");
     expect(wrong({ env: { A: { b: 1 } } })).toContain("`A` is a string, a number or true/false");

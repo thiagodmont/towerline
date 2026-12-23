@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.26.0",
+    "api": 1
+  },
+  "running": 2,
+  "queued": 2,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 1,
+      "used": 1,
+      "running": [
+        {
+          "id": "j1",
+          "project": "web",
+          "name": "ci/test",
+          "state": "running",
+          "target": "local",
+          "machine": null,
+          "targets": ["local"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000000000,
+          "startedAt": 1800000000000,
+          "since": 1800000000000,
+          "position": null
+        },
+        {
+          "id": "j2",
+          "project": "web",
+          "name": "ci/changes",
+          "state": "running",
+          "target": "local",
+          "machine": null,
+          "targets": ["local"],
+          "weight": 0,
+          "commit": null,
+          "createdAt": 1800000179000,
+          "startedAt": 1800000179000,
+          "since": 1800000179000,
+          "position": null
+        }
+      ],
+      "queued": [
+        {
+          "id": "j3",
+          "project": "web",
+          "name": "ci/passed",
+          "state": "queued",
+          "target": null,
+          "machine": null,
+          "targets": ["local"],
+          "weight": 0,
+          "commit": null,
+          "createdAt": 1800000178000,
+          "startedAt": null,
+          "since": 1800000178000,
+          "position": null
+        },
+        {
+          "id": "j4",
+          "project": "web",
+          "name": "ci/e2e",
+          "state": "queued",
+          "target": null,
+          "machine": null,
+          "targets": ["local"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000120000,
+          "startedAt": null,
+          "since": 1800000120000,
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

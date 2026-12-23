@@ -4,6 +4,10 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **A tiny job no longer waits for a slot**: give it `weight: 0` in towerline.yml (or `--weight 0`). It takes no slot of
+  this machine and starts at once, however many jobs wait, so the jobs that need it can go on, those for a cloud target
+  first. At most four such jobs run at once, and their locks hold as any job's. On a cloud target or another of your
+  machines, such a job counts as one. A Towerline older than this refuses a towerline.yml with `weight: 0`.
 - **Folders an image made as root are said once**, with the command that deletes them, rather than tried again every minute.
   Only an image made for it leaves any, with the usual Docker on Linux.
 

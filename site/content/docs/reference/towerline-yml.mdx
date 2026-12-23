@@ -31,7 +31,7 @@ Applies to every job, under the job's own settings.
 <TypeTable
   type={{
     targets: { type: "string[]", description: "The targets a job may run on, in the order it prefers them. At least one, each once. local is any machine of yours (see Your own machines, below).", default: "[local]" },
-    weight: { type: "integer", description: "How much of a target a job takes (on local, its slots). At least 1.", default: "1" },
+    weight: { type: "integer", description: "How much of a target a job takes (on local, its slots). With 0 it takes no slot of this machine and waits for none (since 0.26.0).", default: "1" },
     env: { type: "mapping", description: "Variables a job's steps or command get. Values are strings, numbers or true/false." },
     sudo: { type: "boolean", description: "Whether steps may run sudo.", default: "false on local and machine, true on the cloud targets" },
     locks: { type: "string[]", description: "Locks every job holds while it runs, added to its own and the run's --lock.", default: "[]" },
@@ -46,7 +46,7 @@ Keyed by the job's name as `towerline run --job` takes it: `<workflow>/<job>` fo
 <TypeTable
   type={{
     targets: { type: "string[]", description: "The targets it may run on, in the order it prefers them. The queue gives it the first with room.", default: "defaults' targets, else [local]" },
-    weight: { type: "integer", description: "How much of a target it takes. towerline run --weight overrides it once.", default: "defaults' weight, else 1" },
+    weight: { type: "integer", description: "How much of a target it takes: 0 for a tiny job that shouldn't wait for a slot (since 0.26.0). towerline run --weight overrides it once.", default: "defaults' weight, else 1" },
     env: { type: "mapping", description: "Variables over the workflow's, the job's and the step's, and over defaults' env." },
     skip: { type: "string[]", description: "Steps left out, by their id or name. Not for a run: job." },
     sudo: { type: "boolean", description: "Whether its steps may run sudo. Not for a run: job.", default: "defaults' sudo, else false on local and machine, true elsewhere" },
@@ -173,7 +173,7 @@ Towerline reads the file before it queues anything. An error names the key, and 
 **Values**
 
 - `targets` empty, or naming a target twice.
-- `weight` or `max_jobs` not a whole number, at least 1.
+- `weight` not a whole number, 0 or more; `max_jobs` not a whole number, at least 1.
 - `env` naming a variable that isn't a valid name, or giving a value that isn't a string, number or true/false.
 - A lock name outside the rules above, or more than 16 locks on a job with the defaults'.
 - `sudo` not `true` or `false`.

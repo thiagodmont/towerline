@@ -123,7 +123,7 @@ describe("a project's settings", () => {
     expect(readSettings(dir)).toContain("unknown key `jobz`");
     write("actions: [1]");
     expect(readSettings(dir)).toContain("`actions:` maps");
-    write("jobs: {ci/x: {weight: 0}}");
+    write("jobs: {ci/x: {weight: -1}}");
     expect(readSettings(dir)).toContain("`jobs: ci/x: weight` is a whole number");
     write("a: [\n");
     expect(readSettings(dir)).toContain(`${SETTINGS_FILE}:`);

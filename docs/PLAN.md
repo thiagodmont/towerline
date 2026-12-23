@@ -33,7 +33,7 @@ The fix is a queue: a heavy run waits its turn instead of colliding.
   InstaBox. Every target answers the same questions: is there room for this job, start it, how is it doing, its log,
   cancel it.
 - **Slot**: room on a target. The local target has a number of slots (1 by default); a job's weight is how many it
-  takes.
+  takes. One of weight 0 takes none, and waits for none (› Jobs that take no slot).
 - **Queue**: the jobs that wait, in the order they came. The scheduler gives a job the first target in its list that
   has room. Jobs are first in, first out within a target.
 - **Lock**: a name for something two jobs can't use at once, such as a port or a database (`towerline run --lock`).
@@ -442,6 +442,24 @@ when it has its slots and no running job holds any of its locks.
 - **An older agent** doesn't know locks, and would run the job without them. The run checks that the job it was
   queued as names its locks, and leaves otherwise (125), saying to restart the agent (`towerline agent restart`).
 
+## Jobs that take no slot
+
+A job of half a second that says which tests to run waited for a whole slot, and everything that `needs` it waited too,
+cloud jobs included: 18 minutes once, with the box it was for free (TOW-56, 2026-12-22). With `weight: 0`, a job takes no
+slot of this machine and starts at once, whatever runs or waits there. Moving a needed job to the front of the line
+wasn't enough (it still waits for a running job to end, often 10 minutes), nor was a cloud target (starting a box takes
+far longer than the job).
+
+- **Beside the slots, four at once** (`MOST_APART`), so it is no way past the queue for heavy jobs: past four, they wait
+  for each other only. The target says which jobs those are (`Target.apart`), and the scheduler lets them pass those
+  that wait. One that waits, for its turn or a lock, never holds the target for itself.
+- **Its locks are as any job's**: it waits for them, and reserves them.
+- **Only here.** On a cloud target, which counts jobs and not weights, and on another of the user's machines, it counts
+  as one job and waits in line. With `slots: 0` this machine runs none, these neither.
+- **Shown** as taking no slot (`towerline ls`, the menu bar), with no place in the line (`position` is null), and on
+  lanes of their own under the slots' on the dashboard. The jobs in line aren't said to wait behind it.
+- An older Towerline refuses `weight: 0`, in the settings and from a run.
+
 ## History and stats
 
 The agent keeps every job it ran: its project, name, commit, times and how it ended. `towerline history` and
@@ -656,7 +674,7 @@ targets: # per cloud target, the project's (› What a project may say of a targ
 - **Per job, not per step**: a job's steps share files and tools. To run one step elsewhere, make it a job of its own,
   with `needs`.
 - **What a job may say**: `targets` (the targets it may run on, in the order it prefers them; `local` by default),
-  `weight` (how much of a target it takes; `--weight` says it this once), `env` (over the workflow's, the job's and
+  `weight` (how much of a target it takes, 0 for a job of a moment: › Jobs that take no slot; `--weight` says it this once), `env` (over the workflow's, the job's and
   the step's: what this machine needs), `skip` (steps left out, by `id` or `name`: a step a job can't run here, such as
   an upload, without changing the workflow), `sudo` (its steps may run `sudo`, refused otherwise), `locks` (what it needs alone, as `--lock`
   names it: the defaults', its own and the run's together), `container` (› In a container). `defaults:` gives `targets`, `weight`, `env`, `sudo` and
@@ -1446,7 +1464,8 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   shows; past five, a grey). With a project asked for, the others' jobs stay in grey: its jobs waited behind them. Below
   them, how many jobs waited at once, and the times (on the round times of the agent's time zone, a change of its clock
   in between included). Jobs don't say which slot they had: each is laid on the first lanes free when it started, which
-  is what slots are in all but name. More ran at once than the slots now (they were more then) takes more lanes.
+  is what slots are in all but name. More ran at once than the slots now (they were more then) takes more lanes. Those
+  that took no slot are on lanes beside them, said as such.
 - **Performance**: each project's time, then `stats` as a table, the jobs that ran the longest in all first (runs,
   failures, total, p50, p90, slowest, median wait, CPU p95, peak memory and trend, each job leading to its runs), with a
   line of each job's run times over the stretch (the median of its passed runs in each twelfth of it). Jobs with too few

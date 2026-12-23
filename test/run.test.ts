@@ -139,7 +139,9 @@ describe("towerline run's arguments", () => {
     expect(parseRun(["--"])).toContain("no command after `--`");
     expect(parseRun(["--fast", "--", "x"])).toBe("unknown option `--fast`");
     expect(parseRun(["--name", "--", "x"])).toBe("`--name` needs a value");
-    expect(parseRun(["--weight", "0", "--", "x"])).toBe("`--weight` is a whole number, at least 1");
+    expect(parseRun(["--weight", "-1", "--", "x"])).toBe("`--weight` is a whole number, 0 or more");
+    expect(parseRun(["--weight", "", "--", "x"])).toBe("`--weight` is a whole number, 0 or more");
+    expect(parseRun(["--weight", "0", "--", "x"])).toMatchObject({ weight: 0 });
     expect(parseRun(["--weight", "--", "x"])).toBe("`--weight` needs a value");
     expect(parseRun(["--name"])).toContain("put the command after `--`");
     expect(parseRun(["--project", "--", "x"])).toBe("`--project` needs a value");
@@ -1151,10 +1153,10 @@ describe("towerline run --detach", () => {
     expect((await stopped).code).toBe(143);
     expect(notified).toHaveLength(2);
     rmSync(ready);
-    expect(await towerline(background({}), "--weight", "0", "--", "./job.sh")).toMatchObject({ code: 2, err: "" });
+    expect(await towerline(background({}), "--weight", "-1", "--", "./job.sh")).toMatchObject({ code: 2, err: "" });
     expect(notified).toHaveLength(2);
     expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({
-      error: "`--weight` is a whole number, at least 1",
+      error: "`--weight` is a whole number, 0 or more",
       code: 2,
     });
     rmSync(ready);
@@ -1165,7 +1167,7 @@ describe("towerline run --detach", () => {
     });
     const said = readFileSync(paths(dir).detachedLog, "utf8");
     expect(said).toMatch(/^\S+Z \[\d+\] towerline run: queued web › check as \w+\n/);
-    expect(said).toContain("towerline run: `--weight` is a whole number, at least 1\n");
+    expect(said).toContain("towerline run: `--weight` is a whole number, 0 or more\n");
     // A starter that gave up waiting, and a folder where its log can't be: nothing to tell, nowhere to say it.
     rmSync(ready);
     mkdirSync(ready);
@@ -1174,7 +1176,7 @@ describe("towerline run --detach", () => {
       cwd: repo,
       env: { ...machine().sys.env, TOWERLINE_HOME: join(dir, "elsewhere"), [DETACHED_ENV]: ready },
     }).sys;
-    expect((await towerline(lost, "--weight", "0", "--", "true")).code).toBe(2);
+    expect((await towerline(lost, "--weight", "-1", "--", "true")).code).toBe(2);
   });
 
   it("reports its status on its commit, when asked; refuses to when it can't", async () => {

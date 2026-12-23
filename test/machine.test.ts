@@ -163,6 +163,10 @@ describe("the router's side", () => {
     // Only `away` and `old` have 8 slots for Linux: one isn't there, the other is of another version.
     expect(of.hasRoom(job({ weight: 5 }), [])).toBe(false);
     expect(of.hasRoom(job({ weight: 8, steps: on("macos-latest") }), [])).toBe(true);
+    // One that takes no slot here takes one there, as any other: a full machine has no room for it.
+    const none = ["1", "2", "3", "4", "5", "6"].map((id) => job({ id, weight: 0 }));
+    expect(of.hasRoom(job({ id: "7", weight: 0 }), none.slice(1))).toBe(true);
+    expect(of.hasRoom(job({ id: "7", weight: 0 }), none)).toBe(false);
     // Those started that no machine has yet are counted where they will go: `b` twice, then `a`.
     const two = (id: string) => job({ id, weight: 2 });
     expect(of.hasRoom(two("3"), [two("1"), two("2")])).toBe(true);

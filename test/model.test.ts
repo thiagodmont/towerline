@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { FINAL, invalid, type Job, type JobRequest, LocalTarget, mayMove, STATES } from "../src/model.ts";
+import { FINAL, invalid, type Job, type JobRequest, LocalTarget, MOST_APART, mayMove, STATES } from "../src/model.ts";
 
 const request: JobRequest = {
   project: "web",
@@ -53,8 +53,8 @@ describe("a request", () => {
       [{ project: " " }, "a job needs a project"],
       [{ name: "" }, "a job needs a name"],
       [{ command: [] }, "a job needs a command"],
-      [{ weight: 0 }, "a job's weight is a whole number, at least 1"],
-      [{ weight: 1.5 }, "a job's weight is a whole number, at least 1"],
+      [{ weight: -1 }, "a job's weight is a whole number, 0 or more"],
+      [{ weight: 1.5 }, "a job's weight is a whole number, 0 or more"],
       [{ targets: [] }, "a job needs at least one target"],
       [{ targets: ["local", "local"] }, "a job lists a target twice"],
       [{ targets: ["mars"] }, "no target is called `mars`"],
@@ -97,6 +97,20 @@ describe("the local target", () => {
     expect(local.hasRoom({ weight: 2 }, [{ weight: 1 }])).toBe(true);
     expect(local.hasRoom({ weight: 2 }, [{ weight: 1 }, { weight: 1 }])).toBe(false);
     expect(local.hasRoom({ weight: 3 }, [])).toBe(true);
+  });
+
+  it("runs jobs that take no slot beside its slots, a few at once, and none when it has no slots", () => {
+    const local = new LocalTarget({ slots: 1 });
+    const none = { weight: 0 };
+    expect(local.fits(none)).toBe(true);
+    expect(local.hasRoom(none, [{ weight: 1 }])).toBe(true);
+    const most = Array.from({ length: MOST_APART }, () => none);
+    expect(local.hasRoom(none, most.slice(1))).toBe(true);
+    expect(local.hasRoom(none, most)).toBe(false);
+    // They take none of its slots.
+    expect(local.hasRoom({ weight: 1 }, most)).toBe(true);
+    local.resize(0);
+    expect([local.fits(none), local.hasRoom(none, [])]).toEqual([false, false]);
   });
 
   it("only hands out the slot on start, and follows the job until the run says how it ended", async () => {

@@ -50,7 +50,7 @@ Everything after `--` is the command, word for word. Give exactly one of `-- <co
 | Flag | What it does | Default |
 | ---- | ------------ | ------- |
 | `--name N` | The job's name, as `ls`, `history` and a reported status show it. Not with `--job` or `--set`: those jobs name themselves. | The command's words (first 80 characters) |
-| `--weight W` | How many slots it takes on `local`. A whole number, at least 1. | `1`, or the job's `weight` in towerline.yml |
+| `--weight W` | How many slots it takes on `local`. A whole number; with 0 it takes none and waits for none (since 0.26.0). | `1`, or the job's `weight` in towerline.yml |
 | `--project P` | The project it counts under. | The git repository's folder name, else the current folder's |
 | `--log` | Keep the command's output as the job's log (`towerline logs`). A terminal's output isn't kept. | Off (a `--detach` run always keeps one) |
 | `--lock NAME` | Run only when no running job holds `NAME`. Repeat it for several, 16 at most. A name is 1 to 64 letters, digits and `. _ - : / @ +`, starting with a letter or digit. Since 0.4.0. | None |

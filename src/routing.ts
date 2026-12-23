@@ -10,7 +10,7 @@ import { badLock, type Job, lockList, MAX_LOCKS } from "./model.ts";
 export interface JobSettings {
   /** The targets it may run on, in the order it prefers them: the queue gives it the first with room. */
   targets?: string[];
-  /** How much of a target it takes (on `local`, its slots). */
+  /** How much of a target it takes (on `local`, its slots: with 0, none, and it waits for none). */
   weight?: number;
   /** Variables its steps (or its command) are given, over the workflow's and the job's. */
   env?: Record<string, string>;
@@ -125,6 +125,11 @@ export const BOAT = "boat";
  * project's settings, only them.
  */
 export const MACHINE = "machine";
+
+/** Whether a job takes no slot where it runs or waits: weight 0, on this machine. Anywhere else it counts as one. */
+export function takesNoSlot({ weight }: Pick<Job, "weight">, target: string | null | undefined): boolean {
+  return weight === 0 && target === LOCAL;
+}
 
 /** The names the settings have for the user's own machines. */
 const OWN: readonly string[] = Object.freeze([HERE, LOCAL, MACHINE]);
@@ -312,8 +317,8 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
       if (new Set(value).size !== value.length) return `${at} lists a target twice`;
       job.targets = value;
     } else if (key === "weight") {
-      if (typeof value !== "number" || !Number.isInteger(value) || value < 1)
-        return `${at} is a whole number, at least 1`;
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 0)
+        return `${at} is a whole number, 0 or more`;
       job.weight = value;
     } else if (key === "env") {
       if (!isMapping(value)) return `${at} maps a variable's name to its value`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { type Job, type JobState, LocalTarget, type Target } from "../src/model.ts";
+import { type Job, type JobState, LocalTarget, MOST_APART, type Target } from "../src/model.ts";
 import { estimateStarts, lockWaits, schedule } from "../src/scheduler.ts";
 
 let next = 0;
@@ -127,6 +127,65 @@ describe("the scheduler", () => {
       { job: after.id, target: "local" },
     ]);
     expect(schedule([job(["local"], 1, "running", "gone"), job(["local"])], targets)).toHaveLength(1);
+  });
+});
+
+describe("jobs that take no slot (weight 0)", () => {
+  const none = (state: JobState = "queued", targets = ["local"]) =>
+    job(targets, 0, state, state === "running" ? "local" : null);
+  const ids = (starts: { job: string }[]) => starts.map((s) => s.job);
+
+  it("start at once on a full machine, past the jobs that wait, and hold up none of them", () => {
+    const busy = job(["local"], 1, "running", "local");
+    const waits = job(["local"]);
+    const tiny = none();
+    expect(ids(schedule([busy, waits, tiny], [new LocalTarget()]))).toEqual([tiny.id]);
+    // Those that run take no slot: the next job has its own.
+    expect(ids(schedule([none("running"), waits], [new LocalTarget()]))).toEqual([waits.id]);
+  });
+
+  it("wait for each other past the most that run at once, and still hold no slot", () => {
+    const running = Array.from({ length: MOST_APART - 1 }, () => none("running"));
+    const [last, over, heavy] = [none(), none(), job(["local"])];
+    expect(ids(schedule([...running, last, over, heavy], [new LocalTarget()]))).toEqual([last.id, heavy.id]);
+  });
+
+  it("wait for their locks as any job, and reserve them", () => {
+    const db = { ...job(["local"], 1, "running", "local"), locks: ["db"] };
+    const tiny = { ...none(), locks: ["db"] };
+    const later = { ...job(["local"]), locks: ["db"] };
+    expect(ids(schedule([db, tiny, later], [new LocalTarget({ slots: 2 })]))).toEqual([]);
+    expect(lockWaits([db, tiny, later]).get(tiny.id)?.by.id).toBe(db.id);
+    expect(ids(schedule([tiny, later], [new LocalTarget({ slots: 2 })]))).toEqual([tiny.id]);
+  });
+
+  it("are in line like any other on a target that doesn't set them apart", () => {
+    const cloud: Target = {
+      name: "cloud",
+      fits: () => true,
+      hasRoom: (_, running) => running.length < 1,
+      start: async () => ({ log: null }),
+      status: async () => ({ state: "running" }),
+      logs: async () => null,
+      cancel: async () => {},
+    };
+    const busy = job(["cloud"], 1, "running", "cloud");
+    const tiny = none("queued", ["cloud"]);
+    expect(ids(schedule([busy, job(["cloud"]), tiny], [cloud]))).toEqual([]);
+    expect(ids(schedule([tiny, job(["cloud"])], [cloud]))).toEqual([tiny.id]);
+  });
+
+  it("let a cloud job that needs one start while this machine is full: it ends at once", () => {
+    // `ci/changes` runs beside the full slots; once it passed, `ci/e2e` is queued and takes the free box.
+    const local = new LocalTarget();
+    const cloud = new LocalTarget({ name: "cloud" });
+    const [busy, waits] = [job(["local"], 1, "running", "local"), job(["local"])];
+    const changes = none();
+    expect(schedule([busy, waits, changes], [local, cloud])).toEqual([{ job: changes.id, target: "local" }]);
+    const e2e = job(["cloud"]);
+    expect(schedule([busy, waits, { ...changes, state: "passed" }, e2e], [local, cloud])).toEqual([
+      { job: e2e.id, target: "cloud" },
+    ]);
   });
 });
 
