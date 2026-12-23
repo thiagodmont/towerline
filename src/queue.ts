@@ -259,7 +259,7 @@ export class Queue {
       .filter(
         (job) =>
           job.targets.includes(this.local.name) &&
-          job.weight > slots &&
+          (slots === 0 || job.weight > slots) &&
           !others.some((t) => job.targets.includes(t.name) && takes(t, job) && t.fits(job)),
       );
   }
@@ -846,9 +846,16 @@ export class Queue {
     }
   }
 
-  /** The jobs `job` waits behind: running on a target it lists, or queued before it for one. */
+  /**
+   * The jobs `job` waits behind: running on a target it lists, or queued before it for one. On a target where one of the
+   * two takes no room (`apart`), neither waits for the other.
+   */
   #ahead(job: Job, jobs: readonly Job[]): Ahead[] {
     const ahead: Ahead[] = [];
+    const inLine = (name: string, other: Job) => {
+      const target = this.#targets.find((t) => t.name === name);
+      return job.targets.includes(name) && target?.apart?.(job) === target?.apart?.(other);
+    };
     let before = true;
     for (const other of jobs) {
       if (other.id === job.id) {
@@ -857,8 +864,8 @@ export class Queue {
       }
       const behind =
         other.state === "running"
-          ? other.target !== null && job.targets.includes(other.target)
-          : before && other.targets.some((t) => job.targets.includes(t));
+          ? other.target !== null && inLine(other.target, other)
+          : before && other.targets.some((t) => inLine(t, other));
       if (behind) ahead.push(aheadOf(other));
     }
     return ahead;

@@ -82,6 +82,22 @@ jobs:
 
 A job needs a target with that many slots. One whose weight no target has room for is refused before it is queued (exit code 2).
 
+### Tiny jobs: weight 0
+
+Since 0.26.0. A job that takes a second, such as one that says which tests to run, shouldn't wait minutes for a slot, nor hold up the jobs that need it. Give it weight 0:
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/changes: { weight: 0 } # starts at once, beside the slots
+```
+
+- **It takes no slot of this machine** and starts at once, even when every slot is taken and other jobs wait.
+- **At most 4 run at once.** Past that, they wait for each other only.
+- **Its locks hold** as for any job.
+- **Anywhere else it counts as one job**: on a cloud target, and on another machine of yours. A machine with 0 slots runs none.
+
+Keep it for jobs that are really small: nothing else holds them back when the machine is busy.
+
 ## Locks
 
 More slots help only when the jobs can run side by side. Two jobs that use one port, one database or one device can't, whatever their weight. A lock names what a job needs alone: a job starts only when it has its slots and no running job holds any of its locks.

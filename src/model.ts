@@ -48,7 +48,10 @@ export interface JobRequest {
   pr?: PullRequest;
   /** The command, as its words (no shell). Later also a GitHub Actions job. */
   command: readonly string[];
-  /** How much of a target it takes: on the local target, its number of slots (at least 1). */
+  /**
+   * How much of a target it takes: on the local target, its number of slots. With 0 it takes none there, and doesn't wait
+   * for one (`Target.apart`); anywhere else it counts as one job (`weightAway`).
+   */
   weight: number;
   /** Where it may run, in the order it prefers them (target names). */
   targets: readonly string[];
@@ -186,6 +189,11 @@ export interface Target {
    */
   hasRoom(job: Placed, running: readonly Placed[], ahead?: readonly Placed[]): boolean;
   /**
+   * Whether `job` takes none of its room, and so isn't in its line: it passes the jobs that wait there, and holds up none
+   * of them. `hasRoom` still says how many such jobs run at once.
+   */
+  apart?(job: Pick<Job, "weight">): boolean;
+  /**
    * Whether its room is several machines', each its own: a job that waits for it holds back only those after it that
    * could take the same machine, as `hasRoom` says, not every one.
    */
@@ -253,6 +261,14 @@ export interface LocalHooks {
   onCancel?: (job: Job) => void | Promise<void>;
 }
 
+/** How many jobs that take no slot (weight 0) run at once on this machine, beside its slots. */
+export const MOST_APART = 4;
+
+/** What a job weighs anywhere but here, where one that takes no slot of this machine's counts as any other. */
+export function weightAway({ weight }: Pick<Job, "weight">): number {
+  return Math.max(1, weight);
+}
+
 const LOST: Status = { state: "lost", exitCode: null };
 
 function slotCount(slots: number): number {
@@ -301,11 +317,17 @@ export class LocalTarget implements Target {
     return this.slots === 0 ? NO_SLOTS : undefined;
   }
 
+  /** A job that takes no slot runs beside them; with none at all, this machine runs no job. */
+  apart(job: Pick<Job, "weight">): boolean {
+    return job.weight === 0;
+  }
+
   fits(job: Pick<Job, "weight">): boolean {
-    return job.weight <= this.slots;
+    return this.slots > 0 && job.weight <= this.slots;
   }
 
   hasRoom(job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean {
+    if (this.apart(job)) return this.slots > 0 && running.filter((j) => this.apart(j)).length < MOST_APART;
     return running.reduce((used, j) => used + j.weight, 0) + job.weight <= this.slots;
   }
 
@@ -399,7 +421,7 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
   if (!request.project.trim()) return "a job needs a project";
   if (!request.name.trim()) return "a job needs a name";
   if (request.command.length === 0) return "a job needs a command";
-  if (!Number.isInteger(request.weight) || request.weight < 1) return "a job's weight is a whole number, at least 1";
+  if (!Number.isInteger(request.weight) || request.weight < 0) return "a job's weight is a whole number, 0 or more";
   for (const name of request.locks ?? []) {
     const why = badLock(name);
     if (why !== undefined) return why;

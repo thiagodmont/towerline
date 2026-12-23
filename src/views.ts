@@ -3,7 +3,7 @@ import type { PullRequest } from "./codehost.ts";
 import { ago, bytes, percent, usageOf } from "./history.ts";
 import type { Job } from "./model.ts";
 import { LocalTarget } from "./model.ts";
-import { LOCAL, MACHINE, machineOf } from "./routing.ts";
+import { LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
 
@@ -43,7 +43,7 @@ export interface LsJob {
   startedAt: number | null;
   /** Since when it is in its state: when it started running, or when it was queued (ms since the epoch). */
   since: number;
-  /** A queued job's place in its target's line, from 1; nothing for a running one. */
+  /** A queued job's place in its target's line, from 1; nothing for a running one, or one that takes no slot there. */
   position: number | null;
   /** Where its log is (a file's path, a URL), once it runs and keeps one (`towerline run --log`). */
   log: string | null;
@@ -140,7 +140,9 @@ export function lsView(
       on.running.push(lsJob(job, null, undefined, usual.get(job.id), undefined));
     } else if (job.state === "queued") {
       const on = target(job.targets[0] ?? "local");
-      on.queued.push(lsJob(job, on.queued.length + 1, waits.get(job.id), usual.get(job.id), starts.get(job.id)));
+      // One that takes no slot is in no line: those that wait for one aren't behind it.
+      const place = takesNoSlot(job, on.name) ? null : 1 + on.queued.filter((j) => j.position !== null).length;
+      on.queued.push(lsJob(job, place, waits.get(job.id), usual.get(job.id), starts.get(job.id)));
     }
   }
   const all = [...targets.values()];
@@ -268,6 +270,7 @@ export function lsText(view: LsView, now: number): string {
       const line =
         (j.machine === null ? "" : ` on ${printable(j.machine)}`) +
         estimateText(j, now) +
+        (takesNoSlot(j, j.target ?? j.targets[0]) ? ", takes no slot" : "") +
         (j.position === null ? "" : `, ${ordinal(j.position)} in line`) +
         (j.state === "queued" && j.targets[0] === MACHINE ? " for another of your machines" : "") +
         (j.waitsFor === null ? "" : `, ${waitText(j.waitsFor)}`);

@@ -42,6 +42,20 @@ describe("ls", () => {
     expect(lsView(undefined, [])).not.toHaveProperty("towerline");
   });
 
+  it("says of a job of weight 0 that it takes no slot, and gives it no place in the line", () => {
+    const [ran, first, second] = jobs as [Job, Job, Job];
+    const tiny = { ...first, id: "tiny", name: "changes", weight: 0 };
+    const view = lsView(info, [ran, { ...ran, id: "tiny2", weight: 0 }, tiny, first, second], {}, lsAt);
+    expect(view.targets[0]).toMatchObject({ used: 1, queued: [{ position: null }, { position: 1 }, { position: 2 }] });
+    const text = lsText(view, lsAt);
+    expect(text).toContain("local: 1 of 2 slots in use\n");
+    expect(text).toMatch(/running {2}web › e2e +tiny2 {2}for 1 min 59 s, takes no slot {2}fix/);
+    expect(text).toMatch(/waiting {2}api › changes +tiny {2}for 1 min 0 s, takes no slot\n/);
+    // For a cloud first, it is in line there.
+    const cloud = lsView(info, [{ ...tiny, targets: ["instabox", "local"] }], {}, lsAt);
+    expect(lsText(cloud, lsAt)).toContain("for 1 min 0 s, 1st in line\n");
+  });
+
   it("names the machine that runs a job of `machine`, there and in its status", () => {
     const there = { ...running, target: "machine", targets: ["local", "machine"], remote: { id: "phone" } };
     const view = lsView(info, [there], {}, lsAt);

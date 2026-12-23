@@ -49,7 +49,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `running`, `queued` | number | How many jobs run and wait. |
 | `targets[]` | array | Each target: `name`, `slots` (`null` when not known), `used`, and its `running` and `queued` jobs. |
 | `targets[].running[].machine` | string or `null` | The machine that runs it, by name, when its target is `machine`; `null` elsewhere. Since 0.18.0. |
-| `targets[].queued[].position` | number | A waiting job's place in its target's line, from 1. |
+| `targets[].queued[].position` | number or `null` | A waiting job's place in its target's line, from 1; `null` for one of weight 0 on `local`, which is in no line (since 0.26.0). |
 | `targets[].queued[].waitsFor` | object or `null` | The `lock` it waits for and the `job` holding it; `null` when it waits for a slot. |
 | `…usualMs` | number or `null` | The job's usual time: the median of its passed runs lately. |
 | `…endsAt`, `…startsAt` | number or `null` | About when a running job ends, or a waiting one starts, from usual times. |

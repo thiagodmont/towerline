@@ -171,7 +171,8 @@ export function parseRun(args: readonly string[]): Options | string {
     const option = VALUED[flag as keyof typeof VALUED];
     if (option === "weight") {
       const weight = Number(value);
-      if (!Number.isInteger(weight) || weight < 1) return "`--weight` is a whole number, at least 1";
+      // Digits: an empty value is no 0.
+      if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(weight)) return "`--weight` is a whole number, 0 or more";
       options.weight = weight;
     } else if (option === "pr") {
       const pr = parsePullRequest(value);
@@ -873,6 +874,8 @@ async function hold(
     let token = "";
     let since: number | undefined;
     let told = "";
+    // One that takes no slot waits for others like it only.
+    const turn = request.weight === 0 ? "its turn" : "a slot";
     for (let next = await stream.next(); !next.done; next = await stream.next()) {
       const event = next.value;
       if (event.event === "queued") {
@@ -904,7 +907,7 @@ async function hold(
               : `the lock \`${printable(event.lock.name)}\`, behind ${describe([event.lock.by])}`;
         if (behind !== "" && behind !== told) {
           since ??= Date.now();
-          io.err(`towerline run: waiting for ${event.lock === undefined ? `a slot, behind ${behind}` : behind}\n`);
+          io.err(`towerline run: waiting for ${event.lock === undefined ? `${turn}, behind ${behind}` : behind}\n`);
         }
         told = behind;
       }
@@ -914,7 +917,7 @@ async function hold(
           : { kind: "canceled", replacedBy: event.job.replacedBy };
       }
       if (event.event === "started") {
-        if (since !== undefined) io.err(`towerline run: got a slot after ${duration(Date.now() - since)}\n`);
+        if (since !== undefined) io.err(`towerline run: got ${turn} after ${duration(Date.now() - since)}\n`);
         return { kind: "started", job: event.job, token, abort, rest: stream, remote: event.remote === true };
       }
       // Ended before it started: its target couldn't start it. Never asked again: it may have started there.

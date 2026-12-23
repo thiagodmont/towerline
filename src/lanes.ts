@@ -1,10 +1,11 @@
 import type { Job } from "./model.ts";
-import { machineOf } from "./routing.ts";
+import { machineOf, takesNoSlot } from "./routing.ts";
 
 /*
  * The queue over a stretch, as lanes: each target's slots side by side, each started job on as many of them as its
  * weight takes, and how many jobs waited meanwhile (docs/PLAN.md › The dashboard). Jobs don't say which slot they
- * had: they are laid on the first lanes free when they started, which is what the slots were in all but name.
+ * had: they are laid on the first lanes free when they started, which is what the slots were in all but name. One that
+ * took no slot (weight 0) is on a lane beside them.
  */
 
 /** A job's run, on some of its target's lanes. */
@@ -24,6 +25,8 @@ export interface TargetLanes {
   target: string;
   machine: string | null;
   lanes: number;
+  /** Those of its lanes, the last ones, that are no slots: the jobs that took none are on them. */
+  beside?: number;
   placed: Placed[];
 }
 
@@ -63,21 +66,32 @@ export function placeJobs(
       const ends: number[] = Array(Math.min(MOST_LANES, Math.max(1, slots(target, machine)))).fill(
         Number.NEGATIVE_INFINITY,
       );
+      const beside: number[] = [];
       const placed = [...list]
         .sort((a, b) => (a.startedAt as number) - (b.startedAt as number) || a.createdAt - b.createdAt)
         .map((job): Placed => {
           const start = job.startedAt as number;
           const end = job.endedAt ?? to;
-          const free = ends.flatMap((until, lane) => (until <= start ? [lane] : []));
-          while (free.length < job.weight) {
-            free.push(ends.length);
-            ends.push(Number.NEGATIVE_INFINITY);
+          const on = takesNoSlot(job, target) ? beside : ends;
+          const many = Math.max(1, job.weight);
+          const free = on.flatMap((until, lane) => (until <= start ? [lane] : []));
+          while (free.length < many) {
+            free.push(on.length);
+            on.push(Number.NEGATIVE_INFINITY);
           }
-          const lanes = free.slice(0, job.weight);
-          for (const lane of lanes) ends[lane] = end;
+          const lanes = free.slice(0, many);
+          for (const lane of lanes) on[lane] = end;
           return { job, lanes, start, end };
-        });
-      return { target, machine, lanes: ends.length, placed };
+        })
+        // Below the slots, however many those came to.
+        .map((p) => (takesNoSlot(p.job, target) ? { ...p, lanes: p.lanes.map((lane) => ends.length + lane) } : p));
+      return {
+        target,
+        machine,
+        lanes: ends.length + beside.length,
+        ...(beside.length === 0 ? {} : { beside: beside.length }),
+        placed,
+      };
     });
 }
 

@@ -18,7 +18,7 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { type Job, lockList, MAX_LOCKS, systemsOf } from "./model.ts";
+import { type Job, lockList, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { NO_SLOTS } from "./role.ts";
 import {
@@ -915,7 +915,7 @@ function contained(
   { options, known, sys }: Pick<Run, "options" | "known" | "sys">,
 ): Pick<Options, "command" | "contained"> {
   const slots = known?.find((k) => k.name === LOCAL)?.slots ?? 1;
-  const share = (options.weight ?? routing.weight) / Math.max(1, slots);
+  const share = weightAway({ weight: options.weight ?? routing.weight }) / Math.max(1, slots);
   const spec: ContainSpec = { container, share, steps, result: `${file}.result.json` };
   writeFileSync(`${file}.contain.json`, JSON.stringify(spec), { mode: 0o600 });
   return { command: [...sys.self, "contain", `${file}.contain.json`], contained: true };

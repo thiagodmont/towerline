@@ -88,6 +88,32 @@ icon: - · Towerline: This Towerline is newer than its menu bar icon: run `tower
   Quit Towerline's menu bar icon
   (answered by Towerline 9.0.0: an icon of another version gives way → towerline menu)
 
+## no-slot.json
+icon: "2·2" · Towerline: 2 running, 2 waiting
+  Towerline 0.26.0
+  ---
+  local: 1 of 1 slot in use
+  web › ci/test
+      running for 3 min 0 s on local
+      (no log)
+      Cancel… (asks first) → towerline cancel j1
+  web › ci/changes
+      running for 1 s on local, takes no slot
+      (no log)
+      Cancel… (asks first) → towerline cancel j2
+  web › ci/passed
+      waiting for 2 s, takes no slot
+      (no log)
+      Cancel → towerline cancel j3
+  web › ci/e2e
+      waiting for 1 min 0 s, 1st in line
+      (no log)
+      Cancel → towerline cancel j4
+  ---
+  Open dashboard → towerline dashboard --no-start
+  ---
+  Quit Towerline's menu bar icon
+
 ## not-an-answer.json
 icon: - · Towerline: towerline ls --json said something that isn't its answer
   towerline ls --json said something that isn't its answer

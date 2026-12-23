@@ -24,7 +24,7 @@ import type { Job } from "./model.ts";
 import { type Joining, type NetworkStatus, namesToJoin, networkText } from "./network.ts";
 import { eachOnce, repositoryNames, sameRepository, shownRepository } from "./repositories.ts";
 import { roleText } from "./role.ts";
-import { CLOUD_NAMES, KEY_VARS, type KnownTarget, LOCAL, MACHINE } from "./routing.ts";
+import { CLOUD_NAMES, KEY_VARS, type KnownTarget, LOCAL, MACHINE, takesNoSlot } from "./routing.ts";
 import { duration } from "./run.ts";
 import {
   loadText,
@@ -435,7 +435,7 @@ function nowPart(ls: LsView, machines: readonly MachineView[], asked: boolean, s
       ? ""
       : html`<div class="wait"><h3>${waiting.length} waiting</h3><ul>${waiting.map(
           (job) =>
-            html`<li><span class="station">${job.position}</span>${jobLink(job)}<div class="sub">${madeFor(job, since)}</div><div class="sub">${capital(waitText(job, now))}</div></li>`,
+            html`<li><span class="station">${job.position ?? "·"}</span>${jobLink(job)}<div class="sub">${madeFor(job, since)}</div><div class="sub">${capital(waitText(job, now))}</div></li>`,
         )}</ul></div>`
   }<div class="line"></div><div class="branches">${used.map(
     (t) =>
@@ -452,13 +452,18 @@ function slotsText(t: LsTarget): string {
 }
 
 /** What a waiting job waits for, and about when it starts. */
-function waitText(job: Pick<LsJob, "waitsFor" | "startsAt"> & { targets: readonly string[] }, now: number): string {
+function waitText(
+  job: Pick<LsJob, "waitsFor" | "startsAt" | "weight"> & { targets: readonly string[] },
+  now: number,
+): string {
   const what =
     job.waitsFor !== null
       ? lockText(job.waitsFor)
-      : job.targets[0] === "local"
-        ? "for a slot on Local"
-        : `for ${targetName(job.targets[0] ?? "a target")}`;
+      : takesNoSlot(job, job.targets[0])
+        ? "for its turn beside the slots"
+        : job.targets[0] === "local"
+          ? "for a slot on Local"
+          : `for ${targetName(job.targets[0] ?? "a target")}`;
   return `waits ${what}${job.startsAt === null ? "" : `, starts in about ${span(Math.max(0, job.startsAt - now))}`}`;
 }
 
@@ -605,7 +610,7 @@ export function trip(
     StatusJob,
     "createdAt" | "startedAt" | "endedAt" | "state" | "exitCode" | "replacedBy" | "target" | "machine"
   > &
-    Pick<StatusJob, "waitsFor" | "targets" | "startsAt" | "endsAt" | "usualMs">,
+    Pick<StatusJob, "waitsFor" | "targets" | "startsAt" | "endsAt" | "usualMs" | "weight">,
   now: number,
   clock: Clock,
   usualMs: number | null = job.usualMs,
@@ -743,7 +748,7 @@ export function queuePage(
       more
         ? ""
         : html`<h3><span class="dot ${targetClass(target.target)}"></span>${targetName(own ? LOCAL : target.target)}</h3>`
-    }<span class="sub">${own && several ? `${name}, ` : ""}${plural(target.lanes, "lane")}</span></div>
+    }<span class="sub">${own && several ? `${name}, ` : ""}${plural(target.lanes, "lane")}${target.beside === undefined ? "" : `, ${target.beside} beside the slots`}</span></div>
 <svg height="${Math.max(more ? 0 : ROW, TOP + target.lanes * (LANE + GAP) + TOP - GAP)}" role="group" aria-label="The jobs that ran on ${name}">${grid}
 ${target.placed.map((p) => {
   // Wide enough to see, and to point at.

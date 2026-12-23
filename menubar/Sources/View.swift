@@ -38,6 +38,8 @@ struct LsView: Decodable {
     let machine: String?
     /// Where it may run, in the order it prefers (nil from a Towerline that didn't say).
     let targets: [String]?
+    /// How many slots it takes: with 0, none of this machine's (nil from a Towerline that didn't say).
+    let weight: Int?
     /// Since when it is in its state (ms since the epoch).
     let since: Double
     /// A queued job's place in its target's line.
@@ -212,10 +214,11 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
 func row(_ job: LsView.Job, now: Double) -> JobRow {
   let running = job.state == "running"
   let time = duration(now - job.since)
+  let noSlot = job.weight == 0 && (job.target ?? job.targets?.first) == "local" ? ", takes no slot" : ""
   let detail =
     running
-    ? "running for \(time)\((job.machine ?? job.target).map { " on \(printable($0))" } ?? "")\(estimate(job, now: now))"
-    : "waiting for \(time)\(estimate(job, now: now))\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.targets?.first == "machine" ? " for another of your machines" : "")\(job.waitsFor.map(lockWait) ?? "")"
+    ? "running for \(time)\((job.machine ?? job.target).map { " on \(printable($0))" } ?? "")\(estimate(job, now: now))\(noSlot)"
+    : "waiting for \(time)\(estimate(job, now: now))\(noSlot)\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.targets?.first == "machine" ? " for another of your machines" : "")\(job.waitsFor.map(lockWait) ?? "")"
   let madeFor = [job.branch.map { printable($0, max: 40) }, job.pr.map { "#\($0.number)" }].compactMap { $0 }
   return JobRow(
     id: job.id, title: "\(printable(job.project)) › \(printable(job.name))",

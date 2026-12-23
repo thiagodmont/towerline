@@ -4,7 +4,16 @@ import { join } from "node:path";
 import { type Commits, commitInto, notACommit } from "./boxes.ts";
 import { LOG_CAP } from "./logs.ts";
 import type { MachineView } from "./machines.ts";
-import type { EndState, Job, JobRequest, Placed, Started, Status, Target } from "./model.ts";
+import {
+  type EndState,
+  type Job,
+  type JobRequest,
+  type Placed,
+  type Started,
+  type Status,
+  type Target,
+  weightAway,
+} from "./model.ts";
 import { endOf, isStepsResult, type StepsResult } from "./remote.ts";
 import { mayRun, shownRepository } from "./repositories.ts";
 import { type Container, MACHINE } from "./routing.ts";
@@ -262,12 +271,12 @@ export class MachineTarget implements Target, RunnersWork {
       const asking = this.#asking.get(machine.name);
       if (asking === undefined || machine.version !== this.#options.version || !this.#isThere(asking)) return [];
       // What it has of this router's is counted below, from what runs: an ask may be older than the last end.
-      const ours = asking.jobs.reduce((sum, id) => sum + (this.#handed.get(id)?.job.weight ?? 0), 0);
+      const ours = asking.jobs.reduce((sum, id) => sum + heldBy(this.#handed.get(id)), 0);
       return [{ machine, free: asking.free + ours }];
     });
     const most = (of: Placed) =>
       there
-        .filter(({ machine, free }) => free >= of.weight && could(machine, of))
+        .filter(({ machine, free }) => free >= weightAway(of) && could(machine, of))
         .reduce<(typeof there)[number] | undefined>(
           (best, one) => (best === undefined || one.free > best.free ? one : best),
           undefined,
@@ -277,13 +286,13 @@ export class MachineTarget implements Target, RunnersWork {
       if (other.id === job.id) continue;
       const runner = this.#handed.get(other.id)?.runner;
       const its = there.find(({ machine }) => machine.name === runner);
-      if (its !== undefined) its.free -= other.weight;
+      if (its !== undefined) its.free -= weightAway(other);
       else if (runner === undefined) unplaced.push(other);
     }
     // Those started that no runner has yet go as they will: each to the one with the most room.
     for (const other of unplaced) {
       const its = most(other);
-      if (its !== undefined) its.free -= other.weight;
+      if (its !== undefined) its.free -= weightAway(other);
     }
     for (const one of there) if (ahead.some((other) => could(one.machine, other))) one.free = 0;
     return most(job)?.machine.name;
@@ -557,8 +566,16 @@ export class MachineTarget implements Target, RunnersWork {
 /** Whether a machine could ever run a job: it runs the system asked for, with slots enough, and may run its project. */
 function could(machine: MachineView, { weight, steps, repo }: Pick<Job, "weight" | "steps" | "repo">): boolean {
   return (
-    machine.slots !== null && machine.slots >= weight && runs(machine, { steps }) && mayRun(machine.projects, repo)
+    machine.slots !== null &&
+    machine.slots >= weightAway({ weight }) &&
+    runs(machine, { steps }) &&
+    mayRun(machine.projects, repo)
   );
+}
+
+/** The slots a job handed to a runner takes there; none for one it wasn't. */
+function heldBy(handed: Handed | undefined): number {
+  return handed === undefined ? 0 : weightAway(handed.job);
 }
 
 /** The most slots one of them has: not known while one hasn't said, which may have more than the others. */
@@ -588,12 +605,13 @@ function runs({ system, arch, containers }: MachineView, { steps }: { steps?: Jo
 }
 
 function given(job: Job): GivenJob {
-  const { id, project, name, weight, commit, branch, repo, steps } = job;
+  const { id, project, name, commit, branch, repo, steps } = job;
   return {
     id,
     project,
     name,
-    weight,
+    // There it is a job like any other: one that takes none of this machine's slots takes one of its.
+    weight: weightAway(job),
     commit: commit as string,
     ...(branch === undefined ? {} : { branch }),
     repo: repo as string,

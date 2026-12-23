@@ -469,7 +469,7 @@ export function startAgent({
         if (stranded !== undefined) {
           throw new Stranded(
             `job \`${stranded.id}\` (${stranded.project} ${stranded.name})${more.length === 0 ? "" : ` and ${more.length} more`} ` +
-              `waits for ${stranded.weight} slot${stranded.weight === 1 ? "" : "s"}: it would never start with ${next.slots}. Cancel it, or let it run first`,
+              `${stranded.weight === 0 ? "waits to run here" : `waits for ${stranded.weight} slot${stranded.weight === 1 ? "" : "s"}`}: it would never start with ${next.slots}. Cancel it, or let it run first`,
           );
         }
       };

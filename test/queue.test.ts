@@ -26,6 +26,29 @@ function queue(slots = 1) {
   return new Queue(new Store(":memory:"), { slots });
 }
 
+describe("jobs that take no slot (weight 0)", () => {
+  it("start past the line and say they wait behind no one in it, nor is anyone told to wait behind them", async () => {
+    const q = queue(1);
+    const [holder, waiting, tiny, next] = [run(), run(), run(), run()];
+    q.submit(request, holder.listen);
+    await q.idle();
+    q.submit(request, waiting.listen);
+    q.submit({ ...request, weight: 0 }, tiny.listen);
+    expect(tiny.events[0]).toMatchObject({ event: "queued", ahead: [] });
+    await q.idle();
+    expect(tiny.kinds()).toEqual(["queued", "started"]);
+    expect(waiting.kinds()).toEqual(["queued"]);
+    q.submit(request, next.listen);
+    expect((next.events[0] as { ahead: unknown[] }).ahead).toHaveLength(2);
+    // With no slots left, one that waits for a lock would never start.
+    q.submit({ ...request, weight: 0, locks: ["db"] }, run().listen);
+    await q.idle();
+    const stuck = q.submit({ ...request, weight: 0, locks: ["db"] }, run().listen);
+    expect(q.stranded(0).map((job) => job.id)).toContain(stuck.id);
+    expect(q.stranded(1)).toEqual([]);
+  });
+});
+
 describe("replacing older runs", () => {
   const onBranch = { ...request, branch: "fix/login", repo: "https://github.com/acme/web.git" };
 

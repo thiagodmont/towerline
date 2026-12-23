@@ -55,6 +55,23 @@ describe("lanes", () => {
     ]);
   });
 
+  it("are beside the slots for the jobs that took none, however many slots there were", () => {
+    const none = (from: number, to: number) => job(0, from, to, { weight: 0 });
+    const [local] = placeJobs(
+      [job(0, 0, 50), none(5, 20), none(10, 30), none(20, 40), job(0, 30, 60)],
+      0,
+      100,
+      () => 1,
+    );
+    expect(local).toMatchObject({ lanes: 4, beside: 2 });
+    expect(local?.placed.map((p) => p.lanes)).toEqual([[0], [2], [3], [2], [1]]);
+    // On another machine it took a slot, as any job.
+    const there = job(0, 0, 50, { weight: 0, target: "machine", remote: { id: "phone" } });
+    const [phone] = placeJobs([there], 0, 100, () => 1);
+    expect(phone).toMatchObject({ lanes: 1, placed: [{ lanes: [0] }] });
+    expect(phone).not.toHaveProperty("beside");
+  });
+
   it("are each machine's own, of the user's others", () => {
     const on = (id: string, from: number) => job(0, from, from + 50, { target: "machine", remote: { id } });
     const jobs = [on("tower", 0), job(0, 0, 50), on("phone", 10), on("tower", 20)];

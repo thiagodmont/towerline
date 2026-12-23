@@ -1,6 +1,6 @@
 import { type CodeHost, type CommitStatus, hostOf as codeHostOf } from "./codehost.ts";
 import { FINAL, type Job } from "./model.ts";
-import { machineOf } from "./routing.ts";
+import { machineOf, takesNoSlot } from "./routing.ts";
 import { duration } from "./run.ts";
 import type { Store } from "./store.ts";
 
@@ -17,7 +17,10 @@ export function statusOf(job: Job): CommitStatus {
     switch (job.state) {
       case "queued":
         // Where it will run, when only one target may run it.
-        return ["pending", `waiting for a slot${job.targets.length === 1 ? ` on ${job.targets[0]}` : ""}`];
+        return [
+          "pending",
+          `waiting for ${job.targets.length === 1 && takesNoSlot(job, job.targets[0]) ? "its turn" : "a slot"}${job.targets.length === 1 ? ` on ${job.targets[0]}` : ""}`,
+        ];
       case "running":
         return ["pending", `running${on}`];
       case "passed":

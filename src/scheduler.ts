@@ -47,7 +47,8 @@ function locks(): Locks {
  * A target is first come, first served: once a job waits for it, no later job takes its room, even a lighter one that
  * would fit, so a heavy job is never passed over. A waiting job holds each target it lists that could ever run it; a
  * target too small for it stays free for the jobs after it. Of a target that is several machines, it holds those that
- * could run it: a job for Linux that waits for the one Linux machine holds up none for a Mac.
+ * could run it: a job for Linux that waits for the one Linux machine holds up none for a Mac. A job that takes none of a
+ * target's room (`apart`: weight 0, on this machine) isn't in its line: it passes those that wait, and holds up none.
  *
  * Locks are first come, first served too, and all at once (docs/PLAN.md › Locks): a job takes every lock it names when
  * it starts, or none; a queued job reserves its locks, so a later job that names one waits behind it. A job that waits
@@ -83,7 +84,7 @@ export function schedule(jobs: readonly Job[], targets: readonly Target[]): Star
     const candidates = job.targets.flatMap((name) => {
       const target = byName.get(name);
       return target !== undefined &&
-        (target.severalMachines === true || !ahead.has(name)) &&
+        (target.severalMachines === true || target.apart?.(job) === true || !ahead.has(name)) &&
         takes(target, job) &&
         target.fits(job) &&
         underItsMost(job, name, running.get(name) ?? [])
@@ -94,7 +95,10 @@ export function schedule(jobs: readonly Job[], targets: readonly Target[]): Star
     // Its locks are its own from here: taken to run with, or reserved while it waits for a slot.
     taken.take(job);
     if (target === undefined) {
-      for (const t of candidates) ahead.set(t.name, [...(ahead.get(t.name) ?? []), job]);
+      for (const t of candidates) {
+        if (t.apart?.(job) === true) continue;
+        ahead.set(t.name, [...(ahead.get(t.name) ?? []), job]);
+      }
       continue;
     }
     running.get(target.name)?.push(job);
