@@ -189,6 +189,10 @@ describe("a project's routing", () => {
     expect(wrong({ on: { local: { locks: ten("a") } } }, { "ci/x": { on: { here: { locks: ten("b") } } } })).toContain(
       "`jobs: ci/x: on`: with those it needs anywhere, it names more than 16 locks on `local`",
     );
+    // The defaults alone, which a workflow's job with no settings of its own has.
+    expect(wrong({ locks: ten("a"), on: { local: { locks: ten("b") } } })).toContain(
+      "`defaults: on`: with those every job needs anywhere, it names more than 16 locks on `local`",
+    );
     expect(wrong({ locks: ["no space"] })).toContain("`defaults: locks`: a lock's name is 1 to 64");
     expect(wrong({}, [1])).toContain("`jobs:` maps a job");
     expect(wrong({}, { check: {} })).toContain("`jobs: check`: a job is named `<workflow>/<job>`");

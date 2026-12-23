@@ -269,6 +269,10 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
       routing.sets[name] = keys;
     }
   }
+  // The defaults alone, as a workflow's job with no settings of its own has them.
+  const over = overLocked(routing, "defaults");
+  if (over !== undefined)
+    return `\`defaults: on\`: with those every job needs anywhere, it names more than ${MAX_LOCKS} locks on \`${over}\``;
   if (jobs === undefined || jobs === null) jobs = {};
   if (!isMapping(jobs)) return "`jobs:` maps a job (`ci/check`) to its settings";
   for (const [key, given] of Object.entries(jobs)) {
@@ -299,8 +303,7 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
     if (stray !== undefined)
       return `\`jobs: ${key}: on: ${stray}\`: the job doesn't run there (its targets: ${targets.join(", ")})`;
     routing.jobs[key] = job;
-    const { locks, locksOn = {} } = jobRouting(routing, key);
-    const over = Object.keys(locksOn).find((target) => locks.length + (locksOn[target]?.length ?? 0) > MAX_LOCKS);
+    const over = overLocked(routing, key);
     if (over !== undefined)
       return `\`jobs: ${key}: on\`: with those it needs anywhere, it names more than ${MAX_LOCKS} locks on \`${over}\``;
   }
@@ -312,6 +315,12 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
   if (stray !== undefined)
     return `\`defaults: on: ${stray}\`: no job runs there (their targets: ${anywhere.join(", ")})`;
   return routing;
+}
+
+/** The first target on which a job would need more locks than one may, those it needs anywhere among them. */
+function overLocked(routing: Routing, key: string): string | undefined {
+  const { locks, locksOn = {} } = jobRouting(routing, key);
+  return Object.keys(locksOn).find((target) => locks.length + (locksOn[target]?.length ?? 0) > MAX_LOCKS);
 }
 
 function readJob(where: string, given: unknown, keys: readonly string[]): JobSettings | string {
