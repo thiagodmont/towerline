@@ -2,7 +2,10 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.26.0
+
+Less waiting: tiny jobs start at once, a lock can count on your machines only, and `towerline ls` shows the jobs still to
+come.
 
 - **A tiny job no longer waits for a slot**: give it `weight: 0` in towerline.yml (or `--weight 0`). It takes no slot of
   this machine and starts at once, however many jobs wait, so the jobs that need it can go on, those for a cloud target
