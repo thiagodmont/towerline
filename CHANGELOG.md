@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.26.1
+
+A fix for Macs: the jobs Towerline starts for a watched branch run at full speed.
 
 - **Jobs of watched branches run at full speed on a Mac.** They are started by the agent, and macOS slowed down the agent's
   launchd service and all it started: their CPU work took over twice as long as the same started by a hook or in a
