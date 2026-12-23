@@ -300,25 +300,26 @@ describe("towerline agent", () => {
     await client.request("POST", "/v1/agent/stop");
     for (let i = 0; i < 200 && (await client.info()) !== undefined; i++) await Bun.sleep(5);
     running = startAgent({ dir });
-    expect((await agentCall(sys, "status")).out).toContain(
-      "launchd: installed, but the agent serving was started by a run (`towerline agent restart` hands over to launchd's)\n",
-    );
+    const byRun =
+      "launchd: installed, but the agent serving was started by a run (`towerline agent restart` hands over to launchd's)";
+    expect((await agentCall(sys, "status")).out).toContain(`${byRun}\n`);
+    // Installed before the service asked for a normal speed: only installing again updates it. Which agent serves is
+    // still said.
+    const now = plist(sys.self, paths(dir).log, { TOWERLINE_LAUNCHD: "1" });
+    const update =
+      "; an older Towerline installed it, and macOS slows down the jobs it starts: `towerline agent install` again, to update it\n";
+    writeFileSync(plistPath(home), now.replace("  <key>ProcessType</key>\n  <string>Interactive</string>\n", ""));
+    expect((await agentCall(sys, "status")).out).toContain(`${byRun}${update}`);
     await running.stop();
     running = undefined;
+    expect((await agentCall(sys, "status")).out).toContain(`launchd: installed${update}`);
+    writeFileSync(plistPath(home), now);
     expect((await agentCall(sys, "status")).out).toContain("launchd: installed\n");
     // Installed for another folder.
     writeFileSync(plistPath(home), plist(sys.self, join(home, "elsewhere", "agent.log"), { TOWERLINE_LAUNCHD: "1" }));
     expect((await agentCall(sys, "status")).out).toContain(
       "launchd: installed for another Towerline folder, not this one (`towerline agent install` here)\n",
     );
-    // Installed before the service asked for a normal speed: only installing again updates it.
-    const now = plist(sys.self, paths(dir).log, { TOWERLINE_LAUNCHD: "1" });
-    writeFileSync(plistPath(home), now.replace("  <key>ProcessType</key>\n  <string>Interactive</string>\n", ""));
-    expect((await agentCall(sys, "status")).out).toContain(
-      "launchd: installed by an older Towerline, and macOS slows down the jobs it starts: `towerline agent install` again, to update it\n",
-    );
-    writeFileSync(plistPath(home), now);
-    expect((await agentCall(sys, "status")).out).toContain("launchd: installed\n");
     // Installed by 0.1.0: its agent can't say it is launchd's, and only installing again updates it.
     writeFileSync(plistPath(home), plist(sys.self, paths(dir).log));
     expect((await agentCall(sys, "status")).out).toContain(

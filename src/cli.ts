@@ -361,9 +361,14 @@ function serviceText(sys: System, dir: string, info: AgentInfo | undefined): str
   if (!marked(sys)) return "installed by Towerline 0.1.0: `towerline agent install` again, to update it";
   if (!serves(sys, dir)) return "installed for another Towerline folder, not this one (`towerline agent install` here)";
   // An upgrade doesn't change the service either.
-  if (slowed(sys)) {
-    return "installed by an older Towerline, and macOS slows down the jobs it starts: `towerline agent install` again, to update it";
-  }
+  const update = slowed(sys)
+    ? "; an older Towerline installed it, and macOS slows down the jobs it starts: `towerline agent install` again, to update it"
+    : "";
+  return `${servingText(sys, info)}${update}`;
+}
+
+/** Whether the agent serving is the service's. */
+function servingText(sys: System, info: AgentInfo | undefined): string {
   if (info === undefined || info.launchd === undefined) return "installed";
   const name = installed(sys);
   return serviceOf(info) === name

@@ -100,7 +100,7 @@ Run the set in the background once, as above, so the agent knows the repository,
 
 ## Limits
 
-- **Only while an agent runs.** A machine asleep or with no agent running checks nothing, and catches up with the newest head when it is back. `towerline agent install` keeps the agent running as a service. On a Mac, run it again if yours was installed by 0.26.0 or older: macOS slows down the jobs that one starts.
+- **Only while an agent runs.** A machine asleep or with no agent running checks nothing, and catches up with the newest head when it is back. `towerline agent install` keeps the agent running as a service. On a Mac, macOS slows down the jobs of a service installed by 0.26.0 or older: upgrade Towerline first, then run `towerline agent install` again.
 - **Every machine that watches a branch runs it.** A team watches from one machine.
 - **The agent's environment.** A watched head's jobs get what the agent was started with (`HOME`, `PATH`, the locale), not your shell's or a hook's. Put what they need in their settings (`env:`).
 - **Only `origin`'s branches,** run with this machine's access, as your own pushes are.
