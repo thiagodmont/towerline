@@ -17,6 +17,8 @@ Each release's notes are its section here; the release workflow publishes them.
   for (`to come  web › ci/e2e  after ci/changes (3rd in line here)`), under the target they are for. It also says how
   much of each cloud target is in use, idle ones too (`instabox: 0 of 1 in use`). In `--json`: `targets[].toCome` and
   `targets[].room`. An idle cloud target is now in `targets` too.
+- **Going back to 0.25.0 means starting with an empty queue and no job history** (`state.db` moved away): this release's
+  agent changes that file's schema when it first starts, whether or not you use the settings above.
 - **Folders an image made as root are said once**, with the command that deletes them, rather than tried again every minute.
   Only an image made for it leaves any, with the usual Docker on Linux.
 

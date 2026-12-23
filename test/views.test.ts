@@ -57,6 +57,11 @@ describe("ls", () => {
     // For a cloud first, it is in line there.
     const cloud = lsView(info, [{ ...tiny, targets: ["instabox", "local"] }], {}, lsAt);
     expect(lsText(cloud, lsAt)).toContain("for 1 min 0 s, 1st in line\n");
+    // And it takes one place there while it runs, as on another of the user's machines.
+    for (const target of ["instabox", "machine"]) {
+      const there = lsView(info, [{ ...ran, weight: 0, targets: [target], target }], {}, lsAt);
+      expect(there.targets.find((t) => t.name === target)?.used).toBe(1);
+    }
   });
 
   it("says the target a lock is for, when it is for that one only", () => {

@@ -2,7 +2,7 @@ import type { AgentInfo, Ahead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
 import { ago, bytes, percent, usageOf } from "./history.ts";
-import { type Job, LocalTarget, lockList, locksByTarget } from "./model.ts";
+import { type Job, LocalTarget, lockList, locksByTarget, weightAway } from "./model.ts";
 import { LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
@@ -162,12 +162,14 @@ export function lsView(
   for (const job of jobs) {
     if (job.state === "running") {
       const on = target(job.target ?? "local");
-      on.used += job.weight;
+      // A job of weight 0 takes no slot of this machine, and one place anywhere else.
+      on.used += takesNoSlot(job, on.name) ? 0 : weightAway(job);
       on.running.push(lsJob(job, null, undefined, usual.get(job.id), undefined));
     } else if (job.state === "queued") {
       const on = target(job.targets[0] ?? "local");
       // One that takes no slot is in no line: those that wait for one aren't behind it.
-      const place = takesNoSlot(job, on.name) ? null : 1 + on.queued.filter((j) => j.position !== null).length;
+      const last = on.queued.findLast((j) => j.position !== null)?.position ?? 0;
+      const place = takesNoSlot(job, on.name) ? null : last + 1;
       on.queued.push(lsJob(job, place, waits.get(job.id), usual.get(job.id), starts.get(job.id)));
     }
   }
