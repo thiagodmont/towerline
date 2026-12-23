@@ -60,6 +60,9 @@ function source(jobs: readonly Job[] = history): DashboardSource {
   };
 }
 
+/** Whether a job runs or waits. */
+const live = (job: Job) => job.state === "queued" || job.state === "running";
+
 /** A request to the dashboard, as the browser sends it: to its address, with its key. */
 function ask(path: string, init: RequestInit & { host?: string; key?: string | null } = {}) {
   const { host = `127.0.0.1:${PORT}`, key = KEY, ...rest } = init;
@@ -629,6 +632,10 @@ describe("the dashboard's server", () => {
     const waiting = await (await serve(ask("/api/runs/jmxm8fd1a2b3c4d5e"), source(), ACCESS, PORT)).text();
     expect(waiting).toContain('<a class="job" href="#/runs/jmxm8fcg7613925b0">web › e2e</a>');
     expect(waiting).toContain("waits for the lock port:8787, held by web › e2e</span>");
+    // What the queue says it waits for, not what its page would work out: here, no lock.
+    const said = { ...source(), ls: (now: number) => lsView(info, history.filter(live), { waits: {} }, now) };
+    const other = await (await serve(ask("/api/runs/jmxm8fd1a2b3c4d5e"), said, ACCESS, PORT)).text();
+    expect(other).not.toContain("waits for the lock");
     const missing = await serve(ask("/api/runs/jnothere"), source(), ACCESS, PORT);
     expect(await missing.text()).toContain("No such run");
     // An escape that isn't one names no run.

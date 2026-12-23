@@ -84,8 +84,44 @@ export interface LsExtra {
   recent?: readonly Job[];
   /** The jobs the runs connected now are still to queue. */
   coming?: readonly RunToCome[];
+  /** The queued jobs that wait for a lock, by id, as the queue decides it: worked out from the jobs unless said. */
+  waits?: Readonly<Record<string, SaidWait>>;
   /** The version of the Towerline that answers (the CLI). */
   towerline?: string;
+}
+
+/** A lock wait as the agent says it (`GET /v1/jobs?waits=1`): the lock, the id of the job that has it, and on which target. */
+export interface SaidWait {
+  lock: string;
+  by: string;
+  on?: string;
+}
+
+/** The queue's lock waits, to say. */
+export function sayWaits(waits: ReadonlyMap<string, LockWait>): Record<string, SaidWait> {
+  return Object.fromEntries([...waits].map(([id, { by, ...wait }]) => [id, { ...wait, by: by.id }]));
+}
+
+/**
+ * The jobs that wait for a lock, from what the agent says: it knows which targets take which jobs. One from before it
+ * said so has them worked out here, from all that `jobs` list but the targets that can't run jobs now.
+ */
+export function waitsAmong(
+  info: AgentInfo | undefined,
+  jobs: readonly Job[],
+  said: LsExtra["waits"],
+): Map<string, LockWait> {
+  if (said === undefined) {
+    const away = new Set(info?.targets?.flatMap((t) => (t.unavailable === undefined ? [] : [t.name])));
+    return lockWaits(jobs, (job) => job.targets.filter((name) => !away.has(name)));
+  }
+  const byId = new Map(jobs.map((job) => [job.id, job]));
+  return new Map(
+    Object.entries(said).flatMap(([id, { by, ...wait }]) => {
+      const holder = byId.get(by);
+      return holder === undefined ? [] : [[id, { ...wait, by: holder }] as const];
+    }),
+  );
 }
 
 /** A job a run is still to queue, once those it waits for ended (docs/PLAN.md › Jobs to come). */
@@ -156,9 +192,7 @@ export function lsView(
     return found;
   };
   if (info !== undefined) target("local").slots = info.slots;
-  // One that can't run jobs now takes none, and its locks are no one's to wait for.
-  const away = new Set(info?.targets?.flatMap((t) => (t.unavailable === undefined ? [] : [t.name])));
-  const waits = lockWaits(jobs, (job) => job.targets.filter((name) => !away.has(name)));
+  const waits = waitsAmong(info, jobs, extra.waits);
   for (const job of jobs) {
     if (job.state === "running") {
       const on = target(job.target ?? "local");

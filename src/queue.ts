@@ -333,7 +333,7 @@ export class Queue {
       );
       // A running job it replaces holds its locks until it has stopped; a queued one it replaces reserves none.
       const lock = lockAhead(
-        this.#lockWaits(all.filter((other) => !replaced.has(other.id) || other.state === "running")).get(job.id),
+        this.lockWaits(all.filter((other) => !replaced.has(other.id) || other.state === "running")).get(job.id),
       );
       this.#told.set(job.id, key(ahead, lock));
       listen({ event: "queued", job, ahead, ...(lock === undefined ? {} : { lock }), token });
@@ -831,15 +831,15 @@ export class Queue {
     }
   }
 
-  /** Which of these jobs wait for a lock, given the targets there are. */
-  #lockWaits(jobs: readonly Job[]): Map<string, LockWait> {
+  /** Which of the jobs that run and wait now wait for a lock, given the targets there are and what each takes. */
+  lockWaits(jobs: readonly Job[] = this.#store.list("queued", "running")): Map<string, LockWait> {
     return lockWaits(jobs, ableAmong(this.#on()));
   }
 
   /** Tells each waiting run who it waits behind, when that changed. */
   #tellWaiting(): void {
     const jobs = this.#store.list("queued", "running");
-    const waits = this.#lockWaits(jobs);
+    const waits = this.lockWaits(jobs);
     for (const job of jobs) {
       const listen = this.#listeners.get(job.id);
       if (job.state !== "queued" || listen === undefined) continue;

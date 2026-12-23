@@ -39,7 +39,6 @@ import {
 } from "./pages.ts";
 import type { Queue } from "./queue.ts";
 import { type KnownTarget, LOCAL } from "./routing.ts";
-import { lockWaits } from "./scheduler.ts";
 import { signalsView } from "./signals.ts";
 import { type LsView, NO_LOG, statusView } from "./views.ts";
 import app from "./web/app.js" with { type: "text" };
@@ -583,20 +582,18 @@ async function change(body: string, source: DashboardSource, now: number): Promi
 function runOf(kept: Job, source: DashboardSource, now: number): string {
   // Its pull request, from another run of its push when it was queued before the pull request was opened.
   const [job = kept] = withPulls([kept], source.queue.history(kept.createdAt));
-  const live = source.queue.list("queued", "running");
   const shown = source
     .ls(now)
     .targets.flatMap((t) => [...t.running, ...t.queued])
     .find((j) => j.id === job.id);
-  const wait = job.state === "queued" ? lockWaits(live).get(job.id) : undefined;
-  const status = statusView(job, wait, {
+  const status = statusView(job, undefined, {
     ...(shown?.usualMs === null || shown === undefined ? {} : { usualMs: shown.usualMs }),
     ...(shown?.startsAt === null || shown === undefined ? {} : { startsAt: shown.startsAt }),
   });
   // What ran on its target while it waited: of the jobs that ended since it was queued, and those still going.
   const around = meanwhile(job, source.queue.history(job.createdAt), now);
   return runPage(
-    status.job,
+    { ...status.job, waitsFor: shown?.waitsFor ?? null },
     around.map(({ id, project, name, state }) => ({ id, project, name, state })),
     now,
     clockOf(now, source.timeZone),

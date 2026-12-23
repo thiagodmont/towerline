@@ -122,6 +122,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `GET /v1/jobs`               | every job, in the order they came; `?state=queued,running` for those in some states only        |
 |                              | (`usual=1`: each job's usual time, by id; `recent=N`: the last N jobs that ended, newest first) |
 |                              | (`coming=1`: the jobs that runs connected now are still to queue)                               |
+|                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target)     |
 | `POST /v1/coming`            | say the jobs a run is still to queue, held by its connection (› Jobs to come)                   |
 | `POST /v1/coming/{id}`       | these are its jobs to come now                                                                  |
 | `GET /v1/jobs/{id}`          | one job                                                                                         |

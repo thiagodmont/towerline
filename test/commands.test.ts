@@ -8,7 +8,7 @@ import type { Event } from "../src/api.ts";
 import { cli } from "../src/cli.ts";
 import { events } from "../src/client.ts";
 import { command, parseReport } from "../src/commands.ts";
-import type { Job } from "../src/model.ts";
+import type { Job, Target } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { realSystem, type System } from "../src/system.ts";
@@ -36,7 +36,7 @@ async function towerline(...args: string[]) {
 }
 
 /** A run of a job on the agent: its job, its events still to come, and how to report its end. */
-async function submit(name = "e2e", locks?: string[], commit?: string) {
+async function submit(name = "e2e", locks?: string[], commit?: string, more: object = {}) {
   const res = await fetch("http://towerline/v1/jobs", {
     unix: paths(dir).socket,
     method: "POST",
@@ -46,6 +46,7 @@ async function submit(name = "e2e", locks?: string[], commit?: string) {
       command: ["pnpm", name],
       ...(locks === undefined ? {} : { locks }),
       ...(commit === undefined ? {} : { commit }),
+      ...more,
     }),
   });
   const stream = events(res);
@@ -171,6 +172,31 @@ describe("towerline status", () => {
     const ls = JSON.parse((await towerline("ls", "--json")).out);
     expect(ls.targets[0].queued[0].waitsFor).toMatchObject({ lock: "web:db", job: { id: holder.job.id } });
     expect((await towerline("ls")).out).toContain(", for the lock web:db, held by web › database");
+  });
+
+  it("says the lock the queue has a job wait for: that of a target it can run on, not the first it lists", async () => {
+    // A cloud that takes no job of this weight, so what waits for it waits for this machine.
+    const cloud: Target = {
+      name: "cloud",
+      fits: () => false,
+      hasRoom: () => false,
+      start: async () => ({ log: null }),
+      status: async () => ({ state: "running" }),
+      logs: async () => null,
+      cancel: async () => {},
+    };
+    agent = startAgent({ dir, slots: 2, targets: [cloud] });
+    const onlyHere = { targets: ["cloud", "local"], locksOn: { local: ["web:db"] } };
+    const holder = await submit("database", undefined, undefined, onlyHere);
+    await holder.next();
+    const waiting = await submit("e2e", undefined, undefined, onlyHere);
+    await agent.queue.idle();
+    const wait = { lock: "web:db", on: "local", job: { id: holder.job.id } };
+    const status = JSON.parse((await towerline("status", waiting.job.id, "--json")).out);
+    expect(status.job.waitsFor).toMatchObject(wait);
+    const ls = JSON.parse((await towerline("ls", "--json")).out);
+    const listed = ls.targets.flatMap((t: { queued: unknown[] }) => t.queued);
+    expect(listed).toMatchObject([{ id: waiting.job.id, waitsFor: wait }]);
   });
 
   it("says a running job's usual time and about when it ends, and about when a waiting one starts", async () => {

@@ -20,7 +20,7 @@ import { type Adding, type Joining, namesToJoin } from "./network.ts";
 import { folder, paths } from "./paths.ts";
 import { repositoryNames, shownRepository } from "./repositories.ts";
 import { madeFor, printable } from "./run.ts";
-import { lockWaits } from "./scheduler.ts";
+import type { LockWait } from "./scheduler.ts";
 import { starter } from "./service.ts";
 import { signalsText, signalsView } from "./signals.ts";
 import type { System } from "./system.ts";
@@ -34,6 +34,7 @@ import {
   type StatusEstimate,
   statusText,
   statusView,
+  waitsAmong,
 } from "./views.ts";
 
 /** What a command needs: its words, where it writes, and the agent to ask. */
@@ -72,10 +73,9 @@ export async function command(
   const call: Call = { args, io, client: new AgentClient(paths(folder(sys.env, sys.platform, sys.home)).socket) };
   try {
     if (name === "ls") return await ls(call);
-    const found = await findJob(call, words[0] as string);
-    if (typeof found === "number") return found;
-    const { job } = found;
-    if (name === "status") return await status(call, job, found.jobs);
+    const job = await findJob(call, words[0] as string);
+    if (typeof job === "number") return job;
+    if (name === "status") return await status(call, job);
     if (name === "logs") return await logs(call, job);
     return await cancel(call, job, cancelWaitMs);
   } catch (error) {
@@ -94,7 +94,7 @@ async function ls({ args, io, client }: Call): Promise<number> {
       : await answer<{ jobs: Job[] } & LsExtra>(
           client,
           "GET",
-          "/v1/jobs?state=queued,running&usual=1&recent=5&coming=1",
+          "/v1/jobs?state=queued,running&usual=1&recent=5&coming=1&waits=1",
         );
   // With this Towerline's version: the menu bar's icon, asking, sees an upgrade.
   const view = lsView(info, answered.jobs, { ...answered, towerline: VERSION }, Date.now());
@@ -102,10 +102,8 @@ async function ls({ args, io, client }: Call): Promise<number> {
   return EXIT.ok;
 }
 
-async function status({ args, io, client }: Call, job: Job, jobs: readonly Job[]): Promise<number> {
-  // A queued job that names locks may wait for one: which, and behind whom, from the jobs it was found among.
-  const wait = job.state === "queued" ? lockWaits(jobs).get(job.id) : undefined;
-  const estimate = job.state === "queued" || job.state === "running" ? await estimateOf(client, job) : {};
+async function status({ args, io, client }: Call, job: Job): Promise<number> {
+  const { wait, ...estimate } = job.state === "queued" || job.state === "running" ? await nowOf(client, job) : {};
   io.out(
     args.includes("--json")
       ? `${JSON.stringify(statusView(job, wait, estimate))}\n`
@@ -227,16 +225,16 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
  * The job `ref` names: its id, or the start of one id (the agent's jobs are asked). Or the exit code, said: an error
  * when there is none (or no agent), a usage mistake when the start names several.
  */
-async function findJob({ io, client }: Call, ref: string): Promise<{ job: Job; jobs: Job[] } | number> {
+async function findJob({ io, client }: Call, ref: string): Promise<Job | number> {
   if ((await client.info()) === undefined) {
     io.err(`towerline: no agent runs, so there is no job \`${ref}\`\n`);
     return EXIT.error;
   }
   const { jobs } = await answer<{ jobs: Job[] }>(client, "GET", "/v1/jobs");
   const exact = jobs.find((j) => j.id === ref);
-  if (exact !== undefined) return { job: exact, jobs };
+  if (exact !== undefined) return exact;
   const matching = jobs.filter((j) => j.id.startsWith(ref));
-  if (matching.length === 1) return { job: matching[0] as Job, jobs };
+  if (matching.length === 1) return matching[0] as Job;
   if (matching.length === 0) {
     io.err(`towerline: no job \`${ref}\`\n`);
     return EXIT.error;
@@ -245,18 +243,26 @@ async function findJob({ io, client }: Call, ref: string): Promise<{ job: Job; j
   return EXIT.usage;
 }
 
-/** A running or queued job's usual time, and when a queued one starts, about: what the agent's usual times say. */
-async function estimateOf(client: AgentClient, job: Job): Promise<StatusEstimate> {
+/**
+ * What the agent says of a running or queued job now: its usual time, when a queued one starts, about, and the lock
+ * it waits for, if it does, and behind whom.
+ */
+async function nowOf(client: AgentClient, job: Job): Promise<StatusEstimate & { wait?: LockWait }> {
   const info = await client.info();
-  const { jobs, usual = {} } = await answer<{ jobs: Job[]; usual?: Record<string, number> }>(
-    client,
-    "GET",
-    "/v1/jobs?state=queued,running&usual=1",
-  );
+  const {
+    jobs,
+    usual = {},
+    waits,
+  } = await answer<{ jobs: Job[] } & LsExtra>(client, "GET", "/v1/jobs?state=queued,running&usual=1&waits=1");
   const times = new Map(Object.entries(usual));
   const usualMs = times.get(job.id);
   const startsAt = estimates(info, jobs, times, Date.now()).get(job.id);
-  return { ...(usualMs === undefined ? {} : { usualMs }), ...(startsAt === undefined ? {} : { startsAt }) };
+  const wait = waitsAmong(info, jobs, waits).get(job.id);
+  return {
+    ...(usualMs === undefined ? {} : { usualMs }),
+    ...(startsAt === undefined ? {} : { startsAt }),
+    ...(wait === undefined ? {} : { wait }),
+  };
 }
 
 /** Asks the agent, and says its answer; throws its error, or when it doesn't answer within `ms`. */
