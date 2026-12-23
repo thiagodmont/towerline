@@ -189,6 +189,14 @@ describe("towerline config", () => {
     expect(refused.code).toBe(EXIT.error);
     expect(refused.err).toContain("(p only here) waits for 1 slot: it would never start with 0");
     only.leave();
+    // One that takes no slot, waiting for its lock: with none here, it would never run either.
+    const holder = await hold({ name: "holds", weight: 0, locks: ["db"] }, "started");
+    const tiny = await hold({ name: "tiny", weight: 0, locks: ["db"] }, "queued");
+    expect((await config("set", "slots", "0")).err).toContain(
+      "(p tiny) waits to run here: it would never start with 0",
+    );
+    tiny.leave();
+    holder.leave();
     for (let i = 0; i < 400 && agent.queue.list("queued").length > 0; i++) await Bun.sleep(5);
     const { code, out, err } = await config("set", "slots", "0");
     expect({ code, err }).toEqual({ code: EXIT.ok, err: "" });
