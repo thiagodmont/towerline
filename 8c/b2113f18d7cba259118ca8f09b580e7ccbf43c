@@ -1,0 +1,37 @@
+CHANGELOG.md
+  s_47ca37e004c19c::t_52f61ee1fe1446 5-11
+docs/PLAN.md
+  s_47ca37e004c19c::t_67bf72fe878736 106-108
+site/content/docs/guides/watched-branches.mdx
+  s_47ca37e004c19c::t_237d44726d60af 103
+site/content/docs/reference/cli.mdx
+  s_47ca37e004c19c::t_8442707c12a92e 359
+src/cli.ts
+  s_47ca37e004c19c::t_4d4e244b7d4577 21-32,363-366
+src/launchd.ts
+  s_47ca37e004c19c::t_9db2a233a20e81 11-17,47-48,82
+src/manager.ts
+  s_47ca37e004c19c::t_1310f46e569bd9 24-25
+src/systemd.ts
+  s_47ca37e004c19c::t_fc4fe76b040e12 70
+test/cli.test.ts
+  s_47ca37e004c19c::t_eb9634baffd443 314-321
+test/launchd.test.ts
+  s_47ca37e004c19c::t_541dc540a89de8 71-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8cb2113f18d7cba259118ca8f09b580e7ccbf43c",
+  "prompts": {},
+  "sessions": {
+    "s_47ca37e004c19c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c37a4c7-abd0-45ea-a80a-5e7bc689c6f8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
