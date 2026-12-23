@@ -62,10 +62,10 @@ describe("the user's machines", () => {
     expect(jobRouting(read, "ci/x", "boat")).toMatchObject({ env: {}, skip: [], sudo: true });
     const on = (targets: string[], name: string) =>
       typeof parseRouting({}, { "ci/x": { targets, on: { [name]: { sudo: true } } } }) === "string";
-    // Said for a machine the job never runs on, it is refused as any other target is.
+    // Said for machines the job never runs on, it is refused as any other target is; but not for this one, where any
+    // job can be sent (`--on here`).
     expect(on(["here"], "machine")).toBe(true);
-    expect(on(["machine"], "here")).toBe(true);
-    expect(on(["boat"], "local")).toBe(true);
+    expect([on(["machine"], "here"), on(["boat"], "local"), on(["boat"], "here")]).toEqual([false, false, false]);
     expect([on(["here"], "local"), on(["machine"], "local"), on(["local"], "machine")]).toEqual([false, false, false]);
   });
 
@@ -148,10 +148,13 @@ describe("a project's routing", () => {
     expect(wrong({ locks: "db" })).toContain("`defaults: locks` is a list of locks");
     expect(wrong({ on: [1] })).toContain("`defaults: on` maps a target's name");
     expect(wrong({ on: { local: { skip: ["a"] } } })).toContain(
-      "`defaults: on: local: skip`: unknown key (`env`, `sudo`)",
+      "`defaults: on: local: skip`: unknown key (`env`, `sudo`, `locks`)",
     );
-    expect(wrong({}, { "ci/x": { on: { local: { locks: ["db"] } } } })).toContain(
-      "`jobs: ci/x: on: local: locks`: unknown key (`env`, `skip`, `sudo`)",
+    expect(wrong({}, { "ci/x": { on: { local: { locks: "db" } } } })).toContain(
+      "`jobs: ci/x: on: local: locks` is a list of locks",
+    );
+    expect(wrong({}, { "ci/x": { on: { local: { weight: 2 } } } })).toContain(
+      "`jobs: ci/x: on: local: weight`: unknown key (`env`, `skip`, `sudo`, `locks`)",
     );
     expect(wrong({}, { "ci/x": { on: { local: { on: {} } } } })).toContain("`jobs: ci/x: on: local: on`: unknown key");
     expect(wrong({}, { "ci/x": { targets: ["github"], on: { github: { sudo: "yes" } } } })).toContain(
@@ -165,9 +168,14 @@ describe("a project's routing", () => {
     expect(wrong({ on: { github: {} } }, { "ci/x": {} })).toContain(
       "`defaults: on: github`: no job runs there (their targets: local)",
     );
-    // `local` counts only when it is the default target, or a job's.
-    expect(wrong({ targets: ["github"], on: { local: {} } }, { "ci/x": {} })).toContain(
-      "`defaults: on: local`: no job runs there (their targets: github)",
+    // This machine's is never a typo: any job can be sent here this once (`--on here`). The others' is.
+    const cloudOnly = { targets: ["github"], on: { local: {}, here: {} } };
+    expect(routing(cloudOnly, { "ci/x": cloudOnly }).jobs["ci/x"]).toEqual(cloudOnly);
+    expect(wrong({ targets: ["github"], on: { machine: {} } }, { "ci/x": {} })).toContain(
+      "`defaults: on: machine`: no job runs there (their targets: github)",
+    );
+    expect(wrong({}, { "ci/x": { targets: ["github"], on: { boat: { locks: ["db"] } } } })).toContain(
+      "`jobs: ci/x: on: boat`: the job doesn't run there (its targets: github)",
     );
     expect(routing({ on: { github: { sudo: false } } }, { "ci/x": { targets: ["github"] } }).defaults.on).toEqual({
       github: { sudo: false },
@@ -177,6 +185,9 @@ describe("a project's routing", () => {
     const ten = (p: string) => Array.from({ length: 10 }, (_, i) => `${p}${i}`);
     expect(wrong({ locks: ten("a") }, { "ci/x": { locks: ten("b") } })).toContain(
       "`jobs: ci/x: locks`: with the defaults', it names more than 16 locks",
+    );
+    expect(wrong({ on: { local: { locks: ten("a") } } }, { "ci/x": { on: { here: { locks: ten("b") } } } })).toContain(
+      "`jobs: ci/x: on`: with those it needs anywhere, it names more than 16 locks on `local`",
     );
     expect(wrong({ locks: ["no space"] })).toContain("`defaults: locks`: a lock's name is 1 to 64");
     expect(wrong({}, [1])).toContain("`jobs:` maps a job");
@@ -237,6 +248,28 @@ describe("a project's routing", () => {
     expect(r.defaults.locks).toEqual(["db", "port:3100"]);
     expect(jobRouting(r, "ci/a").locks).toEqual(["cache", "db", "port:3100"]);
     expect(jobRouting(r, "ci/b").locks).toEqual(["db", "port:3100"]);
+    expect(jobRouting(r, "ci/b")).not.toHaveProperty("locksOn");
+  });
+
+  it("gives a job the locks it needs on each target only: `on: local`'s on all the user's machines", () => {
+    const r = routing(
+      { locks: ["db"], on: { local: { locks: ["port:1"] } } },
+      {
+        "ci/a": {
+          targets: ["local", "github"],
+          on: { local: { locks: ["db", "cache"] }, here: { locks: ["gpu"] }, github: { locks: ["quota"] } },
+        },
+        "ci/b": { targets: ["github"] },
+      },
+    );
+    // `db` is needed anywhere: said once, there.
+    expect(jobRouting(r, "ci/a")).toMatchObject({
+      locks: ["db"],
+      locksOn: { local: ["cache", "gpu", "port:1"], machine: ["cache", "port:1"], github: ["quota"] },
+    });
+    // Whatever target it is resolved for: it is queued before that is known.
+    expect(jobRouting(r, "ci/a", "github").locksOn).toEqual(jobRouting(r, "ci/a").locksOn);
+    expect(jobRouting(r, "ci/b").locksOn).toEqual({ local: ["port:1"], machine: ["port:1"] });
   });
 
   it("takes any variable's name, `__proto__` too", () => {

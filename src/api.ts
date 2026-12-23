@@ -1,5 +1,5 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
-import { type Job, type JobRequest, type JobState, lockList, type Steps, type Usage } from "./model.ts";
+import { type Job, type JobRequest, type JobState, lockList, locksByTarget, type Steps, type Usage } from "./model.ts";
 import type { NetworkStatus } from "./network.ts";
 import type { Role } from "./role.ts";
 import { isContainer, type KnownTarget } from "./routing.ts";
@@ -86,6 +86,8 @@ export interface Ahead {
 export interface LockAhead {
   name: string;
   by: Ahead;
+  /** The target it needs it on, when it is for that one only. */
+  on?: string;
 }
 
 /**
@@ -143,6 +145,9 @@ export function parseRequest(body: unknown): JobRequest | string {
     return "`replace` is `queued` or `running`";
   }
   if (b.locks !== undefined && !isStrings(b.locks)) return "`locks` is a list of strings";
+  if (b.locksOn !== undefined && !isLocksOn(b.locksOn)) {
+    return '`locksOn` is an object of lists of strings, by target (`{"local": ["db"]}`)';
+  }
   if (b.maxJobs !== undefined && !isMaxJobs(b.maxJobs)) {
     return '`maxJobs` is an object of whole numbers from 1, by target (`{"instabox": 5}`)';
   }
@@ -170,9 +175,19 @@ export function parseRequest(body: unknown): JobRequest | string {
     ...(b.background === true ? { background: true } : {}),
     ...(b.replace === undefined ? {} : { replace: b.replace }),
     ...(b.locks === undefined || b.locks.length === 0 ? {} : { locks: lockList(b.locks) }),
+    ...(b.locksOn === undefined || Object.values(b.locksOn).every((locks) => locks.length === 0)
+      ? {}
+      : { locksOn: locksByTarget(b.locksOn) }),
     ...(b.maxJobs === undefined || Object.keys(b.maxJobs).length === 0 ? {} : { maxJobs: { ...b.maxJobs } }),
     ...(b.steps === undefined ? {} : { steps: b.steps }),
   };
+}
+
+/** Whether a value is a job's locks by target: target names (as a target is named) to lists of names. */
+function isLocksOn(value: unknown): value is Record<string, string[]> {
+  return (
+    isObject(value) && Object.entries(value).every(([name, locks]) => /^[a-z0-9-]+$/.test(name) && isStrings(locks))
+  );
 }
 
 /** Whether a value is a job's most at once by target: target names (as a target is named) to whole numbers from 1. */

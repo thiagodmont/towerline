@@ -128,6 +128,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
 |                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
 |                              | (optional: `locks`, a list of names: it runs only when no running job holds one)                |
+|                              | (optional: `locksOn`, such lists by target, for that target only: `{"local": ["db"]}`)          |
 |                              | (optional: `dirty`, true when its working tree has changes to tracked files)                    |
 | `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
 | `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
@@ -437,13 +438,28 @@ when it has its slots and no running job holds any of its locks.
 - **Nothing to give back.** A lock is held while its job runs, and is free once the job ends, however it ends:
   passed, failed, canceled, or lost when its run went away or the agent restarted. The agent keeps no lock of its
   own: it reads them from the running jobs.
+- **For one target only** (TOW-57, decided 2026-12-22): a box in the cloud has its own ports and database, so a job there
+  can't clash with one here. `locks` under a job's `on:` count only where it says; those at the top level hold wherever
+  the job runs, as a staging database or a deploy is shared. The job carries both (`locks`, and `locksOn` by target),
+  since it is queued before its target is known.
+  - **The scheduler decides them per target.** A lock keeps a job from the target it is for, not from the next in its
+    list. A running job holds those of the target it runs on.
+  - **A waiting job reserves those of each target it may still go to**, until it starts anywhere: a later job here may
+    wait behind one that ends in the cloud, and in return none is passed forever. It reserves none for a target that
+    could never take it.
+  - **What it waits for** is a lock when that keeps it from the first target it could go to, which is then said
+    (`for the lock web:db on local`); on the others it may wait for room.
+  - **By the settings' words**, as the rest of `on:`: `on: local` is each of the user's machines, `on: here` this one,
+    `on: machine` the others. The locks are the agent's all the same: `on: local` keeps a job on the phone and one here
+    apart, and `on: here` is for what only this machine has.
 - **A nested run** (in a job that holds its slot) runs in its job's slot, and with its job's locks. One that names a
   lock its job doesn't hold is refused (2), rather than run without it. When the agent can't say which locks its job
   holds, it doesn't run (125).
 - **What a job waits for.** `towerline ls`, `status`, their `--json` and the menu bar say whether a waiting job waits
   for a slot, or for a lock, and which job holds or reserves it. The run says the same while it waits.
 - **An older agent** doesn't know locks, and would run the job without them. The run checks that the job it was
-  queued as names its locks, and leaves otherwise (125), saying to restart the agent (`towerline agent restart`).
+  queued as names its locks, those for one target too, and leaves otherwise (125), saying to restart the agent
+  (`towerline agent restart`).
 
 ## Jobs that take no slot
 
@@ -705,14 +721,13 @@ targets: # per cloud target, the project's (› What a project may say of a targ
 - **Per target** (decided 2026-12-16, TOW-10): what is said at a job's top level applies on every target it runs on.
   `on:`, a map of target names (each one of the job's targets; under `defaults:`, one of `defaults: targets`, which
   every job not given its own runs on, `local` when it says none, or one a job lists: a block for any other target is
-  an error, not a typo that silently applies nowhere), says what applies on one only: `env` and `skip` there add to the top level's (its
-  `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env` and `sudo`. The settings are
+  an error, not a typo that silently applies nowhere; but for `local` and `here`, as `--on here` sends any job here), says what applies on one only: `env`, `skip` and `locks` there add to the top level's (its
+  `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env`, `sudo` and `locks`. The settings are
   resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`: a run
   sets it to the target that gave it its slot, never one it inherited, and GitHub's dispatcher to `github`), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine
   from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on the cloud targets
-  (each gives a job a fresh machine, thrown away after it) and refused by default here and on the user's other machines. `targets`, `weight` and `locks` say where
-  a job is queued, before its target is known: they stay at the top level (per-target `locks` come with the
-  scheduler's next step, TOW-10).
+  (each gives a job a fresh machine, thrown away after it) and refused by default here and on the user's other machines. `targets` and `weight` say where
+  a job is queued, before its target is known: they stay at the top level. `locks` may go under `on:` too (› Locks).
 - **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own (`sh -c` the command, in
   the repository's root, with its `env` and `TOWERLINE=1`): a check that has no workflow job. Named
   `<group>/<name>` as workflow jobs are, it can't take a workflow job's name.

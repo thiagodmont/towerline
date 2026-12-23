@@ -78,6 +78,8 @@ struct LsView: Decodable {
 
   struct WaitsFor: Decodable {
     let lock: String
+    /// The target it needs the lock on, when it is for that one only (nil for any, and from a Towerline before 0.26.0).
+    let on: String?
     let job: Ahead
   }
 
@@ -264,7 +266,7 @@ func about(_ ms: Double) -> String {
 /// The lock a waiting job waits for, in words: ", for the lock port:8787, held by web › e2e".
 func lockWait(_ wait: LsView.WaitsFor) -> String {
   let by = wait.job.state == "running" ? "held by" : "after"
-  return ", for the lock \(printable(wait.lock)), \(by) \(printable(wait.job.project)) › \(printable(wait.job.name))"
+  return ", for the lock \(printable(wait.lock))\(wait.on.map { " on \(printable($0))" } ?? ""), \(by) \(printable(wait.job.project)) › \(printable(wait.job.name))"
 }
 
 /// Another program's words, safe to show: control characters (escapes, new lines) shown as `?`, and cut short.

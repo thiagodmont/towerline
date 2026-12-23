@@ -489,6 +489,47 @@ jobs:
     expect(agent.queue.list()).toHaveLength(2);
   });
 
+  it("queues each job with the locks of each target it may go to, and takes this machine's with --on here", async () => {
+    const instabox = new FakeTarget("instabox", 1);
+    agent = startAgent({ dir: home, slots: 2, targets: [instabox], followMs: 5 });
+    workflow(MORE, "more.yml");
+    settings(`jobs:
+  more/where: { targets: [instabox], locks: [staging], on: { local: { locks: ["web:db"] }, here: { locks: ["port:1"] } } }
+  checks/lint: { run: "true", on: { local: { locks: [cache] } } }
+`);
+    const { sys } = machine();
+    const listed = await towerline(sys, "jobs");
+    expect(listed.out).toContain(" · locks staging · locks web:db on local · locks port:1 on here\n");
+    const json = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+    expect(json.jobs.find((j: { key: string }) => j.key === "more/where")).toMatchObject({
+      locks: ["staging"],
+      locksOn: { local: ["port:1", "web:db"], machine: ["web:db"] },
+    });
+    expect((await towerline(sys, "run", "--on", "here", "--job", "more/where")).code).toBe(0);
+    expect((await towerline(sys, "run", "--job", "checks/lint")).code).toBe(0);
+    expect(agent.queue.list().map((j) => [j.name, j.targets, j.locks, j.locksOn])).toEqual([
+      ["more/where", ["local"], ["staging"], { local: ["port:1", "web:db"] }],
+      ["checks/lint", ["local"], undefined, { local: ["cache"] }],
+    ]);
+    // Nested, it needs those of where its job runs.
+    const holder = await new AgentClient(paths(home).socket).request("POST", "/v1/jobs", {
+      project: "web",
+      name: "holder",
+      command: ["x"],
+      locksOn: { local: ["cache"] },
+    });
+    const stream = events(holder);
+    const first = (await stream.next()).value as { job: { id: string } };
+    await stream.next();
+    const nested = { ...sys, env: { ...sys.env, TOWERLINE_JOB: first.job.id } };
+    expect((await towerline(nested, "run", "--job", "checks/lint")).code).toBe(0);
+    expect(await towerline(nested, "run", "--on", "here", "--job", "more/where")).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("doesn't hold `staging`, `port:1`, `web:db`"),
+    });
+    await holder.body?.cancel().catch(() => {});
+  });
+
   it("queues each job with its weight and targets, its env over the workflow's; --on this once", async () => {
     agent = startAgent({ dir: home, slots: 2 });
     workflow(

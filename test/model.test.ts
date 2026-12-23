@@ -1,5 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { FINAL, invalid, type Job, type JobRequest, LocalTarget, MOST_APART, mayMove, STATES } from "../src/model.ts";
+import {
+  badLock,
+  FINAL,
+  invalid,
+  type Job,
+  type JobRequest,
+  LocalTarget,
+  MOST_APART,
+  mayMove,
+  STATES,
+} from "../src/model.ts";
 
 const request: JobRequest = {
   project: "web",
@@ -55,6 +65,11 @@ describe("a request", () => {
       [{ command: [] }, "a job needs a command"],
       [{ weight: -1 }, "a job's weight is a whole number, 0 or more"],
       [{ weight: 1.5 }, "a job's weight is a whole number, 0 or more"],
+      [{ locksOn: { local: ["no space"] } }, badLock("no space") as string],
+      [
+        { locks: ["a"], locksOn: { local: Array.from({ length: 16 }, (_, i) => `l${i}`) } },
+        "a job names at most 16 locks",
+      ],
       [{ targets: [] }, "a job needs at least one target"],
       [{ targets: ["local", "local"] }, "a job lists a target twice"],
       [{ targets: ["mars"] }, "no target is called `mars`"],

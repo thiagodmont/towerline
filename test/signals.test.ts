@@ -92,6 +92,11 @@ describe("waiting", () => {
     const never = job({ ago: 40 * MIN, ran: null, state: "canceled", locks: ["port"] });
     for (const not of [other, before, never]) expect(waitedForLock(locked, [not, locked], NOW)).toBe(false);
     expect(waitedForLock(job({ ago: 30 * MIN, waited: MIN }), [holding], NOW)).toBe(false);
+    // One for the target it ran on: not one of another target, its own or the other's.
+    const on = (target: string, locksOn: Record<string, string[]>) => ({ ...locked, locks: [], target, locksOn });
+    const heldHere = { ...holding, locks: [], locksOn: { local: ["port"], github: ["quota"] } };
+    expect(waitedForLock(on("local", { local: ["port"] }), [heldHere], NOW)).toBe(true);
+    expect(waitedForLock(on("github", { local: ["port"], github: ["quota"] }), [heldHere], NOW)).toBe(false);
     // A job still waiting waits until now.
     const waiting = { ...job({ ago: 10 * MIN, locks: ["port"] }), startedAt: null, endedAt: null, state: "queued" };
     expect(waitedForLock(waiting as Job, [{ ...holding, endedAt: null }], NOW)).toBe(true);

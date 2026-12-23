@@ -76,6 +76,11 @@ export interface JobRequest {
    */
   locks?: readonly string[];
   /**
+   * What it needs alone on one target only, by target, beside those: a port or a database of this machine's is nothing to
+   * a box in the cloud. It holds those of the target it runs on, and no others.
+   */
+  locksOn?: Readonly<Record<string, readonly string[]>>;
+  /**
    * The most of its project's jobs that run at once on a target, by target, as the project's settings say (`targets: {
    * instabox: { max_jobs: 5 } }`): it waits for one of them to end rather than start there.
    */
@@ -391,6 +396,22 @@ export function lockList(names: readonly string[]): string[] {
   return [...new Set(names)].sort();
 }
 
+/** The locks a job needs to run on a target: those it needs anywhere, then those of that target alone. */
+export function locksAt(
+  { locks = [], locksOn }: Pick<JobRequest, "locks" | "locksOn">,
+  target: string | null | undefined,
+): readonly string[] {
+  const its = target != null && locksOn !== undefined && Object.hasOwn(locksOn, target) ? locksOn[target] : undefined;
+  return its === undefined ? locks : [...locks, ...its.filter((lock) => !locks.includes(lock))];
+}
+
+/** Locks by target as a job keeps them: each target's sorted, each once, and none for a target that has none. */
+export function locksByTarget(given: Readonly<Record<string, readonly string[]>>): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(given).flatMap(([target, locks]) => (locks.length === 0 ? [] : [[target, lockList(locks)]])),
+  );
+}
+
 /** Whether a target takes a job: one that runs jobs itself, only a workflow job (with its `steps`). */
 export function takes(
   target: Pick<Target, "runsJobs" | "runsCommands" | "refuses" | "unavailable">,
@@ -422,11 +443,13 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
   if (!request.name.trim()) return "a job needs a name";
   if (request.command.length === 0) return "a job needs a command";
   if (!Number.isInteger(request.weight) || request.weight < 0) return "a job's weight is a whole number, 0 or more";
-  for (const name of request.locks ?? []) {
+  for (const name of [...(request.locks ?? []), ...Object.values(request.locksOn ?? {}).flat()]) {
     const why = badLock(name);
     if (why !== undefined) return why;
   }
-  if (new Set(request.locks).size > MAX_LOCKS) return `a job names at most ${MAX_LOCKS} locks`;
+  for (const target of [undefined, ...Object.keys(request.locksOn ?? {})]) {
+    if (new Set(locksAt(request, target)).size > MAX_LOCKS) return `a job names at most ${MAX_LOCKS} locks`;
+  }
   if (request.targets.length === 0) return "a job needs at least one target";
   if (new Set(request.targets).size !== request.targets.length) return "a job lists a target twice";
   for (const name of request.targets) {

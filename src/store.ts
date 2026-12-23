@@ -6,6 +6,7 @@ import {
   type JobRequest,
   type JobState,
   lockList,
+  locksByTarget,
   mayMove,
   type Remote,
   type Steps,
@@ -106,6 +107,8 @@ const MIGRATIONS: readonly string[] = [
    alter table jobs_next rename to jobs;
    create index jobs_by_state on jobs (state, seq);
    create index jobs_by_end on jobs (ended_at);`,
+  // What a job needs alone on one target only (JSON: lists of names, by target), or nothing.
+  `alter table jobs add column locks_on text;`,
 ];
 
 interface Row {
@@ -122,6 +125,7 @@ interface Row {
   background: number;
   replaced_by: string | null;
   locks: string | null;
+  locks_on: string | null;
   steps: string | null;
   remote: string | null;
   max_jobs: string | null;
@@ -142,7 +146,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, steps, remote, max_jobs, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -162,6 +166,7 @@ function toJob(row: Row): Job {
     ...(row.background === 1 ? { background: true } : {}),
     ...(row.replaced_by === null ? {} : { replacedBy: row.replaced_by }),
     ...(row.locks === null ? {} : { locks: JSON.parse(row.locks) as string[] }),
+    ...(row.locks_on === null ? {} : { locksOn: JSON.parse(row.locks_on) as Record<string, string[]> }),
     ...(row.steps === null ? {} : { steps: JSON.parse(row.steps) as Steps }),
     ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
     ...(row.max_jobs === null ? {} : { maxJobs: JSON.parse(row.max_jobs) as Record<string, number> }),
@@ -180,6 +185,12 @@ function toJob(row: Row): Job {
     ...(row.peak_rss === null ? {} : { peakRss: row.peak_rss }),
     ...(row.wait_load === null ? {} : { waitLoad: row.wait_load }),
   };
+}
+
+/** A job's locks by target as its row keeps them: nothing when it has none. */
+function keptLocksOn(given: Readonly<Record<string, readonly string[]>>): string | null {
+  const locks = locksByTarget(given);
+  return Object.keys(locks).length === 0 ? null : JSON.stringify(locks);
 }
 
 /** A move a job can't make (its state changed, or the move isn't allowed). */
@@ -234,9 +245,9 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, steps, max_jobs, command, weight, targets, state, created_at)
+                           locks, locks_on, steps, max_jobs, command, weight, targets, state, created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $steps, $max_jobs, $command, $weight, $targets, 'queued', $now)`,
+                 $locks, $locks_on, $steps, $max_jobs, $command, $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -252,6 +263,7 @@ export class Store {
         background: request.background === true ? 1 : 0,
         locks:
           request.locks === undefined || request.locks.length === 0 ? null : JSON.stringify(lockList(request.locks)),
+        locks_on: keptLocksOn(request.locksOn ?? {}),
         steps: request.steps === undefined ? null : JSON.stringify(request.steps),
         max_jobs:
           request.maxJobs === undefined || Object.keys(request.maxJobs).length === 0

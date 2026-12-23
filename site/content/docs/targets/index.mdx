@@ -41,11 +41,11 @@ jobs:
 - **`targets`**: where the job may run, in order. A target listed twice, or an empty list, is an error.
 - **`weight`**: how many slots the job takes on the machine of yours that runs it (`--weight` says it once). A cloud target counts each job as one, whatever its weight. With `weight: 0` a job takes no slot of this machine and [doesn't wait for one](/docs/guides/slots-and-locks#tiny-jobs-weight-0) (since 0.26.0). A job that lists only `local` needs a machine with at least that many slots.
 - **`defaults:`**: settings for every job. A job's own `targets`, `weight` and `sudo` replace the defaults'; its `env` goes over the defaults' `env`; its `locks` add to the defaults'.
-- **`on:`**: what applies on one target only, over what the job says for all of them. Its `env` adds to the job's, its `skip` adds to the steps left out, and its `sudo` replaces the job's. Each name under `on:` must be one of the job's targets: a block for any other target is an error. `on: local` applies on all your machines, with `on: here` and `on: machine` over it. `defaults:` may say `on:` too, with `env` and `sudo`.
+- **`on:`**: what applies on one target only, over what the job says for all of them. Its `env` adds to the job's, its `skip` adds to the steps left out, its `locks` add to the job's ([held on that target only](/docs/guides/slots-and-locks#locks-for-one-target-only), since 0.26.0), and its `sudo` replaces the job's. Each name under `on:` must be one of the job's targets, or `local` or `here` (since 0.26.0), as `--on here` sends any job here: a block for any other target is an error. `on: local` applies on all your machines, with `on: here` and `on: machine` over it. `defaults:` may say `on:` too, with `env`, `sudo` and `locks`.
 
 `sudo` is allowed by default on every cloud target (each gives a job a fresh machine, thrown away after it) and refused by default on `local` and `machine`, which are still someone's after the job.
 
-`targets`, `weight` and `locks` decide where a job is queued, before its target is known, so they stay at the job's top level and can't go under `on:`.
+`targets` and `weight` decide where a job is queued, before its target is known, so they stay at the job's top level and can't go under `on:`.
 
 ### Overflow from this machine to a cloud
 

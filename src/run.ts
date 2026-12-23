@@ -24,7 +24,7 @@ import { githubContext, jobPlan, jobsOf, misplacement, platformOf, queuesMore, r
 import { withoutKeys } from "./keys.ts";
 import { PUSH_WAIT_MS } from "./link.ts";
 import { LogFile, logOf, ownLogs } from "./logs.ts";
-import { badLock, type Job, type JobRequest, lockList, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
+import { badLock, type Job, type JobRequest, lockList, locksAt, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
 import type { Pushed } from "./network.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
@@ -108,6 +108,8 @@ export interface Options {
   replace?: "queued" | "running";
   /** What it needs alone: it starts only when no running job holds any of these (`--lock`, more than once). */
   locks?: string[];
+  /** What it needs alone on one target only, by target: a job of the project's, as its settings say. */
+  locksOn?: Record<string, string[]>;
   /** A job of the project's workflows to run, `<workflow>/<job>` (then no command): `towerline run --job`. */
   job?: string;
   /** A set of the project's jobs to run, by its name in towerline.yml (`sets:`): `towerline run --set`. */
@@ -622,12 +624,13 @@ export async function runHere(
     sys.env.TOWERLINE_JOB && background === undefined ? await jobState(dir, sys.env.TOWERLINE_JOB) : "ended";
   if (parent !== "ended") {
     // In its job's slot, with its job's locks: one its job doesn't hold, and it doesn't run (docs/PLAN.md › Locks).
-    const locks = options.locks ?? [];
+    const on = parent === "unknown" ? LOCAL : (parent.target ?? LOCAL);
+    const locks = locksAt(options, on);
     if (parent === "unknown" && locks.length > 0) {
       io.err("towerline run: couldn't ask the agent whether this job holds the locks it names: not running it\n");
       return RUN_EXIT.failed;
     }
-    const missing = parent === "unknown" ? [] : locks.filter((lock) => !(parent.locks ?? []).includes(lock));
+    const missing = parent === "unknown" ? [] : locks.filter((lock) => !locksAt(parent, on).includes(lock));
     if (parent !== "unknown" && missing.length > 0) {
       io.err(
         `towerline run: it runs in its job's slot (${title(parent)}), which doesn't hold ${missing.map((l) => `\`${l}\``).join(", ")}: name ${missing.length === 1 ? "it" : "them"} in that job's \`--lock\`\n`,
@@ -639,6 +642,9 @@ export async function runHere(
     }
     return exitOf(await runChild(command, sys.env, sys, io));
   }
+  const locksOn = Object.fromEntries(
+    Object.entries(options.locksOn ?? {}).filter(([target]) => targetsAsked(options).includes(target)),
+  );
   // A background run runs a checkout of its commit: nothing in it changed.
   const [made, dirty] = await Promise.all([madeFor(options, sys), background === undefined && hasChanges(sys)]);
   const request: JobRequest = {
@@ -654,6 +660,7 @@ export async function runHere(
     ...(background === undefined ? {} : { background: true }),
     ...(options.replace === undefined ? {} : { replace: options.replace }),
     ...(options.locks === undefined ? {} : { locks: options.locks }),
+    ...(Object.keys(locksOn).length === 0 ? {} : { locksOn }),
     ...(options.maxJobs === undefined ? {} : { maxJobs: options.maxJobs }),
     // Only for a target that may run it itself: on this machine, its run runs it.
     ...(options.steps === undefined || targetsAsked(options).every((t) => t === LOCAL)
@@ -696,7 +703,7 @@ export async function runHere(
       return RUN_EXIT.failed;
     case "unlocked":
       io.err(
-        `towerline run: the agent (Towerline ${held.version}) doesn't know locks, and would run it without ${(request.locks ?? []).map((l) => `\`${l}\``).join(", ")}: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
+        `towerline run: the agent (Towerline ${held.version}) doesn't know ${held.some ? "locks for one target only" : "locks"}, and would run it without ${held.dropped.map((l) => `\`${l}\``).join(", ")}: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
       );
       return RUN_EXIT.failed;
     case "left":
@@ -788,7 +795,13 @@ type Held =
   | { kind: "refused"; why: string }
   | { kind: "lost"; why: string }
   /** The agent queued it without the locks it names: one from before locks, which would run it without them. */
-  | { kind: "unlocked"; version: string }
+  | {
+      kind: "unlocked";
+      version: string;
+      dropped: string[];
+      /** It knows locks, not those for one target. */
+      some: boolean;
+    }
   | { kind: "left"; signal: StopSignal }
   | { kind: "canceled"; replacedBy?: string };
 
@@ -882,10 +895,16 @@ async function hold(
         token = event.token;
         // An agent from before locks drops them: leave (its job is canceled as the stream closes), rather than run
         // without them.
-        const kept = event.job.locks ?? [];
-        if ((request.locks ?? []).some((lock) => !kept.includes(lock))) {
+        const { job } = event;
+        const anywhere = (request.locks ?? []).filter((lock) => !job.locks?.includes(lock));
+        // A target this machine doesn't have was left out of its targets: its locks are of no matter.
+        const there = job.targets.flatMap((on) =>
+          locksAt(request, on).filter((lock) => !locksAt(job, on).includes(lock)),
+        );
+        const dropped = lockList([...anywhere, ...there]);
+        if (dropped.length > 0) {
           abort.abort();
-          return { kind: "unlocked", version: await agentVersion(dir) };
+          return { kind: "unlocked", version: await agentVersion(dir), dropped, some: anywhere.length === 0 };
         }
         // One from before `max_jobs` drops it too: the job runs, said to be under no limit of its project's.
         if (request.maxJobs !== undefined && event.job.maxJobs === undefined) {
@@ -904,7 +923,7 @@ async function hold(
             ? describe(others)
             : siblings.has(event.lock.by.id)
               ? ""
-              : `the lock \`${printable(event.lock.name)}\`, behind ${describe([event.lock.by])}`;
+              : `the lock \`${printable(event.lock.name)}\`${event.lock.on === undefined ? "" : ` on ${printable(event.lock.on)}`}, behind ${describe([event.lock.by])}`;
         if (behind !== "" && behind !== told) {
           since ??= Date.now();
           io.err(`towerline run: waiting for ${event.lock === undefined ? `${turn}, behind ${behind}` : behind}\n`);

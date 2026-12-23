@@ -30,6 +30,7 @@ import {
   parseRun,
   projectOf,
   RUN_EXIT,
+  runHere,
 } from "../src/run.ts";
 import { shellWord } from "../src/signals.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
@@ -502,6 +503,26 @@ describe("towerline run", () => {
       out: "",
       err: "towerline run: couldn't ask the agent whether this job holds the locks it names: not running it\n",
     });
+  });
+
+  it("leaves rather than run without the locks of one target only, when the agent drops those (one from before them)", async () => {
+    agent = startAgent({ dir });
+    const submit = agent.queue.submit.bind(agent.queue);
+    agent.queue.submit = (request, listen) => {
+      const { locksOn: _, ...old } = request;
+      return submit(old, listen);
+    };
+    const { sys } = machine();
+    const said = { out: "", err: "" };
+    const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+    const ran = join(dir, "ran");
+    const options = { command: ["touch", ran], locks: ["a"], locksOn: { local: ["web:db"], github: ["quota"] } };
+    expect(await runHere(options, io, sys, dir)).toBe(125);
+    expect(said.err).toContain("doesn't know locks for one target only, and would run it without `web:db`: restart it");
+    expect(existsSync(ran)).toBe(false);
+    // Those of a target it doesn't go to are none of its own: it runs.
+    expect(await runHere({ ...options, locksOn: { github: ["quota"] } }, io, sys, dir)).toBe(0);
+    expect(existsSync(ran)).toBe(true);
   });
 
   it("leaves rather than run without its locks, when the agent drops them (one from before locks)", async () => {

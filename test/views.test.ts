@@ -59,6 +59,27 @@ describe("ls", () => {
     expect(lsText(cloud, lsAt)).toContain("for 1 min 0 s, 1st in line\n");
   });
 
+  it("says the target a lock is for, when it is for that one only", () => {
+    const locksOn = { local: ["web:db"], machine: ["gpu", "web:db"] };
+    const holds = { ...running, locks: [], locksOn };
+    const waits = { ...(jobs[2] as Job), locksOn };
+    const view = lsView(info, [holds, waits], {}, lsAt);
+    expect(view.targets[0]?.queued[0]).toMatchObject({
+      locks: ["port:8787"],
+      locksOn,
+      waitsFor: { lock: "web:db", on: "local", job: { id: running.id } },
+    });
+    expect(lsText(view, lsAt)).toContain(", for the lock web:db on local, held by web › e2e\n");
+    expect(statusText(waits, lsAt)).toContain("\nlocks      port:8787, gpu on machine, web:db on local and machine\n");
+    expect(statusView(waits).job.locksOn).toEqual(locksOn);
+    // A target that can't run jobs now keeps no one waiting for its locks.
+    const cloud = { ...waits, id: "c", targets: ["github", "local"], locks: [], locksOn: { github: ["quota"] } };
+    const after = { ...cloud, id: "d" };
+    expect(lsView(info, [cloud, after]).targets.find((t) => t.name === "github")?.queued[1]?.waitsFor).not.toBeNull();
+    const away = lsView(cloudInfo, [cloud, after]).targets.find((t) => t.name === "github");
+    expect(away?.queued.map((j) => j.waitsFor)).toEqual([null, null]);
+  });
+
   it("lists the jobs that runs are still to queue under their first target, and an idle cloud's room", () => {
     const view = lsView(cloudInfo, jobs, { coming }, lsAt);
     const text = lsText(view, lsAt);
@@ -167,6 +188,7 @@ describe("status", () => {
     const after = statusView(waiting, { lock: "port:8787", by: jobs[1] as Job }).job.waitsFor;
     expect(after).toEqual({
       lock: "port:8787",
+      on: null,
       job: { id: "jmxm8fcot0cce706e", project: "api", name: "unit", state: "queued" },
     });
     expect(statusText(waiting, now, { lock: "port:8787", by: jobs[1] as Job })).toContain("after api › unit");

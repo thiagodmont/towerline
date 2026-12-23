@@ -19,7 +19,7 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { type Job, lockList, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
+import { type Job, lockList, locksAt, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { NO_SLOTS } from "./role.ts";
 import {
@@ -112,6 +112,8 @@ export interface ProjectJob {
   targets: string[];
   weight: number;
   locks: string[];
+  /** Those it needs on one of the queue's targets only, by target, when it has some. */
+  locksOn?: Record<string, string[]>;
   /** A one-command job's command, and what it may run on, when it says. */
   run?: string;
   runsOn?: string[];
@@ -173,9 +175,15 @@ export function settingsProblems(settings: Settings, workflows: readonly Workflo
   return routingProblems(settings.routing, known, broken).map((problem) => `${SETTINGS_FILE}: ${problem}`);
 }
 
-function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight" | "locks" | "container"> {
-  const { targets, weight, locks, container } = routing;
-  return { targets, weight, locks, ...(container === undefined ? {} : { container: container.image }) };
+function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight" | "locks" | "locksOn" | "container"> {
+  const { targets, weight, locks, locksOn, container } = routing;
+  return {
+    targets,
+    weight,
+    locks,
+    ...(locksOn === undefined ? {} : { locksOn }),
+    ...(container === undefined ? {} : { container: container.image }),
+  };
 }
 
 /**
@@ -388,13 +396,29 @@ export function listJobs(found: readonly ProjectJob[], io: Io, here = true): voi
       ...(job.runsOn === undefined ? [] : [`runs-on ${job.runsOn.join(", ")}`]),
       ...(job.container === undefined ? [] : [`in a container of ${job.container}`]),
       ...(job.weight === 1 ? [] : [`weight ${job.weight}`]),
-      ...(job.locks.length === 0 ? [] : [`locks ${job.locks.join(", ")}`]),
+      ...locksSaid(job),
       ...(job.run === undefined ? [] : [`runs \`${job.run}\``]),
       ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
       ...job.notes,
     ];
     io.out(`${job.key.padEnd(width)}  ${said.join(" · ")}\n`);
   }
+}
+
+/** A listed job's locks, those for one target only with that one, in the settings' words: `local` is all their machines. */
+function locksSaid({ locks, locksOn = {} }: Pick<ProjectJob, "locks" | "locksOn">): string[] {
+  const { [LOCAL]: here = [], [MACHINE]: others = [], ...clouds } = locksOn;
+  const both = here.filter((lock) => others.includes(lock));
+  const by: [string, string[]][] = [
+    [LOCAL, both],
+    [HERE, here.filter((lock) => !both.includes(lock))],
+    [MACHINE, others.filter((lock) => !both.includes(lock))],
+    ...Object.entries(clouds),
+  ];
+  return [
+    ...(locks.length === 0 ? [] : [`locks ${locks.join(", ")}`]),
+    ...by.flatMap(([on, its]) => (its.length === 0 ? [] : [`locks ${its.join(", ")} on ${on}`])),
+  ];
 }
 
 /**
@@ -1499,7 +1523,8 @@ export async function misplacement(
     // Of those its settings list: the user's others, which `local` has too, are no one's to miss. A command runs on the
     // user's machines only, whatever else its targets list.
     if (found.command === undefined) for (const text of awayNotes(queueTargets(listed), known)) once(text);
-    if (lockList([...(options.locks ?? []), ...routing.locks]).length > MAX_LOCKS)
+    const every = lockList([...(options.locks ?? []), ...routing.locks]);
+    if (sent.some((on) => new Set(locksAt({ ...routing, locks: every }, on)).size > MAX_LOCKS))
       return `\`${key}\` would name more than ${MAX_LOCKS} locks: its own (${SETTINGS_FILE}) and the run's \`--lock\``;
   }
   return undefined;
@@ -1537,6 +1562,7 @@ function placed(options: Options, routing: JobRouting): Options {
     weight: options.weight ?? routing.weight,
     targets: queueTargets(targetsOf(options, routing)),
     ...(locks.length === 0 ? {} : { locks }),
+    ...(routing.locksOn === undefined ? {} : { locksOn: routing.locksOn }),
     // Its project's most jobs at once on its targets: `--on` runs it there this once, under the same limit.
     ...(routing.maxJobs === undefined ? {} : { maxJobs: routing.maxJobs }),
   };

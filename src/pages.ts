@@ -36,7 +36,7 @@ import {
   shellWord,
   time as signalTime,
 } from "./signals.ts";
-import type { LsJob, LsTarget, LsView, StatusJob } from "./views.ts";
+import { type LsJob, type LsTarget, type LsView, locksText, type StatusJob } from "./views.ts";
 
 /*
  * The dashboard's pages, as HTML fragments the page puts in its main part (docs/PLAN.md › The dashboard). Pure: the
@@ -468,8 +468,12 @@ function waitText(
 }
 
 /** The lock a job waits for, and who holds it or is ahead for it: "for the lock port:8787, held by web › e2e". */
-function lockText(wait: { lock: string; job: { project: string; name: string; state: string } }): string {
-  return `for the lock ${wait.lock}, ${wait.job.state === "running" ? "held by" : "after"} ${title(wait.job)}`;
+function lockText(wait: {
+  lock: string;
+  on: string | null;
+  job: { project: string; name: string; state: string };
+}): string {
+  return `for the lock ${wait.lock}${wait.on === null ? "" : ` on ${targetName(wait.on)}`}, ${wait.job.state === "running" ? "held by" : "after"} ${title(wait.job)}`;
 }
 
 /** About how long is left of a running job, against its usual time; nothing when it has none. */
@@ -550,7 +554,7 @@ export function runPage(
         : html`<code>${job.commit}</code>${job.dirty ? ", with changes to tracked files" : ""}`,
     ],
     ["Repository", job.repo === null ? null : html`<code>${job.repo}</code>`],
-    ["Locks", job.locks.length === 0 ? null : html`<code>${job.locks.join(", ")}</code>`],
+    ["Locks", locksText(job) === "" ? null : html`<code>${locksText(job)}</code>`],
     ["Weight", job.weight === 1 ? null : String(job.weight)],
     // Said on its trip once it started.
     ["Usual time", job.startedAt !== null || usualMs === null ? null : span(usualMs)],
@@ -582,7 +586,7 @@ ${
   meanwhile.length === 0
     ? html`<p class="sub">Nothing ran on its target while it waited.</p>`
     : html`<p class="sub">What ran on its target meanwhile${
-        job.locks.length === 0 ? "" : ", among them the holders of its locks"
+        locksText(job) === "" ? "" : ", among them the holders of its locks"
       }. Towerline doesn't say which one held it back.</p><ul>${meanwhile.map((other) => html`<li>${jobLink(other)} ${badge({ state: other.state })}</li>`)}</ul>`
 }</aside>`;
 }
