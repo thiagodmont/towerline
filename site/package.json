@@ -14,10 +14,10 @@
   },
   "dependencies": {
     "cn": "^0.5.2",
-    "fumadocs-core": "17.0.1",
-    "fumadocs-mdx": "16.1.4",
-    "fumadocs-ui": "17.0.1",
-    "next": "16.5.0",
+    "fumadocs-core": "17.0.3",
+    "fumadocs-mdx": "16.1.6",
+    "fumadocs-ui": "17.0.3",
+    "next": "16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -31,7 +31,7 @@
     "postcss": "^8.5.34",
     "serve": "^14.2.8",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "wrangler": "4.176.0"
   },
   "description": "towerline.dev: the Towerline website and docs (Next.js static export on Cloudflare).",
