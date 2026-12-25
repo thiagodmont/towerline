@@ -68,7 +68,7 @@ towerline agent status
 target boat: ready, with the key in `CI_BOAT_KEY`, at most 2 at a time
 ```
 
-The target is ready when `boat limits` answers.
+The target is ready when `boat limits` answers and doesn't say that your account can't start a box.
 
 </Step>
 </Steps>
@@ -114,6 +114,8 @@ Without a key, the agent uses your own `boat login`.
 | `` its CLI, `boat`, isn't installed (https://boat.dev) ``                                       | Install it, in `PATH` or `~/.local/bin`                 |
 | `` it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login` `` | Sign in, or give the agent a key                        |
 | `` Boat refused the key in `CI_BOAT_KEY`: it is mistyped, revoked or expired ``                  | Make a new key                                          |
+| `its account needs a subscription (https://boat.dev/pricing)` (since 0.29.0)                     | Choose a plan: your trial is over, or your plan ended   |
+| `` Boat starts no box for its account: … (`boat limits`) `` (since 0.29.0)                      | Run `boat limits`, which says what your account may do  |
 | `Boat couldn't be asked: …`                                                                     | What the CLI said; the agent asks again every 5 minutes |
 
 ## Read more

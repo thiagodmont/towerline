@@ -943,7 +943,9 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   another remains (› Routing), so a project may list it before every machine has it.
 - **Credentials are the machine's**: the `instabox` CLI with an API key in `CI_INSTABOX_KEY` (› Providers' keys),
   else its user's own sign-in (`instabox login`), as `github` uses `gh`; it is looked for in `PATH` and in its
-  installer's `~/.local/bin`. Availability is checked as for `github` (`instabox whoami`).
+  installer's `~/.local/bin`. Availability is checked as for `github` (`instabox whoami`). An account that
+  can't start a box, such as one with no credit left, counts as ready: neither its docs nor its answers have a field
+  that says so (looked at on 2026-12-25, 0.8.762). `create` fails then, and the job's log has its message.
 - **A box has none of its user's credentials** (`--no-vault --secrets none`), and the commit goes to it without any:
   the agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's
   own git access, and pushes the commit as a git bundle with its history and the remote's branches
@@ -984,7 +986,12 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
   there when its settings list `boat` (`TOWERLINE_TARGET=boat`, `on: { boat: … }`).
 - **Credentials are the machine's**: the `boat` CLI with an API key in `CI_BOAT_KEY` (› Providers' keys), else its
   user's own sign-in (`boat login`), never updating itself (`BOAT_NO_UPDATE=1`), looked for in `PATH` and
-  `~/.local/bin`. Availability is `boat limits` answering.
+  `~/.local/bin`.
+- **Availability is `boat limits`** (TOW-63): it answers, and doesn't say that the account can't start a box
+  (`canStart: false`, as with a trial that is over). The target says why (`startBlockedReason`, else `blockedReason`):
+  what to do for one it knows, the word itself for another. A limit that ends by itself (`startWindowFull`, or as many
+  boxes as the plan has at once) leaves the target ready: a job that lists only `boat` would be refused otherwise,
+  when it has only to wait for a box to end. An answer without `canStart` (an older CLI) counts as ready.
 - **A box has none of its user's stored secrets and no snapshots** (`--no-env --no-snapshots`): no repository,
   credential or environment of the account goes to it, and stopping it erases it. Files go through Boat's API (`files
   put`), not `boat push`, which uses SSH with a key it makes on the machine.
