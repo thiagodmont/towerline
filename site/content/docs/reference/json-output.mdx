@@ -11,6 +11,7 @@ Several commands print JSON with `--json`, for scripts, the menu bar and coding 
 | ------- | ------ |
 | `towerline ls --json` | What runs and waits, by target, and the last jobs that ended. |
 | `towerline status <job> --json` | One job. |
+| `towerline files <job> --json` | The files a job kept, and where they are. Since 0.28.0. |
 | `towerline history --json` | The jobs that ended in a stretch, newest first. |
 | `towerline stats --json` | Each project's job: runs, share passed, percentiles, trend. |
 | `towerline signals --json` | The patterns that cost time, with the runs of each. |
@@ -318,6 +319,31 @@ One job, under `job`.
     "waitLoad": 0.18,
     "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log"
   }
+}
+```
+
+</Accordion>
+<Accordion title="files --json">
+
+The files a job's `actions/upload-artifact` steps kept. With none, it prints nothing and exits 1. Since 0.28.0.
+
+| Field | Type | What it is |
+| ----- | ---- | ---------- |
+| `job` | string | The job's id. |
+| `folder` | string | The folder they are in, on this machine. |
+| `files[]` | array | Each file: its `path` in that folder, the artifact's name first, and its `size` in bytes. |
+| `left` | number | How many more the job named that weren't kept: too large, too many, or not to be read. |
+
+```json title="docs/samples/files.json"
+{
+  "schema": 1,
+  "job": "jmxm8fcg7613925b0",
+  "folder": "/Users/me/Library/Application Support/towerline/files/jmxm8fcg7613925b0",
+  "files": [
+    { "path": "playwright-report/playwright-report/index.html", "size": 519322 },
+    { "path": "playwright-report/test-results/login/trace.zip", "size": 1258291 }
+  ],
+  "left": 0
 }
 ```
 

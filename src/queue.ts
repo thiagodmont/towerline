@@ -1,6 +1,7 @@
 import { appendFileSync } from "node:fs";
 import type { Ahead, Event, LockAhead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
+import { pruneFiles } from "./files.ts";
 import { logOf, pruneLogs } from "./logs.ts";
 import {
   invalid,
@@ -49,6 +50,11 @@ export class Queue {
   /** The jobs that keep their log, until they end: each gets a file in `#logs` when it starts. */
   readonly #keepLog = new Set<string>();
   readonly #logs: string | undefined;
+  /** The files the jobs keep, and whether the old ones are being removed. */
+  readonly #files: string | undefined;
+  #pruning = false;
+  /** Asked to look at them again meanwhile: whose are still to be left then. */
+  #pruneNext: readonly string[] | undefined;
   /** How busy the machine was over a stretch (a job's wait), when the agent reads it. */
   readonly #load: ((from: number, to: number) => number | null) | undefined;
   /** The running jobs asked to stop (`cancel`): their end, however it comes, is `canceled`. */
@@ -84,8 +90,8 @@ export class Queue {
   /**
    * `onError` hears what made a scheduling pass fail (stderr by default). The queue keeps going: a failed pass is
    * tried again after `retryMs`, then twice as long each time it fails again, up to a minute. `logs` is the folder of
-   * the jobs' logs: without it, no job keeps one. `targets` are the others, besides this machine's (`local`): each runs
-   * its jobs itself, asked how they are doing every `followMs`.
+   * the jobs' logs: without it, no job keeps one; `files` is that of the files they keep. `targets` are the others,
+   * besides this machine's (`local`): each runs its jobs itself, asked how they are doing every `followMs`.
    */
   constructor(
     store: Store,
@@ -94,6 +100,7 @@ export class Queue {
       onError = report,
       retryMs = 1000,
       logs,
+      files,
       load,
       targets = [],
       followMs = 10_000,
@@ -104,6 +111,7 @@ export class Queue {
       onError?: (error: unknown) => void;
       retryMs?: number;
       logs?: string;
+      files?: string;
       load?: (from: number, to: number) => number | null;
       targets?: readonly Target[];
       followMs?: number;
@@ -114,6 +122,7 @@ export class Queue {
     this.#store = store;
     this.#load = load;
     this.#logs = logs;
+    this.#files = files;
     this.#onError = onError;
     this.#retryMs = retryMs;
     this.#retryIn = retryMs;
@@ -154,17 +163,46 @@ export class Queue {
    * those are can't be read, nothing is pruned. Pruning never fails the start: what stopped it is only said.
    */
   #logOf(job: Job, keep = this.#keepLog.has(job.id)): string | null {
+    this.pruneFiles([job.id]);
     if (this.#logs === undefined || !keep) return null;
     const path = logOf(this.#logs, job.id);
     try {
       const inUse = this.#store.list("running").flatMap((j) => (j.log === null ? [] : [j.log]));
-      pruneLogs(this.#logs, new Set([...inUse, path]), () => this.#store.failureLogs());
+      pruneLogs(this.#logs, new Set([...inUse, path]), () => this.#store.failures());
     } catch (error) {
       console.error(
         `towerline agent: old logs weren't pruned: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     return path;
+  }
+
+  /**
+   * Removes the old files of jobs, but not those of the jobs that run, nor of `others`. No start waits for it, and what
+   * stopped it is only said. Asked while it does, it looks once more after.
+   */
+  pruneFiles(others: readonly string[]): void {
+    if (this.#files === undefined || this.#closed) return;
+    if (this.#pruning) {
+      this.#pruneNext = [...(this.#pruneNext ?? []), ...others];
+      return;
+    }
+    this.#pruning = true;
+    const files = this.#files;
+    void (async () => {
+      const running = () => new Set([...this.#store.list("running").map((job) => job.id), ...others]);
+      await pruneFiles(files, running, () => this.#store.failures());
+    })()
+      .catch((error: unknown) => {
+        // Closed meanwhile: the next agent does it.
+        if (!this.#closed) console.error(`towerline agent: old files weren't pruned: ${message(error)}`);
+      })
+      .finally(() => {
+        this.#pruning = false;
+        const next = this.#pruneNext;
+        this.#pruneNext = undefined;
+        if (next !== undefined) this.pruneFiles(next);
+      });
   }
 
   /**
@@ -508,9 +546,9 @@ export class Queue {
     return this.#store.history(since);
   }
 
-  /** Where the logs are of the jobs kept that failed or were lost (`Store`). */
-  failureLogs(): string[] {
-    return this.#store.failureLogs();
+  /** The ids of the jobs kept that failed or were lost (`Store`). */
+  failures(): string[] {
+    return this.#store.failures();
   }
 
   /** The usual time of each of these projects' jobs (by name), by `JSON.stringify([project, name])` (`Store`). */

@@ -397,12 +397,12 @@ export class Store {
     return rows.map(toJob);
   }
 
-  /** Where the logs are of the jobs kept that failed or were lost. */
-  failureLogs(): string[] {
+  /** The ids of the jobs kept that failed or were lost. */
+  failures(): string[] {
     const rows = this.#db
-      .query("select log from jobs where ended_at is not null and state in ('failed', 'lost') and log is not null")
-      .all() as { log: string }[];
-    return rows.map((row) => row.log);
+      .query("select id from jobs where ended_at is not null and state in ('failed', 'lost')")
+      .all() as { id: string }[];
+    return rows.map((row) => row.id);
   }
 
   /** Deletes the jobs that ended before `before` (ms since the epoch). Says how many. */

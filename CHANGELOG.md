@@ -7,6 +7,14 @@ Each release's notes are its section here; the release workflow publishes them.
 - **A failed job's log is still there days later.** Logs are kept for 7 days however many jobs run, not only the newest 100,
   which were a few hours' worth on a busy machine. They take 1 GB in all at most (5 GB before): past that, the logs of
   jobs that passed or were canceled go first. A log that isn't there says so, with these limits.
+- **The files a failed job leaves are kept.** An `actions/upload-artifact` step now keeps its files, such as a test report
+  with its screenshots, where it was skipped before: `towerline files <job>` lists them and says where they are. The
+  workflow needs no change: `if:`, `path` with its wildcards and exclusions, `if-no-files-found`, `include-hidden-files`,
+  `overwrite` and `archive` mean what they mean on GitHub. It works for jobs on this machine, in a container or not. Those
+  of a job on another of your machines stay on that one, and its log says so. A job on a cloud target keeps none yet. Files
+  go as logs do: 7 days, 1 GB in all, those of jobs that failed last; a job keeps 200 MB and 5,000 files at most. Such a
+  step fails for what it fails for on GitHub (no `path`, a name used twice): `actions: { actions/upload-artifact: skip }`
+  in towerline.yml skips it, as before.
 
 ## 0.27.0
 

@@ -118,6 +118,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
     <File name="menubar.log" />
     <File name="menubar.lock" />
     <Folder name="logs" />
+    <Folder name="files" />
     <Folder name="checkouts" />
     <Folder name="mirrors" />
     <Folder name="runs" />
@@ -134,6 +135,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `agent.log` | What the agent says, when started on demand or by its service. |
 | `state.db` | The queue's state (SQLite, with `-wal` and `-shm` files beside it): jobs, their states, times and log paths. Jobs that ended more than 60 days ago are deleted. |
 | `logs/` | The jobs' logs, one file each (`towerline run --log`, and every `--detach` run). |
+| `files/` | The files jobs kept, a folder for each job with a `.json` beside it that counts them (`towerline files`, since 0.28.0). |
 | `checkouts/` | The checkouts `--detach` runs use, by project (`<project>-<hash>/1`, `2`…): git worktrees of the repository. They show in `git worktree list`. The agent deletes those of a folder you deleted. |
 | `detached.log` | What the background runs of `towerline run --detach` say. |
 | `watched.json` | The heads of watched branches the agent has seen (`watch:`). |

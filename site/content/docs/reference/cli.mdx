@@ -9,8 +9,8 @@ This page lists every `towerline` command, its flags and their defaults. `towerl
 
 - **stdout and stderr.** Results go to stdout; messages, warnings and errors go to stderr. A script can read stdout and leave the rest to the terminal.
 - **`--json`.** Commands that take it print one JSON object on stdout, with a `schema` number. See [JSON output](/docs/reference/json-output).
-- **The agent.** `run`, `history`, `stats`, `signals` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs` and `cancel` need an agent that runs, and exit 1 without one.
-- **Naming a job.** `status`, `logs` and `cancel` take a job's id, or the start of it when only one id starts so. A start that matches several ids exits 2 and says how many: give more of it.
+- **The agent.** `run`, `history`, `stats`, `signals` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs`, `files` and `cancel` need an agent that runs, and exit 1 without one.
+- **Naming a job.** `status`, `logs`, `files` and `cancel` take a job's id, or the start of it when only one id starts so. A start that matches several ids exits 2 and says how many: give more of it.
 
 ```sh
 towerline status jmxm8f    # the one job whose id starts with jmxm8f
@@ -21,7 +21,7 @@ towerline status jmxm8f    # the one job whose id starts with jmxm8f
 | Code | Meaning |
 | ---- | ------- |
 | `0` | It worked. |
-| `1` | An error: no agent (`status`, `logs`, `cancel`, `agent status`), no such job, a problem in the project's settings (`jobs`), a job that ended `lost` or is still stopping (`cancel`). |
+| `1` | An error: no agent (`status`, `logs`, `files`, `cancel`, `agent status`), no such job, a job with no log or files, a problem in the project's settings (`jobs`), a job that ended `lost` or is still stopping (`cancel`). |
 | `2` | A mistake in how it was called: an unknown flag, a missing value, a job id start that matches several jobs, a job the agent refuses. |
 | `75` | `towerline agent` stopped to be started again (its service starts it again on any exit but 0). |
 
@@ -165,6 +165,26 @@ towerline logs <job> [--follow]
 ```sh
 towerline logs jmxm8fcg --follow
 ```
+
+## files
+
+The files a job's `actions/upload-artifact` steps kept, such as a test report, and the folder they are in. Since 0.28.0. See [Keep a job's files](/docs/guides/workflow-jobs#keep-a-jobs-files).
+
+```sh
+towerline files <job> [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--json` | Print it as JSON. | Off |
+
+```text
+$ towerline files jmxm8fcg
+/Users/me/Library/Application Support/towerline/files/jmxm8fcg7613925b0
+  507 KB  playwright-report/index.html
+```
+
+It exits 1 when the job has none: its steps kept none, it hasn't ended, it was canceled, or they are gone. They are kept 7 days, up to 1 GB in all, apart from the logs. Past that, those of jobs that failed go last.
 
 ## cancel
 

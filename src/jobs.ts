@@ -981,7 +981,10 @@ function contained(
 ): Pick<Options, "command" | "contained"> {
   const slots = known?.find((k) => k.name === LOCAL)?.slots ?? 1;
   const share = weightAway({ weight: options.weight ?? routing.weight }) / Math.max(1, slots);
-  const spec: ContainSpec = { container, share, steps, result: `${file}.result.json` };
+  const spec: ContainSpec = {
+    ...{ container, share, steps },
+    ...{ result: `${file}.result.json`, files: `${file}.files` },
+  };
   writeFileSync(`${file}.contain.json`, JSON.stringify(spec), { mode: 0o600 });
   return { command: [...sys.self, "contain", `${file}.contain.json`], contained: true };
 }
@@ -1293,6 +1296,8 @@ async function runEntry(
   // By its workflow too: two of them may each have a `check`.
   const file = join(run.temp, `${encodeURIComponent(job.key)}-${index}`);
   const result = `${file}.result.json`;
+  // A pull request's run on GitHub's machine is another target's: what it kept there would go with that machine.
+  const files = run.sys.env[HERE_VAR] ? {} : { files: `${file}.files` };
   const spec: StepsSpec = {
     file: job.workflow.file,
     job: job.id,
@@ -1307,12 +1312,13 @@ async function runEntry(
       "max-parallel": strategy.maxParallel,
     },
     result,
+    ...files,
   };
   const specFile = `${file}.json`;
   writeFileSync(specFile, JSON.stringify(spec), { mode: 0o600 });
-  // For a target that runs it itself: the same, but nothing of this machine's (its folder, its user, the result's
-  // path here), which its step runner there says for itself.
-  const { result: _, ...there } = spec;
+  // For a target that runs it itself: the same, but nothing of this machine's (its folder, its user, the paths here of
+  // its result and files), which its step runner there says for itself.
+  const { result: _, files: __, ...there } = spec;
   // The tools to set up first, by name and version: each target installs them its own way.
   const tools = toolsOf(
     job,
@@ -1339,7 +1345,7 @@ async function runEntry(
         ? { command: [...run.sys.self, "steps", specFile] }
         : contained(container, request.spec, routing, file, run)),
       targets,
-      steps: { request, result },
+      steps: { request, result, ...files },
     },
     routing,
     run.sys.env,

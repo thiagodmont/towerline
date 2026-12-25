@@ -92,6 +92,29 @@ jobs:
     expect(ended.err).toContain("## Done");
   });
 
+  it("say that the files they would upload stay there, when whoever runs the job takes none", async () => {
+    const yaml = `on: push
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - run: echo x > x
+      - uses: actions/upload-artifact@v7
+        with: { path: x }
+      - uses: actions/download-artifact@v7
+`;
+    const none = await runJob(yaml, "j", {}, sys({ env: { ...process.env, TOWERLINE_TARGET: "github" } }));
+    expect(none.code).toBe(0);
+    expect(none.err).toContain("step 2 of 3, actions/upload-artifact@v7: its files aren't kept: Towerline takes none");
+    expect(none.err).toContain(
+      "step 3 of 3, actions/download-artifact@v7: skipped: Towerline passes no files from one",
+    );
+    // No room for them is no reason to fail either.
+    const full = await runJob(yaml, "j", { files: join(dir, "nowhere", "files") });
+    expect(full.code).toBe(0);
+    expect(full.err).toContain("step 2 of 3, actions/upload-artifact@v7: its files aren't kept: ENOENT");
+  });
+
   it("go on after a failure only where their if says so, and fail with the first failing step's code", async () => {
     const ended = await runJob(
       `on: push
@@ -171,6 +194,25 @@ jobs:
     expect(ended.err).toContain("stopped: its timeout-minutes passed");
     expect(ended.err).toContain("not run: the job's timeout-minutes passed");
     expect(existsSync(join(dir, "late"))).toBe(false);
+  });
+
+  it("stop an upload at its timeout-minutes too, though it is the last", async () => {
+    for (let i = 0; i < 300; i++) mkdirSync(join(dir, "many", String(i)), { recursive: true });
+    const ended = await runJob(
+      `on: push
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - uses: actions/upload-artifact@v7
+        timeout-minutes: 0.0000001
+        with: { path: many }
+`,
+      "j",
+      { files: join(dir, "files") },
+    );
+    expect(ended).toMatchObject({ result: "failure", code: 1 });
+    expect(ended.err).toContain("step 1 of 1, actions/upload-artifact@v7: stopped: its timeout-minutes passed");
   });
 
   it("refuse what can't run here, by name: an action, a secret, sudo, a shell, a missing tool", async () => {

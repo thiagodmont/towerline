@@ -74,6 +74,8 @@ Usage:
   towerline ls [--json]                                 what runs and waits, by target
   towerline status <job> [--json]                       one job (its id, or the start of it)
   towerline logs <job> [--follow]                       a job's log, when its target keeps one
+  towerline files <job> [--json]                        the files its steps kept (\`actions/upload-artifact\`), such
+                                                        as a test report, and where they are
   towerline cancel <job>                                cancel a waiting job, or stop a running one
   towerline history [--project P] [--name N] [--state S[,S…]] [--since 7d] [-n 20] [--json]
                                                         the jobs that ended, newest first: how long they waited
@@ -145,7 +147,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "contain") return contain(args.slice(1), io, sys);
   // A pull request's jobs, in the dispatcher's run GitHub starts for it: not for people to run either.
   if (first === "pull-request") return pullRequest(args.slice(1), io, sys);
-  if (first === "ls" || first === "status" || first === "logs" || first === "cancel") {
+  if (first === "ls" || first === "status" || first === "logs" || first === "files" || first === "cancel") {
     return command(first, args.slice(1), io, sys);
   }
   if (first === "history" || first === "stats" || first === "signals") return report(first, args.slice(1), io, sys);

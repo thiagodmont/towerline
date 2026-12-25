@@ -23,7 +23,7 @@ import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
-import { ownLogs, pruneLogs } from "./logs.ts";
+import { ownKept, pruneLogs } from "./logs.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
@@ -253,7 +253,7 @@ export function startAgent({
     // A logs folder it can't use costs the logs, not the queue: jobs run, without one.
     let logs: string | undefined = p.logs;
     try {
-      ownLogs(p.logs);
+      ownKept(p.logs);
     } catch (error) {
       console.error(`towerline agent: no job keeps a log: ${(error as Error).message}`);
       logs = undefined;
@@ -289,6 +289,7 @@ export function startAgent({
       slots: config.slots,
       load: (from, to) => load.mean(from, to),
       ...(logs === undefined ? {} : { logs }),
+      files: p.files,
       targets: [others, ...(targets ?? [])],
       ...(followMs === undefined ? {} : { followMs }),
       ...(checkTargetsMs === undefined ? {} : { checkMs: checkTargetsMs }),
@@ -400,11 +401,12 @@ export function startAgent({
     if (logs !== undefined) {
       const inUse = new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log])));
       try {
-        pruneLogs(logs, inUse, () => queue.failureLogs());
+        pruneLogs(logs, inUse, () => queue.failures());
       } catch (error) {
         console.error(`towerline agent: old logs weren't pruned: ${(error as Error).message}`);
       }
     }
+    queue.pruneFiles(abandoned.map((job) => job.id));
     const startedAt = Date.now();
     let { slotsFrom } = config;
     const streams = new Set<() => void>();

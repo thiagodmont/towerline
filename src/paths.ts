@@ -36,6 +36,8 @@ export interface Paths {
   config: string;
   /** The jobs' logs, one file each (`towerline run --log`). */
   logs: string;
+  /** The files the jobs' steps kept, a folder each (`Pack`). */
+  files: string;
   /** The menu bar helper that runs: its pid and version (`towerline menu`). */
   menubar: string;
   /** What the menu bar helper says. */
@@ -79,6 +81,7 @@ export function paths(dir: string): Paths {
     log: join(dir, "agent.log"),
     config: join(dir, "config.json"),
     logs: join(dir, "logs"),
+    files: join(dir, "files"),
     menubar: join(dir, "menubar.json"),
     menubarLog: join(dir, "menubar.log"),
     menubarLock: join(dir, "menubar.lock"),

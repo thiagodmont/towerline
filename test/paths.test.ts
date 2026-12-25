@@ -18,7 +18,7 @@ describe("Towerline's folder", () => {
     expect(folder({ XDG_STATE_HOME: "" }, "linux", "/home/a")).toBe("/home/a/.local/state/towerline");
   });
 
-  it("holds the socket, the state, the lock, the log, the config and the jobs' logs", () => {
+  it("holds the socket, the state, the lock, the log, the config, and the jobs' logs and files", () => {
     expect(paths("/d")).toEqual({
       dir: "/d",
       socket: "/d/agent.sock",
@@ -27,6 +27,7 @@ describe("Towerline's folder", () => {
       log: "/d/agent.log",
       config: "/d/config.json",
       logs: "/d/logs",
+      files: "/d/files",
       menubar: "/d/menubar.json",
       menubarLog: "/d/menubar.log",
       menubarLock: "/d/menubar.lock",

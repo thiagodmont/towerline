@@ -666,7 +666,8 @@ no job language of its own. Towerline is the only one that starts them, and rout
   outputs), `steps`, `env`, `runner` (this machine's system and architecture), `job`. No `secrets`; `vars` is empty, as GitHub's are when not
   set, and `towerline jobs` notes the variables a job reads.
 - **Actions from a table**, never run: `actions/checkout` (it runs in this working tree, at this commit), the caches
-  and the artifacts are skipped; `setup-node`, `pnpm/action-setup`, `setup-python`, `setup-go`, `setup-java`,
+  and `actions/download-artifact` are skipped; `actions/upload-artifact` keeps its files (› The files a job keeps);
+  `setup-node`, `pnpm/action-setup`, `setup-python`, `setup-go`, `setup-java`,
   `setup-bun`, `setup-deno`, `setup-ruby`, `setup-uv` and the Rust toolchains use the tool installed here, and say
   when its version isn't the one asked for (an input, or a file it names). A project adds its own (`actions:`).
 - **What doesn't run, by name**: services, a workflow's own `container:` (a job's is named in the settings: › In a
@@ -693,6 +694,48 @@ no job language of its own. Towerline is the only one that starts them, and rout
 - **`towerline jobs [--json]`**: each job of the project, what it needs, where it may run, and whether it runs here
   (and why not). A job source is one interface: the workflows are the first, the settings' one-command jobs the
   second.
+
+### The files a job keeps (TOW-80)
+
+What explains a failed job is often a file: a browser test's report, its screenshots, its trace. A workflow says which
+already, in its `actions/upload-artifact` step, so Towerline keeps those, and asks for nothing new.
+
+- **What is kept is what GitHub would upload** (read in the action's 7.0.2 and `@actions/glob` 0.7.0, and compared with
+  them over random folders and patterns): the same `path` language, the folder its paths share as the root, links
+  followed, hidden files only when asked for, a name used once unless `overwrite`. What fails the step there fails it here.
+  `retention-days` and `compression-level` mean nothing here. Its outputs (`artifact-url`) are empty. Passing files from one
+  job to another stays out: `download-artifact` is skipped.
+- **One file leaves the job: a pack** (`src/files.ts`). `towerline steps` packs the files as each step runs, where its spec
+  says (`files`); whoever runs the job keeps them from it once it ended. A pack is the files' bytes, then an index (JSON, a
+  line for each file: its path, where it starts, its size), then the index's length. It can say no more than names and bytes: a link, an owner or a
+  permission has no way to be in it. Not a tar, which can say them all, and which each tool unpacks its own way.
+- **A pack is a stranger's**: the machine that wrote it ran anyone's commit. All of it is checked before anything is
+  written: a plain file, not a link; its size; its index's, and each line's before it is read; each path (no `..`, not
+  absolute, no empty part, no character that controls a terminal or turns text around, 512 bytes and 32 folders at most);
+  no two names that are one on a disk which ignores case, and no file that is a folder too; how many files, and their bytes
+  in all, though the same bytes be named many times. One thing wrong, and none is kept. Then each is written as a new file (0600, `O_EXCL`) in a new folder, which takes its name once whole.
+- **No repository is kept**: a `.git` (or `.hg`, `.sl`, `.jj` and the like), or a folder with a `HEAD` beside `objects` or `commondir`, which git
+  takes for a repository whatever its name. Its settings name commands (`core.fsmonitor`), and git runs them for whoever
+  asks it anything in that folder, as a shell's prompt does: a job in a container would run them outside it. The steps
+  leave such files out, and a pack that has them is refused.
+- **They are in `files/<job id>/<artifact>/`** in Towerline's folder, with `<job id>.json` beside it, written last: how
+  many, and their bytes. `towerline files <job>` lists them and says where they are. The folder is all there is to it: the
+  queue's state knows nothing of them.
+- **A job keeps 200 MB and 5,000 files at most.** Each step's smallest go first, so its large trace leaves out no report of
+  the same step; what an earlier step took stays taken, until `overwrite` replaces it. What is left out is counted in its
+  log. All together they go as logs do: 7 days, then past 1 GB (counted as they take room on the disk, small files and
+  folders too) those of jobs that passed, then of those that failed; apart from the logs' own 1 GB, and never those of a job
+  that runs. The agent looks as a job starts, and as it starts itself; no job waits for that. It removes nothing whose name
+  isn't one Towerline gives.
+- **The job waits for the copy**, so its files are there once it ended. How the copy goes never changes how the job ended:
+  no room on the disk (1 GB stays free), a pack that isn't right, a folder that isn't the user's are said in its log. A job
+  canceled keeps none, though it be as they are copied. The copy isn't counted in how long the job ran.
+- **Where it ran**: here, its run keeps them. In a container, the pack is copied out of the job's folder first, as a plain
+  file of a pack's size, and checked as any other. On another of the user's machines, that one keeps them, as its own
+  queue's job, and the log says its name and that job's id: the router has the log alone. On a cloud target they aren't kept
+  yet, and the step says so. In the slot of another job (a run in a run) they aren't either.
+- **An HTML report runs scripts.** Opened from the disk, it is a file's page, which reaches nothing of Towerline. The
+  dashboard never serves one: a script on its address could use its key.
 
 Rehearse (rehearse.sh) runs workflow steps on the host too, with shims for actions and a pre-push hook; Towerline's
 difference is the queue across projects, the history, and the cloud targets.
@@ -1448,6 +1491,7 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
 | `towerline pull-request run [--cell ID]`                   | on GitHub: run one machine's jobs of the plan        |
 | `towerline ls [--json]`                                    | what runs and waits, by target                       |
 | `towerline status <job>` / `logs <job>` / `cancel <job>`   | one job                                              |
+| `towerline files <job> [--json]`                           | the files its steps kept, and where they are         |
 | `towerline agent [install\|uninstall\|status]`             | the local agent                                      |
 | `towerline config [--json]` / `config set\|unset …`        | this machine's settings, and a change to one         |
 | `towerline menu [--stop]`                                  | Towerline's icon in the macOS menu bar               |

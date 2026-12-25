@@ -19,7 +19,7 @@ import { type Agent, AlreadyRunning, identity, KEEP_MS, programVersion, startAge
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
-import { LOGS_CAP, logOf } from "../src/logs.ts";
+import { FILES_CAP, LOGS_CAP, logOf } from "../src/logs.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { VERSION } from "../src/version.ts";
@@ -459,6 +459,35 @@ describe("the agent", () => {
     expect([failed, passed, running].map((log) => existsSync(log))).toEqual([true, false, true]);
   });
 
+  it("removes the files past their limit as it starts and as a job does, but none of a job that runs", async () => {
+    const { files, state } = paths(dir);
+    mkdirSync(files, { mode: 0o700 });
+    const keep = (id: string, bytes: number) => {
+      mkdirSync(join(files, id));
+      writeFileSync(join(files, `${id}.json`), JSON.stringify({ files: 1, bytes, left: 0 }));
+    };
+    const store = new Store(state);
+    const kept = (state?: "passed" | "failed") => {
+      const { id } = store.add({ ...job, weight: 1, targets: ["local"] });
+      store.start(id, "local", null);
+      if (state !== undefined) store.end(id, state);
+      keep(id, FILES_CAP * 0.6);
+      return id;
+    };
+    const [failed, passed, running] = [kept("failed"), kept("passed"), kept()];
+    store.close();
+    const there = () => [failed, passed, running].map((id) => existsSync(join(files, id)));
+    agent = startAgent({ dir });
+    await until(() => !there()[1]);
+    expect(there()).toEqual([true, false, true]);
+    const newer = "jnewer0000000000";
+    keep(newer, FILES_CAP * 0.6);
+    await (await submit()).next();
+    // The one that ran is lost by now: the older of the two that failed goes.
+    await until(() => !existsSync(join(files, newer)) && !there()[0]);
+    expect(there()).toEqual([false, false, true]);
+  });
+
   it("starts all the same when it can't tell which logs are those of jobs that failed, and removes none", async () => {
     const p = paths(dir);
     mkdirSync(p.logs, { mode: 0o700 });
@@ -467,16 +496,16 @@ describe("the agent", () => {
     truncateSync(log, LOGS_CAP + 1);
     const said: string[] = [];
     const error = console.error;
-    const failureLogs = Store.prototype.failureLogs;
+    const failures = Store.prototype.failures;
     console.error = (...args: unknown[]) => void said.push(args.join(" "));
-    Store.prototype.failureLogs = () => {
+    Store.prototype.failures = () => {
       throw new Error("disk I/O error");
     };
     try {
       agent = startAgent({ dir });
     } finally {
       console.error = error;
-      Store.prototype.failureLogs = failureLogs;
+      Store.prototype.failures = failures;
     }
     expect(said).toEqual(["towerline agent: old logs weren't pruned: disk I/O error"]);
     expect(existsSync(log)).toBe(true);

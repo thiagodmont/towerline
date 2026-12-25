@@ -871,6 +871,38 @@ describe("two machines", () => {
     expect(phone.queue.recent(1)).toMatchObject([{ name: "ci/check", state: "passed", exitCode: 0 }]);
   }, 30_000);
 
+  it("keep a job's files where it ran, and say so in its log", async () => {
+    const of = repository("echo report > report.html; exit 3");
+    const file = join(of.repo, ".towerline", "workflows", "ci.yml");
+    const upload =
+      "      - uses: actions/upload-artifact@v7\n        if: failure()\n        with: { path: report.html }\n";
+    writeFileSync(file, `${readFileSync(file, "utf8")}${upload}`);
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+    Bun.spawnSync(["git", ...who, "commit", "-qam", "two"], { cwd: of.repo });
+    const commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: of.repo }).stdout.toString().trim();
+    const mac = await router();
+    const phone = await runner();
+    await connected(mac);
+    const { ended, log, id } = queued(mac, request({ repo: of.repo, commit }));
+    expect(await ended).toMatchObject({ job: { state: "failed", exitCode: 3 } });
+    const there = phone.queue.recent(1)[0]?.id as string;
+    expect(log()).toContain(
+      `towerline: kept 1 file, 7 B on phone, not here: \`towerline files ${there}\` there says where\n`,
+    );
+    const files = async (name: string, job: string) => {
+      const said = { out: "", err: "" };
+      const sys = { ...realSystem(), env: { ...env, TOWERLINE_HOME: home(name) } };
+      await cli(["files", job], { out: (text) => (said.out += text), err: (text) => (said.err += text) }, sys);
+      return said;
+    };
+    const folder = join(paths(home("phone")).files, there);
+    expect((await files("phone", there)).out).toBe(`${folder}\n  7 B  artifact/report.html\n`);
+    expect(await files("mac", id)).toEqual({
+      out: "",
+      err: `towerline files: job \`${id}\` has none here: those of a job that ran on phone stay there, and its log says so\n`,
+    });
+  }, 30_000);
+
   it("run a job in a container when it asks for one, on a machine that can make it", async () => {
     const bin = fakeEngines(root);
     let why: string | undefined = "Docker doesn't run";
