@@ -459,6 +459,30 @@ describe("the agent", () => {
     expect([failed, passed, running].map((log) => existsSync(log))).toEqual([true, false, true]);
   });
 
+  it("starts all the same when it can't tell which logs are those of jobs that failed, and removes none", async () => {
+    const p = paths(dir);
+    mkdirSync(p.logs, { mode: 0o700 });
+    const log = logOf(p.logs, "1");
+    writeFileSync(log, "");
+    truncateSync(log, LOGS_CAP + 1);
+    const said: string[] = [];
+    const error = console.error;
+    const failureLogs = Store.prototype.failureLogs;
+    console.error = (...args: unknown[]) => void said.push(args.join(" "));
+    Store.prototype.failureLogs = () => {
+      throw new Error("disk I/O error");
+    };
+    try {
+      agent = startAgent({ dir });
+    } finally {
+      console.error = error;
+      Store.prototype.failureLogs = failureLogs;
+    }
+    expect(said).toEqual(["towerline agent: old logs weren't pruned: disk I/O error"]);
+    expect(existsSync(log)).toBe(true);
+    expect(await client.info()).toMatchObject({ running: 0, queued: 0 });
+  });
+
   it("ends, when it starts again, what was left from before (a crash), and removes a stale socket", async () => {
     mkdirSync(dir, { recursive: true });
     const store = new Store(paths(dir).state);

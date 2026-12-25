@@ -399,7 +399,11 @@ export function startAgent({
     // No job runs now, but the run of one found running may: its command may write its log still.
     if (logs !== undefined) {
       const inUse = new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log])));
-      pruneLogs(logs, inUse, () => queue.failureLogs());
+      try {
+        pruneLogs(logs, inUse, () => queue.failureLogs());
+      } catch (error) {
+        console.error(`towerline agent: old logs weren't pruned: ${(error as Error).message}`);
+      }
     }
     const startedAt = Date.now();
     let { slotsFrom } = config;
