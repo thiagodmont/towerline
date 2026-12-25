@@ -192,6 +192,38 @@ describe("a job in a container", () => {
     expect(JSON.parse(steps)).toEqual({ command: "t/a", result: "/towerline/run/result.json" });
   });
 
+  it("gives the files its steps packed there, as a file alone: how it ends doesn't change", async () => {
+    let steps = "";
+    const packs = (make: (to: string) => string) =>
+      new FakeEngine((box) => {
+        steps = readFileSync(join(seen(box, "run"), "steps.json"), "utf8");
+        return `${make(quoted(join(seen(box, "run"), "files")))}; ${passes(box)}`;
+      });
+    const files = join(top, "files");
+    const given = await start(
+      packs((to) => `printf packed > ${to}`),
+      { files },
+    ).ended;
+    expect(JSON.parse(steps)).toMatchObject({ files: "/towerline/run/files" });
+    expect([given.code, readFileSync(files, "utf8")]).toEqual([0, "packed"]);
+    rmSync(files);
+    // One that is a link to a file of this machine's: nothing of it is read.
+    writeFileSync(join(top, "secret"), "secret");
+    const link = await start(
+      packs((to) => `ln -s ${quoted(join(top, "secret"))} ${to}`),
+      { files },
+    ).ended;
+    expect(link).toMatchObject({ code: 0, result: { result: "success" } });
+    expect(link.err).toContain("towerline: the files its steps named couldn't be kept: ELOOP");
+    expect(existsSync(files)).toBe(false);
+    // None packed: nothing to say.
+    const none = await start(
+      packs(() => "true"),
+      { files },
+    ).ended;
+    expect([none.code, none.err.includes("files"), existsSync(files)]).toEqual([0, false, false]);
+  });
+
   it("has the commit, its history and the working tree's changes, in files of its own", async () => {
     git("remote", "add", "origin", "https://someone:secret@example.com/acme/web.git");
     git("update-ref", "refs/remotes/origin/next", "HEAD");

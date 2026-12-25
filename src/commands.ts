@@ -4,7 +4,9 @@ import type { Limited } from "./agent.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
+import { filesOf, keptOf, listFiles } from "./files.ts";
 import {
+  bytes,
   HISTORY_STATES,
   historyText,
   historyView,
@@ -19,6 +21,7 @@ import { FINAL, type Job } from "./model.ts";
 import { type Adding, type Joining, namesToJoin } from "./network.ts";
 import { folder, paths } from "./paths.ts";
 import { repositoryNames, shownRepository } from "./repositories.ts";
+import { LOCAL, machineOf } from "./routing.ts";
 import { madeFor, printable } from "./run.ts";
 import type { LockWait } from "./scheduler.ts";
 import { starter } from "./service.ts";
@@ -27,6 +30,7 @@ import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 import {
   estimates,
+  FILES_GONE,
   LOG_GONE,
   type LsExtra,
   lsText,
@@ -47,14 +51,20 @@ interface Call {
 
 /** Runs `towerline <name> args`, with its arguments checked and its errors said. */
 export async function command(
-  name: "ls" | "status" | "logs" | "cancel",
+  name: "ls" | "status" | "logs" | "files" | "cancel",
   args: readonly string[],
   io: Io,
   sys: System,
   /** How long `cancel` waits for a running job to stop. */
   cancelWaitMs = 10_000,
 ): Promise<number> {
-  const allowed: readonly string[] = { ls: ["--json"], status: ["--json"], logs: ["--follow", "-f"], cancel: [] }[name];
+  const allowed: readonly string[] = {
+    ls: ["--json"],
+    status: ["--json"],
+    logs: ["--follow", "-f"],
+    files: ["--json"],
+    cancel: [],
+  }[name];
   const flags = args.filter((a) => a.startsWith("-"));
   const words = args.filter((a) => !a.startsWith("-"));
   const unknown = flags.find((f) => !allowed.includes(f));
@@ -64,6 +74,7 @@ export async function command(
       ls: "ls [--json]",
       status: "status <job> [--json]",
       logs: "logs <job> [--follow]",
+      files: "files <job> [--json]",
       cancel: "cancel <job>",
     };
     io.err(
@@ -78,6 +89,7 @@ export async function command(
     if (typeof job === "number") return job;
     if (name === "status") return await status(call, job);
     if (name === "logs") return await logs(call, job);
+    if (name === "files") return await files(call, job, paths(folder(sys.env, sys.platform, sys.home)).files);
     return await cancel(call, job, cancelWaitMs);
   } catch (error) {
     io.err(`towerline ${name}: ${(error as Error).message}\n`);
@@ -157,6 +169,32 @@ async function logs({ args, io, client }: Call, given: Job): Promise<number> {
     }
     job = await again(job);
   }
+}
+
+/** `towerline files <job>`: the files its steps kept: the folder they are in, then each, by its path there. */
+async function files({ args, io }: Call, job: Job, all: string): Promise<number> {
+  const kept = keptOf(all, job.id);
+  if (kept === undefined) {
+    const its = machineOf(job);
+    const why = () => {
+      if (!FINAL.has(job.state)) return "has none yet: they are kept as it ends";
+      if (its !== null)
+        return `has none here: those of a job that ran on ${printable(its)} stay there, and its log says so`;
+      return (job.target ?? LOCAL) === LOCAL ? FILES_GONE : `has none: Towerline takes none from \`${job.target}\` yet`;
+    };
+    io.err(`towerline files: job \`${job.id}\` ${why()}\n`);
+    return EXIT.error;
+  }
+  const [top, found] = [filesOf(all, job.id), await listFiles(all, job.id)];
+  if (args.includes("--json")) {
+    io.out(`${JSON.stringify({ schema: 1, job: job.id, folder: top, files: found, left: kept.left })}\n`);
+    return EXIT.ok;
+  }
+  const sizes = found.map(({ size }) => bytes(size));
+  const wide = Math.max(...sizes.map((size) => size.length));
+  io.out(`${top}\n${found.map(({ path }, i) => `  ${sizes[i]?.padStart(wide)}  ${printable(path)}\n`).join("")}`);
+  if (kept.left > 0) io.err(`towerline files: ${kept.left} more were left out: its log says why\n`);
+  return EXIT.ok;
 }
 
 /** Writes what `path` holds from byte `from` on; says where it ended. */

@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isBasicExpression, isMapping, isSequence } from "@actions/workflow-parser";
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
@@ -26,9 +26,11 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
+import { Pack } from "./files.ts";
 import { CONTAINER_VAR, type JobRouting, jobRouting, LOCAL, skipped, TARGET_VAR } from "./routing.ts";
 import { NO_SETTINGS, readSettings } from "./settings.ts";
 import type { System } from "./system.ts";
+import { BadUpload, upload } from "./uploads.ts";
 import { type Entry, field, literal, readWorkflow, secretsIn, type WorkflowJob } from "./workflows.ts";
 
 /** How a job (one matrix entry) ended, as `needs` sees it. */
@@ -49,6 +51,8 @@ export interface StepsSpec {
   strategy: { "fail-fast": boolean; "job-index": number; "job-total": number; "max-parallel": number };
   /** Where it writes how the job ended: `{ result, outputs }`. */
   result: string;
+  /** Where it packs the files its steps keep (`Pack`): without it, whoever runs the job takes none. */
+  files?: string;
 }
 
 /** A command of the settings (`run:`), as another of the user's machines runs it: by its key, read from the commit's. */
@@ -182,6 +186,17 @@ export async function runSteps(
   let firstCode: number | undefined;
   let current: ReturnType<System["spawn"]> | undefined;
   let stopped: string | undefined;
+  let pack: Pack | undefined;
+  /** Where its steps' files go, made for the first that keeps some; or why none are kept. */
+  const packed = async () => {
+    if (spec.files === undefined) return `Towerline takes none from \`${routing.target}\` yet`;
+    try {
+      pack ??= await Pack.create(spec.files);
+      return pack;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
   const off = sys.onSignal((signal) => {
     // Canceled (or Ctrl-C): no step starts after it; the one running is stopped (Ctrl-C reached it already).
     stopped ??= signal;
@@ -292,7 +307,7 @@ export async function runSteps(
               }),
             ),
           );
-          code = await useAction(uses, inputs, actions, workspace, (line) => say(`${where}: ${line}`), sys);
+          code = await useAction(uses, inputs, actions, workspace, (line) => say(`${where}: ${line}`), sys, packed);
         } else {
           const script = textOf(run, scope);
           const contained = sys.env[CONTAINER_VAR] !== undefined;
@@ -353,8 +368,9 @@ export async function runSteps(
           if (summary.trim() !== "") summaries.push(summary);
         }
       } catch (error) {
-        if (!(error instanceof CantRun || error instanceof ExpressionFailure)) throw error;
-        say(`${where}: can't run here: ${error.message}`);
+        if (!(error instanceof CantRun || error instanceof ExpressionFailure || error instanceof BadUpload))
+          throw error;
+        say(`${where}: ${error instanceof BadUpload ? "" : "can't run here: "}${error.message}`);
         code = error instanceof CantRun ? CANT_RUN : 1;
       }
       const passed = code === 0;
@@ -398,6 +414,7 @@ export async function runSteps(
     return { result: "failure", outputs: {}, code: 1 };
   } finally {
     off();
+    await pack?.close();
     rmSync(temp, { recursive: true, force: true });
   }
 }
@@ -552,7 +569,10 @@ export function keyValues(content: string): Record<string, string> {
   return out;
 }
 
-/** A `uses:` step: skipped, or its tool checked as installed (its version said when it isn't the one asked for). */
+/**
+ * A `uses:` step: skipped, its files packed, or its tool checked as installed (its version said when it isn't the one
+ * asked for).
+ */
 async function useAction(
   uses: string,
   inputs: Record<string, string>,
@@ -560,6 +580,7 @@ async function useAction(
   workspace: string,
   say: (line: string) => void,
   sys: System,
+  packed: () => Promise<Pack | string>,
 ): Promise<number> {
   const why = unrunnableAction(uses);
   if (why !== undefined) throw new CantRun(why);
@@ -572,6 +593,9 @@ async function useAction(
   if (use.kind === "skip") {
     say(`skipped: ${use.why}`);
     return 0;
+  }
+  if (use.kind === "keep") {
+    return upload(inputs, { cwd: workspace, home: sys.env.HOME || homedir() }, await packed(), say);
   }
   const found = Bun.which(use.tool, sys.env.PATH === undefined ? {} : { PATH: sys.env.PATH });
   if (found === null) throw new CantRun(`it sets up \`${use.tool}\`, which isn't installed here`);

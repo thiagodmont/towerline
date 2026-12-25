@@ -22,6 +22,7 @@ import { type Git, gitWith, lock, NO_LOG } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { morePath, repoUrl } from "./codehost.ts";
 import { type Engine, type EngineSystem, engineHere, type Image } from "./engines.ts";
+import { copyPack } from "./files.ts";
 import { folder, paths } from "./paths.ts";
 import { linuxProgram } from "./program.ts";
 import { isStepsResult, type StepsResult } from "./remote.ts";
@@ -44,6 +45,8 @@ export interface ContainSpec {
   steps: Record<string, unknown>;
   /** Where to write how its steps ended. */
   result: string;
+  /** Where to put the files they keep, packed (`Pack`): without it, they keep none. */
+  files?: string;
 }
 
 /** Towerline's own exit code when it couldn't run a job (`RUN_EXIT.failed`). */
@@ -126,7 +129,11 @@ export async function contain(
     if (spec.folder === undefined) await checkOutInto(work, sys, say);
     const run = join(own.folder, "run");
     mkdirSync(join(run, "home"), { recursive: true, mode: 0o700 });
-    const steps = { ...spec.steps, result: `${INSIDE.run}/result.json` };
+    const steps = {
+      ...spec.steps,
+      result: `${INSIDE.run}/result.json`,
+      ...(spec.files === undefined ? {} : { files: `${INSIDE.run}/files` }),
+    };
     writeFileSync(join(run, "steps.json"), JSON.stringify(steps), { mode: 0o600 });
     const bin = join(own.folder, "bin");
     mkdirSync(bin, { mode: 0o700 });
@@ -162,6 +169,11 @@ export async function contain(
     const result = resultOf(join(run, "result.json"));
     if (result !== undefined) writeFileSync(spec.result, JSON.stringify(result), { mode: 0o600 });
     if (stopping.signal.aborted) return stopped();
+    if (spec.files !== undefined && lstatSync(join(run, "files"), { throwIfNoEntry: false }) !== undefined) {
+      await copyPack(join(run, "files"), spec.files).catch((error: Error) => {
+        say(`the files its steps named couldn't be kept: ${error.message}`);
+      });
+    }
     if (result !== undefined) return code ?? FAILED;
     say(
       "it didn't say how its steps ended: its image may lack what Towerline needs (glibc, as Debian and Ubuntu have; not Alpine), or it ran out of memory",

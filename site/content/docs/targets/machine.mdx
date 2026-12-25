@@ -215,7 +215,7 @@ So a runner sees the whole repository. Add only machines you trust with it, or [
 
 ## What a job gets there
 
-- **A new folder**, deleted when the job ends, also after a crash, when the runner's agent starts again.
+- **A new folder**, deleted when the job ends, also after a crash, when the runner's agent starts again. The [files its steps upload](/docs/guides/workflow-jobs#keep-a-jobs-files) are kept there, on the runner, and the job's log gives the command that lists them on that machine (since 0.28.0).
 - **The runner's own tools**, found on its agent's `PATH` and in Homebrew's folders. A service keeps the `PATH` of the shell you ran `towerline agent install` in, so install it from one that finds the tools (nvm's, for example), and again when they move. The job's log says which version each setup step asked for and which the runner has.
 - **A short environment**: `PATH`, `HOME`, the language and a few more, never the API keys or other variables the runner's agent has. Its steps see `TOWERLINE_TARGET=machine`, and `on: { machine: … }` holds its settings there.
 - **No `sudo`**, unless the job's settings allow it (`on: { machine: { sudo: true } }`): the machine is still yours after the job.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -294,6 +294,36 @@ describe("towerline logs", () => {
     store.end(job.id, "passed", 0);
     store.close();
     expect(await following).toEqual({ code: 0, out: "start\n✓ more\ndone \ufffd", err: "" });
+  });
+});
+
+describe("towerline files", () => {
+  it("says a job that runs has none yet, and how many of one that ended were left out", async () => {
+    agent = startAgent({ dir });
+    const run = await submit();
+    expect(await towerline("files", run.job.id)).toEqual({
+      code: 1,
+      out: "",
+      err: `towerline files: job \`${run.job.id}\` has none yet: they are kept as it ends\n`,
+    });
+    const { id } = remote(join(dir, "unit.log"), "passed");
+    expect((await towerline("files", id)).err).toBe(
+      `towerline files: job \`${id}\` has none: Towerline takes none from \`mac-mini\` yet\n`,
+    );
+    const { files } = paths(dir);
+    mkdirSync(join(files, id, "a"), { recursive: true });
+    writeFileSync(join(files, id, "a", "b\u001b[2J"), "x".repeat(2048));
+    writeFileSync(join(files, `${id}.json`), JSON.stringify({ files: 1, bytes: 2048, left: 3 }));
+    expect(await towerline("files", id)).toEqual({
+      code: 0,
+      out: `${join(files, id)}\n  2 KB  a/b?[2J\n`,
+      err: "towerline files: 3 more were left out: its log says why\n",
+    });
+    // As docs/samples shows: scripts read it.
+    const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "files.json"), "utf8"));
+    const said = JSON.parse((await towerline("files", id, "--json")).out);
+    expect(Object.keys(said)).toEqual(Object.keys(sample));
+    expect(Object.keys(said.files[0])).toEqual(Object.keys(sample.files[0]));
   });
 });
 

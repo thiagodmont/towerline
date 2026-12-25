@@ -92,6 +92,29 @@ jobs:
     expect(ended.err).toContain("## Done");
   });
 
+  it("say that the files they would upload stay there, when whoever runs the job takes none", async () => {
+    const yaml = `on: push
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - run: echo x > x
+      - uses: actions/upload-artifact@v7
+        with: { path: x }
+      - uses: actions/download-artifact@v7
+`;
+    const none = await runJob(yaml, "j", {}, sys({ env: { ...process.env, TOWERLINE_TARGET: "github" } }));
+    expect(none.code).toBe(0);
+    expect(none.err).toContain("step 2 of 3, actions/upload-artifact@v7: its files aren't kept: Towerline takes none");
+    expect(none.err).toContain(
+      "step 3 of 3, actions/download-artifact@v7: skipped: Towerline passes no files from one",
+    );
+    // No room for them is no reason to fail either.
+    const full = await runJob(yaml, "j", { files: join(dir, "nowhere", "files") });
+    expect(full.code).toBe(0);
+    expect(full.err).toContain("step 2 of 3, actions/upload-artifact@v7: its files aren't kept: ENOENT");
+  });
+
   it("go on after a failure only where their if says so, and fail with the first failing step's code", async () => {
     const ended = await runJob(
       `on: push

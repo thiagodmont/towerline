@@ -92,7 +92,8 @@ Actions are never run here. Each known action is either skipped or uses a tool y
 | --- | --- |
 | `actions/checkout` | Skipped: the job runs in this folder, at this commit. |
 | `actions/cache` (and `/restore`, `/save`), `Swatinem/rust-cache` | Skipped: nothing is cached between runs here. |
-| `actions/upload-artifact`, `actions/download-artifact` | Skipped: Towerline keeps no artifacts. |
+| `actions/upload-artifact` | [Keeps its files](#keep-a-jobs-files) on your machine (since 0.28.0; skipped before). |
+| `actions/download-artifact` | Skipped: Towerline passes no files from one job to another. |
 | `actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv` | Uses the installed `node`, `pnpm`, `python3`, `go`, `java`, `bun`, `deno`, `ruby` or `uv`, and says when its version isn't the one asked for. |
 | `dtolnay/rust-toolchain`, `actions-rust-lang/setup-rust-toolchain` | Uses the installed `cargo`. |
 
@@ -118,6 +119,41 @@ A job that uses one of these doesn't run here, and says which. `towerline jobs` 
 Not in this version: composite actions, artifacts between jobs, and `concurrency`.
 
 Nothing is pretended: what was skipped or mapped is said in the job's output, so a pass here isn't taken for a pass on GitHub.
+
+## Keep a job's files
+
+When a job fails, what explains it is often a file: a test report, a screenshot, a trace. A step that uploads it on GitHub keeps it here, with no change to your workflow (since 0.28.0):
+
+```yaml
+- name: Upload Playwright report
+  if: failure()
+  uses: actions/upload-artifact@v7
+  with:
+    name: playwright-report
+    path: |
+      playwright-report/
+      test-results/
+```
+
+The job's output then says so, and `towerline files` lists what was kept:
+
+```text
+$ towerline files jmxm8fcg
+/Users/me/Library/Application Support/towerline/files/jmxm8fcg7613925b0
+  507 KB  playwright-report/playwright-report/index.html
+  1.2 MB  playwright-report/test-results/login/trace.zip
+```
+
+- **`path`** is read as GitHub reads it: a file, a folder or a pattern on each line, `!` to leave some out. With several, the files keep their path from the folder those share.
+- **`name`, `if-no-files-found`, `include-hidden-files`, `overwrite` and `archive`** mean what they mean on GitHub, and a step that would fail there fails here. `retention-days` and `compression-level` are ignored.
+- **A job keeps 200 MB and 5,000 files at most.** The smallest are kept first, and its output says how many were left out.
+- **They stay 7 days**, up to 1 GB for all jobs. Past that, those of jobs that failed go last.
+- **On another of your machines**, a job's files stay there. Its log gives the command to run on that machine.
+- **On a cloud target**, no files are kept yet, and the step says so.
+
+Open a report in your browser from that folder. It is a web page made by the code the job ran, so treat it as you would that code.
+
+To skip these steps as before, add `actions: { actions/upload-artifact: skip }` to towerline.yml.
 
 ## Tell your machine from CI
 

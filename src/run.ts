@@ -20,10 +20,11 @@ import { AgentClient, ensureAgent, events } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
 import { readConfig } from "./config.ts";
 import type { Value } from "./expressions.ts";
+import { keepIts } from "./files.ts";
 import { githubContext, jobPlan, jobsOf, misplacement, platformOf, queuesMore, runJobs } from "./jobs.ts";
 import { withoutKeys } from "./keys.ts";
 import { PUSH_WAIT_MS } from "./link.ts";
-import { LogFile, logOf, ownLogs } from "./logs.ts";
+import { LogFile, logOf, ownKept } from "./logs.ts";
 import { badLock, type Job, type JobRequest, lockList, locksAt, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
 import type { Pushed } from "./network.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
@@ -134,10 +135,10 @@ export interface Options {
   /** Told once its job is in the queue: the run's next job may be queued then, after it. */
   onQueued?: (job: Job) => void;
   /**
-   * A workflow job's: its recipe, for a target that runs it itself (`JobRequest.steps`), and the file its result goes
-   * to when one did (what its step runner writes here).
+   * A workflow job's: its recipe, for a target that runs it itself (`JobRequest.steps`); the file its result goes to
+   * when one did (what its step runner writes here); and the one its step runner here packs the files it keeps in.
    */
-  steps?: { request: Steps; result: string };
+  steps?: { request: Steps; result: string; files?: string };
   /**
    * A pull request's run on GitHub's machine (`towerline pull-request run`): the event its jobs see (`github.event_name`
    * and `github.event`), and the matrix entries of each job this machine runs (by `entryKey`; a job not named runs
@@ -640,7 +641,14 @@ export async function runHere(
     if (parent === "unknown") {
       io.err("towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n");
     }
-    return exitOf(await runChild(command, sys.env, sys, io));
+    const code = exitOf(await runChild(command, sys.env, sys, io));
+    // Its job is the one it runs in, whose own steps keep what they name.
+    if (options.steps?.files !== undefined && existsSync(options.steps.files)) {
+      io.err(
+        "towerline run: the files its steps named aren't kept: it ran in its job's slot, not as a job of its own\n",
+      );
+    }
+    return code;
   }
   const locksOn = Object.fromEntries(
     Object.entries(options.locksOn ?? {}).filter(([target]) => targetsAsked(options).includes(target)),
@@ -738,6 +746,7 @@ export async function runHere(
           keepLog: options.log === true || background !== undefined,
           measure: options.contained === undefined,
           stopped: options.stopped,
+          files: options.steps?.files,
         },
         background === undefined ? undefined : (job) => checkoutFor(job, sys, dir),
       );
@@ -1042,7 +1051,12 @@ async function runHeld(
   dir: string,
   sys: System,
   io: Io,
-  { keepLog, measure, stopped }: { keepLog: boolean; measure: boolean; stopped: Stopped | undefined },
+  {
+    keepLog,
+    measure,
+    stopped,
+    files,
+  }: { keepLog: boolean; measure: boolean; stopped: Stopped | undefined; files: string | undefined },
   where?: (job: Job) => Promise<Where>,
 ): Promise<number> {
   const log = keepLog ? openJobLog(held.job, dir, io) : undefined;
@@ -1106,6 +1120,13 @@ async function runHeld(
         )
       : undefined;
   at?.release();
+  // Before its end is told, so they are there once it ended. One canceled keeps none.
+  if (files !== undefined && !cancel.asked) {
+    await keepIts(files, paths(dir).files, held.job.id, (line) => {
+      io.err(`towerline run: ${line}\n`);
+      log?.note(line);
+    });
+  }
   if (full !== undefined) {
     io.err(`towerline run: ${full}\n`);
     log?.note(full);
@@ -1143,7 +1164,7 @@ function openJobLog(job: Job, dir: string, io: Io): LogFile | undefined {
     return undefined;
   }
   try {
-    ownLogs(logs);
+    ownKept(logs);
     return LogFile.create(job.log);
   } catch (error) {
     io.err(`towerline run: can't keep its log (${(error as Error).message}): running it without\n`);

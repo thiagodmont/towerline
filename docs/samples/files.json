@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "job": "jmxm8fcg7613925b0",
+  "folder": "/Users/me/Library/Application Support/towerline/files/jmxm8fcg7613925b0",
+  "files": [
+    { "path": "playwright-report/playwright-report/index.html", "size": 519322 },
+    { "path": "playwright-report/test-results/login/trace.zip", "size": 1258291 }
+  ],
+  "left": 0
+}

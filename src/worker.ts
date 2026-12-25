@@ -18,9 +18,11 @@ import { NO_LOG } from "./checkout.ts";
 import { agentEnv } from "./client.ts";
 import { morePath } from "./codehost.ts";
 import { type ContainSpec, removeTree } from "./container.ts";
+import { keepIts } from "./files.ts";
 import { LOG_CAP } from "./logs.ts";
 import type { Answer, Ask, GivenJob, SaidEnd } from "./machine.ts";
 import type { JobRequest } from "./model.ts";
+import { paths } from "./paths.ts";
 import type { Queue } from "./queue.ts";
 import { endOf, isStepsResult } from "./remote.ts";
 import { LOCAL, MACHINE, TARGET_VAR } from "./routing.ts";
@@ -268,7 +270,11 @@ export class Worker {
     rmSync(bundle, { force: true });
     // Git says there where the commit came from, a path of this machine: nothing to a job.
     rmSync(join(work, ".git", "FETCH_HEAD"), { force: true });
-    const [spec, result] = [join(folder, "spec.json"), join(folder, "result.json")];
+    const [spec, result, files] = ["spec.json", "result.json", "files"].map((name) => join(folder, name)) as [
+      string,
+      string,
+      string,
+    ];
     // In a container when it asks for one, which is made and removed there: there is no other way for it.
     const contained: ContainSpec | undefined = job.container && {
       container: job.container,
@@ -276,8 +282,9 @@ export class Worker {
       folder: work,
       steps: job.spec,
       result,
+      files,
     };
-    writeFileSync(spec, JSON.stringify(contained ?? { ...job.spec, result }), { mode: 0o600 });
+    writeFileSync(spec, JSON.stringify(contained ?? { ...job.spec, result, files }), { mode: 0o600 });
     if (signal.aborted) return over();
     const steps = contained === undefined ? "steps" : "contain";
     const code = await this.#spawn(run, [...this.#o.self, steps, spec], work, here);
@@ -289,6 +296,8 @@ export class Worker {
       // Killed, or it never began.
     }
     if (signal.aborted && !run.late) return { exitCode: code, state: "canceled" };
+    // Its files stay on this machine, as its own queue's job: its router has its log alone.
+    await keepIts(files, paths(this.#o.dir).files, here, (line) => this.#say(run, line), this.#o.name());
     if (!isStepsResult(said)) return { exitCode: code };
     if (JSON.stringify(said.outputs).length > MOST_OUTPUTS) {
       this.#say(run, "its outputs are over 1 MB, more than a job may give: it failed");

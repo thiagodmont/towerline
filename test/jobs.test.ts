@@ -640,6 +640,113 @@ jobs:
   });
 });
 
+describe("the files a job's steps keep", () => {
+  /** As monoban's browser tests upload theirs: two folders, only when the job failed. */
+  const e2e = (run: string, more = "") => `on: push
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ${JSON.stringify(run)}
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: report
+          path: |
+            web/report/
+            web/results/
+          retention-days: 7
+${more}`;
+  const fails =
+    "mkdir -p web/report/data web/results; echo '<h1>red</h1>' > web/report/index.html; echo png > web/report/data/a.png; exit 3";
+  const ran = () => (agent as Agent).queue.recent(1)[0]?.id as string;
+
+  it("are there once it failed, wherever it says they are, and its end is its steps'", async () => {
+    agent = startAgent({ dir: home });
+    workflow(e2e(fails));
+    const { sys } = machine();
+    const failed = await towerline(sys, "run", "--job", "ci/e2e", "--log");
+    const id = ran();
+    expect(failed.code).toBe(3);
+    const kept = `kept 2 files, 17 B: \`towerline files ${id}\` says where\n`;
+    expect(failed.err).toContain(`towerline run: ${kept}`);
+    const log = (await towerline(sys, "logs", id)).out;
+    expect(log).toContain("towerline: step 2 of 2, Upload report: 2 files, 17 B, to keep as `report`\n");
+    expect(log).toContain(`[towerline] ${kept}`);
+    const top = join(paths(home).files, id);
+    expect(await towerline(sys, "files", id)).toEqual({
+      code: 0,
+      out: `${top}\n   4 B  report/report/data/a.png\n  13 B  report/report/index.html\n`,
+      err: "",
+    });
+    expect(readFileSync(join(top, "report/report/index.html"), "utf8")).toBe("<h1>red</h1>\n");
+    expect(JSON.parse((await towerline(sys, "files", id, "--json")).out)).toEqual({
+      schema: 1,
+      job: id,
+      folder: top,
+      files: [
+        { path: "report/report/data/a.png", size: 4 },
+        { path: "report/report/index.html", size: 13 },
+      ],
+      left: 0,
+    });
+    // Its recipe for another machine never has this one's paths.
+    expect(JSON.stringify((agent as Agent).queue.get(id))).not.toContain(".files");
+  });
+
+  it("are none when that step doesn't run, or the settings skip it", async () => {
+    agent = startAgent({ dir: home });
+    workflow(e2e("mkdir -p web/report; echo x > web/report/x"));
+    const { sys } = machine();
+    expect((await towerline(sys, "run", "--job", "ci/e2e")).code).toBe(0);
+    const none = `towerline files: job \`${ran()}\` has none: its steps kept none (an \`actions/upload-artifact\` step does), or they are gone: files are kept 7 days, up to 1 GB in all, and those of jobs that failed go last\n`;
+    expect(await towerline(sys, "files", ran())).toEqual({ code: 1, out: "", err: none });
+    writeFileSync(join(repo, ".towerline", "towerline.yml"), "actions:\n  actions/upload-artifact: skip\n");
+    workflow(e2e(fails));
+    expect((await towerline(sys, "run", "--job", "ci/e2e", "--log")).code).toBe(3);
+    const log = (await towerline(sys, "logs", ran())).out;
+    expect(log).toContain("Upload report: skipped: `.towerline/towerline.yml` says to skip it");
+    expect(existsSync(paths(home).files)).toBe(false);
+  });
+
+  it("fail their step as GitHub's would, and the job with it", async () => {
+    agent = startAgent({ dir: home });
+    workflow(e2e("exit 0", "      - uses: actions/upload-artifact@v7\n        with: { path: ../secrets }\n"));
+    const { sys } = machine();
+    const wrong = await towerline(sys, "run", "--job", "ci/e2e", "--log");
+    expect(wrong.code).toBe(1);
+    const log = (await towerline(sys, "logs", ran())).out;
+    expect(log).toContain("step 3 of 3, actions/upload-artifact@v7: `../secrets` has a `.` or a `..` in it");
+    // It packed nothing: there is nothing to say of it.
+    expect(wrong.err).not.toContain("kept");
+  });
+
+  it("aren't kept, which is said, when it runs in another job's slot", async () => {
+    agent = startAgent({ dir: home });
+    workflow(e2e(fails));
+    const { sys } = machine();
+    const nested = [...sys.self, "run", "--job", "ci/e2e"];
+    const outer = await towerline(sys, "run", "--name", "outer", "--log", "--", ...nested);
+    expect(outer.code).toBe(3);
+    expect((await towerline(sys, "logs", ran())).out).toContain(
+      "the files its steps named aren't kept: it ran in its job's slot, not as a job of its own",
+    );
+    expect((await towerline(sys, "files", ran())).code).toBe(1);
+  });
+
+  it("aren't kept when they can't be, which costs the job nothing", async () => {
+    agent = startAgent({ dir: home });
+    workflow(e2e(fails));
+    const { sys } = machine();
+    writeFileSync(paths(home).files, "a file where the folder goes");
+    const failed = await towerline(sys, "run", "--job", "ci/e2e");
+    expect(failed.code).toBe(3);
+    expect(failed.err).toContain("towerline run: its files couldn't be kept: ");
+    expect((agent as Agent).queue.get(ran())).toMatchObject({ state: "failed", exitCode: 3 });
+  });
+});
+
 describe("towerline run --set", () => {
   const settings = (text: string) => writeFileSync(join(repo, ".towerline", "towerline.yml"), text);
   const SETS = `jobs:

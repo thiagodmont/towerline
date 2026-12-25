@@ -63,7 +63,7 @@ The settings can't change the rest: there is no key to mount a folder or add a p
 
 ## When it ends
 
-The container, its network, the copy of the repository and all the job installed are removed, whether it passed, failed or was canceled. If Towerline was killed, the agent removes them within a minute of running again.
+The container, its network, the copy of the repository and all the job installed are removed, whether it passed, failed or was canceled. The [files its steps upload](/docs/guides/workflow-jobs#keep-a-jobs-files) are kept on your machine (since 0.28.0). If Towerline was killed, the agent removes them within a minute of running again.
 
 With the usual Docker (not rootless), an image made for it can leave empty folders that belong to root, which Towerline can't delete. The job's output then gives the `sudo rm -r` command for them, once.
 

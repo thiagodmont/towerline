@@ -2,11 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 /**
- * What an action is when Towerline runs a job (docs/PLAN.md › Workflow jobs): skipped (with why), or the tool it
- * sets up, used as installed. An action not in the table isn't run: the job says so by name and stops.
+ * What an action is when Towerline runs a job (docs/PLAN.md › Workflow jobs): skipped (with why), the files it uploads
+ * kept, or the tool it sets up, used as installed. An action not in the table isn't run: the job says so by name and
+ * stops.
  */
 export type ActionUse =
   | { kind: "skip"; why: string }
+  | { kind: "keep" }
   | {
       kind: "tool";
       /** The program that must be on PATH. */
@@ -22,7 +24,7 @@ export type ActionUse =
 
 const SKIP_CHECKOUT = "the job runs in this folder, at this commit";
 const SKIP_CACHE = "nothing is cached between runs here: the tools' own caches are this machine's";
-const SKIP_ARTIFACT = "Towerline keeps no artifacts";
+const SKIP_DOWNLOAD = "Towerline passes no files from one job to another";
 
 /** The actions Towerline knows, by `owner/repo[/path]` in lower case (the ref left out). */
 export const ACTIONS: Readonly<Record<string, ActionUse>> = {
@@ -31,8 +33,8 @@ export const ACTIONS: Readonly<Record<string, ActionUse>> = {
   "actions/cache/restore": { kind: "skip", why: SKIP_CACHE },
   "actions/cache/save": { kind: "skip", why: SKIP_CACHE },
   "swatinem/rust-cache": { kind: "skip", why: SKIP_CACHE },
-  "actions/upload-artifact": { kind: "skip", why: SKIP_ARTIFACT },
-  "actions/download-artifact": { kind: "skip", why: SKIP_ARTIFACT },
+  "actions/upload-artifact": { kind: "keep" },
+  "actions/download-artifact": { kind: "skip", why: SKIP_DOWNLOAD },
   "actions/setup-node": { kind: "tool", tool: "node", version: ["node-version"], versionFile: "node-version-file" },
   "pnpm/action-setup": { kind: "tool", tool: "pnpm", version: ["version"] },
   "actions/setup-python": {

@@ -20,6 +20,9 @@ const NOTE_ROOM = 256;
 /** Logs older than this are removed; and of the others, enough for those of jobs that ended to take `LOGS_CAP` at most. */
 export const LOG_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 export const LOGS_CAP = 1024 ** 3;
+/** The same for the files jobs keep (`pruneFiles`), apart from their logs. */
+export const FILES_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+export const FILES_CAP = 1024 ** 3;
 
 /** Where the log of job `id` is, in the logs folder `logs`. */
 export function logOf(logs: string, id: string): string {
@@ -27,14 +30,14 @@ export function logOf(logs: string, id: string): string {
 }
 
 /**
- * Makes the logs folder, or checks the one there: a folder of the user's, not a link (its parent, Towerline's own
- * folder, is checked by `ownFolder`).
+ * Makes the folder of what jobs keep (their logs, their files), or checks the one there: a folder of the user's, not a
+ * link (its parent, Towerline's own folder, is checked by `ownFolder`).
  */
-export function ownLogs(logs: string): void {
-  mkdirSync(logs, { recursive: true, mode: 0o700 });
-  const st = lstatSync(logs);
+export function ownKept(folder: string): void {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const st = lstatSync(folder);
   if (!st.isDirectory() || st.uid !== process.getuid?.()) {
-    throw new Error(`\`${logs}\` isn't a folder of yours (a link, or another user's): remove it`);
+    throw new Error(`\`${folder}\` isn't a folder of yours (a link, or another user's): remove it`);
   }
 }
 
@@ -113,10 +116,18 @@ export class LogFile {
 }
 
 /**
- * Removes the logs older than `maxAgeMs`, then, while the others take more than `cap` bytes in all, the oldest of jobs
- * that passed or were canceled, and only then the oldest of `failures` (the logs of jobs that failed or were lost: what
- * one looks for days later). Never one of `inUse` (a job's that runs still), which isn't counted either. `failures` is
- * asked only when something has to go. What can't be read or removed is left.
+ * What jobs keep, in the order it goes: the oldest of jobs that passed or were canceled, and only then the oldest of
+ * `failures` (the ids of jobs that failed or were lost: what one looks for days later).
+ */
+export function goFirst<T extends { id: string; mtime: number }>(kept: readonly T[], failures: Iterable<string>): T[] {
+  const last = new Set(failures);
+  return [...kept].sort((a, b) => Number(last.has(a.id)) - Number(last.has(b.id)) || a.mtime - b.mtime);
+}
+
+/**
+ * Removes the logs older than `maxAgeMs`, then, while the others take more than `cap` bytes in all, those that go first
+ * (`goFirst`). Never one of `inUse` (a job's that runs still), which isn't counted either. `failures` is asked only when
+ * something has to go. What can't be read or removed is left.
  */
 export function pruneLogs(
   logs: string,
@@ -139,7 +150,7 @@ export function pruneLogs(
       return false;
     }
   };
-  const kept: { path: string; mtime: number; size: number }[] = [];
+  const kept: { id: string; path: string; mtime: number; size: number }[] = [];
   let total = 0;
   for (const name of names) {
     const path = join(logs, name);
@@ -147,16 +158,14 @@ export function pruneLogs(
     try {
       const st = lstatSync(path);
       if (!st.isFile() || (now - st.mtimeMs > maxAgeMs && remove(path))) continue;
-      kept.push({ path, mtime: st.mtimeMs, size: st.size });
+      kept.push({ id: name.slice(0, -".log".length), path, mtime: st.mtimeMs, size: st.size });
       total += st.size;
     } catch {
       // Gone meanwhile.
     }
   }
   if (total <= cap) return;
-  const last = new Set(failures());
-  kept.sort((a, b) => Number(last.has(a.path)) - Number(last.has(b.path)) || a.mtime - b.mtime);
-  for (const { path, size } of kept) {
+  for (const { path, size } of goFirst(kept, failures())) {
     if (total <= cap) return;
     if (remove(path)) total -= size;
   }

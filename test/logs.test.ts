@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOG_CAP, LOG_MAX_AGE_MS, LOGS_CAP, LogFile, logOf, ownLogs, pruneLogs } from "../src/logs.ts";
+import { LOG_CAP, LOG_MAX_AGE_MS, LOGS_CAP, LogFile, logOf, ownKept, pruneLogs } from "../src/logs.ts";
 
 let dir: string;
 
@@ -81,13 +81,13 @@ describe("a job's log", () => {
 describe("the logs folder", () => {
   it("is made the user's alone, and one there is checked", () => {
     const logs = join(dir, "logs");
-    ownLogs(logs);
+    ownKept(logs);
     expect(statSync(logs).mode & 0o777).toBe(0o700);
-    ownLogs(logs);
+    ownKept(logs);
     const link = join(dir, "link");
     mkdirSync(join(dir, "real"));
     symlinkSync(join(dir, "real"), link);
-    expect(() => ownLogs(link)).toThrow("isn't a folder of yours");
+    expect(() => ownKept(link)).toThrow("isn't a folder of yours");
   });
 
   /** A log of `size` bytes last written `ageMs` ago. */
@@ -127,13 +127,17 @@ describe("the logs folder", () => {
   });
 
   it("keeps at most so much, those of jobs that failed the longest", () => {
-    const failures = [logAt("failed-old.log", 5000, 40), logAt("failed-new.log", 1500, 40)];
+    for (const [name, age] of [
+      ["failed-old", 5000],
+      ["failed-new", 1500],
+    ] as const)
+      logAt(`${name}.log`, age, 40);
     logAt("passed-old.log", 4000, 40);
     logAt("passed-new.log", 1000, 40);
     // One in use is neither counted nor removed.
     const inUse = new Set([logAt("running.log", 6000, 500)]);
     const prune = (cap: number) => {
-      pruneLogs(dir, inUse, () => failures, { cap });
+      pruneLogs(dir, inUse, () => ["failed-old", "failed-new"], { cap });
       return left();
     };
     expect(prune(160)).toHaveLength(5);
@@ -145,7 +149,7 @@ describe("the logs folder", () => {
 
   it("holds 1 GB of logs of 50 MB", () => {
     for (let i = 0; i < 30; i++) logAt(`big-${i}.log`, 1000 * (i + 1), LOG_CAP);
-    pruneLogs(dir, none, () => [join(dir, "big-29.log")]);
+    pruneLogs(dir, none, () => ["big-29"]);
     const sizes = left().map((name) => statSync(join(dir, name)).size);
     expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(LOGS_CAP);
     expect(sizes).toHaveLength(20);

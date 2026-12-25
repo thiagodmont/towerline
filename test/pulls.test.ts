@@ -349,11 +349,14 @@ describe("towerline pull-request", () => {
   });
 
   it("runs this system's jobs, after those they need, as GitHub's machine to them", async () => {
-    project();
+    const upload = "      - uses: actions/upload-artifact@v7\n        with: { path: ran-test }\n";
+    project(SETTINGS, CI.replace("> ran-test\n", `> ran-test\n${upload}`));
     agent = startAgent({ dir: home });
     const sys = machine({ platform: "linux" }, { GITHUB_EVENT_PATH: event(fork) });
     const ran = await towerline(sys, "pull-request", "run");
     expect(ran.code).toBe(0);
+    // Kept there, its files would be gone with that machine: none are, and none are said to be.
+    expect(existsSync(join(home, "files"))).toBe(false);
     expect(ran.err).toContain("ci/local-only: not run here: its targets (local) don't have `github`");
     // Told it runs on GitHub's machine, with the settings there.
     // The target, never what this machine is to Towerline: a Towerline the job runs (its own tests) is local.
