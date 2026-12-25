@@ -112,10 +112,14 @@ export async function reach(
   }
 }
 
+/** What a connection fails with when the way to the other machine is cut: it is off, or on another network. */
+const AWAY: ReadonlySet<string> = new Set(["EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ENETDOWN", "ETIMEDOUT"]);
+
 /** Why a connection failed, in words of ours: Bun's go on with advice for a program's author. */
 export function reason(error: Error & { code?: unknown }): string {
-  if (error.code === "ConnectionRefused" || error.code === "ECONNREFUSED") return "nothing listens there";
+  if (error.code === "ECONNREFUSED") return "nothing listens there";
   if (error.code === "ECONNRESET") return "the connection was closed";
+  if (AWAY.has(String(error.code))) return "it can't be reached from here";
   return error.message.split(". For more information")[0] as string;
 }
 

@@ -150,10 +150,10 @@ describe("GitHub's API", () => {
 
   it("says when `gh` isn't there, isn't logged in, or said nothing", async () => {
     const missing = ghApi(async () => ({ code: 127, out: "" }));
-    expect(missing.request("GET", "x")).rejects.toThrow("`gh` isn't installed");
+    await expect(missing.request("GET", "x")).rejects.toThrow("`gh` isn't installed");
     expect(await missing.ready()).toBe("`gh` isn't installed (or give the agent a token: `GH_TOKEN`)");
     const out = ghApi(async () => ({ code: 1, out: "" }));
-    expect(out.request("GET", "x")).rejects.toThrow("`gh api` said nothing (exit 1)");
+    await expect(out.request("GET", "x")).rejects.toThrow("`gh api` said nothing (exit 1)");
     expect(await out.ready()).toBe("`gh` isn't logged in (`gh auth login`, or `GH_TOKEN` in the agent's environment)");
     expect(parseAnswer("HTTP/1.1 204 No Content")).toEqual({ status: 204, body: "" });
     expect(parseAnswer("not http")).toBeUndefined();
@@ -260,11 +260,11 @@ describe("the GitHub target", () => {
   it("cancels a job whose commit never reaches GitHub: its push didn't happen", async () => {
     const { github } = target({ ...RELEASED, ...REPO }, { pushWaitMs: 20_000, pushPollMs: 5000 });
     const started = github.start(job({ background: true }));
-    expect(started).rejects.toThrow("its commit never reached GitHub: the push didn't happen");
+    await expect(started).rejects.toThrow("its commit never reached GitHub: the push didn't happen");
     await started.catch((error: unknown) => expect((error as Error).constructor.name).toBe("StartCanceled"));
     // A run in the foreground was pushed before it ran: not there, it went elsewhere, and fails at once.
     const { github: here, asked } = target({ ...RELEASED, ...REPO }, { pushWaitMs: 20_000 });
-    expect(here.start(job())).rejects.toThrow("its commit isn't on GitHub (acme/web): pushed to another remote?");
+    await expect(here.start(job())).rejects.toThrow("its commit isn't on GitHub (acme/web): pushed to another remote?");
     await Bun.sleep(1);
     expect(asked.filter((a) => a.path.includes("/commits/"))).toHaveLength(1);
   });
@@ -311,7 +311,7 @@ describe("the GitHub target", () => {
       "its spec is too long for GitHub's inputs",
     );
     const { steps: _, ...command } = job();
-    expect(target(ready).github.start(command)).rejects.toThrow("it isn't a workflow job");
+    await expect(target(ready).github.start(command)).rejects.toThrow("it isn't a workflow job");
   });
 
   it("is unavailable once GitHub refuses its login, until it checks again", async () => {
@@ -321,7 +321,7 @@ describe("the GitHub target", () => {
       ...PUSHED,
       [DISPATCH]: { status: 401, body: '{"message":"Bad credentials"}' },
     });
-    expect(github.start(job())).rejects.toThrow("GitHub refused the login (401): Bad credentials");
+    await expect(github.start(job())).rejects.toThrow("GitHub refused the login (401): Bad credentials");
     await Bun.sleep(1);
     expect(github.unavailable()).toBeUndefined();
   });
@@ -383,8 +383,8 @@ describe("the GitHub target", () => {
       "GET repos/acme/web/actions/runs/79/jobs": { status: 502, body: "" },
     });
     expect(await github.status(job({ remote: { id: "77" } }))).toEqual({ state: "failed", exitCode: null });
-    expect(github.status(job({ id: "j2", remote: { id: "78" } }))).rejects.toThrow("GitHub answered 500");
-    expect(github.status(job({ id: "j3", remote: { id: "79" } }))).rejects.toThrow("GitHub answered 502");
+    await expect(github.status(job({ id: "j2", remote: { id: "78" } }))).rejects.toThrow("GitHub answered 500");
+    await expect(github.status(job({ id: "j3", remote: { id: "79" } }))).rejects.toThrow("GitHub answered 502");
   });
 
   it("says a run GitHub doesn't know is lost, a canceled one canceled, and an answer it can't read", async () => {
@@ -396,7 +396,7 @@ describe("the GitHub target", () => {
     });
     expect(await github.status(job({ remote: { id: "77" } }))).toEqual({ state: "lost", exitCode: null });
     expect(await github.status(job({ remote: { id: "78" } }))).toEqual({ state: "canceled", exitCode: 143 });
-    expect(github.status(job({ remote: { id: "79" } }))).rejects.toThrow("GitHub answered 500: no message");
+    await expect(github.status(job({ remote: { id: "79" } }))).rejects.toThrow("GitHub answered 500: no message");
   });
 
   it("cancels a run, which may have ended already", async () => {
@@ -407,7 +407,7 @@ describe("the GitHub target", () => {
     });
     await github.cancel(job({ remote: { id: "77" } }));
     await github.cancel(job({ remote: { id: "78" } }));
-    expect(github.cancel(job({ remote: { id: "79" } }))).rejects.toThrow("GitHub answered 500: down");
+    await expect(github.cancel(job({ remote: { id: "79" } }))).rejects.toThrow("GitHub answered 500: down");
     expect(asked.map((a) => a.path)).toContain("repos/acme/web/actions/runs/77/cancel");
     expect(readable("﻿2026-01-01T00:00:00.1Z a\nb")).toBe("a\nb");
   });

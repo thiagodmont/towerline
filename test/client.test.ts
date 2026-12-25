@@ -296,6 +296,35 @@ describe("asking the agent to leave", () => {
     }
   }, 15_000);
 
+  it("knows no targets for a repository when no agent answers", async () => {
+    expect(await new AgentClient(paths(dir).socket).targetsFor("https://example.com/web.git")).toBeUndefined();
+  });
+
+  it("knows when surely no agent listens, and when one may", async () => {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const probe = (socket: string) => new AgentClient(socket).probe();
+    const file = join(dir, "file");
+    writeFileSync(file, "");
+    for (const none of [
+      join(dir, "none"),
+      join(dir, "no", "folder"),
+      file,
+      join(file, "in"),
+      join(dir, "x".repeat(200)),
+    ]) {
+      expect(await probe(none)).toBe("absent");
+    }
+    // One that can't be opened may have an agent behind it (root opens any).
+    const shut = join(dir, "shut");
+    const server = Bun.serve({ unix: shut, fetch: () => new Response("") });
+    try {
+      chmodSync(shut, 0);
+      if (process.getuid?.() !== 0) expect(await probe(shut)).toBe("unknown");
+    } finally {
+      server.stop(true);
+    }
+  });
+
   it("says an agent's jobs in a few words", () => {
     expect(jobsText({ running: 0, queued: 0 })).toBe("jobs");
     expect(jobsText({ running: 1, queued: 0 })).toBe("1 running job");

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { type Agent, AlreadyRunning, identity, KEEP_MS, programVersion, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
+import type { CodeHost } from "../src/codehost.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { FILES_CAP, LOGS_CAP, logOf } from "../src/logs.ts";
 import { paths } from "../src/paths.ts";
@@ -83,9 +84,10 @@ async function submit(body: unknown = job): Promise<Run> {
 }
 
 async function until(check: () => boolean, ms = 2000): Promise<void> {
-  const end = Date.now() + ms;
+  // Not by `Date`: a test may move that clock on.
+  const end = performance.now() + ms;
   while (!check()) {
-    if (Date.now() > end) throw new Error("timed out");
+    if (performance.now() > end) throw new Error("timed out");
     await Bun.sleep(5);
   }
 }
@@ -191,6 +193,47 @@ describe("the agent", () => {
       expect(said[0]).toContain(`couldn't keep the pull request of job \`${other}\``);
       expect(agent.queue.get(other)?.pr).toBeUndefined();
     } finally {
+      console.error = error;
+    }
+  });
+
+  it("cancels a background job whose commit never came, and says when it ended by itself meanwhile", async () => {
+    // The code host has no such commit, and answers over ten minutes after the push (the clock is moved on).
+    let meanwhile: (() => Promise<void>) | undefined;
+    const postStatus = async () => {
+      await meanwhile?.();
+      setSystemTime(new Date(Date.now() + 11 * 60_000));
+      return "no-commit";
+    };
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => said.push(args.join(" "));
+    try {
+      agent = startAgent({ dir, slots: 2, hostOf: () => ({ postStatus }) as unknown as CodeHost });
+      const pushed = { ...job, repo: "r", report: true, background: true };
+      const heard: string[] = [];
+      const run = await submit({ ...pushed, commit: "a".repeat(40) });
+      const listening = (async () => {
+        for (let event = await run.next(); event !== undefined; event = await run.next()) heard.push(event.event);
+      })().catch(() => {});
+      await until(() => heard.some((event) => event.startsWith("cancel")));
+      run.hangUp();
+      await listening;
+      setSystemTime();
+      // This one's run goes away as its commit is asked for: it ended, so there is nothing to cancel.
+      let id = "";
+      const { promise, resolve } = Promise.withResolvers<void>();
+      meanwhile = async () => {
+        await promise;
+        await until(() => agent?.queue.get(id)?.state === "lost");
+      };
+      const other = await submit({ ...pushed, commit: "b".repeat(40) });
+      id = ((await other.next()) as Extract<Event, { event: "queued" }>).job.id;
+      other.hangUp();
+      resolve();
+      await until(() => said.some((line) => line.includes(`couldn't cancel job \`${id}\``)));
+    } finally {
+      setSystemTime();
       console.error = error;
     }
   });
