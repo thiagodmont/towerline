@@ -271,7 +271,7 @@ describe("towerline logs", () => {
     expect(await towerline("logs", gone.id)).toEqual({
       code: 1,
       out: "",
-      err: `towerline logs: job \`${gone.id}\`'s log \`${join(dir, "gone.log")}\` isn't there: logs are kept 7 days, up to 1 GB in all, and those of jobs that passed go first\n`,
+      err: `towerline logs: job \`${gone.id}\`'s log \`${join(dir, "gone.log")}\` isn't there: logs are kept 7 days, up to 1 GB in all, and those of jobs that failed go last\n`,
     });
   });
 

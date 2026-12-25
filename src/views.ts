@@ -530,7 +530,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
 export const NO_LOG = "its output went only where it was going (`towerline run --log` keeps it)";
 
 /** What is said of a log that isn't there, once its job ended (`pruneLogs`). */
-export const LOG_GONE = `isn't there: logs are kept ${LOG_MAX_AGE_MS / (24 * 3600_000)} days, up to ${LOGS_CAP / 1024 ** 3} GB in all, and those of jobs that passed go first`;
+export const LOG_GONE = `isn't there: logs are kept ${LOG_MAX_AGE_MS / (24 * 3600_000)} days, up to ${LOGS_CAP / 1024 ** 3} GB in all, and those of jobs that failed go last`;
 
 /** `towerline status <job>`, in words. */
 export function statusText(job: Job, now: number, wait?: LockWait, estimate: StatusEstimate = {}): string {

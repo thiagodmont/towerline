@@ -152,7 +152,7 @@ towerline status jmxm8fcg
 
 A job's log, when its target keeps one: a file's contents, or where the log is (a URL, for a job on a cloud target). A local job keeps a log only when its run had `--log` or `--detach`.
 
-Logs are kept 7 days, up to 1 GB in all. Past that, the oldest logs of jobs that passed or were canceled are removed first, and those of jobs that failed last. Before 0.28.0, only the newest 100 were kept.
+Logs are kept 7 days, up to 1 GB in all. Past that, the oldest logs of jobs that passed or were canceled are removed first, and those of jobs that failed last. This happens as the agent or a job that keeps a log starts, and never to the log of a running job, so they can take more for a while. Before 0.28.0, only the newest 100 were kept.
 
 ```sh
 towerline logs <job> [--follow]
