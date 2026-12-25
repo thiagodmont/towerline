@@ -144,7 +144,7 @@ describe("the real system, for towerline run", () => {
       [4, 1],
     ]);
     const gone = Object.assign(new Error("gone"), { code: "EPIPE" });
-    expect(
+    await expect(
       writeAll(9, new Uint8Array(1), async () => {
         throw gone;
       }),

@@ -7,6 +7,12 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Boat is no longer said ready when its account can't start a box**, such as once its trial is over. `towerline agent
   status`, `towerline jobs` and a run's warning say why, and a job goes to its next target. Before, it was sent to Boat
   and failed.
+- **Towerline is built with Bun 1.5** (1.4.2 before), with its security fixes for TLS and HTTP, which a router speaks to
+  your other machines. The downloads are about twice as large: 65 to 76 MB, where 0.28.0's are 24 to 35 MB.
+- **Your copy of the dispatcher** (`.github/workflows/towerline.yml`): GitHub's own actions are at their latest versions,
+  which run on Node 24. Copy it again to have them. If you only raise the versions in yours, give both `setup-node` steps
+  `package-manager-cache: false` as well: from version 5 on, `setup-node` may keep a cache by itself, and a job of any
+  commit could then leave files that the next one reads.
 
 ## 0.28.0
 

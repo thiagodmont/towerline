@@ -64,11 +64,11 @@ describe("a command's pipe", () => {
 
   it("says when what is in it can't be read", async () => {
     const pipe = Pipe.open(dir, {
-      read: () => {
+      read: async () => {
         throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
       },
     });
-    expect(all(pipe)).rejects.toThrow("EIO");
+    await expect(all(pipe)).rejects.toThrow("EIO");
     pipe.close();
   });
 

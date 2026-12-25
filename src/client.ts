@@ -13,6 +13,12 @@ export class ForeignSocket extends Error {
   }
 }
 
+/**
+ * What a connection fails with when surely no agent listens: no socket there (nor its folder), one whose agent died,
+ * something else in its place, or a path no socket can have. Any other failure may hide one.
+ */
+const NOBODY: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ECONNREFUSED", "ENOTSOCK", "ENAMETOOLONG"]);
+
 /** Talks to the agent over its socket. */
 export class AgentClient {
   constructor(readonly socket: string) {}
@@ -61,7 +67,7 @@ export class AgentClient {
       return res.ok ? ((await res.json()) as AgentInfo) : "unknown";
     } catch (error) {
       if (error instanceof ForeignSocket) throw error;
-      return (error as { code?: unknown }).code === "FailedToOpenSocket" ? "absent" : "unknown";
+      return NOBODY.has(String((error as { code?: unknown }).code)) ? "absent" : "unknown";
     }
   }
 }
@@ -81,7 +87,7 @@ export function jobsText({ running, queued }: Pick<AgentInfo, "running" | "queue
  */
 export async function stopAgent(
   client: AgentClient,
-  { restart, say = () => {}, pollMs = 100 }: { restart: boolean; say?: (text: string) => void; pollMs?: number },
+  { restart, say, pollMs = 100 }: { restart: boolean; say?: (text: string) => void; pollMs?: number },
 ): Promise<AgentInfo | undefined> {
   let info = await client.probe();
   // Not answering isn't gone: it may be busy. Asked again a few times, then this says so.
@@ -107,7 +113,7 @@ export async function stopAgent(
     throw new Error(((await res.json()) as { error?: string }).error ?? `the agent answered ${res.status}`);
   } else {
     const now = (await res.json()) as AgentInfo;
-    if (now.running + now.queued > 0) say(`waiting for the agent's ${jobsText(now)} to end; new runs wait too`);
+    if (now.running + now.queued > 0) say?.(`waiting for the agent's ${jobsText(now)} to end; new runs wait too`);
   }
   // Until it is gone: another agent answers, or surely none runs. One that only didn't answer in time is still there.
   for (;;) {

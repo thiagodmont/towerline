@@ -76,7 +76,7 @@ towerline jobs
 For each job, one run of the dispatcher, with `permissions: contents: read`:
 
 1. **Checks out the commit** by its full id, with its whole history and every branch (`fetch-depth: 0`), as a local checkout has them, and with `persist-credentials: false`.
-2. **Installs the tools** the job's setup steps ask for, with these setup actions: `pnpm/action-setup`, `actions/setup-node`, `setup-python`, `setup-go`, `setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv` and `dtolnay/rust-toolchain`. GitHub's own `actions/*` are pinned by major version (`@v4`, `@v5`); the others are pinned by commit, their version beside. No caches: a cache one job wrote would be read by the next.
+2. **Installs the tools** the job's setup steps ask for, with these setup actions: `pnpm/action-setup`, `actions/setup-node`, `setup-python`, `setup-go`, `setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv` and `dtolnay/rust-toolchain`. GitHub's own `actions/*` are pinned by major version; the others are pinned by commit, their version beside. No caches: a cache one job wrote would be read by the next. An action that keeps one by itself is told not to (`package-manager-cache: false` for `setup-node`): leave that in your copy.
 3. **Installs Towerline**, at the agent's version, from Towerline's GitHub releases, checked against the release's checksums.
 4. **Runs `towerline steps`** with `TOWERLINE_TARGET=github`, so your settings under `on: { github: … }` apply.
 5. **Ends its log with one line**, `towerline-result: ` and a JSON object, which the agent reads to know how the steps ended and what they output.

@@ -189,7 +189,7 @@ describe("a target that runs its jobs itself", () => {
     const job = q.submit(request, r.listen);
     await until(() => r.kinds().includes("started"));
     target.cancelError = new Error("HTTP 500");
-    expect(q.cancel(job.id)).rejects.toThrow("HTTP 500");
+    await expect(q.cancel(job.id)).rejects.toThrow("HTTP 500");
     await until(() => errors.length > 0);
     expect(errors).toEqual([`couldn't stop job \`${job.id}\` on \`cloud\`: HTTP 500`]);
     // It ended there all the same: it ends canceled, as it was asked to.

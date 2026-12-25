@@ -57,6 +57,22 @@ describe("the dispatcher (.github/workflows/towerline.yml)", () => {
     expect(text).not.toMatch(/^\s+pull_request_target:/m);
   });
 
+  it("caches nothing: a job may run any commit, and the next would read what it left", () => {
+    // What turns off the cache of each action that has one on by default, in both jobs' steps.
+    const off = {
+      "actions/setup-node": "package-manager-cache: false",
+      "actions/setup-go": "cache: false",
+      "oven-sh/setup-bun": "no-cache: true",
+      "astral-sh/setup-uv": "enable-cache: false",
+    };
+    for (const [action, line] of Object.entries(off)) {
+      const steps = text.split(/\n {6}- /).filter((step) => step.includes(`uses: ${action}@`));
+      expect(steps).toHaveLength(2);
+      for (const step of steps) expect(step).toContain(`\n          ${line}`);
+    }
+    expect(text).not.toMatch(/uses: actions\/cache|^ {10}cache: (?!false)/m);
+  });
+
   it("ends with the result line the targets read, with the steps' exit code", () => {
     const script = /- name: How it ended\n {8}if: always\(\)\n {8}run: \|\n((?: {10}.*\n?)+)/.exec(text)?.[1];
     expect(script).toBeDefined();
