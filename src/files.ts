@@ -1,8 +1,8 @@
 import { constants, existsSync, readFileSync, rmSync, statfsSync } from "node:fs";
 import { type FileHandle, lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { bytes as sizeText } from "./history.ts";
 import { FILES_CAP, FILES_MAX_AGE_MS, goFirst, ownKept } from "./logs.ts";
+import { bytes as sizeText } from "./size.ts";
 
 /*
  * The files a job keeps (docs/PLAN.md › The files a job keeps): those its `upload-artifact` steps name, packed into one
@@ -388,6 +388,11 @@ function freeOn(folder: string): number {
   return Number(bavail) * Number(bsize);
 }
 
+/** Throws when `bytes` more on a folder's disk would leave it nearly full. */
+export function roomFor(folder: string, bytes: number, freeBytes: (folder: string) => number = freeOn): void {
+  if (freeBytes(folder) - bytes < MIN_FREE) throw new Error("the disk is nearly full");
+}
+
 /**
  * Keeps the files of a pack as job `id`'s, in a new folder: all of them, or none. Each is a new file, its user's alone,
  * that nothing runs. What is kept, or nothing when the pack has none.
@@ -406,7 +411,7 @@ export async function keepFiles(
     if (index.files.length === 0) return undefined;
     ownKept(files);
     const bytes = index.files.reduce((sum, { size }) => sum + size, 0);
-    if (freeBytes(files) - index.disk < MIN_FREE) throw new Error("the disk is nearly full");
+    roomFor(files, index.disk, freeBytes);
     await rm(part, { recursive: true, force: true });
     await mkdir(part, { mode: 0o700 });
     const made = new Set([part]);
@@ -478,6 +483,19 @@ export async function keepIts(
   }
 }
 
+/** Deletes a job's folder, though the job made some of it read-only (Go's modules are). */
+export function removeTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    // Never through a link the job made: `chmod -R` follows none.
+    Bun.spawnSync(["chmod", "-R", "u+rwX", path], { stdout: "ignore", stderr: "ignore" });
+    // It goes on past what it can't delete.
+    Bun.spawnSync(["rm", "-rf", path], { stdout: "ignore", stderr: "ignore" });
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
 /** What is kept of a job, or nothing: it kept none, or they went. */
 export function keptOf(files: string, id: string): Kept | undefined {
   try {
@@ -535,7 +553,13 @@ export async function pruneFiles(
   const marked = new Set(ours.flatMap(({ name, id }) => (name === `${id}.json` ? [id] : [])));
   for (const { name, id } of ours) {
     if (!inUse.has(id) && !(marked.has(id) && (name === id || name === `${id}.json`))) {
-      await rm(join(files, name), { recursive: true, force: true }).catch(() => {});
+      await rm(join(files, name), { recursive: true, force: true }).catch(() => {
+        try {
+          removeTree(join(files, name));
+        } catch {
+          // Left for the next time.
+        }
+      });
     }
   }
   const kept: { id: string; mtime: number; size: number }[] = [];

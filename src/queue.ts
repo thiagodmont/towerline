@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 import type { Ahead, Event, LockAhead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
-import { pruneFiles } from "./files.ts";
+import { keepIts, pruneFiles } from "./files.ts";
 import { logOf, pruneLogs } from "./logs.ts";
 import {
   invalid,
@@ -840,6 +840,7 @@ export class Queue {
         if (text !== null || why !== undefined)
           this.#write(job, why === undefined ? (text as string) : `towerline: ${why}\n`);
       }
+      if (!this.#canceling.has(job.id)) await this.#keepFiles(target, job);
       const canceled = this.#canceling.has(job.id);
       let ended: Job;
       try {
@@ -871,6 +872,21 @@ export class Queue {
       this.#schedule();
     } finally {
       this.#finishing.delete(job.id);
+    }
+  }
+
+  /** Keeps the files a job left with its target, and says so in its log: how it goes changes nothing of its end. */
+  async #keepFiles(target: Target, job: Job): Promise<void> {
+    const packed = this.#files === undefined ? undefined : target.files?.(job);
+    if (packed === undefined) return;
+    const say = (line: string) => {
+      if (job.log !== null) this.#write(job, `towerline: ${line}\n`);
+    };
+    if ("why" in packed) say(`its files couldn't be kept: ${packed.why}`);
+    else {
+      // Canceled meanwhile, it keeps none.
+      const wanted = () => !this.#canceling.has(job.id);
+      await keepIts(packed.pack, this.#files as string, job.id, say, { wanted });
     }
   }
 

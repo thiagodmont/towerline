@@ -471,6 +471,19 @@ describe("old files", () => {
     expect(asked).toBe(0);
   });
 
+  it("go though they can't be written in, when nothing says they were kept", async () => {
+    const left = join(files, `${idOf("left")}.pack`, "pack");
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, "file"), "x");
+    chmodSync(left, 0o500);
+    await pruneFiles(
+      files,
+      () => new Set(),
+      () => [],
+    );
+    expect(readdirSync(files)).toEqual([]);
+  });
+
   it("aren't Towerline's in a folder that is a link: nothing there goes", async () => {
     const other = join(dir, "other");
     mkdirSync(join(other, "photos"), { recursive: true });

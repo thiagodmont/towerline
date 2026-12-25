@@ -732,8 +732,14 @@ already, in its `actions/upload-artifact` step, so Towerline keeps those, and as
   canceled keeps none, though it be as they are copied. The copy isn't counted in how long the job ran.
 - **Where it ran**: here, its run keeps them. In a container, the pack is copied out of the job's folder first, as a plain
   file of a pack's size, and checked as any other. On another of the user's machines, that one keeps them, as its own
-  queue's job, and the log says its name and that job's id: the router has the log alone. On a cloud target they aren't kept
-  yet, and the step says so. In the slot of another job (a run in a run) they aren't either.
+  queue's job, and the log says its name and that job's id: the router has the log alone. On GitHub's machines they aren't
+  kept yet, and the step says so. In the slot of another job (a run in a run) they aren't either.
+- **From a box** (`instabox`, `boat`: `src/boxfiles.ts`), the agent brings the pack once the job ended, before it deletes the
+  box, with the provider's own CLI (`Boxes.pull`): one file, into a folder of its own in `files/`. The job runs until then,
+  its box kept meanwhile, so its files are there once it ended. The box is never believed about what it sends: what
+  comes is measured here twice a second, and the CLI stopped past twice a pack's size, 1,000 files (a folder in the
+  pack's place) or 5 minutes; then it is checked as any pack is. Files that can't come cost the job nothing but them: its
+  log says why, its end stays its own, and the box goes. None come from a job that was canceled or lost.
 - **An HTML report runs scripts.** Opened from the disk, it is a file's page, which reaches nothing of Towerline. The
   dashboard never serves one: a script on its address could use its key.
 
@@ -956,9 +962,9 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   the agent's Towerline release (its checksums checked), runs `towerline steps`, and ends its log with the result
   line and a `done` file, however it ended. Its values are files beside it, never its words (`instabox history`
   keeps commands). The agent asks every 10 seconds whether it is done (its asks count as use, so the box doesn't
-  pause for idleness); when it is, it reads the log, deletes the box and says how the steps ended. A box gone, or a
-  script that stopped without saying so (the box stopped), is `lost`. Canceling stops the script, which says how it
-  ended.
+  pause for idleness); when it is, it reads the log, brings the files the job keeps (› The files a job keeps), deletes
+  the box and says how the steps ended. A box gone, or a script that stopped without saying so (the box stopped), is
+  `lost`. Canceling stops the script, which says how it ended.
 - **Tools are the box's own** for now: its log says which a job's setup steps asked for and which version the box
   has (Node 22, Bun, Python 3, Go and more); installing those asked for is to come.
 - **As many boxes at once as its plan runs** (`maxMachines` in `instabox usage`, asked as the target is checked: one on

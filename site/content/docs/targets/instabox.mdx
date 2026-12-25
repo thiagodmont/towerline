@@ -92,7 +92,7 @@ A box gets your code at one commit and nothing else of yours.
 
 1. The agent makes a box tagged with the job (`towerline-job`), sends the files, and starts the script in the background.
 2. The script checks the commit out, installs Towerline, runs `towerline steps`, and ends its log with the result line, however it ended.
-3. The agent asks every 10 seconds whether it is done. When it is, the agent reads the log (`towerline logs`) and deletes the box.
+3. The agent asks every 10 seconds whether it is done. When it is, the agent reads the log (`towerline logs`), brings the [files the job keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) (`towerline files`, since 0.28.0) and deletes the box.
 
 Canceling the job stops the script, which says how it ended. A box that is gone, or a script that stopped without saying so, ends the job `lost`.
 

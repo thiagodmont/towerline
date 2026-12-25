@@ -101,17 +101,17 @@ function labels(box: unknown): Record<string, unknown> {
  * its sign-in under the home it runs in (`boatTarget` gives it one of its own).
  */
 export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boat as string, {})): Boxes {
-  const exec: Exec = async (command, input) => {
-    const said = await given(command, input);
+  const exec: Exec = async (command, input, signal) => {
+    const said = await given(command, input, signal);
     return { ...said, out: unsaid(said.out, key) };
   };
   let signed = key.value === undefined;
   /** Whether a command said nobody is signed in, or the key isn't taken. */
   const refused = (said: { out: string }) => last(said.out)?.code === "unauthorized";
-  const cli = async (args: string[]) => {
+  const cli = async (args: string[], signal?: AbortSignal) => {
     // `--json` is boat's own: before a command's `--`, which ends boat's flags.
     const end = args.includes("--") ? args.indexOf("--") : args.length;
-    const said = await exec(["boat", ...args.slice(0, end), "--json", ...args.slice(end)]);
+    const said = await exec(["boat", ...args.slice(0, end), "--json", ...args.slice(end)], undefined, signal);
     if (said.code === 127) throw new Error("`boat` isn't installed");
     return said;
   };
@@ -202,8 +202,8 @@ export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boa
       if (notFound(said)) throw new NoBox(`no box ${box}`);
       if (said.code !== 0) throw failure("exec --detach", said);
     },
-    async pull(box, file, to) {
-      const said = await cli(["files", "get", box, file, to]);
+    async pull(box, file, to, signal) {
+      const said = await cli(["files", "get", box, file, to], signal);
       if (said.code === 0) return true;
       // A box that isn't there says `not_found`; a file that isn't, a 404 in its message.
       if (notFound(said) || / 404 /.test(String(last(said.out)?.error ?? ""))) return false;
@@ -244,12 +244,15 @@ export function boatTarget({
   env,
   version,
   mirrors,
+  files,
   home,
   key,
 }: {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
   mirrors: string;
+  /** Where the files of its jobs are kept. */
+  files: string;
   home: string;
   key: ProviderKey;
 }): BoatTarget {
@@ -257,5 +260,6 @@ export function boatTarget({
   const own = key.value === undefined ? {} : { HOME: home, XDG_CONFIG_HOME: join(home, ".config") };
   const exec = execWith(boatPath(env), CLI_MS, { BOAT_NO_UPDATE: "1", ...own });
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
-  return new BoatTarget({ boxes: boatCli(exec, key), commits: mirrorCommits(mirrors, git), version, key });
+  const [boxes, commits] = [boatCli(exec, key), mirrorCommits(mirrors, git)];
+  return new BoatTarget({ boxes, commits, version, files, key });
 }

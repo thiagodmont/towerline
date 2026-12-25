@@ -81,7 +81,7 @@ For each job, one run of the dispatcher, with `permissions: contents: read`:
 4. **Runs `towerline steps`** with `TOWERLINE_TARGET=github`, so your settings under `on: { github: … }` apply.
 5. **Ends its log with one line**, `towerline-result: ` and a JSON object, which the agent reads to know how the steps ended and what they output.
 
-A run stops after 120 minutes. GitHub's minutes and limits apply to these runs. Your repository's secrets don't reach the job: Towerline gives a job's steps no secrets, here or there.
+A run stops after 120 minutes. GitHub's minutes and limits apply to these runs. The files of `actions/upload-artifact` steps aren't kept yet, and the step says so. Your repository's secrets don't reach the job: Towerline gives a job's steps no secrets, here or there.
 
 ## What it sends to GitHub
 

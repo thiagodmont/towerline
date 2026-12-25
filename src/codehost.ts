@@ -32,7 +32,11 @@ export interface CodeHost {
 }
 
 /** Runs a program and says how it ended: its exit code, and what it wrote to stdout. */
-export type Exec = (command: readonly string[], input?: string) => Promise<{ code: number; out: string }>;
+export type Exec = (
+  command: readonly string[],
+  input?: string,
+  signal?: AbortSignal,
+) => Promise<{ code: number; out: string }>;
 
 /**
  * Where programs such as `gh` are looked for besides `PATH`: an agent that launchd started has a short one, without
@@ -48,13 +52,16 @@ export function morePath(path: string | undefined): string {
 /** How long a code host's program may take to answer. */
 const EXEC_MS = 15_000;
 
+/** How long a program told to stop has before it is made to. */
+const STOP_MS = 2000;
+
 /** How long what a program that ended wrote is read: a child it left may hold its output open. */
 const READ_MS = 1000;
 
 /**
  * Runs programs with `path` and the usual folders as `PATH`, never asking anything (no terminal), and stops one that
- * takes longer than `timeoutMs`, with `more` in its environment and `input`, when given, on its stdin (a key, never an
- * argument that `ps` shows). A program that isn't there ends with 127, as a shell says.
+ * takes longer than `timeoutMs`, or once its `signal` says so, with `more` in its environment and `input`, when given, on
+ * its stdin (a key, never an argument that `ps` shows). A program that isn't there ends with 127, as a shell says.
  */
 export function execWith(
   path: string | undefined = process.env.PATH,
@@ -62,7 +69,7 @@ export function execWith(
   more: Readonly<Record<string, string>> = {},
 ): Exec {
   const PATH = morePath(path);
-  return async (command, input) => {
+  return async (command, input, signal) => {
     const program = Bun.which(command[0] as string, { PATH });
     if (program === null) return { code: 127, out: "" };
     const proc = Bun.spawn([program, ...command.slice(1)], {
@@ -72,9 +79,18 @@ export function execWith(
       stderr: "ignore",
       timeout: timeoutMs,
     });
+    let killing: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      proc.kill("SIGTERM");
+      killing = setTimeout(() => proc.kill("SIGKILL"), STOP_MS);
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
     // Its end first: a program stopped for its time may leave a child holding its output open, so what it wrote is
     // read for a moment more at most.
     const code = await proc.exited;
+    signal?.removeEventListener("abort", stop);
+    clearTimeout(killing);
     const out = await Promise.race([new Response(proc.stdout).text(), Bun.sleep(READ_MS).then(() => "")]);
     return { code, out };
   };

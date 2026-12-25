@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PackCopy } from "./boxfiles.ts";
 import type { Git } from "./checkout.ts";
 import type { ProviderKey } from "./keys.ts";
 import {
   type Job,
   type JobRequest,
+  type Packed,
   type Remote,
   StartCanceled,
   type Started,
@@ -51,8 +53,8 @@ export interface Boxes {
   run(box: string, script: string): Promise<{ code: number; out: string }>;
   /** Starts a command there in the background, which outlives the call. */
   start(box: string, command: string): Promise<void>;
-  /** Copies one of its files here: false when the box or the file isn't there. */
-  pull(box: string, file: string, to: string): Promise<boolean>;
+  /** Copies one of its files here, until `signal` stops it: false when the box or the file isn't there. */
+  pull(box: string, file: string, to: string, signal?: AbortSignal): Promise<boolean>;
   /** Deletes a box; one that isn't there is gone already. */
   remove(box: string): Promise<void>;
   /**
@@ -270,14 +272,17 @@ exit "$code"
 `;
 }
 
+/** Where a job's steps pack the files they keep, in its folder on its box. */
+const PACK = "files.pack";
+
 /**
- * How a job's box is: `done` (it ended), `running`, or `gone` (its script isn't running and never ended). Each ask is
- * written down (`seen`): the box's watchdog stops a job no one asks after.
+ * How a job's box is: `done` (it ended; `done files` when its steps packed files), `running`, or `gone` (its script isn't
+ * running and never ended). Each ask is written down (`seen`): the box's watchdog stops a job no one asks after.
  */
 export function statusScript(dir: string): string {
   return `cd ${dir} 2>/dev/null || { echo gone; exit 0; }
 date +%s > seen
-if [ -f done ]; then echo done
+if [ -f done ]; then [ -f ${PACK} ] && echo done files || echo done
 elif [ ! -f pid ] || kill -0 "$(cat pid)" 2>/dev/null; then echo running
 else echo gone; fi`;
 }
@@ -306,6 +311,11 @@ export interface BoxTargetOptions {
   commits: Commits;
   /** The Towerline release a box installs: this agent's own. */
   version: string;
+  /** The folder the files of jobs are kept in (`src/files.ts`): without it, none are brought from a box. */
+  files?: string;
+  /** How long a job's files may take to come, and how long one ask about the job waits for them. */
+  copyMs?: number;
+  copyWaitMs?: number;
   /**
    * How many of its jobs run at once, at most: as many boxes as its plan runs at once (`maxMachines`, asked as it is
    * checked), or this when it is fewer. One until the plan is known.
@@ -326,6 +336,9 @@ export interface BoxTargetOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** How long an ask waits for a job's files: most come within it, so the job ends at that ask. */
+const COPY_WAIT_MS = 5_000;
+
 /** Ended jobs, once their box said so: their log, and whether their script never said how it ended. */
 interface Ended {
   log: string | null;
@@ -335,9 +348,9 @@ interface Ended {
 /**
  * A provider's boxes as a target (docs/PLAN.md › Cloud targets): each job gets a new box, with none of its user's
  * credentials, tagged with the job. Its commit is sent from a mirror of its repository (a git bundle), Towerline is
- * installed, its steps run in the background, and the box is asked how it is doing; when it ended, its log is kept and
- * the box deleted. Only a workflow job of a commit that is (or is about to be) on its repository's remote, from a
- * clean tree, goes there.
+ * installed, its steps run in the background, and the box is asked how it is doing; when it ended, its log and its files
+ * are kept and the box deleted. Only a workflow job of a commit that is (or is about to be) on its repository's remote,
+ * from a clean tree, goes there.
  */
 export class BoxTarget implements Target {
   readonly name: string;
@@ -349,6 +362,9 @@ export class BoxTarget implements Target {
   readonly #boxes: Boxes;
   readonly #commits: Commits;
   readonly #version: string;
+  readonly #files: string | undefined;
+  readonly #copyMs: number | undefined;
+  readonly #copyWaitMs: number;
   readonly #most: number;
   #room = 1;
   readonly #deleteAfter: string;
@@ -359,6 +375,12 @@ export class BoxTarget implements Target {
   readonly #sleep: (ms: number) => Promise<void>;
   #why: string | undefined = "not checked yet";
   readonly #ended = new Map<string, Ended>();
+  /** The files of ended jobs, on their way here or here. */
+  readonly #copies = new Map<string, PackCopy>();
+  /** The jobs started here whose end isn't kept yet. */
+  readonly #followed = new Set<string>();
+  /** The jobs asked to stop: their files aren't brought, though their steps had ended by then. */
+  readonly #canceled = new Set<string>();
   /** When each running job's box was last kept. */
   readonly #kept = new Map<string, number>();
 
@@ -371,6 +393,9 @@ export class BoxTarget implements Target {
     boxes,
     commits,
     version,
+    files,
+    copyMs,
+    copyWaitMs = COPY_WAIT_MS,
     room = Number.POSITIVE_INFINITY,
     deleteAfter = "130m",
     keepEveryMs = 60_000,
@@ -387,6 +412,9 @@ export class BoxTarget implements Target {
     this.#boxes = boxes;
     this.#commits = commits;
     this.#version = version;
+    this.#files = files;
+    this.#copyMs = copyMs;
+    this.#copyWaitMs = copyWaitMs;
     this.#most = room;
     this.#deleteAfter = deleteAfter;
     this.#keepEveryMs = keepEveryMs;
@@ -438,9 +466,14 @@ export class BoxTarget implements Target {
         now: this.#now,
         sleep: this.#sleep,
       });
+      const spec = {
+        ...steps.spec,
+        result: `${this.#dir}/result.json`,
+        ...(this.#files === undefined ? {} : { files: `${this.#dir}/${PACK}` }),
+      };
       const files: Record<string, string> = {
         "job.sh": jobScript(this.#dir, this.name, this.#provider),
-        "spec.json": JSON.stringify({ ...steps.spec, result: `${this.#dir}/result.json` }),
+        "spec.json": JSON.stringify(spec),
         "tools.json": JSON.stringify(steps.tools ?? {}),
         version: this.#version,
         commit: job.commit as string,
@@ -464,6 +497,7 @@ export class BoxTarget implements Target {
         await this.#remove(box, job.id).catch(() => {});
         throw error;
       }
+      this.#followed.add(job.id);
       const remote: Remote = { id: box };
       return { log: null, remote };
     } finally {
@@ -492,16 +526,57 @@ export class BoxTarget implements Target {
         await this.#keep(box, job.id);
         return { state: "running" };
       }
-      if (word !== "done" && word !== "gone") {
+      if (word !== "done" && word !== "done files" && word !== "gone") {
         throw new Error(`its box didn't say how it is (exit ${said.code}): ${word.slice(0, 200)}`);
       }
       ended = { log: await this.#log(box), gone: word === "gone" };
+      // It took so long that the job was asked after again, and has ended since: nothing of it is begun anew.
+      if (!this.#followed.has(job.id)) return this.#endOf(ended);
       this.#ended.set(job.id, ended);
+      // A job that was canceled keeps none.
+      if (word === "done files" && this.#endOf(ended).state !== "canceled") this.#bring(box, job.id);
+    }
+    // Its box stays while its files come from it: the job runs until then.
+    if (await this.#coming(job.id)) {
+      await this.#keep(box, job.id);
+      return { state: "running" };
     }
     // Its log is kept: the box goes. One that can't be deleted now is asked again (its delete time is the last word).
     await this.#remove(box, job.id);
-    if (ended.gone) return { state: "lost", exitCode: null };
-    return endOf(ended.log === null ? undefined : resultIn(ended.log));
+    return this.#endOf(ended);
+  }
+
+  #endOf({ log, gone }: Ended): Exclude<Status, { state: "running" }> {
+    if (gone) return { state: "lost", exitCode: null };
+    return endOf(log === null ? undefined : resultIn(log));
+  }
+
+  /** Begins to bring the files a job packed on its box. */
+  #bring(box: string, job: string): void {
+    if (this.#files === undefined || this.#copies.has(job) || this.#canceled.has(job)) return;
+    const pull = (to: string, signal: AbortSignal) => this.#boxes.pull(box, `${this.#dir}/${PACK}`, to, signal);
+    const limit = this.#copyMs === undefined ? {} : { ms: this.#copyMs };
+    this.#copies.set(job, new PackCopy(join(this.#files, `${job}.pack`), pull, limit));
+  }
+
+  /** Whether a job's files are still on their way, after a moment's wait for them. */
+  async #coming(job: string): Promise<boolean> {
+    const copy = this.#copies.get(job);
+    if (copy === undefined || copy.packed !== undefined) return false;
+    await Promise.race([copy.ended, this.#sleep(this.#copyWaitMs)]);
+    return copy.packed === undefined;
+  }
+
+  files(job: Pick<Job, "id">): Packed | undefined {
+    return this.#copies.get(job.id)?.packed;
+  }
+
+  kept(job: Pick<Job, "id">): void {
+    this.#ended.delete(job.id);
+    this.#copies.get(job.id)?.remove();
+    this.#copies.delete(job.id);
+    this.#canceled.delete(job.id);
+    this.#followed.delete(job.id);
   }
 
   async logs(job: Job): Promise<string | null> {
@@ -513,6 +588,8 @@ export class BoxTarget implements Target {
   }
 
   async cancel(job: Job): Promise<void> {
+    this.#canceled.add(job.id);
+    this.#copies.get(job.id)?.stop("it was canceled");
     try {
       await this.#boxes.run((job.remote as Remote).id, cancelScript(this.#dir));
     } catch (error) {
@@ -523,7 +600,7 @@ export class BoxTarget implements Target {
 
   /** A job no one will follow (the agent stops, or starts again after a crash): its box is deleted, its steps with it. */
   async abandon(job: Job): Promise<void> {
-    this.#ended.delete(job.id);
+    this.kept(job);
     await this.#remove((job.remote as Remote).id, job.id);
   }
 

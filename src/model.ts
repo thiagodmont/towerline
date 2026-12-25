@@ -168,6 +168,9 @@ export interface Usage {
  */
 export type Status = { state: "running" } | { state: EndState; exitCode: number | null; result?: unknown };
 
+/** The pack of the files a job kept (`src/files.ts`), on this machine; or why it couldn't be brought here. */
+export type Packed = { pack: string } | { why: string };
+
 /** What a target says when it starts a job. */
 export interface Started {
   /** Where the job's log will be, when the target keeps one. */
@@ -245,6 +248,11 @@ export interface Target {
   status(job: Job): Promise<Status>;
   /** A job's log so far, when it keeps one. */
   logs(job: Job): Promise<string | null>;
+  /**
+   * The files a job kept: nothing when it kept none, or when none are brought from this target. Asked once the job ended,
+   * before `kept`, which lets go of them.
+   */
+  files?(job: Job): Packed | undefined;
   /** Stops a job it started (one with its `remote`, for a target that runs it itself). Its end comes back through `status`. */
   cancel(job: Job): Promise<void>;
   /**

@@ -34,14 +34,17 @@ export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.f
   },
   [INSTABOX]: {
     systems: INSTABOX_SYSTEMS,
-    make: ({ env, version, dir, keys }) =>
-      instaboxTarget({ env, version, mirrors: paths(dir).mirrors, key: providerKey(keys[INSTABOX] as string, env) }),
+    make: ({ env, version, dir, keys }) => {
+      const { mirrors, files } = paths(dir);
+      return instaboxTarget({ env, version, mirrors, files, key: providerKey(keys[INSTABOX] as string, env) });
+    },
   },
   [BOAT]: {
     systems: BOAT_SYSTEMS,
     make: ({ env, version, dir, keys }) => {
-      const { mirrors, boat } = paths(dir);
-      return boatTarget({ env, version, mirrors, home: signInHome(boat), key: providerKey(keys[BOAT] as string, env) });
+      const { mirrors, files, boat } = paths(dir);
+      const key = providerKey(keys[BOAT] as string, env);
+      return boatTarget({ env, version, mirrors, files, home: signInHome(boat), key });
     },
   },
 });

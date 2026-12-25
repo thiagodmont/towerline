@@ -1,12 +1,13 @@
 import type { AgentInfo, Ahead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
-import { ago, bytes, percent, usageOf } from "./history.ts";
+import { ago, percent, usageOf } from "./history.ts";
 import { FILES_CAP, FILES_MAX_AGE_MS, LOG_MAX_AGE_MS, LOGS_CAP } from "./logs.ts";
 import { type Job, LocalTarget, lockList, locksByTarget, weightAway } from "./model.ts";
 import { LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
+import { bytes } from "./size.ts";
 
 /**
  * The version of the `--json` shapes below. They are stable: a field is added, never changed or removed, within one

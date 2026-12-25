@@ -22,13 +22,13 @@ import {
   hasContainers,
   noContainers,
   notOurs,
-  removeTree,
   resultOf,
   sized,
   sweep,
   sweepHere,
 } from "../src/container.ts";
 import type { Box, Engine, Image } from "../src/engines.ts";
+import { removeTree } from "../src/files.ts";
 import { paths } from "../src/paths.ts";
 import type { Container } from "../src/routing.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";

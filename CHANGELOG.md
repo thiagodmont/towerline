@@ -11,10 +11,10 @@ Each release's notes are its section here; the release workflow publishes them.
   with its screenshots, where it was skipped before: `towerline files <job>` lists them and says where they are. The
   workflow needs no change: `if:`, `path` with its wildcards and exclusions, `if-no-files-found`, `include-hidden-files`,
   `overwrite` and `archive` mean what they mean on GitHub. It works for jobs on this machine, in a container or not. Those
-  of a job on another of your machines stay on that one, and its log says so. A job on a cloud target keeps none yet. Files
-  go as logs do: 7 days, 1 GB in all, those of jobs that failed last; a job keeps 200 MB and 5,000 files at most. Such a
-  step fails for what it fails for on GitHub (no `path`, a name used twice): `actions: { actions/upload-artifact: skip }`
-  in towerline.yml skips it, as before.
+  of a job on another of your machines stay on that one, and its log says so. Those of a job on an Instabox or Boat box come
+  here before its box is deleted. A job on GitHub's machines keeps none yet. Files go as logs do: 7 days, 1 GB in all,
+  those of jobs that failed last; a job keeps 200 MB and 5,000 files at most. Such a step fails for what it fails for on
+  GitHub (no `path`, a name used twice): `actions: { actions/upload-artifact: skip }` in towerline.yml skips it, as before.
 
 ## 0.27.0
 

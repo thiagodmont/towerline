@@ -129,7 +129,7 @@ describe("a provider's CLI", () => {
     const { PATH, said } = program("boat", '{"currentLimits":{"activeSandboxes":2}}');
     const home = join(dir, "boat");
     const env = { PATH, HOME: "/h" };
-    const given = { env, version: "1", mirrors: join(dir, "mirrors"), home };
+    const given = { env, version: "1", mirrors: join(dir, "mirrors"), files: join(dir, "files"), home };
     const target = boatTarget({ ...given, key: { variable: "CI_BOAT_KEY", value: "k3y" } });
     await target.check();
     expect(target.unavailable()).toBeUndefined();
@@ -168,7 +168,8 @@ describe("a provider's CLI", () => {
 
   it("gets Instabox's key in the variable its CLI reads", async () => {
     const { PATH, said } = program("instabox", '{"limits":{"maxMachines":3}}');
-    const given = { env: { PATH, HOME: "/h" }, version: "1", mirrors: join(dir, "mirrors") };
+    const [mirrors, files] = [join(dir, "mirrors"), join(dir, "files")];
+    const given = { env: { PATH, HOME: "/h" }, version: "1", mirrors, files };
     const target = instaboxTarget({ ...given, key: { variable: "CI_INSTABOX_KEY", value: "k3y" } });
     await target.check();
     expect(target.room).toBe(3);
