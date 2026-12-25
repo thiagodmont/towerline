@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.28.0
+
+What explains a failed job stays: its log for 7 days, and the files it uploaded, such as a test report.
 
 - **A failed job's log is still there days later.** Logs are kept for 7 days however many jobs run, not only the newest 100,
   which were a few hours' worth on a busy machine. They take 1 GB in all at most (5 GB before): past that, the logs of
