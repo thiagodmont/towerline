@@ -50,9 +50,17 @@ function file(name: string, holds: string | number, as = `a/${name}`): Found {
   return { from, as, size: statSync(from).size };
 }
 
-/** A pack made by hand, as a hostile job could. */
-function forged(index: unknown, data = "", { mark = "TLF1", length }: { mark?: string; length?: number } = {}): void {
-  const text = Buffer.from(typeof index === "string" ? index : JSON.stringify(index));
+/** A pack made by hand, as a hostile job could: its files and how many were left out, or its index as it is. */
+function forged(
+  index: string | { files: unknown[]; [more: string]: unknown },
+  data = "",
+  { mark = "TLF1", length }: { mark?: string; length?: number } = {},
+): void {
+  const lines = (given: { files: unknown[] }) => {
+    const { files: its, ...head } = given;
+    return [head, ...its].map((line) => `${JSON.stringify(line)}\n`).join("");
+  };
+  const text = Buffer.from(typeof index === "string" ? index : lines(index));
   const end = Buffer.alloc(8);
   end.writeUInt32BE(length ?? text.length);
   end.write(mark, 4, "latin1");
@@ -145,6 +153,25 @@ describe("a job's files", () => {
     expect(await keep()).toEqual({ files: 1, bytes: 1, left: 7 });
   });
 
+  it("aren't a repository's own: git would do what its settings say, run beside them", async () => {
+    const made = await Pack.create(pack);
+    const { took, left } = await made.add("a", [
+      file("HEAD", "1", "a/bare/HEAD"),
+      file("objects", "22", "a/bare/objects/x"),
+      file("config", "333", "a/bare/config"),
+      file("hidden", "4444", "a/.git/config"),
+      file("other", "55555", "a/objects/x"),
+    ]);
+    await made.close();
+    expect([took.files, left.files]).toEqual([3, 2]);
+    await keep();
+    expect((await listFiles(files, "job1")).map(({ path }) => path)).toEqual([
+      "a/bare/HEAD",
+      "a/bare/config",
+      "a/objects/x",
+    ]);
+  });
+
   it("are at most so many", async () => {
     const made = await Pack.create(pack);
     const { from, size } = file("x", "x");
@@ -174,7 +201,7 @@ describe("a pack a job could have forged", () => {
     ["a path to where it is", () => forged(one("."), "x"), "its path leads elsewhere"],
     ["no path", () => forged(one(""), "x"), "it has no name"],
     ["a path that isn't text", () => forged({ files: [{ path: ["a"], at: 0, size: 1 }] }, "x"), "it has no name"],
-    ["half a character", () => forged('{"files":[{"path":"\\ud800","at":0,"size":1}]}', "x"), "isn't text"],
+    ["half a character", () => forged('{}\n{"path":"\\ud800","at":0,"size":1}\n', "x"), "isn't text"],
     ["a terminal's escape", () => forged(one("a\u001b[2J"), "x"), "a control character"],
     ["a name that ends early", () => forged(one("a\u0000.txt"), "x"), "a control character"],
     ["a path too long", () => forged(one("a/".repeat(300).concat("b")), "x"), "over 512 bytes"],
@@ -189,6 +216,11 @@ describe("a pack a job could have forged", () => {
     [
       "names a Mac takes for one",
       () => forged({ files: [one("Report/é").files[0], one("report/e\u0301").files[0]] }, "x"),
+      "two files have one name",
+    ],
+    [
+      "names a Mac takes for one by a letter it has twice",
+      () => forged({ files: [one("stra\u00dfe").files[0], one("STRA\u1e9eE").files[0]] }, "x"),
       "two files have one name",
     ],
     [
@@ -215,11 +247,25 @@ describe("a pack a job could have forged", () => {
         const deep = (i: number) => `${i}/${"d/".repeat(29)}f`;
         forged({ files: Array.from({ length: 200 }, (_, i) => ({ path: deep(i), at: 0, size: 0 })) });
       },
-      "two files have one name",
+      "they are in over 5000 folders",
     ],
-    ["no list", () => forged({ left: 1 }), "it has no files"],
-    ["nothing", () => forged(null), "it has no files"],
-    ["what isn't JSON", () => forged("{"), "it isn't JSON"],
+    ["what isn't JSON", () => forged("{\n"), "it isn't JSON"],
+    ["a line without its end", () => forged("{}"), "a line of it is too long"],
+    ["a line longer than any file's", () => forged(`${"[".repeat(2000)}\n`), "a line of it is too long"],
+    ["a repository", () => forged(one("a/.git/config"), "x"), "a repository's own files aren't kept"],
+    ["one as another disk names it", () => forged(one("a/.G\u200cit/config"), "x"), "a repository's own files"],
+    ["another program's", () => forged(one(".hg/hgrc"), "x"), "a repository's own files"],
+    [
+      "one by another name",
+      () => forged({ files: ["b/HEAD", "b/config", "b/objects/x"].map((path) => one(path).files[0]) }, "x"),
+      "a repository's own files",
+    ],
+    [
+      "one whose files are elsewhere",
+      () => forged({ files: ["commondir", "head"].map((path) => one(path).files[0]) }, "x"),
+      "a repository's own files",
+    ],
+    ["a name that reads as another", () => forged(one("report\u202elmth.sh"), "x"), "turns text around"],
     ["no mark", () => forged(one("a"), "x", { mark: "NOPE" }), "it isn't whole"],
     ["a list longer than it", () => forged(one("a"), "x", { length: 4000 }), "it isn't whole"],
     ["a list too long to read", () => forged(one("a"), "x", { length: 2 ** 31 }), "it isn't whole"],
@@ -329,6 +375,24 @@ describe("keeping a job's files", () => {
     expect(readdirSync(join(dir, "other"))).toEqual([]);
   });
 
+  it("counts what small files and their folders take on the disk", async () => {
+    const small = Array.from({ length: 10 }, (_, i) => ({ path: `${i}/f`, at: 0, size: i === 0 ? 0 : 1 }));
+    forged({ files: small }, "x");
+    // 10 files, 10 folders and the job's own.
+    const takes = 21 * 4096;
+    await expect(keepFiles(pack, files, "job1", () => 1024 ** 3 + takes - 1)).rejects.toThrow("nearly full");
+    expect(await keepFiles(pack, files, "job1", () => 1024 ** 3 + takes)).toEqual({ files: 10, bytes: 9, left: 0 });
+    expect(JSON.parse(readFileSync(join(files, "job1.json"), "utf8"))).toMatchObject({ bytes: 9, disk: takes });
+  });
+
+  it.skipIf(process.getuid?.() === 0)("goes on when what is in the pack's place can't be removed", async () => {
+    mkdirSync(join(pack, "in"), { recursive: true });
+    chmodSync(pack, 0o500);
+    await keepIts(pack, files, "job1", say);
+    chmodSync(pack, 0o700);
+    expect(said).toEqual(["its files couldn't be kept: they aren't in a file"]);
+  });
+
   it("says what a path can't be", () => {
     expect([badPath("a/b c/é.html"), badPath("...")]).toEqual([undefined, undefined]);
     expect(countText({ files: 12, bytes: 3.4 * 1024 ** 2 })).toBe("12 files, 3.4 MB");
@@ -336,8 +400,12 @@ describe("keeping a job's files", () => {
 });
 
 describe("old files", () => {
+  /** The id of a job, from a word: as long as Towerline's are. */
+  const idOf = (word: string) => `j${word.replace(/[^a-z]/g, "").padEnd(16, "0")}`;
+  const ids = (...words: string[]) => words.map(idOf);
   /** A job's files, `ago` ms old and of `size` bytes by what is said of them. */
-  function kept(id: string, ago: number, size = 1): void {
+  function kept(word: string, ago: number, size = 1): void {
+    const id = idOf(word);
     mkdirSync(join(files, id, "a"), { recursive: true });
     writeFileSync(join(files, id, "a", "f"), "x");
     writeFileSync(join(files, `${id}.json`), JSON.stringify({ files: 1, bytes: size, left: 0 }));
@@ -355,17 +423,19 @@ describe("old files", () => {
     kept("old", FILES_MAX_AGE_MS + 1000);
     kept("running", FILES_MAX_AGE_MS + 1000);
     // What a run that was killed left half kept; one that runs may be keeping its own now.
-    mkdirSync(join(files, "killed.part"));
-    mkdirSync(join(files, "unsaid"));
-    mkdirSync(join(files, "running.part"));
+    mkdirSync(join(files, `${idOf("killed")}.part`));
+    mkdirSync(join(files, idOf("unsaid")));
+    mkdirSync(join(files, `${idOf("running")}.part`));
+    // What isn't Towerline's stays.
+    mkdirSync(join(files, "my documents"));
     writeFileSync(join(files, ".DS_Store"), "");
     let asked = 0;
-    await pruneFiles(files, new Set(["running"]), () => {
+    await pruneFiles(files, new Set(ids("running")), () => {
       asked++;
       return [];
     });
-    expect(left()).toEqual(["new", "running", "running.part"]);
-    expect(existsSync(join(files, "old.json"))).toBe(false);
+    expect(left()).toEqual([".DS_Store", ...ids("new", "running"), `${idOf("running")}.part`, "my documents"]);
+    expect(existsSync(join(files, `${idOf("old")}.json`))).toBe(false);
     expect(asked).toBe(0);
   });
 
@@ -383,13 +453,13 @@ describe("old files", () => {
     kept("passed-new", 1000, 40);
     kept("running", 9500, 500);
     const prune = async (cap: number) => {
-      await pruneFiles(files, new Set(["running"]), () => ["failed"], { cap });
+      await pruneFiles(files, new Set(ids("running")), () => ids("failed"), { cap });
       return left();
     };
     expect(await prune(120)).toHaveLength(4);
-    expect(await prune(119)).toEqual(["failed", "passed-new", "running"]);
-    expect(await prune(40)).toEqual(["failed", "running"]);
-    expect(await prune(39)).toEqual(["running"]);
+    expect(await prune(119)).toEqual(ids("failed", "passed-new", "running"));
+    expect(await prune(40)).toEqual(ids("failed", "running"));
+    expect(await prune(39)).toEqual(ids("running"));
   });
 
   it.skipIf(process.getuid?.() === 0)("stay when they can't be removed", async () => {
@@ -400,6 +470,6 @@ describe("old files", () => {
     } finally {
       chmodSync(files, 0o700);
     }
-    expect(readdirSync(files)).toContain("old.json");
+    expect(readdirSync(files)).toContain(`${idOf("old")}.json`);
   });
 });

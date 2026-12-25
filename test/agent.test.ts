@@ -480,10 +480,11 @@ describe("the agent", () => {
     agent = startAgent({ dir });
     await until(() => !there()[1]);
     expect(there()).toEqual([true, false, true]);
-    keep("newer", FILES_CAP * 0.6);
+    const newer = "jnewer0000000000";
+    keep(newer, FILES_CAP * 0.6);
     await (await submit()).next();
     // The one that ran is lost by now: the older of the two that failed goes.
-    await until(() => !existsSync(join(files, "newer")) && !there()[0]);
+    await until(() => !existsSync(join(files, newer)) && !there()[0]);
     expect(there()).toEqual([false, false, true]);
   });
 

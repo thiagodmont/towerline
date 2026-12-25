@@ -86,7 +86,7 @@ export async function upload(
   say(
     left.files === 0
       ? `${countText(took)}, to keep as \`${artifact}\``
-      : `${countText(took)}, to keep as \`${artifact}\`; ${countText(left)} left out: a job keeps ${bytes(JOB_FILES_CAP)} and ${MOST_FILES} files at most, each one it can read, of a name of its own`,
+      : `${countText(took)}, to keep as \`${artifact}\`; ${countText(left)} left out: a job keeps ${bytes(JOB_FILES_CAP)} and ${MOST_FILES} files at most, each one it can read, of a name of its own, and none of a repository's own`,
   );
   return 0;
 }

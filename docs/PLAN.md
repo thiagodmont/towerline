@@ -706,21 +706,27 @@ already, in its `actions/upload-artifact` step, so Towerline keeps those, and as
   `retention-days` and `compression-level` mean nothing here. Its outputs (`artifact-url`) are empty. Passing files from one
   job to another stays out: `download-artifact` is skipped.
 - **One file leaves the job: a pack** (`src/files.ts`). `towerline steps` packs the files as each step runs, where its spec
-  says (`files`); whoever runs the job keeps them from it once it ended. A pack is the files' bytes, then an index (JSON:
-  paths, where each starts, sizes), then the index's length. It can say no more than names and bytes: a link, an owner or a
+  says (`files`); whoever runs the job keeps them from it once it ended. A pack is the files' bytes, then an index (JSON, a
+  line for each file: its path, where it starts, its size), then the index's length. It can say no more than names and bytes: a link, an owner or a
   permission has no way to be in it. Not a tar, which can say them all, and which each tool unpacks its own way.
 - **A pack is a stranger's**: the machine that wrote it ran anyone's commit. All of it is checked before anything is
-  written: a plain file, not a link; its size; its index's; each path (no `..`, not absolute, no empty part, no control
-  character, 512 bytes and 32 folders at most); no two names that are one on a disk which ignores case, and no file that is
-  a folder too; how many files, and their bytes in all, though the same bytes be named many times. One thing wrong, and
-  none is kept. Then each is written as a new file (0600, `O_EXCL`) in a new folder, which takes its name once whole.
+  written: a plain file, not a link; its size; its index's, and each line's before it is read; each path (no `..`, not
+  absolute, no empty part, no character that controls a terminal or turns text around, 512 bytes and 32 folders at most);
+  no two names that are one on a disk which ignores case, and no file that is a folder too; how many files, and their bytes
+  in all, though the same bytes be named many times. One thing wrong, and none is kept. Then each is written as a new file (0600, `O_EXCL`) in a new folder, which takes its name once whole.
+- **No repository is kept**: a `.git`, `.hg` or `.jj`, or a folder with a `HEAD` beside `objects` or `commondir`, which git
+  takes for a repository whatever its name. Its settings name commands (`core.fsmonitor`), and git runs them for whoever
+  asks it anything in that folder, as a shell's prompt does: a job in a container would run them outside it. The steps
+  leave such files out, and a pack that has them is refused.
 - **They are in `files/<job id>/<artifact>/`** in Towerline's folder, with `<job id>.json` beside it, written last: how
   many, and their bytes. `towerline files <job>` lists them and says where they are. The folder is all there is to it: the
   queue's state knows nothing of them.
 - **A job keeps 200 MB and 5,000 files at most.** Each step's smallest go first, so its large trace leaves out no report of
-  the same step; what an earlier step took stays taken, until `overwrite` replaces it. What is left out is counted in its log. All together they go as logs do: 7 days, then past 1 GB those of jobs that passed, then of
-  those that failed; apart from the logs' own 1 GB, and never those of a job that runs. The agent looks as a job starts, and
-  as it starts itself; no job waits for that.
+  the same step; what an earlier step took stays taken, until `overwrite` replaces it. What is left out is counted in its
+  log. All together they go as logs do: 7 days, then past 1 GB (counted as they take room on the disk, small files and
+  folders too) those of jobs that passed, then of those that failed; apart from the logs' own 1 GB, and never those of a job
+  that runs. The agent looks as a job starts, and as it starts itself; no job waits for that. It removes nothing whose name
+  isn't one Towerline gives.
 - **The job waits for the copy**, so its files are there once it ended. How the copy goes never changes how the job ended:
   no room on the disk (1 GB stays free), a pack that isn't right, a folder that isn't the user's are said in its log. A job
   canceled keeps none.

@@ -8,9 +8,10 @@ import { FILES_CAP, FILES_MAX_AGE_MS, goFirst, ownKept } from "./logs.ts";
  * The files a job keeps (docs/PLAN.md › The files a job keeps): those its `upload-artifact` steps name, packed into one
  * file where they run, then kept from it in Towerline's folder, beside the logs.
  *
- * A pack is the files' bytes, an index (JSON: each one's path, where its bytes start and how many), then the index's
- * length and `MARK`. It can say nothing but names and bytes: no link, no owner, no permission. Whoever wrote it ran
- * anyone's commit, so all of it is checked before anything is written (`indexOf`).
+ * A pack is the files' bytes, an index, then the index's length and `MARK`. The index is JSON, a line for each value: how
+ * many files were left out, then each file's path, where its bytes start and how many. It can say nothing but names and
+ * bytes: no link, no owner, no permission. Whoever wrote it ran anyone's commit, so all of it is checked before anything
+ * is written (`indexOf`).
  */
 
 /** The most one job keeps: bytes, and files. */
@@ -21,8 +22,12 @@ export const MOST_FILES = 5_000;
 const MOST_PATH = 512;
 const MOST_PART = 255;
 const MOST_DEEP = 32;
-/** The largest index: `MOST_FILES` paths as long as they may be, as JSON. */
-const MOST_INDEX = 8 * 1024 ** 2;
+/** The longest line of an index: a path as long as it may be, each of its characters escaped, and its numbers. */
+const MOST_LINE = 2 * MOST_PATH + 128;
+/** The largest index. */
+const MOST_INDEX = (MOST_FILES + 1) * (MOST_LINE + 1);
+/** What a file or a folder takes on a disk is counted in these, whatever its bytes: many small ones take room too. */
+const BLOCK = 4096;
 /** The disk keeps at least this much free, as when a job starts (`MIN_FREE_BYTES`). */
 const MIN_FREE = 1024 ** 3;
 const MARK = "TLF1";
@@ -62,6 +67,9 @@ export function badPath(path: unknown): string | undefined {
   if (typeof path !== "string" || path === "") return "it has no name";
   if (!path.isWellFormed()) return "its name isn't text";
   if (/[\u0000-\u001f\u007f-\u009f]/.test(path)) return "its name has a control character";
+  // They show a name as another: `report<U+202E>lmth.sh` reads as `reporths.html`.
+  if (/[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(path))
+    return "its name has a character that turns text around";
   if (Buffer.byteLength(path) > MOST_PATH) return `its path is over ${MOST_PATH} bytes`;
   const parts = path.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) return "its path leads elsewhere";
@@ -70,26 +78,47 @@ export function badPath(path: unknown): string | undefined {
   return undefined;
 }
 
+/** The folders a repository keeps its own settings in: a program run beside one may do what they say. */
+const REPOSITORIES = new Set([".git", ".hg", ".jj"]);
+
+/** A path as the disk that tells the fewest apart sees it: a Mac's ignores case, and its older kind some characters. */
+function folded(path: string): string {
+  const seen = path.replace(/[\u200c\u200d\u206a-\u206f\ufeff]/g, "");
+  return seen.normalize("NFD").toLowerCase().toUpperCase().toLowerCase().normalize("NFD");
+}
+
 /**
- * The names taken in a job's folder: two that are one on a disk which ignores case (a Mac's) are the same, and a file's
- * can't be a folder's too.
+ * The names taken in a job's folder: two that are one on some disk are the same (`folded`), and a file's can't be a
+ * folder's too. No repository is among them: its settings name commands, which `git status` in the folder, or a prompt
+ * that asks git, would run as the user.
  */
 class Names {
   readonly #taken = new Map<string, "file" | "folder">();
-  #folders = 0;
+  folders = 0;
 
-  /** Takes a file's path: false when it, or a folder on its way, is taken, or there are too many folders. */
-  take(path: string): boolean {
-    const parts = path.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD").split("/");
+  /** Takes a file's path, or says why it can't be. */
+  take(path: string): string | undefined {
+    const parts = folded(path).split("/");
     const ways = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+    if (parts.some((part) => REPOSITORIES.has(part)) || ways.some((way) => this.#isGit(way))) {
+      return "a repository's own files aren't kept";
+    }
     const file = ways.pop() as string;
-    if (this.#taken.has(file) || ways.some((way) => this.#taken.get(way) === "file")) return false;
+    if (this.#taken.has(file) || ways.some((way) => this.#taken.get(way) === "file")) return "two files have one name";
     const made = ways.filter((way) => !this.#taken.has(way));
-    if (this.#folders + made.length > MOST_FILES) return false;
-    this.#folders += made.length;
+    if (this.folders + made.length > MOST_FILES) return `they are in over ${MOST_FILES} folders`;
+    this.folders += made.length;
     for (const way of made) this.#taken.set(way, "folder");
     this.#taken.set(file, "file");
-    return true;
+    return undefined;
+  }
+
+  /** Whether a name makes its folder one git takes for a repository, whatever it is called: a `HEAD` beside `objects`. */
+  #isGit(way: string): boolean {
+    const [, folder, name] = /^(.*\/)?([^/]*)$/.exec(way) as unknown as [string, string | undefined, string];
+    const has = (other: string) => this.#taken.has(`${folder ?? ""}${other}`);
+    if (name === "head") return has("objects") || has("commondir");
+    return (name === "objects" || name === "commondir") && has("head");
   }
 }
 
@@ -119,8 +148,8 @@ export class Pack {
 
   /**
    * Adds an artifact's files, in place of those it had: the smallest first, so that one too large for the room there is
-   * leaves out no other of them. Says how many it took, and how many it left out: too many, or too large in all; of a name that can't be
-   * kept, or that is another's; or gone, or not to be read.
+   * leaves out no other of them. Says how many it took, and how many it left out: too many, or too large in all; of a name
+   * that can't be kept, or that is another's; a repository's own; or gone, or not to be read.
    */
   async add(artifact: string, found: readonly Found[]): Promise<{ took: Count; left: Count }> {
     if (this.#broken !== undefined) throw new Error(this.#broken);
@@ -136,7 +165,8 @@ export class Pack {
       ];
       for (const { from, as, size } of [...found].sort((a, b) => a.size - b.size || (a.as < b.as ? -1 : 1))) {
         const fits = others.length + entries.length < MOST_FILES && this.#end + size <= JOB_FILES_CAP;
-        const copied = fits && badPath(as) === undefined && names.take(as) ? await this.#copy(from) : undefined;
+        const bad = fits ? (badPath(as) ?? names.take(as)) : "no room";
+        const copied = bad === undefined ? await this.#copy(from) : undefined;
         if (copied === undefined) {
           left.files++;
           left.bytes += size;
@@ -204,7 +234,7 @@ export class Pack {
 
   async #finish(): Promise<void> {
     const left = [...this.#artifacts.values()].reduce((sum, its) => sum + its.left, 0);
-    const index = Buffer.from(JSON.stringify({ files: this.#files(), left }));
+    const index = Buffer.from([{ left }, ...this.#files()].map((line) => `${JSON.stringify(line)}\n`).join(""));
     const end = Buffer.alloc(END);
     end.writeUInt32BE(index.length);
     end.write(MARK, 4, "latin1");
@@ -282,8 +312,29 @@ export async function copyPack(from: string, to: string): Promise<void> {
   }
 }
 
-/** A pack's index, once all of it is right: each path one inside the folder, no name twice, and no more than a job may. */
-async function indexOf(pack: FileHandle): Promise<{ files: Entry[]; left: number }> {
+/** An index's values: each line is measured, and they are counted, before it is read. */
+function* linesOf(text: Buffer): Generator<unknown> {
+  let count = 0;
+  for (let start = 0; start < text.length; ) {
+    const end = text.indexOf("\n", start);
+    if (end === -1 || end - start > MOST_LINE) throw new Error("a line of it is too long");
+    if (++count > MOST_FILES + 1) throw new Error(`it has over ${MOST_FILES} files`);
+    let line: unknown;
+    try {
+      line = JSON.parse(text.toString("utf8", start, end));
+    } catch {
+      throw new Error("it isn't JSON");
+    }
+    yield line;
+    start = end + 1;
+  }
+}
+
+/**
+ * A pack's index, once all of it is right: each path one inside the folder, no name twice, and no more than a job may. And
+ * what its files take on a disk, folders and all.
+ */
+async function indexOf(pack: FileHandle): Promise<{ files: Entry[]; left: number; disk: number }> {
   const wrong = (why: string) => new Error(`what lists them isn't right: ${why}`);
   const { size } = await pack.stat();
   const end = Buffer.alloc(END);
@@ -294,30 +345,33 @@ async function indexOf(pack: FileHandle): Promise<{ files: Entry[]; left: number
   const data = size - END - length;
   const text = Buffer.alloc(length);
   await pack.read(text, 0, length, data);
-  let said: { files?: unknown; left?: unknown } | null;
-  try {
-    said = JSON.parse(text.toString("utf8")) as typeof said;
-  } catch {
-    throw wrong("it isn't JSON");
-  }
-  if (!Array.isArray(said?.files)) throw wrong("it has no files");
-  if (said.files.length > MOST_FILES) throw wrong(`it has over ${MOST_FILES} files`);
   const names = new Names();
-  let total = 0;
-  const files = said.files.map((given: Partial<Entry> | null): Entry => {
+  let [total, blocks] = [0, 0];
+  const entryOf = (given: Partial<Entry> | null): Entry => {
     const { path, at, size: bytes } = given ?? {};
     const why = badPath(path);
-    if (why !== undefined) throw wrong(why);
-    if (!Number.isSafeInteger(at) || !Number.isSafeInteger(bytes)) throw wrong("a file has no size");
+    if (why !== undefined) throw new Error(why);
+    if (!Number.isSafeInteger(at) || !Number.isSafeInteger(bytes)) throw new Error("a file has no size");
     const entry = { path, at, size: bytes } as Entry;
-    if (entry.at < 0 || entry.size < 0 || entry.at + entry.size > data) throw wrong("a file isn't in it");
+    if (entry.at < 0 || entry.size < 0 || entry.at + entry.size > data) throw new Error("a file isn't in it");
     total += entry.size;
-    if (total > JOB_FILES_CAP) throw wrong(`it has over ${sizeText(JOB_FILES_CAP)}`);
-    if (!names.take(entry.path)) throw wrong("two files have one name");
+    blocks += Math.max(1, Math.ceil(entry.size / BLOCK));
+    if (total > JOB_FILES_CAP) throw new Error(`it has over ${sizeText(JOB_FILES_CAP)}`);
+    const taken = names.take(entry.path);
+    if (taken !== undefined) throw new Error(taken);
     return entry;
-  });
-  const { left } = said;
-  return { files, left: typeof left === "number" && Number.isSafeInteger(left) && left > 0 ? left : 0 };
+  };
+  try {
+    const [head, ...files] = linesOf(text).map((line, i) => (i === 0 ? line : entryOf(line as Partial<Entry> | null)));
+    const left = (head as { left?: unknown } | null | undefined)?.left;
+    return {
+      files: files as Entry[],
+      left: typeof left === "number" && Number.isSafeInteger(left) && left > 0 ? left : 0,
+      disk: (blocks + names.folders + 1) * BLOCK,
+    };
+  } catch (error) {
+    throw wrong((error as Error).message);
+  }
 }
 
 /** Where the files of job `id` are, in the files folder `files`. */
@@ -352,7 +406,7 @@ export async function keepFiles(
     if (index.files.length === 0) return undefined;
     ownKept(files);
     const bytes = index.files.reduce((sum, { size }) => sum + size, 0);
-    if (freeBytes(files) - bytes < MIN_FREE) throw new Error("the disk is nearly full");
+    if (freeBytes(files) - index.disk < MIN_FREE) throw new Error("the disk is nearly full");
     await rm(part, { recursive: true, force: true });
     await mkdir(part, { mode: 0o700 });
     const made = new Set([part]);
@@ -370,7 +424,7 @@ export async function keepFiles(
     }
     await rename(part, into);
     const kept: Kept = { files: index.files.length, bytes, left: index.left };
-    await writeFile(markOf(files, id), JSON.stringify(kept), { mode: 0o600 });
+    await writeFile(markOf(files, id), JSON.stringify({ ...kept, disk: index.disk }), { mode: 0o600 });
     return kept;
   } catch (error) {
     await rm(part, { recursive: true, force: true }).catch(() => {});
@@ -401,14 +455,19 @@ export async function keepIts(
   } catch (error) {
     say(`its files couldn't be kept: ${(error as Error).message}`);
   } finally {
-    rmSync(pack, { recursive: true, force: true });
+    try {
+      rmSync(pack, { recursive: true, force: true });
+    } catch {
+      // What is in its place can't be removed: it goes, or stays, with the folder it is in.
+    }
   }
 }
 
 /** What is kept of a job, or nothing: it kept none, or they went. */
 export function keptOf(files: string, id: string): Kept | undefined {
   try {
-    return JSON.parse(readFileSync(markOf(files, id), "utf8")) as Kept;
+    const { files: count, bytes, left } = JSON.parse(readFileSync(markOf(files, id), "utf8")) as Kept;
+    return { files: count, bytes, left };
   } catch {
     return undefined;
   }
@@ -429,10 +488,13 @@ export async function listFiles(files: string, id: string): Promise<{ path: stri
   return found.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
+/** The names Towerline gives in the files folder: a job's id (`store.ts`), and what it adds to one. */
+const OURS = /^(j[0-9a-z]{12,32})(?:\.(?:json|part|pack))?$/;
+
 /**
  * Removes the files of jobs older than `maxAgeMs`, then, while the others take more than `cap` bytes in all, those that
  * go first, as logs do (`goFirst`), and what a run that was killed left half kept. Never those of `inUse`, the jobs that
- * run. `failures`, the ids of the jobs that failed or were lost, is asked only when something has to go.
+ * run, nor what has a name Towerline doesn't give (`OURS`). `failures`, the ids of the jobs that failed or were lost, is asked only when something has to go.
  */
 export async function pruneFiles(
   files: string,
@@ -460,9 +522,12 @@ export async function pruneFiles(
       return false;
     }
   };
-  const marked = new Set(names.flatMap((name) => (name.endsWith(".json") ? [name.slice(0, -5)] : [])));
-  for (const name of names) {
-    const id = name.replace(/\..*$/, "");
+  const ours = names.flatMap((name) => {
+    const id = OURS.exec(name)?.[1];
+    return id === undefined ? [] : [{ name, id }];
+  });
+  const marked = new Set(ours.flatMap(({ name, id }) => (name === `${id}.json` ? [id] : [])));
+  for (const { name, id } of ours) {
     if (!inUse.has(id) && !(marked.has(id) && (name === id || name === `${id}.json`))) {
       await rm(join(files, name), { recursive: true, force: true }).catch(() => {});
     }
@@ -473,8 +538,8 @@ export async function pruneFiles(
     try {
       const { mtimeMs } = await lstat(markOf(files, id));
       if (now - mtimeMs > maxAgeMs && (await remove(id))) continue;
-      const { bytes } = JSON.parse(await readFile(markOf(files, id), "utf8")) as Kept;
-      kept.push({ id, mtime: mtimeMs, size: bytes });
+      const { bytes, disk = bytes } = JSON.parse(await readFile(markOf(files, id), "utf8")) as Kept & { disk?: number };
+      kept.push({ id, mtime: mtimeMs, size: disk });
     } catch {
       // Gone meanwhile.
     }
