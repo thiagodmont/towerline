@@ -68,7 +68,7 @@ jobs:
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "the commit is a full id (40 hex digits): not $COMMIT" >&2; exit 1; }
       # The whole history and every branch (`fetch-depth: 0`), as a local checkout has: a job's steps may ask git for
       # them (`git merge-base origin/main HEAD`).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.commit }}
           fetch-depth: 0
@@ -82,23 +82,24 @@ jobs:
         with:
           version: ${{ fromJSON(env.TOOLS).pnpm.version }}
       - if: fromJSON(env.TOOLS).node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ fromJSON(env.TOOLS).node.version }}
           node-version-file: ${{ fromJSON(env.TOOLS).node.file }}
+          package-manager-cache: false
       - if: fromJSON(env.TOOLS).python3
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ fromJSON(env.TOOLS).python3.version }}
           python-version-file: ${{ fromJSON(env.TOOLS).python3.file }}
       - if: fromJSON(env.TOOLS).go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ fromJSON(env.TOOLS).go.version }}
           go-version-file: ${{ fromJSON(env.TOOLS).go.file }}
           cache: false
       - if: fromJSON(env.TOOLS).java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: ${{ fromJSON(env.TOOLS).java.distribution || 'temurin' }}
           java-version: ${{ fromJSON(env.TOOLS).java.version }}
@@ -183,7 +184,7 @@ jobs:
     outputs:
       cells: ${{ steps.plan.outputs.cells }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # The inputs reach the scripts as variables, never written into them.
@@ -233,7 +234,7 @@ jobs:
       # No cloud target: a pull request's code runs on this machine only.
       TOWERLINE_TARGETS: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -246,23 +247,24 @@ jobs:
         with:
           version: ${{ fromJSON(env.TOOLS).pnpm.version }}
       - if: fromJSON(env.TOOLS).node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ fromJSON(env.TOOLS).node.version }}
           node-version-file: ${{ fromJSON(env.TOOLS).node.file }}
+          package-manager-cache: false
       - if: fromJSON(env.TOOLS).python3
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ fromJSON(env.TOOLS).python3.version }}
           python-version-file: ${{ fromJSON(env.TOOLS).python3.file }}
       - if: fromJSON(env.TOOLS).go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ fromJSON(env.TOOLS).go.version }}
           go-version-file: ${{ fromJSON(env.TOOLS).go.file }}
           cache: false
       - if: fromJSON(env.TOOLS).java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: ${{ fromJSON(env.TOOLS).java.distribution || 'temurin' }}
           java-version: ${{ fromJSON(env.TOOLS).java.version }}
