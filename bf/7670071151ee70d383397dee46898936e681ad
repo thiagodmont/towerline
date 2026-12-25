@@ -1,0 +1,41 @@
+src/boxes.ts
+  s_d3901b6d5c4af3::t_c660f7ec0bcc2f 380-383,500,533-534,556,578-579,591
+src/boxfiles.ts
+  s_d3901b6d5c4af3::t_07a7a364518b5a 1,3,51-52,93
+src/codehost.ts
+  s_d3901b6d5c4af3::t_7df6fe6fcaff8a 55-57,82-88,92-93
+src/container.ts
+  s_d3901b6d5c4af3::t_4dd6c8419fd0b2 25
+src/files.ts
+  s_d3901b6d5c4af3::t_01d306f56c93b4 486-498,556-562
+src/worker.ts
+  s_d3901b6d5c4af3::t_5f8bcd5c7d5e16 20-21
+test/boxfiles.test.ts
+  s_d3901b6d5c4af3::t_bbc2b4ca1db8a2 130-143
+test/codehost.test.ts
+  s_d3901b6d5c4af3::t_b42253c16bce93 228-233
+test/container.test.ts
+  s_d3901b6d5c4af3::t_b159dec7529467 31
+test/files.test.ts
+  s_d3901b6d5c4af3::t_c2570570322109 474-486
+test/instabox.test.ts
+  s_d3901b6d5c4af3::t_da23bdbd29d683 758-787
+test/queue.test.ts
+  s_d3901b6d5c4af3::t_60e0b77904b2c8 294,296-299,313,323,340,344-355
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bf7670071151ee70d383397dee46898936e681ad",
+  "prompts": {},
+  "sessions": {
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
