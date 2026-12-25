@@ -52,6 +52,10 @@ describe("the boat CLI", () => {
     const subscribe = "its account needs a subscription (https://boat.dev/pricing)";
     const trialOver = { ...none, startBlockedReason: "subscription_required", blockedReason: "subscription_required" };
     expect(await ready(trialOver)).toBe(subscribe);
+    // Why no box starts now comes before why the account is blocked, when they differ.
+    expect(await ready({ ...none, startBlockedReason: "subscription_required", blockedReason: "other" })).toBe(
+      subscribe,
+    );
     // An older CLI has only one of them.
     expect(await ready({ canStart: false, blockedReason: "subscription_required" })).toBe(subscribe);
     // Whatever else is full, it is the subscription that is missing.
@@ -61,6 +65,9 @@ describe("the boat CLI", () => {
       "Boat starts no box for its account: account_review (`boat limits`)",
     );
     expect(await ready({ ...none, blockedReason: "constructor" })).toContain(": constructor (");
+    // An account that may have no box at all isn't one whose boxes are all in use.
+    const noBoxes = { ...none, blockedReason: "account_review", currentLimits: { activeSandboxes: 0 } };
+    expect(await ready(noBoxes)).toContain("account_review");
     expect(await ready(none)).toBe("Boat starts no box for its account: it doesn't say why (`boat limits`)");
     expect(await ready({ canStart: false, currentLimits: null })).toContain("it doesn't say why");
   });

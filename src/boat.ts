@@ -101,7 +101,9 @@ function blocked(limits: Record<string, unknown> | undefined): string | undefine
   const why = [limits.startBlockedReason, limits.blockedReason].find((w) => typeof w === "string" && w !== "");
   if (typeof why === "string" && Object.hasOwn(BLOCKED, why)) return BLOCKED[why];
   const most = (limits.currentLimits as { activeSandboxes?: unknown } | null | undefined)?.activeSandboxes;
-  const full = typeof most === "number" && typeof limits.activeSandboxes === "number" && limits.activeSandboxes >= most;
+  const now = limits.activeSandboxes;
+  // An account that may have none isn't full: no box ends to make room.
+  const full = typeof most === "number" && most > 0 && typeof now === "number" && now >= most;
   if (full || (limits.startWindowFull ?? null) !== null) return undefined;
   return `Boat starts no box for its account: ${why ?? "it doesn't say why"} (\`boat limits\`)`;
 }
