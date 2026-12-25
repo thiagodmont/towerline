@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -18,6 +19,7 @@ import { type Agent, AlreadyRunning, identity, KEEP_MS, programVersion, startAge
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
+import { LOGS_CAP, logOf } from "../src/logs.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { VERSION } from "../src/version.ts";
@@ -435,6 +437,50 @@ describe("the agent", () => {
     expect(existsSync(paths(dir).socket)).toBe(true);
     expect(await run.next()).toMatchObject({ event: "started" });
     expect((await client.info())?.running).toBe(1);
+  });
+
+  it("removes the logs past their limit as it starts, those of jobs that failed last, and none a run may write", async () => {
+    const p = paths(dir);
+    mkdirSync(p.logs, { mode: 0o700 });
+    const store = new Store(p.state);
+    // Sparse files: nothing is written.
+    const logged = (state?: "passed" | "failed") => {
+      const { id } = store.add({ ...job, weight: 1, targets: ["local"] });
+      const log = logOf(p.logs, id);
+      store.start(id, "local", log);
+      if (state !== undefined) store.end(id, state);
+      writeFileSync(log, "");
+      truncateSync(log, Math.floor(LOGS_CAP * 0.6));
+      return log;
+    };
+    const [failed, passed, running] = [logged("failed"), logged("passed"), logged()];
+    store.close();
+    agent = startAgent({ dir });
+    expect([failed, passed, running].map((log) => existsSync(log))).toEqual([true, false, true]);
+  });
+
+  it("starts all the same when it can't tell which logs are those of jobs that failed, and removes none", async () => {
+    const p = paths(dir);
+    mkdirSync(p.logs, { mode: 0o700 });
+    const log = logOf(p.logs, "1");
+    writeFileSync(log, "");
+    truncateSync(log, LOGS_CAP + 1);
+    const said: string[] = [];
+    const error = console.error;
+    const failureLogs = Store.prototype.failureLogs;
+    console.error = (...args: unknown[]) => void said.push(args.join(" "));
+    Store.prototype.failureLogs = () => {
+      throw new Error("disk I/O error");
+    };
+    try {
+      agent = startAgent({ dir });
+    } finally {
+      console.error = error;
+      Store.prototype.failureLogs = failureLogs;
+    }
+    expect(said).toEqual(["towerline agent: old logs weren't pruned: disk I/O error"]);
+    expect(existsSync(log)).toBe(true);
+    expect(await client.info()).toMatchObject({ running: 0, queued: 0 });
   });
 
   it("ends, when it starts again, what was left from before (a crash), and removes a stale socket", async () => {

@@ -27,6 +27,7 @@ import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 import {
   estimates,
+  LOG_GONE,
   type LsExtra,
   lsText,
   lsView,
@@ -140,7 +141,8 @@ async function logs({ args, io, client }: Call, given: Job): Promise<number> {
     return EXIT.ok;
   }
   if (!existsSync(log)) {
-    io.err(`towerline logs: job \`${job.id}\`'s log \`${log}\` isn't there\n`);
+    const why = FINAL.has(job.state) ? LOG_GONE : "isn't there yet";
+    io.err(`towerline logs: job \`${job.id}\`'s log \`${log}\` ${why}\n`);
     return EXIT.error;
   }
   let at = 0;

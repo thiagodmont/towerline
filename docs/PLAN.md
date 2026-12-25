@@ -248,9 +248,12 @@ it can't leave everything as it is:
   which can't write).
 - An agent that can't use its logs folder (a file, a link, another user's) serves all the same, without logs, and
   says why in its `agent.log`; a run asking for one then says it got none.
-- Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped):
-  with the 100 kept, up to 5 GB. When a job that keeps one starts, and when the agent starts, logs older than 7 days
-  or past the newest 100 are removed, but never one a running job writes. A log that can't be written stops; the
+- Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped).
+  They are kept for 7 days, however many, and take 1 GB in all at most (TOW-62: the newest 100 were a few hours' on a busy
+  machine, so a failed job's was gone before anyone looked). When a job that keeps one starts, and when the agent starts,
+  older ones are removed, then, past 1 GB, the oldest of jobs that passed or were canceled, and only then of those that
+  failed or were lost. Never one a running job writes: those come on top, up to 50 MB each. A log that isn't there says
+  so, with these limits (`towerline logs`, the dashboard). A log that can't be written stops; the
   command and its exit code don't change. A job shows its log's path from when it starts, before the run has made the
   file.
 - A nested run (in a job that holds its slot) keeps none: its output is part of its job's.
