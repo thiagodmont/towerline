@@ -32,7 +32,11 @@ export interface CodeHost {
 }
 
 /** Runs a program and says how it ended: its exit code, and what it wrote to stdout. */
-export type Exec = (command: readonly string[], input?: string) => Promise<{ code: number; out: string }>;
+export type Exec = (
+  command: readonly string[],
+  input?: string,
+  signal?: AbortSignal,
+) => Promise<{ code: number; out: string }>;
 
 /**
  * Where programs such as `gh` are looked for besides `PATH`: an agent that launchd started has a short one, without
@@ -53,8 +57,8 @@ const READ_MS = 1000;
 
 /**
  * Runs programs with `path` and the usual folders as `PATH`, never asking anything (no terminal), and stops one that
- * takes longer than `timeoutMs`, with `more` in its environment and `input`, when given, on its stdin (a key, never an
- * argument that `ps` shows). A program that isn't there ends with 127, as a shell says.
+ * takes longer than `timeoutMs`, or once its `signal` says so, with `more` in its environment and `input`, when given, on
+ * its stdin (a key, never an argument that `ps` shows). A program that isn't there ends with 127, as a shell says.
  */
 export function execWith(
   path: string | undefined = process.env.PATH,
@@ -62,7 +66,7 @@ export function execWith(
   more: Readonly<Record<string, string>> = {},
 ): Exec {
   const PATH = morePath(path);
-  return async (command, input) => {
+  return async (command, input, signal) => {
     const program = Bun.which(command[0] as string, { PATH });
     if (program === null) return { code: 127, out: "" };
     const proc = Bun.spawn([program, ...command.slice(1)], {
@@ -71,6 +75,7 @@ export function execWith(
       stdout: "pipe",
       stderr: "ignore",
       timeout: timeoutMs,
+      ...(signal === undefined ? {} : { signal }),
     });
     // Its end first: a program stopped for its time may leave a child holding its output open, so what it wrote is
     // read for a moment more at most.

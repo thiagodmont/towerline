@@ -1,8 +1,8 @@
 import { constants, existsSync, readFileSync, rmSync, statfsSync } from "node:fs";
 import { type FileHandle, lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { bytes as sizeText } from "./history.ts";
 import { FILES_CAP, FILES_MAX_AGE_MS, goFirst, ownKept } from "./logs.ts";
+import { bytes as sizeText } from "./size.ts";
 
 /*
  * The files a job keeps (docs/PLAN.md › The files a job keeps): those its `upload-artifact` steps name, packed into one
@@ -388,6 +388,11 @@ function freeOn(folder: string): number {
   return Number(bavail) * Number(bsize);
 }
 
+/** Throws when `bytes` more on a folder's disk would leave it nearly full. */
+export function roomFor(folder: string, bytes: number, freeBytes: (folder: string) => number = freeOn): void {
+  if (freeBytes(folder) - bytes < MIN_FREE) throw new Error("the disk is nearly full");
+}
+
 /**
  * Keeps the files of a pack as job `id`'s, in a new folder: all of them, or none. Each is a new file, its user's alone,
  * that nothing runs. What is kept, or nothing when the pack has none.
@@ -406,7 +411,7 @@ export async function keepFiles(
     if (index.files.length === 0) return undefined;
     ownKept(files);
     const bytes = index.files.reduce((sum, { size }) => sum + size, 0);
-    if (freeBytes(files) - index.disk < MIN_FREE) throw new Error("the disk is nearly full");
+    roomFor(files, index.disk, freeBytes);
     await rm(part, { recursive: true, force: true });
     await mkdir(part, { mode: 0o700 });
     const made = new Set([part]);

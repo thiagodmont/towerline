@@ -222,6 +222,17 @@ describe("the boat CLI", () => {
     await expect(fake({ delete: { code: 1 } }).boxes.remove("bx_1")).rejects.toThrow("`boat delete` failed");
   });
 
+  it("stops getting a file when told to", async () => {
+    let given: AbortSignal | undefined;
+    const boxes = boatCli(async (_command, _input, signal) => {
+      given = signal;
+      return { code: 0, out: "{}" };
+    });
+    const { signal } = new AbortController();
+    await boxes.pull("bx_1", "/a", "/b", signal);
+    expect(given).toBe(signal);
+  });
+
   it("keeps a box: its lifetime from now", async () => {
     const { boxes, asked } = fake({ extend: { code: 0, out: {} } });
     await boxes.keep?.("bx_1", "10m");
@@ -296,6 +307,7 @@ describe("the Boat target", () => {
       env: { PATH: "/bin", HOME: "/h" },
       version: "1",
       mirrors: "/nowhere/mirrors",
+      files: "/nowhere/files",
       home: "/nowhere/boat",
       key: { variable: "CI_BOAT_KEY" },
     });

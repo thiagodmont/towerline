@@ -1,10 +1,21 @@
-import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event } from "../src/api.ts";
+import { keptOf, Pack } from "../src/files.ts";
 import { LOGS_CAP } from "../src/logs.ts";
-import type { JobRequest, Target } from "../src/model.ts";
+import type { JobRequest, Packed, Target } from "../src/model.ts";
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget } from "./fixtures/target.ts";
@@ -270,6 +281,66 @@ describe("a target that runs its jobs itself", () => {
     await told.promise;
     expect(q.get(id)?.state).toBe("passed");
     await q.close();
+  });
+
+  describe("keeps the files it left there", () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "tl-queue-files-"));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    /** A job that ended there, its files `packed`: its end, its log here, and whether they were kept before its run heard. */
+    async function ended(packed: Packed, { cancel = false } = {}) {
+      const target: FakeTarget & Pick<Target, "files"> = new FakeTarget("cloud");
+      target.files = () => packed;
+      const [files, logs] = [join(dir, "files"), join(dir, "logs")];
+      mkdirSync(logs, { recursive: true });
+      const q = new Queue(new Store(":memory:"), {
+        targets: [target],
+        followMs: 60_000,
+        logs,
+        files,
+      });
+      let atItsEnd: unknown;
+      const { id } = q.submit({ ...its, keepLog: true }, (event) => {
+        if (event.event === "ended") atItsEnd = keptOf(files, event.job.id);
+      });
+      await q.idle();
+      if (cancel) await q.cancel(id);
+      target.end(id, { state: "failed", exitCode: 1 });
+      await q.ended(id);
+      const log = readFileSync(q.get(id)?.log as string, "utf8");
+      const state = q.get(id)?.state;
+      await q.close();
+      return { id, state, log, atItsEnd, kept: keptOf(files, id) };
+    }
+    const packed = async () => {
+      const pack = join(dir, "pack");
+      writeFileSync(join(dir, "report"), "why");
+      const made = await Pack.create(pack);
+      await made.add("a", [{ from: join(dir, "report"), as: "a/report", size: statSync(join(dir, "report")).size }]);
+      await made.close();
+      return { pack };
+    };
+
+    it("before its run hears of its end, saying so in its log", async () => {
+      const { id, state, log, atItsEnd, kept } = await ended(await packed());
+      expect(state).toBe("failed");
+      expect(kept).toEqual({ files: 1, bytes: 3, left: 0 });
+      expect(atItsEnd).toEqual(kept);
+      expect(log).toEndWith(`towerline: kept 1 file, 3 B: \`towerline files ${id}\` says where\n`);
+      expect(existsSync(join(dir, "pack"))).toBe(false);
+    });
+
+    it("unless they couldn't be brought, which its log says and changes nothing else, or it was canceled", async () => {
+      const { state, log, kept } = await ended({ why: "`instabox pull` failed: cut" });
+      expect([state, kept]).toEqual(["failed", undefined]);
+      expect(log).toEndWith("towerline: its files couldn't be kept: `instabox pull` failed: cut\n");
+      const canceled = await ended(await packed(), { cancel: true });
+      expect([canceled.state, canceled.kept]).toEqual(["canceled", undefined]);
+      expect(canceled.log).not.toContain("files");
+    });
   });
 });
 

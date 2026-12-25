@@ -151,7 +151,8 @@ $ towerline files jmxm8fcg
 - **A canceled job** keeps none.
 - **They stay 7 days**, up to 1 GB for all jobs. Past that, those of jobs that failed go last.
 - **On another of your machines**, a job's files stay there. Its log gives the command to run on that machine.
-- **On a cloud target**, no files are kept yet, and the step says so.
+- **On an [Instabox](/docs/targets/instabox) or [Boat](/docs/targets/boat) box**, the files come to your machine before the box is deleted, and the job ends once they are here. They have 5 minutes: if they can't come, the job's log says why, and the job ends as it would have.
+- **On GitHub's machines**, no files are kept yet, and the step says so.
 
 Open a report in your browser from that folder. It is a web page made by the code the job ran, so treat it as you would that code.
 

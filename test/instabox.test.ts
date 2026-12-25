@@ -183,6 +183,17 @@ describe("the instabox CLI", () => {
     await expect(fake({ rm: { code: 1 } }).boxes.remove("m_1")).rejects.toThrow("rm` failed");
   });
 
+  it("stops pulling when told to", async () => {
+    let given: AbortSignal | undefined;
+    const boxes = instaboxCli(async (_command, _input, signal) => {
+      given = signal;
+      return { code: 0, out: "{}" };
+    });
+    const { signal } = new AbortController();
+    await boxes.pull("m_1", "a", "b", signal);
+    expect(given).toBe(signal);
+  });
+
   it("is looked for where its installer puts it too", () => {
     expect(instaboxPath({ PATH: "/usr/bin:/bin", HOME: "/home/u" })).toBe("/usr/bin:/bin:/home/u/.local/bin");
     expect(instaboxPath({ HOME: "" })).toBe("");
@@ -650,6 +661,120 @@ describe("the Instabox target", () => {
     expect(boxes.has("m_2")).toBe(true);
   });
 
+  describe("the files a job kept", () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "tl-box-files-"));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    /** A job that ended with files on its box; `pull` is how they come. */
+    async function ended(
+      pull: (to: string, signal?: AbortSignal) => Promise<boolean>,
+      result = "failure",
+      more: Partial<ConstructorParameters<typeof InstaboxTarget>[0]> = {},
+      folder: { files?: string } = { files: join(dir, "files") },
+    ) {
+      const made = target({ ...folder, sleep: () => Bun.sleep(5), ...more });
+      const log = made.api.pull;
+      made.api.pull = async (box, file, to, signal) => {
+        if (file === `${BOX_DIR}/log`) return log.call(made.api, box, file, to);
+        made.asked.push(`pull ${box} ${file}`);
+        return pull(to, signal);
+      };
+      const started = job({ remote: { id: "m_1" } });
+      await made.instabox.start(started);
+      const box = made.boxes.get("m_1") as { state: string; log?: string; files: Record<string, string> };
+      box.state = "done files";
+      box.log = line({ exitCode: result === "success" ? 0 : 1, result, outputs: {} });
+      made.asked.length = 0;
+      return { ...made, started, spec: JSON.parse(box.files["spec.json"] as string) as { files?: string } };
+    }
+    const packs = (asked: readonly string[]) => asked.filter((a) => a.endsWith("files.pack"));
+
+    it("come before its box goes, and are let go of once kept elsewhere", async () => {
+      const { instabox, asked, started, spec } = await ended(async (to) => {
+        writeFileSync(to, "a pack");
+        return true;
+      });
+      expect(spec.files).toBe(`${BOX_DIR}/files.pack`);
+      expect(instabox.files(started)).toBeUndefined();
+      expect(await instabox.status(started)).toMatchObject({ state: "failed", exitCode: 1 });
+      expect(asked).toEqual([
+        "run m_1 status",
+        `pull m_1 ${BOX_DIR}/log`,
+        `pull m_1 ${BOX_DIR}/files.pack`,
+        "remove m_1",
+      ]);
+      const pack = join(dir, "files", "j1.pack", "pack");
+      expect(instabox.files(started)).toEqual({ pack });
+      expect(readFileSync(pack, "utf8")).toBe("a pack");
+      instabox.kept(started);
+      expect(instabox.files(started)).toBeUndefined();
+      expect(readdirSync(join(dir, "files"))).toEqual([]);
+    });
+
+    it("hold up its end while they come, its box kept meanwhile, and are asked for once", async () => {
+      const come = Promise.withResolvers<boolean>();
+      const kept: string[] = [];
+      const { instabox, api, boxes, asked, started } = await ended(() => come.promise);
+      api.keep = async (box) => void kept.push(box);
+      expect(await instabox.status(started)).toEqual({ state: "running" });
+      expect(await instabox.status(started)).toEqual({ state: "running" });
+      expect(boxes.size).toBe(1);
+      expect(kept).toEqual(["m_1"]);
+      come.resolve(true);
+      expect(await instabox.status(started)).toMatchObject({ state: "failed" });
+      expect(boxes.size).toBe(0);
+      expect(packs(asked)).toHaveLength(1);
+    });
+
+    it("that can't come don't change how it ended: why is said", async () => {
+      const { instabox, boxes, started } = await ended(async () => {
+        throw new Error("`instabox pull` failed: cut");
+      }, "success");
+      expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+      expect(instabox.files(started)).toEqual({ why: "`instabox pull` failed: cut" });
+      expect(boxes.size).toBe(0);
+      // Nor when they take too long.
+      const slow = await ended(() => new Promise(() => {}), "success", { copyMs: 20, copyWaitMs: 1 });
+      while ((await slow.instabox.status(slow.started)).state === "running") await Bun.sleep(1);
+      expect(slow.instabox.files(slow.started)).toEqual({ why: expect.stringContaining("to come from its box") });
+      expect(slow.boxes.size).toBe(0);
+    });
+
+    it("aren't asked for when it was canceled, nor without a folder for them", async () => {
+      const canceled = await ended(async () => true, "cancelled");
+      expect(await canceled.instabox.status(canceled.started)).toMatchObject({ state: "canceled" });
+      const nowhere = await ended(async () => true, "failure", {}, {});
+      expect(nowhere.spec.files).toBeUndefined();
+      expect(await nowhere.instabox.status(nowhere.started)).toMatchObject({ state: "failed" });
+      for (const { instabox, asked, started } of [canceled, nowhere]) {
+        expect(packs(asked)).toEqual([]);
+        expect(instabox.files(started)).toBeUndefined();
+      }
+    });
+
+    it("stop coming when it is canceled meanwhile, or when no one follows it any more", async () => {
+      const signals: AbortSignal[] = [];
+      const pull = (_: string, signal?: AbortSignal) => {
+        signals.push(signal as AbortSignal);
+        return new Promise<boolean>(() => {});
+      };
+      const canceled = await ended(pull);
+      expect(await canceled.instabox.status(canceled.started)).toEqual({ state: "running" });
+      await canceled.instabox.cancel(canceled.started);
+      expect(await canceled.instabox.status(canceled.started)).toMatchObject({ state: "failed" });
+      expect(canceled.instabox.files(canceled.started)).toEqual({ why: "it was canceled" });
+      const left = await ended(pull);
+      expect(await left.instabox.status(left.started)).toEqual({ state: "running" });
+      await left.instabox.abandon(left.started);
+      expect(left.boxes.size).toBe(0);
+      expect(signals.map((s) => s.aborted)).toEqual([true, true]);
+      expect(existsSync(join(dir, "files", "j1.pack"))).toBe(false);
+    });
+  });
+
   it("cancels a job by stopping its script, which then says how it ended", async () => {
     const { instabox, boxes, asked, fail } = target();
     const started = job({ remote: { id: "m_1" } });
@@ -845,6 +970,9 @@ cp "${release}/$(basename "$url")" "$out"
       'towerline-result: {"v":1,"exitCode":0,"result":"success","outputs":{"a":"1"}}',
     );
     expect(existsSync(join(base, "job.bundle"))).toBe(false);
+    // Whether its steps packed files is said with it.
+    writeFileSync(join(base, "files.pack"), "");
+    expect(sh(here(STATUS_SCRIPT))).toBe("done files");
   });
 
   it("says the steps' exit code, and null when they never ran", async () => {

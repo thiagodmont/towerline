@@ -13,6 +13,7 @@ import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
+import { FILES_GONE } from "../src/views.ts";
 
 let dir: string;
 let agent: Agent | undefined;
@@ -69,11 +70,11 @@ async function submit(name = "e2e", locks?: string[], commit?: string, more: obj
 }
 
 /** A job of another target, written to the agent's store as one would be: with its log. */
-function remote(log: string, state: "running" | "passed" = "running"): Job {
+function remote(log: string, state: "running" | "passed" = "running", target = "mac-mini"): Job {
   const store = new Store(paths(dir).state);
   try {
-    const job = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: ["mac-mini"] });
-    store.start(job.id, "mac-mini", log);
+    const job = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: [target] });
+    store.start(job.id, target, log);
     return state === "passed" ? store.end(job.id, "passed", 0) : (store.get(job.id) as Job);
   } finally {
     store.close();
@@ -307,8 +308,10 @@ describe("towerline files", () => {
       err: `towerline files: job \`${run.job.id}\` has none yet: they are kept as it ends\n`,
     });
     const { id } = remote(join(dir, "unit.log"), "passed");
-    expect((await towerline("files", id)).err).toBe(
-      `towerline files: job \`${id}\` has none: Towerline takes none from \`mac-mini\` yet\n`,
+    expect((await towerline("files", id)).err).toBe(`towerline files: job \`${id}\` ${FILES_GONE}\n`);
+    const there = remote(join(dir, "check.log"), "passed", "github").id;
+    expect((await towerline("files", there)).err).toBe(
+      `towerline files: job \`${there}\` has none: Towerline takes none from \`github\` yet\n`,
     );
     const store = new Store(paths(dir).state);
     const canceled = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: ["local"] }).id;

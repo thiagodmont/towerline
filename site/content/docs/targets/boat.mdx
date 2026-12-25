@@ -84,7 +84,7 @@ The target is ready when `boat limits` answers.
 
 ## A box lives only while it is kept
 
-A Boat box is made with a 10-minute lifetime (`--ttl`). While the agent asks after the job, it sets the lifetime to 10 minutes from then, once a minute (`boat extend`). When the job ends, the agent reads its log and deletes the box.
+A Boat box is made with a 10-minute lifetime (`--ttl`). While the agent asks after the job, it sets the lifetime to 10 minutes from then, once a minute (`boat extend`). When the job ends, the agent reads its log, brings the [files it keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) (since 0.28.0) and deletes the box.
 
 An agent that stops or crashes stops extending: Boat erases the box at most 10 minutes later. So a box can't outlive its agent by more than that, and there is no fixed delete time to wait for. The script's watchdog still stops the steps after 120 minutes.
 

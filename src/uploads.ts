@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { countText, type Found, JOB_FILES_CAP, MOST_FILES, type Pack } from "./files.ts";
-import { bytes } from "./history.ts";
+import { bytes } from "./size.ts";
 
 /*
  * An `actions/upload-artifact` step, as Towerline does it (docs/PLAN.md › The files a job keeps): what GitHub's own would

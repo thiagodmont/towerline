@@ -6,7 +6,6 @@ import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { filesOf, keptOf, listFiles } from "./files.ts";
 import {
-  bytes,
   HISTORY_STATES,
   historyText,
   historyView,
@@ -21,11 +20,12 @@ import { FINAL, type Job } from "./model.ts";
 import { type Adding, type Joining, namesToJoin } from "./network.ts";
 import { folder, paths } from "./paths.ts";
 import { repositoryNames, shownRepository } from "./repositories.ts";
-import { LOCAL, machineOf } from "./routing.ts";
+import { GITHUB, machineOf } from "./routing.ts";
 import { madeFor, printable } from "./run.ts";
 import type { LockWait } from "./scheduler.ts";
 import { starter } from "./service.ts";
 import { signalsText, signalsView } from "./signals.ts";
+import { bytes } from "./size.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 import {
@@ -181,7 +181,7 @@ async function files({ args, io }: Call, job: Job, all: string): Promise<number>
       if (job.state === "canceled") return "has none: a job that was canceled keeps none";
       if (its !== null)
         return `has none here: those of a job that ran on ${printable(its)} stay there, and its log says so`;
-      return (job.target ?? LOCAL) === LOCAL ? FILES_GONE : `has none: Towerline takes none from \`${job.target}\` yet`;
+      return job.target === GITHUB ? `has none: Towerline takes none from \`${GITHUB}\` yet` : FILES_GONE;
     };
     io.err(`towerline files: job \`${job.id}\` ${why()}\n`);
     return EXIT.error;

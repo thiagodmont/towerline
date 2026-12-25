@@ -4,7 +4,6 @@ import type { ConfigView } from "./configure.ts";
 import { type Asked, type Choices, pushOf } from "./filter.ts";
 import {
   ago,
-  bytes,
   type HistoryJob,
   type HistoryView,
   MIN_TREND,
@@ -36,6 +35,7 @@ import {
   shellWord,
   time as signalTime,
 } from "./signals.ts";
+import { bytes } from "./size.ts";
 import { type LsJob, type LsTarget, type LsView, locksText, type StatusJob } from "./views.ts";
 
 /*

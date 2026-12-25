@@ -42,12 +42,12 @@ export function instaboxPath(env: Readonly<Record<string, string | undefined>>):
 
 /** The boxes through the `instabox` CLI: its answers read as JSON (`--json`), its exit codes as it documents them. */
 export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.instabox as string, {})): Boxes {
-  const exec: Exec = async (command) => {
-    const said = await given(command);
+  const exec: Exec = async (command, input, signal) => {
+    const said = await given(command, input, signal);
     return { ...said, out: unsaid(said.out, key) };
   };
-  const cli = async (args: string[]) => {
-    const said = await exec(["instabox", ...args]);
+  const cli = async (args: string[], signal?: AbortSignal) => {
+    const said = await exec(["instabox", ...args], undefined, signal);
     if (said.code === 127) throw new Error("`instabox` isn't installed");
     return said;
   };
@@ -128,8 +128,8 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
       if (said.code === 4) throw new NoBox(`no box ${box}`);
       if (said.code !== 0) throw failure("exec --background", said);
     },
-    async pull(box, file, to) {
-      const said = await cli(["pull", box, file, to, "--json"]);
+    async pull(box, file, to, signal) {
+      const said = await cli(["pull", box, file, to, "--json"], signal);
       if (said.code === 4) return false;
       if (said.code !== 0) throw failure("pull", said);
       return true;
@@ -162,11 +162,14 @@ export function instaboxTarget({
   env,
   version,
   mirrors,
+  files,
   key,
 }: {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
   mirrors: string;
+  /** Where the files of its jobs are kept. */
+  files: string;
   key: ProviderKey;
 }): InstaboxTarget {
   const exec = execWith(instaboxPath(env), CLI_MS, {
@@ -176,5 +179,6 @@ export function instaboxTarget({
     ...(key.value === undefined ? {} : { INSTABOX_API_KEY: key.value }),
   });
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
-  return new InstaboxTarget({ boxes: instaboxCli(exec, key), commits: mirrorCommits(mirrors, git), version, key });
+  const [boxes, commits] = [instaboxCli(exec, key), mirrorCommits(mirrors, git)];
+  return new InstaboxTarget({ boxes, commits, version, files, key });
 }

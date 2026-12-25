@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ago,
-  bytes,
   historyText,
   historyView,
   isSlow,
@@ -20,6 +19,7 @@ import {
   waitedMs,
 } from "../src/history.ts";
 import type { Job } from "../src/model.ts";
+import { bytes } from "../src/size.ts";
 import { history, historyAt } from "./fixtures/jobs.ts";
 
 const sample = (name: string) => JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", name), "utf8"));

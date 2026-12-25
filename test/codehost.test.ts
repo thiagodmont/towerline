@@ -216,6 +216,17 @@ describe("running a code host's program", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(90);
     expect(Date.now() - started).toBeLessThan(3000);
   });
+
+  it("stops one when it is told to", async () => {
+    const slow = join(dir, "slow");
+    writeFileSync(slow, "#!/bin/sh\nexec /bin/sleep 5\n");
+    chmodSync(slow, 0o755);
+    const [started, stop] = [Date.now(), new AbortController()];
+    const running = execWith(dir)(["slow"], undefined, stop.signal);
+    setTimeout(() => stop.abort(), 50);
+    expect([0, 127]).not.toContain((await running).code);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
 });
 
 describe("finding a branch's pull request", () => {
