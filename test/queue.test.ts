@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event } from "../src/api.ts";
+import { LOGS_CAP } from "../src/logs.ts";
 import type { JobRequest, Target } from "../src/model.ts";
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { MoveRefused, Store } from "../src/store.ts";
@@ -289,6 +290,33 @@ describe("the queue", () => {
       expect(existsSync(old)).toBe(false);
       q.end(kept.id, 0, a.token());
       q.leave(plain.id);
+    } finally {
+      rmSync(logs, { recursive: true, force: true });
+    }
+  });
+
+  it("removes the logs of jobs that passed before those of jobs that failed", async () => {
+    const logs = mkdtempSync(join(tmpdir(), "tl-q-"));
+    try {
+      const q = new Queue(new Store(":memory:"), { slots: 1, logs });
+      // Its log takes most of what the logs may (a sparse file: nothing is written).
+      const ends = async (code: number) => {
+        const a = run();
+        const job = q.submit({ ...request, keepLog: true }, a.listen);
+        await q.idle();
+        const log = join(logs, `${job.id}.log`);
+        writeFileSync(log, "");
+        truncateSync(log, Math.floor(LOGS_CAP * 0.6));
+        q.end(job.id, code, a.token());
+        return log;
+      };
+      const failed = await ends(1);
+      const passed = await ends(0);
+      const next = run();
+      const job = q.submit({ ...request, keepLog: true }, next.listen);
+      await q.idle();
+      expect([failed, passed].map((log) => existsSync(log))).toEqual([true, false]);
+      q.leave(job.id);
     } finally {
       rmSync(logs, { recursive: true, force: true });
     }

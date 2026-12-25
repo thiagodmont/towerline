@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -8,12 +9,13 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KEEP_LOGS, LOG_MAX_AGE_MS, LogFile, logOf, ownLogs, pruneLogs } from "../src/logs.ts";
+import { LOG_CAP, LOG_MAX_AGE_MS, LOGS_CAP, LogFile, logOf, ownLogs, pruneLogs } from "../src/logs.ts";
 
 let dir: string;
 
@@ -88,38 +90,82 @@ describe("the logs folder", () => {
     expect(() => ownLogs(link)).toThrow("isn't a folder of yours");
   });
 
-  it("keeps the newest logs, and never one in use", () => {
-    const now = Date.now();
-    const at = (name: string, ageMs: number) => {
-      const path = join(dir, name);
-      writeFileSync(path, "x");
-      const t = (now - ageMs) / 1000;
-      utimesSync(path, t, t);
-      return path;
-    };
-    const fresh = at("fresh.log", 1000);
-    at("old.log", LOG_MAX_AGE_MS + 1000);
-    const oldInUse = at("old-running.log", LOG_MAX_AGE_MS + 1000);
-    at("other.txt", LOG_MAX_AGE_MS + 1000);
+  /** A log of `size` bytes last written `ageMs` ago. */
+  const logAt = (name: string, ageMs: number, size = 1) => {
+    const path = join(dir, name);
+    writeFileSync(path, "");
+    truncateSync(path, size);
+    const t = (Date.now() - ageMs) / 1000;
+    utimesSync(path, t, t);
+    return path;
+  };
+  const left = () => readdirSync(dir).sort();
+  const none = new Set<string>();
+
+  it("keeps those of 7 days, however many, and never removes one in use", () => {
+    const failed = logAt("a-failed.log", LOG_MAX_AGE_MS - 60_000);
+    for (let i = 0; i < 500; i++) logAt(`passed-${i}.log`, 1000 + i);
+    logAt("old.log", LOG_MAX_AGE_MS + 1000);
+    const oldInUse = logAt("old-running.log", LOG_MAX_AGE_MS + 1000);
+    logAt("other.txt", LOG_MAX_AGE_MS + 1000);
     mkdirSync(join(dir, "folder.log"));
-    pruneLogs(dir, new Set([oldInUse]), now);
-    expect(readdirSync(dir).sort()).toEqual(["folder.log", "fresh.log", "old-running.log", "other.txt"]);
-    expect(existsSync(fresh)).toBe(true);
+    let asked = 0;
+    pruneLogs(dir, new Set([oldInUse]), () => {
+      asked++;
+      return [];
+    });
+    expect(left().filter((name) => !name.startsWith("passed-"))).toEqual([
+      "a-failed.log",
+      "folder.log",
+      "old-running.log",
+      "other.txt",
+    ]);
+    expect(left().length).toBe(504);
+    expect(existsSync(failed)).toBe(true);
+    // Which jobs failed matters only once something has to go.
+    expect(asked).toBe(0);
   });
 
-  it("keeps at most so many", () => {
-    const now = Date.now();
-    for (let i = 0; i < 5; i++) {
-      const path = join(dir, `j${i}.log`);
-      writeFileSync(path, "x");
-      utimesSync(path, (now - i * 1000) / 1000, (now - i * 1000) / 1000);
+  it("keeps at most so much, those of jobs that failed the longest", () => {
+    const failures = [logAt("failed-old.log", 5000, 40), logAt("failed-new.log", 1500, 40)];
+    logAt("passed-old.log", 4000, 40);
+    logAt("passed-new.log", 1000, 40);
+    // One in use is neither counted nor removed.
+    const inUse = new Set([logAt("running.log", 6000, 500)]);
+    const prune = (cap: number) => {
+      pruneLogs(dir, inUse, () => failures, { cap });
+      return left();
+    };
+    expect(prune(160)).toHaveLength(5);
+    expect(prune(159)).toEqual(["failed-new.log", "failed-old.log", "passed-new.log", "running.log"]);
+    expect(prune(80)).toEqual(["failed-new.log", "failed-old.log", "running.log"]);
+    expect(prune(79)).toEqual(["failed-new.log", "running.log"]);
+    expect(prune(0)).toEqual(["running.log"]);
+  });
+
+  it("holds 1 GB of logs of 50 MB", () => {
+    for (let i = 0; i < 30; i++) logAt(`big-${i}.log`, 1000 * (i + 1), LOG_CAP);
+    pruneLogs(dir, none, () => [join(dir, "big-29.log")]);
+    const sizes = left().map((name) => statSync(join(dir, name)).size);
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(LOGS_CAP);
+    expect(sizes).toHaveLength(20);
+    // The oldest of all, its job failed.
+    expect(left()).toContain("big-29.log");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("goes on past one it can't remove", () => {
+    logAt("old.log", LOG_MAX_AGE_MS + 1000);
+    logAt("big.log", 1000, 100);
+    chmodSync(dir, 0o500);
+    try {
+      pruneLogs(dir, none, () => [], { cap: 10 });
+    } finally {
+      chmodSync(dir, 0o700);
     }
-    pruneLogs(dir, new Set(), now, { keep: 2 });
-    expect(readdirSync(dir).sort()).toEqual(["j0.log", "j1.log"]);
-    expect(KEEP_LOGS).toBeGreaterThan(2);
+    expect(left()).toEqual(["big.log", "old.log"]);
   });
 
   it("leaves a folder that isn't there alone", () => {
-    pruneLogs(join(dir, "none"), new Set());
+    pruneLogs(join(dir, "none"), none, () => []);
   });
 });

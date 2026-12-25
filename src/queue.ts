@@ -158,7 +158,7 @@ export class Queue {
     const path = logOf(this.#logs, job.id);
     try {
       const inUse = this.#store.list("running").flatMap((j) => (j.log === null ? [] : [j.log]));
-      pruneLogs(this.#logs, new Set([...inUse, path]));
+      pruneLogs(this.#logs, new Set([...inUse, path]), () => this.#store.failureLogs());
     } catch (error) {
       console.error(
         `towerline agent: old logs weren't pruned: ${error instanceof Error ? error.message : String(error)}`,
@@ -506,6 +506,11 @@ export class Queue {
   /** The jobs that ended at or after `since`, and those that run or wait now, in the order they came. */
   history(since: number): Job[] {
     return this.#store.history(since);
+  }
+
+  /** Where the logs are of the jobs kept that failed or were lost (`Store`). */
+  failureLogs(): string[] {
+    return this.#store.failureLogs();
   }
 
   /** The usual time of each of these projects' jobs (by name), by `JSON.stringify([project, name])` (`Store`). */

@@ -49,7 +49,7 @@ towerline run --project web --name test --replace -- pnpm test
 towerline run --name test --log -- pnpm test
 ```
 
-`--log` keeps the command's output as the job's log, for `towerline logs <job>`, while it still goes where it was going. An output that is a terminal is left as it is and isn't kept; an agent's shell usually isn't a terminal, so its runs keep everything. Logs are kept 7 days, the newest 100.
+`--log` keeps the command's output as the job's log, for `towerline logs <job>`, while it still goes where it was going. An output that is a terminal is left as it is and isn't kept; an agent's shell usually isn't a terminal, so its runs keep everything. Logs are kept 7 days, up to 1 GB in all: past that, those of jobs that passed go first (since 0.28.0; the newest 100 before).
 
 ## Let agents read the queue
 

@@ -268,7 +268,11 @@ describe("towerline logs", () => {
     const file = remote(log, "passed");
     expect(await towerline("logs", file.id)).toEqual({ code: 0, out: "collected 3 items\n3 passed\n", err: "" });
     const gone = remote(join(dir, "gone.log"), "passed");
-    expect(await towerline("logs", gone.id)).toMatchObject({ code: 1, err: expect.stringContaining("isn't there") });
+    expect(await towerline("logs", gone.id)).toEqual({
+      code: 1,
+      out: "",
+      err: `towerline logs: job \`${gone.id}\`'s log \`${join(dir, "gone.log")}\` isn't there: logs are kept 7 days, up to 1 GB in all, and those of jobs that passed go first\n`,
+    });
   });
 
   it("follows a running job's log until the job ends", async () => {

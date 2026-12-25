@@ -17,9 +17,9 @@ export const LOG_CAP = 50 * 1024 ** 2;
 /** What is kept of a log's cap for the note that says it stopped. */
 const NOTE_ROOM = 256;
 
-/** Logs older than this are removed, and so are those past the newest `KEEP_LOGS`. */
+/** Logs older than this are removed; and of the others, enough for those of jobs that ended to take `LOGS_CAP` at most. */
 export const LOG_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
-export const KEEP_LOGS = 100;
+export const LOGS_CAP = 1024 ** 3;
 
 /** Where the log of job `id` is, in the logs folder `logs`. */
 export function logOf(logs: string, id: string): string {
@@ -113,14 +113,16 @@ export class LogFile {
 }
 
 /**
- * Removes the logs older than `maxAgeMs`, then those past the newest `keep`, but never one of `inUse` (a job's that
- * runs still). What can't be read or removed is left.
+ * Removes the logs older than `maxAgeMs`, then, while the others take more than `cap` bytes in all, the oldest of jobs
+ * that passed or were canceled, and only then the oldest of `failures` (the logs of jobs that failed or were lost: what
+ * one looks for days later). Never one of `inUse` (a job's that runs still), which isn't counted either. `failures` is
+ * asked only when something has to go. What can't be read or removed is left.
  */
 export function pruneLogs(
   logs: string,
   inUse: ReadonlySet<string>,
-  now: number = Date.now(),
-  { maxAgeMs = LOG_MAX_AGE_MS, keep = KEEP_LOGS }: { maxAgeMs?: number; keep?: number } = {},
+  failures: () => Iterable<string>,
+  { now = Date.now(), maxAgeMs = LOG_MAX_AGE_MS, cap = LOGS_CAP } = {},
 ): void {
   let names: string[];
   try {
@@ -128,23 +130,34 @@ export function pruneLogs(
   } catch {
     return;
   }
-  const found: { path: string; mtime: number }[] = [];
+  const remove = (path: string) => {
+    try {
+      rmSync(path, { force: true });
+      return true;
+    } catch {
+      // Left for the next time.
+      return false;
+    }
+  };
+  const kept: { path: string; mtime: number; size: number }[] = [];
+  let total = 0;
   for (const name of names) {
     const path = join(logs, name);
+    if (inUse.has(path)) continue;
     try {
       const st = lstatSync(path);
-      if (st.isFile()) found.push({ path, mtime: st.mtimeMs });
+      if (!st.isFile() || (now - st.mtimeMs > maxAgeMs && remove(path))) continue;
+      kept.push({ path, mtime: st.mtimeMs, size: st.size });
+      total += st.size;
     } catch {
       // Gone meanwhile.
     }
   }
-  found.sort((a, b) => b.mtime - a.mtime);
-  found.forEach(({ path, mtime }, i) => {
-    if (inUse.has(path) || (i < keep && now - mtime <= maxAgeMs)) return;
-    try {
-      rmSync(path, { force: true });
-    } catch {
-      // Left for the next time.
-    }
-  });
+  if (total <= cap) return;
+  const last = new Set(failures());
+  kept.sort((a, b) => Number(last.has(a.path)) - Number(last.has(b.path)) || a.mtime - b.mtime);
+  for (const { path, size } of kept) {
+    if (total <= cap) return;
+    if (remove(path)) total -= size;
+  }
 }

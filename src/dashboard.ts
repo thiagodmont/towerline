@@ -40,7 +40,7 @@ import {
 import type { Queue } from "./queue.ts";
 import { type KnownTarget, LOCAL } from "./routing.ts";
 import { signalsView } from "./signals.ts";
-import { type LsView, NO_LOG, statusView } from "./views.ts";
+import { LOG_GONE, type LsView, NO_LOG, statusView } from "./views.ts";
 import app from "./web/app.js" with { type: "text" };
 import archivo from "./web/fonts/archivo.woff2" with { type: "file" };
 import fontsLicence from "./web/fonts/OFL.txt" with { type: "text" };
@@ -633,7 +633,7 @@ export function logPart(source: Pick<DashboardSource, "queue" | "logs">, id: str
     fd = openSync(path, "r");
   } catch {
     // A job that just started may not have made its log yet.
-    return FINAL.has(job.state) ? text(404, "its log isn't there") : nothingYet();
+    return FINAL.has(job.state) ? text(404, `its log ${LOG_GONE}`) : nothingYet();
   }
   try {
     const size = fstatSync(fd).size;

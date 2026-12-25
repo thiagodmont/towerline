@@ -21,7 +21,7 @@ import type { Job, JobState } from "../src/model.ts";
 import type { Joining } from "../src/network.ts";
 import { ticks } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
-import { lsView } from "../src/views.ts";
+import { LOG_GONE, lsView } from "../src/views.ts";
 import { history, historyAt, info, passed } from "./fixtures/jobs.ts";
 
 const KEY = "ab".repeat(32);
@@ -781,7 +781,8 @@ describe("a run's log", () => {
 
   it("says why there is none, and reads nothing outside the logs folder", async () => {
     expect((await part(ended({ log: null }))).text).toContain("it keeps no log");
-    expect((await part(ended())).res.status).toBe(404);
+    const gone = await part(ended());
+    expect([gone.res.status, gone.text]).toEqual([404, `its log ${LOG_GONE}`]);
     writeFileSync(join(dir, "secret"), "SECRET-OUTSIDE-LOGS");
     // A link in the logs folder to a file outside it is followed, and refused there.
     symlinkSync(join(dir, "secret"), join(logs, "link.log"));

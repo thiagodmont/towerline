@@ -2,6 +2,12 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **A failed job's log is still there days later.** Logs are kept for 7 days however many jobs run, not only the newest 100,
+  which were a few hours' worth on a busy machine. They take 1 GB in all at most (5 GB before): past that, the logs of
+  jobs that passed or were canceled go first. A log that isn't there says so, with these limits.
+
 ## 0.27.0
 
 Less disk: the agent deletes the checkouts of folders you deleted.

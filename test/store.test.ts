@@ -107,6 +107,22 @@ describe("the store", () => {
     expect(store.get(clean.id)).not.toHaveProperty("dirty");
   });
 
+  it("says where the logs of failed and lost jobs are", () => {
+    const store = new Store(":memory:", fixedClock());
+    const ended = (state: "passed" | "failed" | "canceled" | "lost", log: string | null) => {
+      const job = store.add(request);
+      store.start(job.id, "local", log);
+      store.end(job.id, state);
+    };
+    ended("passed", "/logs/passed.log");
+    ended("failed", "/logs/failed.log");
+    ended("failed", null);
+    ended("canceled", "/logs/canceled.log");
+    ended("lost", "/logs/lost.log");
+    store.start(store.add(request).id, "local", "/logs/running.log");
+    expect(store.failureLogs()).toEqual(["/logs/failed.log", "/logs/lost.log"]);
+  });
+
   it("refuses a move the job can't make, and changes nothing", () => {
     const store = new Store(":memory:", fixedClock());
     const job = store.add(request);
