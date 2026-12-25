@@ -196,6 +196,25 @@ jobs:
     expect(existsSync(join(dir, "late"))).toBe(false);
   });
 
+  it("stop an upload at its timeout-minutes too, though it is the last", async () => {
+    for (let i = 0; i < 300; i++) mkdirSync(join(dir, "many", String(i)), { recursive: true });
+    const ended = await runJob(
+      `on: push
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - uses: actions/upload-artifact@v7
+        timeout-minutes: 0.0000001
+        with: { path: many }
+`,
+      "j",
+      { files: join(dir, "files") },
+    );
+    expect(ended).toMatchObject({ result: "failure", code: 1 });
+    expect(ended.err).toContain("step 1 of 1, actions/upload-artifact@v7: stopped: its timeout-minutes passed");
+  });
+
   it("refuse what can't run here, by name: an action, a secret, sudo, a shell, a missing tool", async () => {
     const job = (step: string) =>
       `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n${step}\n      - if: always()\n        run: echo after > after\n`;

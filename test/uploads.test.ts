@@ -218,4 +218,26 @@ describe("a step that uploads", () => {
     expect(said[1]).toStartWith("its files can't be kept: ");
     expect(readFileSync(join(cwd, "out/a"), "utf8")).toBe("out/a");
   });
+
+  it("fails for the same reasons when nothing is kept", async () => {
+    const none = (inputs: Record<string, string>) => upload(inputs, { cwd, home }, "no one takes them", () => {});
+    await expect(none({})).rejects.toBeInstanceOf(BadUpload);
+    await expect(none({ path: "out", "if-no-files-found": "maybe" })).rejects.toBeInstanceOf(BadUpload);
+    expect(await none({ path: "out", "if-no-files-found": "error" })).toBe(1);
+  });
+
+  it("fails once its time is up, as it looks for the files or packs them", async () => {
+    put("out/a");
+    const made = await Pack.create(join(top, "late"));
+    const add = made.add.bind(made);
+    const stop = new AbortController();
+    made.add = (...given) => {
+      stop.abort();
+      return add(...given);
+    };
+    const late = (signal: AbortSignal) => upload({ path: "out" }, { cwd, home }, made, () => {}, signal);
+    await expect(late(AbortSignal.abort())).rejects.toThrow("its timeout-minutes passed");
+    await expect(late(stop.signal)).rejects.toThrow("its timeout-minutes passed");
+    await made.close();
+  });
 });

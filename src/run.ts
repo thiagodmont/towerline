@@ -1122,10 +1122,11 @@ async function runHeld(
   at?.release();
   // Before its end is told, so they are there once it ended. One canceled keeps none.
   if (files !== undefined && !cancel.asked) {
-    await keepIts(files, paths(dir).files, held.job.id, (line) => {
+    const say = (line: string) => {
       io.err(`towerline run: ${line}\n`);
       log?.note(line);
-    });
+    };
+    await keepIts(files, paths(dir).files, held.job.id, say, { wanted: () => !cancel.asked });
   }
   if (full !== undefined) {
     io.err(`towerline run: ${full}\n`);

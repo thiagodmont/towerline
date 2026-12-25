@@ -38,11 +38,8 @@ export async function upload(
   where: { cwd: string; home: string },
   pack: Pack | string,
   say: (line: string) => void,
+  signal?: AbortSignal,
 ): Promise<number> {
-  if (typeof pack === "string") {
-    say(`its files aren't kept: ${pack}`);
-    return 0;
-  }
   const yes = (name: string) => /^true$/i.test(inputs[name] ?? "");
   const missing = inputs["if-no-files-found"] ?? "warn";
   if (!["warn", "error", "ignore"].includes(missing)) {
@@ -55,7 +52,12 @@ export async function upload(
   if (!alone && (named === "" || named === "." || named === ".." || NOT_IN_NAME.test(named))) {
     throw new BadUpload(`\`${named}\` can't be an artifact's name`);
   }
-  const found = await findUploads(given, { ...where, hidden: yes("include-hidden-files") }).catch((error: Error) => {
+  const inTime = () => {
+    if (signal?.aborted) throw new BadUpload("stopped: its timeout-minutes passed, or its job was stopped");
+  };
+  const hidden = yes("include-hidden-files");
+  const found = await findUploads(given, { ...where, hidden, ...(signal && { signal }) }).catch((error: Error) => {
+    inTime();
     // A folder it may not read, for one.
     throw error instanceof BadUpload ? error : new BadUpload(error.message);
   });
@@ -65,6 +67,11 @@ export async function upload(
   }
   if (alone && found.length > 1) {
     throw new BadUpload(`with \`archive: false\` it keeps one file, and ${found.length} were found`);
+  }
+  // Said last: a step that would fail with its files kept fails without.
+  if (typeof pack === "string") {
+    say(`its files aren't kept: ${pack}`);
+    return 0;
   }
   // A file alone is named as it is, whatever the step calls it.
   const artifact = alone ? basename((found[0] as Found).from) : named;
@@ -76,12 +83,14 @@ export async function upload(
     added = await pack.add(
       artifact,
       found.map((file) => ({ ...file, as: alone ? artifact : `${artifact}/${file.as}` })),
+      signal,
     );
   } catch (error) {
     // Its disk is full, for one: how the job ends is its commands' to say.
     say(`its files can't be kept: ${(error as Error).message}`);
     return 0;
   }
+  inTime();
   const { took, left } = added;
   say(
     left.files === 0
@@ -99,7 +108,7 @@ export async function upload(
  */
 export async function findUploads(
   path: string,
-  { cwd, home, hidden }: { cwd: string; home: string; hidden: boolean },
+  { cwd, home, hidden, signal }: { cwd: string; home: string; hidden: boolean; signal?: AbortSignal },
 ): Promise<Found[]> {
   const lines = path
     .split("\n")
@@ -115,6 +124,7 @@ export async function findUploads(
   const from = searched(given);
   const found: string[] = [];
   const look = async (at: string, above: readonly string[]): Promise<void> => {
+    signal?.throwIfAborted();
     const parts = partsOf(at);
     if (!patterns.some((pattern) => !pattern.not && matches(pattern.parts, parts, true))) return;
     let st: Awaited<ReturnType<typeof stat>>;

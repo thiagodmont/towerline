@@ -181,6 +181,15 @@ describe("a job's files", () => {
     expect(await keep()).toMatchObject({ files: MOST_FILES, left: 2 });
   });
 
+  it("stop being packed when their time is up, and those that were there stay", async () => {
+    const made = await Pack.create(pack);
+    await made.add("a", [file("ok", "ok")]);
+    const late = await made.add("b", [file("more", "more", "b/more")], AbortSignal.abort());
+    expect([late.took.files, late.left.files]).toEqual([0, 1]);
+    await made.close();
+    expect(await keep()).toEqual({ files: 1, bytes: 2, left: 1 });
+  });
+
   it("aren't packed any more once the pack can't be written", async () => {
     const made = await Pack.create(pack);
     await made.add("a", [file("ok", "ok")]);
@@ -254,7 +263,8 @@ describe("a pack a job could have forged", () => {
     ["a line longer than any file's", () => forged(`${"[".repeat(2000)}\n`), "a line of it is too long"],
     ["a repository", () => forged(one("a/.git/config"), "x"), "a repository's own files aren't kept"],
     ["one as another disk names it", () => forged(one("a/.G\u200cit/config"), "x"), "a repository's own files"],
-    ["another program's", () => forged(one(".hg/hgrc"), "x"), "a repository's own files"],
+    ["Mercurial's", () => forged(one(".hg/hgrc"), "x"), "a repository's own files"],
+    ["Sapling's", () => forged(one("a/.sl/config"), "x"), "a repository's own files"],
     [
       "one by another name",
       () => forged({ files: ["b/HEAD", "b/config", "b/objects/x"].map((path) => one(path).files[0]) }, "x"),
@@ -353,7 +363,7 @@ describe("keeping a job's files", () => {
     forged({ ...one("a"), left: 2 }, "x");
     await keepIts(pack, files, "job1", say);
     forged(one("a"), "x");
-    await keepIts(pack, files, "job2", say, "phone");
+    await keepIts(pack, files, "job2", say, { on: "phone" });
     forged(one("../a"), "x");
     await keepIts(pack, files, "job3", say);
     expect(said).toEqual([
@@ -363,6 +373,20 @@ describe("keeping a job's files", () => {
     ]);
     expect(existsSync(pack)).toBe(false);
     expect(readdirSync(files).sort()).toEqual(["job1", "job1.json", "job2", "job2.json"]);
+  });
+
+  it("keeps none that aren't wanted any more once they are: their job was canceled meanwhile", async () => {
+    forged(one("a"), "x");
+    await keepIts(pack, files, "job1", say, { wanted: () => false });
+    expect([said, readdirSync(files), existsSync(pack)]).toEqual([[], [], false]);
+  });
+
+  it("keeps all of them or none: nothing stays when it can't say that they are whole", async () => {
+    forged(one("a"), "x");
+    // What says so has a folder in its place.
+    mkdirSync(join(files, "job1.json", "in"), { recursive: true });
+    await expect(keep()).rejects.toThrow("EISDIR");
+    expect(existsSync(join(files, "job1"))).toBe(false);
   });
 
   it("keeps none on a disk that is nearly full, nor in a folder that isn't its user's", async () => {
@@ -418,7 +442,11 @@ describe("old files", () => {
       .sort();
 
   it("go after 7 days, but never those of a job that runs", async () => {
-    await pruneFiles(files, new Set(), () => []);
+    await pruneFiles(
+      files,
+      () => new Set(),
+      () => [],
+    );
     kept("new", FILES_MAX_AGE_MS - 60_000);
     kept("old", FILES_MAX_AGE_MS + 1000);
     kept("running", FILES_MAX_AGE_MS + 1000);
@@ -430,10 +458,14 @@ describe("old files", () => {
     mkdirSync(join(files, "my documents"));
     writeFileSync(join(files, ".DS_Store"), "");
     let asked = 0;
-    await pruneFiles(files, new Set(ids("running")), () => {
-      asked++;
-      return [];
-    });
+    await pruneFiles(
+      files,
+      () => new Set(ids("running")),
+      () => {
+        asked++;
+        return [];
+      },
+    );
     expect(left()).toEqual([".DS_Store", ...ids("new", "running"), `${idOf("running")}.part`, "my documents"]);
     expect(existsSync(join(files, `${idOf("old")}.json`))).toBe(false);
     expect(asked).toBe(0);
@@ -443,7 +475,11 @@ describe("old files", () => {
     const other = join(dir, "other");
     mkdirSync(join(other, "photos"), { recursive: true });
     symlinkSync(other, files);
-    await pruneFiles(files, new Set(), () => []);
+    await pruneFiles(
+      files,
+      () => new Set(),
+      () => [],
+    );
     expect(readdirSync(other)).toEqual(["photos"]);
   });
 
@@ -453,7 +489,12 @@ describe("old files", () => {
     kept("passed-new", 1000, 40);
     kept("running", 9500, 500);
     const prune = async (cap: number) => {
-      await pruneFiles(files, new Set(ids("running")), () => ids("failed"), { cap });
+      await pruneFiles(
+        files,
+        () => new Set(ids("running")),
+        () => ids("failed"),
+        { cap },
+      );
       return left();
     };
     expect(await prune(120)).toHaveLength(4);
@@ -466,7 +507,11 @@ describe("old files", () => {
     kept("old", FILES_MAX_AGE_MS + 1000);
     chmodSync(files, 0o500);
     try {
-      await pruneFiles(files, new Set(), () => []);
+      await pruneFiles(
+        files,
+        () => new Set(),
+        () => [],
+      );
     } finally {
       chmodSync(files, 0o700);
     }

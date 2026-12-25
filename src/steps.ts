@@ -186,6 +186,8 @@ export async function runSteps(
   let firstCode: number | undefined;
   let current: ReturnType<System["spawn"]> | undefined;
   let stopped: string | undefined;
+  /** Stops what a step does here itself, as a signal stops its command. */
+  const stopping = new AbortController();
   let pack: Pack | undefined;
   /** Where its steps' files go, made for the first that keeps some; or why none are kept. */
   const packed = async () => {
@@ -200,6 +202,7 @@ export async function runSteps(
   const off = sys.onSignal((signal) => {
     // Canceled (or Ctrl-C): no step starts after it; the one running is stopped (Ctrl-C reached it already).
     stopped ??= signal;
+    stopping.abort();
     status = "cancelled";
     if (signal !== "SIGINT") current?.kill(signal);
   });
@@ -286,6 +289,11 @@ export async function runSteps(
         continue;
       }
       let code: number;
+      const timeLeft = () => {
+        const its = minutes(valueOf(field(step, "timeout-minutes"), scopeWith(contexts())));
+        const jobs = deadline === undefined ? undefined : deadline - Date.now();
+        return [its, jobs].filter((ms): ms is number => ms !== undefined);
+      };
       try {
         const scope = scopeWith(contexts());
         const stepEnv = strings(valueOf(field(step, "env"), scope));
@@ -307,7 +315,10 @@ export async function runSteps(
               }),
             ),
           );
-          code = await useAction(uses, inputs, actions, workspace, (line) => say(`${where}: ${line}`), sys, packed);
+          const limits = timeLeft().map((ms) => AbortSignal.timeout(Math.max(0, ms)));
+          const signal = AbortSignal.any([stopping.signal, ...limits]);
+          const tell = (line: string) => say(`${where}: ${line}`);
+          code = await useAction(uses, inputs, actions, workspace, tell, sys, packed, signal);
         } else {
           const script = textOf(run, scope);
           const contained = sys.env[CONTAINER_VAR] !== undefined;
@@ -326,10 +337,7 @@ export async function runSteps(
           for (const path of Object.values(files)) writeFileSync(path, "");
           const shell = textOf(field(step, "shell"), scope) || defaults.shell;
           const folder = textOf(field(step, "working-directory"), scope) || defaults["working-directory"];
-          const stepTimeout = minutes(valueOf(field(step, "timeout-minutes"), scope));
-          const ms = [stepTimeout, deadline === undefined ? undefined : deadline - Date.now()].filter(
-            (n): n is number => n !== undefined,
-          );
+          const ms = timeLeft();
           const command = shellCommand(shell || undefined, join(temp, `step-${i + 1}`), script, sys.env.PATH);
           const childEnv: Record<string, string | undefined> = {
             ...sys.env,
@@ -581,6 +589,7 @@ async function useAction(
   say: (line: string) => void,
   sys: System,
   packed: () => Promise<Pack | string>,
+  signal: AbortSignal,
 ): Promise<number> {
   const why = unrunnableAction(uses);
   if (why !== undefined) throw new CantRun(why);
@@ -595,7 +604,7 @@ async function useAction(
     return 0;
   }
   if (use.kind === "keep") {
-    return upload(inputs, { cwd: workspace, home: sys.env.HOME || homedir() }, await packed(), say);
+    return upload(inputs, { cwd: workspace, home: sys.env.HOME || homedir() }, await packed(), say, signal);
   }
   const found = Bun.which(use.tool, sys.env.PATH === undefined ? {} : { PATH: sys.env.PATH });
   if (found === null) throw new CantRun(`it sets up \`${use.tool}\`, which isn't installed here`);

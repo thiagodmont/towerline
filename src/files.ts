@@ -78,8 +78,8 @@ export function badPath(path: unknown): string | undefined {
   return undefined;
 }
 
-/** The folders a repository keeps its own settings in: a program run beside one may do what they say. */
-const REPOSITORIES = new Set([".git", ".hg", ".jj"]);
+/** The folders where version control programs keep a repository's own settings: run beside one, they do what it says. */
+const REPOSITORIES = new Set([".git", ".hg", ".sl", ".jj", ".svn", ".bzr", ".pijul", "_darcs"]);
 
 /** A path as the disk that tells the fewest apart sees it: a Mac's ignores case, and its older kind some characters. */
 function folded(path: string): string {
@@ -149,9 +149,9 @@ export class Pack {
   /**
    * Adds an artifact's files, in place of those it had: the smallest first, so that one too large for the room there is
    * leaves out no other of them. Says how many it took, and how many it left out: too many, or too large in all; of a name
-   * that can't be kept, or that is another's; a repository's own; or gone, or not to be read.
+   * that can't be kept, or that is another's; a repository's own; or gone, or not to be read; or still to come when `signal` stopped it.
    */
-  async add(artifact: string, found: readonly Found[]): Promise<{ took: Count; left: Count }> {
+  async add(artifact: string, found: readonly Found[], signal?: AbortSignal): Promise<{ took: Count; left: Count }> {
     if (this.#broken !== undefined) throw new Error(this.#broken);
     try {
       if (this.has(artifact)) await this.#drop(artifact);
@@ -165,7 +165,7 @@ export class Pack {
       ];
       for (const { from, as, size } of [...found].sort((a, b) => a.size - b.size || (a.as < b.as ? -1 : 1))) {
         const fits = others.length + entries.length < MOST_FILES && this.#end + size <= JOB_FILES_CAP;
-        const bad = fits ? (badPath(as) ?? names.take(as)) : "no room";
+        const bad = signal?.aborted || !fits ? "no room, or no time" : (badPath(as) ?? names.take(as));
         const copied = bad === undefined ? await this.#copy(from) : undefined;
         if (copied === undefined) {
           left.files++;
@@ -428,27 +428,42 @@ export async function keepFiles(
     return kept;
   } catch (error) {
     await rm(part, { recursive: true, force: true }).catch(() => {});
+    // All of them or none: not a folder that nothing says is whole.
+    await dropFiles(files, id);
     throw error;
   } finally {
     await from.close();
   }
 }
 
+/** Lets go of a job's files: false when some couldn't be removed, left for the next time. */
+export async function dropFiles(files: string, id: string): Promise<boolean> {
+  try {
+    await rm(filesOf(files, id), { recursive: true, force: true });
+    await rm(markOf(files, id), { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Keeps what a job's steps packed, when they did, and says so: how it went changes nothing of how the job ended. The pack
- * goes. `on`: the machine they are kept on, when the one who reads it is at another.
+ * goes. `on`: the machine they are kept on, when the one who reads it is at another. `wanted`: asked once they are kept, as
+ * the job may be canceled meanwhile; when they aren't, they go.
  */
 export async function keepIts(
   pack: string,
   files: string,
   id: string,
   say: (line: string) => void,
-  on?: string,
+  { on, wanted = () => true }: { on?: string; wanted?: () => boolean } = {},
 ): Promise<void> {
   if (!existsSync(pack)) return;
   try {
     const kept = await keepFiles(pack, files, id);
-    if (kept !== undefined) {
+    if (!wanted()) await dropFiles(files, id);
+    else if (kept !== undefined) {
       const where = on === undefined ? "" : ` on ${on}, not here`;
       say(`kept ${countText(kept)}${where}: \`towerline files ${id}\`${on === undefined ? "" : " there"} says where`);
     }
@@ -493,12 +508,12 @@ const OURS = /^(j[0-9a-z]{12,32})(?:\.(?:json|part|pack))?$/;
 
 /**
  * Removes the files of jobs older than `maxAgeMs`, then, while the others take more than `cap` bytes in all, those that
- * go first, as logs do (`goFirst`), and what a run that was killed left half kept. Never those of `inUse`, the jobs that
- * run, nor what has a name Towerline doesn't give (`OURS`). `failures`, the ids of the jobs that failed or were lost, is asked only when something has to go.
+ * go first, as logs do (`goFirst`), and what a run that was killed left half kept. Never those of the jobs that
+ * run (`running`, asked once the folder is read: what is there of a job that starts meanwhile isn't seen), nor what has a name Towerline doesn't give (`OURS`). `failures`, the ids of the jobs that failed or were lost, is asked only when something has to go.
  */
 export async function pruneFiles(
   files: string,
-  inUse: ReadonlySet<string>,
+  running: () => ReadonlySet<string>,
   failures: () => Iterable<string>,
   { now = Date.now(), maxAgeMs = FILES_MAX_AGE_MS, cap = FILES_CAP } = {},
 ): Promise<void> {
@@ -512,16 +527,7 @@ export async function pruneFiles(
     // None kept any yet.
     return;
   }
-  const remove = async (id: string) => {
-    try {
-      await rm(filesOf(files, id), { recursive: true, force: true });
-      await rm(markOf(files, id), { force: true });
-      return true;
-    } catch {
-      // Left for the next time.
-      return false;
-    }
-  };
+  const inUse = running();
   const ours = names.flatMap((name) => {
     const id = OURS.exec(name)?.[1];
     return id === undefined ? [] : [{ name, id }];
@@ -537,7 +543,7 @@ export async function pruneFiles(
     if (inUse.has(id)) continue;
     try {
       const { mtimeMs } = await lstat(markOf(files, id));
-      if (now - mtimeMs > maxAgeMs && (await remove(id))) continue;
+      if (now - mtimeMs > maxAgeMs && (await dropFiles(files, id))) continue;
       const { bytes, disk = bytes } = JSON.parse(await readFile(markOf(files, id), "utf8")) as Kept & { disk?: number };
       kept.push({ id, mtime: mtimeMs, size: disk });
     } catch {
@@ -548,7 +554,7 @@ export async function pruneFiles(
   if (total <= cap) return;
   for (const { id, size } of goFirst(kept, failures())) {
     if (total <= cap) return;
-    if (await remove(id)) total -= size;
+    if (await dropFiles(files, id)) total -= size;
   }
 }
 

@@ -220,7 +220,7 @@ export class Worker {
       stopping.abort();
     }, limitMs);
     try {
-      ended = await this.#steps(run, here.id);
+      ended = await this.#steps(run, here.id, () => clearTimeout(limit));
     } finally {
       clearTimeout(limit);
       run.here = undefined;
@@ -235,8 +235,8 @@ export class Worker {
     return ended;
   }
 
-  /** Checks the commit out in the job's folder and runs its steps there. */
-  async #steps(run: Run, here: string): Promise<SaidEnd> {
+  /** Checks the commit out in the job's folder and runs its steps there; `ran` hears that they ended, however they did. */
+  async #steps(run: Run, here: string, ran: () => void): Promise<SaidEnd> {
     const { job, folder, stopping } = run;
     const { signal } = stopping;
     const over = (): SaidEnd =>
@@ -288,6 +288,8 @@ export class Worker {
     if (signal.aborted) return over();
     const steps = contained === undefined ? "steps" : "contain";
     const code = await this.#spawn(run, [...this.#o.self, steps, spec], work, here);
+    // What is left to do is Towerline's, and isn't counted in how long the job ran.
+    ran();
     if (this.#left) return { exitCode: code, state: "lost" };
     let said: unknown;
     try {
@@ -297,7 +299,13 @@ export class Worker {
     }
     if (signal.aborted && !run.late) return { exitCode: code, state: "canceled" };
     // Its files stay on this machine, as its own queue's job: its router has its log alone.
-    await keepIts(files, paths(this.#o.dir).files, here, (line) => this.#say(run, line), this.#o.name());
+    const wanted = () => run.late || !signal.aborted;
+    await keepIts(files, paths(this.#o.dir).files, here, (line) => this.#say(run, line), {
+      on: this.#o.name(),
+      wanted,
+    });
+    // Canceled, or left, meanwhile.
+    if (!wanted()) return over();
     if (!isStepsResult(said)) return { exitCode: code };
     if (JSON.stringify(said.outputs).length > MOST_OUTPUTS) {
       this.#say(run, "its outputs are over 1 MB, more than a job may give: it failed");

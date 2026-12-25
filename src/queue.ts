@@ -53,6 +53,8 @@ export class Queue {
   /** The files the jobs keep, and whether the old ones are being removed. */
   readonly #files: string | undefined;
   #pruning = false;
+  /** Asked to look at them again meanwhile: whose are still to be left then. */
+  #pruneNext: readonly string[] | undefined;
   /** How busy the machine was over a stretch (a job's wait), when the agent reads it. */
   readonly #load: ((from: number, to: number) => number | null) | undefined;
   /** The running jobs asked to stop (`cancel`): their end, however it comes, is `canceled`. */
@@ -177,15 +179,19 @@ export class Queue {
 
   /**
    * Removes the old files of jobs, but not those of the jobs that run, nor of `others`. No start waits for it, and what
-   * stopped it is only said.
+   * stopped it is only said. Asked while it does, it looks once more after.
    */
   pruneFiles(others: readonly string[]): void {
-    if (this.#files === undefined || this.#pruning) return;
+    if (this.#files === undefined || this.#closed) return;
+    if (this.#pruning) {
+      this.#pruneNext = [...(this.#pruneNext ?? []), ...others];
+      return;
+    }
     this.#pruning = true;
     const files = this.#files;
     void (async () => {
-      const inUse = new Set([...this.#store.list("running").map((job) => job.id), ...others]);
-      await pruneFiles(files, inUse, () => this.#store.failures());
+      const running = () => new Set([...this.#store.list("running").map((job) => job.id), ...others]);
+      await pruneFiles(files, running, () => this.#store.failures());
     })()
       .catch((error: unknown) => {
         // Closed meanwhile: the next agent does it.
@@ -193,6 +199,9 @@ export class Queue {
       })
       .finally(() => {
         this.#pruning = false;
+        const next = this.#pruneNext;
+        this.#pruneNext = undefined;
+        if (next !== undefined) this.pruneFiles(next);
       });
   }
 

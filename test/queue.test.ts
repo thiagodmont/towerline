@@ -322,6 +322,29 @@ describe("the queue", () => {
     }
   });
 
+  it("looks at the old files once more when asked while it does", async () => {
+    const files = mkdtempSync(join(tmpdir(), "tl-queue-old-"));
+    try {
+      const old = (id: string) => {
+        writeFileSync(join(files, `${id}.json`), JSON.stringify({ files: 1, bytes: 1, left: 0 }));
+        utimesSync(join(files, `${id}.json`), new Date(0), new Date(0));
+      };
+      const q = new Queue(new Store(":memory:"), { files });
+      const [first, kept] = ["jfirst0000000000", "jkept00000000000"] as const;
+      for (const id of [first, kept]) old(id);
+      q.pruneFiles([kept]);
+      // Asked before that look ended, which leaves one alone: it goes in the next.
+      q.pruneFiles([]);
+      for (const end = Date.now() + 2000; existsSync(join(files, `${kept}.json`)); await Bun.sleep(2)) {
+        if (Date.now() > end) throw new Error("too late");
+      }
+      expect(existsSync(join(files, `${first}.json`))).toBe(false);
+      await q.close();
+    } finally {
+      rmSync(files, { recursive: true, force: true });
+    }
+  });
+
   it("starts a job with its log though the logs in use can't be read, pruning none and saying so", async () => {
     const logs = mkdtempSync(join(tmpdir(), "tl-q-"));
     const said: unknown[] = [];

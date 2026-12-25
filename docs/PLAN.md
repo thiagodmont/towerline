@@ -714,7 +714,7 @@ already, in its `actions/upload-artifact` step, so Towerline keeps those, and as
   absolute, no empty part, no character that controls a terminal or turns text around, 512 bytes and 32 folders at most);
   no two names that are one on a disk which ignores case, and no file that is a folder too; how many files, and their bytes
   in all, though the same bytes be named many times. One thing wrong, and none is kept. Then each is written as a new file (0600, `O_EXCL`) in a new folder, which takes its name once whole.
-- **No repository is kept**: a `.git`, `.hg` or `.jj`, or a folder with a `HEAD` beside `objects` or `commondir`, which git
+- **No repository is kept**: a `.git` (or `.hg`, `.sl`, `.jj` and the like), or a folder with a `HEAD` beside `objects` or `commondir`, which git
   takes for a repository whatever its name. Its settings name commands (`core.fsmonitor`), and git runs them for whoever
   asks it anything in that folder, as a shell's prompt does: a job in a container would run them outside it. The steps
   leave such files out, and a pack that has them is refused.
@@ -729,7 +729,7 @@ already, in its `actions/upload-artifact` step, so Towerline keeps those, and as
   isn't one Towerline gives.
 - **The job waits for the copy**, so its files are there once it ended. How the copy goes never changes how the job ended:
   no room on the disk (1 GB stays free), a pack that isn't right, a folder that isn't the user's are said in its log. A job
-  canceled keeps none.
+  canceled keeps none, though it be as they are copied. The copy isn't counted in how long the job ran.
 - **Where it ran**: here, its run keeps them. In a container, the pack is copied out of the job's folder first, as a plain
   file of a pack's size, and checked as any other. On another of the user's machines, that one keeps them, as its own
   queue's job, and the log says its name and that job's id: the router has the log alone. On a cloud target they aren't kept
