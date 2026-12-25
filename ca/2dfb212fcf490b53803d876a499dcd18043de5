@@ -1,0 +1,33 @@
+CHANGELOG.md
+  s_d3901b6d5c4af3::t_3274357d98bb07 5-7
+package.json
+  s_d3901b6d5c4af3::t_5cc2d9e6fa4a52 3
+site/PRODUCT.md
+  s_d3901b6d5c4af3::t_0691f8e37b0736 64
+site/content/docs/guides/menu-bar-and-dashboard.mdx
+  s_d3901b6d5c4af3::t_c5aae72e8947d4 41
+site/content/docs/guides/slots-and-locks.mdx
+  s_d3901b6d5c4af3::t_49844c37e3eda9 44
+site/content/docs/index.mdx
+  s_d3901b6d5c4af3::t_31527419a62592 45
+site/content/docs/quickstart.mdx
+  s_d3901b6d5c4af3::t_06bbe5dca0ca11 29-30,55
+site/content/docs/targets/machine.mdx
+  s_d3901b6d5c4af3::t_9e10ca4cab58d2 90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ca2dfb212fcf490b53803d876a499dcd18043de5",
+  "prompts": {},
+  "sessions": {
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
