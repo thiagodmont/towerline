@@ -1,0 +1,25 @@
+site/content/docs/guides/coding-agents.mdx
+  s_d3901b6d5c4af3::t_c1b6ca24d1215f 52
+site/content/docs/reference/cli.mdx
+  s_d3901b6d5c4af3::t_fad83af084da38 155
+src/views.ts
+  s_d3901b6d5c4af3::t_29bf3619ead624 533
+test/commands.test.ts
+  s_d3901b6d5c4af3::t_5cb3f0eb96ca5a 274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "89e638040dcc2e5bab724072b72191829e5e1554",
+  "prompts": {},
+  "sessions": {
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
