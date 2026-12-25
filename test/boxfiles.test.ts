@@ -127,6 +127,20 @@ describe("the copy of a job's files from its box", () => {
     if (existsSync(hidden)) chmodSync(hidden, 0o700);
   });
 
+  it("leaves nothing of a folder that can't be written in, sent in the pack's place", async () => {
+    for (const mode of [0o500, 0o000]) {
+      const copy = new PackCopy(folder, async (to) => {
+        mkdirSync(to);
+        writeFileSync(join(to, "file"), "x");
+        chmodSync(to, mode);
+        return true;
+      });
+      await copy.ended;
+      copy.remove();
+      expect(existsSync(folder)).toBe(false);
+    }
+  });
+
   it("ends as it is stopped, though its CLI doesn't, and goes on while what came is no more than it may be", async () => {
     const copy = new PackCopy(
       folder,

@@ -483,6 +483,19 @@ export async function keepIts(
   }
 }
 
+/** Deletes a job's folder, though the job made some of it read-only (Go's modules are). */
+export function removeTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    // Never through a link the job made: `chmod -R` follows none.
+    Bun.spawnSync(["chmod", "-R", "u+rwX", path], { stdout: "ignore", stderr: "ignore" });
+    // It goes on past what it can't delete.
+    Bun.spawnSync(["rm", "-rf", path], { stdout: "ignore", stderr: "ignore" });
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
 /** What is kept of a job, or nothing: it kept none, or they went. */
 export function keptOf(files: string, id: string): Kept | undefined {
   try {
@@ -540,7 +553,13 @@ export async function pruneFiles(
   const marked = new Set(ours.flatMap(({ name, id }) => (name === `${id}.json` ? [id] : [])));
   for (const { name, id } of ours) {
     if (!inUse.has(id) && !(marked.has(id) && (name === id || name === `${id}.json`))) {
-      await rm(join(files, name), { recursive: true, force: true }).catch(() => {});
+      await rm(join(files, name), { recursive: true, force: true }).catch(() => {
+        try {
+          removeTree(join(files, name));
+        } catch {
+          // Left for the next time.
+        }
+      });
     }
   }
   const kept: { id: string; mtime: number; size: number }[] = [];

@@ -22,7 +22,7 @@ import { type Git, gitWith, lock, NO_LOG } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { morePath, repoUrl } from "./codehost.ts";
 import { type Engine, type EngineSystem, engineHere, type Image } from "./engines.ts";
-import { copyPack } from "./files.ts";
+import { copyPack, removeTree } from "./files.ts";
 import { folder, paths } from "./paths.ts";
 import { linuxProgram } from "./program.ts";
 import { isStepsResult, type StepsResult } from "./remote.ts";
@@ -575,19 +575,6 @@ export async function sweepHere(
 function writeWhole(path: string, text: string): void {
   writeFileSync(`${path}.tmp`, text, { mode: 0o600 });
   renameSync(`${path}.tmp`, path);
-}
-
-/** Deletes a job's folder, though the job made some of it read-only (Go's modules are). */
-export function removeTree(path: string): void {
-  try {
-    rmSync(path, { recursive: true, force: true });
-  } catch {
-    // Never through a link the job made: `chmod -R` follows none.
-    Bun.spawnSync(["chmod", "-R", "u+rwX", path], { stdout: "ignore", stderr: "ignore" });
-    // It goes on past what it can't delete.
-    Bun.spawnSync(["rm", "-rf", path], { stdout: "ignore", stderr: "ignore" });
-    rmSync(path, { recursive: true, force: true });
-  }
 }
 
 /** Deletes what a job's container had: false when what is left is another user's, an error for any other reason. */

@@ -377,6 +377,10 @@ export class BoxTarget implements Target {
   readonly #ended = new Map<string, Ended>();
   /** The files of ended jobs, on their way here or here. */
   readonly #copies = new Map<string, PackCopy>();
+  /** The jobs started here whose end isn't kept yet. */
+  readonly #followed = new Set<string>();
+  /** The jobs asked to stop: their files aren't brought, though their steps had ended by then. */
+  readonly #canceled = new Set<string>();
   /** When each running job's box was last kept. */
   readonly #kept = new Map<string, number>();
 
@@ -493,6 +497,7 @@ export class BoxTarget implements Target {
         await this.#remove(box, job.id).catch(() => {});
         throw error;
       }
+      this.#followed.add(job.id);
       const remote: Remote = { id: box };
       return { log: null, remote };
     } finally {
@@ -525,6 +530,8 @@ export class BoxTarget implements Target {
         throw new Error(`its box didn't say how it is (exit ${said.code}): ${word.slice(0, 200)}`);
       }
       ended = { log: await this.#log(box), gone: word === "gone" };
+      // It took so long that the job was asked after again, and has ended since: nothing of it is begun anew.
+      if (!this.#followed.has(job.id)) return this.#endOf(ended);
       this.#ended.set(job.id, ended);
       // A job that was canceled keeps none.
       if (word === "done files" && this.#endOf(ended).state !== "canceled") this.#bring(box, job.id);
@@ -546,7 +553,7 @@ export class BoxTarget implements Target {
 
   /** Begins to bring the files a job packed on its box. */
   #bring(box: string, job: string): void {
-    if (this.#files === undefined || this.#copies.has(job)) return;
+    if (this.#files === undefined || this.#copies.has(job) || this.#canceled.has(job)) return;
     const pull = (to: string, signal: AbortSignal) => this.#boxes.pull(box, `${this.#dir}/${PACK}`, to, signal);
     const limit = this.#copyMs === undefined ? {} : { ms: this.#copyMs };
     this.#copies.set(job, new PackCopy(join(this.#files, `${job}.pack`), pull, limit));
@@ -568,6 +575,8 @@ export class BoxTarget implements Target {
     this.#ended.delete(job.id);
     this.#copies.get(job.id)?.remove();
     this.#copies.delete(job.id);
+    this.#canceled.delete(job.id);
+    this.#followed.delete(job.id);
   }
 
   async logs(job: Job): Promise<string | null> {
@@ -579,6 +588,7 @@ export class BoxTarget implements Target {
   }
 
   async cancel(job: Job): Promise<void> {
+    this.#canceled.add(job.id);
     this.#copies.get(job.id)?.stop("it was canceled");
     try {
       await this.#boxes.run((job.remote as Remote).id, cancelScript(this.#dir));

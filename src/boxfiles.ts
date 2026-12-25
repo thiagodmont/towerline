@@ -1,6 +1,6 @@
-import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { MOST_PACK, roomFor } from "./files.ts";
+import { MOST_PACK, removeTree, roomFor } from "./files.ts";
 import { ownKept } from "./logs.ts";
 import type { Packed } from "./model.ts";
 
@@ -48,8 +48,8 @@ export class PackCopy {
     try {
       const files = dirname(this.#folder);
       ownKept(files);
-      roomFor(files, MOST_PACK);
-      rmSync(this.#folder, { recursive: true, force: true });
+      roomFor(files, MOST_THERE);
+      removeTree(this.#folder);
       mkdirSync(this.#folder, { mode: 0o700 });
       timers.push(setTimeout(() => this.stop(`they took over ${ms / 60_000} minutes to come from its box`), ms));
       timers.push(
@@ -90,7 +90,7 @@ export class PackCopy {
 
   #clear(): void {
     try {
-      rmSync(this.#folder, { recursive: true, force: true });
+      removeTree(this.#folder);
     } catch {
       // Goes with the old files (`pruneFiles`).
     }

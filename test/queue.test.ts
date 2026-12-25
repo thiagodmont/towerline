@@ -291,9 +291,12 @@ describe("a target that runs its jobs itself", () => {
     afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
     /** A job that ended there, its files `packed`: its end, its log here, and whether they were kept before its run heard. */
-    async function ended(packed: Packed, { cancel = false } = {}) {
+    async function ended(packed: Packed, { cancel }: { cancel?: "before" | "meanwhile" } = {}) {
       const target: FakeTarget & Pick<Target, "files"> = new FakeTarget("cloud");
-      target.files = () => packed;
+      target.files = (job) => {
+        if (cancel === "meanwhile") void q.cancel(job.id);
+        return packed;
+      };
       const [files, logs] = [join(dir, "files"), join(dir, "logs")];
       mkdirSync(logs, { recursive: true });
       const q = new Queue(new Store(":memory:"), {
@@ -307,7 +310,7 @@ describe("a target that runs its jobs itself", () => {
         if (event.event === "ended") atItsEnd = keptOf(files, event.job.id);
       });
       await q.idle();
-      if (cancel) await q.cancel(id);
+      if (cancel === "before") await q.cancel(id);
       target.end(id, { state: "failed", exitCode: 1 });
       await q.ended(id);
       const log = readFileSync(q.get(id)?.log as string, "utf8");
@@ -317,6 +320,7 @@ describe("a target that runs its jobs itself", () => {
     }
     const packed = async () => {
       const pack = join(dir, "pack");
+      rmSync(pack, { force: true });
       writeFileSync(join(dir, "report"), "why");
       const made = await Pack.create(pack);
       await made.add("a", [{ from: join(dir, "report"), as: "a/report", size: statSync(join(dir, "report")).size }]);
@@ -333,13 +337,22 @@ describe("a target that runs its jobs itself", () => {
       expect(existsSync(join(dir, "pack"))).toBe(false);
     });
 
-    it("unless they couldn't be brought, which its log says and changes nothing else, or it was canceled", async () => {
+    it("unless they couldn't be brought, which its log says and changes nothing else", async () => {
       const { state, log, kept } = await ended({ why: "`instabox pull` failed: cut" });
       expect([state, kept]).toEqual(["failed", undefined]);
       expect(log).toEndWith("towerline: its files couldn't be kept: `instabox pull` failed: cut\n");
-      const canceled = await ended(await packed(), { cancel: true });
-      expect([canceled.state, canceled.kept]).toEqual(["canceled", undefined]);
-      expect(canceled.log).not.toContain("files");
+    });
+
+    it("but none of a job that was canceled, before it ended or as they are kept", async () => {
+      for (const cancel of ["before", "meanwhile"] as const) {
+        const { state, kept, log } = await ended(await packed(), { cancel });
+        expect([cancel, state, kept]).toEqual([cancel, "canceled", undefined]);
+        expect(log).not.toContain("files");
+      }
+      // Why they couldn't be brought is of no matter then.
+      const why = await ended({ why: "it was canceled" }, { cancel: "before" });
+      expect(why.state).toBe("canceled");
+      expect(why.log).not.toContain("files");
     });
   });
 });

@@ -52,6 +52,9 @@ export function morePath(path: string | undefined): string {
 /** How long a code host's program may take to answer. */
 const EXEC_MS = 15_000;
 
+/** How long a program told to stop has before it is made to. */
+const STOP_MS = 2000;
+
 /** How long what a program that ended wrote is read: a child it left may hold its output open. */
 const READ_MS = 1000;
 
@@ -75,11 +78,19 @@ export function execWith(
       stdout: "pipe",
       stderr: "ignore",
       timeout: timeoutMs,
-      ...(signal === undefined ? {} : { signal }),
     });
+    let killing: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      proc.kill("SIGTERM");
+      killing = setTimeout(() => proc.kill("SIGKILL"), STOP_MS);
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
     // Its end first: a program stopped for its time may leave a child holding its output open, so what it wrote is
     // read for a moment more at most.
     const code = await proc.exited;
+    signal?.removeEventListener("abort", stop);
+    clearTimeout(killing);
     const out = await Promise.race([new Response(proc.stdout).text(), Bun.sleep(READ_MS).then(() => "")]);
     return { code, out };
   };

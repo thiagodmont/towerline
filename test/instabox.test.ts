@@ -755,6 +755,36 @@ describe("the Instabox target", () => {
       }
     });
 
+    it("aren't asked for when it is canceled once its steps ended", async () => {
+      const { instabox, asked, boxes, started } = await ended(() => new Promise(() => {}), "success");
+      const box = boxes.get("m_1") as { state: string };
+      await instabox.cancel(started);
+      // Its script had ended: a cancel changes nothing of what it says.
+      box.state = "done files";
+      expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+      expect([packs(asked), instabox.files(started), boxes.size]).toEqual([[], undefined, 0]);
+    });
+
+    it("aren't asked for by an ask that comes back once the job ended", async () => {
+      const { instabox, api, asked, started } = await ended(async () => true, "success");
+      const slow = Promise.withResolvers<void>();
+      const pull = api.pull;
+      let logs = 0;
+      api.pull = async (box, file, to, signal) => {
+        if (file.endsWith("/log") && ++logs === 1) await slow.promise;
+        return pull(box, file, to, signal);
+      };
+      const first = instabox.status(started);
+      while (logs === 0) await Bun.sleep(1);
+      expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+      instabox.kept(started);
+      slow.resolve();
+      await first;
+      expect(packs(asked)).toHaveLength(1);
+      expect(instabox.files(started)).toBeUndefined();
+      expect(readdirSync(join(dir, "files"))).toEqual([]);
+    });
+
     it("stop coming when it is canceled meanwhile, or when no one follows it any more", async () => {
       const signals: AbortSignal[] = [];
       const pull = (_: string, signal?: AbortSignal) => {

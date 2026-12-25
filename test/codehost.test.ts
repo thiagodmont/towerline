@@ -225,7 +225,12 @@ describe("running a code host's program", () => {
     const running = execWith(dir)(["slow"], undefined, stop.signal);
     setTimeout(() => stop.abort(), 50);
     expect([0, 127]).not.toContain((await running).code);
-    expect(Date.now() - started).toBeLessThan(3000);
+    expect(Date.now() - started).toBeLessThan(2000);
+    // One told before it began, and one that doesn't listen.
+    const deaf = join(dir, "deaf");
+    writeFileSync(deaf, "#!/bin/sh\ntrap '' TERM\nwhile :; do /bin/sleep 0.1; done\n");
+    chmodSync(deaf, 0o755);
+    expect([0, 127]).not.toContain((await execWith(dir)(["deaf"], undefined, AbortSignal.abort())).code);
   });
 });
 
