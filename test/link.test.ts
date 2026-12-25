@@ -35,10 +35,22 @@ describe("what a runner asks its router", () => {
     expect(await asked("TLSv1.2")).toEqual({ said: "refused", got: [] });
   });
 
-  it("says why it fails in words of ours", () => {
+  it("says why it fails in words of ours", async () => {
     const why = (code: string, message = "Unable to connect. Is the computer able to access the url?") =>
       reason(Object.assign(new Error(message), { code }));
-    expect(why("ECONNREFUSED")).toBe("nothing listens there");
+    // As `fetch` says it, not made up here: Bun has changed the name it gives this.
+    const port = await new Promise<number>((resolve) => {
+      const server = createServer().listen(0, "127.0.0.1", () => {
+        const { port } = server.address() as AddressInfo;
+        server.close(() => resolve(port));
+      });
+    });
+    const router = { address: `https://127.0.0.1:${port}`, cert: (await makeCertificate()).cert };
+    const refused = await ask(router, "/next", {}, AbortSignal.timeout(5000)).then(
+      () => undefined,
+      (error) => error as Error,
+    );
+    expect(reason(refused as Error)).toBe("nothing listens there");
     expect(why("ECONNRESET")).toBe("the connection was closed");
     for (const code of ["EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ENETDOWN", "ETIMEDOUT"]) {
       expect(why(code)).toBe("it can't be reached from here");
