@@ -46,6 +46,45 @@ describe("the boat CLI", () => {
     expect(await fake({ limits: { code: 1 } }).boxes.ready()).toBe("`boat limits` failed: exit 1");
   });
 
+  it("says that its account can't start a box, and why, as `boat limits` does", async () => {
+    const ready = (out: unknown) => fake({ limits: { code: 0, out } }).boxes.ready();
+    const none = { canStart: false, activeSandboxes: 0, currentLimits: { activeSandboxes: 2 }, startWindowFull: null };
+    const subscribe = "its account needs a subscription (https://boat.dev/pricing)";
+    const trialOver = { ...none, startBlockedReason: "subscription_required", blockedReason: "subscription_required" };
+    expect(await ready(trialOver)).toBe(subscribe);
+    // Why no box starts now comes before why the account is blocked, when they differ.
+    expect(await ready({ ...none, startBlockedReason: "subscription_required", blockedReason: "other" })).toBe(
+      subscribe,
+    );
+    // An older CLI has only one of them.
+    expect(await ready({ canStart: false, blockedReason: "subscription_required" })).toBe(subscribe);
+    // Whatever else is full, it is the subscription that is missing.
+    expect(await ready({ ...trialOver, activeSandboxes: 2 })).toBe(subscribe);
+    // A reason not known here is said as it is.
+    expect(await ready({ ...none, startBlockedReason: null, blockedReason: "account_review" })).toBe(
+      "Boat starts no box for its account: account_review (`boat limits`)",
+    );
+    expect(await ready({ ...none, blockedReason: "constructor" })).toContain(": constructor (");
+    // An account that may have no box at all isn't one whose boxes are all in use.
+    const noBoxes = { ...none, blockedReason: "account_review", currentLimits: { activeSandboxes: 0 } };
+    expect(await ready(noBoxes)).toContain("account_review");
+    expect(await ready(none)).toBe("Boat starts no box for its account: it doesn't say why (`boat limits`)");
+    expect(await ready({ canStart: false, currentLimits: null })).toContain("it doesn't say why");
+  });
+
+  it("is ready when its account can start a box, doesn't say, or can't for a limit that ends by itself", async () => {
+    const ready = (out: unknown) => fake({ limits: { code: 0, out } }).boxes.ready();
+    expect(await ready({ canStart: true, blockedReason: null })).toBeUndefined();
+    // An older CLI, or an answer that can't be read.
+    expect(await ready({ currentLimits: { activeSandboxes: 2 } })).toBeUndefined();
+    expect(await ready("not json")).toBeUndefined();
+    const busy = { canStart: false, blockedReason: "limit_reached", currentLimits: { activeSandboxes: 2 } };
+    expect(await ready({ ...busy, activeSandboxes: 1 })).toContain("limit_reached");
+    expect(await ready({ ...busy, activeSandboxes: 2 })).toBeUndefined();
+    const window = { window: "hour", limit: 25, freesAt: "2026-12-25T23:00:00Z" };
+    expect(await ready({ ...busy, activeSandboxes: 0, startWindowFull: window })).toBeUndefined();
+  });
+
   it("signs in with a key once, again when it was refused, and says what is wrong with it", async () => {
     const key = { variable: "CI_BOAT_KEY", value: "k3y" };
     const refused = "Boat refused the key in `CI_BOAT_KEY`: it is mistyped, revoked or expired";

@@ -86,6 +86,28 @@ function notFound(said: { out: string }): boolean {
   return last(said.out)?.code === "not_found";
 }
 
+/** What to do about a reason Boat gives for starting no box, for those known: the others are said as Boat says them. */
+const BLOCKED: Readonly<Record<string, string>> = {
+  subscription_required: "its account needs a subscription (https://boat.dev/pricing)",
+};
+
+/**
+ * Why its account can't start a box, from `boat limits`, or nothing when it can or doesn't say (an older CLI). A limit
+ * that ends by itself is none of these: with as many boxes as it may have at once, or as many starts as fit in an hour,
+ * a job waits or goes on as before, and a target that can't run jobs would have it refused.
+ */
+function blocked(limits: Record<string, unknown> | undefined): string | undefined {
+  if (limits?.canStart !== false) return undefined;
+  const why = [limits.startBlockedReason, limits.blockedReason].find((w) => typeof w === "string" && w !== "");
+  if (typeof why === "string" && Object.hasOwn(BLOCKED, why)) return BLOCKED[why];
+  const most = (limits.currentLimits as { activeSandboxes?: unknown } | null | undefined)?.activeSandboxes;
+  const now = limits.activeSandboxes;
+  // An account that may have none isn't full: no box ends to make room.
+  const full = typeof most === "number" && most > 0 && typeof now === "number" && now >= most;
+  if (full || (limits.startWindowFull ?? null) !== null) return undefined;
+  return `Boat starts no box for its account: ${why ?? "it doesn't say why"} (\`boat limits\`)`;
+}
+
 /** A box's labels, from `info` or `list`. */
 function labels(box: unknown): Record<string, unknown> {
   const got = (box as { labels?: unknown } | null)?.labels;
@@ -134,7 +156,7 @@ export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boa
       }
       const said = await exec(["boat", "limits", "--json"]);
       if (said.code === 127) return NOT_INSTALLED;
-      return said.code === 0 ? undefined : failure("limits", said).message;
+      return said.code === 0 ? blocked(last(said.out)) : failure("limits", said).message;
     },
     async plan() {
       const said = await cli(["limits"]);

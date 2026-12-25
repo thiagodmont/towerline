@@ -2,6 +2,12 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **Boat is no longer said ready when its account can't start a box**, such as once its trial is over. `towerline agent
+  status`, `towerline jobs` and a run's warning say why, and a job goes to its next target. Before, it was sent to Boat
+  and failed.
+
 ## 0.28.0
 
 What explains a failed job stays: its log for 7 days, and the files it uploaded, such as a test report.
