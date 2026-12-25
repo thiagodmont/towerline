@@ -1,0 +1,94 @@
+src/files.ts
+  s_d3901b6d5c4af3::t_e1436cee5cfe22 1-455
+  s_d3901b6d5c4af3::t_e840aecd18db9e 456-458
+CHANGELOG.md
+  s_d3901b6d5c4af3::t_28baff572169f2 10-17
+docs/PLAN.md
+  s_d3901b6d5c4af3::t_c19a1a7aabff6e 669-670,698-733,1488
+docs/samples/files.json
+  s_d3901b6d5c4af3::t_ae65e99d018c04 1-10
+site/content/docs/concepts.mdx
+  s_d3901b6d5c4af3::t_726d43009b2a43 82
+site/content/docs/guides/containers.mdx
+  s_d3901b6d5c4af3::t_6d8fdb1398a002 66
+site/content/docs/guides/workflow-jobs.mdx
+  s_d3901b6d5c4af3::t_8c934c9308de31 95-96,123-157
+site/content/docs/reference/cli.mdx
+  s_d3901b6d5c4af3::t_c2ef6ccd80ef39 12-13,24,169-188
+site/content/docs/reference/json-output.mdx
+  s_d3901b6d5c4af3::t_e66df9f4a97160 14,325-349
+site/content/docs/reference/towerline-yml.mdx
+  s_d3901b6d5c4af3::t_34046b63aeeb3b 163
+site/content/docs/targets/machine.mdx
+  s_d3901b6d5c4af3::t_618463344555ae 218
+src/actions.ts
+  s_d3901b6d5c4af3::t_563cd3e791e6d5 5-7,11,27,36-37
+src/agent.ts
+  s_d3901b6d5c4af3::t_e6eff29cba2006 26,256,292,404,409
+src/cli.ts
+  s_d3901b6d5c4af3::t_fab8004bde6df2 77-78,150
+src/commands.ts
+  s_d3901b6d5c4af3::t_f9f0e2ccf7ecd1 7,9,24,33,54,61-67,77,92,174-199
+src/container.ts
+  s_d3901b6d5c4af3::t_f7f8fd2c06001b 25,48-49,132-136,172-176
+src/jobs.ts
+  s_d3901b6d5c4af3::t_adac1c66f251d5 984-987,1299-1300,1315,1319-1321,1348
+src/logs.ts
+  s_d3901b6d5c4af3::t_04bc11a3280f8d 23-25,33-34,36-38,40,119-130,153,161,168
+src/paths.ts
+  s_d3901b6d5c4af3::t_4321a2982c8b73 39-40,84
+src/queue.ts
+  s_d3901b6d5c4af3::t_a1d7278e115107 4,53-55,91-92,101,112,123,164,169,178-198,540-542
+src/run.ts
+  s_d3901b6d5c4af3::t_01f93d830ad0e9 23,27,138-139,141,644-651,749,1054-1059,1123-1129,1167
+src/steps.ts
+  s_d3901b6d5c4af3::t_da8b1d8356fc1a 2,29,33,54-55,189-199,310,371-373,417,572-575,583,597-599
+src/store.ts
+  s_d3901b6d5c4af3::t_925b48e04cdbea 400-401,403-405
+src/uploads.ts
+  s_d3901b6d5c4af3::t_3df088dec29cbb 1-287
+src/views.ts
+  s_d3901b6d5c4af3::t_fb869f85b94651 5,535-537
+src/worker.ts
+  s_d3901b6d5c4af3::t_f162fc05fa981c 21,25,273-277,285,287,299-300
+test/agent.test.ts
+  s_d3901b6d5c4af3::t_e369ff86b6e798 22,462-489,498,500,507
+test/commands.test.ts
+  s_d3901b6d5c4af3::t_7384277a9ed0e7 2,300-329
+test/container.test.ts
+  s_d3901b6d5c4af3::t_845f6c91fcdfea 195-226
+test/files.test.ts
+  s_d3901b6d5c4af3::t_e9f4fdd73b9443 1-378
+test/jobs.test.ts
+  s_d3901b6d5c4af3::t_da7e5932e64e8e 643-749
+test/logs.test.ts
+  s_d3901b6d5c4af3::t_804f4a2083806f 18,84,86,90,130-134,140,152
+test/machine.test.ts
+  s_d3901b6d5c4af3::t_284c4563c73458 874-905
+test/paths.test.ts
+  s_d3901b6d5c4af3::t_8662f3dbe749cf 21,30
+test/pulls.test.ts
+  s_d3901b6d5c4af3::t_5b0367bb087ddb 352-353,358-359
+test/steps.test.ts
+  s_d3901b6d5c4af3::t_e43256583ecf9b 95-117
+test/store.test.ts
+  s_d3901b6d5c4af3::t_a1fa37c778f1ff 110,112,114,116,118-120
+test/uploads.test.ts
+  s_d3901b6d5c4af3::t_2eb28afe1ca8e2 1-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f292034becc4467bd875ca7f6da4406697c7f051",
+  "prompts": {},
+  "sessions": {
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
