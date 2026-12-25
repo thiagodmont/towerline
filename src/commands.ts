@@ -178,6 +178,7 @@ async function files({ args, io }: Call, job: Job, all: string): Promise<number>
     const its = machineOf(job);
     const why = () => {
       if (!FINAL.has(job.state)) return "has none yet: they are kept as it ends";
+      if (job.state === "canceled") return "has none: a job that was canceled keeps none";
       if (its !== null)
         return `has none here: those of a job that ran on ${printable(its)} stay there, and its log says so`;
       return (job.target ?? LOCAL) === LOCAL ? FILES_GONE : `has none: Towerline takes none from \`${job.target}\` yet`;

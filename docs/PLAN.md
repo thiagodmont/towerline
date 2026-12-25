@@ -717,8 +717,8 @@ already, in its `actions/upload-artifact` step, so Towerline keeps those, and as
 - **They are in `files/<job id>/<artifact>/`** in Towerline's folder, with `<job id>.json` beside it, written last: how
   many, and their bytes. `towerline files <job>` lists them and says where they are. The folder is all there is to it: the
   queue's state knows nothing of them.
-- **A job keeps 200 MB and 5,000 files at most.** The smallest go first, so a large trace leaves out no report; what is left
-  out is counted in its log. All together they go as logs do: 7 days, then past 1 GB those of jobs that passed, then of
+- **A job keeps 200 MB and 5,000 files at most.** Each step's smallest go first, so its large trace leaves out no report of
+  the same step; what an earlier step took stays taken, until `overwrite` replaces it. What is left out is counted in its log. All together they go as logs do: 7 days, then past 1 GB those of jobs that passed, then of
   those that failed; apart from the logs' own 1 GB, and never those of a job that runs. The agent looks as a job starts, and
   as it starts itself; no job waits for that.
 - **The job waits for the copy**, so its files are there once it ended. How the copy goes never changes how the job ended:

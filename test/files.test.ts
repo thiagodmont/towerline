@@ -269,6 +269,25 @@ describe("a pack a job could have forged", () => {
     await expect(copyPack(pack, out)).rejects.toThrow("EEXIST");
   });
 
+  it("gives back the room of an artifact that is replaced, and forgets what it left out", async () => {
+    const most = 8 * 1024 ** 2;
+    const large = Math.floor(JOB_FILES_CAP / 2) + most;
+    const made = await Pack.create(pack);
+    await made.add("first", [file("one", "first", "first/one")]);
+    await made.add("report", [file("old", large), file("over", large)]);
+    await made.add("last", [file("two", "last", "last/two")]);
+    expect(await made.add("report", [file("new", large)])).toEqual({
+      took: { files: 1, bytes: large },
+      left: { files: 0, bytes: 0 },
+    });
+    await made.close();
+    expect(readdirSync(dir)).not.toContain("pack.new");
+    expect(await keep()).toEqual({ files: 3, bytes: large + 9, left: 0 });
+    expect((await listFiles(files, "job1")).map(({ path }) => path)).toEqual(["a/new", "first/one", "last/two"]);
+    expect(readFileSync(join(files, "job1", "first/one"), "utf8")).toBe("first");
+    expect(readFileSync(join(files, "job1", "last/two"), "utf8")).toBe("last");
+  });
+
   it("says no more than its files and how many were left", async () => {
     forged({ ...one("a"), left: "many", folder: "/etc" }, "x");
     expect(await keep()).toEqual({ files: 1, bytes: 1, left: 0 });
@@ -348,6 +367,14 @@ describe("old files", () => {
     expect(left()).toEqual(["new", "running", "running.part"]);
     expect(existsSync(join(files, "old.json"))).toBe(false);
     expect(asked).toBe(0);
+  });
+
+  it("aren't Towerline's in a folder that is a link: nothing there goes", async () => {
+    const other = join(dir, "other");
+    mkdirSync(join(other, "photos"), { recursive: true });
+    symlinkSync(other, files);
+    await pruneFiles(files, new Set(), () => []);
+    expect(readdirSync(other)).toEqual(["photos"]);
   });
 
   it("go past the limit in all, those of jobs that failed last", async () => {

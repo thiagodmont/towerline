@@ -95,10 +95,10 @@ class Names {
 
 /** A job's pack as its steps write it: whole from the first, so a job stopped later still has the files of those before. */
 export class Pack {
-  readonly #file: FileHandle;
+  #file: FileHandle;
   readonly #path: string;
-  readonly #artifacts = new Map<string, Entry[]>();
-  #left = 0;
+  /** Each artifact's files, and how many of those it named were left out. */
+  readonly #artifacts = new Map<string, { files: Entry[]; left: number }>();
   #end = 0;
   #broken: string | undefined;
 
@@ -108,8 +108,8 @@ export class Pack {
   }
 
   static async create(path: string): Promise<Pack> {
-    const pack = new Pack(await open(path, "wx", 0o600), path);
-    await pack.#finish([]);
+    const pack = new Pack(await open(path, "wx+", 0o600), path);
+    await pack.#finish();
     return pack;
   }
 
@@ -118,15 +118,15 @@ export class Pack {
   }
 
   /**
-   * Adds an artifact's files, in place of those it had: the smallest first, so that one too large for what is left leaves
-   * out no other. Says how many it took, and how many it left out: too many, or too large in all; of a name that can't be
+   * Adds an artifact's files, in place of those it had: the smallest first, so that one too large for the room there is
+   * leaves out no other of them. Says how many it took, and how many it left out: too many, or too large in all; of a name that can't be
    * kept, or that is another's; or gone, or not to be read.
    */
   async add(artifact: string, found: readonly Found[]): Promise<{ took: Count; left: Count }> {
     if (this.#broken !== undefined) throw new Error(this.#broken);
     try {
-      this.#artifacts.delete(artifact);
-      const others = [...this.#artifacts.values()].flat();
+      if (this.has(artifact)) await this.#drop(artifact);
+      const others = this.#files();
       const names = new Names();
       for (const { path } of others) names.take(path);
       const entries: Entry[] = [];
@@ -147,14 +147,41 @@ export class Pack {
         took.files++;
         took.bytes += copied;
       }
-      this.#artifacts.set(artifact, entries);
-      this.#left += left.files;
-      await this.#finish([...others, ...entries]);
+      this.#artifacts.set(artifact, { files: entries, left: left.files });
+      await this.#finish();
       return { took, left };
     } catch (error) {
       this.#broken = (error as Error).message;
       rmSync(this.#path, { force: true });
       throw error;
+    }
+  }
+
+  #files(): Entry[] {
+    return [...this.#artifacts.values()].flatMap(({ files }) => files);
+  }
+
+  /**
+   * Lets go of an artifact, and of the room it took: the others are written to a new pack, which takes this one's place
+   * once whole.
+   */
+  async #drop(artifact: string): Promise<void> {
+    this.#artifacts.delete(artifact);
+    const path = `${this.#path}.new`;
+    const [old, into] = [this.#file, await open(path, "wx+", 0o600)];
+    this.#file = into;
+    try {
+      this.#end = 0;
+      for (const entry of this.#files()) {
+        await copyPart(old, entry.at, entry.size, into, this.#end);
+        entry.at = this.#end;
+        this.#end += entry.size;
+      }
+      await this.#finish();
+      await rename(path, this.#path);
+    } finally {
+      await old.close();
+      rmSync(path, { force: true });
     }
   }
 
@@ -175,8 +202,9 @@ export class Pack {
     }
   }
 
-  async #finish(files: readonly Entry[]): Promise<void> {
-    const index = Buffer.from(JSON.stringify({ files, left: this.#left }));
+  async #finish(): Promise<void> {
+    const left = [...this.#artifacts.values()].reduce((sum, its) => sum + its.left, 0);
+    const index = Buffer.from(JSON.stringify({ files: this.#files(), left }));
     const end = Buffer.alloc(END);
     end.writeUInt32BE(index.length);
     end.write(MARK, 4, "latin1");
@@ -209,6 +237,17 @@ async function copyBytes(
     if (copied + read > most) return undefined;
     await writeAll(to, buffer.subarray(0, read), at + copied);
     copied += read;
+  }
+}
+
+/** Copies `size` bytes of a file, from `start` on, to `at` in another. */
+async function copyPart(from: FileHandle, start: number, size: number, to: FileHandle, at: number): Promise<void> {
+  const buffer = Buffer.allocUnsafe(Math.min(CHUNK, size));
+  for (let done = 0; done < size; ) {
+    const { bytesRead } = await from.read(buffer, 0, Math.min(CHUNK, size - done), start + done);
+    if (bytesRead === 0) throw new Error("they ended before their end");
+    await writeAll(to, buffer.subarray(0, bytesRead), at + done);
+    done += bytesRead;
   }
 }
 
@@ -317,7 +356,6 @@ export async function keepFiles(
     await rm(part, { recursive: true, force: true });
     await mkdir(part, { mode: 0o700 });
     const made = new Set([part]);
-    const buffer = Buffer.allocUnsafe(CHUNK);
     for (const { path, at, size } of index.files) {
       const to = join(part, path);
       const folder = dirname(to);
@@ -325,12 +363,7 @@ export async function keepFiles(
       made.add(folder);
       const file = await open(to, "wx", 0o600);
       try {
-        for (let done = 0; done < size; ) {
-          const { bytesRead } = await from.read(buffer, 0, Math.min(CHUNK, size - done), at + done);
-          if (bytesRead === 0) throw new Error("they ended before their end");
-          await writeAll(file, buffer.subarray(0, bytesRead), done);
-          done += bytesRead;
-        }
+        await copyPart(from, at, size, file, 0);
       } finally {
         await file.close();
       }
@@ -409,6 +442,9 @@ export async function pruneFiles(
 ): Promise<void> {
   let names: string[];
   try {
+    // A link's folder isn't Towerline's, nor is another user's: nothing in it is to be removed (`ownKept`).
+    const st = await lstat(files);
+    if (!st.isDirectory() || st.uid !== process.getuid?.()) return;
     names = await readdir(files);
   } catch {
     // None kept any yet.

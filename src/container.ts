@@ -168,12 +168,13 @@ export async function contain(
     const code = await runToEnd(command, sys, stopping.signal, graceMs, () => engine.remove(name));
     const result = resultOf(join(run, "result.json"));
     if (result !== undefined) writeFileSync(spec.result, JSON.stringify(result), { mode: 0o600 });
-    if (stopping.signal.aborted) return stopped();
+    // Those of a job stopped at a limit too: whoever runs it says whether they are kept.
     if (spec.files !== undefined && lstatSync(join(run, "files"), { throwIfNoEntry: false }) !== undefined) {
       await copyPack(join(run, "files"), spec.files).catch((error: Error) => {
         say(`the files its steps named couldn't be kept: ${error.message}`);
       });
     }
+    if (stopping.signal.aborted) return stopped();
     if (result !== undefined) return code ?? FAILED;
     say(
       "it didn't say how its steps ended: its image may lack what Towerline needs (glibc, as Debian and Ubuntu have; not Alpine), or it ran out of memory",

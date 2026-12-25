@@ -310,6 +310,14 @@ describe("towerline files", () => {
     expect((await towerline("files", id)).err).toBe(
       `towerline files: job \`${id}\` has none: Towerline takes none from \`mac-mini\` yet\n`,
     );
+    const store = new Store(paths(dir).state);
+    const canceled = store.add({ project: "api", name: "unit", command: ["pytest"], weight: 1, targets: ["local"] }).id;
+    store.start(canceled, "local", null);
+    store.end(canceled, "canceled", null);
+    store.close();
+    expect((await towerline("files", canceled)).err).toBe(
+      `towerline files: job \`${canceled}\` has none: a job that was canceled keeps none\n`,
+    );
     const { files } = paths(dir);
     mkdirSync(join(files, id, "a"), { recursive: true });
     writeFileSync(join(files, id, "a", "b\u001b[2J"), "x".repeat(2048));

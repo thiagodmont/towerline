@@ -377,6 +377,19 @@ describe("a job in a container, stopped", () => {
     expect(left()).toEqual([]);
   });
 
+  it("gives the files its steps had packed: whoever stopped it says whether they are kept", async () => {
+    const files = join(top, "files of one stopped");
+    const engine = new FakeEngine(
+      (box) =>
+        `trap 'exit 3' TERM; printf packed > ${quoted(join(seen(box, "run"), "files"))}; touch ${quoted(join(top, box.name))}; sleep 30 & wait`,
+    );
+    const run = start(engine, { files });
+    await until(() => engine.boxes[0] !== undefined && existsSync(join(top, engine.boxes[0].name)));
+    run.stop();
+    expect((await run.ended).code).toBe(143);
+    expect(readFileSync(files, "utf8")).toBe("packed");
+  });
+
   it("is removed after its grace when it doesn't stop", async () => {
     const pid = join(top, "pid");
     const engine = new FakeEngine(() => `trap '' TERM; echo $$ > ${quoted(pid)}; while :; do sleep 0.05; done`);

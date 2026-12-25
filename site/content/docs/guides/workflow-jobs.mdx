@@ -146,7 +146,8 @@ $ towerline files jmxm8fcg
 
 - **`path`** is read as GitHub reads it: a file, a folder or a pattern on each line, `!` to leave some out. With several, the files keep their path from the folder those share.
 - **`name`, `if-no-files-found`, `include-hidden-files`, `overwrite` and `archive`** mean what they mean on GitHub, and a step that would fail there fails here. `retention-days` and `compression-level` are ignored.
-- **A job keeps 200 MB and 5,000 files at most.** The smallest are kept first, and its output says how many were left out.
+- **A job keeps 200 MB and 5,000 files at most.** Each step keeps its smallest files first, in the room the steps before it left. The job's output says how many were left out.
+- **A canceled job** keeps none.
 - **They stay 7 days**, up to 1 GB for all jobs. Past that, those of jobs that failed go last.
 - **On another of your machines**, a job's files stay there. Its log gives the command to run on that machine.
 - **On a cloud target**, no files are kept yet, and the step says so.
