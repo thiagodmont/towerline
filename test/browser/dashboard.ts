@@ -12,6 +12,7 @@ import { joinRouter } from "../../src/join.ts";
 import type { MachinesView } from "../../src/machines.ts";
 import { paths } from "../../src/paths.ts";
 import { realSystem, type System } from "../../src/system.ts";
+import { freePort } from "../port.ts";
 import { until } from "../until.ts";
 import { type Hand, Page, startBrowser } from "./page.ts";
 
@@ -33,9 +34,12 @@ beforeEach(() => {
   [agents, pages] = [[], []];
 });
 afterEach(async () => {
+  const errors = pages.flatMap((page) => page.errors);
   for (const page of pages) page.close();
   await Promise.all(agents.map((agent) => agent.stop()));
   rmSync(root, { recursive: true, force: true });
+  // Whatever the test saw: one of the page's scripts failed.
+  expect(errors).toEqual([]);
 });
 
 const client = (name = "mac") => new AgentClient(paths(home(name)).socket);
@@ -110,12 +114,6 @@ function repository(): string {
   git("commit", "-q", "--allow-empty", "-m", "one");
   return repo;
 }
-async function freePort(): Promise<number> {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = server.port as number;
-  await server.stop(true);
-  return port;
-}
 const machines = async () => ((await (await client().request("GET", "/v1/machines")).json()) as MachinesView).machines;
 
 describe("the key", () => {
@@ -133,7 +131,8 @@ describe("the key", () => {
     const other = await open(url);
     await other.sees("Runs");
     expect(await other.address()).toBe("/#/");
-    expect(await other.js("history.length")).toBe(await page.js("history.length"));
+    const plain = await open(new URL("/#/", url).href);
+    expect(await other.js("history.length")).toBe(await plain.js("history.length"));
     // A ticket is good once: it says what to do.
     const used = await open(ticket);
     await used.sees(

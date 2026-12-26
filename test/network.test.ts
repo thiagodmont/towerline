@@ -34,6 +34,7 @@ import { MACHINE_NAME } from "../src/routing.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { systemd } from "../src/systemd.ts";
 import { VERSION } from "../src/version.ts";
+import { freePort } from "./port.ts";
 import { until } from "./until.ts";
 
 const about: About = { version: "1.0.0", system: "linux", arch: "arm64", slots: 1, used: 0, running: [] };
@@ -79,13 +80,6 @@ async function towerline(name: string, ...args: string[]) {
   return { code, ...said };
 }
 const list = async (name: string) => JSON.parse((await towerline(name, "machines", "--json")).out) as MachinesView;
-/** A port nothing listens on. */
-async function freePort(): Promise<number> {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = server.port as number;
-  await server.stop(true);
-  return port;
-}
 /** Joins with a code as the command does, but for the settings. */
 const joinWith = (code: string, its = about, name = "phone", ms?: number) =>
   joinRouter(parseCode(code) as Code, its, name, ms);

@@ -26,13 +26,19 @@ export async function startBrowser(): Promise<void> {
   }
 }
 
+/** Has a page say what its scripts throw and nobody catches: the browser tells of what they log alone. */
+const TELL = `
+  addEventListener("error", (event) => console.error(event.message));
+  addEventListener("unhandledrejection", (event) => console.error(String(event.reason)));
+`;
+
 const quote = (text: string) => JSON.stringify(text);
 
 export class Page {
   readonly #view: Bun.WebView;
   readonly #hand: Hand;
-  /** What went wrong in the page: a script's error fails its test. */
-  readonly #errors: string[] = [];
+  /** What its scripts said went wrong, and what they threw. */
+  readonly errors: string[] = [];
 
   constructor(hand: Hand = "pointer") {
     this.#hand = hand;
@@ -41,13 +47,17 @@ export class Page {
       height: 900,
       backend: BACKEND,
       console: (type: string, ...words: unknown[]) => {
-        if (type === "error") this.#errors.push(words.map(String).join(" "));
+        if (type === "error") this.errors.push(words.map(String).join(" "));
       },
     });
   }
 
-  goto(url: string): Promise<void> {
-    return this.#view.navigate(url);
+  /** Opens it at an address: once, as a tab is. */
+  async goto(url: string): Promise<void> {
+    // The browser takes commands from the first page on.
+    await this.#view.navigate("about:blank");
+    await this.#view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: TELL });
+    await this.#view.navigate(url);
   }
   reload(): Promise<void> {
     return this.#view.reload();
@@ -89,8 +99,7 @@ export class Page {
       last = await this.text(selector);
       return last.includes(words);
     }, `"${words}" in ${selector}`).catch(async (error: Error) => {
-      const errors = this.#errors.length === 0 ? "" : `; the page said: ${this.#errors.join("; ")}`;
-      throw new Error(`${error.message}, which says "${last.slice(0, 500)}"${errors}`);
+      throw new Error(`${error.message}, which says "${last.slice(0, 500)}"`);
     });
   }
 
@@ -123,6 +132,7 @@ export class Page {
       await this.#reach(`input[name='${name}']:checked`);
       const chosen = () => this.js<boolean>(`document.querySelector(${quote(selector)}).checked`);
       for (let i = 0; i < 10 && !(await chosen()); i++) await this.press("ArrowDown");
+      if (!(await chosen())) throw new Error(`the arrows never choose ${selector}`);
       return;
     }
     await this.#reach(selector);

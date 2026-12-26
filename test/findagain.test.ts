@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createSocket } from "node:dgram";
 import { answerRunners, broadcasts, findRouterAgain, MOST_FOUND, proofOf } from "../src/find.ts";
+import { freePort } from "./port.ts";
 import { until } from "./until.ts";
 
 type Interfaces = ReturnType<typeof import("node:os").networkInterfaces>;
@@ -11,13 +12,6 @@ const loopback = (): Interfaces => ({ lo: [card("127.0.0.1", "255.0.0.0")] });
 const KEY = "a".repeat(64);
 
 /** A free UDP port on 127.0.0.1. */
-async function freePort(): Promise<number> {
-  const socket = createSocket("udp4");
-  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", () => resolve()));
-  const { port } = socket.address();
-  socket.close();
-  return port;
-}
 
 describe("a runner that looks for its router again", () => {
   it("asks on each of its networks but Tailscale's, at its broadcast address", () => {
