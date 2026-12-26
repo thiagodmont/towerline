@@ -9,9 +9,12 @@
 - The menu bar helper is Swift, in `menubar/`, and only draws `towerline ls --json`: `menubar/build.sh --check`
   builds it and checks it draws the samples as `menubar/test/describe.txt` says (write that again when the CLI's
   answer changes on purpose).
+- `launcher/` is a small C program that launchd starts on a Mac, and that starts the agent. A user's copy stays from version
+  to version, as macOS asks them again about each new file: change it only when it must be, and then its `--check` answer
+  too (`KNOWN`), or no copy is replaced. `launcher/build.sh --check` builds and tests it.
 - The CLI: results to stdout, messages to stderr, exit codes in `EXIT` (`src/cli.ts`), `--json` stable once released.
 - A push of a branch queues `pnpm check` (typecheck, lint, tests with coverage) and, on a Mac, `menubar/build.sh
-  --check` through Towerline (the set `pre-push` of `.towerline/towerline.yml`; `.githooks/pre-push` says how): they
+  --check` and `launcher/build.sh --check` through Towerline (the set `pre-push` of `.towerline/towerline.yml`; `.githooks/pre-push` says how): they
   run after the push and post `towerline/checks/check` and `towerline/checks/menubar` on the commit, with the website's
   typecheck, lint and build (`site/`) as `towerline/site/check`. The same set has CI on Linux
   (`.towerline/workflows/ci.yml`), which the agent starts on GitHub's machines, posting `towerline/ci/check`. A pull

@@ -19,7 +19,10 @@ cd "$(git rev-parse --show-toplevel)"
 
 here() {
   pnpm -s check
-  if [ "$(uname -s)" = Darwin ]; then menubar/build.sh --check; fi
+  if [ "$(uname -s)" = Darwin ]; then
+    menubar/build.sh --check
+    launcher/build.sh --check
+  fi
 }
 
 # Towerline 0.20.0 or later (`runs-on` in .towerline/towerline.yml, which an older one refuses).

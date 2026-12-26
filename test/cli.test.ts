@@ -228,7 +228,8 @@ describe("towerline agent", () => {
     const { sys, ran } = machine();
     expect((await agentCall(sys, "install")).out).toContain("installed: the agent starts with your session");
     const { out } = await agentCall({ ...sys, env: { ...sys.env, PATH: "/nowhere" } }, "status");
-    expect(out).toContain("launchd: installed, and serving\n");
+    // Without the launcher, which this one came without.
+    expect(out).toMatch(/^launchd: installed, and serving; macOS asks again at each upgrade .*, to be asked once$/m);
     // Whether a job can have a container here, or why not: nothing is asked of an engine that isn't there.
     expect(out).toMatch(/^containers: (Docker isn't|Apple's `container` isn't|a Mac runs containers with) /m);
     expect((await agentCall(sys, "uninstall")).out).toContain("uninstalled");
@@ -329,12 +330,15 @@ describe("towerline agent", () => {
     await client.request("POST", "/v1/agent/stop");
     for (let i = 0; i < 200 && (await client.info()) !== undefined; i++) await Bun.sleep(5);
     running = startAgent({ dir });
+    // Started by the launcher, as one installed by a towerline that has it is.
+    const program = [paths(dir).launcher, ...sys.self];
+    writeFileSync(plistPath(home), plist(program, paths(dir).log, { TOWERLINE_LAUNCHD: "1" }));
     const byRun =
       "launchd: installed, but the agent serving was started by a run (`towerline agent restart` hands over to launchd's)";
     expect((await agentCall(sys, "status")).out).toContain(`${byRun}\n`);
     // Installed before the service asked for a normal speed: only installing again updates it. Which agent serves is
     // still said.
-    const now = plist(sys.self, paths(dir).log, { TOWERLINE_LAUNCHD: "1" });
+    const now = plist(program, paths(dir).log, { TOWERLINE_LAUNCHD: "1" });
     const update =
       "; an older Towerline installed it, and macOS slows down the jobs it starts: `towerline agent install` again, to update it\n";
     writeFileSync(plistPath(home), now.replace("  <key>ProcessType</key>\n  <string>Interactive</string>\n", ""));

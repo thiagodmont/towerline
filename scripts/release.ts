@@ -1,5 +1,7 @@
 /** What a release is made of: its targets, the Homebrew formula that installs them, and its notes. */
 
+import { LAUNCHER } from "../src/launcher.ts";
+
 /**
  * What keeps a binary apart from the folder it is run in: Bun would read its `bunfig.toml`, which may name code to run,
  * and its `.env`, before Towerline's first line. A project's commit writes both.
@@ -59,14 +61,15 @@ ${at("linux-x64", "      ")}    end
 
   def install
     bin.install "towerline"
-    # The menu bar icon's helper (\`towerline menu\`), off the PATH.
-    libexec.install "towerline-menubar" if OS.mac?
+    # The menu bar icon's helper (\`towerline menu\`) and the service's launcher (\`towerline agent install\`), off the PATH.
+    libexec.install "towerline-menubar", "towerline-launcher" if OS.mac?
   end
 
   def caveats
     <<~EOS
       The agent starts on demand. To keep it running as a launchd service (macOS):
         towerline agent install
+      Installed before 0.29.0? Run that again, once: macOS then stops asking about Documents at each upgrade.
       After an upgrade the agent restarts into the new version once nothing runs or waits.
       One from 0.1.0 doesn't: once \`towerline ls\` shows nothing, run \`towerline agent install\`
       again if you installed it with 0.1.0, else \`towerline agent restart\`.
@@ -138,7 +141,7 @@ export function npmPlatform(version: string, target: Target): Record<string, unk
     ...NPM_COMMON,
     os: [os],
     cpu: [cpu],
-    files: target.startsWith("darwin") ? ["towerline", "towerline-menubar", "LICENSE"] : ["towerline", "LICENSE"],
+    files: ["towerline", ...(target.startsWith("darwin") ? ["towerline-menubar", LAUNCHER] : []), "LICENSE"],
     // Run from where it is installed, never from an archive: `towerline` starts its agent from its own path.
     preferUnplugged: true,
   };

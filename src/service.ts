@@ -3,7 +3,8 @@ import { dirname } from "node:path";
 import type { AgentInfo, ServiceName } from "./api.ts";
 import { AgentClient, spawnAgent, stopAgent } from "./client.ts";
 import { readConfig } from "./config.ts";
-import { LAUNCHD_ENV, launchd } from "./launchd.ts";
+import { LAUNCHD_ENV, launchd, xml } from "./launchd.ts";
+import { keepLauncher, LAUNCHER, launcherPath, removeLauncher } from "./launcher.ts";
 import { type Manager, said } from "./manager.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import type { System } from "./system.ts";
@@ -92,6 +93,22 @@ export function slowed(sys: System): boolean {
 }
 
 /**
+ * Whether macOS asks the user again at each upgrade whether the agent may use a folder such as Documents, and needn't: the
+ * service starts the agent itself, not the launcher.
+ */
+export function asksAgain(sys: System, dir: string): boolean {
+  if (installed(sys) !== "launchd" || !serves(sys, dir)) return false;
+  return fileOf(sys)?.includes(xml(paths(dir).launcher)) === false;
+}
+
+/** The same in words, with what to do: a launcher that isn't there, or doesn't run, has to come first. */
+export function asksAgainText(sys: System): string {
+  const its = launcherPath(sys);
+  const first = its === undefined ? `keep \`${LAUNCHER}\`, which comes with it, beside \`towerline\`, then ` : "";
+  return `macOS asks again at each upgrade whether it may use a folder such as Documents: ${first}\`towerline agent install\` again, to be asked once`;
+}
+
+/**
  * What the service gives its agent. `PATH` is the installing shell's: a manager's own is short, and a job that another
  * machine's router sends finds its tools there. Only its whole paths: the agent runs in another folder. No other variable
  * of the shell is written down: one may be a secret.
@@ -163,18 +180,23 @@ export async function install(
   ownFolder(paths(dir));
   // An agent that would refuse its configuration: don't take out the one installed before for it.
   readConfig(paths(dir));
+  // Only launchd's service needs one: no other system asks for each program anew. Before the service installed is taken
+  // out, as this may fail.
+  const launcher = name === "launchd" ? await keepLauncher(sys, paths(dir)) : undefined;
+  const program = launcher === undefined ? sys.self : [launcher, ...sys.self];
   const previous = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   const client = new AgentClient(paths(dir).socket);
   await handOver(path, client, previous, say);
   // Installed before: take the old one out first (it may not be loaded, which is fine).
   await manager.unload();
-  writeFileSync(path, manager.text(sys.self, paths(dir).log, serviceEnv(sys, dir, name)));
+  writeFileSync(path, manager.text(program, paths(dir).log, serviceEnv(sys, dir, name)));
   const loaded = await load(manager, retryMs);
   const failed =
     loaded === undefined ? await itServes(manager, client, dir, waitMs) : `${manager.tool} couldn't load it: ${loaded}`;
   if (failed === undefined || typeof failed === "object") {
     const runs = `installed: the agent ${await manager.runs()} (${path})`;
-    return `${runs}; ${failed?.note ?? "`towerline agent status` says whether it runs"}`;
+    const asks = name === "launchd" && launcher === undefined ? `; ${asksAgainText(sys)}` : "";
+    return `${runs}; ${failed?.note ?? "`towerline agent status` says whether it runs"}${asks}`;
   }
   await manager.unload();
   if (previous === undefined) {
@@ -278,7 +300,8 @@ export async function uninstall(sys: System, dir: string, { say = quiet }: Servi
   const why = await manager.missing();
   if (why !== undefined) throw new Error(`${why}: it is still installed (${path})`);
   const previous = readFileSync(path, "utf8");
-  if (serves(sys, dir)) await handOver(path, new AgentClient(paths(dir).socket), previous, say);
+  const its = serves(sys, dir);
+  if (its) await handOver(path, new AgentClient(paths(dir).socket), previous, say);
   else rmSync(path, { force: true });
   const out = await manager.unload();
   // It fails when the service isn't loaded, which is fine; not when it is still there.
@@ -286,6 +309,7 @@ export async function uninstall(sys: System, dir: string, { say = quiet }: Servi
     writeFileSync(path, previous);
     throw new Error(`${manager.tool} couldn't unload it: ${said(out)}; it is still installed (${path})`);
   }
+  if (its) removeLauncher(paths(dir));
   return `uninstalled: the agent no longer starts with your session (removed ${path})`;
 }
 

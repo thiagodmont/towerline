@@ -32,6 +32,8 @@ export interface Paths {
   lock: string;
   /** The process id of the agent that runs, for when it doesn't answer. */
   pid: string;
+  /** What launchd starts, and starts the agent: the same file from version to version (`keepLauncher`). */
+  launcher: string;
   /** What the agent says, when it was started on demand or by launchd. */
   log: string;
   /** This machine's settings (`config.json`). */
@@ -81,6 +83,7 @@ export function paths(dir: string): Paths {
     state: join(dir, "state.db"),
     lock: join(dir, "agent.lock"),
     pid: join(dir, "agent.pid"),
+    launcher: join(dir, "service", "towerline"),
     log: join(dir, "agent.log"),
     config: join(dir, "config.json"),
     logs: join(dir, "logs"),
