@@ -5,7 +5,7 @@ import { type Value, valueOf } from "./expressions.ts";
 import { githubContext, type ProjectJob, runList, settingsSource, workflowSource } from "./jobs.ts";
 import { systemsOf } from "./model.ts";
 import { folder } from "./paths.ts";
-import { GITHUB, HERE, HERE_VAR, jobRouting } from "./routing.ts";
+import { GITHUB, HERE, HERE_VAR, jobRouting, OUTSIDE } from "./routing.ts";
 import { readSettings, type Settings } from "./settings.ts";
 import type { System } from "./system.ts";
 import {
@@ -63,8 +63,42 @@ export function fromOutside(event: unknown): { outside: boolean; who: string } |
 }
 
 /**
- * Plans a pull request's jobs: those whose targets have `github`, with nothing that keeps them from running, and all
- * they need too. Each runs on the machine of the systems its `runs-on` names (Linux when it names none).
+ * Why GitHub's machines don't run each of a project's jobs for a pull request, by its key; nothing for one they run.
+ * `jobs` are as read for those machines (`read(root, GITHUB)`). For an outside pull request, what `outside` says goes
+ * over a job's targets. For the repository's own (`pull_requests: all`), its targets alone say: its pushes run its jobs
+ * where those say too. A job that needs one that doesn't run there doesn't either.
+ */
+function notForPulls(jobs: readonly ProjectJob[], outside: boolean): (key: string) => string | undefined {
+  const byKey = new Map(jobs.map((job) => [job.key, job]));
+  const settingsWhy = (job: ProjectJob): string | undefined => {
+    if (job.run !== undefined) return "a one-command job runs only where its run is";
+    if (outside ? job.outside : job.targets.includes(GITHUB)) return undefined;
+    if (outside && job.outsideSaid) return `its settings leave outside pull requests out (\`${OUTSIDE}: false\`)`;
+    const listed = `its targets (${job.targets.join(", ")}) don't have \`github\``;
+    return outside ? `${listed}, and it doesn't say \`${OUTSIDE}: true\`` : listed;
+  };
+  const known = new Map<string, string | undefined>();
+  const whyNot = (key: string, seen: ReadonlySet<string> = new Set()): string | undefined => {
+    if (known.has(key)) return known.get(key);
+    const job = byKey.get(key) as ProjectJob;
+    let why = settingsWhy(job) ?? job.blockers[0];
+    if (why === undefined) {
+      const group = key.slice(0, key.indexOf("/"));
+      const needed = job.needs
+        .map((id) => `${group}/${id}`)
+        .find((id) => !seen.has(id) && byKey.has(id) && whyNot(id, new Set([...seen, key])) !== undefined);
+      if (needed !== undefined) why = `it needs ${needed}, which isn't run`;
+    }
+    known.set(key, why);
+    return why;
+  };
+  return (key) => whyNot(key);
+}
+
+/**
+ * Plans a pull request's jobs: those its settings let run there (`notForPulls`), with nothing that keeps them from
+ * running, and all they need too. Each runs on the machine of the systems its `runs-on` names (Linux when it names
+ * none).
  */
 export async function planPull(root: string, sys: System, event: unknown): Promise<PullPlan | string> {
   const settings = readSettings(root);
@@ -79,11 +113,11 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
       ...empty,
     };
   }
-  const read = workflowSource.read(root);
+  // As they are on GitHub's machines: a step left out here only (`on: local`) runs there.
+  const read = workflowSource.read(root, GITHUB);
   if (read.problems.length > 0) return read.problems[0] as string;
   const all: ProjectJob[] = [...read.jobs, ...settingsSource.read(root).jobs];
-  const byKey = new Map(all.map((job) => [job.key, job]));
-  const workflows = readWorkflows(root, settings);
+  const workflows = readWorkflows(root, settings, undefined, GITHUB);
   const workflowJob = new Map(workflows.flatMap((w) => w.jobs.map((job) => [job.key, job] as const)));
   const github = await githubContext(
     workflows[0] ?? { name: "", file: "", errors: [], dispatch: false, jobs: [] },
@@ -91,30 +125,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
     sys,
   );
 
-  // Why a job doesn't run here, or nothing when it does (a job it needs that doesn't keeps it from running).
-  const whyNot = new Map<string, string | undefined>();
-  const notRunning = (key: string, seen: ReadonlySet<string> = new Set()): string | undefined => {
-    if (whyNot.has(key)) return whyNot.get(key);
-    const job = byKey.get(key) as ProjectJob;
-    let why: string | undefined;
-    if (job.run !== undefined) why = "a one-command job runs only where its run is";
-    else if (!job.targets.includes(GITHUB)) why = `its targets (${job.targets.join(", ")}) don't have \`github\``;
-    else if (job.blockers.length > 0) why = job.blockers[0];
-    else {
-      const group = key.slice(0, key.indexOf("/"));
-      for (const id of job.needs) {
-        const needed = `${group}/${id}`;
-        if (seen.has(needed) || !byKey.has(needed)) continue;
-        if (notRunning(needed, new Set([...seen, key])) !== undefined) {
-          why = `it needs ${needed}, which doesn't run here`;
-          break;
-        }
-      }
-    }
-    whyNot.set(key, why);
-    return why;
-  };
-
+  const whyNot = notForPulls(all, from.outside);
   const plan: PullPlan = {
     runs: true,
     why: `${from.who} pull request`,
@@ -126,7 +137,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
   };
   const actions = { ...ACTIONS, ...settings.actions };
   for (const job of all) {
-    const why = notRunning(job.key);
+    const why = whyNot(job.key);
     if (why !== undefined) {
       plan.notRun.push({ job: job.key, why });
       continue;
@@ -165,7 +176,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
     return undefined;
   };
   for (const job of all) {
-    if (whyNot.get(job.key) !== undefined || !workflowJob.has(job.key)) continue;
+    if (whyNot(job.key) !== undefined || !workflowJob.has(job.key)) continue;
     const needed = split(job.key);
     if (needed === undefined) continue;
     plan.notRun.push({ job: job.key, why: `it needs every entry of ${needed}, which run on several machines` });
@@ -185,6 +196,25 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
   const order = Object.keys(MACHINES);
   plan.cells.sort((a, b) => order.indexOf(a.system) - order.indexOf(b.system));
   return plan;
+}
+
+/**
+ * Of jobs whose settings let GitHub's machines run them for outside pull requests, says those that aren't run there, and
+ * why: as the plan of one would (one that changes nothing, so its jobs are those there are).
+ */
+export async function sayOutside(found: readonly ProjectJob[], root: string, sys: System): Promise<void> {
+  if (!found.some((job) => job.outside)) return;
+  const plan = await planPull(root, { ...sys, cwd: root }, { pull_request: {} });
+  // What is wrong in the project's files is said by whoever lists its jobs.
+  if (typeof plan === "string") return;
+  const run = new Set(Object.values(plan.jobs).flat());
+  for (const job of found) {
+    if (!job.outside || run.has(job.key)) continue;
+    job.outside = false;
+    // Of a job left out for its matrix's entries, the plan names those.
+    const why = plan.notRun.find(({ job: name }) => name === job.key || name.startsWith(`${job.key} (`))?.why;
+    if (why !== undefined) job.outsideWhy = why;
+  }
 }
 
 /**

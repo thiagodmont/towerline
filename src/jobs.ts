@@ -22,6 +22,7 @@ import {
 } from "./expressions.ts";
 import { type Again, type Job, lockList, locksAt, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
 import { folder, paths } from "./paths.ts";
+import { sayOutside } from "./pulls.ts";
 import { NO_SLOTS } from "./role.ts";
 import {
   awayNotes,
@@ -42,6 +43,7 @@ import {
   queueTargets,
   roomNotes,
   routingProblems,
+  runsForOutside,
   TARGET_NAMES,
 } from "./routing.ts";
 import {
@@ -95,7 +97,8 @@ import {
  * first; one-command jobs from its settings next. Each source lists its jobs, with what keeps each from running here.
  */
 export interface JobSource {
-  read(root: string): { jobs: ProjectJob[]; problems: string[] };
+  /** The jobs, with what keeps each from running on `target` (this machine, unless said). */
+  read(root: string, target?: string): { jobs: ProjectJob[]; problems: string[] };
 }
 
 /** A job a project has, as `towerline jobs` lists it. */
@@ -116,6 +119,12 @@ export interface ProjectJob {
   locks: string[];
   /** Those it needs on one of the queue's targets only, by target, when it has some. */
   locksOn?: Record<string, string[]>;
+  /** Whether GitHub's machines run it for an outside pull request, when the dispatcher is started for those. */
+  outside: boolean;
+  /** Its settings say it themselves (`outside:`), rather than its targets: not in `--json`. */
+  outsideSaid?: true;
+  /** Why they don't, though its settings let them: not in `--json` either. */
+  outsideWhy?: string;
   /** A one-command job's command, and what it may run on, when it says. */
   run?: string;
   runsOn?: string[];
@@ -129,10 +138,10 @@ export interface ProjectJob {
 
 /** The first source: the workflows in `.towerline/workflows`, read with GitHub's own parser. */
 export const workflowSource: JobSource = {
-  read(root) {
+  read(root, target) {
     const settings = readSettings(root);
     if (typeof settings === "string") return { jobs: [], problems: [settings] };
-    const workflows = readWorkflows(root, settings);
+    const workflows = readWorkflows(root, settings, undefined, target);
     return {
       jobs: workflows.flatMap((w) => w.jobs.map((job) => projectJob(job, settings))),
       problems: [
@@ -177,13 +186,17 @@ export function settingsProblems(settings: Settings, workflows: readonly Workflo
   return routingProblems(settings.routing, known, broken).map((problem) => `${SETTINGS_FILE}: ${problem}`);
 }
 
-function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight" | "locks" | "locksOn" | "container"> {
-  const { targets, weight, locks, locksOn, container } = routing;
+function placement(
+  routing: JobRouting,
+): Pick<ProjectJob, "targets" | "weight" | "locks" | "locksOn" | "outside" | "outsideSaid" | "container"> {
+  const { targets, weight, locks, locksOn, outside, container } = routing;
   return {
     targets,
     weight,
     locks,
     ...(locksOn === undefined ? {} : { locksOn }),
+    outside: runsForOutside(routing),
+    ...(outside === undefined ? {} : { outsideSaid: true as const }),
     ...(container === undefined ? {} : { container: container.image }),
   };
 }
@@ -342,6 +355,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   }
   const sources = [workflowSource, settingsSource].map((source) => source.read(root));
   const found = sources.flatMap((s) => s.jobs);
+  await sayOutside(found, root, sys);
   const known = await placeJobs(found, sys);
   const problems = sources.flatMap((s) => s.problems);
   const settings = readSettings(root);
@@ -350,7 +364,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const maxJobs = typeof settings === "string" ? {} : (settings.routing.maxJobs ?? {});
   if (json) {
     const listed = found.map((job) => {
-      const { uncontained: _, job: _job, ...said } = job;
+      const { uncontained: _, job: _job, outsideSaid: _said, outsideWhy: _why, ...said } = job;
       return { ...said, runsHere: runsHereNow(job, runsJobsHere(known)) };
     });
     io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
@@ -401,6 +415,11 @@ export function listJobs(found: readonly ProjectJob[], io: Io, here = true): voi
       ...locksSaid(job),
       ...(job.run === undefined ? [] : [`runs \`${job.run}\``]),
       ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
+      ...(job.outsideSaid === undefined
+        ? []
+        : [
+            `outside pull requests: ${job.outside ? "on GitHub's machines" : `not run${job.outsideWhy === undefined ? "" : ` (${job.outsideWhy})`}`}`,
+          ]),
       ...job.notes,
     ];
     io.out(`${job.key.padEnd(width)}  ${said.join(" · ")}\n`);
@@ -498,7 +517,8 @@ export async function jobPlan(
   const settings = readSettings(root, files);
   if (typeof settings === "string") return { why: settings, code: 2 };
   const key = options.job as string;
-  const workflows = readWorkflows(root, settings, files);
+  // On GitHub's machine (`towerline pull-request run`), as its settings are there.
+  const workflows = readWorkflows(root, settings, files, sys.env[HERE_VAR] || LOCAL);
   const problems = settingsProblems(settings, workflows);
   if (problems.length > 0) return { why: problems[0] as string, code: 2 };
   // Where a command (`run:`) goes: `--on` this once, else its targets. Its run runs it, on this machine; a workflow

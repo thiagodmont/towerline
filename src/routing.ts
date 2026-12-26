@@ -28,6 +28,11 @@ export interface JobSettings {
    * some. One that doesn't say may need this machine's own sign-ins or files, and runs nowhere else.
    */
   runsOn?: string[];
+  /**
+   * Whether GitHub's machines run it for an outside pull request (`OUTSIDE`), whatever its targets. When it doesn't
+   * say, they do if `github` is one of them. It never says where the project's own runs go.
+   */
+  outside?: boolean;
   /** What applies on one target only, by its name (`on: { local: { skip: [...] } }`): over what applies on all. */
   on?: Record<string, TargetSettings>;
   /** The container of its own it runs in on the user's machines. Without it, it runs in none. */
@@ -85,6 +90,9 @@ export interface Routing {
 /** How a set is named: a word, with `.`, `_` or `-` after its first letter or digit. */
 export const SET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
+/** The setting that says whether outside pull requests run a job on GitHub's machines (docs/plan/github.md › Pull requests). */
+export const OUTSIDE = "outside";
+
 /** A job's routing, resolved: its own settings over the defaults, over Towerline's. */
 export interface JobRouting {
   /** The target it was resolved for: steps see it as `TOWERLINE_TARGET`. */
@@ -98,6 +106,8 @@ export interface JobRouting {
   locks: string[];
   /** Those it needs on one of the queue's targets only (`on:`), by target, beside `locks`: none when it has none. */
   locksOn?: Record<string, string[]>;
+  /** What its settings, or the defaults, say of outside pull requests, when they do: never of a one-command job. */
+  outside?: boolean;
   run?: string;
   runsOn?: string[];
   container?: Container;
@@ -136,6 +146,11 @@ export function takesNoSlot({ weight }: Pick<Job, "weight">, target: string | nu
 
 /** The names the settings have for the user's own machines. */
 const OWN: readonly string[] = Object.freeze([HERE, LOCAL, MACHINE]);
+
+/** Whether GitHub's machines run a job for an outside pull request, by its settings: they never run a command there. */
+export function runsForOutside({ outside, targets, run }: Pick<JobRouting, "outside" | "targets" | "run">): boolean {
+  return run === undefined && (outside ?? targets.includes(GITHUB));
+}
 
 /** Whether a job that lists only these runs on no machine but the user's, and may have run on this one. */
 export function onlyOwn(targets: readonly string[]): boolean {
@@ -242,7 +257,7 @@ export const HERE_VAR = "TOWERLINE_HERE";
 /** How `towerline run --job` names a job: `<workflow>/<job>`, or a one-command job's `<group>/<name>`. */
 export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;
 
-const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks", "on"];
+const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks", OUTSIDE, "on"];
 const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run", "runs-on", "container"];
 
 /** What a one-command job's `runs-on` may name. */
@@ -284,6 +299,9 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
     if (job.run !== undefined && steps.some((s) => s.skip !== undefined || s.sudo !== undefined)) {
       return `\`jobs: ${key}\`: \`skip\` and \`sudo\` are for a workflow job's steps, and a \`run:\` job has none`;
     }
+    if (job.run !== undefined && job.outside !== undefined) {
+      return `\`jobs: ${key}: ${OUTSIDE}\` is for a workflow's job: a \`run:\` job runs on your own machines only`;
+    }
     if (job.run === undefined && job.runsOn !== undefined) {
       return `\`jobs: ${key}: runs-on\` is for a \`run:\` job: a workflow job says its own, in its workflow`;
     }
@@ -300,7 +318,8 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
       return `\`jobs: ${key}: locks\`: with the defaults', it names more than ${MAX_LOCKS} locks`;
     // A block for a target the job never runs on is a typo (`locl`), not settings that never apply.
     const targets = job.targets ?? read.targets ?? [LOCAL];
-    const stray = Object.keys(job.on ?? {}).find((target) => !runsOnTarget(targets, target));
+    const places = job.run === undefined && (job.outside ?? read.outside) === true ? [...targets, GITHUB] : targets;
+    const stray = Object.keys(job.on ?? {}).find((target) => !runsOnTarget(places, target));
     if (stray !== undefined)
       return `\`jobs: ${key}: on: ${stray}\`: the job doesn't run there (its targets: ${targets.join(", ")})`;
     routing.jobs[key] = job;
@@ -309,8 +328,13 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
       return `\`jobs: ${key}: on\`: with those it needs anywhere, it names more than ${MAX_LOCKS} locks on \`${over}\``;
   }
   // The defaults' blocks: for a target some job runs on.
+  const outside = [read, ...Object.values(routing.jobs)].some((j) => j.outside === true);
   const anywhere = [
-    ...new Set([...(read.targets ?? [LOCAL]), ...Object.values(routing.jobs).flatMap((j) => j.targets ?? [])]),
+    ...new Set([
+      ...(read.targets ?? [LOCAL]),
+      ...Object.values(routing.jobs).flatMap((j) => j.targets ?? []),
+      ...(outside ? [GITHUB] : []),
+    ]),
   ];
   const stray = Object.keys(read.on ?? {}).find((target) => !runsOnTarget(anywhere, target));
   if (stray !== undefined)
@@ -372,9 +396,9 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
       const container = readContainer(at, value);
       if (typeof container === "string") return container;
       job.container = container;
-    } else if (key === "sudo") {
+    } else if (key === "sudo" || key === OUTSIDE) {
       if (typeof value !== "boolean") return `${at} is true or false`;
-      job.sudo = value;
+      job[key] = value;
     } else if (key === "on") {
       // On one target: the keys that may differ there (env, skip, sudo, locks), each as above; never another `on`.
       const onKeys = ["env", ...(keys.includes("skip") ? ["skip"] : []), "sudo", "locks"];
@@ -478,6 +502,7 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     };
   };
   const [ownThere, defaultsThere] = [there(own.on), there(defaults.on)];
+  const outside = own.outside ?? defaults.outside;
   const locks = lockList([...(defaults.locks ?? []), ...(own.locks ?? [])]);
   // For each of the queue's targets, as the job is queued before one is chosen.
   const named = [LOCAL, MACHINE, ...Object.keys({ ...defaults.on, ...own.on })].filter((name) => name !== HERE);
@@ -498,6 +523,7 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? (target !== LOCAL && target !== MACHINE),
     locks,
     ...(Object.keys(locksOn).length === 0 ? {} : { locksOn }),
+    ...(outside === undefined || own.run !== undefined ? {} : { outside }),
     ...(own.run === undefined ? {} : { run: own.run }),
     ...(own.runsOn === undefined ? {} : { runsOn: own.runsOn }),
     ...(own.container === undefined ? {} : { container: own.container }),

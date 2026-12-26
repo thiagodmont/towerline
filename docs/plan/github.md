@@ -59,15 +59,28 @@ line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives 
 A push by an outside contributor never goes through a hook with Towerline. A project that wants their pull requests
 checked uncomments `pull_request` in its dispatcher (never `pull_request_target`: the pull request's code would run
 with the repository's token and secrets). GitHub then starts the dispatcher for each pull request, and Towerline,
-on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github` in their targets. No hosted service.
+on GitHub's machines, runs the jobs of `.towerline/workflows` it may (below: which jobs). No hosted service.
 
 - **No double runs**: by default it acts only on pull requests from forks and bots (Dependabot), since the team's
   own pushes start their jobs through the hook. `pull_requests: all` in towerline.yml runs every one.
 - **Outside code never runs on someone's own machine**: GitHub's hosted machines only (`ubuntu-latest`,
   `macos-latest`), and no cloud target there (`TOWERLINE_TARGETS=`): a job's code never leaves that machine.
-- **A job without `github` in its targets is said as not run**, never as passed: in the run's summary and as a
-  warning on the pull request. So is a job that needs one, a one-command job (`run:`), one that can't run here
-  (services, containers), and a matrix's Windows entries.
+- **Which jobs** (TOW-36): those with `github` in their targets, unless `outside:` says otherwise, on a job or for all
+  (`defaults:`). `outside: true` runs one for outside pull requests whatever its targets: a project whose jobs stay on
+  its own machines has them checked on GitHub's. Adding `github` to the targets isn't the same: the project's own pushes
+  would go there too whenever its machines are full, and spend minutes. `outside: false` leaves one out. It is yes or
+  no, not a list of targets: GitHub's machines are the only place outside code may go (below).
+  - It changes nothing of the project's own runs: neither where `towerline run` sends a job, nor what its own pull
+    requests run with `pull_requests: all`, which go by the targets alone.
+  - A one-command job (`run:`) can't say it, and `defaults:` doesn't give it to one: it names no tools to set up, so
+    GitHub's machine wouldn't have them.
+  - What keeps a job from running is read as its settings are on GitHub's machines (a step left out by `on: github`, or here
+    only by `on: local`), and `towerline jobs` says the same as the plan: whether outside pull requests run it, and why not.
+  - It is no lock: GitHub gives the run the pull request's own towerline.yml, which its author may have changed. What
+    keeps the project safe is that machine, thrown away after, and a token that can only read.
+- **A job that isn't run there is said as not run**, never as passed: in the run's summary and as a warning on the pull
+  request. So is a job that needs one, a one-command job, one that can't run here (services, containers), and a
+  matrix's Windows entries.
 - **How it runs**: a first job (`towerline pull-request plan`) says which jobs run, on which machines, with which
   tools. Each matrix entry goes to a machine of its system (its `runs-on`: Linux when it names none) whose tools agree
   with its own: a matrix of node 20 and 22 gets a machine for each (`linux`, `linux-2`), never one version for both.

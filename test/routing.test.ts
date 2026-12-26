@@ -13,6 +13,7 @@ import {
   type Routing,
   roomNotes,
   routingProblems,
+  runsForOutside,
   skipped,
   TARGET_NAMES,
   targetsHere,
@@ -23,6 +24,42 @@ const routing = (defaults: unknown, jobs: unknown, sets?: unknown): Routing => {
   if (typeof read === "string") throw new Error(read);
   return read;
 };
+
+describe("a job for outside pull requests", () => {
+  const outside = (defaults: unknown, job: unknown) =>
+    runsForOutside(jobRouting(routing(defaults, { "ci/x": job }), "ci/x"));
+
+  it("goes to GitHub's machines when its settings say so, else when `github` is one of its targets", () => {
+    expect(outside({}, {})).toBe(false);
+    expect(outside({ targets: ["local", "github"] }, {})).toBe(true);
+    expect(outside({ outside: true }, {})).toBe(true);
+    expect(outside({ outside: true }, { outside: false })).toBe(false);
+    expect(outside({ targets: ["github"] }, { outside: false })).toBe(false);
+    // A command never does, whatever the defaults say.
+    expect(outside({ outside: true }, { run: "true" })).toBe(false);
+    // Its targets are what they were: a push of the project's own never goes there for it.
+    expect(jobRouting(routing({ outside: true }, {}), "ci/x")).toMatchObject({ targets: ["local"], outside: true });
+  });
+
+  it("may have settings for `github` though it isn't one of its targets", () => {
+    const on = { github: { env: { A: "1" } } };
+    expect(routing({}, { "ci/x": { outside: true, on } }).jobs["ci/x"]).toEqual({ outside: true, on });
+    expect(routing({ outside: true }, { "ci/x": { on } }).jobs["ci/x"]).toEqual({ on });
+    expect(routing({ outside: true, on }, {}).defaults.on).toEqual(on);
+    expect(routing({ on }, { "ci/x": { outside: true } }).defaults.on).toEqual(on);
+    const stray = "`jobs: ci/x: on: github`: the job doesn't run there";
+    expect(parseRouting({ outside: true }, { "ci/x": { outside: false, on } })).toContain(stray);
+    expect(parseRouting({ outside: true }, { "ci/x": { run: "true", on } })).toContain(stray);
+  });
+
+  it("is said of a workflow's job, with true or false", () => {
+    expect(parseRouting({ outside: "yes" }, {})).toContain("`defaults: outside` is true or false");
+    expect(parseRouting({}, { "ci/x": { run: "true", outside: true } })).toContain(
+      "`jobs: ci/x: outside` is for a workflow's job",
+    );
+    expect(parseRouting({}, { "ci/x": { on: { local: { outside: true } } } })).toContain("unknown key");
+  });
+});
 
 describe("the user's machines", () => {
   it("are all `local`, this one first; `here` is this one, and `machine` the others", () => {

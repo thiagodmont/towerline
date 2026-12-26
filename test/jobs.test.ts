@@ -209,8 +209,60 @@ describe("towerline jobs", () => {
       targets: ["local"],
       weight: 1,
       locks: [],
+      outside: false,
       runsHere: true,
     });
+  });
+
+  it("says whether outside pull requests run a job on GitHub's machines, when its settings do", async () => {
+    workflow(
+      "on: push\njobs:\n  a: { runs-on: x, steps: [{ run: echo }] }\n  b: { runs-on: x, steps: [{ run: echo }] }\n",
+    );
+    const settings = join(repo, ".towerline", "towerline.yml");
+    const { sys } = machine();
+    const said = async (yaml: string) => {
+      writeFileSync(settings, yaml);
+      const { jobs } = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+      return { text: (await towerline(sys, "jobs")).out, json: jobs.map((j: { outside: boolean }) => j.outside) };
+    };
+    const some = await said(
+      'defaults: { outside: true }\njobs:\n  ci/b: { outside: false }\n  checks/lint: { run: "true" }\n',
+    );
+    expect(some.text).toContain("ci/a         runs here · outside pull requests: on GitHub's machines\n");
+    expect(some.text).toContain("ci/b         runs here · outside pull requests: not run\n");
+    expect(some.text).toContain("checks/lint  runs here · runs `true`\n");
+    expect(some.json).toEqual([true, false, false]);
+    // Its settings say yes, and something else no: said with why, by its steps on GitHub's machines.
+    workflow(
+      "on: push\njobs:\n  a: { runs-on: x, services: { pg: { image: postgres } }, steps: [{ run: echo }] }\n  b: { runs-on: x, needs: a, steps: [{ run: echo }] }\n",
+    );
+    const none = await said("defaults: { outside: true }\n");
+    expect(none.text).toContain("outside pull requests: not run (services (pg): Towerline starts none)\n");
+    expect(none.text).toContain("outside pull requests: not run (it needs ci/a, which isn't run)\n");
+    expect(none.json).toEqual([false, false]);
+    // As the plan has them: Windows, a matrix on several machines, and the steps there are on GitHub's machines.
+    workflow(`on: push
+jobs:
+  win: { runs-on: windows-latest, steps: [{ run: echo }] }
+  both:
+    strategy: { matrix: { os: [ubuntu-latest, macos-latest] } }
+    runs-on: \${{ matrix.os }}
+    steps: [{ run: echo }]
+  after: { runs-on: ubuntu-latest, needs: both, steps: [{ run: echo }] }
+  here: { runs-on: ubuntu-latest, steps: [{ name: upload, run: 'echo \${{ secrets.KEY }}' }] }
+`);
+    const plan = await said("defaults: { outside: true }\njobs:\n  ci/here: { on: { local: { skip: [upload] } } }\n");
+    expect(plan.json).toEqual([false, true, false, false]);
+    expect(plan.text).toContain("outside pull requests: not run (Towerline has no Windows build)\n");
+    expect(plan.text).toContain("not run (it needs every entry of ci/both, which run on several machines)\n");
+    expect(plan.text).toMatch(/ci\/here +runs here · outside pull requests: not run \(the secret `KEY`\)\n/);
+    workflow(
+      "on: push\njobs:\n  a: { runs-on: x, steps: [{ run: echo }] }\n  b: { runs-on: x, steps: [{ run: echo }] }\n",
+    );
+    // By its targets alone: in the JSON only, as the targets are said already.
+    const targets = await said("jobs:\n  ci/a: { targets: [local, github] }\n");
+    expect(targets.text).not.toContain("outside pull requests");
+    expect(targets.json).toEqual([true, false]);
   });
 
   it("says what is wrong, and when there are none", async () => {

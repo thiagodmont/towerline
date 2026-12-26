@@ -13,7 +13,7 @@ import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/te
 import { ACTIONS, type ActionUse, actionName, unrunnableAction, withRef } from "./actions.ts";
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
 import { systemsOf } from "./model.ts";
-import { type JobRouting, jobRouting, skipped } from "./routing.ts";
+import { type JobRouting, jobRouting, LOCAL, skipped } from "./routing.ts";
 import { type Files, NO_SETTINGS, type Settings, TOWERLINE_DIR, treeFiles } from "./settings.ts";
 
 /** Where a project's workflows are: Towerline's own, never `.github/workflows` (GitHub starts those itself). */
@@ -87,17 +87,18 @@ export function literal(token: TemplateToken | undefined): string | undefined {
   return token !== undefined && isString(token) ? token.value : undefined;
 }
 
-/** The workflows in `.towerline/workflows` of the project at `root`, by name. */
+/** The workflows in `.towerline/workflows` of the project at `root`, by name, as its settings are on `target`. */
 export function readWorkflows(
   root: string,
   settings: Settings = NO_SETTINGS,
   files: Files = treeFiles(root),
+  target: string = LOCAL,
 ): Workflow[] {
   return files
     .list(WORKFLOWS_DIR)
     .filter((name) => [".yml", ".yaml"].includes(extname(name)))
     .sort()
-    .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), settings, files));
+    .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), settings, files, target));
 }
 
 /** One workflow file (`file` from the repository's root), read. */
@@ -106,6 +107,7 @@ export function readWorkflow(
   file: string,
   settings: Settings = NO_SETTINGS,
   files: Files = treeFiles(root),
+  target: string = LOCAL,
 ): Workflow {
   const name = basename(file, extname(file));
   const workflow: Workflow = { name, file, errors: [], dispatch: false, jobs: [] };
@@ -150,7 +152,7 @@ export function readWorkflow(
     if (jobTitle !== undefined) job.title = jobTitle;
     const condition = ifOf(value.find("if"));
     if (condition !== undefined) job.if = condition;
-    inspect(job, { ...ACTIONS, ...settings.actions }, jobRouting(settings.routing, job.key));
+    inspect(job, { ...ACTIONS, ...settings.actions }, jobRouting(settings.routing, job.key, target));
     workflow.jobs.push(job);
   }
   return workflow;
