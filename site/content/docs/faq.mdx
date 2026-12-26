@@ -128,6 +128,19 @@ If you clicked Don't Allow, turn it on in System Settings › Privacy & Security
 
 </Accordion>
 
+<Accordion title="How do I move it to another computer?">
+
+1. On the old one, once `towerline ls` shows nothing runs or waits, stop the agent: `towerline agent uninstall` if it is a service, then `kill` the pid that `towerline agent status` shows, if it still runs.
+2. Copy Towerline's folder to the same place on the new one: `~/Library/Application Support/towerline` on macOS, `$XDG_STATE_HOME/towerline` on Linux (`~/.local/state/towerline` when it is unset). Its `state.db` has your jobs' history, and `config.json` your settings.
+3. On the new one, install Towerline, then its service if you had it: `towerline agent install`.
+4. If it is a router, [add your other machines](/docs/targets/machine#add-the-other-machine) again. If it runs jobs for one, add it there again, and take the old one off with `towerline machines remove`.
+
+Don't leave both on: each would run the jobs of your [watched branches](/docs/guides/watched-branches).
+
+A copy leaves the jobs that hadn't ended when you made it alone (since 0.30.0): it ends them in its own history, but doesn't post on their commits, nor stop them on GitHub or in a box. The old computer's agent may still follow them. The same goes for a backup you put back: stop the agent and rename the folder that is there first, then delete it once the agent has started on the backup. When the backup's files are copied over it, or it is deleted before, the agent may not be able to tell.
+
+</Accordion>
+
 <Accordion title="How do I uninstall it?">
 
 1. Stop the menu bar: `towerline menu --stop`.

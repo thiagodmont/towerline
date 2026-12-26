@@ -99,6 +99,11 @@ Each release's notes are its section here; the release workflow publishes them.
 - **A watched branch runs when your jobs all run elsewhere.** The agent only knew a repository once a job of it had run on
   that machine: with `slots: 0`, or with every job on a cloud, `watch:` ran nothing and didn't say so.
 - **A watched branch runs on any code host**, without a status where that isn't GitHub. Its set was refused at each look.
+- **An agent started on a copy of Towerline's folder leaves the original's jobs alone.** After a move to another Mac, or with
+  a backup put back, it took the jobs that hadn't ended for its own: it posted `lost: its run went away` on their commits
+  and canceled their runs on GitHub, while the first agent still followed them. On the same machine it removed their
+  containers too. It ends them in its own history only now, and its log says so. The first start of this version can't
+  tell a copy yet.
 
 ## 0.29.0
 

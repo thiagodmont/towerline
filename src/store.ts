@@ -145,6 +145,8 @@ const MIGRATIONS: readonly string[] = [
   // Whose a run is, the same way, and the repository it is for.
   `alter table runs add column pushed_by text;
    alter table runs add column repo text;`,
+  // The file its agent kept it in last (`KeptIn`).
+  `create table kept_in (inode text not null, mark text not null);`,
 ];
 
 interface Row {
@@ -267,6 +269,14 @@ const realClock: Clock = {
   id: () => `j${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`,
 };
 
+/** Which file a queue's state is in: one that is in another is a copy. */
+export interface KeptIn {
+  /** Its number on the disk: a copy has another. */
+  inode: string;
+  /** What its agent wrote beside it too (`Paths.mark`), new at each start and stop. */
+  mark: string;
+}
+
 /** The queue's state: its jobs, in a SQLite file (or in memory, with `:memory:`). */
 export class Store {
   readonly #db: Database;
@@ -377,6 +387,19 @@ export class Store {
   /** Forgets the last status posted on a job's commit: it is posted again. */
   clearReported(id: string): void {
     this.#db.query("update jobs set reported = null where id = $id").run({ id });
+  }
+
+  /** The file it was kept in when its agent started last, or nothing for one from before that was kept. */
+  keptIn(): KeptIn | undefined {
+    return (this.#db.query("select inode, mark from kept_in").get() as KeptIn | null) ?? undefined;
+  }
+
+  /** Keeps which file it is in. */
+  keepIn({ inode, mark }: KeptIn): void {
+    this.#db.transaction(() => {
+      this.#db.run("delete from kept_in");
+      this.#db.query("insert into kept_in (inode, mark) values ($inode, $mark)").run({ inode, mark });
+    })();
   }
 
   /** Keeps the last status posted on a job's commit. */

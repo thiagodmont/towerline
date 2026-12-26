@@ -1,11 +1,14 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -18,13 +21,14 @@ import { join } from "node:path";
 import { type Agent, AlreadyRunning, KEEP_MS, programVersion, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
-import type { CodeHost } from "../src/codehost.ts";
+import type { CodeHost, CommitStatus } from "../src/codehost.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { FILES_CAP, LOGS_CAP, logOf } from "../src/logs.ts";
 import { paths } from "../src/paths.ts";
 import { identity } from "../src/program.ts";
 import { Store } from "../src/store.ts";
 import { VERSION } from "../src/version.ts";
+import { FakeTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
 
 const job = { project: "web", name: "e2e", command: ["pnpm", "e2e"] };
@@ -555,6 +559,187 @@ describe("the agent", () => {
     agent = startAgent({ dir });
     expect(agent.abandoned.map((j) => j.state)).toEqual(["lost", "canceled"]);
     expect(await client.info()).toMatchObject({ running: 0, queued: 0 });
+  });
+
+  describe("on a folder with jobs that hadn't ended", () => {
+    const repo = "https://github.com/acme/web.git";
+    const reported = { ...job, weight: 1, repo, commit: "a".repeat(40), report: true, background: true };
+    let posted: string[];
+    let said: string[];
+    let target: FakeTarget;
+    let ids: { running: string; queued: string; passed: string };
+
+    /** An agent there, with what it posts, stops and says kept. */
+    const startOn = (folder: string) => {
+      posted = [];
+      said = [];
+      target = new FakeTarget();
+      const error = console.error;
+      console.error = (...args: unknown[]) => void said.push(args.join(" "));
+      try {
+        agent = startAgent({
+          dir: folder,
+          targets: [target],
+          followMs: 5,
+          hostOf: () =>
+            ({
+              postStatus: async (_: string, { context, state }: CommitStatus) => {
+                posted.push(`${context} ${state}`);
+                return "posted";
+              },
+            }) as unknown as CodeHost,
+        });
+      } finally {
+        console.error = error;
+      }
+      return agent;
+    };
+    const stop = async () => {
+      await agent?.stop();
+      agent = undefined;
+    };
+    const states = (folder: string) => {
+      const store = new Store(paths(folder).state);
+      const its = [ids.running, ids.queued, ids.passed].map((id) => store.get(id)?.state);
+      store.close();
+      return its;
+    };
+
+    beforeEach(async () => {
+      // An agent had it once; it holds what a crash would leave now, one with an end that wasn't posted.
+      startOn(join(dir, "mac"));
+      await stop();
+      const store = new Store(paths(join(dir, "mac")).state);
+      const add = (name: string) => store.add({ ...reported, name, targets: ["cloud"] }).id;
+      ids = { running: add("e2e"), queued: add("lint"), passed: add("unit") };
+      store.start(ids.running, "cloud");
+      store.setRemote(ids.running, { id: "run-1" });
+      store.start(ids.passed, "cloud");
+      store.end(ids.passed, "passed", 0);
+      store.close();
+    });
+
+    const itsOwn = ["towerline/e2e error", "towerline/lint error", "towerline/unit success"];
+
+    it("ends them, posts it, and stops them where they run", async () => {
+      startOn(join(dir, "mac"));
+      await until(() => posted.length === 3 && target.canceled.length === 1);
+      expect(posted.toSorted()).toEqual(itsOwn);
+      expect(target.canceled).toEqual([ids.running]);
+      expect(said).toEqual([]);
+      expect(states(join(dir, "mac"))).toEqual(["lost", "canceled", "passed"]);
+    });
+
+    it("does so in a folder that was moved, and in one from before it was kept whose it is", async () => {
+      renameSync(join(dir, "mac"), join(dir, "moved"));
+      const db = new Database(paths(join(dir, "moved")).state);
+      db.run("delete from kept_in");
+      db.close();
+      startOn(join(dir, "moved"));
+      await until(() => posted.length === 3 && target.canceled.length === 1);
+      expect(posted.toSorted()).toEqual(itsOwn);
+      await stop();
+      renameSync(join(dir, "moved"), join(dir, "again"));
+      startOn(join(dir, "again"));
+      expect(said).toEqual([]);
+    });
+
+    it("ends them there alone in a copy: nothing is posted or stopped, for the agent it is from may run", async () => {
+      const copy = join(dir, "copy");
+      cpSync(join(dir, "mac"), copy, { recursive: true });
+      const its = startOn(copy);
+      expect(its.abandoned.map((j) => j.state)).toEqual(["lost", "canceled"]);
+      expect(said).toEqual([
+        `towerline agent: \`${paths(copy).state}\` is a copy: the jobs that hadn't ended in it (2) are ended here only. Their statuses on their commits, and what runs them on other machines, are left to the agent it is from`,
+      ]);
+      // A job of its own, on the same commit, is posted as any: by then the others would have been.
+      const its2 = its.queue.submit(
+        { ...reported, name: "lint", targets: ["cloud"], steps: { spec: {}, runsOn: ["ubuntu-latest"] } },
+        () => {},
+      );
+      await until(() => target.started.length === 1);
+      target.end(its2.id, { state: "passed", exitCode: 0 }, "");
+      await until(() => posted.includes("towerline/lint success"));
+      expect(new Set(posted)).toEqual(new Set(["towerline/lint pending", "towerline/lint success"]));
+      expect(target.canceled).toEqual([]);
+      expect(states(copy)).toEqual(["lost", "canceled", "passed"]);
+      // It is its own from then on.
+      await stop();
+      startOn(copy);
+      expect(said).toEqual([]);
+      expect(posted).toEqual([]);
+      await stop();
+      // The one it is from does with its jobs what it would have.
+      startOn(join(dir, "mac"));
+      await until(() => posted.length === 3 && target.canceled.length === 1);
+      expect(posted.toSorted()).toEqual(itsOwn);
+    });
+
+    it("takes a backup of the state put back over it for a copy, though the file is the same one", async () => {
+      const mac = join(dir, "mac");
+      const { state, mark } = paths(mac);
+      const backup = readFileSync(state);
+      startOn(mac);
+      // One made while the agent runs is older than its stop.
+      const its = new Store(state);
+      const during = its.keptIn()?.mark;
+      its.close();
+      await until(() => posted.length === 3 && target.canceled.length === 1);
+      await stop();
+      expect(readFileSync(mark, "utf8")).not.toContain(during as string);
+      const { ino } = statSync(state);
+      writeFileSync(state, backup);
+      expect(statSync(state).ino).toBe(ino);
+      startOn(mac);
+      expect(said).toEqual([expect.stringContaining("is a copy: the jobs that hadn't ended in it (2)")]);
+      await stop();
+      expect([posted, target.canceled]).toEqual([[], []]);
+      // Nor is what was beside it there, when the state alone was taken elsewhere.
+      rmSync(mark);
+      startOn(mac);
+      expect(said).toEqual([expect.stringContaining("is a copy: the jobs that hadn't ended in it (0)")]);
+    });
+
+    it("starts when it can't keep which file it is in, and is no copy after", async () => {
+      const mac = join(dir, "mac");
+      const { mark } = paths(mac);
+      const couldnt = (why: string) => [
+        expect.stringContaining(`couldn't keep which file the queue's state is in: ${why}`),
+      ];
+      const { keepIn, abandon } = Store.prototype;
+      // The mark is beside the state, and the state can't take it.
+      Store.prototype.keepIn = () => {
+        throw new Error("disk full");
+      };
+      try {
+        startOn(mac);
+        expect(said).toEqual(couldnt("disk full"));
+        await stop();
+      } finally {
+        Store.prototype.keepIn = keepIn;
+      }
+      startOn(mac);
+      expect(said).toEqual([]);
+      await stop();
+      // It can't even be beside it: a folder is there by then.
+      const before = readFileSync(mark);
+      Store.prototype.abandon = function (this: Store) {
+        rmSync(mark, { recursive: true, force: true });
+        mkdirSync(join(mark, "full"), { recursive: true });
+        return abandon.call(this);
+      };
+      try {
+        startOn(mac);
+        expect(said).toEqual(couldnt("E"));
+        await stop();
+      } finally {
+        Store.prototype.abandon = abandon;
+      }
+      rmSync(mark, { recursive: true });
+      writeFileSync(mark, before);
+      startOn(mac);
+      expect(said).toEqual([]);
+    });
   });
 
   it("ends the jobs and streams of the runs still connected when it stops", async () => {

@@ -56,6 +56,8 @@ export interface Paths {
   boat: string;
   /** What the background runs of `run --detach` say. */
   detachedLog: string;
+  /** What tells the state from a backup of it put back (`KeptIn.mark`). */
+  mark: string;
   /** The heads the agent saw of the watched branches (`watch:`). */
   watched: string;
   /** A router's certificate, with its private key (`listen`). */
@@ -97,6 +99,7 @@ export function paths(dir: string): Paths {
     mirrors: join(dir, "mirrors"),
     boat: join(dir, "boat"),
     detachedLog: join(dir, "detached.log"),
+    mark: join(dir, "state.mark"),
     watched: join(dir, "watched.json"),
     certificate: join(dir, "certificate.pem"),
     machines: join(dir, "machines.json"),
@@ -134,7 +137,7 @@ export function ownFolder(p: Paths): void {
     );
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
-  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.pid, p.log, p.config, p.watched]);
+  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.pid, p.log, p.config, p.mark, p.watched]);
   ownFiles([p.certificate, p.machines, p.router]);
 }
 

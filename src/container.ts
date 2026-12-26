@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { totalmem } from "node:os";
-import { join, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { type Git, gitWith, lock, NO_LOG } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { morePath, repoUrl } from "./codehost.ts";
@@ -66,6 +66,8 @@ const IMAGES = "images";
 /** What one container's folder says of it, for whoever has to clear it. */
 interface Kept {
   image: string;
+  /** The folder's own number on the disk: in a copy of Towerline's folder it has another. None from before 0.30.0. */
+  inode?: string;
 }
 
 export interface ContainOptions {
@@ -326,7 +328,7 @@ class Own {
     mkdirSync(at, { recursive: true, mode: 0o700 });
     // No one else knows its name yet.
     const held = lock(join(at, "lock")) as Database;
-    writeWhole(join(at, "kept.json"), JSON.stringify(kept));
+    writeWhole(join(at, "kept.json"), JSON.stringify({ ...kept, inode: inodeOf(at) } satisfies Kept));
     return new Own(`towerline-${id}`, at, new Images(all), held);
   }
 
@@ -347,15 +349,18 @@ class Own {
   /**
    * Removes the container and all it had: what is left of it, or nothing. Its folder stays until then, for the next to
    * try, whole while its container may still write in it; but for what another user has in it, which no try would delete:
-   * that is set aside, and said once. It never throws: what one job left stops no other.
+   * that is set aside, and said once. It never throws: what one job left stops no other. Of a copy, the folder alone:
+   * the container is of the one it was copied from, whose job may run in it.
    */
   async clear(engine: Engine, remove: typeof tidy): Promise<Left | undefined> {
     const again = (what: string): Left => ({ why: `${what}: Towerline tries again` });
     try {
-      if (!(await engine.remove(this.name).catch(() => false))) {
+      const kept = keptIn(this.folder);
+      const copied = kept?.inode !== undefined && kept.inode !== inodeOf(this.folder);
+      if (!copied && !(await engine.remove(this.name).catch(() => false))) {
         return again(`its container ${this.name} isn't removed yet`);
       }
-      const image = keptIn(this.folder)?.image;
+      const image = copied ? undefined : kept?.image;
       const mark = join(this.folder, "kept.json");
       const why =
         image && (await this.images.letGo(image, engine, () => rmSync(mark)).catch((error: Error) => error.message));
@@ -386,10 +391,12 @@ interface Left {
   aside?: true;
 }
 
+const inodeOf = (path: string): string => String(statSync(path, { bigint: true }).ino);
+
 function keptIn(at: string): Kept | undefined {
   try {
-    const { image } = JSON.parse(readFileSync(join(at, "kept.json"), "utf8")) as Partial<Kept>;
-    return typeof image === "string" ? { image } : undefined;
+    const { image, inode } = JSON.parse(readFileSync(join(at, "kept.json"), "utf8")) as Partial<Kept>;
+    return typeof image === "string" ? { image, ...(typeof inode === "string" ? { inode } : {}) } : undefined;
   } catch {
     return undefined;
   }
@@ -399,6 +406,8 @@ function keptIn(at: string): Kept | undefined {
 interface Mark {
   image: string;
   id?: string;
+  /** The number on the disk of the folder it is in, as `Kept.inode`: a copy's says nothing (`markIn`). */
+  inode?: string;
 }
 
 /**
@@ -454,7 +463,8 @@ class Images {
         if (there !== undefined) return there;
         say(`downloading the image ${image}`);
         const before = await engine.imageIds();
-        writeWhole(mark, JSON.stringify({ image } satisfies Mark));
+        const inode = inodeOf(dirname(mark));
+        writeWhole(mark, JSON.stringify({ image, inode } satisfies Mark));
         const quiet = openSync("/dev/null", "w");
         try {
           const child = sys.spawn(engine.pull(image), sys.env, sys.cwd, { stdout: quiet });
@@ -470,7 +480,7 @@ class Images {
         const got = await engine.image(image);
         if (got === undefined) throw new Error(`its image ${image} isn't there once downloaded`);
         if (before.has(got.id) && !this.#downloaded(got.id)) rmSync(mark, { force: true });
-        else writeWhole(mark, JSON.stringify({ image, id: got.id } satisfies Mark));
+        else writeWhole(mark, JSON.stringify({ image, id: got.id, inode } satisfies Mark));
         return got;
       },
       signal,
@@ -501,9 +511,11 @@ class Images {
   }
 }
 
+/** What an image's file says: nothing in a copy of its folder, where the image is of the one it was copied from. */
 function markIn(path: string): Partial<Mark> {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Mark;
+    const mark = JSON.parse(readFileSync(path, "utf8")) as Mark;
+    return mark.inode === undefined || mark.inode === inodeOf(dirname(path)) ? mark : {};
   } catch {
     // Deleted meanwhile, with its image.
     return {};

@@ -17,6 +17,21 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
   so an agent left there never heard an upgrade's version (TOW-48).
 - On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
   connected to the agent before it). When it stops, it does the same for the runs still connected to it.
+- **On a copy of the folder, it ends them there alone** (TOW-97). The agent it is from may run still: a trial on a copy of
+  the real history posted `lost` on a commit whose jobs were running, and canceled its run on GitHub (2026-12-26). So
+  what hadn't ended there is never posted from the copy, nor stopped on the target that runs it, and the log says so
+  once. Two things tell a copy. `state.db` keeps its own inode: a crash, a restart and a move within a disk keep it, and a
+  folder copied has another. And each start and stop writes a new random mark in it and in `state.mark` beside it: a
+  backup of the state alone, put back over it, has the same inode and an older mark. The file beside it has the mark
+  before too until the state has the new one, so an agent that ends between the two is no copy. A move to another disk
+  counts as one, which costs those jobs' last statuses. What isn't seen: a whole folder written over the one it was
+  copied from, or put back once that one was deleted, when its files get the same inodes (ext4 gives them again); a
+  backup of the state made since the last start of an agent that crashed; a whole disk or virtual machine put back as it
+  was; and a copy made before 0.30.0.
+  On the same machine, what the folder holds of the jobs that run is the original's too. A container's record has the
+  inode of its own folder, and an image's mark that of the folder it is in: a copy's record is deleted without its
+  container, and a copy's mark deletes no image. A checkout copied is made again: git has one `HEAD` for it and for the
+  one it was copied from.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
   process ends. A second agent finds it held and leaves, without failing (so its service doesn't restart it).
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.

@@ -380,11 +380,28 @@ async function sameRepository(path: string, repo: string, git: Git): Promise<boo
   return its !== undefined && its === theirs;
 }
 
+/**
+ * Whether the worktree at `path` is a copy of another that is there still (Towerline's folder was copied): git has one
+ * `HEAD` and one index for both, the other's. Read without git, which may take the copy for the worktree, moved.
+ */
+function isCopied(path: string): boolean {
+  try {
+    const its = /^gitdir: (.+)$/m.exec(readFileSync(join(path, ".git"), "utf8"))?.[1];
+    if (its === undefined) return false;
+    const folder = resolve(path, its);
+    const other = dirname(resolve(folder, readFileSync(join(folder, "gitdir"), "utf8").trim()));
+    return realpathSync(other) !== realpathSync(path);
+  } catch {
+    // No worktree, or the other isn't there.
+    return false;
+  }
+}
+
 /** Puts the checkout at `path` on `commit`: moved there, or made again when it isn't a worktree of `repo` any more. */
 async function checkOut(path: string, repo: string, commit: string, git: Git): Promise<void> {
   // A worktree git still knows is moved, and kept whatever happens: what it ignores (installed dependencies, build
   // caches) is what makes the next job fast.
-  if (existsSync(join(path, ".git")) && (await sameRepository(path, repo, git))) {
+  if (existsSync(join(path, ".git")) && !isCopied(path) && (await sameRepository(path, repo, git))) {
     const moved = await git(["checkout", "--quiet", "--force", "--detach", commit], path);
     const cleaned = moved.code === 0 ? await git(["clean", "--quiet", "--force", "-d"], path) : moved;
     if (cleaned.code === 0) return;
@@ -392,7 +409,7 @@ async function checkOut(path: string, repo: string, commit: string, git: Git): P
       `couldn't check out ${commit.slice(0, 12)} in \`${path}\`: ${cleaned.err || `git ended with ${cleaned.code}`}`,
     );
   }
-  // Not there, or not a worktree git still knows (pruned, its repository moved): made again.
+  // Not there, or not a worktree git still knows (pruned, its repository moved), or a copy of one: made again.
   rmSync(path, { recursive: true, force: true });
   await git(["worktree", "prune"], repo);
   const added = await git(["worktree", "add", "--quiet", "--force", "--detach", path, commit], repo);

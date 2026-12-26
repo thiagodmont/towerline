@@ -227,9 +227,10 @@ export class Queue {
 
   /**
    * Ends what no one is left for, from before the agent started (`Store.abandon`). A job a target ran itself is stopped
-   * there too: no run is left to hear how it ends.
+   * there too: no run is left to hear how it ends. Not when this queue is a `copy`: the agent it is from may follow it.
    */
-  recover(ms = 60_000): Job[] {
+  recover({ ms = 60_000, copy = false }: { ms?: number; copy?: boolean } = {}): Job[] {
+    if (copy) return this.#store.abandon();
     const { ended, stopping } = this.#abandon(ms);
     void Promise.all(stopping);
     return ended;

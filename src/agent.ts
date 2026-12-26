@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { NO_ADDRESS, ownAddresses } from "./address.ts";
 import {
@@ -15,6 +15,7 @@ import {
   type ServiceName,
 } from "./api.ts";
 import { mirrorCommits } from "./boxes.ts";
+import { writeSecret } from "./certificate.ts";
 import { gitWith } from "./checkout.ts";
 import { selfCommand } from "./client.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
@@ -42,7 +43,7 @@ import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { LOCAL, MACHINE } from "./routing.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
-import { MoveRefused, Store } from "./store.ts";
+import { type KeptIn, MoveRefused, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
 import { MachineLoad } from "./usage.ts";
@@ -157,6 +158,38 @@ export const UPGRADE_TRIES = 10;
 /** How a leaving agent leaves: to be started again (an upgrade, `agent restart`) or not (`agent install`). */
 export interface Left {
   restart: boolean;
+}
+
+/**
+ * Whether the state is a copy of the one its agent kept last. A whole folder copied (another machine's, a backup put
+ * back as new files) has files with other numbers. The state alone put back from a backup may have its old number, but
+ * an older mark than the one beside it. The same files keep both through a crash, a restart and a move.
+ */
+function isCopy(kept: KeptIn | undefined, inode: string, path: string): boolean {
+  if (kept === undefined) return false;
+  if (kept.inode !== inode) return true;
+  try {
+    return !readFileSync(path, "utf8").split("\n").includes(kept.mark);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Keeps which file the state is in, with a new mark, as the agent starts and as it stops: a backup made before has an
+ * older one. The file beside it has both marks until the state has the new one, so that wherever this ends (a crash, a
+ * full disk) the two agree. It never keeps the agent from starting, nor from stopping.
+ */
+function keepWhere(store: Store, inode: string, path: string, say: (line: string) => void): void {
+  const mark = crypto.randomUUID();
+  try {
+    const before = store.keptIn()?.mark;
+    writeSecret(path, before === undefined ? mark : `${mark}\n${before}`);
+    store.keepIn({ inode, mark });
+    if (before !== undefined) writeSecret(path, mark);
+  } catch (error) {
+    say(`couldn't keep which file the queue's state is in: ${(error as Error).message}`);
+  }
 }
 
 /** A running agent. */
@@ -410,7 +443,17 @@ export function startAgent({
       ...networkTimes,
     });
     clearRuns(p.runs, say);
-    const abandoned = queue.recover();
+    // The agent a copy is from may run still, and follow its jobs.
+    const inode = String(statSync(p.state, { bigint: true }).ino);
+    const copy = isCopy(store.keptIn(), inode, p.mark);
+    if (copy) reporter.leave();
+    const abandoned = queue.recover({ copy });
+    if (copy) {
+      say(
+        `\`${p.state}\` is a copy: the jobs that hadn't ended in it (${abandoned.length}) are ended here only. Their statuses on their commits, and what runs them on other machines, are left to the agent it is from`,
+      );
+    }
+    keepWhere(store, inode, p.mark, say);
     reporter.sweep();
     // The jobs that ended too long ago, now and once a day: a service's agent runs for weeks.
     const prune = () => {
@@ -800,6 +843,7 @@ export function startAgent({
         } catch (error) {
           console.error(`towerline agent: couldn't post the statuses of the jobs just ended: ${String(error)}`);
         }
+        keepWhere(opened, inode, p.mark, say);
         closed = true;
         opened.close();
         rmSync(p.socket, { force: true });
