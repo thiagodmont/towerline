@@ -1,0 +1,61 @@
+CHANGELOG.md
+  s_4bc306d3b0ad37::t_d8a2a23bc92db2 16
+docs/PLAN.md
+  s_4bc306d3b0ad37::t_240486481b9b80 1108-1110,1115-1116
+site/content/docs/faq.mdx
+  s_4bc306d3b0ad37::t_868205af279313 46
+site/content/docs/reference/json-output.mdx
+  s_4bc306d3b0ad37::t_9da1f605e49af7 56,1080
+site/content/docs/targets/github.mdx
+  s_4bc306d3b0ad37::t_276da27e81ef83 164
+src/cli.ts
+  s_5c6aa038539c88::t_ac7e90f6b8e026 345-348
+src/github.ts
+  s_4bc306d3b0ad37::t_588fd97a540cab 147-149,239-243,303-309,313,320-325,353,357-358
+src/model.ts
+  s_4bc306d3b0ad37::t_742ae96d4ddf8f 284-288
+src/queue.ts
+  s_5c6aa038539c88::t_740196eca3e863 13,22,41-43,297,304,676,683,725-728,779-780,787-788,873,964-965,968-971,1021,1084-1085,1089-1090
+src/refusals.ts
+  s_4bc306d3b0ad37::t_e3e49e42de9dfd 7-8,11-16,25-26,35-36,42-43,161-168,182-190,204-206
+src/routing.ts
+  s_4bc306d3b0ad37::t_cf7404c16b676e 519-523,531,534
+src/run.ts
+  s_4bc306d3b0ad37::t_ed870184bf6ab3 992-993,1022,1055
+src/scheduler.ts
+  s_4bc306d3b0ad37::t_f53ebaaa78203c 78-79,102,108-109
+src/views.ts
+  s_4bc306d3b0ad37::t_d22c1af3a02b38 157-158,379
+test/cli.test.ts
+  s_4bc306d3b0ad37::t_dd421a51e76f04 312-338
+test/github.test.ts
+  s_5c6aa038539c88::t_102e6c3dd64028 344,352,366-386,443-444,448,450,573-574,576-580
+test/jobs.test.ts
+  s_4bc306d3b0ad37::t_f8988bef49bc40 516-518,556-572
+test/queue.test.ts
+  s_5c6aa038539c88::t_df1fa594e907f4 388,1231,1269-1318,1330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "11705e406877cfe864fe76aa77bbce0eef0564bc",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_5c6aa038539c88": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e4e68f3b-3cf9-4f53-b5b1-44b988411ab3",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
