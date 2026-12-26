@@ -10,6 +10,7 @@ import { configView } from "../src/configure.ts";
 import type { Target } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { realSystem } from "../src/system.ts";
+import { until } from "./until.ts";
 
 let dir: string;
 let agent: Agent | undefined;
@@ -197,7 +198,7 @@ describe("towerline config", () => {
     );
     tiny.leave();
     holder.leave();
-    for (let i = 0; i < 400 && agent.queue.list("queued").length > 0; i++) await Bun.sleep(5);
+    await until(() => agent?.queue.list("queued").length === 0);
     const { code, out, err } = await config("set", "slots", "0");
     expect({ code, err }).toEqual({ code: EXIT.ok, err: "" });
     expect(out).toStartWith("role: router only: it decides where jobs go, and runs none itself\nslots: 0\n");
@@ -212,7 +213,7 @@ describe("towerline config", () => {
     const steps = { spec: {}, runsOn: ["ubuntu-latest"] };
     const elsewhere = await hold({ name: "c", targets: ["local", "github"], steps }, "queued");
     running.leave();
-    for (let i = 0; i < 400 && agent.queue.list("running").length > 0; i++) await Bun.sleep(5);
+    await until(() => agent?.queue.list("running").length === 0);
     expect(agent.queue.list("queued").map((j) => j.name)).toEqual(["c"]);
     let status = "";
     const sys = { ...realSystem(), env: { TOWERLINE_HOME: dir } };

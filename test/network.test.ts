@@ -34,6 +34,7 @@ import { MACHINE_NAME } from "../src/routing.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { systemd } from "../src/systemd.ts";
 import { VERSION } from "../src/version.ts";
+import { until } from "./until.ts";
 
 const about: About = { version: "1.0.0", system: "linux", arch: "arm64", slots: 1, used: 0, running: [] };
 const sample = JSON.parse(
@@ -78,14 +79,6 @@ async function towerline(name: string, ...args: string[]) {
   return { code, ...said };
 }
 const list = async (name: string) => JSON.parse((await towerline(name, "machines", "--json")).out) as MachinesView;
-async function until<T>(what: string, ask: () => Promise<T | undefined | false> | T | undefined | false): Promise<T> {
-  for (let i = 0; i < 400; i++) {
-    const said = await ask();
-    if (said) return said;
-    await Bun.sleep(10);
-  }
-  throw new Error(`never: ${what}`);
-}
 /** A port nothing listens on. */
 async function freePort(): Promise<number> {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
@@ -653,16 +646,19 @@ describe("two machines", () => {
     const other = machine("other");
     const phone = async () => (await list("mac")).machines.find((m) => m.name === "phone");
     await until("the runner to connect", async () => (await phone())?.connected);
+    // It connects before it hears its router's name: until then it calls it by its address.
+    const itsRouter = async () => (await list("other")).machines[0];
+    await until("the runner to know its name", async () => (await itsRouter())?.name === "mac");
     const [mac] = agents as [Agent, Agent];
     await mac.stop();
     await until("the runner to notice", async () =>
       (await towerline("other", "agent", "status")).out.includes("not connected to the router"),
     );
-    expect((await list("other")).machines[0]).toMatchObject({ name: "mac", connected: false });
+    expect(await itsRouter()).toMatchObject({ name: "mac", connected: false });
     agents = [other];
     machine("mac");
-    await until("the runner to connect again", async () => (await list("other")).machines[0]?.connected);
-    expect((await phone())?.connected).toBe(true);
+    await until("the runner to connect again", async () => (await itsRouter())?.connected);
+    await until("the router to say so too", async () => (await phone())?.connected);
   });
 });
 
@@ -1052,13 +1048,15 @@ describe("a router whose address changed", () => {
     const gone = "192.0.2.77";
     goneHosts.add(gone);
     writeHome(p.home, { address: gone, gateway: "a".repeat(64) });
-    const tries = async (addresses: string[], listen: string) => {
+    const tries = async (addresses: string[], listen: string, over = () => Bun.sleep(100)) => {
       const one = network(addresses);
       await one.follow({ listen });
-      await Bun.sleep(100);
+      await over();
       await one.stop();
     };
-    await tries(["100.64.1.2", "192.0.2.78"], `${gone}:${port},100.64.1.2:${port}`);
+    await tries(["100.64.1.2", "192.0.2.78"], `${gone}:${port},100.64.1.2:${port}`, async () => {
+      await until("it to follow", () => follows.length > 0);
+    });
     expect(follows).toEqual([`192.0.2.78:${port},100.64.1.2:${port}`]);
     expect(said).toContain(
       `this machine's address at home is 192.0.2.78 now, on the same network: it listens there instead of ${gone}`,

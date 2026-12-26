@@ -32,6 +32,7 @@ import { removeTree } from "../src/files.ts";
 import { paths } from "../src/paths.ts";
 import type { Container } from "../src/routing.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
+import { until } from "./until.ts";
 
 let top: string;
 let repo: string;
@@ -154,9 +155,6 @@ function start(
     said: () => err,
   };
 }
-const until = async (yes: () => boolean) => {
-  for (const end = Date.now() + 5000; !yes(); await Bun.sleep(5)) if (Date.now() > end) throw new Error("too late");
-};
 const left = () => readdirSync(paths(home).containers).filter((name) => name !== "images");
 
 describe("a job in a container", () => {

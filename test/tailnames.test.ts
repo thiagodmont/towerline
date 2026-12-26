@@ -49,16 +49,15 @@ describe("the names Tailscale gives its machines", () => {
   });
 
   it("aren't waited for long", async () => {
+    // Waited for, they would never end.
     const never = () => new Promise<never>(() => {});
     const silent = { resolve4: never, reverse: never } as unknown as Names;
-    const from = performance.now();
     expect(
       await Promise.all([
         tailscaleHost("mac-mini", { own, server: silent }),
         tailscaleName(own, { on: own, server: silent }),
       ]),
     ).toEqual([undefined, undefined]);
-    expect(performance.now() - from).toBeLessThan(4000);
     // The real one, asked for what no name server has, answers or doesn't: nothing either way.
     expect(await tailscaleHost("no-such-host.invalid", { own })).toBeUndefined();
   });

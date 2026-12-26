@@ -22,6 +22,7 @@ import { readSettings, SETTINGS_FILE, watchedBy } from "../src/settings.ts";
 import { realSystem } from "../src/system.ts";
 import { type Ran, readSeen, Watcher } from "../src/watch.ts";
 import { gated } from "./gate.ts";
+import { until } from "./until.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 const git = gitWith(process.env);
@@ -572,10 +573,6 @@ describe("the agent", () => {
     });
     const client = new AgentClient(paths(home).socket);
     const seen = (at: string) => readSeen(paths(home).watched)[`${at}\nmain`];
-    const until = async (check: () => boolean | Promise<boolean>) => {
-      for (let i = 0; i < 200 && !(await check()); i++) await Bun.sleep(25);
-      expect(await check()).toBe(true);
-    };
     await until(() => seen(other) !== undefined);
     await until(async () => (await client.info())?.folders !== undefined);
     expect((await client.info())?.folders).toMatchObject([{ folder: root, projects: ["web"] }]);
@@ -597,7 +594,7 @@ describe("the agent", () => {
     await until(() => seen(root) !== undefined);
     expect(await client.info()).not.toHaveProperty("folders");
     expect(await say("ls")).not.toContain("doesn't open");
-  }, 20_000);
+  });
 
   it("looks at the watched branches as it starts and on its timer, and a new head runs its set here", async () => {
     // A repository on a code host Towerline knows, which git finds here.
@@ -627,11 +624,11 @@ describe("the agent", () => {
     changeConfig(paths(home), { keys: { boat: null } }).write();
     known();
     const first = await run(root, "rev-parse", "HEAD");
-    for (let i = 0; i < 100 && readSeen(paths(home).watched)[`${root}\nmain`] === undefined; i++) await Bun.sleep(50);
+    await until(() => readSeen(paths(home).watched)[`${root}\nmain`] !== undefined);
     expect(readSeen(paths(home).watched)[`${root}\nmain`]).toBe(first);
     const merged = await push(elsewhere, { "f.txt": "f" });
     const ended = () => agent?.queue.list().find((j) => j.commit === merged && j.state === "passed");
-    for (let i = 0; i < 300 && ended() === undefined; i++) await Bun.sleep(50);
+    await until(() => ended() !== undefined);
     expect(ended()).toMatchObject({
       project: "web",
       name: "checks/x",
@@ -640,7 +637,7 @@ describe("the agent", () => {
       report: true,
       background: true,
     });
-    for (let i = 0; i < 100 && !posted.includes(`${merged} towerline/checks/x success`); i++) await Bun.sleep(50);
+    await until(() => posted.includes(`${merged} towerline/checks/x success`));
     expect(posted).toContain(`${merged} towerline/checks/x success`);
     // It ran in a checkout of the commit, which says the repository it is of.
     const ranIn = readdirSync(paths(home).checkouts).filter((f) =>
@@ -651,5 +648,5 @@ describe("the agent", () => {
     expect(readFileSync(join(paths(home).checkouts, ranIn[0] as string, "1", "checked"), "utf8")).toBe("checked\n");
     expect(repositories(paths(home).checkouts)).toContainEqual({ project: "web", root: realpathSync(root) });
     expect(readFileSync(paths(home).watched, "utf8")).toContain(merged);
-  }, 30_000);
+  });
 });

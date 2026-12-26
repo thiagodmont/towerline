@@ -6,6 +6,7 @@ import { type Agent, startAgent } from "../src/agent.ts";
 import { AgentClient } from "../src/client.ts";
 import { Coming, type JobToCome, parseRunToCome, type RunToCome, Telling } from "../src/coming.ts";
 import { paths } from "../src/paths.ts";
+import { until } from "./until.ts";
 
 let home: string;
 let agent: Agent | undefined;
@@ -66,33 +67,28 @@ describe("a run telling the agent of them", () => {
     const res = await client().request("GET", "/v1/jobs?state=queued&coming=1");
     return ((await res.json()) as { coming: RunToCome[] }).coming.map((run) => run.jobs.map((j) => j.name));
   };
-  async function until(want: string[][]) {
-    for (let i = 0; i < 300; i++) {
-      if (Bun.deepEquals(await kept(), want)) return;
-      await Bun.sleep(5);
-    }
-    expect(await kept()).toEqual(want);
-  }
+  const keeps = (want: string[][]) =>
+    until(`the agent to keep ${JSON.stringify(want)}`, async () => Bun.deepEquals(await kept(), want));
 
   it("says each change, lets go when there are none, and says them again to an agent that started since", async () => {
     agent = startAgent({ dir: home, heartbeatMs: 5 });
     const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
     telling.say([]);
     telling.say([job("b"), job("c")]);
-    await until([["b", "c"]]);
+    await keeps([["b", "c"]]);
     telling.say([job("c")]);
-    await until([["c"]]);
+    await keeps([["c"]]);
     telling.say([]);
-    await until([]);
+    await keeps([]);
     telling.say([job("d")]);
-    await until([["d"]]);
+    await keeps([["d"]]);
     await agent.stop();
     agent = startAgent({ dir: home });
     expect(await kept()).toEqual([]);
     telling.say([job("e")]);
-    await until([["e"]]);
+    await keeps([["e"]]);
     telling.close();
-    await until([]);
+    await keeps([]);
     telling.say([job("f")]);
     await Bun.sleep(20);
     expect(await kept()).toEqual([]);
@@ -102,16 +98,16 @@ describe("a run telling the agent of them", () => {
     agent = startAgent({ dir: home });
     const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
     telling.say([job("b"), job("c")]);
-    await until([["b", "c"]]);
+    await keeps([["b", "c"]]);
     await agent.stop();
     telling.say([job("c")]);
     await Bun.sleep(20);
     agent = startAgent({ dir: home });
     expect(await kept()).toEqual([]);
     telling.say([job("d")]);
-    await until([["d"]]);
+    await keeps([["d"]]);
     telling.close();
-    await until([]);
+    await keeps([]);
   });
 
   it("does nothing without an agent, nor with one from before it", async () => {
@@ -128,7 +124,7 @@ describe("a run telling the agent of them", () => {
     });
     const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
     telling.say([job("b")]);
-    for (let i = 0; i < 100 && asked === 0; i++) await Bun.sleep(5);
+    await until(() => asked > 0);
     await Bun.sleep(10);
     telling.say([job("c")]);
     await Bun.sleep(10);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -198,34 +198,32 @@ describe("running a code host's program", () => {
 
   it("doesn't wait on a child it left holding its output", async () => {
     const leaves = join(dir, "leaves");
-    writeFileSync(leaves, "#!/bin/sh\n/bin/sleep 5 &\nexit 0\n");
+    writeFileSync(leaves, `#!/bin/sh\n/bin/sleep 300 &\necho $! > '${join(dir, "left")}'\nexit 0\n`);
     chmodSync(leaves, 0o755);
-    const started = Date.now();
     expect(await execWith(dir)(["leaves"])).toEqual({ code: 0, out: "" });
-    expect(Date.now() - started).toBeLessThan(3000);
+    // The child still runs.
+    process.kill(Number(readFileSync(join(dir, "left"), "utf8")));
   });
 
   it("stops one that takes too long", async () => {
     const slow = join(dir, "slow");
     // `sleep` by its path: the PATH given here is the test's folder and Homebrew's, which may not have it.
-    writeFileSync(slow, "#!/bin/sh\nexec /bin/sleep 5\n");
+    writeFileSync(slow, "#!/bin/sh\nexec /bin/sleep 300\n");
     chmodSync(slow, 0o755);
     const started = Date.now();
     const { code } = await execWith(dir, 100)(["slow"]);
     expect([0, 127]).not.toContain(code);
     expect(Date.now() - started).toBeGreaterThanOrEqual(90);
-    expect(Date.now() - started).toBeLessThan(3000);
   });
 
   it("stops one when it is told to", async () => {
     const slow = join(dir, "slow");
-    writeFileSync(slow, "#!/bin/sh\nexec /bin/sleep 5\n");
+    writeFileSync(slow, "#!/bin/sh\nexec /bin/sleep 300\n");
     chmodSync(slow, 0o755);
-    const [started, stop] = [Date.now(), new AbortController()];
+    const stop = new AbortController();
     const running = execWith(dir)(["slow"], undefined, stop.signal);
     setTimeout(() => stop.abort(), 50);
     expect([0, 127]).not.toContain((await running).code);
-    expect(Date.now() - started).toBeLessThan(2000);
     // One told before it began, and one that doesn't listen.
     const deaf = join(dir, "deaf");
     writeFileSync(deaf, "#!/bin/sh\ntrap '' TERM\nwhile :; do /bin/sleep 0.1; done\n");

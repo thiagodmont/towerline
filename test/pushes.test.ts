@@ -10,6 +10,7 @@ import type { MachinesView } from "../src/machines.ts";
 import { paths } from "../src/paths.ts";
 import { isRemote, type Push, Pushes, type PushesOptions, parsePush } from "../src/pushes.ts";
 import { realSystem } from "../src/system.ts";
+import { until } from "./until.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "main.ts");
 /** The repository's URL, which the router's git reads as the folder it is in here. */
@@ -21,14 +22,6 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-async function until<T>(what: string, ask: () => Promise<T | undefined | false> | T | undefined | false): Promise<T> {
-  for (let i = 0; i < 1000; i++) {
-    const said = await ask();
-    if (said) return said;
-    await Bun.sleep(10);
-  }
-  throw new Error(`never: ${what}`);
-}
 function git(cwd: string, ...args: string[]): string {
   const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
   const { stdout, stderr, exitCode } = Bun.spawnSync(["git", ...who, ...args], { cwd });
@@ -301,7 +294,7 @@ describe("a push the router took, when a stopped agent was looking for its commi
     expect(said).toHaveLength(1);
     expect(said[0]).toEndWith(NOT_RUN);
     expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow();
-  }, 30_000);
+  });
 });
 
 describe("a push from a runner", () => {
@@ -389,7 +382,7 @@ describe("a push from a runner", () => {
     const no = await towerline("laptop", made.repo, "run", "--detach", "--set", "none");
     expect(no.code).not.toBe(0);
     expect(no.err).not.toContain("router");
-  }, 30_000);
+  });
 
   it("runs on the runner itself without that permission, which no request of its own gets round", async () => {
     const made = project();
@@ -413,7 +406,7 @@ describe("a push from a runner", () => {
     const nowhere = { ...router, address: "https://127.0.0.1:1" };
     await expect(pushTo(nowhere, push, AbortSignal.timeout(5000))).rejects.toThrow(/./);
     await expect(pushTo(router, push, AbortSignal.abort())).rejects.toThrow("it doesn't answer");
-  }, 30_000);
+  });
 
   it("of a project that machine may not run is refused by its router, and runs on the runner", async () => {
     const made = project();
@@ -439,7 +432,7 @@ describe("a push from a runner", () => {
     ]);
     expect((await run()).err).toContain("pushed to the router mac");
     await until("the router to run them", () => jobs(mac).filter((job) => job.endsWith("passed")).length === 2);
-  }, 30_000);
+  });
 
   it("runs on the runner, saying why, when the router isn't there or won't take it; and what asks for more stays", async () => {
     const made = project();
@@ -456,5 +449,5 @@ describe("a push from a runner", () => {
     expect([away.code, away.out.trim().length > 0]).toEqual([0, true]);
     expect(away.err).toContain("towerline run: queued here, not on the router: not connected to the router mac: ");
     await until("all three to run here", () => jobs(laptop).filter((job) => job.endsWith("passed")).length === 6);
-  }, 60_000);
+  });
 });

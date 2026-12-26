@@ -81,11 +81,13 @@ export class AgentClient {
 
   /**
    * What the agent says about itself; `absent` when surely none runs (no socket, or no one listening on it); `unknown`
-   * when it didn't answer in time, or not as an agent would.
+   * when it didn't answer in time (or before `signal`), or not as an agent would.
    */
-  async probe(timeoutMs = 2000): Promise<AgentInfo | "absent" | "unknown"> {
+  async probe(timeoutMs = 2000, signal?: AbortSignal): Promise<AgentInfo | "absent" | "unknown"> {
+    const timeout = AbortSignal.timeout(timeoutMs);
     try {
-      const res = await this.request("GET", "/v1/agent", undefined, AbortSignal.timeout(timeoutMs));
+      const both = signal === undefined ? timeout : AbortSignal.any([timeout, signal]);
+      const res = await this.request("GET", "/v1/agent", undefined, both);
       return res.ok ? ((await res.json()) as AgentInfo) : "unknown";
     } catch (error) {
       if (error instanceof ForeignSocket) throw error;
@@ -232,30 +234,36 @@ export function agentEnv(
   return kept;
 }
 
+/** How long an agent has to answer: one that is there, and one just started, which a busy machine may take seconds for. */
+const ANSWER_MS = 5000;
+const START_MS = 15_000;
+
 /**
  * The agent serving `dir`, started when none runs (docs/PLAN.md › The local agent: the CLI starts it when it isn't
  * running). Two callers at once may each start one: the second finds the first's lock and leaves. One that is there but
- * doesn't answer within `waitMs` is `Unanswering`.
+ * doesn't answer in time is `Unanswering`.
  */
 export async function ensureAgent(
   dir: string,
-  { self = selfCommand(), waitMs = 5000, start = spawnAgent }: Partial<EnsureOptions> = {},
+  { self = selfCommand(), waitMs, start = spawnAgent, signal }: Partial<EnsureOptions> = {},
 ): Promise<AgentInfo> {
   const client = new AgentClient(paths(dir).socket);
-  const until = Date.now() + waitMs;
-  // Each question gets what is left of `waitMs`: an agent that is there but doesn't answer can't hold the caller. The
+  let until = Date.now() + (waitMs ?? ANSWER_MS);
+  // Each question gets what is left of its time: an agent that is there but doesn't answer can't hold the caller. The
   // last one too has time to be answered, or none there would be taken for one that doesn't answer.
   const left = () => Math.max(250, until - Date.now());
   let started = false;
   for (;;) {
-    const said = await client.probe(left());
+    const said = await client.probe(left(), signal);
+    signal?.throwIfAborted();
     if (typeof said === "object") return said;
     if (said === "absent" && !started) {
       started = true;
       await start(dir, self);
+      until = Date.now() + (waitMs ?? START_MS);
     } else if (Date.now() >= until) {
       if (said === "unknown") throw new Unanswering(`${unansweringText(dir)}: see \`${paths(dir).log}\``);
-      throw new Error(`the agent didn't start within ${waitMs / 1000} s: see \`${paths(dir).log}\``);
+      throw new Error(`the agent didn't start within ${(waitMs ?? START_MS) / 1000} s: see \`${paths(dir).log}\``);
     }
     await Bun.sleep(25);
   }
@@ -264,10 +272,12 @@ export async function ensureAgent(
 export interface EnsureOptions {
   /** How to start this program (`selfCommand`). */
   self: readonly string[];
-  /** How long to wait for a started agent to answer. */
+  /** How long an agent has to answer, and one just started: `ANSWER_MS` and `START_MS` when not said. */
   waitMs: number;
   /** Starts the agent (`spawnAgent`). */
   start: (dir: string, self: readonly string[]) => void | Promise<void>;
+  /** Ends the wait, with its reason. */
+  signal: AbortSignal;
 }
 
 /** The events of a job's stream (`POST /v1/jobs`), one at a time: done when the stream ends. */

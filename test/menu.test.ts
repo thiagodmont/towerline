@@ -6,6 +6,7 @@ import { HELPER, helperPath, menu, spawnHelper } from "../src/menu.ts";
 import { paths } from "../src/paths.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
+import { until } from "./until.ts";
 
 let dir: string;
 
@@ -277,7 +278,7 @@ describe("the menu bar helper", () => {
     const p = paths(dir);
     const pid = await spawnHelper("/bin/sh", ["-c", "echo started"], { PATH: "/bin" }, p);
     expect(pid).toBeGreaterThan(0);
-    for (let i = 0; i < 100 && !readFileSync(p.menubarLog, "utf8").includes("started"); i++) await Bun.sleep(10);
+    await until(() => readFileSync(p.menubarLog, "utf8").includes("started"));
     expect(readFileSync(p.menubarLog, "utf8")).toBe("started\n");
     await expect(spawnHelper(join(dir, "none"), [], {}, p)).rejects.toThrow("couldn't start");
   });

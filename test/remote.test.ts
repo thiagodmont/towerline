@@ -8,6 +8,7 @@ import { Queue, Refused } from "../src/queue.ts";
 import { resultIn } from "../src/remote.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget } from "./fixtures/target.ts";
+import { until } from "./until.ts";
 
 const steps = { spec: { job: "test" }, runsOn: ["ubuntu-latest"] };
 const request: JobRequest = {
@@ -54,11 +55,6 @@ function queue(target = new FakeTarget(), store = new Store(":memory:"), askMs =
 }
 
 /** Waits until `done` holds, a little at a time. */
-async function until(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 500 && !done(); i++) await Bun.sleep(2);
-  expect(done()).toBe(true);
-}
-
 describe("a target that runs its jobs itself", () => {
   it("starts a workflow job there, follows it to its end, keeps its log and tells its run what it produced", async () => {
     const { q, target } = queue();
@@ -247,6 +243,7 @@ describe("a target that runs its jobs itself", () => {
     const job = q.submit(request, r.listen);
     await until(() => r.kinds().includes("started"));
     target.statusError = new Error("timed out");
+    await until(() => errors.length > 0);
     await Bun.sleep(20);
     expect(errors).toEqual([`couldn't ask \`cloud\` how job \`${job.id}\` is doing: timed out`]);
     target.statusError = undefined;

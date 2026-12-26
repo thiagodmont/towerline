@@ -12,6 +12,7 @@ import { MIN_FREE_BYTES } from "../src/run.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { fakeEngines } from "./fixtures/engine.ts";
 import { FakeTarget } from "./fixtures/target.ts";
+import { until } from "./until.ts";
 
 /*
  * `towerline run` with a job that asks for a container, whole: the settings, the queue, and an engine that stands in
@@ -191,9 +192,9 @@ describe.if(able)("a job that asks for a container", () => {
     expect(code).toBe(0);
     const id = out.trim();
     const job = () => agent?.queue.list().find((j) => j.id === id);
-    for (const end = Date.now() + 10_000; job()?.state !== "passed" && Date.now() < end; ) await Bun.sleep(20);
+    await until(() => job()?.state === "passed");
     expect(readFileSync(job()?.log as string, "utf8")).toContain("no file");
-  }, 15_000);
+  });
 
   it("never runs without: refused before it is queued when none can be made", async () => {
     project("jobs:\n  t/a: { container: node:24, run: 'touch ran' }\n  ci/look: { container: node:24 }\n", CI);
@@ -238,7 +239,7 @@ describe.if(able)("a job that asks for a container", () => {
     expect(String(look.notes)).toContain("not here, where it would be in a container: ");
     expect((await towerline(["jobs"])).out).toMatch(/ci\/look +runs elsewhere/);
     const run = towerline(["run", "--job", "ci/look"]);
-    for (const end = Date.now() + 5000; cloud.started.length === 0 && Date.now() < end; ) await Bun.sleep(5);
+    await until(() => cloud.started.length > 0);
     cloud.end(cloud.started[0]?.id as string, { state: "failed", exitCode: 1 });
     const { err } = await run;
     expect(err).toContain("ci/look needs a container, and ");

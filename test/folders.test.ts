@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { askedAbout, Folders, unopenedText } from "../src/folders.ts";
 import { SETTINGS_FILE } from "../src/settings.ts";
 import { gated } from "./gate.ts";
+import { until } from "./until.ts";
 
 let dir: string;
 let home: string;
@@ -61,7 +62,8 @@ describe("a watched project's folder", () => {
 
   it("that doesn't open isn't waited for, and is asked for once for all in it, until it opens", async () => {
     const gate = await gated(dir, "Documents");
-    const { folders, said } = opened(gate.cat);
+    // Long enough for the one that opens, on a slow machine.
+    const { folders, said } = opened(gate.cat, 1000);
     const [web, api, other] = [
       project("Documents/web", "a"),
       project("Documents/x/api", "b"),
@@ -87,7 +89,7 @@ describe("a watched project's folder", () => {
     ]);
 
     await gate.open();
-    for (let i = 0; i < 200 && folders.unopened().length > 0; i++) await Bun.sleep(10);
+    await until(() => folders.unopened().length === 0);
     // Said open by the agent as soon as it is, and by the log once all in it were looked at.
     expect(folders.unopened()).toEqual([]);
     expect((await folders.settings(web))?.read(SETTINGS_FILE)).toBe("a");
@@ -148,7 +150,7 @@ describe("a watched project's folder", () => {
     const web = project("Documents/web", "a");
     // Stopped while a look waits for it: its reader's end says nothing of the folder.
     const look = folders.settings(web);
-    for (let i = 0; i < 200 && gate.pids().length === 0; i++) await Bun.sleep(10);
+    await until(() => gate.pids().length > 0);
     const pid = gate.pids()[0] as number;
     expect(() => process.kill(pid, 0)).not.toThrow();
     folders.stop();
@@ -157,16 +159,13 @@ describe("a watched project's folder", () => {
     expect(await folders.settings(project("code/other", "b"))).toBeUndefined();
     expect(gate.started()).toHaveLength(1);
     expect(said).toEqual([]);
-    let gone = false;
-    for (let i = 0; i < 200 && !gone; i++) {
-      await Bun.sleep(10);
+    await until("the process to be gone", () => {
       try {
-        process.kill(pid, 0);
+        return !process.kill(pid, 0);
       } catch {
-        gone = true;
+        return true;
       }
-    }
-    expect(gone).toBe(true);
+    });
     expect(existsSync(gate.path)).toBe(true);
   });
 });

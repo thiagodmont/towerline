@@ -836,7 +836,7 @@ async function submit(
   // A connection that fails, with an agent answering: tried a few times (it was leaving), then it's what happened.
   for (let failed = 0; ; ) {
     try {
-      await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+      await ensureAgent(dir, { self: sys.self, start: starter(sys), signal });
     } catch (error) {
       // Asked to stop meanwhile: that, not a failure to try again.
       if (signal.aborted) return undefined;

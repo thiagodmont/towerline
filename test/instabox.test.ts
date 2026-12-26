@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Boxes, boxName, type Commits, JOB_TAG, mirrorCommits, NoBox } from "../src/boxes.ts";
@@ -14,6 +23,7 @@ import {
   STATUS_SCRIPT,
 } from "../src/instabox.ts";
 import { type Job, type JobRequest, StartCanceled } from "../src/model.ts";
+import { until } from "./until.ts";
 
 const COMMIT = "a".repeat(40);
 const steps = { spec: { file: ".towerline/workflows/ci.yml", job: "check" }, runsOn: ["ubuntu-latest"], pushed: true };
@@ -960,6 +970,15 @@ cp "${release}/$(basename "$url")" "$out"
 `,
       { mode: 0o755 },
     );
+    // The script's clock, which a test moves on instead of waiting (`later`).
+    writeFileSync(
+      join(bin, "date"),
+      `#!/bin/bash
+[ "$*" = +%s ] || exec /bin/date "$@"
+echo $(( $(/bin/date +%s) + $(cat "${join(dir, "later")}" 2>/dev/null || echo 0) ))
+`,
+      { mode: 0o755 },
+    );
     env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
     // The job's repository, its commit pushed, and its bundle as the target sends it.
     const origin = join(dir, "origin.git");
@@ -987,6 +1006,8 @@ cp "${release}/$(basename "$url")" "$out"
       stderr: "ignore",
     });
   const log = () => readFileSync(join(base, "log"), "utf8");
+  /** Whether its steps run (`STEPS_WAIT`). */
+  const running = () => existsSync(join(base, "log")) && log().includes("waiting to be stopped");
 
   it("checks out its commit, installs the release it checked, runs its steps and says how they ended", async () => {
     expect(sh(here(STATUS_SCRIPT))).toBe("running");
@@ -1029,12 +1050,17 @@ cp "${release}/$(basename "$url")" "$out"
     expect(log().trimEnd().split("\n").at(-1)).toBe('towerline-result: {"v":1,"exitCode":0}');
   });
 
+  /** Moves the script's clock on by `seconds`. */
+  const later = (seconds: number) => {
+    writeFileSync(join(dir, "later.new"), String(seconds));
+    renameSync(join(dir, "later.new"), join(dir, "later"));
+  };
+
   it("is stopped by a cancel, and still says how it ended", async () => {
     env.STEPS_WAIT = "1";
     const proc = start();
     // Running its steps.
-    for (let i = 0; i < 100 && !(existsSync(join(base, "log")) && log().includes("waiting to be stopped")); i++)
-      await Bun.sleep(50);
+    await until(running);
     expect(sh(here(STATUS_SCRIPT))).toBe("running");
     // Its own process group, never this one's.
     const mine = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(process.pid)])
@@ -1061,29 +1087,33 @@ cp "${release}/$(basename "$url")" "$out"
   it("stops its steps and powers the box off when no agent asks after it", async () => {
     fakeSudo();
     env.STEPS_WAIT = "1";
-    writeFileSync(join(base, "idle-limit"), "2");
+    writeFileSync(join(base, "idle-limit"), "110");
     const proc = start();
-    // Asked after until its steps run, however long its setup takes here: then no more.
-    for (let i = 0; i < 400 && !(existsSync(join(base, "log")) && log().includes("waiting to be stopped")); i++) {
-      writeFileSync(join(base, "seen"), String(Math.floor(Date.now() / 1000)));
-      await Bun.sleep(50);
-    }
+    await until(running);
+    // Its steps run, however long its setup took here: now no one asks for as long as its limit.
+    later(110);
     await proc.exited;
-    for (let i = 0; i < 100 && !existsSync(join(dir, "sudo")); i++) await Bun.sleep(50);
-    expect(log()).toContain("towerline: no agent asked for 2 seconds: its steps stopped, and the box powered off");
+    // All it was asked, not only its file, which is there before the words are.
+    await until(() => existsSync(join(dir, "sudo")) && readFileSync(join(dir, "sudo"), "utf8") !== "");
+    expect(log()).toContain("towerline: no agent asked for 110 seconds: its steps stopped, and the box powered off");
     expect(readFileSync(join(dir, "sudo"), "utf8")).toBe("-n poweroff\n");
     expect(results()).toEqual(['towerline-result: {"v":1,"exitCode":null,"result":"cancelled","outputs":{}}']);
-  }, 15_000);
+  });
 
   it("fails steps that run past its limit, and says how they ended once", async () => {
     fakeSudo();
     env.STEPS_WAIT = "1";
     writeFileSync(join(base, "idle-limit"), "100");
-    writeFileSync(join(base, "run-limit"), "3");
-    await start().exited;
+    writeFileSync(join(base, "run-limit"), "5000");
+    const proc = start();
+    await until(running);
+    // Asked after at that time too: it is its limit that ends it, not that no one asks.
+    writeFileSync(join(base, "seen"), String(Math.floor(Date.now() / 1000) + 5000));
+    later(5000);
+    await proc.exited;
     // The watchdog leaves once the script has: nothing more is said.
     await Bun.sleep(1500);
-    expect(log()).toContain("towerline: it ran 3 seconds, its limit: stopped");
+    expect(log()).toContain("towerline: it ran 5000 seconds, its limit: stopped");
     expect(results()).toEqual(['towerline-result: {"v":1,"exitCode":null,"result":"failure","outputs":{}}']);
     expect(existsSync(join(dir, "sudo"))).toBe(false);
   });

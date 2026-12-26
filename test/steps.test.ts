@@ -6,6 +6,7 @@ import { ACTIONS } from "../src/actions.ts";
 import { keyValues, runSteps, type StepsSpec, shellCommand, steps } from "../src/steps.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { readWorkflows, WORKFLOWS_DIR } from "../src/workflows.ts";
+import { until } from "./until.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -293,7 +294,7 @@ jobs:
       {},
       system,
     );
-    for (let i = 0; i < 200 && !existsSync(join(dir, "started")); i++) await Bun.sleep(10);
+    await until(() => existsSync(join(dir, "started")));
     handler?.("SIGTERM");
     const ended = await running;
     expect(ended).toMatchObject({ result: "cancelled", code: 143 });

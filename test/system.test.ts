@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { ownAddresses } from "../src/address.ts";
 import { descendants, lineOf, notify, realSystem, writeAll } from "../src/system.ts";
+import { until } from "./until.ts";
 
 describe("the real system", () => {
   it("is this process's machine", () => {
@@ -172,18 +173,16 @@ describe("the real system, for towerline run", () => {
     const sys = realSystem();
     // The shell waits on its sleep (it doesn't exec it): stopping the shell alone would leave the sleep running.
     const shell = sys.spawn(["sh", "-c", "sleep 30; true"], { PATH: process.env.PATH }, sys.cwd);
-    let below: number[] = [];
-    for (const end = Date.now() + 2000; below.length === 0 && Date.now() < end; ) {
-      await Bun.sleep(20);
-      below = descendants(shell.pid);
-    }
+    const below = await until(() => {
+      const found = descendants(shell.pid);
+      return found.length > 0 && found;
+    });
     expect(below.length).toBe(1);
     shell.kill("SIGTERM");
     expect(await shell.exited).toEqual({ code: null, signal: "SIGTERM" });
     // Ended: signaling it again does nothing (its pid may be another process's by now).
     shell.kill("SIGTERM");
-    for (const end = Date.now() + 2000; alive(below[0] as number) && Date.now() < end; ) await Bun.sleep(20);
-    expect(alive(below[0] as number)).toBe(false);
+    await until(() => !alive(below[0] as number));
     expect(descendants(2 ** 22 + 12345)).toEqual([]);
     // Without `ps` (or when it fails), none are known: the command itself is still signaled.
     expect(descendants(process.pid, ["no-such-ps-xyz"])).toEqual([]);

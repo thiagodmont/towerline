@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { keepLauncher, LAUNCHER, launcherPath, removeLauncher } from "../src/launcher.ts";
 import { paths } from "../src/paths.ts";
 import { realSystem } from "../src/system.ts";
+import { until } from "./until.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -32,9 +33,6 @@ function program(name: string, says: string, more = ""): string {
 }
 
 describe("the launcher in Towerline's folder", () => {
-  // macOS checks each new program before its first start: seconds, on a busy machine.
-  setDefaultTimeout(30_000);
-
   const p = () => paths(join(dir, "home"));
   const sys = (launcher?: string) => ({
     ...realSystem(),
@@ -135,11 +133,11 @@ describe.skipIf(process.platform !== "darwin")("the launcher", () => {
     });
     started.push(proc);
     const lines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
-    const until = async (count: number) => {
-      for (let i = 0; i < 600 && lines().length < count; i++) await Bun.sleep(10);
+    const wrote = async (count: number) => {
+      await until(() => lines().length >= count);
       expect(lines().length).toBeGreaterThanOrEqual(count);
     };
-    return { proc, lines, until, agent };
+    return { proc, lines, wrote, agent };
   }
   const alive = (pid: number) => {
     try {
@@ -168,27 +166,27 @@ describe.skipIf(process.platform !== "darwin")("the launcher", () => {
   });
 
   it("starts it again when it fails, is killed, or asks to be, and stays the same process meanwhile", async () => {
-    const { proc, lines, until } = start(`trap 'echo stopped >> "$LOG"; exit 0' TERM
+    const { proc, lines, wrote } = start(`trap 'echo stopped >> "$LOG"; exit 0' TERM
 echo "$PPID" >> "$LOG"
 case $(grep -c . "$LOG") in 1) exit 1 ;; 2) kill -9 $$ ;; 3) sleep 2.1; : > "$DIR/left"; exit 75 ;; esac
 : > "$DIR/back"
 while :; do sleep 0.05; done`);
-    await until(4);
+    await wrote(4);
     expect(lines()).toEqual(Array.from({ length: 4 }, () => String(proc.pid)));
     // At once when it asked to be: runs wait for it. A second goes by after a failure.
-    for (let i = 0; i < 200 && !existsSync(join(dir, "back")); i++) await Bun.sleep(10);
+    await until(() => existsSync(join(dir, "back")));
     const at = (file: string) => statSync(join(dir, file)).mtimeMs;
     expect(at("back") - at("left")).toBeLessThan(900);
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(0);
     expect(lines().at(-1)).toBe("stopped");
-  }, 15_000);
+  });
 
   it("asks the program to stop when it is, and ends only once it did, however that ends", async () => {
-    const { proc, lines, until } = start(`trap 'echo stopping >> "$LOG"; sleep 0.3; echo stopped >> "$LOG"; exit 3' INT
+    const { proc, lines, wrote } = start(`trap 'echo stopping >> "$LOG"; sleep 0.3; echo stopped >> "$LOG"; exit 3' INT
 echo $$ >> "$LOG"
 while :; do sleep 0.05; done`);
-    await until(1);
+    await wrote(1);
     const pid = Number(lines()[0]);
     proc.kill("SIGINT");
     expect(await proc.exited).toBe(0);
@@ -198,27 +196,25 @@ while :; do sleep 0.05; done`);
 
   it("gives the program the signals as launchd would, not as it has them", async () => {
     // One that ignored SIGTERM from its start couldn't trap it: a shell keeps what it was given.
-    const { proc, until, lines } = start('trap "exit 0" TERM\necho "$$" >> "$LOG"\nwhile :; do sleep 0.05; done');
-    await until(1);
+    const { proc, wrote, lines } = start('trap "exit 0" TERM\necho "$$" >> "$LOG"\nwhile :; do sleep 0.05; done');
+    await wrote(1);
     process.kill(Number(lines()[0]), "SIGTERM");
     expect(await proc.exited).toBe(0);
   });
 
   it("waits for a program an upgrade is replacing, and can be stopped meanwhile", async () => {
-    const { proc, until, lines, agent } = start('echo "$0" >> "$LOG"; sleep 0.2; exit 1');
-    await until(1);
+    const { proc, wrote, lines, agent } = start('echo "$0" >> "$LOG"; sleep 0.2; exit 1');
+    await wrote(1);
     rmSync(agent);
     await Bun.sleep(1500);
     expect(proc.exitCode).toBeNull();
     writeFileSync(agent, '#!/bin/sh\necho back >> "$LOG"\nexit 1\n', { mode: 0o755 });
-    for (let i = 0; i < 600 && !lines().includes("back"); i++) await Bun.sleep(10);
+    await until(() => lines().includes("back"));
     expect(lines()).toContain("back");
     rmSync(agent);
     await Bun.sleep(300);
-    const asked = performance.now();
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(0);
-    expect(performance.now() - asked).toBeLessThan(1000);
     expect(await new Response(proc.stderr).text()).toContain(`towerline launcher: ${agent}: No such file or directory`);
-  }, 15_000);
+  });
 });

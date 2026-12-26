@@ -21,6 +21,7 @@ import {
 } from "../src/service.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { fakeLaunchd, holdJob } from "./fixtures/launchd.ts";
+import { until } from "./until.ts";
 
 let home: string;
 /** Towerline's folder, not made yet. */
@@ -205,9 +206,8 @@ describe("the launchd service", () => {
     // Its agent leaves first, once its job ends: bootout finds it gone (not loaded), and print finds nothing.
     const job = await holdJob(paths(folder()).socket);
     const uninstalling = uninstall(sys, folder());
-    await Bun.sleep(30);
     // Meanwhile a run starts an agent of its own, not the service's, which the bootout would stop.
-    expect(serves(sys, folder())).toBe(false);
+    await until(() => !serves(sys, folder()));
     await job.end();
     expect(await uninstalling).toContain("uninstalled");
     expect(await client().info()).toBeUndefined();
@@ -285,7 +285,7 @@ describe("the launchd service", () => {
     const job = await holdJob(paths(folder()).socket);
     const said: string[] = [];
     const installing = install(sys, folder(), { say: (t) => said.push(t) });
-    for (let i = 0; i < 200 && said.length === 0; i++) await Bun.sleep(5);
+    await until(() => said.length > 0);
     expect(said).toEqual(["waiting for the agent's 1 running job to end; new runs wait too"]);
     // Meanwhile it takes no new job: a run tries again, with the next agent.
     const res = await client().request("POST", "/v1/jobs", { project: "p", name: "n", command: ["x"] });
@@ -321,7 +321,7 @@ describe("the launchd service", () => {
         const out = await launchd.exec(command);
         // The socket is there, and this user is another than the one it belongs to.
         if (command[1] === "bootstrap") {
-          for (let i = 0; i < 200 && !existsSync(paths(folder()).socket); i++) await Bun.sleep(5);
+          await until(() => existsSync(paths(folder()).socket));
           process.getuid = () => 4242;
         }
         return out;
@@ -353,7 +353,7 @@ describe("the launchd service", () => {
       "launchd's agent serves once the jobs of the one serving now (started by a run) end",
     );
     await job?.end();
-  }, 15_000);
+  });
 
   it("takes the service out again when its agent never answers, or puts back the one before", async () => {
     const { sys } = mac(0, {}, false);
@@ -428,7 +428,8 @@ describe("the launchd service", () => {
         return launchd.exec(command);
       },
     };
-    await expect(install(refusing, folder(), { waitMs: 150 })).rejects.toThrow(
+    // Waited out twice, the second time by an agent that answers: long enough for it on a slow machine.
+    await expect(install(refusing, folder(), { waitMs: 1500 })).rejects.toThrow(
       "the one installed before is back, and serves once the jobs of the agent serving now (started by a run) end",
     );
     expect(readFileSync(plistPath(home), "utf8")).toBe(before);
@@ -487,7 +488,7 @@ describe("the launchd service", () => {
     await expect(start(folder(), [join(home, "missing")])).rejects.toThrow("couldn't start the agent");
     await install(sys, folder());
     await client().request("POST", "/v1/agent/stop", { restart: true });
-    for (let i = 0; i < 200 && (await client().info()) !== undefined; i++) await Bun.sleep(5);
+    await until(async () => (await client().probe()) === "absent");
     ran.length = 0;
     await start(folder(), [join(home, "missing")]);
     expect(ran).toEqual([["launchctl", "kickstart", "gui/501/dev.towerline.agent"]]);
@@ -495,7 +496,7 @@ describe("the launchd service", () => {
     // launchd says it started it, but its agent doesn't answer: started here.
     const { sys: silent } = mac(0, {}, false);
     await client().request("POST", "/v1/agent/stop");
-    for (let i = 0; i < 200 && (await client().info()) !== undefined; i++) await Bun.sleep(5);
+    await until(async () => (await client().probe()) === "absent");
     await expect(starter(silent, 50)(folder(), [join(home, "missing")])).rejects.toThrow("couldn't start the agent");
     // launchd holds it back past the time given: started here.
     const slow = starter({ ...sys, exec: () => new Promise(() => {}) }, 20);

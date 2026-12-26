@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createSocket } from "node:dgram";
 import { answerRunners, broadcasts, findRouterAgain, MOST_FOUND, proofOf } from "../src/find.ts";
+import { until } from "./until.ts";
 
 type Interfaces = ReturnType<typeof import("node:os").networkInterfaces>;
 const card = (address: string, netmask: string, internal = false) =>
@@ -44,7 +45,8 @@ describe("a runner that looks for its router again", () => {
     });
     await answers.ready;
     try {
-      const find = (key: string, ports = [port]) => findRouterAgain(key, ports, { to: ["127.0.0.1"], waitMs: 400 });
+      // Waited out each time, as any number may answer: long enough for one that does, on a slow machine.
+      const find = (key: string, ports = [port]) => findRouterAgain(key, ports, { to: ["127.0.0.1"], waitMs: 1000 });
       expect(await find(KEY)).toEqual([`127.0.0.1:${port}`]);
       // One whose key it doesn't have: no answer, so nothing to try.
       expect(await find("c".repeat(64))).toEqual([]);
@@ -96,7 +98,7 @@ describe("a runner that looks for its router again", () => {
       ask.send(text, port, "127.0.0.1");
     }
     ask.send(`towerline: where is my router\n${nonce}\n${proofOf(KEY, "find", nonce)}`, port, "127.0.0.1");
-    for (let i = 0; i < 40 && heard.length === 0; i++) await Bun.sleep(10);
+    await until(() => heard.length > 0);
     expect(heard).toEqual([`${nonce}\n${port}\n${proofOf(KEY, "found", nonce, String(port))}`]);
     expect(from).not.toContain(port);
     ask.close();
@@ -125,7 +127,7 @@ describe("a runner that looks for its router again", () => {
       for (let at = 1; at <= MOST_FOUND + 3; at++) liar.send(right(at), from.port, from.address);
     });
     await new Promise<void>((resolve) => liar.bind(port, "127.0.0.1", () => resolve()));
-    const found = await findRouterAgain(KEY, [port], { to: ["127.0.0.1"], waitMs: 400 });
+    const found = await findRouterAgain(KEY, [port], { to: ["127.0.0.1"], waitMs: 1000 });
     liar.close();
     expect(found).toHaveLength(MOST_FOUND);
     expect(found.every((at) => /^127\.0\.0\.1:[1-9]$/.test(at))).toBe(true);
