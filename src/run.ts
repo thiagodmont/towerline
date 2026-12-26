@@ -21,11 +21,31 @@ import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.
 import { readConfig } from "./config.ts";
 import type { Value } from "./expressions.ts";
 import { keepIts } from "./files.ts";
-import { githubContext, jobPlan, jobsOf, misplacement, platformOf, queuesMore, runJobs } from "./jobs.ts";
+import {
+  githubContext,
+  jobPlan,
+  jobsOf,
+  misplacement,
+  platformOf,
+  queuesMore,
+  reusedOf,
+  runJobs,
+  stillRun,
+} from "./jobs.ts";
 import { withoutKeys } from "./keys.ts";
 import { PUSH_WAIT_MS } from "./link.ts";
 import { LogFile, logOf, ownKept } from "./logs.ts";
-import { badLock, type Job, type JobRequest, lockList, locksAt, MAX_LOCKS, type Steps, type Usage } from "./model.ts";
+import {
+  type Again,
+  badLock,
+  type Job,
+  type JobRequest,
+  lockList,
+  locksAt,
+  MAX_LOCKS,
+  type Steps,
+  type Usage,
+} from "./model.ts";
 import type { Pushed } from "./network.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
@@ -224,7 +244,9 @@ export function parseRun(args: readonly string[]): Options | string {
   if (options.container !== undefined && options.job === undefined && options.set === undefined)
     return "`--container` is for a job of the project's (`--job`, `--set`), not a command";
   for (const entry of options.entries ?? []) {
-    const its = [options.job, ...(options.others ?? [])].some((job) => job !== undefined && entry.startsWith(`${job} (`));
+    const its = [options.job, ...(options.others ?? [])].some(
+      (job) => job !== undefined && entry.startsWith(`${job} (`),
+    );
     if (!its) return "`--entry` is one of a `--job`'s matrix, by its name in `towerline ls`: `ci/test (1)`";
   }
   if (options.reuse && options.job === undefined && options.set === undefined)

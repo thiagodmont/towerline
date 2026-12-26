@@ -2,10 +2,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACTIONS, type ActionUse } from "./actions.ts";
-import type { AgentInfo } from "./api.ts";
+import type { AgentInfo, CommitHere } from "./api.ts";
+import { gitWith } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
-import { Telling } from "./coming.ts";
+import { type Given, Telling } from "./coming.ts";
 import { type Config, readConfig } from "./config.ts";
 import { type ContainSpec, noContainers } from "./container.ts";
 import {
@@ -19,7 +20,7 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { type Job, lockList, locksAt, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
+import { type Again, type Job, lockList, locksAt, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { NO_SLOTS } from "./role.ts";
 import {
@@ -567,10 +568,11 @@ export async function reusedOf(
     if (!res.ok) return given;
     for (const run of ((await res.json()) as CommitHere).runs) {
       if (run.project !== project) continue;
-      for (const key of run.planned) {
-        const its = run.results?.[key];
-        if (its === undefined) given.delete(key);
-        else given.set(key, its);
+      for (const name of run.planned) {
+        const its = run.results?.[name];
+        // Of a run of some entries of a matrix alone, the job as a whole gave nothing.
+        if (its === undefined) given.delete(name.replace(/ \(.*$/s, ""));
+        else given.set(name, its);
       }
     }
   } catch {
@@ -654,6 +656,8 @@ interface Run {
   queued(key: string, job: Job): void;
   /** Told a job of the queue whose failure doesn't fail its own (`continue-on-error`). */
   allowed(id: string): void;
+  /** Told the names of a job's matrix entries, once they are known: those it has in the queue. */
+  entries(key: string, names: string[]): void;
   options: Options;
   /** With the repository's root as its folder. */
   sys: System;
@@ -779,7 +783,9 @@ export async function runList(
   const at = { ...sys, cwd: root };
   const contexts = new Map<string, Promise<WorkflowContext>>();
   const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
-  const ended = new Map<string, JobEnded>([...given].filter(([key]) => !run.has(key)).map(([key, its]) => [key, { ...its, code: 0 }]));
+  const ended = new Map<string, JobEnded>(
+    [...given].filter(([key]) => !run.has(key)).map(([key, its]) => [key, { ...its, code: 0 }]),
+  );
   let replaced = false;
   let broken: { error: unknown } | undefined;
   const left = new Set(planned.values());
@@ -787,27 +793,27 @@ export async function runList(
   const queuedAs = new Map<string, string[]>();
   /** Those it hasn't settled: that didn't end, or should have run and never were in the queue. */
   const unsettled = new Set(planned.keys());
+  /** The names of each job's entries, once known: one that came to the queue is told from one that never did. */
+  const entriesOf = new Map<string, string[]>();
+  /** Those that ran changes of the working tree, made since the run began: they say nothing of its commit. */
+  const changed = new Set<string>();
   const allowed: string[] = [];
   /** What its jobs gave, for a run that reuses it. */
   const results: Record<string, Given> = {};
-  /** Whether it runs all of a job, not only some entries of its matrix: how these end says nothing of the others. */
-  const whole = (key: string) => !options.entries?.some((name) => name.startsWith(`${key} (`));
+  /** The entries of a job's matrix it was asked for alone: how these end says nothing of the others. */
+  const onlyOf = (key: string) => options.entries?.filter((name) => name.startsWith(`${key} (`)) ?? [];
+  /** A job by the names the agent hears: its own, or those of the entries it was asked for alone. */
+  const namesOf = (key: string) => (onlyOf(key).length === 0 ? [key] : onlyOf(key));
   const settle = ({ key, needs }: Planned, { result, outputs, partial }: JobEnded) => {
     // Skipped by its own `if:`, there is nothing to run; as one it needs didn't pass, there is.
     const held = needs.some(
       (name) => unsettled.has(name) || !["success", "skipped"].includes(ended.get(name)?.result ?? ""),
     );
-    if (result === "skipped" ? held : !queuedAs.has(key) || partial !== undefined) return;
+    if (result === "skipped" ? held : !queuedAs.has(key) || changed.has(key) || partial !== undefined) return;
     unsettled.delete(key);
     if (result !== "success" && result !== "skipped") return;
-    if (JSON.stringify(outputs).length <= GIVEN_MOST) results[key] = { result, outputs };
+    if (onlyOf(key).length === 0 && JSON.stringify(outputs).length <= GIVEN_MOST) results[key] = { result, outputs };
   };
-  /** How it is, but for its jobs to come: those it runs whole. */
-  const now = () => ({
-    left: [...unsettled].filter(whole),
-    allowed: [...allowed],
-    results: Object.fromEntries(Object.entries(results).filter(([key]) => whole(key))),
-  });
   // In the slot of the job that started them, its jobs are none of the queue's.
   const telling =
     sys.env.TOWERLINE_JOB && background === undefined
@@ -821,9 +827,15 @@ export async function runList(
             project: options.project ?? projectOf(root),
             ...made,
             ...(dirty ? { dirty } : {}),
-            planned: [...planned.keys()].filter(whole),
+            planned: [...planned.keys()].flatMap(namesOf),
           };
         });
+  /** What it hasn't settled, by the names its jobs have in the queue, the failures it allows, and what its jobs gave. */
+  const now = () => ({
+    left: [...unsettled].flatMap((key) => entriesOf.get(key) ?? namesOf(key)),
+    allowed: [...allowed],
+    results: { ...results },
+  });
   /** Says the jobs it is still to queue, and what each waits for: those it needs, or its turn here. */
   const tellToCome = () => {
     const over = signal !== undefined || replaced || broken !== undefined;
@@ -845,12 +857,14 @@ export async function runList(
     const shared: Run = {
       queued(key, job) {
         queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
+        if (job.dirty) changed.add(key);
         void tellToCome();
       },
       allowed(id) {
         allowed.push(id);
         void tellToCome();
       },
+      entries: (key, names) => void entriesOf.set(key, names),
       options,
       sys: at,
       dir,
@@ -1223,9 +1237,14 @@ async function runWorkflowJob(
     return { result: "skipped", outputs: {}, code: 0 };
   }
   if (entries.length > 1) run.several = true;
+  const nameOf = (entry: Entry) => `${job.key}${entryName(entry)}`;
+  run.entries(
+    job.key,
+    entries.map(({ entry }) => nameOf(entry)),
+  );
   return runEntries(
     entries.map(({ entry, targets }) => {
-      const name = `${job.key}${entryName(entry)}`;
+      const name = nameOf(entry);
       return {
         name,
         // As the run's jobs do: in the working tree, or in the slot of the job that started the run.

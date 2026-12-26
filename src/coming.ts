@@ -214,8 +214,9 @@ export class Coming {
 /** How long the agent has to take a change. */
 const TELL_MS = 5000;
 
-/** How long after its agent went away a run looks for another. */
+/** How long after its agent went away a run looks for another: twice as long each time, up to `AGAIN_MOST` times it. */
 const AGAIN_MS = 250;
+const AGAIN_MOST = 16;
 
 /** How long a run that ends looks for one, to say its end. */
 const END_MS = 2000;
@@ -234,7 +235,7 @@ export class Telling {
   readonly #againMs: number;
   readonly #endMs: number;
   readonly #id = crypto.randomUUID();
-  /** What it says now, and what was said last, or tried. */
+  /** What it says now, and what was said last, or is being said: nothing when that failed. */
   #now: RunNow = { jobs: [] };
   #said = "";
   /** The changes being said: they go on until the last is. */
@@ -243,6 +244,10 @@ export class Telling {
   /** The connection being made. */
   #opening: AbortController | undefined;
   #again: ReturnType<typeof setTimeout> | undefined;
+  /** What it says of itself: found once, as it was when the run began. */
+  #made: RunSaid | undefined;
+  /** The tries since an agent had it. */
+  #tries = 0;
   /** Whether an agent had it. */
   #known = false;
   #over = false;
@@ -276,7 +281,7 @@ export class Telling {
     const until = Date.now() + (this.#known ? this.#endMs : 0);
     while (!this.#over && Date.now() < until) {
       await Promise.race([this.say({ ...now, jobs: [] }), Bun.sleep(until - Date.now())]);
-      if (this.#held !== undefined) break;
+      if (this.#said !== "") break;
       await Bun.sleep(Math.min(this.#againMs, until - Date.now()));
     }
     this.close();
@@ -298,8 +303,8 @@ export class Telling {
       try {
         await this.#tell(this.#now);
       } catch {
-        // No agent, or one that is going.
-        this.#lost();
+        // No agent, one that is going, or one too busy to answer: said again in a moment, to the one there then.
+        this.#later();
         break;
       }
     }
@@ -307,14 +312,13 @@ export class Telling {
     this.#saying = undefined;
   }
 
-  /** The agent went away: it is all said again in a moment, to the one there then. */
-  #lost(): void {
-    this.#held?.abort.abort();
-    this.#held = undefined;
+  /** Says it all again in a moment. The connection it has stays: an agent takes its end for the run's. */
+  #later(): void {
     this.#said = "";
     clearTimeout(this.#again);
     if (this.#over) return;
-    this.#again = setTimeout(() => void this.say(this.#now), this.#againMs);
+    const wait = this.#againMs * Math.min(2 ** this.#tries++, AGAIN_MOST);
+    this.#again = setTimeout(() => void this.say(this.#now), wait);
     this.#again.unref?.();
   }
 
@@ -323,17 +327,22 @@ export class Telling {
       const path = `/v1/coming/${encodeURIComponent(this.#held.id)}`;
       const kept = await this.#client.request("POST", path, now, AbortSignal.timeout(TELL_MS)).catch(() => undefined);
       if (kept?.ok) return;
-      // Another agent, which doesn't know this run.
-      this.#held?.abort.abort();
-      this.#held = undefined;
     }
-    const run = await this.#run();
+    // None yet, another agent, which doesn't know this run, or one too busy to answer: the connection it has, if any, is
+    // let go of once the next is there, as the end of its last one is the run's.
+    const before = this.#held;
+    this.#made ??= await this.#run();
     if (this.#over) return;
     const abort = new AbortController();
     this.#opening = abort;
     const late = setTimeout(() => abort.abort(), TELL_MS);
     try {
-      const res = await this.#client.request("POST", "/v1/coming", { ...run, id: this.#id, ...now }, abort.signal);
+      const res = await this.#client.request(
+        "POST",
+        "/v1/coming",
+        { ...this.#made, id: this.#id, ...now },
+        abort.signal,
+      );
       if (!res.ok) {
         if (res.status >= 500) throw new Error(`the agent answered ${res.status}`);
         // An agent from before this: nothing to say to it, now or later.
@@ -345,13 +354,20 @@ export class Telling {
       const first = (await stream.next()).value as { id: string };
       const held = { id: first.id, abort };
       this.#held = held;
+      before?.abort.abort();
       this.#known = true;
+      this.#tries = 0;
       // Read on, so its heartbeats don't pile up: it ends when the agent goes, or the run is over.
       void (async () => {
         for await (const _ of stream);
       })()
         .catch(() => {})
-        .then(() => this.#held === held && this.#lost());
+        .then(() => {
+          if (this.#held !== held) return;
+          // The agent went away.
+          this.#held = undefined;
+          this.#later();
+        });
     } finally {
       clearTimeout(late);
       this.#opening = undefined;

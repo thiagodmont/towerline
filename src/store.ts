@@ -124,7 +124,8 @@ const MIGRATIONS: readonly string[] = [
      ended_at   integer
    );
    create index runs_by_commit on runs (commit_sha);
-   create index jobs_by_commit on jobs (commit_sha);`,
+   create index jobs_by_commit on jobs (commit_sha);
+   alter table jobs add column given integer not null default 0; -- 1: this machine's router gave it`,
   // What running a job again needs (JSON: `Again`), and what each run's jobs that passed gave (JSON: `RunKept.results`).
   `alter table jobs add column again text;
    alter table runs add column results text not null default '{}';`,
@@ -148,6 +149,7 @@ interface Row {
   steps: string | null;
   remote: string | null;
   max_jobs: string | null;
+  given: number;
   again: string | null;
   command: string;
   weight: number;
@@ -166,7 +168,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, again, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, given, again, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -190,6 +192,7 @@ function toJob(row: Row): Job {
     ...(row.steps === null ? {} : { steps: JSON.parse(row.steps) as Steps }),
     ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
     ...(row.max_jobs === null ? {} : { maxJobs: JSON.parse(row.max_jobs) as Record<string, number> }),
+    ...(row.given === 1 ? { given: true } : {}),
     ...(row.again === null ? {} : { again: JSON.parse(row.again) as Again }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
@@ -278,10 +281,10 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, locks_on, steps, max_jobs, again, command, weight, targets, state,
+                           locks, locks_on, steps, max_jobs, given, again, command, weight, targets, state,
                            created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $locks_on, $steps, $max_jobs, $again, $command, $weight, $targets, 'queued', $now)`,
+                 $locks, $locks_on, $steps, $max_jobs, $given, $again, $command, $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -303,6 +306,7 @@ export class Store {
           request.maxJobs === undefined || Object.keys(request.maxJobs).length === 0
             ? null
             : JSON.stringify(request.maxJobs),
+        given: request.given === true ? 1 : 0,
         again: request.again === undefined ? null : JSON.stringify(request.again),
         command: JSON.stringify(request.command),
         weight: request.weight,

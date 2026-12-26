@@ -576,15 +576,17 @@ by `max-parallel` were never in it, and a run with none said nothing. So a run s
   end, with jobs to come or not. It waits for the agent to have it before that first job, 5 seconds at most, and a stop
   signal ends that wait. It says its jobs by name (`planned`), those it hasn't settled (`left`), and the ids of those whose
   failure it allows (`allowed`, `continue-on-error`). A job is settled once every entry of it ended, or once it was skipped
-  by its own `if:`. One skipped because a job it needs didn't pass isn't: it should have run.
+  by its own `if:`. One skipped because a job it needs didn't pass isn't: it should have run. Nor is one that ran changes
+  made to the working tree since the run began. The entries of a matrix are in `left` by their own names, once known.
 - **The agent keeps that in its database** (the table `runs`), as each change comes, for a clean commit alone: a tree with
   changes isn't the commit. A run is over when it closes its connection. What is in `left` then **never ran**: its run
   died, was stopped or replaced, couldn't run it, or a job it needs didn't pass. It counts as not passed, unless a later
   run of the commit has that job among its own, or a job of that name came since the run began (a run that died before it
   could say that its job ended).
-- **An agent that stops isn't the end of its runs.** A run looks for the next agent each 250 ms, and says itself again by
-  the same id. One that isn't there 15 seconds after the agent started is over. A run that ends while no agent is there
-  looks for one for 2 seconds more, to say its end.
+- **An agent that stops isn't the end of its runs.** A run looks for the next agent after 250 ms, then twice as long each
+  time, up to 4 seconds, and says itself again by the same id. One that isn't there 15 seconds after the agent started is
+  over. A run that ends while no agent is there looks for one for 2 seconds more, to say its end. Its connection stays
+  while the agent is too busy to hear a change: the change is said again.
 - A push a router took and is fetching still counts as a run that goes on.
 
 A commit is done when it has a job, none waits or runs, and no run of it goes on.
@@ -601,8 +603,8 @@ keeps a watched branch's set from running on that commit.
 - The agent went away. That is said, and it is waited for, 60 seconds at most: an agent that starts again has the jobs and
   the runs in its database.
 - The agent is from before this.
-- The commit's push went to this machine's router (› A push from a runner), which has its jobs: it says to ask there, at
-  once.
+- The commit's jobs are on this machine's router, which took its push (› A push from a runner) or gave this machine one of
+  them (`jobs.given`): it says to ask there, at once. How the ones it was given ended says nothing of the others.
 
 **What it prints**: a line for each job as it ends, to stdout, with the command that shows the log of one that failed, then
 the sum. What it waits for goes to stderr. `--json` prints one object at the end, however it ended. It asks the agent each

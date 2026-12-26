@@ -1004,6 +1004,19 @@ describe("two machines", () => {
     const none = { router: null, fetching: false, jobs: [], runs: [] };
     expect(await here("phone")).toEqual({ ...none, router: "mac" });
     expect(await here("phone", "b".repeat(40))).toEqual(none);
+    // Nor does a job its router gave it say how the commit's ended: the others are there.
+    const other = "c".repeat(40);
+    const job = {
+      project: "web",
+      name: "x",
+      commit: other,
+      command: ["x"],
+      weight: 1,
+      targets: ["local"],
+      given: true,
+    };
+    expect((agents[1] as Agent).queue.submit(job, () => {})).toMatchObject({ given: true });
+    expect(await here("phone", other)).toEqual({ ...none, router: "mac" });
     // There it is looked for on its remote, until its jobs are queued.
     expect(await here("mac")).toEqual({ ...none, fetching: true });
   });

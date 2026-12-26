@@ -78,6 +78,11 @@ describe("a commit's jobs", () => {
     // Before its run could say that it ended.
     expect(left([over], [job("a", { createdAt: over.beganAt })])).toEqual(["b"]);
     expect(left([over], [job("a", { createdAt: over.beganAt - 1 })])).toEqual(["a", "b"]);
+    // An entry of a matrix by its own name, which a later run has as the job's.
+    const matrix = run({ planned: ["m"], left: ["m (1)", "m (2)"] });
+    expect(left([matrix], [job("m (1)")])).toEqual(["m (2)"]);
+    expect(left([matrix, run({ id: "r2", planned: ["m"] })])).toEqual([]);
+    expect(left([matrix, run({ id: "r2", planned: ["m2"] })])).toEqual(["m (1)", "m (2)"]);
   });
 
   it("are said as they end: how, where the log is, and what replaced them", () => {
@@ -236,7 +241,7 @@ describe("towerline wait", () => {
     const { code, out } = await done;
     expect(code).toBe(1);
     expect(out).toMatch(/^failed {4}\S+ › ci\/a {2}\S+ in 0 s \(exit 4\): /);
-    expect(out).toMatch(/\nnever ran \S+ › ci\/b {2}its run was over before it\n/);
+    expect(out).toMatch(/\nnever ran \S+ › ci\/b {2}its run ended before it ran this commit\n/);
     expect(out).toEndWith(`${sha.slice(0, 12)} didn't pass: 1 of its 1 job didn't pass, 1 never ran\n`);
     await background.done;
     const again = queued(sha, "--job", "ci/b");
@@ -278,7 +283,7 @@ describe("towerline wait", () => {
     const { code, out } = await waiting().done;
     expect(code).toBe(1);
     expect(out).toMatch(/^canceled {2}\S+ › ci\/a /);
-    expect(out).toContain("› ci/b  its run was over before it\n");
+    expect(out).toContain("› ci/b  its run ended before it ran this commit\n");
   });
 
   it("goes on through an agent that starts again, until its runs are there again or had the time to", async () => {
@@ -322,6 +327,20 @@ describe("towerline wait", () => {
     expect(await waiting({ firstMs: 20 }).done).toMatchObject({ code: 3, out: "" });
   });
 
+  it("says that a job never ran for the commit when the tree changed since its run began", async () => {
+    agent = startAgent({ dir: home });
+    const settings = "sets: { all: [ci/a, ci/b] }\n";
+    committed(
+      `  a: { runs-on: ubuntu-latest, steps: [{ run: "echo '#' >> .towerline/towerline.yml" }] }\n  b: { runs-on: ubuntu-latest, steps: [{ run: "exit 3" }] }\n`,
+      settings,
+    );
+    const quiet = { out: () => {}, err: () => {} };
+    expect(await cli(["run", "--set", "all"], quiet, machine().sys)).toBe(3);
+    const { code, out } = await waiting().done;
+    expect(code).toBe(1);
+    expect(out).toMatch(/^passed .* › ci\/a .*\nnever ran .* › ci\/b {2}its run ended before it ran this commit\n/);
+  });
+
   it("exits 3 when it can't be known: no job came, or the time ran out", async () => {
     const target = cloud();
     agent = startAgent({ dir: home, targets: [target], followMs: 5 });
@@ -360,7 +379,7 @@ describe("towerline wait", () => {
       const routed = await waiting().done;
       expect(routed.code).toBe(3);
       expect(routed.err).toContain(
-        `its push went to this machine's router: run \`towerline wait --commit ${sha}\` on mac`,
+        `its jobs are on this machine's router: run \`towerline wait --commit ${sha}\` on mac`,
       );
       answer = () => Response.json({ error: "no" }, { status: 500 });
       const away = await waiting({ agentMs: 20 }).done;

@@ -1,0 +1,349 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, startAgent } from "../src/agent.ts";
+import type { CommitHere } from "../src/api.ts";
+import { withoutGitEnv } from "../src/checkout.ts";
+import { cli } from "../src/cli.ts";
+import { AgentClient } from "../src/client.ts";
+import type { Job } from "../src/model.ts";
+import { paths } from "../src/paths.ts";
+import { MIN_FREE_BYTES } from "../src/run.ts";
+import { realSystem, type System } from "../src/system.ts";
+import { FakeTarget } from "./fixtures/target.ts";
+import { until } from "./until.ts";
+
+const main = join(import.meta.dir, "..", "src", "main.ts");
+const passed = { state: "passed" as const, exitCode: 0, result: { result: "success" as const, outputs: {} } };
+const failed = { state: "failed" as const, exitCode: 4, result: { result: "failure" as const, outputs: {} } };
+const REMOTE = "https://example.com/acme/web.git";
+
+let home: string;
+let repo: string;
+let agent: Agent;
+let cloud: FakeTarget;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "tl-home-"));
+  repo = realpathSync(mkdtempSync(join(tmpdir(), "tl-repo-")));
+  cloud = new FakeTarget("cloud", 9);
+  agent = startAgent({ dir: home, targets: [cloud], followMs: 5, slots: 4 });
+});
+afterEach(async () => {
+  await agent.stop();
+  rmSync(home, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true });
+});
+
+const system = (cwd = repo): System => ({
+  ...realSystem(),
+  env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
+  cwd,
+  self: [process.execPath, main],
+  freeBytes: () => MIN_FREE_BYTES * 10,
+  onSignal: () => () => {},
+});
+
+async function towerline(args: readonly string[], cwd?: string) {
+  const said = { out: "", err: "" };
+  const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, system(cwd));
+  return { code, ...said };
+}
+
+const git = (...args: string[]) => {
+  const done = Bun.spawnSync(["git", "-C", repo, ...args], { env: withoutGitEnv(process.env) });
+  if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+  return done.stdout.toString().trim();
+};
+
+/** The repository, committed, with these files; its commit. */
+function committed(files: Record<string, string>): string {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(repo, name, ".."), { recursive: true });
+    writeFileSync(join(repo, name), text);
+  }
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", REMOTE);
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "one");
+  return git("rev-parse", "HEAD");
+}
+const jobs = () => agent.queue.list();
+const over = (job: Job) => !["queued", "running"].includes(job.state);
+/** Waits until every job of the queue ended and every run of the commit is over. */
+const settled = (commit: string, count: number) =>
+  until(`${count} jobs to end, and their runs`, async () => {
+    if (jobs().length < count || !jobs().every(over)) return false;
+    const res = await new AgentClient(paths(home).socket).request("GET", `/v1/commits/${commit}`);
+    return ((await res.json()) as CommitHere).runs.every((run) => !run.going);
+  });
+
+describe("towerline rerun", () => {
+  it("runs a background command again: the same folder, commit, branch, repository, locks and weight", async () => {
+    const commit = committed({ "sub/check.sh": 'pwd; echo "$(cat ok 2>/dev/null)"; [ -e "$TL_OK" ]\n' });
+    const pr = "https://example.com/acme/web/pull/7";
+    const flags = ["--name", "it's checked", "--project", "web", "--lock", "db", "--weight", "2", "--pr", pr];
+    const first = await towerline(["run", "--detach", ...flags, "--", "sh", "check.sh"], join(repo, "sub"));
+    expect(first.code).toBe(0);
+    await settled(commit, 1);
+    expect(jobs()[0]).toMatchObject({ state: "failed", again: { folder: "sub/" } });
+    // From a folder that is no repository, by the start of its id.
+    const id = jobs()[0]?.id as string;
+    const { code, out, err } = await towerline(["rerun", id.slice(0, -3)], home);
+    expect([code, err]).toEqual([0, expect.stringContaining("queued web › it's checked at ")]);
+    await settled(commit, 2);
+    const [before, after] = jobs() as [Job, Job];
+    expect(after.id).toBe(out.trim());
+    const of = ({
+      project,
+      name,
+      commit,
+      branch,
+      repo,
+      pr,
+      command,
+      weight,
+      locks,
+      targets,
+      background,
+      again,
+    }: Job) => ({
+      ...{ project, name, commit, branch, repo, pr, command, weight, locks, targets, background, again },
+    });
+    expect(of(after)).toEqual(of(before));
+    expect(of(after)).toMatchObject({
+      commit,
+      branch: "main",
+      repo: REMOTE,
+      pr: { number: 7 },
+      locks: ["db"],
+      weight: 2,
+    });
+    expect(readFileSync(after.log as string, "utf8")).toMatch(/\/checkouts\/web-[0-9a-f]+\/1\/sub\n/);
+    // Its log says how.
+    const logs = await towerline(["logs", after.id]);
+    expect(logs.err).toBe(`towerline logs: it failed: \`towerline rerun ${after.id}\` runs it again\n`);
+  });
+
+  it("runs a project's job again, with what the ones it needs gave, on the target it was sent to", async () => {
+    const yml = `on: push
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    outputs: { word: "\${{ steps.s.outputs.word }}" }
+    steps: [{ id: s, run: 'echo "word=hello" >> "$GITHUB_OUTPUT"' }]
+  no: { if: "false", runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  b: { needs: [a, no], if: "!failure()", runs-on: ubuntu-latest, steps: [{ run: 'echo "\${{ needs.a.outputs.word }} \${{ needs.no.result }}"; exit 3' }] }
+`;
+    const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": "" });
+    expect((await towerline(["run", "--detach", "--project", "web", "--job", "ci/b"])).code).toBe(0);
+    await settled(commit, 2);
+    expect(jobs().map((j) => [j.name, j.state, j.again])).toEqual([
+      ["ci/a", "passed", { job: "ci/a" }],
+      ["ci/b", "failed", { job: "ci/b" }],
+    ]);
+    const again = await towerline(["rerun", jobs()[1]?.id as string], home);
+    expect(again.code).toBe(0);
+    // `ci/a` isn't run again: nothing is said to come with it.
+    expect(again.err).not.toContain("the rest of");
+    await settled(commit, 3);
+    expect(jobs().map((j) => j.name)).toEqual(["ci/a", "ci/b", "ci/b"]);
+    expect(readFileSync(jobs()[2]?.log as string, "utf8")).toContain("hello skipped\n");
+    // Elsewhere this once, which is kept: so does the next.
+    expect((await towerline(["rerun", jobs()[2]?.id as string, "--on", "cloud"], home)).code).toBe(0);
+    await until(() => cloud.started.length === 1);
+    cloud.end(cloud.started[0]?.id as string, failed);
+    await settled(commit, 4);
+    expect(jobs()[3]).toMatchObject({ name: "ci/b", target: "cloud", again: { job: "ci/b", on: "cloud" } });
+    expect((await towerline(["rerun", jobs()[3]?.id as string], home)).code).toBe(0);
+    await until(() => cloud.started.length === 2);
+    // Not twice at once.
+    const twice = await towerline(["rerun", jobs()[3]?.id as string], home);
+    expect(twice).toMatchObject({
+      code: 1,
+      err: expect.stringContaining(`is there again already: ${jobs()[4]?.id} is running`),
+    });
+    const running = await towerline(["rerun", jobs()[4]?.id as string], home);
+    expect(running).toMatchObject({ code: 1, err: expect.stringContaining("is running still: `towerline cancel") });
+    cloud.end(cloud.started[1]?.id as string, passed);
+    await settled(commit, 5);
+  });
+
+  it("runs the failed jobs of a commit again, together: their entries alone, and what then never ran", async () => {
+    const step = 'runs-on: ubuntu-latest, steps: [{ run: "true" }]';
+    const yml = `on: push
+jobs:
+  ok: { ${step} }
+  m: { needs: ok, strategy: { fail-fast: false, matrix: { n: [1, 2] } }, ${step} }
+  after: { needs: m, ${step} }
+  all: { needs: [ok, m], if: always(), ${step} }
+`;
+    const settings =
+      "defaults: { targets: [cloud] }\nsets: { all: [ci/after, ci/all, checks/x] }\njobs:\n  checks/x: { run: 'exit 1', targets: [local] }\n";
+    const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": settings });
+    const ends = async (name: string, nth: number, how: Parameters<FakeTarget["end"]>[1]) => {
+      const its = await until(`${name} to run`, () => cloud.started.filter((j) => j.name === name)[nth]);
+      cloud.end(its.id, how);
+    };
+    expect((await towerline(["rerun", "--failed"])).err).toContain(`no job of ${commit.slice(0, 12)} is known here`);
+    expect((await towerline(["run", "--detach", "--project", "web", "--set", "all"])).code).toBe(0);
+    await ends("ci/ok", 0, passed);
+    await ends("ci/m (1)", 0, passed);
+    await ends("ci/m (2)", 0, failed);
+    await ends("ci/all", 0, failed);
+    await settled(commit, 5);
+    const waited = await towerline(["wait"]);
+    expect(waited).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("`towerline rerun --failed` runs those that didn't pass again"),
+    });
+    expect(waited.out).toContain("never ran");
+    const { code, err } = await towerline(["rerun", "--failed"]);
+    expect([code, err]).toEqual([0, expect.stringContaining("the rest of ")]);
+    // Neither `ci/ok` nor `ci/m (1)`, which passed.
+    await ends("ci/m (2)", 1, passed);
+    await ends("ci/after", 0, passed);
+    await ends("ci/all", 1, passed);
+    await settled(commit, 9);
+    expect(
+      jobs()
+        .slice(5)
+        .map((j) => [j.name, j.state])
+        .sort(),
+    ).toEqual([
+      ["checks/x", "failed"],
+      ["ci/after", "passed"],
+      ["ci/all", "passed"],
+      ["ci/m (2)", "passed"],
+    ]);
+    const { out } = await towerline(["wait"]);
+    expect(out).toContain("checks/x");
+    expect(out).toEndWith("didn't pass: 1 of its 6 jobs didn't pass\n");
+  });
+
+  it("refuses what it can't run again, saying what to type instead", async () => {
+    const commit = committed({ ".towerline/towerline.yml": "jobs:\n  checks/x: { run: 'exit 1' }\n" });
+    const refused = async (job: Job, cwd?: string) => {
+      const { code, out, err } = await towerline(["rerun", job.id], cwd);
+      expect([code, out]).toEqual([1, ""]);
+      return err;
+    };
+    await towerline(["run", "--name", "a b", "--", "sh", "-c", "exit 2"]);
+    expect(await refused(jobs()[0] as Job)).toContain(
+      "again: it ran in a terminal, whose folder and environment aren't kept: run it there, with `towerline run --name 'a b' -- sh -c 'exit 2'`\n",
+    );
+    writeFileSync(join(repo, ".towerline/towerline.yml"), "jobs:\n  checks/x: { run: 'exit 3' }\n");
+    await towerline(["run", "--job", "checks/x"]);
+    expect(await refused(jobs()[1] as Job)).toContain(
+      "it ran changes of a working tree, which aren't kept: run it there, with `towerline run --job checks/x`\n",
+    );
+    // One of a Towerline from before this, and one of no commit.
+    const old = { project: "web", name: "x", command: ["false"], weight: 1, targets: ["local"] };
+    const add = async (more: object) => {
+      const res = await new AgentClient(paths(home).socket).request("POST", "/v1/jobs", { ...old, ...more });
+      await res.body?.cancel();
+      const job = jobs().at(-1) as Job;
+      await until(() => over(agent.queue.get(job.id) as Job));
+      return job;
+    };
+    expect(await refused(await add({ background: true, commit }))).toContain("a Towerline from before `rerun`");
+    expect(await refused(await add({ background: true, again: { folder: "" } }))).toContain("it was run for no commit");
+    // A commit no repository known here has, or of another remote, or a folder that isn't there any more.
+    const gone = await add({ background: true, commit: "a".repeat(40), again: { folder: "" } });
+    expect(await refused(gone)).toContain("no repository known here has aaaaaaaaaaaa (its folder is gone");
+    const other = await add({ background: true, commit, repo: "https://example.com/other.git", again: { folder: "" } });
+    expect(await refused(other)).toContain(`has ${commit.slice(0, 12)} of https://example.com/other.git`);
+    const moved = await add({ background: true, commit, repo: REMOTE, again: { folder: "sub/" } });
+    expect(await refused(moved)).toContain(`\`${repo}\` has no folder \`sub/\` now`);
+    // All of them at once: what can't be is said, and what can is run.
+    const { code, err } = await towerline(["rerun", "--failed", "--commit", commit]);
+    expect(code).toBe(1);
+    expect(err).toContain("can't run web › x");
+  });
+
+  it("says what an agent from before it, and one whose router has the jobs, can't say", async () => {
+    const commit = committed({ a: "" });
+    await agent.stop();
+    let answer = Response.json({ error: "no such endpoint" }, { status: 404 });
+    const fake = Bun.serve({ unix: paths(home).socket, fetch: () => answer });
+    const said = async () => {
+      const { code, err } = await towerline(["rerun", "--failed"]);
+      expect(code).toBe(1);
+      return err;
+    };
+    try {
+      expect(await said()).toContain("the agent is from before `rerun`: `towerline agent restart`");
+      answer = Response.json({ error: "no" }, { status: 500 });
+      expect(await said()).toContain("the agent answered 500");
+      answer = Response.json({ startedAt: 1, jobs: [], runs: [], fetching: false, router: "mac" });
+      expect(await said()).toContain(`run \`towerline rerun --failed --commit ${commit}\` on mac`);
+    } finally {
+      await fake.stop(true);
+    }
+  });
+
+  it("says how it is used, and why it can't look", async () => {
+    const usage = async (...args: string[]) => {
+      const { code, err } = await towerline(["rerun", ...args]);
+      expect(code).toBe(2);
+      return err;
+    };
+    expect(await usage()).toStartWith("towerline rerun: usage: towerline rerun <job>");
+    expect(await usage("a", "b")).toContain("usage: ");
+    expect(await usage("a", "--failed")).toContain("usage: ");
+    expect(await usage("a", "--on")).toContain("`--on` needs a value");
+    expect(await usage("a", "--nope")).toContain("unknown option `--nope`");
+    expect(await usage("a", "--commit=b")).toContain("`--commit` goes with `--failed`");
+    expect(await usage("--failed")).toContain("no repository with a commit is here");
+    expect(await towerline(["rerun", "j0"])).toMatchObject({ code: 1, err: "towerline: no job `j0`\n" });
+    // On a runner, one of its router's isn't known here.
+    writeFileSync(paths(home).router, JSON.stringify({ address: "https://mac:1", name: "phone", cert: "c", key: "k" }));
+    expect((await towerline(["rerun", "j0"])).err).toEndWith(
+      "this machine's router has queued jobs too: run it there for one of its own\n",
+    );
+    rmSync(paths(home).router);
+    committed({ a: "" });
+    await agent.stop();
+    expect(await towerline(["rerun", "--failed"])).toMatchObject({
+      code: 1,
+      err: "towerline rerun: no agent runs, or it doesn't answer: what ran for the commit isn't known\n",
+    });
+  });
+});
+
+describe("a run of several jobs, of some entries, or with what passed", () => {
+  it("is refused when it isn't one, and fails when its matrix has no such entry", async () => {
+    const step = 'runs-on: ubuntu-latest, steps: [{ run: "true" }]';
+    const yml = `on: push\njobs:\n  m: { strategy: { matrix: { n: [1, 2] } }, ${step} }\n  a: { ${step} }\n`;
+    const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": "" });
+    const usage = async (...args: string[]) => {
+      const { code, err } = await towerline(["run", ...args]);
+      expect(code).toBe(2);
+      return err;
+    };
+    const entry = "`--entry` is one of a `--job`'s matrix, by its name in `towerline ls`: `ci/test (1)`";
+    expect(await usage("--job", "ci/a", "--entry", "ci/m (1)")).toContain(entry);
+    expect(await usage("--entry", "ci/m (1)", "--", "true")).toContain(entry);
+    expect(await usage("--reuse", "--", "true")).toContain("`--reuse` is for a job of the project's");
+    expect(await usage("--reuse", "--job", "ci/a")).toContain(
+      "`--reuse` is for a run of a commit: give it `--detach` too",
+    );
+    // In the foreground too, each job once.
+    const both = ["--job", "ci/a", "--job", "ci/m", "--job", "ci/a", "--entry", "ci/m (2)"];
+    expect((await towerline(["run", ...both])).code).toBe(0);
+    expect(jobs().map((j) => j.name)).toEqual(["ci/a", "ci/m (2)"]);
+    const none = await towerline(["run", "--job", "ci/m", "--entry", "ci/m (3)"]);
+    expect(none).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("ci/m: can't run: its matrix has no `ci/m (3)`"),
+    });
+    // What a run of some entries did says nothing of the job as a whole: neither that it passed, nor that it didn't.
+    const res = await new AgentClient(paths(home).socket).request("GET", `/v1/commits/${commit}?results=1`);
+    expect(
+      ((await res.json()) as CommitHere).runs.map(({ planned, left, results }) => [planned, left, results]),
+    ).toEqual([
+      [["ci/a", "ci/m (2)"], [], { "ci/a": { result: "success", outputs: {} } }],
+      [["ci/m (3)"], ["ci/m (3)"], {}],
+    ]);
+  });
+});

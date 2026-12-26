@@ -1,7 +1,16 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
 import type { Given } from "./coming.ts";
 import type { Unopened } from "./folders.ts";
-import { type Again, type Job, type JobRequest, type JobState, lockList, locksByTarget, type Steps, type Usage } from "./model.ts";
+import {
+  type Again,
+  type Job,
+  type JobRequest,
+  type JobState,
+  lockList,
+  locksByTarget,
+  type Steps,
+  type Usage,
+} from "./model.ts";
 import type { NetworkStatus } from "./network.ts";
 import type { Role } from "./role.ts";
 import { isContainer, type KnownTarget } from "./routing.ts";
@@ -84,7 +93,7 @@ export interface CommitHere {
   runs: RunHere[];
   /** Whether a runner pushed it here, and it is on its way from its remote: its run comes. */
   fetching: boolean;
-  /** The router that took its push from here: its jobs are there. */
+  /** The router its jobs are at: one that took its push from here, or gave this machine one of them. */
   router: string | null;
 }
 
