@@ -285,7 +285,8 @@ it can't leave everything as it is:
   which can't write).
 - An agent that can't use its logs folder (a file, a link, another user's) serves all the same, without logs, and
   says why in its `agent.log`; a run asking for one then says it got none.
-- Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped).
+- Logs are new files (0600, never a link or one that was there), 50 MB at most each (the log says where it stopped; one
+  from a box keeps its end instead, › Instabox's boxes).
   They are kept for 7 days, however many, and take 1 GB in all at most (TOW-62: the newest 100 were a few hours' on a busy
   machine, so a failed job's was gone before anyone looked). When a job that keeps one starts, and when the agent starts,
   older ones are removed, then, past 1 GB, the oldest of jobs that passed or were canceled, and only then of those that
@@ -1004,6 +1005,26 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   pause for idleness); when it is, it reads the log, brings the files the job keeps (› The files a job keeps), deletes
   the box and says how the steps ended. A box gone, or a script that stopped without saying so (the box stopped), is
   `lost`. Canceling stops the script, which says how it ended.
+- **What a box says is never taken on trust** (TOW-86): it runs anyone's commit as its own administrator, so the limits
+  its script keeps can be taken away there, and the agent keeps its own.
+  - **Its log**: of one over 50 MB the end is kept, as the result is on its last line, after a line that says so. The box
+    cuts it once the job ended, and only that comes. The copy is watched here all the same, as the job's files are
+    (`src/boxfiles.ts`): over twice that, or 5 minutes, it is stopped, and the job fails, saying so (what was its result
+    isn't known). There is one copy at a time for a job, and nothing is left of it. A copy that fails, as when the
+    network does, is begun again at the next ask, until the job's time below is over, and for 5 minutes at least: this
+    machine may have slept until long after the job ended, and have no network yet.
+  - **Its time**: a box that still says "running" 155 minutes after the queue gave the job its place is deleted, and the
+    job fails, whatever its log says: 120 minutes for its run, and 35 for its push (waited for up to 10), its box, its
+    commit's way there and Towerline's install. It counts from the job's start in the database. An agent that starts
+    again doesn't wait for it: it deletes the boxes of the jobs from before.
+  - **A cancel**: a box that still says "running" 5 minutes after it (what GitHub gives a job to stop) is deleted, and
+    the job is canceled.
+  - A box that its provider says runs, and that says nothing or something else of its job, is given up at the same times.
+    While the provider can't be asked (no network), nothing is decided.
+  - **What the provider's CLI says** is read up to 8 MB, and a CLI that says more is stopped: some of its answers have what
+    the box printed.
+  - The log of a job given up is brought first, with a last line that says why. Once a job ended, its files have their
+    own limits, and no box is kept past them.
 - **Tools are the box's own** for now: its log says which a job's setup steps asked for and which version the box
   has (Node 22, Bun, Python 3, Go and more); installing those asked for is to come.
 - **As many boxes at once as its plan runs** (`maxMachines` in `instabox usage`, asked as the target is checked: one on
@@ -1036,7 +1057,8 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
 - **A box lives only as long as it is kept**: it is made with a 10-minute lifetime (`--ttl`), which the agent gives it
   again every minute while it asks after the job (`extend`, `Boxes.keep`). An agent that stops or crashes leaves its
   box at most 10 minutes; then Boat erases it. So there is no delete time to cover the longest run: a run is at most
-  120 minutes, as everywhere, by the script's watchdog.
+  120 minutes, as everywhere, by the script's watchdog, and a box whose job took that away is kept no more than any
+  other (› What a box says is never taken on trust, above).
 - **As many boxes at once as its plan runs** (`currentLimits.activeSandboxes` in `boat limits`: two on the trial).
   Boat also limits how many boxes start a minute, an hour and a day; a start past one fails.
 

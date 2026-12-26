@@ -10,8 +10,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { type Boxes, boxName, type Commits, JOB_TAG, mirrorCommits, NoBox } from "../src/boxes.ts";
+import { dirname, join } from "node:path";
+import {
+  type Boxes,
+  boxName,
+  type Commits,
+  cutScript,
+  JOB_TAG,
+  mirrorCommits,
+  NoBox,
+  statusScript,
+} from "../src/boxes.ts";
 import { gitWith } from "../src/checkout.ts";
 import {
   BOX_DIR,
@@ -403,7 +412,8 @@ function fakeBoxes() {
       for (const f of readdirSync(folder)) b.files[f] = readFileSync(join(folder, f), "utf8");
     },
     async run(box, script) {
-      asked.push(`run ${box} ${script.includes("kill -TERM") ? "cancel" : "status"}`);
+      const what = script.includes("kill -TERM") ? "cancel" : script.includes("> seen") ? "status" : "cut";
+      asked.push(`run ${box} ${what}`);
       failing("run");
       const b = boxes.get(box);
       if (b === undefined) throw new NoBox(box);
@@ -451,8 +461,10 @@ function target(more: Partial<ConstructorParameters<typeof InstaboxTarget>[0]> =
     commits,
     version: "1.2.3",
     now: () => now,
+    // Its time goes on at once; what is on its way meanwhile comes.
     sleep: async (ms) => {
       now += ms;
+      await Bun.sleep(1);
     },
     ...more,
   });
@@ -460,6 +472,9 @@ function target(more: Partial<ConstructorParameters<typeof InstaboxTarget>[0]> =
     instabox,
     ...fake,
     bundled,
+    later: (ms: number) => {
+      now += ms;
+    },
     setPushed: (p: boolean) => {
       pushed = p;
     },
@@ -778,19 +793,20 @@ describe("the Instabox target", () => {
     it("aren't asked for by an ask that comes back once the job ended", async () => {
       const { instabox, api, asked, started } = await ended(async () => true, "success");
       const slow = Promise.withResolvers<void>();
-      const pull = api.pull;
-      let logs = 0;
-      api.pull = async (box, file, to, signal) => {
-        if (file.endsWith("/log") && ++logs === 1) await slow.promise;
-        return pull(box, file, to, signal);
+      const run = api.run;
+      let asks = 0;
+      api.run = async (box, script) => {
+        const said = await run(box, script);
+        if (++asks === 1) await slow.promise;
+        return said;
       };
       const first = instabox.status(started);
-      while (logs === 0) await Bun.sleep(1);
       expect(await instabox.status(started)).toMatchObject({ state: "passed" });
       instabox.kept(started);
       slow.resolve();
       await first;
       expect(packs(asked)).toHaveLength(1);
+      expect(asked.filter((a) => a.endsWith("/log"))).toHaveLength(1);
       expect(instabox.files(started)).toBeUndefined();
       expect(readdirSync(join(dir, "files"))).toEqual([]);
     });
@@ -813,6 +829,228 @@ describe("the Instabox target", () => {
       expect(signals.map((s) => s.aborted)).toEqual([true, true]);
       expect(existsSync(join(dir, "files", "j1.pack"))).toBe(false);
     });
+  });
+
+  describe("limits what a box sends and how long it stays", () => {
+    /** A job that runs on a box whose log is copied by `pull`; 1,000 bytes of it are kept. */
+    async function running(
+      pull?: (to: string, signal: AbortSignal) => Promise<boolean>,
+      more: Partial<ConstructorParameters<typeof InstaboxTarget>[0]> = {},
+    ) {
+      const made = target({ logMost: 1_000, ...more });
+      const paths: string[] = [];
+      const log = made.api.pull;
+      made.api.pull = async (box, file, to, signal) => {
+        paths.push(to);
+        if (pull === undefined) return log.call(made.api, box, file, to);
+        made.asked.push(`pull ${box} ${file}`);
+        return pull(to, signal as AbortSignal);
+      };
+      const started = job({ remote: { id: "m_1" } });
+      await made.instabox.start(started);
+      made.asked.length = 0;
+      const box = made.boxes.get("m_1") as { state: string; log?: string };
+      /** Nothing of the logs it brought is left here. */
+      const left = () => paths.filter((path) => existsSync(dirname(path)));
+      return { ...made, started, box, left };
+    }
+    const passed = line({ exitCode: 0, result: "success", outputs: {} });
+    /** Asks after a job until it ended. */
+    const end = async (instabox: InstaboxTarget, started: Job) => {
+      for (;;) {
+        const status = await instabox.status(started);
+        if (status.state !== "running") return status;
+        await Bun.sleep(1);
+      }
+    };
+
+    it("keeps the end of a log that is too long, saying so, and ends the job as its result says", async () => {
+      const { instabox, box, started, left } = await running();
+      box.state = "done";
+      box.log = `the start\n${"x".repeat(1_500)}\nthe end\n${passed}`;
+      expect(await instabox.status(started)).toMatchObject({ state: "passed", exitCode: 0 });
+      const log = (await instabox.logs(started)) as string;
+      expect(log).toStartWith("towerline: the start of the log is cut: its last 0 MB are kept\nxxx");
+      expect(log).toEndWith(`x\nthe end\n${passed}`);
+      expect(Buffer.byteLength(log)).toBeLessThanOrEqual(1_000);
+      expect(left()).toEqual([]);
+    });
+
+    it("stops a log that comes without end, and fails its job, leaving nothing", async () => {
+      let signal: AbortSignal | undefined;
+      const { instabox, boxes, box, started, left } = await running(
+        (to, its) => {
+          signal = its;
+          writeFileSync(to, `${passed}${"x".repeat(3_000)}`);
+          return new Promise(() => {});
+        },
+        { sleep: () => Bun.sleep(1) },
+      );
+      box.state = "done";
+      expect(await end(instabox, started)).toEqual({ state: "failed", exitCode: null });
+      expect(signal?.aborted).toBe(true);
+      expect(await instabox.logs(started)).toBe(
+        "towerline: its log couldn't be brought from its box: more came than a log may be\n",
+      );
+      expect([boxes.size, left()]).toEqual([0, []]);
+      // Nor one that takes too long.
+      const slow = await running(() => new Promise(() => {}), { sleep: () => Bun.sleep(1), copyMs: 20 });
+      slow.box.state = "done";
+      expect(await end(slow.instabox, slow.started)).toEqual({ state: "failed", exitCode: null });
+      expect(await slow.instabox.logs(slow.started)).toContain("minutes to come from its box");
+      expect([slow.boxes.size, slow.left()]).toEqual([0, []]);
+      // Nor what isn't a file.
+      const folder = await running(async (to) => {
+        mkdirSync(to);
+        return true;
+      });
+      folder.box.state = "done";
+      expect(await folder.instabox.status(folder.started)).toEqual({ state: "failed", exitCode: null });
+      expect(await folder.instabox.logs(folder.started)).toContain("it isn't a file");
+    });
+
+    it("brings a log once however often its job is asked after, its box kept meanwhile", async () => {
+      const come = Promise.withResolvers<void>();
+      const { instabox, api, asked, box, started } = await running(async (to) => {
+        await come.promise;
+        writeFileSync(to, passed);
+        return true;
+      });
+      const kept: string[] = [];
+      api.keep = async (id) => void kept.push(id);
+      box.state = "done";
+      const both = [instabox.status(started), instabox.status(started)];
+      expect(await Promise.all(both)).toEqual([{ state: "running" }, { state: "running" }]);
+      expect(await instabox.status(started)).toEqual({ state: "running" });
+      expect(kept.length).toBeGreaterThan(0);
+      come.resolve();
+      expect(await Promise.all([instabox.status(started), instabox.status(started)])).toContainEqual({
+        state: "passed",
+        exitCode: 0,
+        result: { result: "success", outputs: {} },
+      });
+      expect(asked.filter((a) => a.startsWith("pull"))).toHaveLength(1);
+      // One no one follows any more is let go of.
+      const left = await running(() => new Promise(() => {}));
+      left.box.state = "done";
+      expect(await left.instabox.status(left.started)).toEqual({ state: "running" });
+      await left.instabox.abandon(left.started);
+      expect([left.boxes.size, left.left()]).toEqual([0, []]);
+    });
+
+    it("asks again for a log its CLI couldn't bring, while the job has time left", async () => {
+      const { instabox, boxes, box, started, fail } = await running();
+      box.state = "done";
+      box.log = passed;
+      fail.pull = new Error("`instabox pull` failed: cut");
+      await expect(instabox.status(started)).rejects.toThrow("failed: cut");
+      expect(boxes.size).toBe(1);
+      delete fail.pull;
+      expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+      const never = await running();
+      never.box.state = "done";
+      never.fail.pull = new Error("`instabox pull` failed: cut");
+      // This machine slept until long after the job's limit: its log is asked for again all the same, for 5 minutes.
+      never.later(155 * 60_000);
+      for (const minutes of [0, 4]) {
+        never.later(minutes * 60_000);
+        await expect(never.instabox.status(never.started)).rejects.toThrow("`instabox pull` failed: cut");
+      }
+      expect(never.boxes.size).toBe(1);
+      never.later(60_000);
+      expect(await never.instabox.status(never.started)).toEqual({ state: "failed", exitCode: null });
+      expect(await never.instabox.logs(never.started)).toContain("couldn't be brought from its box: `instabox pull`");
+      expect(never.boxes.size).toBe(0);
+    });
+
+    it("deletes a box that says its job runs past its limit, and fails the job, whatever its log says", async () => {
+      const { instabox, boxes, box, asked, started, later } = await running();
+      box.log = `so far\n${passed}so on`;
+      // Its 120 minutes, after all that may come before them.
+      later(154 * 60_000);
+      expect(await instabox.status(started)).toEqual({ state: "running" });
+      later(60_000);
+      expect(await instabox.status(started)).toEqual({ state: "failed", exitCode: null });
+      expect(asked.slice(-4)).toEqual(["run m_1 status", "run m_1 cut", `pull m_1 ${BOX_DIR}/log`, "remove m_1"]);
+      expect(await instabox.logs(started)).toBe(
+        `${box.log}\ntowerline: it ran still 155 minutes after it began, past its limit: its box is deleted\n`,
+      );
+      expect(boxes.size).toBe(0);
+      // One that ended by itself, however late it is asked after, ends as it says.
+      const full = await running();
+      full.box.state = "done";
+      full.box.log = passed;
+      full.later(200 * 60_000);
+      expect(await full.instabox.status(full.started)).toMatchObject({ state: "passed" });
+    });
+
+    it("deletes a box that goes on five minutes after a cancel, and its job is canceled", async () => {
+      const { instabox, boxes, box, started, later } = await running();
+      await instabox.cancel(started);
+      box.state = "running";
+      later(4 * 60_000);
+      expect(await instabox.status(started)).toEqual({ state: "running" });
+      // Asked to again: its time began with the first.
+      await instabox.cancel(started);
+      box.state = "running";
+      later(60_000);
+      expect(await instabox.status(started)).toEqual({ state: "canceled", exitCode: null });
+      expect(await instabox.logs(started)).toBe(
+        "towerline: it ran still 5 minutes after it was canceled: its box is deleted\n",
+      );
+      expect(boxes.size).toBe(0);
+    });
+  });
+
+  it("gives up a job whose box runs and says nothing of it, but not while its provider can't be asked", async () => {
+    const { instabox, boxes, fail, later } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    await instabox.cancel(started);
+    // No network: neither the box nor its state can be asked.
+    later(6 * 60_000);
+    fail.run = new Error("host unavailable");
+    fail.info = new Error("no network");
+    await expect(instabox.status(started)).rejects.toThrow("host unavailable");
+    delete fail.info;
+    expect(await instabox.status(started)).toEqual({ state: "canceled", exitCode: null });
+    expect(boxes.size).toBe(0);
+    expect(await instabox.logs(started)).toContain("5 minutes after it was canceled: its box is deleted");
+    // Nor one that answers something else, past its limit; before it, it is asked again.
+    const odd = target();
+    await odd.instabox.start(started);
+    (odd.boxes.get("m_1") as { state: string }).state = "something else";
+    odd.later(154 * 60_000);
+    await expect(odd.instabox.status(started)).rejects.toThrow("its box didn't say how it is");
+    odd.later(60_000);
+    expect(await odd.instabox.status(started)).toEqual({ state: "failed", exitCode: null });
+    expect(odd.boxes.size).toBe(0);
+  });
+
+  it("keeps the end and the log it has when an earlier ask answers late", async () => {
+    const { instabox, api, boxes, asked, fail } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    const box = boxes.get("m_1") as { state: string; log?: string };
+    box.state = "done";
+    box.log = line({ exitCode: 0, result: "success", outputs: {} });
+    const late = Promise.withResolvers<void>();
+    const run = api.run;
+    let asks = 0;
+    api.run = async (id, script) => {
+      const said = await run(id, script);
+      if (++asks === 1) await late.promise;
+      return said;
+    };
+    const first = instabox.status(started);
+    // The other ask has the end, and its box can't be deleted yet.
+    fail.remove = new Error("try later");
+    await expect(instabox.status(started)).rejects.toThrow("try later");
+    delete fail.remove;
+    late.resolve();
+    expect(await first).toMatchObject({ state: "passed" });
+    expect(await instabox.logs(started)).toBe(box.log);
+    expect(asked.filter((a) => a.startsWith("pull"))).toHaveLength(1);
   });
 
   it("cancels a job by stopping its script, which then says how it ended", async () => {
@@ -1024,6 +1262,30 @@ echo $(( $(/bin/date +%s) + $(cat "${join(dir, "later")}" 2>/dev/null || echo 0)
     // Whether its steps packed files is said with it.
     writeFileSync(join(base, "files.pack"), "");
     expect(sh(here(STATUS_SCRIPT))).toBe("done files");
+  });
+
+  it("leaves the end of a long log once it ended, or is given up, and one that is short or goes on as it is", () => {
+    const text = `the start\n${"x".repeat(3_000)}\nthe end\n`;
+    const status = statusScript(base, 1_000);
+    writeFileSync(join(base, "log"), text);
+    expect(sh(status)).toBe("running");
+    expect(log()).toBe(text);
+    sh(cutScript(base, 1_000));
+    const cut = log();
+    expect(cut).toBe(`towerline: the start of the log is cut: its last 0 MB are kept\n${text.slice(-744)}`);
+    // Asked again, it is left as it is.
+    writeFileSync(join(base, "done"), "");
+    expect(sh(status)).toBe("done");
+    expect(log()).toBe(cut);
+    writeFileSync(join(base, "log"), text);
+    writeFileSync(join(base, "files.pack"), "");
+    expect(sh(status)).toBe("done files");
+    expect(log()).toBe(cut);
+    rmSync(join(base, "log"));
+    expect(sh(status)).toBe("done files");
+    expect(readdirSync(base).filter((name) => name.startsWith("log"))).toEqual([]);
+    rmSync(base, { recursive: true });
+    expect(sh(cutScript(base, 1_000))).toBe("");
   });
 
   it("says the steps' exit code, and null when they never ran", async () => {

@@ -8,6 +8,12 @@ import type { Status } from "./model.ts";
 /** The line's start. */
 export const RESULT_PREFIX = "towerline-result: ";
 
+/** How far before the prefix its line starts, at most: after a byte-order mark and a timestamp. */
+const LINE_START = 40;
+
+/** How many places that have the prefix are looked at, from the log's end: the line is among its last. */
+const MOST_TRIES = 1_000;
+
 /** The contract's version: a target reads the lines of this version only. */
 export const RESULT_VERSION = 1;
 
@@ -54,16 +60,17 @@ export function isStepsResult(value: unknown): value is StepsResult {
  * that printed it.
  */
 export function resultIn(log: string): RemoteEnd | undefined {
-  const lines = log.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = (lines[i] as string)
-      .replace(/^﻿/, "")
-      .replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, "")
-      .trimEnd();
-    if (!line.startsWith(RESULT_PREFIX)) continue;
+  // Looked for from the end, without making a line of each: a box's log is anyone's, and may be millions of them.
+  let at = log.length;
+  for (let tries = 0; tries < MOST_TRIES && at > 0; tries++) {
+    at = log.lastIndexOf(RESULT_PREFIX, at - 1);
+    if (at < 0) return undefined;
+    const before = log.slice(Math.max(0, at - LINE_START), at);
+    if (!/^﻿?(\d{4}-\d\d-\d\dT[\d:.]+Z )?$/.test(before.slice(before.lastIndexOf("\n") + 1))) continue;
+    const end = log.indexOf("\n", at);
     let said: unknown;
     try {
-      said = JSON.parse(line.slice(RESULT_PREFIX.length));
+      said = JSON.parse(log.slice(at + RESULT_PREFIX.length, end < 0 ? undefined : end));
     } catch {
       continue;
     }

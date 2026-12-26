@@ -3,6 +3,7 @@ import {
   type Boxes,
   BoxTarget,
   type BoxTargetOptions,
+  CLI_MOST,
   cancelScript,
   JOB_TAG,
   jobScript,
@@ -172,12 +173,13 @@ export function instaboxTarget({
   files: string;
   key: ProviderKey;
 }): InstaboxTarget {
-  const exec = execWith(instaboxPath(env), CLI_MS, {
+  const more = {
     INSTABOX_NO_UPDATE_CHECK: "1",
     INSTABOX_QUIET: "1",
     // The CLI's own variable for a key, which comes before its sign-in.
     ...(key.value === undefined ? {} : { INSTABOX_API_KEY: key.value }),
-  });
+  };
+  const exec = execWith(instaboxPath(env), CLI_MS, more, CLI_MOST);
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
   const [boxes, commits] = [instaboxCli(exec, key), mirrorCommits(mirrors, git)];
   return new InstaboxTarget({ boxes, commits, version, files, key });
