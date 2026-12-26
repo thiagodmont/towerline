@@ -545,6 +545,13 @@ header nav a[aria-current] {
   padding: 10px 0 0 32px;
 }
 
+/* Without a meter, its names take that room too. */
+@media (min-width: 1101px) {
+  .branch li:not(:has(> .meter)) > :first-child {
+    grid-column: 1 / 3;
+  }
+}
+
 .branch .time {
   grid-column: 3;
   font-size: 14px;
@@ -559,6 +566,77 @@ header nav a[aria-current] {
 .push-row span > a + *,
 .wait .sub > a + * {
   margin-left: 4px;
+}
+
+/* A job to come: a station that isn't on the line yet. */
+.branch .come {
+  color: var(--quiet);
+}
+
+.branch .come .job {
+  font-weight: 600;
+}
+
+.next {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin: 0 8px -2px -2px;
+  border: 2px dashed var(--quiet);
+  border-radius: 50%;
+}
+
+.more {
+  padding: 2px 0;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  color: var(--ink);
+  background: none;
+  cursor: pointer;
+}
+
+.branch .rest {
+  display: block;
+  padding: 0;
+}
+
+.branch .rest[hidden] {
+  display: none;
+}
+
+.branch .rest ul {
+  border: 0;
+}
+
+/* What the router runs of this machine's: below the line, as it isn't on it. */
+.there {
+  margin-bottom: 40px;
+}
+
+.there h2 span {
+  margin-left: 8px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--quiet);
+  letter-spacing: 0;
+}
+
+.there .branch {
+  padding: 0;
+}
+
+.there .branch ul {
+  margin-top: 10px;
+}
+
+.there .branch li {
+  padding-left: 0;
+}
+
+.ended {
+  margin-top: 12px;
 }
 
 svg.meter {
@@ -770,6 +848,47 @@ main.run #view {
   gap: 4px 24px;
   align-items: baseline;
   margin: 10px 0 28px;
+}
+
+/* Running a job again, from its page. */
+.again {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  margin: 14px 0 16px;
+}
+
+.again .quiet {
+  flex: 1 1 220px;
+  max-width: 60ch;
+}
+
+.again a {
+  text-decoration: underline;
+}
+
+.again .refused {
+  color: var(--fail-text);
+}
+
+.again button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--paper);
+  background: var(--ink);
+  cursor: pointer;
+}
+
+.again button:disabled,
+.again button[aria-disabled="true"] {
+  color: var(--quiet);
+  background: var(--rule);
+  cursor: default;
 }
 
 .trip {

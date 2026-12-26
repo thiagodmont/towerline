@@ -27,7 +27,7 @@ import {
   ownName,
   parseAbout,
 } from "../src/machines.ts";
-import { Network, networkText } from "../src/network.ts";
+import { Network, networkText, type PushedThere } from "../src/network.ts";
 import { machinesPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { MACHINE_NAME } from "../src/routing.ts";
@@ -794,6 +794,23 @@ describe("a router with two addresses", () => {
     } finally {
       await network.stop();
     }
+  });
+
+  it("keeps no page waiting for its router: it gives what that one said last", async () => {
+    const network = new Network({ paths: paths(home("mac")), name: "mac", about: () => about, say: () => {} } as never);
+    const said = (router: string): PushedThere => ({ router, waiting: [], jobs: [], toCome: [] });
+    let answer = (_: PushedThere) => {};
+    network.pushedThere = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    // Nothing yet, then what came after that page was made.
+    expect(await network.pushedLately(1)).toBeUndefined();
+    answer(said("first"));
+    expect(await network.pushedLately(1)).toEqual(said("first"));
+    const now = network.pushedLately(60_000);
+    answer(said("second"));
+    expect(await now).toEqual(said("second"));
   });
 
   it("says that Tailscale runs when it doesn't listen there", async () => {

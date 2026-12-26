@@ -1,6 +1,6 @@
 ---
 title: Menu bar and dashboard
-description: See what runs and waits from the terminal, the macOS menu bar or a local dashboard in your browser, then open a job's log or cancel it in one step.
+description: See what runs and waits from the terminal, the macOS menu bar or a local dashboard in your browser, then open a job's log, cancel it or run it again.
 ---
 
 Towerline shows the queue in three places: `towerline ls` in the terminal, an icon in the macOS menu bar, and a dashboard in your browser that the agent serves on your machine. This page shows what each one shows and how to use it.
@@ -33,12 +33,12 @@ Each target has its slots in use, its running jobs (for how long, about how long
 towerline menu
 ```
 
-On macOS 13 or later, this puts Towerline's icon in the menu bar. The icon is a stack, with how many jobs run, then how many wait (`2·3`). It shows a warning sign when `towerline ls` fails.
+On macOS 13 or later, this puts Towerline's icon in the menu bar. The icon is a stack, with how many jobs run, then how many wait (`2·3`). It shows a warning sign when `towerline ls` fails, and `?` in place of the numbers when an agent is there but doesn't answer.
 
 The menu lists each target with its jobs, then the jobs that ended lately. For the queue above it shows, for example:
 
 ```text
-Towerline 0.30.0
+Towerline 0.31.0
 ---
 local: 1 of 2 slots in use
 web › e2e
@@ -53,11 +53,13 @@ cli › test
     waiting for 20 s, starts in about 2 min, 2nd in line, for the lock port:8787, held by web › e2e
     (no log)
     Cancel
+To come: web › deploy, after e2e
 ---
 Lately
 web › e2e
     failed (exit 1) 1 h ago, ran 5 min 0 s
     Open its log
+    Run again on Local
 api › unit
     replaced 1 h ago
     (no log)
@@ -69,8 +71,16 @@ Quit Towerline's menu bar icon
 
 - **Open its log** opens the job's log in your text editor, for a job that keeps one.
 - **Cancel** runs `towerline cancel`. For a running job it asks first, with Don't cancel as the default.
+- **To come** are the jobs a run will queue once those they need end, the first three of each target by name. They aren't in the icon's numbers. Since 0.31.0.
 - **Lately** lists the last 5 jobs that ended, with how they ended and their logs.
+- **Run again** runs a job that didn't pass once more, for the same commit ([below](#run-a-job-again)). Since 0.31.0.
 - **Open dashboard** opens the dashboard while an agent runs.
+
+Since 0.31.0, the menu also says:
+
+- **What you pushed from here**, on a machine that [pushes to a router](/docs/targets/machine#push-from-another-machine): those jobs under the router's name, each with its log and a cancel. The icon's numbers are of this machine's own jobs.
+- **That the agent doesn't answer**, and for how long, with `towerline agent status` to copy: jobs may be running all the same.
+- **A folder that macOS doesn't let Towerline open**, by its projects, whose branches aren't watched meanwhile. One line opens the system's settings where you allow it.
 
 The icon only draws what `towerline ls --json` says. It asks again when Towerline's state changes, when you open the menu, and every 15 s. It never starts an agent: with none, it says so and waits.
 
@@ -97,7 +107,7 @@ This asks the agent for the dashboard, prints its address, and opens it in your 
 
 ### Its pages
 
-- **Runs**: what runs and waits now, as a line. Waiting jobs are its stations, in their order, with what each one waits for and about when it starts. Each target in use is a branch in its own color, with how far each job is of its usual time. All [your machines](/docs/targets/machine) are one branch, Local, with the slots of each. Below it are the jobs that ended, grouped by push.
+- **Runs**: what runs and waits now, as a line. Waiting jobs are its stations, in their order, with what each one waits for and about when it starts. Each target in use is a branch in its own color, with how far each job is of its usual time. All [your machines](/docs/targets/machine) are one branch, Local, with the slots of each. Since 0.31.0, the jobs still to come are at the end of each branch, and what this machine [pushed to its router](/docs/targets/machine#push-from-another-machine) is below the line. The jobs that ended come last, grouped by push.
 - **A run**: when it was queued, started and ended, how long it waited and ran next to its usual time, its log, followed while it runs, its fields as `towerline status` shows them, and what ran on its target while it waited.
 - **Queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), with lanes for each of your machines under Local, each job on as many lanes as its weight takes (one of weight 0 on a lane beside this machine's slots, and on one lane anywhere else), colored by project and marked in red when it failed. Below them, how many jobs waited at once. Point at a job, or move to it with Tab, to read what it is.
 - **Performance**: each project's time, then each job's runs, failures, times and trend, the longest total first. Jobs with fewer than 5 passed runs are listed apart: too few to compare.
@@ -110,6 +120,12 @@ A push shows how its jobs went in one row. Runs of uncommitted changes have a ro
 The pages ask the agent again every 3 s while the tab is visible, and keep what you opened, selected or are typing. The header says when they were last updated. If the agent stops answering, a banner says since when: run `towerline dashboard` to open it again.
 
 The dashboard follows your system's light or dark mode, and works on a narrow window too.
+
+### Run a job again
+
+Since 0.31.0, the page of a job that failed, was canceled or was lost has a button, **Run again on Local** for instance, and so has the job's menu in the menu bar. It does what [`towerline rerun`](/docs/reference/cli#rerun) does: the same job for the same commit, in the background, where its project's settings send it. The jobs it needs that passed aren't run again. The page then says how the new run goes, with a link to it.
+
+A command you gave `towerline run --detach` yourself needs your terminal's environment, which neither has: the page shows the command to type instead.
 
 ### Find a run
 
@@ -127,7 +143,7 @@ State (with how many runs each has) and stretch (24 hours, 7 or 30 days) apply t
 - The agent serves the dashboard on `127.0.0.1` only, on a free port, from the first time it is asked until it stops.
 - It needs a key: 32 random bytes, new each time the agent starts, kept in its memory only. The address `towerline dashboard` prints carries it after `#`, which a browser never sends to a server. The page sends it in a header.
 - The browser is opened with a ticket instead of the key, good once and for a minute, which the page trades for the key. A ticket used twice means someone else had it: the key is replaced, and open pages need to be opened again.
-- The dashboard starts, ends and cancels nothing. It only reads, except for this machine's settings, which it changes with its key and only from its own page. It never shows or keeps a provider's key, only the name of its variable.
+- The dashboard cancels nothing, and runs no command of anyone's. It only reads, except for three things it does with its key and only from its own page: it changes this machine's settings and [its machines](/docs/targets/machine), and runs again a job that ran here before, for the same commit. It never shows or keeps a provider's key, only the name of its variable.
 
 ## Next
 

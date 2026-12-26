@@ -8,8 +8,11 @@ import {
   escape,
   html,
   type JobTimes,
+  noPushedPage,
   noRunPage,
+  type PushedView,
   performancePage,
+  pushedPage,
   queuePage,
   type RunsFilter,
   type RunsView,
@@ -22,9 +25,22 @@ import {
   ticks,
   trip,
 } from "../src/pages.ts";
+import type { PushedList } from "../src/pushed.ts";
+import { asJob } from "../src/pushed.ts";
 import { type Signal, type SignalsView, signalsView } from "../src/signals.ts";
 import { lsView, statusView } from "../src/views.ts";
-import { history, historyAt, info, jobs, passed, signalJobs, signalsAt } from "./fixtures/jobs.ts";
+import {
+  cloudInfo,
+  history,
+  historyAt,
+  info,
+  jobs,
+  lsAt,
+  passed,
+  pushed,
+  signalJobs,
+  signalsAt,
+} from "./fixtures/jobs.ts";
 
 const WEEK = 7 * 24 * 3600_000;
 const H = 3600_000;
@@ -123,6 +139,77 @@ describe("the runs page", () => {
     expect(shown({ ls: lsView(info, [running], {}, historyAt) })).toContain(
       '<div class="now none-wait"><div class="line">',
     );
+  });
+
+  it("shows the jobs to come at the end of their target, the first three by name", () => {
+    /** So many jobs of a run to come on Instabox, each after `ci/build`. */
+    const toCome = (n: number) => {
+      const names = Array.from({ length: n }, (_, i) => `ci/e2e (${i + 1}/${n})`);
+      const its = names.map((name) => ({ name, targets: ["instabox"], after: [{ name: "ci/build", jobs: [] }] }));
+      return shown({ ls: lsView(cloudInfo, [], { coming: [{ project: "web", commit: "c", jobs: its }] }, historyAt) });
+    };
+    const three = toCome(3);
+    expect(three).toContain('<div class="branch t-instabox"><h3>Instabox<span>0 of 1 in use</span></h3>');
+    expect(three).toContain(
+      '<li class="come"><div><span class="next"></span><span class="job">web › ci/e2e (1/3)</span>',
+    );
+    expect(three.match(/to come, after ci\/build/g)).toHaveLength(3);
+    // Nothing waits: they hold no place in the line.
+    expect(three).toContain('<div class="now none-wait">');
+    expect(three).not.toContain("<button");
+    // The rest are behind a button that says how many.
+    const ten = toCome(10);
+    const [before, after] = ten.split("<button") as [string, string];
+    expect(before.match(/class="job">web › ci/g)).toHaveLength(3);
+    expect(after).toContain('aria-expanded="false" aria-controls="come-instabox">7 more to come</button>');
+    expect(after).toContain('<li class="rest" id="come-instabox" hidden>');
+    expect(after.match(/class="job">web › ci/g)).toHaveLength(7);
+  });
+
+  it("shows what was pushed from here apart, with how each goes on its router", () => {
+    const { waiting, jobs: there, toCome } = pushed as PushedList & { router: string };
+    const its = (more: Partial<PushedView> = {}) => {
+      const to = toCome.map((job) => ({ ...job, branch: null, pr: null }));
+      const view = { router: "studio", why: null, waiting, jobs: there, toCome: to, ...more };
+      const page = runsPage(
+        {
+          ...{ ls: lsView(info, [], {}, lsAt), machines: [], history: empty, choices: none },
+          ...{ ended: { all: 0, states: {} }, pushed: view },
+        },
+        { since: "7d" },
+        lsAt,
+        clock,
+      ).text;
+      return /<section class="there">.*?<\/section>/s.exec(page)?.[0] ?? "";
+    };
+    const all = its();
+    expect(all).toContain("waits for 8 s, until its remote has that commit</div>");
+    expect(all).toContain('<a class="job" href="#/pushed/jmxm80a0000000000">web › ci/check</a>');
+    expect(all).toContain('aria-label="63% of its usual time"');
+    expect(all).toContain('on studio, 2 min 30 s, <span class="quiet">about 1 min 30 s left</span>');
+    expect(all).toContain('<div class="time">on GitHub, 1 min 20 s</div>');
+    expect(all).toContain('<div class="time">waits for 2 min 40 s</div>');
+    expect(all).toContain("to come, after ci/check, ci/browser");
+    expect(all).toMatch(
+      /failed, exit 2<\/span> <a [^>]+>web › ci\/types<\/a> <span class="quiet">7 min ago, ran 55 s</,
+    );
+    // One that ended before it started, and one a machine runs that isn't the router.
+    const [one] = there as [(typeof there)[0]];
+    const canceled = { ...one, state: "canceled" as const, startedAt: null, endedAt: lsAt - 60_000 };
+    expect(its({ jobs: [canceled] })).toContain('<span class="quiet">1 min ago</span>');
+    expect(its({ jobs: [{ ...one, target: "machine", machine: "phone" }] })).toContain("on phone, 2 min 30 s");
+    expect(its({ waiting: [], jobs: [], toCome: [] })).toBe("");
+    // Its words are another machine's: never HTML.
+    const named = { ...one, id: HOSTILE, project: HOSTILE, name: HOSTILE, branch: HOSTILE, machine: HOSTILE };
+    const [push] = waiting as [(typeof waiting)[0]];
+    const coming = [{ project: HOSTILE, name: HOSTILE, commit: null, branch: null, pr: null, after: [HOSTILE] }];
+    for (const hostile of [
+      its({ router: HOSTILE, jobs: [named], waiting: [{ ...push, what: HOSTILE, commit: "<b>" }], toCome: coming }),
+      its({ router: HOSTILE, why: HOSTILE }),
+    ]) {
+      expect(hostile).toContain("&lt;script&gt;");
+      expect(hostile).not.toMatch(/<script|<b>/);
+    }
   });
 
   it("shows the jobs that ended, with the filters chosen", () => {
@@ -308,6 +395,48 @@ describe("a run's page", () => {
     expect(runPage(odd, [], historyAt, clock).text).toContain("Open #3 on its host");
     const none = statusView({ ...bare, pr: { number: 3, url: null } }).job;
     expect(runPage(none, [], historyAt, clock).text).not.toContain("Open #3");
+  });
+
+  it("offers to run it again where it may run, or says why not", () => {
+    const again = (its: Parameters<typeof runPage>[5]) =>
+      /<div class="again">.*?<\/div>/.exec(
+        runPage(statusView(passed).job, [], historyAt, clock, null, its).text,
+      )?.[0] ?? "";
+    const button = (on: string[]) => /<button[^>]*>(.*)<\/button>/.exec(again({ on }))?.[1];
+    expect(button(["instabox"])).toBe("Run again on Instabox");
+    expect(button(["local", "github"])).toBe("Run again on Local or GitHub");
+    expect(button(["local", "instabox", "github"])).toBe("Run again on Local, Instabox or GitHub");
+    expect(again({ on: ["local"] })).toContain('role="status">For the same commit.');
+    expect(again({ why: "it is `<b>`" })).toBe(
+      '<div class="again"><button type="button" disabled>Run again</button><p class="quiet">It is <code>&lt;b&gt;</code>.</p></div>',
+    );
+    expect(again(undefined)).toBe("");
+  });
+
+  it("is less of one pushed from here: what its router tells", () => {
+    const [job] = (pushed as PushedList).jobs as [PushedList["jobs"][0]];
+    const page = (more: Partial<typeof job> = {}, usualMs: number | null = null) =>
+      pushedPage(statusView(asJob({ ...job, ...more })).job, "studio", lsAt, clock, usualMs).text;
+    const running = page();
+    expect(running).toContain('data-title="running: web › ci/check"');
+    expect(running).toContain("<span>Pushed from here, on the router studio</span>");
+    expect(running).toContain('<a href="https://github.com/acme/web/pull/14" rel="noreferrer">Open #14 on GitHub</a>');
+    expect(running).toContain("<b>Started on studio</b>");
+    expect(running).toContain(`<dt>Commit</dt><dd><code>${job.commit}</code></dd>`);
+    for (const none of ["Command", "Weight", "Usual time", "Why"]) expect(running).not.toContain(`<dt>${none}</dt>`);
+    expect(page({ target: "machine", machine: "phone" })).toContain("<b>Started on phone</b>");
+    const waits = { state: "queued" as const, startedAt: null, target: null, weight: 2, commit: null, repo: null };
+    const waiting = page({ ...waits, branch: null, pr: null, why: "no room" }, 61_000);
+    expect(waiting).toContain("<dt>Usual time</dt><dd>1 min 1 s</dd>");
+    expect(waiting).toContain("<dt>Weight</dt><dd>2</dd>");
+    expect(waiting).toContain("<dt>Why</dt><dd>no room</dd>");
+    expect(waiting).not.toContain("<dt>Commit</dt>");
+    const hostile = page({ name: HOSTILE, branch: HOSTILE, repo: HOSTILE, why: HOSTILE });
+    expect(hostile).not.toContain("<script>");
+    expect(noPushedPage("<b>").text).toContain("<code>&lt;b&gt;</code>");
+    expect(noPushedPage("j1", { router: "<b>", why: "<i>" }).text).toContain(
+      "The router &lt;b&gt; can&#39;t be asked now: &lt;i&gt;. Its jobs go on there.",
+    );
   });
 
   it("escapes its command and names", () => {

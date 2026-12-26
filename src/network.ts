@@ -156,6 +156,8 @@ export class Network {
   readonly #push: (name: string, by: string, push: Push) => boolean;
   /** What its runners may ask of the jobs they pushed. */
   readonly #pushed: PushedJobs;
+  /** What it said last, however long ago (`pushedLately`). */
+  #lately: PushedThere | undefined;
   /** What its own router said last of what was pushed from here, for as long as `PUSHED_KEPT_MS`: many may ask at once. */
   #asked: { at: number; answer: Promise<PushedThere | undefined> } | undefined;
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
@@ -379,6 +381,15 @@ export class Network {
       this.#asked = { at: now, answer: this.#pushedNow() };
     }
     return this.#asked.answer;
+  }
+
+  /** The same for a page that is drawn every few seconds: what the router said last, when it takes its time now. */
+  async pushedLately(ms = 500): Promise<PushedThere | undefined> {
+    const now = this.pushedThere().then((answer) => {
+      this.#lately = answer;
+      return answer;
+    });
+    return Promise.race([now, Bun.sleep(ms).then(() => this.#lately)]);
   }
 
   /** What was pushed from here of a commit, as its router says it now; or why it can't. */

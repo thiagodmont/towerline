@@ -1,3 +1,4 @@
+import { byClick } from "./again.ts";
 import type { AgentInfo, Ahead, FullAt } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
@@ -6,7 +7,7 @@ import { ago, percent, usageOf } from "./history.ts";
 import { FILES_CAP, FILES_MAX_AGE_MS, LOG_MAX_AGE_MS, LOGS_CAP } from "./logs.ts";
 import { type Job, LocalTarget, lockList, locksByTarget, weightAway } from "./model.ts";
 import type { PushedThere } from "./network.ts";
-import type { PushedList } from "./pushed.ts";
+import type { PushedJob, PushedList } from "./pushed.ts";
 import { fullText, LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
@@ -81,6 +82,11 @@ export interface RecentJob {
   /** How long it ran; nothing when it never started, or was lost. */
   ranMs: number | null;
   log: string | null;
+  /**
+   * The targets it may run on when it is run again by a click (`towerline rerun`); nothing when it passed or was
+   * replaced, or when that takes a terminal.
+   */
+  again: string[] | null;
 }
 
 /** What the agent says beyond the jobs, for `ls`: each one's usual time (by id) and the jobs that ended lately. */
@@ -277,6 +283,7 @@ export function lsView(
               endedAt: job.endedAt,
               ranMs: job.startedAt === null || job.state === "lost" ? null : job.endedAt - job.startedAt,
               log: job.log,
+              again: againOn(job),
             },
           ],
     ),
@@ -287,6 +294,12 @@ export function lsView(
       ? {}
       : { pushed: { why: null, waiting: [], jobs: [], toCome: [], ...extra.pushed } }),
   };
+}
+
+/** The targets a click may run a job on again, if it may. */
+function againOn(job: Job): string[] | null {
+  const click = byClick(job);
+  return click !== undefined && "on" in click ? click.on : null;
 }
 
 /** About when each queued local job starts, from the usual times (`estimateStarts`); none without an agent. */
@@ -427,14 +440,19 @@ export function lsText(view: LsView, now: number): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** How long a pushed job that ended is still in `ls`: its id is what `logs` and `status` take. */
+/** How long a pushed job that ended is still shown: its id is what `logs` and `status` take. */
 const PUSHED_SHOWN_MS = 60 * 60_000;
+
+/** The pushed jobs to show: those that go on, and those that ended lately. */
+export function pushedShown(jobs: readonly PushedJob[], now: number): PushedJob[] {
+  return jobs.filter(({ endedAt }) => endedAt === null || now - endedAt < PUSHED_SHOWN_MS);
+}
 
 /** What was pushed from here, in words: nothing when nothing goes on there, nor ended lately. */
 function pushedLines({ router, why, waiting, jobs, toCome }: LsPushed, now: number): string[] {
   const at = `the router ${printable(router)}`;
   if (why !== null) return [`pushed from here: ${at} can't be asked how it goes: ${printable(why)}`];
-  const shown = jobs.filter(({ endedAt }) => endedAt === null || now - endedAt < PUSHED_SHOWN_MS);
+  const shown = pushedShown(jobs, now);
   const wide = Math.max(0, ...[...shown, ...toCome].map((job) => title(job).length));
   const rows = [
     ...waiting.map(
@@ -486,7 +504,7 @@ function title(job: { project: string; name: string }): string {
   return `${printable(job.project)} › ${printable(job.name)}`;
 }
 
-function ordinal(n: number): string {
+export function ordinal(n: number): string {
   const tens = n % 100;
   const suffix = tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
   return `${n}${suffix}`;

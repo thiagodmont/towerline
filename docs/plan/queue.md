@@ -83,4 +83,4 @@ its job waiting for one in line here, `towerline ls` showed no sign of it, nor w
 - **Shown** by `towerline ls` under the first of their targets this agent has, with how each job they wait for is;
   `--json` has them in `targets[].toCome`, apart from `queued`, which older readers count. `ls` also says the room of
   each cloud target turned on, idle or not (`0 of 1 in use`, `targets[].room`), but for an idle one that can't run jobs
-  now. The menu bar and the dashboard don't show them yet.
+  now. The menu bar and the dashboard show them at the end of each target, the first three by name (interfaces.md).

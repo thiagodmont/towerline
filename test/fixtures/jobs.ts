@@ -1,6 +1,8 @@
 import type { AgentInfo } from "../../src/api.ts";
 import type { RunToCome } from "../../src/coming.ts";
 import type { Job } from "../../src/model.ts";
+import type { PushedThere } from "../../src/network.ts";
+import type { PushedJob } from "../../src/pushed.ts";
 
 /** A fixed agent and its jobs: docs/samples holds what `towerline ls --json` and `status --json` say of them. */
 export const info: AgentInfo = {
@@ -144,6 +146,7 @@ export const history: Job[] = [
     startedAt: 1_799_995_030_000,
     endedAt: 1_799_995_330_000,
     exitCode: 1,
+    again: { job: "e2e" },
     waitLoad: 0.71,
     log: "/Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log",
   }),
@@ -170,6 +173,73 @@ export const lsExtra = {
   usual: { jmxm8fcg7613925b0: 130_000, jmxm8fcot0cce706e: 120_000, jmxm8fd1a2b3c4d5e: 60_000 },
   recent: [history[3], history[4], history[2]] as Job[],
   towerline: "0.1.0",
+};
+
+/** An agent that macOS keeps out of a folder, and one it waits for: docs/samples/ls-folders.json. */
+export const closedInfo: AgentInfo = {
+  ...info,
+  running: 0,
+  queued: 0,
+  folders: [
+    { folder: "~/Documents", projects: ["web"], since: 1_800_000_000_000, refused: "Operation not permitted" },
+    { folder: "~/Desktop", projects: ["api", "cli"], since: 1_800_000_120_000 },
+  ],
+};
+
+/** What this machine pushed, as its router says it then: docs/samples/ls-pushed.json. */
+const there: PushedJob = {
+  id: "jmxm80a0000000000",
+  project: "web",
+  name: "ci/check",
+  commit: "5d4c3b2a19086f7e6d5c4b3a29180f7e6d5c4b3a",
+  branch: "tow-12-login",
+  repo: "https://github.com/acme/web.git",
+  pr: { number: 14, url: "https://github.com/acme/web/pull/14" },
+  weight: 1,
+  report: true,
+  targets: ["local", "github"],
+  state: "running",
+  target: "local",
+  machine: null,
+  createdAt: 1_800_000_020_000,
+  startedAt: 1_800_000_030_000,
+  endedAt: null,
+  exitCode: null,
+  why: null,
+  replacedBy: null,
+  log: true,
+  usualMs: 240_000,
+};
+export const pushed: PushedThere = {
+  router: "studio",
+  waiting: [
+    {
+      project: "api",
+      what: "pre-push",
+      commit: "0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4",
+      branch: "main",
+      at: 1_800_000_172_000,
+    },
+  ],
+  jobs: [
+    there,
+    {
+      ...there,
+      ...{ id: "jmxm80b0000000000", name: "ci/browser", target: "github", usualMs: null },
+      ...{ startedAt: 1_800_000_100_000, log: "https://github.com/acme/web/actions/runs/7/job/9" },
+    },
+    {
+      ...there,
+      ...{ id: "jmxm80c0000000000", name: "ci/lint", state: "queued", target: null, startedAt: null, usualMs: null },
+      ...{ log: false },
+    },
+    {
+      ...there,
+      ...{ id: "jmxm7z00000000000", name: "ci/types", state: "failed", exitCode: 2, usualMs: null },
+      ...{ createdAt: 1_799_999_700_000, startedAt: 1_799_999_705_000, endedAt: 1_799_999_760_000 },
+    },
+  ],
+  toCome: [{ project: "web", name: "ci/passed", commit: there.commit, after: ["ci/check", "ci/browser"] }],
 };
 
 /** When the `signals` sample was taken. */

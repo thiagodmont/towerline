@@ -17,6 +17,7 @@ import {
 import { mirrorCommits } from "./boxes.ts";
 import { writeSecret } from "./certificate.ts";
 import { gitWith } from "./checkout.ts";
+import { runsAgain } from "./click.ts";
 import { selfCommand } from "./client.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
 import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts";
@@ -662,8 +663,12 @@ export function startAgent({
           ls: (now) => {
             const live = queue.list("queued", "running");
             const waits = sayWaits(queue.lockWaits(live));
-            return lsView(info(), live, { usual: usualOf(queue, live, now), waits }, now);
+            const toCome = coming.list(queue.targets().map((t) => t.name));
+            return lsView(info(), live, { usual: usualOf(queue, live, now), waits, coming: toCome }, now);
           },
+          pushed: () => network.pushedLately(),
+          ofPushed: (id, what, from) => ofPushed(network, id, what, from),
+          again: runsAgain({ self, dir, env: withoutKeys(dir, env) }),
           settings: () => ({ config: configView(p, info()), targets: queue.targets(), network: network.status() }),
           machines: () => network.view(),
           changeMachines: {

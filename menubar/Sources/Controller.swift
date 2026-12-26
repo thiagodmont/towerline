@@ -13,6 +13,8 @@ final class Controller: NSObject, NSMenuDelegate {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   let menu = NSMenu()
   var shown: Shown = .problem("Asking Towerline…")
+  /// Since when the agent has been asked with no answer (ms since the epoch); nil while it answers.
+  var unansweredSince: Double?
   /// What the state files looked like when last asked: a change is the cue to ask again.
   var stamp = ""
   var asking = false
@@ -97,6 +99,7 @@ final class Controller: NSObject, NSMenuDelegate {
       return
     }
     asking = true
+    let asked = Date().timeIntervalSince1970 * 1000
     let command = towerline + ["ls", "--json"]
     DispatchQueue.global(qos: .utility).async {
       let answer = run(command)
@@ -108,6 +111,11 @@ final class Controller: NSObject, NSMenuDelegate {
       DispatchQueue.main.async {
         if let other { self.giveWay(to: other) }
         self.shown = next
+        if case .view(let view) = next, view.unanswered == true {
+          self.unansweredSince = self.unansweredSince ?? asked
+        } else {
+          self.unansweredSince = nil
+        }
         self.asking = false
         self.draw()
         if self.askAgain {
@@ -158,7 +166,7 @@ final class Controller: NSObject, NSMenuDelegate {
   /// The menu, made again from what is shown: its times are as of now.
   func build() {
     menu.removeAllItems()
-    for entry in entries(of: shown, now: Date().timeIntervalSince1970 * 1000) {
+    for entry in entries(of: shown, now: Date().timeIntervalSince1970 * 1000, unansweredSince: unansweredSince) {
       switch entry {
       case .info(let text):
         let line = NSMenuItem(title: text, action: nil, keyEquivalent: "")
@@ -166,6 +174,12 @@ final class Controller: NSObject, NSMenuDelegate {
         menu.addItem(line)
       case .separator:
         menu.addItem(.separator())
+      case .copy(let command):
+        let line = menu.addItem(withTitle: "Copy \(command)", action: #selector(copyCommand(_:)), keyEquivalent: "")
+        line.target = self
+        line.representedObject = command
+      case .settings:
+        menu.addItem(withTitle: settingsTitle, action: #selector(openSettings), keyEquivalent: "").target = self
       case .dashboard:
         menu.addItem(withTitle: "Open dashboard", action: #selector(openDashboard), keyEquivalent: "d").target = self
       case .quit:
@@ -201,6 +215,12 @@ final class Controller: NSObject, NSMenuDelegate {
       log.action = nil
     }
     submenu.addItem(log)
+    if let again = job.again {
+      let line = NSMenuItem(title: "Run again on \(again)", action: #selector(runAgain(_:)), keyEquivalent: "")
+      line.target = self
+      line.representedObject = job
+      submenu.addItem(line)
+    }
     if job.ended { return submenu }
     let cancel = NSMenuItem(title: job.running ? "Cancel…" : "Cancel", action: #selector(cancel(_:)), keyEquivalent: "")
     cancel.target = self
@@ -220,6 +240,64 @@ final class Controller: NSObject, NSMenuDelegate {
     // In a text editor, never by what the file's name says it is (an app, a script).
     case .file(let path): DispatchQueue.global().async { _ = run(["/usr/bin/open", "-t", path]) }
     case .page(let url): NSWorkspace.shared.open(url)
+    case .router(let id): openRoutersLog(id)
+    }
+  }
+
+  /// A log that the router keeps: brought as `towerline logs` says it, into a file of this user's alone.
+  func openRoutersLog(_ id: String) {
+    let command = towerline + ["logs", id]
+    DispatchQueue.global(qos: .userInitiated).async {
+      let answer = run(command)
+      var why = answer.code == 0 ? nil : answer.err.isEmpty ? "towerline logs ended with \(answer.code)" : answer.err
+      if why == nil {
+        do {
+          let logs = FileManager.default.temporaryDirectory.appendingPathComponent("towerline-logs-\(getpid())")
+          try FileManager.default.createDirectory(
+            at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+          let file = logs.appendingPathComponent("\(id).log")
+          try answer.out.write(to: file, options: .atomic)
+          let opened = run(["/usr/bin/open", "-t", file.path])
+          if opened.code != 0 { why = opened.err }
+        } catch {
+          why = error.localizedDescription
+        }
+      }
+      if let why { self.tell("Its log didn't open", why) }
+    }
+  }
+
+  /// Runs a job again, as `towerline rerun` does: where it may run, by its project's own rules.
+  @objc func runAgain(_ sender: NSMenuItem) {
+    guard let job = sender.representedObject as? JobRow else { return }
+    let command = towerline + ["rerun", job.id]
+    let folder = folder
+    DispatchQueue.global(qos: .userInitiated).async {
+      let answer = run(command, in: folder)
+      DispatchQueue.main.async { self.ask() }
+      if answer.code == 0 { return }
+      self.tell("\(job.title) isn't run again", answer.err.isEmpty ? "towerline rerun ended with \(answer.code)" : answer.err)
+    }
+  }
+
+  @objc func copyCommand(_ sender: NSMenuItem) {
+    guard let command = sender.representedObject as? String else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(command, forType: .string)
+  }
+
+  @objc func openSettings() {
+    if let settings = URL(string: foldersSettings) { NSWorkspace.shared.open(settings) }
+  }
+
+  /// Says why something wasn't done, in an alert, from any thread; with the address to open by hand, if there is one.
+  func tell(_ what: String, _ why: String, _ address: String = "") {
+    DispatchQueue.main.async {
+      let alert = NSAlert()
+      alert.messageText = what
+      alert.informativeText = printable(why, max: 300) + (address.isEmpty ? "" : "\n\n\(printable(address, max: 300))")
+      NSApp.activate(ignoringOtherApps: true)
+      alert.runModal()
     }
   }
 
@@ -232,14 +310,8 @@ final class Controller: NSObject, NSMenuDelegate {
       let answer = run(command)
       if answer.code == 0 && answer.err.isEmpty { return }
       let address = String(decoding: answer.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-      DispatchQueue.main.async {
-        let why = answer.err.isEmpty ? "towerline dashboard ended with \(answer.code)" : answer.err
-        let alert = NSAlert()
-        alert.messageText = "The dashboard didn't open"
-        alert.informativeText = printable(why, max: 300) + (address.isEmpty ? "" : "\n\n\(printable(address, max: 300))")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
-      }
+      let why = answer.err.isEmpty ? "towerline dashboard ended with \(answer.code)" : answer.err
+      self.tell("The dashboard didn't open", why, address)
     }
   }
 
@@ -268,11 +340,7 @@ final class Controller: NSObject, NSMenuDelegate {
           let outcome = String(decoding: answer.out, as: UTF8.self)
             .split(separator: "\n").last.map(String.init) ?? ""
           let said = !outcome.isEmpty ? outcome : !answer.err.isEmpty ? answer.err : "towerline cancel ended with \(answer.code)"
-          let alert = NSAlert()
-          alert.messageText = "\(job.title) wasn't canceled"
-          alert.informativeText = printable(said, max: 300)
-          NSApp.activate(ignoringOtherApps: true)
-          alert.runModal()
+          self.tell("\(job.title) wasn't canceled", said)
         }
       }
     }
@@ -281,12 +349,12 @@ final class Controller: NSObject, NSMenuDelegate {
   /// The job as the latest answer shows it; as it was, when it is gone from it.
   func current(_ job: JobRow) -> JobRow {
     guard case .view(let view) = shown else { return job }
+    let now = Date().timeIntervalSince1970 * 1000
     for target in view.targets {
-      if let found = (target.running + target.queued).first(where: { $0.id == job.id }) {
-        return row(found, now: Date().timeIntervalSince1970 * 1000)
-      }
+      if let found = (target.running + target.queued).first(where: { $0.id == job.id }) { return row(found, now: now) }
     }
-    return job
+    guard let pushed = view.pushed, let found = pushed.jobs.first(where: { $0.id == job.id }) else { return job }
+    return pushedRow(found, router: pushed.router, now: now)
   }
 
   @objc func quit() {
@@ -338,9 +406,10 @@ func runToLog(_ command: [String]) -> Int32 {
 }
 
 /// Runs a program to its end: its exit code and output. Never through a shell: `command` is its words.
-func run(_ command: [String]) -> (code: Int32, out: Data, err: String) {
+func run(_ command: [String], in folder: String? = nil) -> (code: Int32, out: Data, err: String) {
   let process = Process()
   process.executableURL = URL(fileURLWithPath: command[0])
+  if let folder { process.currentDirectoryURL = URL(fileURLWithPath: folder) }
   process.arguments = Array(command.dropFirst())
   let out = Pipe()
   let err = Pipe()

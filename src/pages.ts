@@ -22,6 +22,7 @@ import type { Step, TargetLanes } from "./lanes.ts";
 import { type MachinesView, type MachineView, machineStatus, mayRunText } from "./machines.ts";
 import type { Job } from "./model.ts";
 import { type Joining, type NetworkStatus, namesToJoin, networkText } from "./network.ts";
+import type { PushedJob, PushWaiting } from "./pushed.ts";
 import { eachOnce, repositoryNames, sameRepository, shownRepository } from "./repositories.ts";
 import { roleText } from "./role.ts";
 import { CLOUD_NAMES, KEY_VARS, type KnownTarget, LOCAL, MACHINE, takesNoSlot } from "./routing.ts";
@@ -37,7 +38,7 @@ import {
   time as signalTime,
 } from "./signals.ts";
 import { bytes } from "./size.ts";
-import { type LsJob, type LsTarget, type LsView, locksText, type StatusJob } from "./views.ts";
+import { type LsJob, type LsTarget, type LsToCome, type LsView, locksText, ordinal, type StatusJob } from "./views.ts";
 
 /*
  * The dashboard's pages, as HTML fragments the page puts in its main part (docs/plan/interfaces.md › The dashboard).
@@ -281,8 +282,10 @@ function textField(
 
 /** What the runs page shows: what runs and waits, the jobs that ended, and what there is of each. */
 export interface RunsView {
-  /** What runs and waits now, of the runs asked for. */
+  /** What runs and waits now, and is to come, of the runs asked for. */
   ls: LsView;
+  /** What was pushed from this machine to its router, of the same. */
+  pushed?: PushedView;
   /** Every machine that shares this queue, with its slots. */
   machines: readonly MachineView[];
   /** The jobs that ended, of the runs and states asked for: the newest, every one of each push shown (but of one with more than it lists). */
@@ -293,6 +296,20 @@ export interface RunsView {
   job?: { project: string; name: string };
   choices: Choices;
 }
+
+/** What was pushed from here, as the runs page shows it: `why` it can't be asked now, or its lists. */
+export interface PushedView {
+  router: string;
+  why: string | null;
+  waiting: readonly PushWaiting[];
+  jobs: readonly PushedJob[];
+  toCome: readonly ToCome[];
+}
+
+/** A job to come: here (`LsToCome`), or on the router. */
+type ToCome = Pick<LsToCome, "project" | "name" | "commit" | "branch" | "pr"> & {
+  after: readonly (string | { name: string })[];
+};
 
 /** The runs page: its filters, what runs and waits now, then the jobs that ended, by push. */
 export function runsPage(view: RunsView, filter: RunsFilter, now: number, clock: Clock): Html {
@@ -349,6 +366,7 @@ ${asked ? clear : ""}`;
     fields,
     html`<h1 class="sr" tabindex="-1">Runs</h1>
 ${nowPart(ls, machines, asked, filter.since, now)}
+${view.pushed === undefined ? "" : pushedPart(view.pushed, filter.since, now)}
 <section>
 <div class="bar"><h2>Ended</h2>${tabs("State", states)}${sinceTabs("/", filter, SINCE_CHOICES)}</div>
 ${
@@ -387,7 +405,7 @@ function endedText(total: number, history: HistoryView, pushes: number, job: Run
 }
 
 /** A branch of the line: a target, its jobs that run and wait, its slots in words, and whether it has any to show. */
-type Branch = Pick<LsTarget, "name" | "slots" | "running" | "queued"> & { said: string; room: boolean };
+type Branch = Pick<LsTarget, "name" | "slots" | "running" | "queued" | "toCome"> & { said: string; room: boolean };
 
 /** The targets as branches: the user's machines are one, whose words say each machine's slots. */
 function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
@@ -412,6 +430,7 @@ function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
       slots: here?.slots ?? null,
       running: own.flatMap((t) => t.running),
       queued: own.flatMap((t) => t.queued),
+      toCome: own.flatMap((t) => t.toCome),
       said: alone && here !== undefined ? slotsText(here) : said.join(", "),
       // The others' slots are there to see when this one has none.
       room: !alone || (here?.slots ?? 0) > 0,
@@ -420,12 +439,13 @@ function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
   ];
 }
 
-/** What runs and waits, as the line it is: those that wait on it, in their order, and a branch for each target. */
+/** What runs and waits, as the line it is: those that wait on it, in their order, and a branch for each target, whose
+ * jobs to come are at its end. */
 function nowPart(ls: LsView, machines: readonly MachineView[], asked: boolean, since: string, now: number): Html {
   const branches = branchesOf(ls, machines);
   const waiting = branches.flatMap((t) => t.queued);
-  const used = branches.filter((t) => t.running.length > 0 || t.room);
-  if (waiting.length === 0 && branches.every((t) => t.running.length === 0)) {
+  const used = branches.filter((t) => t.running.length + t.toCome.length > 0 || t.room);
+  if (waiting.length === 0 && branches.every((t) => t.running.length + t.toCome.length === 0)) {
     const slots = branches.filter((t) => t.slots !== null).map((t) => `${targetName(t.name)}: ${t.said}`);
     return html`<section class="idle"><h2>Now</h2><span>${
       asked ? "Nothing that matches runs or waits." : "Nothing runs or waits."
@@ -443,12 +463,67 @@ function nowPart(ls: LsView, machines: readonly MachineView[], asked: boolean, s
     (t) =>
       html`<div class="branch ${targetClass(t.name)}"><h3>${targetName(t.name)}<span>${t.said}</span></h3><ul>${t.running.map(
         (job) => runningItem(job, since, now),
-      )}</ul></div>`,
+      )}${toComeItems(t.toCome, t.name, since)}</ul></div>`,
   )}</div></div></section>`;
 }
 
+/** How many of a target's jobs to come are named: a run may have dozens. */
+const NAMED = 3;
+
+/**
+ * The jobs that runs are still to queue: each a station that isn't on the line yet, with those it waits for. They have no
+ * page. The ones past the first few are behind a button, which the page's script keeps as the reader left it (`data-push`).
+ */
+function toComeItems(jobs: readonly ToCome[], of: string, since: string): Html {
+  const item = (job: ToCome) => {
+    const after = job.after.map((one) => (typeof one === "string" ? one : one.name)).join(", ");
+    return html`<li class="come"><div><span class="next"></span><span class="job">${title(job)}</span> <span class="sub made">${madeFor(job, since)}</span></div><div class="time quiet">to come${after === "" ? "" : `, after ${after}`}</div></li>`;
+  };
+  const more = jobs.slice(NAMED);
+  if (more.length === 0) return html`${jobs.map(item)}`;
+  return html`${jobs.slice(0, NAMED).map(item)}<li class="come"><div><span class="next"></span><button type="button" class="more" data-push="to come ${of}" aria-expanded="false" aria-controls="come-${of}">${more.length} more to come</button></div></li><li class="rest" id="come-${of}" hidden><ul>${more.map(item)}</ul></li>`;
+}
+
+/**
+ * What was pushed from here, which this machine's router runs: apart, as it takes none of this machine's slots and is not
+ * in its line. Nothing when nothing goes on there, nor ended lately.
+ */
+function pushedPart({ router, why, waiting, jobs, toCome }: PushedView, since: string, now: number): Html | string {
+  if (why === null && waiting.length + jobs.length + toCome.length === 0) return "";
+  const heading = html`<h2>Pushed from here <span>on the router ${router}</span></h2>`;
+  if (why !== null) {
+    return html`<section class="there">${heading}<p class="quiet">The router can't be asked now: ${why}. Its jobs go on there.</p></section>`;
+  }
+  const going = jobs.filter((job) => job.endedAt === null);
+  const link = (job: PushedJob) =>
+    html`<a class="job" href="${route(`/pushed/${encodeURIComponent(job.id)}`)}">${title(job)}</a>`;
+  const item = (job: PushedJob) => {
+    const { usualMs, startedAt, createdAt } = job;
+    if (job.state !== "running") {
+      return html`<li class="${targetClass(job.targets[0] ?? LOCAL)}"><div>${link(job)} <span class="sub made">${madeFor(job, since)}</span></div><div class="time">waits for ${span(now - createdAt)}</div></li>`;
+    }
+    const at = startedAt ?? createdAt;
+    const endsAt = usualMs === null ? null : at + usualMs;
+    // On the router's own machine, its name says where.
+    const on = job.machine ?? (job.target === LOCAL ? router : targetName(job.target ?? router));
+    return html`<li class="${targetClass(job.target ?? LOCAL)}"><div>${link(job)} <span class="sub made">${madeFor(job, since)}</span></div>${meter(now - at, usualMs)}<div class="time">${progress({ on, ranMs: now - at, usualMs, endsAt }, now)}</div></li>`;
+  };
+  return html`<section class="there">${heading}<div class="branches"><div class="branch t-local"><ul>${waiting.map(
+    ({ project, what, commit, at }) =>
+      html`<li><div><span class="job">${title({ project, name: what })}</span> <code class="quiet">${commit.slice(0, 7)}</code></div><div class="time quiet">waits for ${span(now - at)}, until its remote has that commit</div></li>`,
+  )}${going.map(item)}${toComeItems(toCome, "router", since)}</ul>${jobs
+    .filter((job) => job.endedAt !== null)
+    .map(
+      (job) =>
+        html`<p class="ended">${badge(job)} ${link(job)} <span class="quiet">${ago(now - (job.endedAt as number))} ago${
+          job.startedAt === null ? "" : `, ran ${span((job.endedAt as number) - job.startedAt)}`
+        }</span></p>`,
+    )}</div></div></section>`;
+}
+
 function slotsText(t: LsTarget): string {
-  if (t.slots === null) return `${t.running.length} running`;
+  if (t.slots === null)
+    return t.room === null ? `${t.running.length} running` : `${t.running.length} of ${t.room} in use`;
   if (t.slots === 0) return t.running.length === 0 ? "no slots" : `${t.running.length} running, no slots`;
   return `${t.used} of ${t.slots} slots in use`;
 }
@@ -487,13 +562,24 @@ function leftText(job: Pick<LsJob, "endsAt" | "usualMs">, now: number): string |
 /** A running job: how far it is of its usual time, and about how long is left. */
 function runningItem(job: LsJob, since: string, now: number): Html {
   const ran = now - job.since;
-  const left = leftText(job, now);
-  const share = job.usualMs === null ? 0 : Math.min(1, ran / job.usualMs);
-  return html`<li><div>${jobLink(job)} <span class="sub made">${madeFor(job, since)}</span></div>${
-    left === null
-      ? ""
-      : html`<svg class="meter" role="img" aria-label="${percent(share)} of its usual time">${bar(1, ' class="track"')}${bar(share, ' class="fill"')}</svg>`
-  }<div class="time">${job.machine === null ? "" : `on ${job.machine}, `}${span(ran)}${left === null ? "" : html`, <span class="quiet">${left}</span>`}</div></li>`;
+  const { usualMs, endsAt, machine } = job;
+  return html`<li><div>${jobLink(job)} <span class="sub made">${madeFor(job, since)}</span></div>${meter(ran, usualMs)}<div class="time">${progress({ on: machine, ranMs: ran, usualMs, endsAt }, now)}</div></li>`;
+}
+
+/** How far a running job is of its usual time, as a bar; nothing when it has none. */
+function meter(ranMs: number, usualMs: number | null): Html | string {
+  if (usualMs === null) return "";
+  const share = Math.min(1, ranMs / usualMs);
+  return html`<svg class="meter" role="img" aria-label="${percent(share)} of its usual time">${bar(1, ' class="track"')}${bar(share, ' class="fill"')}</svg>`;
+}
+
+/** The same in words: where it runs, how long it ran, and about how long is left. */
+function progress(
+  { on, ranMs, ...times }: { on: string | null; ranMs: number; usualMs: number | null; endsAt: number | null },
+  now: number,
+): Html {
+  const left = leftText(times, now);
+  return html`${on === null ? "" : `on ${on}, `}${span(ranMs)}${left === null ? "" : html`, <span class="quiet">${left}</span>`}`;
 }
 
 /**
@@ -535,6 +621,97 @@ function endedRow(job: HistoryJob, clock: Clock): Html {
   }</td></tr>`;
 }
 
+/** What a job's page says of running it again: what a click does, or how it goes since it was. */
+export type Again =
+  | { on: string[] }
+  | { why: string }
+  | { toCome: LsToCome }
+  | { latest: Pick<Job, "id" | "state" | "exitCode" | "endedAt" | "replacedBy">; going?: LsJob };
+
+/**
+ * A job that didn't pass, run again from its page: the button, why there is none to press, or the run it was given, which
+ * the page's script gives the focus to once the button it had is gone.
+ */
+function againPart(again: Again, now: number): Html {
+  if ("on" in again) {
+    const [last, ...others] = again.on.map(targetName).reverse() as [string, ...string[]];
+    const on = others.length === 0 ? last : `${others.reverse().join(", ")} or ${last}`;
+    return html`<div class="again"><button type="button" data-again>Run again on ${on}</button><p class="quiet" role="status">For the same commit. The jobs it needs that passed aren't run again.</p></div>`;
+  }
+  if ("why" in again) {
+    return html`<div class="again"><button type="button" disabled>Run again</button><p class="quiet">${quoted(`${capital(again.why)}.`)}</p></div>`;
+  }
+  if ("toCome" in again) {
+    const after = again.toCome.after.map((one) => one.name).join(", ");
+    return html`<div class="again"><p tabindex="-1">It is to run again${after === "" ? "" : `, after ${after}`}.</p></div>`;
+  }
+  const { latest, going } = again;
+  const link = html`<a class="job" href="${runRoute(latest.id)}">${latest.id}</a>`;
+  if (going === undefined) {
+    return html`<div class="again"><p tabindex="-1">It ran again: ${link}, ${stateText(latest)}${latest.endedAt === null ? "" : ` ${ago(now - latest.endedAt)} ago`}.</p></div>`;
+  }
+  const on = going.target ?? going.targets[0] ?? LOCAL;
+  const how =
+    going.state === "running"
+      ? `running on ${placeName(on, going.machine)} for ${span(now - going.since)}`
+      : going.position === null
+        ? `waiting for ${span(now - going.since)}`
+        : `${ordinal(going.position)} in line for ${targetName(on)}`;
+  return html`<div class="again"><p tabindex="-1">It runs again: ${link}, ${how}.</p></div>`;
+}
+
+/** The head of a run's page: what it is, how it went, then what else there is of it. */
+function runHead(job: Pick<StatusJob, "project" | "name" | "state" | "exitCode" | "replacedBy">): Html {
+  return html`<p class="crumb"><a href="${route("/")}">Runs</a></p>
+<div class="head"><h1 tabindex="-1" data-title="${stateText(job)}: ${title(job)}">${title(job)}</h1>${badge(job)}</div>`;
+}
+
+/** A run's details, those of them that there are. */
+function details(rows: readonly [string, Part][]): Html {
+  return html`<h2>Details</h2>
+<dl>${rows.filter(([, value]) => value !== null).map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>`;
+}
+
+/** Its pull request's page at the code host: only a web page's address is a link. */
+function pullLink(pr: StatusJob["pr"]): Html | null {
+  return pr?.url != null && /^https?:\/\//.test(pr.url)
+    ? html`<a href="${pr.url}" rel="noreferrer">Open #${pr.number} on ${hostOf(pr.url)}</a>`
+    : null;
+}
+
+/**
+ * The page of a job pushed from here, as its router tells it: with no command, no use of the machine, and not what ran
+ * while it waited, which are the router's own to know. Its log comes apart, from there.
+ */
+export function pushedPage(job: StatusJob, router: string, now: number, clock: Clock, usualMs: number | null): Html {
+  const { commit, repo, weight, branch } = job;
+  // On the router's own machine, its name says where.
+  const machine = job.machine ?? (job.target === LOCAL ? router : null);
+  return html`<div class="trip-part">
+${runHead(job)}
+<div class="meta">${branch === null ? null : html`<code>${branch}</code>`}<span>Pushed from here, on the router ${router}</span>${pullLink(job.pr)}</div>
+${trip({ ...job, machine }, now, clock, usualMs)}
+</div>
+<aside class="details">${details([
+    ["Commit", commit === null ? null : html`<code>${commit}</code>`],
+    ["Repository", repo === null ? null : html`<code>${repo}</code>`],
+    ["Weight", weight === 1 ? null : String(weight)],
+    ["Usual time", job.startedAt !== null || usualMs === null ? null : span(usualMs)],
+    ["Why", job.why],
+    ["Run", html`<code>${job.id}</code>`],
+  ])}
+<p class="sub">The router keeps the rest: its command, what it used of the machine, and its files.</p></aside>`;
+}
+
+/** The page when that job can't be shown: the router has none of that id from here, or can't be asked. */
+export function noPushedPage(id: string, asked?: { router: string; why: string }): Html {
+  const why =
+    asked === undefined
+      ? html`Nothing called <code>${id}</code> was pushed from here, or its router keeps it no more.`
+      : `The router ${asked.router} can't be asked now: ${asked.why}. Its jobs go on there.`;
+  return html`<div class="trip-part"><p class="crumb"><a href="${route("/")}">Runs</a></p><h1 tabindex="-1">${asked === undefined ? "No such run" : "Not known now"}</h1><p class="empty">${why}</p></div>`;
+}
+
 /**
  * A run's page: what it is, how it went, its trip from the queue to its end, then its details, and what ran while it
  * waited. Its log comes apart. `usualMs` is its job's usual time, of a run that ended too.
@@ -545,6 +722,7 @@ export function runPage(
   now: number,
   clock: Clock,
   usualMs: number | null = job.usualMs,
+  again?: Again,
 ): Html {
   const { project, branch, pr, name } = job;
   const rows: [string, Part][] = [
@@ -569,20 +747,16 @@ export function runPage(
   const links = [
     branch === null ? null : html`<a href="${route("/", { project, branch })}"><code>${branch}</code></a>`,
     pr === null ? null : html`<a href="${route("/", { project, pr: String(pr.number) })}">Runs of #${pr.number}</a>`,
-    // Only a web page's address is a link.
-    pr?.url != null && /^https?:\/\//.test(pr.url)
-      ? html`<a href="${pr.url}" rel="noreferrer">Open #${pr.number} on ${hostOf(pr.url)}</a>`
-      : null,
+    pullLink(pr),
     html`<a href="${route("/", { project, name })}">All runs of this job</a>`,
   ];
   return html`<div class="trip-part">
-<p class="crumb"><a href="${route("/")}">Runs</a></p>
-<div class="head"><h1 tabindex="-1" data-title="${stateText(job)}: ${title(job)}">${title(job)}</h1>${badge(job)}</div>
+${runHead(job)}
+${again === undefined ? "" : againPart(again, now)}
 <div class="meta">${links}</div>
 ${trip(job, now, clock, usualMs)}
 </div>
-<aside class="details"><h2>Details</h2>
-<dl>${rows.filter(([, value]) => value !== null).map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>
+<aside class="details">${details(rows)}
 <h3>While it waited</h3>
 ${
   meanwhile.length === 0

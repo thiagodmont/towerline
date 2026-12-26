@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.1.0",
+    "api": 1
+  },
+  "running": 0,
+  "queued": 0,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 2,
+      "used": 0,
+      "room": null,
+      "running": [],
+      "queued": [],
+      "toCome": []
+    }
+  ],
+  "recent": [],
+  "towerline": {
+    "version": "0.1.0"
+  },
+  "pushed": {
+    "why": null,
+    "waiting": [
+      {
+        "project": "api",
+        "what": "pre-push",
+        "commit": "0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4",
+        "branch": "main",
+        "at": 1800000172000
+      }
+    ],
+    "jobs": [
+      {
+        "id": "jmxm80a0000000000",
+        "project": "web",
+        "name": "ci/check",
+        "commit": "5d4c3b2a19086f7e6d5c4b3a29180f7e6d5c4b3a",
+        "branch": "tow-12-login",
+        "repo": "https://github.com/acme/web.git",
+        "pr": {
+          "number": 14,
+          "url": "https://github.com/acme/web/pull/14"
+        },
+        "weight": 1,
+        "report": true,
+        "targets": ["local", "github"],
+        "state": "running",
+        "target": "local",
+        "machine": null,
+        "createdAt": 1800000020000,
+        "startedAt": 1800000030000,
+        "endedAt": null,
+        "exitCode": null,
+        "why": null,
+        "replacedBy": null,
+        "log": true,
+        "usualMs": 240000
+      },
+      {
+        "id": "jmxm80b0000000000",
+        "project": "web",
+        "name": "ci/browser",
+        "commit": "5d4c3b2a19086f7e6d5c4b3a29180f7e6d5c4b3a",
+        "branch": "tow-12-login",
+        "repo": "https://github.com/acme/web.git",
+        "pr": {
+          "number": 14,
+          "url": "https://github.com/acme/web/pull/14"
+        },
+        "weight": 1,
+        "report": true,
+        "targets": ["local", "github"],
+        "state": "running",
+        "target": "github",
+        "machine": null,
+        "createdAt": 1800000020000,
+        "startedAt": 1800000100000,
+        "endedAt": null,
+        "exitCode": null,
+        "why": null,
+        "replacedBy": null,
+        "log": "https://github.com/acme/web/actions/runs/7/job/9",
+        "usualMs": null
+      },
+      {
+        "id": "jmxm80c0000000000",
+        "project": "web",
+        "name": "ci/lint",
+        "commit": "5d4c3b2a19086f7e6d5c4b3a29180f7e6d5c4b3a",
+        "branch": "tow-12-login",
+        "repo": "https://github.com/acme/web.git",
+        "pr": {
+          "number": 14,
+          "url": "https://github.com/acme/web/pull/14"
+        },
+        "weight": 1,
+        "report": true,
+        "targets": ["local", "github"],
+        "state": "queued",
+        "target": null,
+        "machine": null,
+        "createdAt": 1800000020000,
+        "startedAt": null,
+        "endedAt": null,
+        "exitCode": null,
+        "why": null,
+        "replacedBy": null,
+        "log": false,
+        "usualMs": null
+      },
+      {
+        "id": "jmxm7z00000000000",
+        "project": "web",
+        "name": "ci/types",
+        "commit": "5d4c3b2a19086f7e6d5c4b3a29180f7e6d5c4b3a",
+        "branch": "tow-12-login",
+        "repo": "https://github.com/acme/web.git",
+        "pr": {
+          "number": 14,
+          "url": "https://github.com/acme/web/pull/14"
+        },
+        "weight": 1,
+        "report": true,
+        "targets": ["local", "github"],
+        "state": "failed",
+        "target": "local",
+        "machine": null,
+        "createdAt": 1799999700000,
+        "startedAt": 1799999705000,
+        "endedAt": 1799999760000,
+        "exitCode": 2,
+        "why": null,
+        "replacedBy": null,
+        "log": true,
+        "usualMs": null
+      }
+    ],
+    "toCome": [
+      {
+        "project": "web",
+        "name": "ci/passed",
+        "commit": "5d4c3b2a19086f7e6d5c4b3a29180f7e6d5c4b3a",
+        "after": ["ci/check", "ci/browser"]
+      }
+    ],
+    "router": "studio"
+  }
+}

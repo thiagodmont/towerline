@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
+import { byClick } from "./again.ts";
 import type { Limited } from "./agent.ts";
 import { changeStatus } from "./config.ts";
 import type { ConfigView } from "./configure.ts";
@@ -22,13 +23,17 @@ import {
 import { placeJobs, waitingSteps } from "./lanes.ts";
 import type { MachinesView } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
-import type { Adding, Joining, NetworkStatus } from "./network.ts";
+import type { Adding, Joining, NetworkStatus, PushedThere } from "./network.ts";
 import {
+  type Again,
   type Clock,
   type JobTimes,
   machinesPage,
+  noPushedPage,
   noRunPage,
+  type PushedView,
   performancePage,
+  pushedPage,
   queuePage,
   runPage,
   runsPage,
@@ -37,10 +42,11 @@ import {
   signalsPage,
   wrongSettingsPage,
 } from "./pages.ts";
+import { asJob, type PushedJob } from "./pushed.ts";
 import type { Queue } from "./queue.ts";
 import { type KnownTarget, LOCAL } from "./routing.ts";
 import { signalsView } from "./signals.ts";
-import { LOG_GONE, type LsView, NO_LOG, statusView } from "./views.ts";
+import { LOG_GONE, type LsView, NO_LOG, pushedShown, statusView } from "./views.ts";
 import app from "./web/app.js" with { type: "text" };
 import archivo from "./web/fonts/archivo.woff2" with { type: "file" };
 import fontsLicence from "./web/fonts/OFL.txt" with { type: "text" };
@@ -52,10 +58,11 @@ import style from "./web/style.css" with { type: "text" };
 /*
  * The dashboard: pages of what the agent keeps, served on 127.0.0.1 only, behind a key (docs/plan/interfaces.md › The
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
- * opens it for listens on no port. It starts, ends and cancels nothing: it only reads, but for this machine's settings
- * (`POST /api/settings`) and the machines that may connect to it (`POST /api/machines/…`: add one, type the number of
- * one that asks by name, rename, remove), each changed with its key and from its own page. With the key, one can do
- * what `towerline machines` does, but give a machine the permission to push.
+ * opens it for listens on no port. It only reads, but for this machine's settings (`POST /api/settings`), the machines
+ * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, rename, remove), and
+ * a job that didn't pass, which it runs again (`POST /api/runs/<id>/again`): each with its key and from its own page.
+ * With the key, one can do what `towerline machines` does, but give a machine the permission to push; and start again
+ * what ran here already, for the same commit, never a command of one's own.
  */
 
 /** What the dashboard reads: the agent's queue, what runs and waits as `ls` says it, and where logs are. */
@@ -69,6 +76,12 @@ export interface DashboardSource {
   machines(): MachinesView;
   /** Changes the machines, or throws why it can't (`towerline machines`); none on a dashboard that only shows them. */
   changeMachines?: MachineChanges;
+  /** What was pushed from this machine to its router, as that one said it lately; none on one that may not push. */
+  pushed?(): Promise<PushedThere | undefined>;
+  /** One of those jobs, as its router tells it, or a part of its log: never another job of the router's (`ofPushed`). */
+  ofPushed?(id: string, what: "log" | undefined, from: string): Promise<Response>;
+  /** Runs a job again, by its id, or throws why it can't (`towerline rerun`). */
+  again?(id: string): Promise<void>;
   /** Changes `config.json` (`changeConfig`), or throws why it can't be. */
   configure(change: unknown): ConfigView | Promise<ConfigView>;
   /** The logs folder: a job's log is served only from there. */
@@ -218,6 +231,8 @@ const FONTS: Record<string, string> = {
 const RUN = /^\/api\/runs\/([^/]+)$/;
 const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|rename|remove|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
+const AGAIN = /^\/api\/runs\/([^/]+)\/again$/;
+const PUSHED = /^\/api\/pushed\/([A-Za-z0-9-]{1,64})(?:\/(log))?$/;
 
 /** One request to the dashboard. Exported for its tests. */
 export async function serve(req: Request, source: DashboardSource, access: Access, port: number): Promise<Response> {
@@ -227,13 +242,15 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   const url = new URL(req.url);
   const settings = url.pathname === "/api/settings";
   const machines = MACHINE_CHANGE.test(url.pathname);
-  const changes = (settings || machines) && req.method === "POST";
+  const again = AGAIN.exec(url.pathname)?.[1];
+  // A change that is never a page: only a settings' address is both.
+  const only = machines || again !== undefined;
+  const changes = (settings || only) && req.method === "POST";
   if (req.method !== "GET" && req.method !== "HEAD" && !changes)
-    return text(405, "the dashboard only reads, but for its settings and machines", undefined, {
-      allow: settings ? "GET, POST" : machines ? "POST" : "GET",
+    return text(405, "the dashboard only reads, but for its settings, its machines and a job run again", undefined, {
+      allow: settings ? "GET, POST" : only ? "POST" : "GET",
     });
-  // A change is never a page.
-  if (machines && !changes) return text(405, "a change is a POST", undefined, { allow: "POST" });
+  if (only && !changes) return text(405, "a change is a POST", undefined, { allow: "POST" });
   const file = FILES[url.pathname];
   if (file !== undefined) return text(200, file[0], file[1]);
   const font = FONTS[url.pathname];
@@ -253,16 +270,22 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   if (changes) {
     // From this page alone: a browser says whose page asks, and another's hasn't the key either.
     if (req.headers.get("origin") !== `http://${host}`) return text(403, "not from this page");
+    if (again !== undefined) return runAgain(decoded(again), source);
     return machines ? changeMachines(url.pathname, await req.text(), source) : change(await req.text(), source, now);
   }
   if (settings) return page(settingsOf(source, now));
-  if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now));
+  if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now, await source.pushed?.()));
   if (url.pathname === "/api/queue") return page(queue(url.searchParams, source, now));
   if (url.pathname === "/api/performance") return page(performance(url.searchParams, source, now));
   if (url.pathname === "/api/machines") return page(machinesOf(url.searchParams, source, now));
   if (url.pathname === "/api/signals") return page(signals(url.searchParams, source, now));
   const log = LOG.exec(url.pathname);
   if (log !== null) return logPart(source, decoded(log[1] as string), url.searchParams.get("from"));
+  const pushed = PUSHED.exec(url.pathname);
+  if (pushed !== null) {
+    const [, id, what] = pushed as unknown as [string, string, "log" | undefined];
+    return what === "log" ? pushedLog(source, id, url.searchParams.get("from")) : pushedRun(source, id, now);
+  }
   const run = RUN.exec(url.pathname);
   if (run !== null) {
     const id = decoded(run[1] as string);
@@ -346,7 +369,7 @@ function newestPushes(jobs: readonly Job[]): { pushes: ReadonlySet<string>; list
   return { pushes, listed: Math.min(listed, LISTED) };
 }
 
-function runs(query: URLSearchParams, source: DashboardSource, now: number): string {
+function runs(query: URLSearchParams, source: DashboardSource, now: number, there?: PushedThere): string {
   const { ms, ...stretch } = stretchOf(query, "7d");
   // One state, or several with commas (`canceled,replaced`); any that isn't one is left out.
   const states = [
@@ -379,7 +402,16 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number): str
   const live = <T extends Made>(of: readonly T[]) => withPulls(of, jobs).filter(only);
   return runsPage(
     {
-      ls: { ...ls, targets: ls.targets.map((t) => ({ ...t, running: live(t.running), queued: live(t.queued) })) },
+      ls: {
+        ...ls,
+        targets: ls.targets.map((t) => ({
+          ...t,
+          running: live(t.running),
+          queued: live(t.queued),
+          toCome: live(t.toCome),
+        })),
+      },
+      ...(there === undefined ? {} : { pushed: pushedOf(there, only, now) }),
       machines: source.machines().machines,
       history: {
         // Their times, over every run asked for; then the runs listed.
@@ -579,13 +611,95 @@ async function change(body: string, source: DashboardSource, now: number): Promi
   return page(settingsOf(source, now));
 }
 
+/** What was pushed from here, of the runs asked for: each job to come with the branch and pull request of its push. */
+function pushedOf(there: PushedThere, only: (job: Made) => boolean, now: number): PushedView {
+  const { router } = there;
+  if ("why" in there) return { router, why: there.why, waiting: [], jobs: [], toCome: [] };
+  const jobs = withPulls(pushedShown(there.jobs, now), there.jobs);
+  const toCome = there.toCome.map((job) => {
+    const its = there.jobs.find((one) => one.project === job.project && one.commit === job.commit);
+    return { ...job, branch: its?.branch ?? null, pr: its?.pr ?? null };
+  });
+  return {
+    router,
+    why: null,
+    waiting: there.waiting.filter(({ project, what, commit, branch }) => only({ project, name: what, commit, branch })),
+    jobs: jobs.filter(only),
+    toCome: withPulls(toCome, there.jobs).filter(only),
+  };
+}
+
+/** The page of a job pushed from here, as its router tells it now: less than is known of one here. */
+async function pushedRun(source: DashboardSource, id: string, now: number): Promise<Response> {
+  const res = await source.ofPushed?.(id, undefined, "0");
+  if (res === undefined || res.status === 404) return page(noPushedPage(id).text);
+  const { router, job, error } = (await res.json()) as { router: string; job?: PushedJob; error?: string };
+  if (job === undefined) return page(noPushedPage(id, { router, why: String(error) }).text);
+  const { usualMs } = job;
+  const status = statusView(asJob(job), undefined, usualMs === null ? {} : { usualMs });
+  return page(pushedPage(status.job, router, now, clockOf(now, source.timeZone), usualMs).text);
+}
+
+/** A part of its log, as `logPart` gives one of a job here: from its start when none is asked for. */
+async function pushedLog(source: DashboardSource, id: string, from: string | null): Promise<Response> {
+  const res = await source.ofPushed?.(id, "log", from ?? "0");
+  if (res === undefined || res.status === 404) return text(404, "its router keeps no log of it (any more)");
+  if (!res.ok) {
+    const { error } = (await res.json()) as { error?: string };
+    return text(res.status, `its log can't be asked for now: ${error}`);
+  }
+  const said = ["x-log-from", "x-log-next", "x-log-done"].flatMap((name) => {
+    const value = res.headers.get(name);
+    return value === null ? [] : [[name, value] as const];
+  });
+  return new Response(res.body, {
+    headers: { ...HEADERS, "content-type": "application/octet-stream", ...Object.fromEntries(said) },
+  });
+}
+
+/** Runs a job again as the page asks: its page as it is then, or why it isn't run, in words. */
+async function runAgain(id: string, source: DashboardSource): Promise<Response> {
+  const job = source.queue.get(id);
+  if (job === undefined || source.again === undefined) return text(404, "no such run");
+  const click = byClick(job);
+  if (click === undefined) return text(409, "it passed, goes on or was replaced: it isn't run again");
+  if ("why" in click) return text(409, click.why);
+  try {
+    await source.again(id);
+  } catch (error) {
+    return text(409, (error as Error).message);
+  }
+  return page(runOf(source.queue.get(id) ?? job, source, (source.now ?? Date.now)()));
+}
+
+/** What a job's page says of running it again: what a click does, or how it goes since it was. */
+function againOf(job: Job, ls: LsView, source: DashboardSource): Again | undefined {
+  if (source.again === undefined) return undefined;
+  const same = (one: { project: string; name: string; commit?: string | null; repo?: string | null }) =>
+    one.project === job.project &&
+    one.name === job.name &&
+    one.commit === job.commit &&
+    (one.repo ?? undefined) === job.repo;
+  const click = byClick(job);
+  if (click === undefined || job.commit === undefined) return click;
+  const newer = source.queue.history(job.createdAt).filter((one) => one.createdAt > job.createdAt && same(one));
+  const latest = newer.reduce<Job | undefined>(
+    (a, b) => (a === undefined || b.createdAt > a.createdAt ? b : a),
+    undefined,
+  );
+  if (latest !== undefined) {
+    const going = ls.targets.flatMap((t) => [...t.running, ...t.queued]).find((one) => one.id === latest.id);
+    return { ...(going === undefined ? {} : { going }), latest };
+  }
+  const toCome = ls.targets.flatMap((t) => t.toCome).find(same);
+  return toCome === undefined ? click : { toCome };
+}
+
 function runOf(kept: Job, source: DashboardSource, now: number): string {
   // Its pull request, from another run of its push when it was queued before the pull request was opened.
   const [job = kept] = withPulls([kept], source.queue.history(kept.createdAt));
-  const shown = source
-    .ls(now)
-    .targets.flatMap((t) => [...t.running, ...t.queued])
-    .find((j) => j.id === job.id);
+  const ls = source.ls(now);
+  const shown = ls.targets.flatMap((t) => [...t.running, ...t.queued]).find((j) => j.id === job.id);
   const status = statusView(job, undefined, {
     ...(shown?.usualMs === null || shown === undefined ? {} : { usualMs: shown.usualMs }),
     ...(shown?.startsAt === null || shown === undefined ? {} : { startsAt: shown.startsAt }),
@@ -598,6 +712,7 @@ function runOf(kept: Job, source: DashboardSource, now: number): string {
     now,
     clockOf(now, source.timeZone),
     status.job.usualMs ?? usualTimes(source.queue.history(now - USUAL_MS), now).get(key(job)) ?? null,
+    againOf(kept, ls, source),
   ).text;
 }
 

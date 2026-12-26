@@ -63,6 +63,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `…endsAt`, `…startsAt` | number or `null` | About when a running job ends, or a waiting one starts, from usual times. |
 | `…log` | string or `null` | A log file's path or a URL, once it runs and keeps one. |
 | `recent[]` | array | The last jobs that ended, newest first, 5 at most. |
+| `recent[].again` | array or `null` | The targets one may run on when [`towerline rerun`](/docs/reference/cli#rerun) runs it again without a terminal; `null` when it passed, was replaced or needs one. Since 0.31.0. |
 | `pushed` | object | The jobs [pushed from this machine](/docs/targets/machine#push-from-another-machine), which its router runs; in no count or list above. Absent on a machine that may not push. Since 0.30.0. |
 | `pushed.router`, `pushed.why` | string, string or `null` | The router's name, and why it can't be asked now: the lists are empty then. |
 | `pushed.waiting[]` | array | Pushes whose commit isn't on its remote yet: `project`, `what` (the set or the job), `commit`, `branch`, `at` (when the router took it). |
@@ -190,7 +191,8 @@ What runs and waits, by target. A waiting job is listed under the first target i
       "replacedBy": null,
       "endedAt": 1799995330000,
       "ranMs": 300000,
-      "log": "/Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log"
+      "log": "/Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log",
+      "again": ["local"]
     },
     {
       "id": "jmxm7r00000000000",
@@ -201,7 +203,8 @@ What runs and waits, by target. A waiting job is listed under the first target i
       "replacedBy": "jmxm8fcot0cce706e",
       "endedAt": 1799995200000,
       "ranMs": null,
-      "log": null
+      "log": null,
+      "again": null
     },
     {
       "id": "jmxm7a200000000000",
@@ -212,7 +215,8 @@ What runs and waits, by target. A waiting job is listed under the first target i
       "replacedBy": null,
       "endedAt": 1799991345000,
       "ranMs": 140000,
-      "log": null
+      "log": null,
+      "again": null
     }
   ],
   "towerline": {

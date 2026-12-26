@@ -64,10 +64,12 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   then, and the pages that had it must be opened again. `towerline dashboard` never opens the browser with the key. The
   page itself, its script and style need no key; what the agent keeps does. The agent answers only requests for its own
   address (the `Host` 127.0.0.1 or localhost and its port: no other site's name that resolves here), and only reads
-  (GET), but for this machine's settings and machines: it starts, ends and cancels nothing, and has no route of the socket's. A change
-  (`POST /api/settings`, `POST /api/machines/…`) takes the key and this page's own `Origin`, and is never a GET a link
-  could make. So the key is worth what `towerline machines` is: it can add a machine, never one that may push. Its answers allow no script but its own,
-  no frame, no referrer, nothing kept.
+  (GET), but for this machine's settings and machines, and a job it runs again: it has no route of the socket's, and
+  cancels nothing. A change (`POST /api/settings`, `POST /api/machines/…`, `POST /api/runs/{id}/again`) takes the key and
+  this page's own `Origin`, and is never a GET a link could make. So the key is worth what `towerline machines` is: it can
+  add a machine, never one that may push; and `towerline rerun` of a job kept here, for the commit it had, with no word of
+  the request in its command but the id of a job that is there. Its answers allow no script but its own, no frame, no
+  referrer, nothing kept.
 - **Pages made by the agent.** Each page is HTML the agent makes from the same views as the CLI's `--json` (history,
   `ls`, `status`): every value escaped there (a project, a branch, a command are anyone's text), put in place by the
   page's script, which asks again every 3 s while the tab is seen: a refresh keeps the focus, what is open, text being
@@ -88,7 +90,11 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   moves no focus there (looked at with Bun 1.5.0).
 - **Runs**: what runs and waits, as a line: those that wait are its stations, in their order, with what each waits for
   and about when it starts; each target in use is a branch, its jobs with how far they are of their usual time. The
-  user's machines are one (`Local`), with the slots of each, and a job on another says which (TOW-51). Then
+  user's machines are one (`Local`), with the slots of each, and a job on another says which (TOW-51). The jobs to come
+  are at the end of their target, each a hollow station with what it waits for: they have no page. The first three are
+  named, and a button unfolds the rest (TOW-60). On a machine that may push, what its router runs of it is apart, under the
+  router's name, as it takes none of this machine's slots (TOW-95). The page waits half a second for the router, then shows
+  what that one said last. Then
   the jobs that ended, by push (a project's commit on a branch; runs of changes over it apart), newest first, in whole
   pushes of 200 jobs at most (said when there are more): a push says how its jobs went, and is folded unless one of them failed, was lost or was slow, a
   state or a job is asked for, or it is the only one; what the reader opens or folds stays so. They are filtered by
@@ -101,6 +107,11 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   ran, in about the shares of its time (beside its usual time); its log, followed while it runs: its last 64 KB first,
   then what it adds; what it is (the fields of `status`); and what ran on its target while it waited (Towerline doesn't
   say which held it back). Only a log in the logs folder is read (`GET /v1/jobs/{id}/log` on the socket says the same).
+- **A run that didn't pass** can be run again from its page (TOW-89): the button names the targets it may run on. Once it
+  was, the page says how the new run goes, or that it is to come, and so does any later look at it: found by its project,
+  name, commit and repository, whoever ran it again. One that needs a terminal says the command.
+- **A pushed job** has a page and its log at `/pushed/<id>`, with what the router tells of it: no command, no use of the
+  machine, nothing of what else ran there. The agent asks for it as `towerline status` and `logs` do.
 - **The queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), the user's machines
   first, under one title, each with its own lanes (this one's, then the others' by name), each job that ran on as many lanes as its weight takes, a link to it, marked in red when it failed or was lost,
   coloured by project (by the order the projects kept first came in, so a project keeps its colour whatever the page
@@ -150,12 +161,20 @@ job, its log and a cancel. What it shows and what its items do are the CLI's.
   with its own. When that fails, it goes on drawing, says so in `menubar.log` (with what to run), and doesn't try that
   version again. A helper from before 0.7.1 doesn't: `towerline menu --stop`, then `towerline menu`, once.
 - The icon: a stack, and beside it how many run, then how many wait (`2·3`); a warning sign when `ls` fails or speaks
-  a schema it doesn't know ("run `towerline menu` again"). VoiceOver reads it.
+  a schema it doesn't know ("run `towerline menu` again"). VoiceOver reads it. The count is of this machine's own jobs:
+  not those to come, which hold no place, nor those its router runs. `?` stands for it when an agent is there but doesn't
+  answer (TOW-88): the menu says so, since when, and copies `towerline agent status` for a terminal.
 - The menu, by target: each job (project › name; running for how long and where, or waiting and its place in line).
   A job's log opens in a text editor (`open -t`), never by what its name says it is; a URL only when it is https.
   Cancel runs `towerline cancel`; for a running job it asks first, Don't cancel the default. Job names are shown as
   text, control characters as `?`.
-- A job that ended is gone from the menu, as from `ls`: its log with it (`towerline logs <job>` still has it).
+- The jobs to come are lines at the end of their target, three at most and how many more; they can't be clicked. What was
+  pushed from here is below the targets, under its router's name, with a job's log and Cancel: `towerline logs` brings a
+  log the router keeps into a file only the user can read, in the system's temporary folder.
+- A job that ended lately has its log, and Run again when `ls --json` says where it may run (`recent[].again`): `towerline
+  rerun`, from Towerline's folder, whose words are shown when it refuses.
+- A folder the agent can't open is said above the targets, by its projects. When macOS keeps it closed, or may be asking,
+  one line opens Privacy & Security › Files and Folders.
 - Open dashboard runs `towerline dashboard --no-start`, while an agent runs (the menu starts none, and with
   `--no-start` neither does the command, should the agent have left since); when it fails, it says why.
 - Found beside the binary (an archive), in its Homebrew keg's `libexec`, or `TOWERLINE_MENUBAR`. The release builds it

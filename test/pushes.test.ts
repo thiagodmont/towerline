@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
 import { checkoutsOf, gitWith, REPOSITORY_FILE } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
+import { AgentClient } from "../src/client.ts";
 import { askPushed, pushTo, readRouter } from "../src/link.ts";
 import type { MachinesView } from "../src/machines.ts";
 import type { Job } from "../src/model.ts";
@@ -391,6 +392,19 @@ describe("a push from a runner", () => {
     expect(mac.queue.history(0)[0]).toMatchObject({ commit: made.commit, branch: "main", repo: URL_HERE });
     expect(readFileSync(mac.queue.history(0)[0]?.log as string, "utf8")).toContain("first\n");
     expect(jobs(laptop)).toEqual([]);
+    // Its own dashboard shows them, with a page and a log each, which the router gives.
+    const socket = new AgentClient(paths(home("laptop")).socket);
+    const { url } = (await (await socket.request("POST", "/v1/dashboard")).json()) as { url: string };
+    const { origin, hash } = new URL(url);
+    const page = async (path: string) => {
+      const res = await fetch(`${origin}${path}`, { headers: { authorization: `Bearer ${hash.slice(5)}` } });
+      return res.text();
+    };
+    const first = mac.queue.history(0).find(({ name }) => name === "ci/one") as Job;
+    await until("its dashboard to have them", async () => (await page("/api/runs")).includes(`#/pushed/${first.id}`));
+    expect(await page("/api/runs")).toContain("Pushed from here <span>on the router mac</span>");
+    expect(await page(`/api/pushed/${first.id}`)).toContain("Pushed from here, on the router mac");
+    expect(await page(`/api/pushed/${first.id}/log`)).toContain("first\n");
     // Both say it may; the list's words too.
     expect((await list("mac")).machines.map((m) => m.mayPush)).toEqual([null, true]);
     expect((await list("laptop")).machines.map((m) => m.mayPush)).toEqual([null, true]);

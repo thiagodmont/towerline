@@ -192,6 +192,38 @@ jobs:
     await settled(commit, 5);
   });
 
+  it("runs a job again for a click on the dashboard, and says there why it doesn't", async () => {
+    await agent.stop();
+    agent = startAgent({ dir: home, targets: [cloud], followMs: 5, slots: 4, self: system().self });
+    const yml = `on: push
+jobs:
+  a: { runs-on: ubuntu-latest, steps: [{ run: "exit 3" }] }
+`;
+    const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": "" });
+    expect((await towerline(["run", "--detach", "--project", "web", "--job", "ci/a"])).code).toBe(0);
+    await settled(commit, 1);
+    const [first] = jobs() as [Job];
+    const { url } = (await (await new AgentClient(paths(home).socket).request("POST", "/v1/dashboard")).json()) as {
+      url: string;
+    };
+    const { origin, hash } = new URL(url);
+    const authorization = `Bearer ${hash.slice("#key=".length)}`;
+    const click = async () => {
+      const at = `${origin}/api/runs/${first.id}/again`;
+      const res = await fetch(at, { method: "POST", headers: { authorization, origin } });
+      return [res.status, await res.text()] as const;
+    };
+    const [status, page] = await click();
+    expect([status, page.includes("It runs again: ") || page.includes("It ran again: ")]).toEqual([200, true]);
+    await settled(commit, 2);
+    expect(jobs()[1]).toMatchObject({ name: "ci/a", commit, state: "failed", again: { job: "ci/a" } });
+    // Its repository is gone: the command's own words.
+    rmSync(repo, { recursive: true, force: true });
+    const [refused, why] = await click();
+    expect(refused).toBe(409);
+    expect(why).toStartWith("can't run web › ci/a again: no repository known here has ");
+  });
+
   it("runs the failed jobs of a commit again, together: their entries alone, and what then never ran", async () => {
     const step = 'runs-on: ubuntu-latest, steps: [{ run: "true" }]';
     const yml = `on: push
