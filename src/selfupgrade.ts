@@ -140,10 +140,11 @@ export class Upgrader {
       });
   }
 
-  async stop(): Promise<void> {
+  /** Leaves what is in the folder there when it isn't its agent's any more (`mine`): another's download may be. */
+  async stop(mine: () => boolean = () => true): Promise<void> {
     this.#over.abort();
     await this.#working;
-    this.#clear();
+    if (mine()) this.#clear();
   }
 
   #set(state: Upgrade | undefined): void {

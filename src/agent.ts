@@ -541,17 +541,6 @@ export function startAgent({
       network.changed();
       goIfEmpty();
     };
-    // Twice in a row, so that no look falls as a folder is put in another's place.
-    let missing = 0;
-    const folderLooks = setInterval(() => {
-      missing = here() ? 0 : missing + 1;
-      if (missing < 2 || stopping) return;
-      stopping = true;
-      clearInterval(check);
-      say(`\`${p.dir}\` was deleted or moved: nothing finds this agent there any more, so it stops`);
-      leave({ restart: false, gone: true });
-    }, folderMs);
-    folderLooks.unref?.();
     // An upgrade there is restarted into; one that no longer runs, or is this version again, isn't: the agent stays.
     const upgrade = (version: string | undefined, seen?: string) => {
       if (version !== undefined) {
@@ -749,6 +738,17 @@ export function startAgent({
     // Once a day from here, once nothing can fail its start any more (a failed start leaves no timer behind).
     pruning = setInterval(prune, PRUNE_EVERY_MS);
     pruning.unref?.();
+    // Twice in a row, so that no look falls as a folder is put in another's place.
+    let missing = 0;
+    const folderLooks = setInterval(() => {
+      missing = here() ? 0 : missing + 1;
+      if (missing < 2 || stopping) return;
+      stopping = true;
+      clearInterval(check);
+      say(`\`${p.dir}\` was deleted or moved: nothing finds this agent there any more, so it stops`);
+      leave({ restart: false, gone: true });
+    }, folderMs);
+    folderLooks.unref?.();
     load.start();
     // The containers of runs that were killed, and whether a runner can make one: now, then on a timer, one look at a
     // time.
@@ -841,7 +841,7 @@ export function startAgent({
         clearInterval(sweeps);
         clearInterval(tidies);
         clearInterval(looksAtRouter);
-        await upgrader?.stop();
+        await upgrader?.stop(here);
         tidier.stop();
         watcher?.stop();
         load.stop();
@@ -862,8 +862,7 @@ export function startAgent({
         for (const end of streams) end();
         // Not in a folder that is another agent's by now: stopping the server removes the socket at its path, whosever
         // it is. This one is served to no one, and ends with the process.
-        const own = here();
-        if (own) {
+        if (here()) {
           await Promise.race([server.stop(), Bun.sleep(1000)]);
           await server.stop(true);
         } else server.unref();
@@ -875,10 +874,12 @@ export function startAgent({
         } catch (error) {
           console.error(`towerline agent: couldn't post the statuses of the jobs just ended: ${String(error)}`);
         }
-        if (own) keepWhere(opened, inode, p.mark, say);
+        // Asked again: the folder may have changed hands while it waited.
+        const still = here();
+        if (still) keepWhere(opened, inode, p.mark, say);
         closed = true;
         opened.close();
-        if (own) {
+        if (still) {
           rmSync(p.socket, { force: true });
           rmSync(p.pid, { force: true });
         }
