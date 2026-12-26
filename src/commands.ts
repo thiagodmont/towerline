@@ -3,7 +3,7 @@ import { inWords } from "./address.ts";
 import type { Limited } from "./agent.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
-import { AgentClient, ensureAgent } from "./client.ts";
+import { AgentClient, ensureAgent, unansweringText } from "./client.ts";
 import { filesOf, keptOf, listFiles } from "./files.ts";
 import {
   HISTORY_STATES,
@@ -457,9 +457,13 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
   try {
     const client = new AgentClient(paths(dir).socket);
     if (!args.includes("--no-start")) await ensureAgent(dir, { self: sys.self, start: starter(sys) });
-    else if ((await client.info()) === undefined) {
-      io.err("towerline dashboard: no agent runs: the dashboard is the agent's (`towerline agent` starts one)\n");
-      return EXIT.error;
+    else {
+      const probe = await client.probe();
+      if (typeof probe === "string") {
+        const why = "no agent runs: the dashboard is the agent's (`towerline agent` starts one)";
+        io.err(`towerline dashboard: ${probe === "absent" ? why : unansweringText(dir)}\n`);
+        return EXIT.error;
+      }
     }
     const res = await client.request("POST", "/v1/dashboard", undefined, AbortSignal.timeout(10_000));
     if (res.status === 404) {

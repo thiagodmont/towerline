@@ -95,11 +95,14 @@ describe("towerline ls", () => {
     // One that doesn't answer may have jobs.
     const mute = Bun.serve({ unix: paths(dir).socket, fetch: () => new Promise<Response>(() => {}) });
     try {
-      const [words, json, job] = await Promise.all([
+      const [words, json, job, dashboard] = await Promise.all([
         towerline("ls"),
         towerline("ls", "--json"),
         towerline("status", "x"),
+        towerline("dashboard", "--no-start"),
       ]);
+      expect(dashboard.code).toBe(1);
+      expect(dashboard.err).toBe("towerline dashboard: the agent is there but doesn't answer\n");
       expect(words.out).toContain("the agent is there but doesn't answer, so what runs and waits isn't known");
       expect(JSON.parse(json.out)).toMatchObject({ agent: null, unanswered: true });
       expect(job).toEqual({ code: 1, out: "", err: "towerline: the agent doesn't answer: can't look for `x`\n" });

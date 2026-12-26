@@ -62,6 +62,7 @@ export class Folders {
   readonly #unopened = new Map<string, { project: string; folder: string; since: number; refused?: string }>();
   /** What was said of a folder: once, not on every look. */
   readonly #said = new Map<string, string>();
+  #stopped = false;
 
   constructor({ say, cat = [CAT], openMs = OPEN_MS, home = homedir(), platform = process.platform }: FoldersOptions) {
     this.#say = say;
@@ -71,8 +72,9 @@ export class Folders {
     this.#platform = platform;
   }
 
-  /** The settings file of the project at `root`, for `readSettings`; nothing while its folder doesn't open. */
+  /** The settings file of the project at `root`, for `readSettings`; nothing while its folder doesn't open, or once stopped. */
   async settings({ project, root }: { project: string; root: string }): Promise<Files | undefined> {
+    if (this.#stopped) return undefined;
     const path = join(root, SETTINGS_FILE);
     // That it is there, the system says without asking anyone.
     if (!isFile(path)) {
@@ -85,6 +87,8 @@ export class Folders {
     const reading = this.#read(path);
     this.#readings.set(folder, reading);
     const got = await within(reading.got, this.#openMs);
+    // Its reader was stopped with the others: that says nothing of the folder.
+    if (this.#stopped) return undefined;
     if (got === undefined) return this.#not(root, { project, folder });
     this.#readings.delete(folder);
     if ("refused" in got) {
@@ -94,7 +98,10 @@ export class Folders {
     }
     this.#unopened.delete(root);
     const others = [...this.#unopened.values()].some((one) => one.folder === folder);
-    if (!others && this.#said.delete(folder)) this.#say(`\`${folder}\` opens now`);
+    // What was said of all that is in it, and of this project's own file.
+    for (const one of new Set(others ? [root] : [folder, root])) {
+      if (this.#said.delete(one)) this.#say(`\`${one}\` opens now`);
+    }
     return only(got.text);
   }
 
@@ -113,8 +120,9 @@ export class Folders {
     return [...all.values()];
   }
 
-  /** Leaves no process behind that waits for a folder. */
+  /** Leaves no process behind that waits for a folder, and starts no other. */
   stop(): void {
+    this.#stopped = true;
     for (const reading of this.#readings.values()) reading.stop();
     this.#readings.clear();
   }

@@ -115,7 +115,10 @@ describe("a watched project's folder", () => {
 
   it("with a file that can't be read is that project's own trouble, not its neighbors'", async () => {
     const some = join(dir, "some.sh");
-    writeFileSync(some, 'case "$1" in *web*) echo "cat: $1: Permission denied" >&2; exit 1;; esac; exec cat "$1"\n');
+    writeFileSync(
+      some,
+      `case "$1" in *web*) [ -e '${dir}/right' ] || { echo "cat: $1: Permission denied" >&2; exit 1; };; esac; exec cat "$1"\n`,
+    );
     const { folders, said } = opened(["/bin/sh", some], 5000);
     const [web, api] = [project("Documents/web", "a"), project("Documents/api", "b")];
     for (let look = 0; look < 2; look++) {
@@ -123,7 +126,14 @@ describe("a watched project's folder", () => {
       expect((await folders.settings(api))?.read(SETTINGS_FILE)).toBe("b");
     }
     expect(folders.unopened()).toMatchObject([{ folder: web.root, projects: ["web"], refused: "Permission denied" }]);
-    expect(said).toEqual([`web: its watched branches aren't looked at: \`${web.root}\`: Permission denied`]);
+    const why = `web: its watched branches aren't looked at: \`${web.root}\`: Permission denied`;
+    expect(said).toEqual([why]);
+    // Put right, then wrong again: said again.
+    writeFileSync(join(dir, "right"), "");
+    expect((await folders.settings(web))?.read(SETTINGS_FILE)).toBe("a");
+    rmSync(join(dir, "right"));
+    await folders.settings(web);
+    expect(said).toEqual([why, `\`${web.root}\` opens now`, why]);
   });
 
   it("says how its reader ended when that says nothing", async () => {
@@ -132,13 +142,21 @@ describe("a watched project's folder", () => {
     expect(folders.unopened()[0]?.refused).toBe("cat ended with 3");
   });
 
-  it("leaves no process waiting for it once the agent stops", async () => {
+  it("leaves no process waiting for it once the agent stops, nor starts another", async () => {
     const gate = await gated(dir, "Documents");
-    const { folders } = opened(gate.cat);
-    await folders.settings(project("Documents/web", "a"));
+    const { folders, said } = opened(gate.cat, 5000);
+    const web = project("Documents/web", "a");
+    // Stopped while a look waits for it: its reader's end says nothing of the folder.
+    const look = folders.settings(web);
+    for (let i = 0; i < 200 && gate.pids().length === 0; i++) await Bun.sleep(10);
     const pid = gate.pids()[0] as number;
     expect(() => process.kill(pid, 0)).not.toThrow();
     folders.stop();
+    expect(await look).toBeUndefined();
+    expect(await folders.settings(web)).toBeUndefined();
+    expect(await folders.settings(project("code/other", "b"))).toBeUndefined();
+    expect(gate.started()).toHaveLength(1);
+    expect(said).toEqual([]);
     let gone = false;
     for (let i = 0; i < 200 && !gone; i++) {
       await Bun.sleep(10);
