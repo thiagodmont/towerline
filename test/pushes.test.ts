@@ -38,7 +38,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function git(cwd: string, ...args: string[]): string {
   const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-  const { stdout, stderr, exitCode } = Bun.spawnSync(["git", ...who, ...args], { cwd });
+  const { stdout, stderr, exitCode } = Bun.spawnSync(["git", ...who, ...args], { cwd, env: process.env });
   if (exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${stderr}`);
   return stdout.toString().trim();
 }
@@ -327,7 +327,8 @@ describe("a push from a runner", () => {
     console.error = errors;
   });
   const home = (name: string) => join(root, name);
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, TOWERLINE_TARGETS: "" };
+  const { PATH, HOME, GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM } = process.env;
+  const env = { PATH, HOME, GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM, TOWERLINE_TARGETS: "" };
   function machine(name: string, more: Partial<AgentOptions> = {}): Agent {
     const agent = startAgent({
       dir: home(name),
