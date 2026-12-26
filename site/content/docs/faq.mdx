@@ -47,6 +47,19 @@ Towerline is open source, under the MIT license. A job on a cloud target uses th
 
 <Accordions>
 
+<Accordion title="A check failed for nothing: how do I run it again?">
+
+Run it again for the same commit, with its status on the pull request (since 0.30.0):
+
+```sh
+towerline rerun jmxm8f      # one job, by its id or the start of it
+towerline rerun --failed    # every job of HEAD's commit that didn't pass
+```
+
+What passed isn't run again. See [rerun](/docs/reference/cli#rerun).
+
+</Accordion>
+
 <Accordion title="macOS won't open the binary I downloaded">
 
 The macOS binaries are signed ad hoc, not notarized, so a binary downloaded with a browser is quarantined. Clear it:

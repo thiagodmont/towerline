@@ -613,6 +613,40 @@ second (`GET /v1/commits/{sha}`), and starts one when none runs, as `towerline h
 Not chosen: asking the code host for the statuses (a network, a login, and only what is reported), and a filter of
 `history` by commit, which can't say that all ended.
 
+## Running a job again
+
+A job that failed for nothing took a command nobody remembers to run again, in the right folder, and `--report` left out
+kept the pull request red (TOW-82).
+
+```sh
+towerline rerun <job>                # the same job, for the same commit, in the background
+towerline rerun --failed             # the jobs of HEAD's commit that didn't pass, and those that then never ran
+```
+
+- **It is a `towerline run --detach`** with what the queue kept of the job: project, commit, branch, repository, pull
+  request, whether it reports. So its status goes from red to green, it goes where the settings say, and it counts in the
+  history and the signals as a run of its own. The settings are the commit's, as for any background run.
+- **What the queue keeps for it** (`jobs.again`): which job of the project it is, with its matrix entry's name; or, for a
+  background command, the folder of its repository it was run from. And what its run said once, over the settings (`--on`,
+  `--container`): the job run again goes there too, unless `rerun --on` says otherwise.
+- **The jobs it needs aren't run again when they passed.** `--reuse` takes what they gave, their result and outputs, from
+  the last run of the commit that had them (`runs.results`, said by each run as they end: 64 KB of outputs a job at most).
+  One that didn't pass, or that nothing is kept of, runs again. Without this, running a last job such as `ci/passed` again,
+  which needs all the others, would run everything.
+- **A matrix's entry runs alone** (`--entry`, by its name in the queue). For the jobs that need it, the job then ends as
+  these entries do, as on GitHub. The run says nothing of the job as a whole, only of these entries.
+- **The failed jobs of a commit are one run**, so that what several of them need runs once. A background command is a run
+  of its own, as is each group given a target of its own.
+- **Where it runs from**: a repository that has the commit and the job's remote. First those the project's background runs
+  have checkouts of (a push from a runner has its clone on the router), then the folder it is asked in. It works from any
+  folder.
+- **Refused**, saying what to type instead: a job that runs or waits still, or is there again already; a command from a
+  terminal (its folder and environment aren't kept); one that ran a working tree's changes; one of a Towerline from before
+  this; a commit no known repository has. A job a router gave this machine is run again there.
+- A background command gets the environment of the terminal `rerun` is typed in, not the one it had: that isn't kept.
+
+Not chosen: `--reuse` in the foreground, as the working tree isn't the commit whose jobs passed.
+
 ## History and stats
 
 The agent keeps every job it ran: its project, name, commit, times and how it ended. `towerline history` and
@@ -1609,6 +1643,7 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
 | `towerline run --replace[=running] … -- <cmd>`             | cancel older runs of the job on its branch           |
 | `towerline run --lock NAME … -- <cmd>`                     | run only when no running job holds the lock          |
 | `towerline wait [--commit C] [--timeout 30m] [--json]`     | wait until a commit's jobs ended: 0 when all passed  |
+| `towerline rerun <job>` / `rerun --failed [--commit C]`    | run a job again for its commit, or the failed ones   |
 | `towerline history [--project P] [--since 7d] [--json]`    | the jobs that ended, newest first, and their times   |
 | `towerline stats [--project P] [--since 7d] [--json]`      | each job's runs, share passed, p50, p90 and trend    |
 | `towerline signals [--project P] [--since 7d] [--json]`    | the patterns that cost time, and the runs of each    |

@@ -4,6 +4,13 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **`towerline rerun <job>` runs a job again for the same commit**, in the background and from any folder, with the same
+  branch, repository and status on the commit. `towerline rerun --failed` runs again the jobs of `HEAD`'s commit that
+  didn't pass, and those that never ran for it, as one run. The jobs they need that passed aren't run again: their results
+  and outputs are used. A job that failed names the command: its notification, `towerline logs` and `towerline wait`.
+  Jobs run before this version can't be run again this way.
+- **`towerline run --job` can be given more than once**, `--entry "ci/test (1)"` runs one entry of a job's matrix alone, and
+  `--reuse`, with `--detach`, doesn't run again what passed for the commit.
 - **`towerline wait` waits until the jobs of a commit ended, and says how**: `git push && towerline wait`. It prints each
   job as it ends, with the command that shows the log of one that failed. Its exit code is 0 when all passed, 1 when one
   didn't or never ran, and 3 when that can't be known: no job came within a minute, or the time of `--timeout` ran out.

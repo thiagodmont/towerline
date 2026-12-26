@@ -1205,7 +1205,9 @@ describe("towerline run --detach", () => {
     rmSync(ready);
     expect((await towerline(background({ CODE: "4" }), "--name", "check", "--", "./job.sh")).code).toBe(4);
     const failed = JSON.parse(readFileSync(ready, "utf8")).id;
-    expect(notified).toEqual([`Towerline: web › check failed (exit 4): towerline logs ${failed}`]);
+    expect(notified).toEqual([
+      `Towerline: web › check failed (exit 4): towerline logs ${failed}; towerline rerun ${failed} runs it again`,
+    ]);
     rmSync(ready);
     // Exit 143 of its own (a SIGTERM no one sent through Towerline): a failure, said.
     expect((await towerline(background({ CODE: "143" }), "--name", "check", "--", "./job.sh")).code).toBe(143);

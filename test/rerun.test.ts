@@ -297,11 +297,11 @@ jobs:
     expect(await usage("--failed")).toContain("no repository with a commit is here");
     expect(await towerline(["rerun", "j0"])).toMatchObject({ code: 1, err: "towerline: no job `j0`\n" });
     // On a runner, one of its router's isn't known here.
-    writeFileSync(paths(home).router, JSON.stringify({ address: "https://mac:1", name: "phone", cert: "c", key: "k" }));
+    writeFileSync(paths(home).config, JSON.stringify({ router: "https://mac:7433" }));
     expect((await towerline(["rerun", "j0"])).err).toEndWith(
       "this machine's router has queued jobs too: run it there for one of its own\n",
     );
-    rmSync(paths(home).router);
+    rmSync(paths(home).config);
     committed({ a: "" });
     await agent.stop();
     expect(await towerline(["rerun", "--failed"])).toMatchObject({
@@ -332,6 +332,10 @@ describe("a run of several jobs, of some entries, or with what passed", () => {
     const both = ["--job", "ci/a", "--job", "ci/m", "--job", "ci/a", "--entry", "ci/m (2)"];
     expect((await towerline(["run", ...both])).code).toBe(0);
     expect(jobs().map((j) => j.name)).toEqual(["ci/a", "ci/m (2)"]);
+    expect(await towerline(["rerun", "--failed"])).toEqual({
+      ...{ code: 0, out: "" },
+      err: `towerline rerun: no job of ${commit.slice(0, 12)} failed\n`,
+    });
     const none = await towerline(["run", "--job", "ci/m", "--entry", "ci/m (3)"]);
     expect(none).toMatchObject({
       code: 1,
