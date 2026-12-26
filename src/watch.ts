@@ -1,6 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { type Git, gitWith, type Repository, repositories, withoutGitEnv } from "./checkout.ts";
-import { repoUrl } from "./codehost.ts";
+import { type Git, gitWith, type Repository, remoteAddress, repositories, withoutGitEnv } from "./checkout.ts";
 import { Folders, type FoldersOptions, type Unopened } from "./folders.ts";
 import { paths } from "./paths.ts";
 import { commitFiles, isPattern, readSettings, watchedBy } from "./settings.ts";
@@ -127,7 +126,7 @@ export class Watcher {
     if (settings.watch === undefined) return;
     // The repository as its settings name it (not what `insteadOf` makes of it): its jobs' and statuses'.
     const configured = (await this.#git(["config", "--get", "remote.origin.url"], root)).out;
-    const repo = configured === "" ? undefined : repoUrl(configured);
+    const repo = configured === "" ? undefined : await remoteAddress(configured, root, this.#git);
     const watch = settings.watch;
     const patterns = Object.keys(watch).filter((name) => isPattern(name) && watch[name] !== false);
     const named = Object.keys(watch).filter((name) => !isPattern(name) && watch[name] !== false);

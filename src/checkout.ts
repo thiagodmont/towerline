@@ -10,7 +10,8 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { isRelativePath, repoUrl } from "./codehost.ts";
 
 /**
  * The variables that point git at one repository (`git rev-parse --local-env-vars`). A git hook is given some (a push
@@ -241,6 +242,52 @@ async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git)
       held.close();
     },
   };
+}
+
+/**
+ * The address of a remote of the repository at `cwd` as a job keeps it (`repoUrl`). A path from the repository's folder
+ * (`../web.git`) is made whole, as it is read from other folders: a mirror's, or another machine's. Git reads it from the
+ * top of the worktree it runs in, so from there when a repository is there. From most linked worktrees (Towerline's own
+ * checkouts, too) it leads nowhere: then it is the main working tree's, where the remote was named.
+ */
+export async function remoteAddress(remote: string, cwd: string, git: Git): Promise<string> {
+  if (!isRelativePath(remote)) return repoUrl(remote);
+  const [folders, tree] = await Promise.all([
+    git(["rev-parse", "--git-dir", "--git-common-dir"], cwd),
+    // None in a bare repository's own folder.
+    git(["rev-parse", "--show-toplevel"], cwd),
+  ]);
+  const [own, common] = folders.out.split("\n");
+  if (folders.code !== 0 || own === undefined || common === undefined) return remote;
+  const shared = resolve(cwd, common);
+  const from = (folder: string) => resolve(realpathSync(folder), remote);
+  if (tree.code === 0 && (resolve(cwd, own) === shared || (await isRepository(from(tree.out), git)))) {
+    return from(tree.out);
+  }
+  const main = await mainFolder(shared, git);
+  return main === undefined || !existsSync(main) ? remote : from(main);
+}
+
+/** Whether git finds a repository at a path, as it looks for a remote's: with its `.git` or not, bare or not. */
+async function isRepository(path: string, git: Git): Promise<boolean> {
+  for (const at of [join(path, ".git"), path, join(`${path}.git`, ".git"), `${path}.git`]) {
+    if (existsSync(at) && (await git(["rev-parse", "--resolve-git-dir", at], "/")).code === 0) return true;
+  }
+  return false;
+}
+
+/**
+ * The folder that git reads a repository's paths from, by its git folder: its main working tree's, or its own when it
+ * is a bare one's. Nothing when git doesn't say where that is (one made with `--separate-git-dir`).
+ */
+async function mainFolder(shared: string, git: Git): Promise<string | undefined> {
+  // Asked of the git folder itself: a linked worktree doesn't see what is its alone (`extensions.worktreeConfig`).
+  const setting = async (name: string) => (await git(["--git-dir", shared, "config", "--get", name], shared)).out;
+  // A submodule's: its git folder is in the one of the repository it is in.
+  const tree = await setting("core.worktree");
+  if (tree !== "") return resolve(shared, tree);
+  if (basename(shared) === ".git") return dirname(shared);
+  return (await setting("core.bare")) === "true" ? shared : undefined;
 }
 
 /** Whether the folder at `path` is a worktree git knows of the repository whose top folder is `repo`. */

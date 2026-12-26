@@ -1,4 +1,5 @@
 import { RIGHT } from "./byname.ts";
+import { isRelativePath } from "./codehost.ts";
 import { DEFAULT_PORT } from "./config.ts";
 import type { ConfigView } from "./configure.ts";
 import { type Asked, type Choices, pushOf } from "./filter.ts";
@@ -1151,7 +1152,8 @@ function mayRunWords({ projects }: Pick<MachineView, "projects">): string {
 
 /** Every project, or only those ticked of the repositories jobs ran of here, with those it may run already. */
 function choosing(projects: readonly string[] | null, repositories: readonly string[]): Html {
-  const all = eachOnce([...(projects ?? []), ...repositories]);
+  // A path from a folder is the address of no job any more: they have the whole one, which is here too.
+  const all = eachOnce([...(projects ?? []), ...repositories]).filter((repo) => !isRelativePath(repo));
   // In the order they ran, as they were: one ticked doesn't move.
   const order = (repo: string) => {
     const at = repositories.findIndex((one) => sameRepository(one, repo));

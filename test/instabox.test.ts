@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -32,6 +33,8 @@ import {
   STATUS_SCRIPT,
 } from "../src/instabox.ts";
 import { type Job, type JobRequest, StartCanceled, StartRefused } from "../src/model.ts";
+import { madeFor } from "../src/run.ts";
+import { realSystem } from "../src/system.ts";
 import { until } from "./until.ts";
 
 const COMMIT = "a".repeat(40);
@@ -303,6 +306,75 @@ describe("the commits sent to a box", () => {
     // The mirror keeps no ref of the job.
     const mirror = join(mirrors, readdirSync(mirrors)[0] as string);
     expect(await run(mirror, "for-each-ref", "refs/towerline")).toBe("");
+  });
+
+  it("are fetched from a remote that is a path from its repository's folder, whichever folder asks", async () => {
+    const first = await commit("a");
+    await run(work, "push", "-q", "origin", "HEAD:main");
+    // Deeper than the mirrors: read from their folder, the path leads elsewhere.
+    const deep = join(dir, "a", "b", "web");
+    await run(dir, "clone", "-q", origin, deep);
+    await run(dir, "clone", "-q", "--bare", origin, join(deep, "own.git"));
+    mkdirSync(join(deep, "src"));
+    const linked = join(dir, "linked");
+    await run(deep, "worktree", "add", "-q", linked);
+    const madeIn = async (cwd: string) => (await madeFor({}, { ...realSystem(), cwd })).repo;
+    const real = realpathSync(dir);
+    for (const [remote, whole] of [
+      ["../../../origin.git", join(real, "origin.git")],
+      ["./own.git", join(real, "a/b/web/own.git")],
+      ["own.git", join(real, "a/b/web/own.git")],
+    ] as const) {
+      await run(deep, "remote", "set-url", "origin", remote);
+      for (const cwd of [deep, join(deep, "src"), linked]) expect(await madeIn(cwd)).toBe(whole);
+      const into = mkdtempSync(join(dir, "into-"));
+      expect(await mirrorCommits(mirrors, git).bundle(whole, first, "job/j1", into)).toBe(true);
+    }
+    // Where a worktree's own folder leads to another repository, that is the one git asks from there.
+    const other = join(dir, "x", "origin.git");
+    await run(dir, "clone", "-q", "--bare", origin, other);
+    await run(deep, "remote", "set-url", "origin", "../../../origin.git");
+    const further = join(dir, "x", "a", "b", "further");
+    await run(deep, "worktree", "add", "-q", further);
+    await run(further, "ls-remote", "origin");
+    expect(await madeIn(further)).toBe(join(real, "x", "origin.git"));
+    // A folder that is no repository isn't: git asks nothing of it.
+    for (const remote of ["../../..", "../plain"]) {
+      await run(deep, "remote", "set-url", "origin", remote);
+      mkdirSync(join(dir, "x", "a", "b", "plain"), { recursive: true });
+      expect(await madeIn(further)).toBe(join(real, "a", "b", "web", remote));
+    }
+    // A submodule's git folder is elsewhere, and says where its main working tree is.
+    const outer = join(dir, "outer");
+    await run(dir, "clone", "-q", origin, outer);
+    await run(outer, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", origin, "in/web");
+    const module = join(outer, "in", "web");
+    await run(module, "remote", "set-url", "origin", "../web.git");
+    await run(module, "worktree", "add", "-q", join(dir, "of-module"));
+    // One with worktrees alone: its paths are from its own folder.
+    const bare = join(dir, "bare", "web.git");
+    await run(dir, "clone", "-q", "--bare", origin, bare);
+    await run(bare, "remote", "set-url", "origin", "../up.git");
+    await run(bare, "worktree", "add", "-q", join(dir, "of-bare"), "main");
+    // One that doesn't say where its working tree is: the path stays as it is, never another's.
+    const apart = join(dir, "apart");
+    await run(dir, "clone", "-q", "--separate-git-dir", join(dir, "apart-git"), origin, apart);
+    await run(apart, "remote", "set-url", "origin", "../up.git");
+    await run(apart, "worktree", "add", "-q", join(dir, "of-apart"));
+    for (const [cwd, whole] of [
+      [module, join(real, "outer/in/web.git")],
+      [join(dir, "of-module"), join(real, "outer/in/web.git")],
+      [join(dir, "of-bare"), join(real, "bare/up.git")],
+      [bare, join(real, "bare/up.git")],
+      [apart, join(real, "up.git")],
+      [join(dir, "of-apart"), "../up.git"],
+    ] as const) {
+      expect([cwd, await madeIn(cwd)]).toEqual([cwd, whole]);
+    }
+    for (const remote of ["git@host:owner/repo.git", "~/repo.git", "file:///srv/repo.git", "/srv/repo.git"]) {
+      await run(deep, "remote", "set-url", "origin", remote);
+      expect(await madeIn(deep)).toBe(remote);
+    }
   });
 
   it("come from the address itself alone when they must, not from one it sends git on to", async () => {

@@ -14,7 +14,7 @@ import {
 import { constants as os } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
-import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
+import { gitWith, lease, remoteAddress, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events, Unanswering } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
@@ -1526,12 +1526,13 @@ export async function madeFor(
   // `HEAD`, as git says of a detached head: no branch (`--branch HEAD` says so of a run made elsewhere).
   const on = options.branch ?? head;
   const branch = on === "HEAD" ? undefined : on;
-  let repo = options.repo;
+  // Given as a hook has it (git's `$2`), it may be a path from the repository's folder.
+  let repo = options.repo === undefined ? undefined : await remoteAddress(options.repo, sys.cwd, inFolder);
   if (repo === undefined && (commit !== undefined || head !== undefined)) {
     // The remote the branch pushes to (the one the run named, else the one checked out), else `origin`.
     const remote = (branch === undefined ? undefined : await git("config", `branch.${branch}.remote`)) ?? "origin";
     const url = await git("remote", "get-url", remote);
-    repo = url === undefined ? undefined : repoUrl(url);
+    repo = url === undefined ? undefined : await remoteAddress(url, sys.cwd, inFolder);
   }
   // A number alone gets its page when the code host is known.
   const pr =
