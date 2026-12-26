@@ -390,6 +390,16 @@ jobs:
           rust("actions-rust-lang/setup-rust-toolchain@v1", 'toolchain: "stable, nightly", components: miri'),
       ),
     ).toEqual({ cargo: { toolchain: "nightly", components: "miri" } });
+    // With none named it is `stable`, as the dispatcher has it; an empty name in a list is none.
+    expect(
+      job(
+        rust("dtolnay/rust-toolchain@stable", "targets: wasm32-unknown-unknown") +
+          rust("actions-rust-lang/setup-rust-toolchain@v1", 'toolchain: ",", components: clippy'),
+      ),
+    ).toEqual({ cargo: { toolchain: "stable", targets: "wasm32-unknown-unknown", components: "clippy" } });
+    expect(job(rust("actions-rust-lang/setup-rust-toolchain@v1", 'toolchain: "stable, nightly,"'))).toEqual({
+      cargo: { toolchain: "nightly" },
+    });
     expect(
       job(rust("actions/setup-node@v6", "node-version: 20") + rust("actions/setup-node@v6", "node-version: 22")),
     ).toEqual({ node: { version: "22" } });

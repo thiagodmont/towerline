@@ -394,10 +394,14 @@ export function toolsOf(
     const version = named.map(said).find((v) => v !== undefined);
     const file = said(use.versionFile);
     const carried = (use.carry ?? []).flatMap((key) => {
-      // Of several Rust toolchains, the last is the default: the dispatcher sets up one.
-      const value = use.tool === "cargo" ? said(key)?.split(",").at(-1)?.trim() : said(key);
+      const value = said(key);
       return value === undefined ? [] : [[key, value] as const];
     });
+    // Of several Rust toolchains, the last is the default: the dispatcher sets up one, `stable` when none is named.
+    if (use.tool === "cargo") {
+      const names = (said("toolchain") ?? "").split(",").map((name) => name.trim());
+      carried.push(["toolchain", names.filter(Boolean).at(-1) ?? "stable"]);
+    }
     const parts = (use.tool === "cargo" ? RUST_PARTS : []).flatMap((part) => {
       const names = rustParts(part, asked);
       return names.length === 0 ? [] : [[part.name, names.join(",")] as const];
