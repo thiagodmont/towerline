@@ -575,10 +575,10 @@ describe("what killed runs left", () => {
   });
 
   it("in a copy of Towerline's folder is its folder alone: the container and the image are of the first", async () => {
-    const engine = new FakeEngine(
-      (box) => `until [ -e ${quoted(join(top, "go"))} ]; do sleep 0.01; done; ${passes(box)}`,
+    const engine = new FakeEngine((box) =>
+      box.cpus === 1 ? `until [ -e ${quoted(join(top, "go"))} ]; do sleep 0.01; done; ${passes(box)}` : passes(box),
     );
-    const run = start(engine);
+    const run = start(engine, { container: { image: "node:24", cpus: 1 } });
     await until(() => engine.boxes.length === 1);
     try {
       const copy = join(top, "copy");
@@ -587,6 +587,11 @@ describe("what killed runs left", () => {
       const has = [[...engine.has.containers], [...engine.has.images]];
       expect(has.map((all) => all.length)).toEqual([1, 1]);
       await sweep(copy, engine);
+      expect(hasContainers(copy)).toBe(false);
+      expect([[...engine.has.containers], [...engine.has.images]]).toEqual(has);
+      // Nor is the image the copy's to delete, once a job there used it.
+      const env = { ...process.env, TOWERLINE_HOME: copy, TOWERLINE_TARGET: "machine" };
+      expect((await start(engine, { container: { image: "node:24", cpus: 2 } }, {}, { env }).ended).code).toBe(0);
       expect(hasContainers(copy)).toBe(false);
       expect([[...engine.has.containers], [...engine.has.images]]).toEqual(has);
     } finally {

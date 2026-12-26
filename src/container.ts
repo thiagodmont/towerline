@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { totalmem } from "node:os";
-import { join, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { type Git, gitWith, lock, NO_LOG } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { morePath, repoUrl } from "./codehost.ts";
@@ -406,6 +406,8 @@ function keptIn(at: string): Kept | undefined {
 interface Mark {
   image: string;
   id?: string;
+  /** The number on the disk of the folder it is in, as `Kept.inode`: a copy's says nothing (`markIn`). */
+  inode?: string;
 }
 
 /**
@@ -461,7 +463,8 @@ class Images {
         if (there !== undefined) return there;
         say(`downloading the image ${image}`);
         const before = await engine.imageIds();
-        writeWhole(mark, JSON.stringify({ image } satisfies Mark));
+        const inode = inodeOf(dirname(mark));
+        writeWhole(mark, JSON.stringify({ image, inode } satisfies Mark));
         const quiet = openSync("/dev/null", "w");
         try {
           const child = sys.spawn(engine.pull(image), sys.env, sys.cwd, { stdout: quiet });
@@ -477,7 +480,7 @@ class Images {
         const got = await engine.image(image);
         if (got === undefined) throw new Error(`its image ${image} isn't there once downloaded`);
         if (before.has(got.id) && !this.#downloaded(got.id)) rmSync(mark, { force: true });
-        else writeWhole(mark, JSON.stringify({ image, id: got.id } satisfies Mark));
+        else writeWhole(mark, JSON.stringify({ image, id: got.id, inode } satisfies Mark));
         return got;
       },
       signal,
@@ -508,9 +511,11 @@ class Images {
   }
 }
 
+/** What an image's file says: nothing in a copy of its folder, where the image is of the one it was copied from. */
 function markIn(path: string): Partial<Mark> {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Mark;
+    const mark = JSON.parse(readFileSync(path, "utf8")) as Mark;
+    return mark.inode === undefined || mark.inode === inodeOf(dirname(path)) ? mark : {};
   } catch {
     // Deleted meanwhile, with its image.
     return {};

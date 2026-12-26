@@ -29,8 +29,9 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
   backup of the state made since the last start of an agent that crashed; a whole disk or virtual machine put back as it
   was; and a copy made before 0.30.0.
   On the same machine, what the folder holds of the jobs that run is the original's too. A container's record has the
-  inode of its own folder, so a copy's is deleted without its container and image. And a checkout copied is made again:
-  git has one `HEAD` for it and for the one it was copied from.
+  inode of its own folder, and an image's mark that of the folder it is in: a copy's record is deleted without its
+  container, and a copy's mark deletes no image. A checkout copied is made again: git has one `HEAD` for it and for the
+  one it was copied from.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
   process ends. A second agent finds it held and leaves, without failing (so its service doesn't restart it).
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.
