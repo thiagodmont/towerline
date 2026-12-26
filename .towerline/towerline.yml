@@ -18,6 +18,8 @@ jobs:
   # builds, and does what its tests say (the packages are for those).
   checks/menubar:
     run: '[ "$(uname -s)" != Darwin ] || { menubar/build.sh --check && pnpm install --frozen-lockfile --silent && launcher/build.sh --check; }'
+  # The dashboard's own code, in Chrome: half a minute. A machine without Chrome fails it, saying that it didn't run.
+  checks/dashboard: { run: pnpm install --frozen-lockfile --silent && pnpm -s check:dashboard }
   # The website (site/, towerline.dev): its typecheck, lint and static build. Here only: it waits a few seconds for a
   # slot, and a slower machine would take minutes.
   site/check: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s check }
@@ -28,10 +30,10 @@ jobs:
   site/deploy: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s run site:deploy }
 
 sets:
-  pre-push: [checks/check, checks/menubar, site/check, ci/check]
+  pre-push: [checks/check, checks/menubar, checks/dashboard, site/check, ci/check]
   # A new commit of main: the same checks, and the website goes out beside them (site/deploy checks the site itself, so
   # a failed check of the site stops the deploy).
-  main: [checks/check, checks/menubar, site/check, ci/check, site/deploy]
+  main: [checks/check, checks/menubar, checks/dashboard, site/check, ci/check, site/deploy]
 
 # A merge into main happens on GitHub, where no hook sees it: the agent checks main's new commits, and publishes the
 # website.
