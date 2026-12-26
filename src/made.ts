@@ -48,9 +48,14 @@ export class Made {
     rmSync(join(this.#folder, `${key}.json`), { force: true });
   }
 
-  /** Those of another agent, whose folder this one is a copy of: left to it. */
+  /** Those of another agent, whose folder this one is a copy of: left to it. Throws when they can't be forgotten. */
   forgetAll(): void {
-    rmSync(this.#folder, { recursive: true, force: true });
+    try {
+      rmSync(this.#folder, { recursive: true, force: true });
+    } catch (error) {
+      const why = `\`${this.#folder}\` is a copy of another agent's, whose machines it says, and can't be removed`;
+      throw new Error(`${why}: ${(error as Error).message}`);
+    }
   }
 
   all(): Asked[] {

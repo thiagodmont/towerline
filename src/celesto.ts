@@ -239,13 +239,16 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
   };
   /**
    * The computer one was asked for as, when no answer said which: asked again with its key, which gives the same one, or
-   * makes it now, when the first ask never came there. Either is deleted.
+   * makes it now, when the first ask never came there. Either is deleted. Nothing when there is none: Celesto was seen to
+   * know a key before it looks at what the account may have, so a refusal for that, which no wait ends, says so.
    */
-  const which = async (asked: Asked): Promise<string> => {
+  const which = async (asked: Asked): Promise<string | undefined> => {
     if (asked.box !== undefined) return asked.box;
     const answer = await askFor(asked);
-    if (answer.status !== 201 && answer.status !== 200) throw failure("say which computer it made", answer);
-    return made.is(asked, idOf(answer)).box as string;
+    if (answer.status === 201 || answer.status === 200) return made.is(asked, idOf(answer)).box;
+    if (refusal(answer)?.ends !== false) throw failure("say which computer it made", answer);
+    made.forget(asked);
+    return undefined;
   };
   const courier = (box: string): CourierBox => ({
     run: (script) => run(box, script),
@@ -299,7 +302,10 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
     },
     async tagged(job) {
       const boxes: string[] = [];
-      for (const asked of made.all()) if (asked.job === job) boxes.push(await which(asked));
+      for (const asked of made.all()) {
+        const box = asked.job === job ? await which(asked) : undefined;
+        if (box !== undefined) boxes.push(box);
+      }
       return boxes;
     },
     async info(box) {
@@ -330,14 +336,13 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
       for (const asked of made.all()) {
         if (followed(asked.job)) continue;
         await which(asked)
-          .then(remove)
+          .then((box) => (box === undefined ? undefined : remove(box)))
           .catch((error: Error) => {
             failed ??= new Error(`job ${asked.job}'s computer may still run on Celesto: ${error.message}`);
           });
       }
       if (failed !== undefined) throw failed;
     },
-    forget: () => made.forgetAll(),
   };
 }
 

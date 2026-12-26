@@ -112,11 +112,15 @@ Celesto has less than the two others: no word of ours with a computer, no greate
   same key with the same request gives the same computer, even one deleted since. So a start whose answer never came (the
   network, a crash) is asked again with its key, and what that gives is deleted. Only what is written there is ever deleted.
 - **What no job follows is deleted by the agent that serves**, as it starts and every 5 minutes (`Target.tidy`), until
-  Celesto says that it is gone. A folder that is a copy of another agent's forgets them instead: that agent may follow them.
+  Celesto says that it is gone. A folder that is a copy of another agent's forgets them instead: that agent may follow
+  them, so an agent that can't forget them doesn't start. One whose answer never came, and that Celesto refuses when asked
+  again for what the account may have (no credit), was never made: it was seen to say the computer of a key it knows even
+  on an account that may have no more.
 - **With no agent, a computer powers itself off**: the script's watchdog after 10 minutes, as on Instabox, and a guard from
   when it is made until the job begins, after 15. It has no `poweroff`: the kernel is asked (`/proc/sysrq-trigger`), and
   Celesto says `error` of it a few seconds later. In 5 minutes that way one took nothing from the credit. It counts among
-  those the trial keeps, until an agent deletes it.
+  those the trial keeps, until an agent deletes it. Nothing runs on one in the seconds it takes to start: when the agent
+  crashes then, and none comes back, it runs until someone deletes it, as Celesto takes no script nor age with the ask.
 - **Files go through a server of our own** (`src/courier.ts`): Celesto gives a port of a computer a public `https` address.
   The agent starts a small server there (Python's, which the template has), publishes its port, sends each file and compares
   its SHA-256, then stops the server and takes the address away, before the job begins: a start fails when it can't be. A

@@ -112,6 +112,19 @@ describe("files to and from a box that has no way of its own", () => {
     expect(published()).toBe(false);
     const open = here({ unpublish: () => Promise.reject(new Error("it stays")) });
     await expect(sendFiles(open.box, from, there, open.options)).rejects.toThrow("it stays");
+    // Nor may its server go on.
+    const deaf = here();
+    const { run } = deaf.box;
+    let server = 0;
+    deaf.box.run = async (script) => {
+      if (script.startsWith("kill ")) throw new Error("the box can't be asked");
+      const said = await run(script);
+      server = Number(said.out);
+      return said;
+    };
+    await expect(sendFiles(deaf.box, from, there, deaf.options)).rejects.toThrow("the box can't be asked");
+    expect(deaf.published()).toBe(false);
+    process.kill(server);
     // Of a job that ended, the box goes: its file is here.
     expect(await bringFile(open.box, join(there, "job.sh"), join(dir, "back"), never, open.options)).toBe(true);
   });

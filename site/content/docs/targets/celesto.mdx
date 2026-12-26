@@ -100,7 +100,7 @@ Teammates without Celesto aren't affected: their machines skip it.
 | **Size** | 2 vCPU and 8 GB of memory, the largest that the trial has. A job that keeps more processors busy runs faster on a box of [Instabox](/docs/targets/instabox) or [Boat](/docs/targets/boat), which has 4. |
 | **System** | Linux on x64 (Ubuntu). A `macos-*` job never goes there. |
 | **Tools** | [The versions your setup steps ask for](/docs/targets/cloud-jobs#the-tools-a-job-gets). It has git, Python, Node, `jq` and a C compiler. |
-| **Docker** | Not there: a job that needs it goes to another target. |
+| **Docker** | Not there. Leave `celesto` out of the targets of a job that needs it: the job would fail. |
 
 Prices and limits are Celesto's own, as read on 26 December 2026.
 
@@ -113,7 +113,7 @@ Prices and limits are Celesto's own, as read on 26 December 2026.
 | `` it isn't signed in: set `CI_CELESTO_KEY` to its API key where the agent starts, or run `celesto auth login` `` | Give the agent a key, or sign the CLI in |
 | `` Celesto refused the key in `CI_CELESTO_KEY`: it is mistyped, revoked or expired `` | Copy it again from [the key page](https://celesto.ai/api-key) |
 | `` Celesto refused the key its CLI has: run `celesto auth login` again `` | Sign in again |
-| `Celesto made no computer: …` | It says why: too many at once, or no credit left. The job goes to its next target or [waits](/docs/targets#when-a-target-cant-take-a-job) |
+| `Celesto made no computer: …` | It says why. The job goes to [its next target](/docs/targets#when-a-target-cant-take-a-job). With no other: it waits when there are too many at once, and fails when no credit is left. Add credit, then run it again |
 | `Celesto's computer took over 3 minutes to start` | Run the job again. Most start in 5 seconds; we saw some take over a minute |
 | `job … computer may still run on Celesto: …` (in the agent's log) | The agent asks again every 5 minutes. [Your computers](#cleaned-up) says how to look yourself |
 | `its commit isn't pushed yet` | Push it, then run the job again. A run with `--detach` waits up to 10 minutes for it |
@@ -136,7 +136,8 @@ Celesto names its computers itself, and keeps no word of yours with one. So the 
 
 - **The job ends, is canceled, or the agent stops**: its computer is deleted.
 - **The agent crashes**: the next one finds the computer in that folder and deletes it, even one whose id never came back. It looks again every 5 minutes while it runs, until Celesto says that each is gone.
-- **No agent comes back**: after 10 minutes the computer stops the job and powers itself off. We left one like that for 5 minutes, and it took nothing more from the credit. It stays in your account, with the state `error`, until an agent runs again or you delete it.
+- **No agent comes back**: the computer powers itself off, 10 minutes after the agent last asked about its job, or 15 minutes after it was made when the job hadn't begun. We left one like that for 5 minutes, and it took nothing more from the credit. It stays in your account, with the state `error`, until an agent runs again or you delete it.
+- **The agent crashes in the seconds a computer takes to start, and none comes back**: this one doesn't power itself off, as nothing runs on it yet. Delete it yourself, or start the agent again.
 
 To look yourself, run `celesto computer list`.
 
@@ -145,7 +146,7 @@ To look yourself, run `celesto computer list`.
 
 Celesto's API takes no files. So the agent starts a small server on the computer, gives it a public `https` address for as long as the files go, and takes the address away before the job begins. The same brings the log and the [files a job keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) back at the end.
 
-The server answers only to a token made for that one time, 256 random bits, which it never sees itself: what starts it has the token's checksum. Each file is checked once it is there.
+The server answers only to a token made for that one time (256 random bits). The command that starts it has the token's checksum, not the token. Each file is checked once it is there. The address is Celesto's, where `https` ends: like any provider that runs your job, Celesto could read what goes there.
 
 </Accordion>
 <Accordion title="What it asks Celesto">

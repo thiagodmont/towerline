@@ -171,7 +171,7 @@ export class Queue {
       this.#checks = setInterval(() => {
         // A target that can run jobs again takes those that wait for it: a pass after each check.
         for (const target of targets) void target.check?.().then(() => this.#schedule(), this.#onError);
-        if (this.#serves) this.#tidy(false);
+        if (this.#serves) this.#tidy();
       }, checkMs);
       this.#checks.unref?.();
     }
@@ -182,8 +182,8 @@ export class Queue {
   #serves = false;
 
   /** Has the targets delete what they made for jobs no one follows. */
-  #tidy(copy: boolean): void {
-    for (const target of this.#targets) void target.tidy?.(copy).catch(this.#onError);
+  #tidy(): void {
+    for (const target of this.#targets) void target.tidy?.().catch(this.#onError);
   }
 
   /**
@@ -239,12 +239,9 @@ export class Queue {
    */
   recover({ ms = 60_000, copy = false }: { ms?: number; copy?: boolean } = {}): Job[] {
     this.#serves = true;
-    if (copy) {
-      this.#tidy(true);
-      return this.#store.abandon();
-    }
+    if (copy) return this.#store.abandon();
     const { ended, stopping } = this.#abandon(ms);
-    void Promise.all(stopping).then(() => this.#tidy(false));
+    void Promise.all(stopping).then(() => this.#tidy());
     return ended;
   }
 

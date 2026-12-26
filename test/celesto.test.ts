@@ -375,12 +375,27 @@ describe("Celesto's computers", () => {
         .map((a) => a.job)
         .sort(),
     ).toEqual(["j2", "j3"]);
-    // A copy of another agent's folder leaves all of them to it.
-    const before = its.asked.length;
-    its.boxes.forget?.();
-    expect(its.left()).toEqual([]);
-    await its.boxes.tidy?.(() => false);
-    expect(its.asked).toHaveLength(before);
+  });
+
+  it("that Celesto surely never made are forgotten, and any other isn't", async () => {
+    const tidied = async (answer: Answer) => {
+      const its = celesto({ "POST /computers": answer });
+      its.made.ask("j1", { size_id: "memory" });
+      const said = await its.boxes.tidy?.(() => false).catch((error: Error) => error.message);
+      return [said, its.left().length];
+    };
+    // Its account may have none, which no wait ends: asked again with its key, one that was made would have been said.
+    expect(await tidied(no(402, "no credit"))).toEqual([undefined, 0]);
+    expect(await tidied(no(403, { error_code: "trial_micro_only" }))).toEqual([undefined, 0]);
+    // One may be there still: too many asks at once, a key that lost its rights, a request it no longer takes.
+    for (const status of [401, 403, 409, 422, 429, 500]) {
+      const [said, left] = await tidied(no(status, "no"));
+      expect(said).toContain("job j1's computer may still run on Celesto");
+      expect(left).toBe(1);
+    }
+    const its = celesto({ "POST /computers": no(402) });
+    its.made.ask("j1", { size_id: "memory" });
+    expect(await its.boxes.tagged("j1")).toEqual([]);
   });
 
   it("take files through an address of theirs, taken away after", async () => {
@@ -477,28 +492,30 @@ describe("the Celesto target", () => {
       ...its.boxes,
       run: async () => ({ code: 0, out: "running\n" }),
       push: async (box: string, folder: string, into: string) => {
+        // One that starts is followed: its computer isn't one that was left.
+        await target.tidy();
         pushed.push(box, into);
         script = readFileSync(join(folder, "job.sh"), "utf8");
       },
     };
-    const target = new CelestoTarget({ boxes, commits: { bundle: async () => true }, version: "1", dir: CELESTO_DIR });
+    const target: CelestoTarget = new CelestoTarget({
+      boxes,
+      commits: { bundle: async () => true },
+      version: "1",
+      dir: CELESTO_DIR,
+    });
     expect(target.name).toBe(CELESTO);
     expect(target.systems).toEqual([...CELESTO_SYSTEMS]);
-    const starting = target.start(job);
-    // One that starts is followed: its computer isn't one that was left.
-    await target.tidy(false);
-    const { remote } = await starting;
+    const { remote } = await target.start(job);
     expect(remote).toEqual({ id: "cmp_1" });
     expect(pushed).toEqual(["cmp_1", CELESTO_DIR]);
     expect(script).toContain("echo o > /proc/sysrq-trigger");
     expect(script).not.toContain("poweroff");
-    await target.tidy(false);
+    await target.tidy();
     expect([...its.computers.values()].map((c) => c.status)).toEqual(["running"]);
     await target.abandon({ ...job, remote: remote as { id: string } });
-    await target.tidy(false);
+    await target.tidy();
     expect([...its.computers.values()].map((c) => c.status)).not.toContain("running");
-    await target.tidy(true);
-    expect(its.left()).toEqual([]);
   });
 
   it("is made for an agent, in Towerline's folder", () => {

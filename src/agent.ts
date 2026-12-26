@@ -30,6 +30,7 @@ import { saidIn } from "./link.ts";
 import { ownKept, pruneLogs } from "./logs.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachinesView, machineName } from "./machines.ts";
+import { Made } from "./made.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
 import { inodeOf, ownFolder, paths, socketTooLong } from "./paths.ts";
@@ -319,6 +320,11 @@ export function startAgent({
       logs = undefined;
     }
     store = new Store(p.state);
+    // The agent a copy is from may run still, and follow its jobs. What that one asked a provider for is left to it first,
+    // whether or not its target is on here: were it kept, this one would delete it, so it doesn't start then.
+    const inode = inodeOf(p.state);
+    const copy = isCopy(store.keptIn(), inode, p.mark);
+    if (copy) new Made(p.celesto).forgetAll();
     // How busy the machine is, kept for the jobs that wait: read from here, on a timer once the start can't fail.
     const load = new MachineLoad();
     const say = (line: string) => console.error(`towerline agent: ${line}`);
@@ -458,9 +464,6 @@ export function startAgent({
       ...networkTimes,
     });
     clearRuns(p.runs, say);
-    // The agent a copy is from may run still, and follow its jobs.
-    const inode = inodeOf(p.state);
-    const copy = isCopy(store.keptIn(), inode, p.mark);
     if (copy) reporter.leave();
     const abandoned = queue.recover({ copy });
     if (copy) {

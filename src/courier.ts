@@ -145,9 +145,13 @@ async function serving<T>(
   }
   if (started === undefined) throw new Error(`the box couldn't take files (${said})`);
   const { port, pid } = started;
+  // Both, whatever becomes of the other.
   const stop = async () => {
-    await box.run(`kill ${pid} 2>/dev/null; exit 0`).catch(() => {});
-    await box.unpublish(port);
+    const [server, address] = await Promise.allSettled([
+      box.run(`kill ${pid} 2>/dev/null; exit 0`),
+      box.unpublish(port),
+    ]);
+    for (const its of [address, server]) if (its.status === "rejected") throw its.reason;
   };
   let result: T;
   try {
@@ -168,7 +172,7 @@ async function serving<T>(
     await stop().catch(() => {});
     throw error;
   }
-  // A box whose job is to begin has no address left: it could serve there. One whose job ended goes, with its own.
+  // A box whose job is to begin has no server nor address left: it could serve there. One whose job ended goes, with both.
   await (only === "" ? stop() : stop().catch(() => {}));
   return result;
 }

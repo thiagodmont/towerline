@@ -154,7 +154,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `pushed/` | On a router: its own clones, with no files checked out, of the repositories your other machines push (`machines add --may-push`), one per repository URL. |
 | `upgrades/` | On a runner that [upgrades itself](/docs/targets/machine#let-a-runner-upgrade-itself): the program it replaced last, and a release while it is downloaded. Since 0.30.0. |
 | `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
-| `celesto/` | The computers asked of Celesto that aren't gone yet, a file each: what the agent deletes them by. Don't remove it while jobs run there. Since 0.31.0. |
+| `celesto/` | The computers asked of Celesto that aren't gone yet, a file each: what the agent deletes them by. Don't remove it before `celesto computer list` shows that they are gone. Since 0.31.0. |
 | `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. `towerline machines remove --all` makes a new one. |
 | `machines.json` | On a router: the machines that may connect, each key only as a hash, and the projects each may run when it has a limit. |
 | `router.json` | On a runner (`router`): its router's addresses and certificate, and this machine's key there. |

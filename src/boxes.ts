@@ -74,11 +74,10 @@ export interface Boxes {
    */
   keep?(box: string, lifetime: string): Promise<void>;
   /**
-   * Deletes the boxes made for jobs that aren't `followed`: a provider that never deletes one by itself has it, and
-   * `forget`, for a folder that is a copy of another agent's (`Target.tidy`).
+   * Deletes the boxes made for jobs that aren't `followed` (`Target.tidy`): a provider that never deletes one by itself
+   * has it.
    */
   tidy?(followed: (job: string) => boolean): Promise<void>;
-  forget?(): void;
 }
 
 /** A job's commit, as a git bundle a box can read without any credential. */
@@ -533,9 +532,8 @@ export class BoxTarget implements Target {
     }
   }
 
-  async tidy(copy: boolean): Promise<void> {
-    if (copy) this.#boxes.forget?.();
-    else await this.#boxes.tidy?.((job) => this.#followed.has(job) || this.#starting.has(job));
+  async tidy(): Promise<void> {
+    await this.#boxes.tidy?.((job) => this.#followed.has(job) || this.#starting.has(job));
   }
 
   /** How many of its jobs run at once now. */

@@ -1403,13 +1403,13 @@ describe("a job whose provider has no machine for it yet", () => {
 });
 
 describe("what a target made for jobs no one follows", () => {
-  /** A target that keeps whether it was asked to delete it, and for a copy of another agent's folder. */
+  /** A target that counts how often it was asked to delete it. */
   class Tidying extends FakeTarget {
-    readonly tidied: boolean[] = [];
+    readonly asked: string[] = [];
     async check(): Promise<void> {}
-    async tidy(copy: boolean): Promise<void> {
-      this.tidied.push(copy);
-      if (this.tidied.length === 2) throw new Error("not now");
+    async tidy(): Promise<void> {
+      this.asked.push("tidy");
+      if (this.asked.length === 2) throw new Error("not now");
     }
   }
 
@@ -1419,20 +1419,20 @@ describe("what a target made for jobs no one follows", () => {
     const q = new Queue(new Store(":memory:"), { targets: [target], checkMs: 5, onError: (e) => errors.push(e) });
     // One that only looks deletes nothing.
     await Bun.sleep(30);
-    expect(target.tidied).toEqual([]);
+    expect(target.asked).toEqual([]);
     q.recover();
-    await until(() => target.tidied.length >= 3);
-    expect(new Set(target.tidied)).toEqual(new Set([false]));
+    await until(() => target.asked.length >= 3);
+    expect(new Set(target.asked)).toEqual(new Set(["tidy"]));
     expect(errors.map(String)).toEqual(["Error: not now"]);
     q.close();
   });
 
-  it("is another agent's when the folder is a copy of its own", async () => {
+  it("is left alone as the agent of a copy of its folder starts", async () => {
     const target = new Tidying();
     const q = new Queue(new Store(":memory:"), { targets: [target], checkMs: 60_000 });
     q.recover({ copy: true });
-    await until(() => target.tidied.length === 1);
-    expect(target.tidied).toEqual([true]);
+    await Bun.sleep(10);
+    expect(target.asked).toEqual([]);
     q.close();
   });
 });
