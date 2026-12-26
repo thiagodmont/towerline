@@ -100,6 +100,37 @@ describe("files to and from a box that has no way of its own", () => {
     expect(readdirSync(there).sort()).toEqual(["log", "secret"]);
   });
 
+  it("take little of what a job's own program says in the server's place", async () => {
+    // It says far more than any word of the server's, packed small: neither unpacked, nor read to its end.
+    const packed = Bun.gzipSync(Buffer.alloc(50_000_000));
+    let sent = 0;
+    const endless = () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          sent += 65_536;
+          controller.enqueue(new Uint8Array(65_536));
+        },
+      });
+    const says = [
+      () => new Response(packed, { headers: { "content-encoding": "gzip" } }),
+      () => new Response(endless()),
+    ];
+    for (const said of says) {
+      using fake = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: said });
+      const { box, options } = here();
+      const inits: RequestInit[] = [];
+      const ask = ((_: string, init: RequestInit) => {
+        inits.push(init);
+        return fetch(`http://127.0.0.1:${fake.port}/`, init);
+      }) as typeof fetch;
+      await expect(
+        bringFile(box, join(there, "log"), join(dir, "log"), never, { ...options, fetch: ask, readyMs: 20 }),
+      ).rejects.toThrow("the box's address never led there");
+      for (const init of inits) expect(init).toMatchObject({ decompress: false, redirect: "error" });
+    }
+    expect(sent).toBeLessThan(50_000_000);
+  });
+
   it("fail when one didn't come whole, or its box's address can't be taken away after", async () => {
     writeFileSync(join(from, "job.sh"), "x");
     const { box, options, published } = here();

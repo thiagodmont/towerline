@@ -50,9 +50,11 @@ function celesto(says: Record<string, Answer | (() => Answer | Promise<Answer>)>
   const asked: Ask[] = [];
   const computers = new Map<string, { id: string; status: string }>();
   let now = 0;
-  const made = new Made(mkdtempSync(join(dir, "made-")));
+  let signedIn = key.value;
+  const folder = mkdtempSync(join(dir, "made-"));
+  const made = new Made(folder);
   const boxes = celestoBoxes({
-    signIn: () => (key.value === undefined ? undefined : { value: key.value, variable: key.variable }),
+    signIn: () => (signedIn === undefined ? undefined : { value: signedIn, variable: key.variable }),
     key,
     made,
     now: () => now,
@@ -86,7 +88,12 @@ function celesto(says: Record<string, Answer | (() => Answer | Promise<Answer>)>
   const later = () => {
     for (const one of computers.values()) if (one.status === "deleting") one.status = "deleted";
   };
-  return { boxes, asked, computers, later, made, whats: () => asked.map((a) => a.what), left: () => made.all() };
+  /** Signs in with another key: another account's, unless it is told of these computers too. */
+  const as = (value: string) => {
+    signedIn = value;
+  };
+  const whats = () => asked.map((a) => a.what);
+  return { boxes, asked, computers, later, made, folder, as, whats, left: () => made.all() };
 }
 
 const no = (status: number, detail?: unknown, retryAfter?: number): Answer => ({
@@ -208,7 +215,10 @@ describe("Celesto's computers", () => {
       "POST /computers/cmp_9/exec": { status: 200, body: { exit_code: 0 } },
     });
     expect(await spying.boxes.create("tl-j1", "j1", "130m")).toBe("cmp_9");
-    expect(before).toEqual([{ key: spying.asked[0]?.key, job: "j1", request: spying.asked[0]?.body }]);
+    const [first] = spying.asked as [Ask];
+    expect(before).toEqual([{ key: first.key as string, job: "j1", request: first.body, by: expect.any(String) }]);
+    // Of the key it was asked for with, nothing.
+    expect(JSON.stringify(before)).not.toContain("k3y");
     expect(spying.left()).toMatchObject([{ job: "j1", box: "cmp_9" }]);
 
     const { boxes, asked, made } = celesto();
@@ -377,25 +387,58 @@ describe("Celesto's computers", () => {
     ).toEqual(["j2", "j3"]);
   });
 
-  it("that Celesto surely never made are forgotten, and any other isn't", async () => {
-    const tidied = async (answer: Answer) => {
-      const its = celesto({ "POST /computers": answer });
+  it("that may be there are kept, whatever Celesto refuses when asked which it made", async () => {
+    for (const status of [400, 401, 402, 403, 404, 409, 422, 429, 500]) {
+      const its = celesto({ "POST /computers": no(status, "no") });
       its.made.ask("j1", { size_id: "memory" });
-      const said = await its.boxes.tidy?.(() => false).catch((error: Error) => error.message);
-      return [said, its.left().length];
-    };
-    // Its account may have none, which no wait ends: asked again with its key, one that was made would have been said.
-    expect(await tidied(no(402, "no credit"))).toEqual([undefined, 0]);
-    expect(await tidied(no(403, { error_code: "trial_micro_only" }))).toEqual([undefined, 0]);
-    // One may be there still: too many asks at once, a key that lost its rights, a request it no longer takes.
-    for (const status of [401, 403, 409, 422, 429, 500]) {
-      const [said, left] = await tidied(no(status, "no"));
-      expect(said).toContain("job j1's computer may still run on Celesto");
-      expect(left).toBe(1);
+      await expect(its.boxes.tidy?.(() => false) as Promise<void>).rejects.toThrow(
+        "job j1's computer may still run on Celesto",
+      );
+      expect(its.left()).toHaveLength(1);
     }
-    const its = celesto({ "POST /computers": no(402) });
-    its.made.ask("j1", { size_id: "memory" });
-    expect(await its.boxes.tagged("j1")).toEqual([]);
+  });
+
+  it("made with another key are never taken for gone, nor asked for again", async () => {
+    // The other account knows neither of them.
+    const its = celesto();
+    const box = await its.boxes.create("a", "j1", "1m");
+    const kept = its.made.ask("j2", { size_id: "memory" }, its.left()[0]?.by);
+    expect(kept.by).toMatch(/^[0-9a-f]{12}$/);
+    its.computers.clear();
+    its.as("another");
+    const before = its.asked.length;
+    const why = "it was made with another API key than the one used now: look for it in that key's account";
+    await expect(its.boxes.info(box)).rejects.toThrow(why);
+    await expect(its.boxes.run(box, "true")).rejects.toThrow(why);
+    await expect(its.boxes.tidy?.(() => false) as Promise<void>).rejects.toThrow(why);
+    await expect(its.boxes.tagged("j2")).rejects.toThrow(why);
+    expect(its.whats().slice(before)).not.toContain("POST /computers");
+    expect(its.left()).toHaveLength(2);
+    // Signed in again as before, what isn't there is gone.
+    its.as("k3y");
+    await its.boxes.remove(box);
+    expect(its.left().map((a) => a.job)).toEqual(["j2"]);
+    // Another key of the same account finds its own.
+    const same = celesto();
+    const one = await same.boxes.create("a", "j1", "1m");
+    same.as("newer");
+    expect(await same.boxes.info(one)).toEqual({ job: "j1", state: "running" });
+    await same.boxes.remove(one);
+    same.later();
+    await same.boxes.remove(one);
+    expect(same.left()).toEqual([]);
+  });
+
+  it("are deleted though what says another can't be read, which is said", async () => {
+    const its = celesto();
+    const box = await its.boxes.create("a", "j1", "1m");
+    const torn = join(its.folder, `towerline-${crypto.randomUUID()}.json`);
+    writeFileSync(torn, "{");
+    expect(await its.boxes.info(box)).toEqual({ job: "j1", state: "running" });
+    await expect(its.boxes.tidy?.(() => false) as Promise<void>).rejects.toThrow(
+      `\`${torn}\`, which says it, can't be read`,
+    );
+    expect([...its.computers.values()].map((c) => c.status)).toEqual(["deleting"]);
   });
 
   it("take files through an address of theirs, taken away after", async () => {
@@ -513,8 +556,8 @@ describe("the Celesto target", () => {
     expect(script).not.toContain("poweroff");
     await target.tidy();
     expect([...its.computers.values()].map((c) => c.status)).toEqual(["running"]);
-    await target.abandon({ ...job, remote: remote as { id: string } });
-    await target.tidy();
+    // The agent stops: no one is left to follow it.
+    await target.tidy(true);
     expect([...its.computers.values()].map((c) => c.status)).not.toContain("running");
   });
 

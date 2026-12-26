@@ -18,6 +18,8 @@ export interface Asked {
   request: unknown;
   /** Its id, once its provider said it. */
   box?: string;
+  /** Which sign-in it was asked for with, as a short hash: another's account knows nothing of it, nor of its key. */
+  by?: string;
 }
 
 const FILE = /^towerline-[0-9a-f-]{36}\.json$/;
@@ -30,8 +32,8 @@ export class Made {
   }
 
   /** Writes down that one is about to be asked for: when it can't be, none may be. */
-  ask(job: string, request: unknown): Asked {
-    const asked: Asked = { key: `towerline-${randomUUID()}`, job, request };
+  ask(job: string, request: unknown, by?: string): Asked {
+    const asked: Asked = { key: `towerline-${randomUUID()}`, job, request, ...(by === undefined ? {} : { by }) };
     this.#write(asked);
     return asked;
   }
@@ -58,11 +60,20 @@ export class Made {
     }
   }
 
-  all(): Asked[] {
+  /** Every one written here; `unread` hears the file of one that can't be read, which keeps none of the others back. */
+  all(unread: (file: string, why: string) => void = () => {}): Asked[] {
     if (!existsSync(this.#folder)) return [];
     return readdirSync(this.#folder)
       .filter((name) => FILE.test(name))
-      .map((name) => JSON.parse(readFileSync(join(this.#folder, name), "utf8")) as Asked);
+      .flatMap((name) => {
+        const file = join(this.#folder, name);
+        try {
+          return [JSON.parse(readFileSync(file, "utf8")) as Asked];
+        } catch (error) {
+          unread(file, (error as Error).message);
+          return [];
+        }
+      });
   }
 
   /** Whole or not at all, and on the disk before anything follows from it. */

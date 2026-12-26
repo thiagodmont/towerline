@@ -171,7 +171,7 @@ export class Queue {
       this.#checks = setInterval(() => {
         // A target that can run jobs again takes those that wait for it: a pass after each check.
         for (const target of targets) void target.check?.().then(() => this.#schedule(), this.#onError);
-        if (this.#serves) this.#tidy();
+        if (this.#serves) void this.#tidy();
       }, checkMs);
       this.#checks.unref?.();
     }
@@ -181,9 +181,26 @@ export class Queue {
   /** Whether this is the queue of the agent that serves its folder (`recover`): another may only look. */
   #serves = false;
 
-  /** Has the targets delete what they made for jobs no one follows. */
-  #tidy(): void {
-    for (const target of this.#targets) void target.tidy?.().catch(this.#onError);
+  /** What each target couldn't delete when it was last asked to: said once, not at every ask. */
+  readonly #untidy = new Map<string, string>();
+
+  /** Has the targets delete what they made for jobs no one follows; for `all` jobs, for up to `ms`, as the agent stops. */
+  async #tidy(all = false, ms = Number.POSITIVE_INFINITY): Promise<void> {
+    const asking = this.#targets.map(async (target) => {
+      if (target.tidy === undefined) return;
+      try {
+        const its = target.tidy(all);
+        await (ms === Number.POSITIVE_INFINITY
+          ? its
+          : within(its, ms, `what \`${target.name}\` made may still be there: it didn't answer`));
+        this.#untidy.delete(target.name);
+      } catch (error) {
+        const why = message(error);
+        if (this.#untidy.get(target.name) !== why) this.#onError(error);
+        this.#untidy.set(target.name, why);
+      }
+    });
+    await Promise.all(asking);
   }
 
   /**
@@ -247,11 +264,13 @@ export class Queue {
 
   /**
    * Ends what no one will be left for, as the agent stops (`recover`): the jobs a target runs itself are stopped there,
-   * asked again until they are, for up to `ms`.
+   * asked again until they are, for up to `ms`. So is what it was making for one that was starting.
    */
   async abandon(ms = 10_000): Promise<Job[]> {
+    const by = Date.now() + ms;
     const { ended, stopping } = this.#abandon(ms);
     await Promise.all(stopping);
+    if (this.#serves) await this.#tidy(true, Math.max(1, by - Date.now()));
     return ended;
   }
 

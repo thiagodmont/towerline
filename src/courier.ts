@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebStream } from "node:stream/web";
+import { printable } from "./printable.ts";
 
 /*
  * Files to and from a box whose provider has no way to send one (docs/plan/boxes.md › Celesto's computers): a small
@@ -34,6 +35,10 @@ const LIFE_S = 11 * 60;
 const SEND_MS = 10 * 60_000;
 const READY_MS = 60_000;
 const ASK_MS = 10_000;
+/** More than its longest word, which is a SHA-256 in hex. */
+const WORD = 100;
+/** Nothing is asked for packed, and what the box says so isn't unpacked here: a few bytes could become gigabytes. */
+const PLAIN = { redirect: "error", decompress: false, timeout: false } as const;
 
 /**
  * The server, in Python, which stands in for a program of its own: it answers whoever has the token whose hash it was
@@ -125,6 +130,17 @@ function addressOf(given: string): string {
   return url.origin;
 }
 
+/** The start of what a server said, no more than its own words take: a job may have put another program in its place. */
+async function wordOf(res: Response): Promise<string> {
+  let said = Buffer.alloc(0);
+  for await (const some of res.body ?? []) {
+    said = Buffer.concat([said, some.subarray(0, WORD)]);
+    // What is left of it isn't asked for.
+    if (said.length >= WORD) break;
+  }
+  return said.toString("latin1", 0, WORD);
+}
+
 /** Runs `use` while a server of files is there, with its address and the header that opens it. */
 async function serving<T>(
   box: CourierBox,
@@ -140,7 +156,7 @@ async function serving<T>(
     // Any port that is free: a job's own servers may have taken some.
     const port = randomInt(20_000, 60_000);
     const { code, out } = await box.run(serverScript(folder, port, want, only));
-    said = `exit ${code}: ${out.trim().slice(0, 200)}`;
+    said = `exit ${code}: ${printable(out.trim().slice(0, 200))}`;
     if (code === 0 && /^\d+$/.test(out.trim())) started = { port, pid: out.trim() };
   }
   if (started === undefined) throw new Error(`the box couldn't take files (${said})`);
@@ -156,14 +172,13 @@ async function serving<T>(
   let result: T;
   try {
     const address = addressOf(await box.publish(port));
-    const headers = { authorization };
+    const headers = { authorization, "accept-encoding": "identity" };
     for (const end = performance.now() + readyMs; ; await sleep(500)) {
       signal.throwIfAborted();
       const limit = AbortSignal.any([signal, AbortSignal.timeout(ASK_MS)]);
-      const here = await ask(`${address}/`, { headers, redirect: "error", signal: limit }).then(
-        async (res) => res.status === 200 && (await res.text()) === "ready",
-        () => false,
-      );
+      const here = await ask(`${address}/`, { ...PLAIN, headers, signal: limit })
+        .then(async (res) => res.status === 200 && (await wordOf(res)) === "ready")
+        .catch(() => false);
       if (here) break;
       if (performance.now() > end) throw new Error("the box's address never led there");
     }
@@ -191,9 +206,9 @@ export async function sendFiles(
       const path = join(folder, name);
       const sha = createHash("sha256");
       await pipeline(createReadStream(path), sha);
-      const init = { method: "PUT", headers, body: Bun.file(path), redirect: "error" as const, signal, timeout: false };
+      const init = { ...PLAIN, method: "PUT", headers, body: Bun.file(path), signal };
       const res = await ask(`${address}/${name}`, init);
-      const got = await res.text();
+      const got = await wordOf(res);
       if (res.status !== 201 || got !== sha.digest("hex"))
         throw new Error(`the box didn't take \`${name}\` whole (${res.status})`);
     }
@@ -211,7 +226,7 @@ export async function bringFile(
   const only = basename(file);
   const ask = options.fetch ?? fetch;
   return serving(box, { folder: dirname(file), only, signal }, options, async (address, headers) => {
-    const res = await ask(`${address}/${only}`, { headers, redirect: "error", signal, timeout: false } as RequestInit);
+    const res = await ask(`${address}/${only}`, { ...PLAIN, headers, signal } as RequestInit);
     if (res.status === 410) return false;
     if (res.status !== 200 || res.body === null) throw new Error(`the box didn't give \`${only}\` (${res.status})`);
     await pipeline(Readable.fromWeb(res.body as WebStream), createWriteStream(to, { mode: 0o600 }), { signal });

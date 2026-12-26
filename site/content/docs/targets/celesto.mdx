@@ -116,6 +116,8 @@ Prices and limits are Celesto's own, as read on 26 December 2026.
 | `Celesto made no computer: …` | It says why. The job goes to [its next target](/docs/targets#when-a-target-cant-take-a-job). With no other: it waits when there are too many at once, and fails when no credit is left. Add credit, then run it again |
 | `Celesto's computer took over 3 minutes to start` | Run the job again. Most start in 5 seconds; we saw some take over a minute |
 | `job … computer may still run on Celesto: …` (in the agent's log) | The agent asks again every 5 minutes. [Your computers](#cleaned-up) says how to look yourself |
+| `… it was made with another API key than the one used now …` | Sign in with that key again and the agent deletes it, or delete it in that account and remove its file in `celesto/` |
+| `… is a copy of another agent's, whose machines it says, and can't be removed` | You copied Towerline's folder. The agent doesn't start before the copy's `celesto/` can be removed: it would delete the first one's computers |
 | `its commit isn't pushed yet` | Push it, then run the job again. A run with `--detach` waits up to 10 minutes for it |
 
 The agent looks again every 5 minutes. After you add or change a key, run `towerline agent restart`.
@@ -135,6 +137,7 @@ With `CI_CELESTO_KEY` set, the agent uses that key. Without it, it reads the one
 Celesto names its computers itself, and keeps no word of yours with one. So the agent writes down each one it asks for, before it asks, in `celesto/` in Towerline's folder. It deletes only those.
 
 - **The job ends, is canceled, or the agent stops**: its computer is deleted.
+- **The agent stops while a computer starts**: it deletes that one too, before it goes.
 - **The agent crashes**: the next one finds the computer in that folder and deletes it, even one whose id never came back. It looks again every 5 minutes while it runs, until Celesto says that each is gone.
 - **No agent comes back**: the computer powers itself off, 10 minutes after the agent last asked about its job, or 15 minutes after it was made when the job hadn't begun. We left one like that for 5 minutes, and it took nothing more from the credit. It stays in your account, with the state `error`, until an agent runs again or you delete it.
 - **The agent crashes in the seconds a computer takes to start, and none comes back**: this one doesn't power itself off, as nothing runs on it yet. Delete it yourself, or start the agent again.

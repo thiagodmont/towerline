@@ -49,12 +49,15 @@ import {
 import type { Pushed } from "./network.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
+import { printable } from "./printable.ts";
 import type { Push } from "./pushes.ts";
 import { isStepsResult } from "./remote.ts";
 import { fullText, HERE_VAR, isImage, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
 import { starter } from "./service.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
+
+export { printable };
 
 /**
  * `towerline run`'s own exit codes, apart from the command's: as `env` and `timeout` have them, so a hook can tell a
@@ -1648,14 +1651,6 @@ export function describe(ahead: readonly Ahead[]): string {
     .map((a) => `${printable(a.project)} › ${printable(a.name)} (${a.state === "running" ? "running" : "waiting"})`)
     .join(", ");
   return ahead.length > 3 ? `${named} and ${ahead.length - 3} more` : named;
-}
-
-/**
- * Another job's words, safe to print to this terminal: control characters (escapes, new lines), and those that turn the
- * direction of the text around them, shown as `?`.
- */
-export function printable(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "?");
 }
 
 /** A wait, in words: "45 s", "2 min 13 s". Never less than none: another machine's clock may be ahead of this one's. */

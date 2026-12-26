@@ -18,6 +18,7 @@ import {
   type Status,
   type Target,
 } from "./model.ts";
+import { printable } from "./printable.ts";
 import { endOf, resultIn } from "./remote.ts";
 import { onGitHub } from "./repositories.ts";
 import { TOOLS_VAR } from "./tools.ts";
@@ -532,8 +533,8 @@ export class BoxTarget implements Target {
     }
   }
 
-  async tidy(): Promise<void> {
-    await this.#boxes.tidy?.((job) => this.#followed.has(job) || this.#starting.has(job));
+  async tidy(all = false): Promise<void> {
+    await this.#boxes.tidy?.((job) => !all && (this.#followed.has(job) || this.#starting.has(job)));
   }
 
   /** How many of its jobs run at once now. */
@@ -661,7 +662,7 @@ export class BoxTarget implements Target {
     const word = said.out.trim();
     if (["running", "done", "done files", "gone"].includes(word)) return word;
     if (over) return "silent";
-    throw new Error(`its box didn't say how it is (exit ${said.code}): ${word.slice(0, 200)}`);
+    throw new Error(`its box didn't say how it is (exit ${said.code}): ${printable(word.slice(0, 200))}`);
   }
 
   /** Why a job isn't waited for any more, whatever its box says, or nothing while it is. */

@@ -1407,9 +1407,11 @@ describe("what a target made for jobs no one follows", () => {
   class Tidying extends FakeTarget {
     readonly asked: string[] = [];
     async check(): Promise<void> {}
-    async tidy(): Promise<void> {
-      this.asked.push("tidy");
-      if (this.asked.length === 2) throw new Error("not now");
+    /** What keeps it from deleting it, by how often it was asked. */
+    fails: (times: number) => boolean = (times) => times === 2;
+    async tidy(all = false): Promise<void> {
+      this.asked.push(all ? "tidy all" : "tidy");
+      if (this.fails(this.asked.length)) throw new Error("not now");
     }
   }
 
@@ -1424,6 +1426,37 @@ describe("what a target made for jobs no one follows", () => {
     await until(() => target.asked.length >= 3);
     expect(new Set(target.asked)).toEqual(new Set(["tidy"]));
     expect(errors.map(String)).toEqual(["Error: not now"]);
+    q.close();
+  });
+
+  it("that can't be deleted is said once, however often it is asked", async () => {
+    const target = new Tidying();
+    target.fails = (times) => times < 4 || times === 5;
+    const errors: unknown[] = [];
+    const q = new Queue(new Store(":memory:"), { targets: [target], checkMs: 5, onError: (e) => errors.push(e) });
+    q.recover();
+    await until(() => target.asked.length >= 6);
+    // Once until it could be, then once more.
+    expect(errors.map(String)).toEqual(["Error: not now", "Error: not now"]);
+    q.close();
+  });
+
+  it("is deleted for every job as the agent stops, or said to be there still", async () => {
+    const target = new Tidying();
+    const errors: unknown[] = [];
+    const q = new Queue(new Store(":memory:"), { targets: [target], checkMs: 60_000, onError: (e) => errors.push(e) });
+    // One that only looks stops nothing.
+    await q.abandon(20);
+    expect(target.asked).toEqual([]);
+    q.recover();
+    await until(() => target.asked.length === 1);
+    target.tidy = (all) => {
+      target.asked.push(all ? "tidy all" : "tidy");
+      return new Promise(() => {});
+    };
+    await q.abandon(20);
+    expect(target.asked).toEqual(["tidy", "tidy all"]);
+    expect(errors.map(String)).toEqual([expect.stringContaining("made may still be there: it didn't answer in 0.0")]);
     q.close();
   });
 

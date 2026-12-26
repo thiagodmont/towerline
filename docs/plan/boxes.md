@@ -113,21 +113,26 @@ Celesto has less than the two others: no word of ours with a computer, no greate
   network, a crash) is asked again with its key, and what that gives is deleted. Only what is written there is ever deleted.
 - **What no job follows is deleted by the agent that serves**, as it starts and every 5 minutes (`Target.tidy`), until
   Celesto says that it is gone. A folder that is a copy of another agent's forgets them instead: that agent may follow
-  them, so an agent that can't forget them doesn't start. One whose answer never came, and that Celesto refuses when asked
-  again for what the account may have (no credit), was never made: it was seen to say the computer of a key it knows even
-  on an account that may have no more.
+  them, so an agent that can't forget them doesn't start. One whose answer never came is kept, whatever Celesto refuses
+  when it is asked again: it knows a key before it counts what the account has (429), but looks at the request first (422),
+  and what it does without credit wasn't seen. What can't be deleted is said once, not every 5 minutes. As the agent stops
+  it deletes them too, for 10 s at most, those of the jobs that were starting among them.
+- **What another key says of one proves nothing**: the file says which key it was asked for with (a hash, cut short), as
+  whoever signs in again may have another account. With another one than that, a computer that isn't found isn't gone, and
+  one whose id never came isn't asked for again: that would make one there. It is said, and kept.
 - **With no agent, a computer powers itself off**: the script's watchdog after 10 minutes, as on Instabox, and a guard from
   when it is made until the job begins, after 15. It has no `poweroff`: the kernel is asked (`/proc/sysrq-trigger`), and
   Celesto says `error` of it a few seconds later. In 5 minutes that way one took nothing from the credit. It counts among
   those the trial keeps, until an agent deletes it. Nothing runs on one in the seconds it takes to start: when the agent
   crashes then, and none comes back, it runs until someone deletes it, as Celesto takes no script nor age with the ask.
-- **Files go through a server of our own** (`src/courier.ts`): Celesto gives a port of a computer a public `https` address.
-  The agent starts a small server there (Python's, which the template has), publishes its port, sends each file and compares
-  its SHA-256, then stops the server and takes the address away, before the job begins: a start fails when it can't be. A
-  job's log and files come back the same way, only the one file asked for. Each server has a token of its own (256 random
-  bits). What starts it says the token's hash, since a provider may keep the commands it is given; it lives 11 minutes at
-  most; and no redirect is followed. The address goes through Celesto's own edge, where https ends: what goes there, its
-  owner could read, as it could on the computer.
+- **Files go through a server of our own** (`src/courier.ts`): Celesto gives a port of a computer a public `https`
+  address. The agent starts a small server there (Python's, which the template has), publishes its port, sends each file
+  and compares its SHA-256, then stops the server and takes the address away, before the job begins: a start fails when
+  it can't be. A job's log and files come back the same way, only the one file asked for. Each server has a token of its
+  own (256 random bits). A job's program may answer in the server's place once it has run, so no more is read of an
+  answer than its words take, and nothing is unpacked. What starts it says the token's hash, since a provider may keep
+  the commands it is given; it lives 11 minutes at most; and no redirect is followed. The address goes through Celesto's
+  own edge, where https ends: what goes there, its owner could read, as it could on the computer.
 - **The size is `memory`**, the largest that the trial has too, with the template `coding-agent` (git, Python, Node, `jq`,
   a compiler; no Docker). It is asked for by name: Celesto's default depends on the account. Another size would be a
   setting; there is none yet.

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Boxes, BoxTarget, type BoxTargetOptions, CLI_MOST, mirrorCommits, NoBox, waitOf } from "./boxes.ts";
@@ -202,6 +203,17 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
     return id;
   };
   const askFor = (asked: Asked) => api("POST", "/computers", { body: asked.request, key: asked.key });
+  /** Which key it is signed in with, as `Made` keeps it: a hash cut short, of which nothing of the key comes back. */
+  const by = () =>
+    createHash("sha256")
+      .update(signIn()?.value ?? "")
+      .digest("hex")
+      .slice(0, 12);
+  /** One made with another key is another account's, perhaps: what this one's says of it, or of its key, says nothing. */
+  const notOurs = (asked: Asked | undefined) => asked?.by !== undefined && asked.by !== by();
+  const recorded = (box: string) => made.all().find((asked) => asked.box === box);
+  const elsewhere = () =>
+    new Error("it was made with another API key than the one used now: look for it in that key's account");
 
   const stateOf = ({ body }: Answer) => {
     const state = (body as { status?: unknown } | undefined)?.status;
@@ -210,12 +222,14 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
   /** A computer's state, as Celesto says it; nothing when there is none. */
   const look = async (box: string): Promise<string | undefined> => {
     const answer = await api("GET", at(box));
+    if (answer.status === 404 && notOurs(recorded(box))) throw elsewhere();
     if (answer.status === 404) return undefined;
     if (answer.status !== 200) throw failure("say how its computer is", answer);
     return stateOf(answer);
   };
   const run = async (box: string, script: string) => {
     const answer = await api("POST", at(box, "/exec"), { body: { command: script, timeout: SCRIPT_S } });
+    if (answer.status === 404 && notOurs(recorded(box))) throw elsewhere();
     if (answer.status === 404) throw new NoBox(`no computer ${box}`);
     const { exit_code: code, stdout } = Object(answer.body) as { exit_code?: unknown; stdout?: unknown };
     if (answer.status !== 200 || typeof code !== "number") throw failure("run a script on its computer", answer);
@@ -229,6 +243,7 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
   const remove = async (box: string) => {
     for (const end = now() + BUSY_MS; ; await sleep(LOOK_MS)) {
       const answer = await api("DELETE", at(box));
+      if (answer.status === 404 && notOurs(recorded(box))) throw elsewhere();
       if (answer.status === 404 || (answer.status === 200 && stateOf(answer) === "deleted")) {
         for (const asked of made.all()) if (asked.box === box) made.forget(asked);
         return;
@@ -239,16 +254,15 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
   };
   /**
    * The computer one was asked for as, when no answer said which: asked again with its key, which gives the same one, or
-   * makes it now, when the first ask never came there. Either is deleted. Nothing when there is none: Celesto was seen to
-   * know a key before it looks at what the account may have, so a refusal for that, which no wait ends, says so.
+   * makes it now, when the first ask never came there. Either is deleted. A refusal doesn't say that there is none: some
+   * come before Celesto looks for the key.
    */
-  const which = async (asked: Asked): Promise<string | undefined> => {
+  const which = async (asked: Asked): Promise<string> => {
     if (asked.box !== undefined) return asked.box;
+    if (notOurs(asked)) throw elsewhere();
     const answer = await askFor(asked);
-    if (answer.status === 201 || answer.status === 200) return made.is(asked, idOf(answer)).box;
-    if (refusal(answer)?.ends !== false) throw failure("say which computer it made", answer);
-    made.forget(asked);
-    return undefined;
+    if (answer.status !== 201 && answer.status !== 200) throw failure("say which computer it made", answer);
+    return made.is(asked, idOf(answer)).box as string;
   };
   const courier = (box: string): CourierBox => ({
     run: (script) => run(box, script),
@@ -281,7 +295,7 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
       return Number.isInteger(most) && (most as number) >= 1 && state !== "trial" ? (most as number) : MOST;
     },
     async create(_name, job) {
-      let asked = made.ask(job, COMPUTER);
+      let asked = made.ask(job, COMPUTER, by());
       const answer = await askFor(asked);
       if (answer.status !== 201 && answer.status !== 200) {
         const refused = refusal(answer);
@@ -302,14 +316,11 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
     },
     async tagged(job) {
       const boxes: string[] = [];
-      for (const asked of made.all()) {
-        const box = asked.job === job ? await which(asked) : undefined;
-        if (box !== undefined) boxes.push(box);
-      }
+      for (const asked of made.all()) if (asked.job === job) boxes.push(await which(asked));
       return boxes;
     },
     async info(box) {
-      const job = made.all().find((asked) => asked.box === box)?.job;
+      const job = recorded(box)?.job;
       const state = await look(box);
       const its = state === undefined ? null : Object.hasOwn(STATES, state) ? STATES[state] : state;
       if (its === null || its === undefined) return null;
@@ -333,10 +344,13 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
     remove,
     async tidy(followed) {
       let failed: Error | undefined;
-      for (const asked of made.all()) {
+      const unread = (file: string, why: string) => {
+        failed ??= new Error(`a computer may still run on Celesto: \`${file}\`, which says it, can't be read: ${why}`);
+      };
+      for (const asked of made.all(unread)) {
         if (followed(asked.job)) continue;
         await which(asked)
-          .then((box) => (box === undefined ? undefined : remove(box)))
+          .then(remove)
           .catch((error: Error) => {
             failed ??= new Error(`job ${asked.job}'s computer may still run on Celesto: ${error.message}`);
           });
