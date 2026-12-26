@@ -2,7 +2,68 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.30.0
+
+`towerline wait` and `towerline rerun`, the tool versions a job asks for on Instabox and Boat, and jobs that wait when a
+cloud has no room instead of failing.
+
+### When you upgrade
+
+- **Copy the dispatcher again** (`.github/workflows/towerline.yml`) in the projects that use GitHub's machines. An older copy
+  goes on running your jobs as it did.
+- **A job on Instabox or Boat may fail where it passed with the box's own version of a tool**: its setup steps install the
+  version they ask for now.
+- **A project whose jobs all run on other machines is watched now**, if its settings say `watch:`. They were passed over.
+- **Upgrade each of your other machines by hand once more.** `towerline config set upgrade router`, on one, then has it follow
+  its router by itself.
+- **Give a limited machine its project again** (`towerline machines limit`) if that project's remote is a relative path, such as
+  `../web.git`: it counts as the whole path now.
+
+### New
+
+- **`towerline wait` waits until the jobs of a commit ended, and says how**: `git push && towerline wait`. It prints each
+  job as it ends, with the command that shows the log of one that failed. Its exit code is 0 when all passed, 1 when one
+  didn't or never ran, and 3 when that can't be known: no job came within a minute, or the time of `--timeout` ran out.
+  `--commit` names another commit than `HEAD`, and `--json` prints one object at the end. The run and the agent need this
+  version or a later one.
+- **`towerline rerun <job>` runs a job again for the same commit**, in the background and from any folder, with the same
+  branch, repository and status on the commit. `towerline rerun --failed` runs again the jobs of `HEAD`'s commit that
+  didn't pass, and those that never ran for it: a project's jobs as one run, and each background command as its own. The
+  jobs they need that passed aren't run again: their results and outputs are used, those of each entry of a matrix too. A
+  job that failed names the command: its notification, `towerline logs` and `towerline wait`.
+  Jobs run before this version can't be run again this way.
+- **`towerline run --job` can be given more than once**, `--entry "ci/test (1)"` runs one entry of a job's matrix alone, and
+  `--reuse`, with `--detach`, doesn't run again the jobs that the named ones need when they passed for the commit.
+- **A job gets the tool versions it asks for on Instabox and Boat**, as on GitHub. `setup-node`, `setup-python`, `setup-go`
+  and the other setup actions Towerline knows used whatever the box had: Node 22 on an Instabox box, for a job that asks
+  for Node 24. They install the version asked for now, when the box's own isn't it, and the step says so. One that can't
+  be installed fails its step: a job that passed with the box's version may fail now. Nothing is installed on your own
+  machines, ever.
+- **You see how your push goes on the machine you pushed from.** With `--may-push`, a laptop's push runs on its router, and
+  only the router could show it. `towerline ls` on the laptop lists what was pushed from there now, with the router's name,
+  and `towerline status`, `logs`, `logs --follow` and `cancel` take those jobs' ids. `git push && towerline wait` waits for
+  them too. It shows nothing of the router's other
+  jobs. The router needs this version, and only jobs pushed after its upgrade are shown.
+- **A runner can upgrade itself to its router's version.** After a release, each of your other machines got no job until
+  someone upgraded it. Run `towerline config set upgrade router` on one, once: it then downloads its router's version from
+  Towerline's releases, checks it against their checksums, puts it in place once nothing runs there, and restarts into it.
+  It is off by default, it never goes to an older version, and it is refused where Homebrew or npm installed Towerline.
+  `towerline machines` says `upgrading itself`, or why it couldn't: the old program is still there then. A runner older than
+  this version is upgraded by hand once more.
+- **A project whose jobs stay on your own machines can have outside pull requests checked on GitHub's.** `outside: true`
+  in towerline.yml, for a job or under `defaults:`, runs it there for pull requests from forks and bots, whatever its
+  `targets`; your own pushes run where they did, and never go to GitHub for it. `outside: false` leaves a job out. Until
+  now only jobs with `github` in their targets ran, so such a project got no check at all, or had its own pushes spend
+  Actions minutes when its machines were full. `towerline jobs` says it (`outside` in `--json`). An older Towerline
+  refuses a towerline.yml that says it: upgrade every machine that reads it first.
+- **`towerline config add targets boat` turns one cloud target on, and `config remove targets boat` turns it off**, with the
+  others left as they are. `config set targets` takes the whole list still, so turning Boat on with it could turn GitHub
+  off. `towerline agent status`, and the refusal of a job whose targets are all off here, say the new command.
+- **`towerline run` says when a job waits for one of GitHub's machines**, with its page there, and says that it runs once
+  it has one. Its commit's status does too.
+- **A commit's status says `running` once the job runs on its cloud target**, not while that is still asked to start it.
+
+### Fixed
 
 - **A job no longer fails when Instabox or Boat has no room for it.** A box made by hand on the account, or too many starts
   in an hour, was enough, though nothing had run and another of the job's targets had room. The job goes back to its place
@@ -14,14 +75,6 @@ Each release's notes are its section here; the release workflow publishes them.
   payments run out, GitHub takes a job, then ends it without running anything: it failed two minutes later, with no log and
   no reason. It goes to its next target now, or fails at once, its log and its commit's status saying why in GitHub's
   words, and `github` takes no job of that repository for 15 minutes. `towerline status --json` has `job.why`.
-- **`towerline run` says when a job waits for one of GitHub's machines**, with its page there, and says that it runs once
-  it has one. Its commit's status does too.
-- **A commit's status says `running` once the job runs on its cloud target**, not while that is still asked to start it.
-- **A job gets the tool versions it asks for on Instabox and Boat**, as on GitHub. `setup-node`, `setup-python`, `setup-go`
-  and the other setup actions Towerline knows used whatever the box had: Node 22 on an Instabox box, for a job that asks
-  for Node 24. They install the version asked for now, when the box's own isn't it, and the step says so. One that can't
-  be installed fails its step: a job that passed with the box's version may fail now. Nothing is installed on your own
-  machines, ever.
 - **A Rust job gets its targets and components on GitHub's machines too.** `dtolnay/rust-toolchain` with
   `targets: wasm32-unknown-unknown` set up the toolchain without them there, and the build failed. uv's `version-file` and
   Deno's `deno-version-file` were left out as well. **Copy the dispatcher again** (`.github/workflows/towerline.yml`) to
@@ -37,21 +90,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - **The worktrees of a repository share its checkouts**, by the name of the repository's folder: a push from a new worktree
   finds the dependencies already installed, and no longer leaves checkouts of its own on the disk. Watched branches are
   those that the main working tree's settings name.
-- **`towerline rerun <job>` runs a job again for the same commit**, in the background and from any folder, with the same
-  branch, repository and status on the commit. `towerline rerun --failed` runs again the jobs of `HEAD`'s commit that
-  didn't pass, and those that never ran for it: a project's jobs as one run, and each background command as its own. The
-  jobs they need that passed aren't run again: their results and outputs are used, those of each entry of a matrix too. A
-  job that failed names the command: its notification, `towerline logs` and `towerline wait`.
-  Jobs run before this version can't be run again this way.
-- **`towerline run --job` can be given more than once**, `--entry "ci/test (1)"` runs one entry of a job's matrix alone, and
-  `--reuse`, with `--detach`, doesn't run again the jobs that the named ones need when they passed for the commit.
 - **An entry of a matrix that leaves an output empty no longer clears what another entry gave it**, as on GitHub: the jobs
   that need the matrix lost it when each entry sets an output of its own.
-- **`towerline wait` waits until the jobs of a commit ended, and says how**: `git push && towerline wait`. It prints each
-  job as it ends, with the command that shows the log of one that failed. Its exit code is 0 when all passed, 1 when one
-  didn't or never ran, and 3 when that can't be known: no job came within a minute, or the time of `--timeout` ran out.
-  `--commit` names another commit than `HEAD`, and `--json` prints one object at the end. The run and the agent need this
-  version or a later one.
 - **A job run on a working tree with changes no longer keeps a watched branch's jobs from running on that commit.** The
   agent took it for the commit's own.
 - **A box on Instabox or Boat can no longer fill this machine's disk or memory with its log.** The agent copied the whole log
@@ -60,15 +100,6 @@ Each release's notes are its section here; the release workflow publishes them.
 - **A box can no longer stay for ever.** The 120-minute limit was kept by the box alone, where the job can take it away. The
   agent keeps its own now: a box that still runs its job 155 minutes after it began, or 5 minutes after a cancel, is
   deleted. On Boat such a box had no end, and cost money until someone deleted it.
-- **`towerline config add targets boat` turns one cloud target on, and `config remove targets boat` turns it off**, with the
-  others left as they are. `config set targets` takes the whole list still, so turning Boat on with it could turn GitHub
-  off. `towerline agent status`, and the refusal of a job whose targets are all off here, say the new command.
-- **A project whose jobs stay on your own machines can have outside pull requests checked on GitHub's.** `outside: true`
-  in towerline.yml, for a job or under `defaults:`, runs it there for pull requests from forks and bots, whatever its
-  `targets`; your own pushes run where they did, and never go to GitHub for it. `outside: false` leaves a job out. Until
-  now only jobs with `github` in their targets ran, so such a project got no check at all, or had its own pushes spend
-  Actions minutes when its machines were full. `towerline jobs` says it (`outside` in `--json`). An older Towerline
-  refuses a towerline.yml that says it: upgrade every machine that reads it first.
 - **A pull request's jobs on GitHub's machines go by their settings there from the start.** Whether one could run was read
   with the settings for this machine: a step left out by `on: github` still kept its job from running, and one left out
   here only let a job start there and fail. It is so for your own pull requests too, with `pull_requests: all`.
@@ -85,17 +116,6 @@ Each release's notes are its section here; the release workflow publishes them.
   be left out on one target (`on: { github: { skip: [sign] } }`), but only the settings for this machine were looked at: such
   a job was refused though GitHub's machines would have run it, and one whose step was left out here only went there and
   failed. A target that can't run a job is passed over now, and the run and `towerline jobs` say why.
-- **A runner can upgrade itself to its router's version.** After a release, each of your other machines got no job until
-  someone upgraded it. Run `towerline config set upgrade router` on one, once: it then downloads its router's version from
-  Towerline's releases, checks it against their checksums, puts it in place once nothing runs there, and restarts into it.
-  It is off by default, it never goes to an older version, and it is refused where Homebrew or npm installed Towerline.
-  `towerline machines` says `upgrading itself`, or why it couldn't: the old program is still there then. A runner older than
-  this version is upgraded by hand once more.
-- **You see how your push goes on the machine you pushed from.** With `--may-push`, a laptop's push runs on its router, and
-  only the router could show it. `towerline ls` on the laptop lists what was pushed from there now, with the router's name,
-  and `towerline status`, `logs`, `logs --follow` and `cancel` take those jobs' ids. `git push && towerline wait` waits for
-  them too. It shows nothing of the router's other
-  jobs. The router needs this version, and only jobs pushed after its upgrade are shown.
 - **A watched branch runs when your jobs all run elsewhere.** The agent only knew a repository once a job of it had run on
   that machine: with `slots: 0`, or with every job on a cloud, `watch:` ran nothing and didn't say so.
 - **A watched branch runs on any code host**, without a status where that isn't GitHub. Its set was refused at each look.
