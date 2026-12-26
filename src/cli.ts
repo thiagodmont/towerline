@@ -20,6 +20,7 @@ import { roleOf, roleText } from "./role.ts";
 import { CLOUD_NAMES, cloudTargetNames, keysHere, LOCAL } from "./routing.ts";
 import { printable, run } from "./run.ts";
 import {
+  asksAgain,
   install,
   installed,
   managerOf,
@@ -366,7 +367,9 @@ function serviceText(sys: System, dir: string, info: AgentInfo | undefined): str
   // An upgrade doesn't change the service either.
   const update = slowed(sys)
     ? "; an older Towerline installed it, and macOS slows down the jobs it starts: `towerline agent install` again, to update it"
-    : "";
+    : asksAgain(sys, dir)
+      ? "; macOS asks again at each upgrade whether it may use a folder such as Documents: `towerline agent install` again, to be asked once"
+      : "";
   return `${servingText(sys, info)}${update}`;
 }
 

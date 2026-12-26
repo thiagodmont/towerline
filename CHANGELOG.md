@@ -11,6 +11,10 @@ Each release's notes are its section here; the release workflow publishes them.
   Documents (or Desktop, or Downloads), and until you clicked Allow, the new agent answered nothing: no job ran, in any
   project. Now it goes on without that folder, and `towerline agent status`, `towerline ls` and the agent's log say which
   one it can't open and what to click. Only the watched branches of the projects in it wait.
+- **macOS asks about your Documents folder once, not after every upgrade.** On a Mac where the agent is a service, run
+  `towerline agent install` once after this upgrade, and click Allow when macOS asks. Until then it goes on asking at each
+  version, and `towerline agent status` says so. It also ends a failure: a job that waited while Homebrew replaced
+  Towerline was refused its project's folder ("Operation not permitted").
 - **An agent that doesn't answer is no longer said to be "not running".** `towerline agent status` and `towerline agent
   restart` say that it is there, with its pid. A job that was waiting for its slot goes on waiting for that agent, where
   it gave up after two tries.

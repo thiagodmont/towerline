@@ -18,6 +18,7 @@ This page lists every environment variable Towerline reads or sets, and where ea
 | Any name in `keys` | Agent | `keys` in config.json can name another variable for a provider's key (`{"boat": "MY_BOAT_KEY"}`). |
 | `TOWERLINE_NOTIFY` | `towerline run --detach` | `0` turns off the macOS notification a background job shows when it doesn't pass. |
 | `TOWERLINE_MENUBAR` | `towerline menu` | The path to the menu bar helper, when it isn't beside the binary or in its Homebrew keg. |
+| `TOWERLINE_LAUNCHER` | `towerline agent install` | The path to the program that starts the agent for launchd on macOS, when it isn't beside the binary or in its Homebrew keg. Since 0.29.0. |
 | `TOWERLINE_LINUX` | `towerline run`, for a job in a [container](/docs/guides/containers) | The path to a Towerline built for Linux, when this one runs from its source. A released one needs none. Since 0.25.0. |
 | `PATH` | CLI, agent | Where a run's command, `git`, `gh`, `instabox` and `boat` are looked for. The agent also looks in `~/.local/bin` (from `HOME`) for `instabox` and `boat`. |
 

@@ -114,6 +114,19 @@ why: whether anything ran there is unknown, so it is never asked again.
   between hands over too. A service whose agent doesn't answer is taken out again, and the one installed before put
   back, checked the same way. Once installed, the CLI starts the agent through its service (`launchctl kickstart`,
   `systemctl --user start`), so the agent serving is the service's.
+- **The launcher: macOS asks once, not at each version** (TOW-87). macOS keeps the user's answer about Documents for the
+  program _responsible_: the one launchd started, by its path and its signature, for all that it starts and they start.
+  Both change with each version of the agent, so it was asked about at each. And that program's file must be there: once
+  Homebrew had deleted 0.27.0, `tccd` said `proc_pidpath_audittoken() failed … No such file or directory` for each
+  process the agent of 0.27.0 started, hundreds of times in two minutes, and a job that got its slot then failed with "Operation
+  not permitted". So launchd starts a small program that doesn't change, `towerline-launcher` (`launcher/`, in C), and it
+  starts the agent. `towerline agent install` puts it in Towerline's folder (`service/towerline`, the name macOS shows as
+  it asks), and keeps the one there as long as it works, whatever the next version ships. It starts the agent again as
+  launchd did (after a second when it failed, at once when it left to be), and never ends itself meanwhile: the runs of
+  watched branches outlive the agent that started them, and it stays responsible for them.
+  It lets nobody do more than before: a program that runs as the user can have it start another, as it could already have
+  the agent run a job. A service installed before 0.29.0 starts the agent itself: `agent status` says to install again. Where
+  the agent is started on demand, the terminal or the hook's program is responsible, and nothing is asked anew.
 - **What the service has.** One interface, `Manager` (`src/manager.ts`), with launchd's and systemd's own in a file each. The
   launchd service is of the `ProcessType` `Interactive`: with none, macOS holds back the CPU and disk of the agent and all it
   starts, a watched branch's jobs among them (measured on 2026-12-23: their CPU work took over twice as long as from a

@@ -64,7 +64,8 @@ ${vars.map(([k, v]) => `    <key>${xml(k)}</key>\n    <string>${xml(v)}</string>
 `;
 }
 
-function xml(text: string): string {
+/** A text as a property list has it. */
+export function xml(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 

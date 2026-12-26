@@ -16,6 +16,7 @@ import {
 import { join } from "node:path";
 import { $ } from "bun";
 import pkg from "../package.json" with { type: "json" };
+import { LAUNCHER } from "../src/launcher.ts";
 import {
   APART,
   archive,
@@ -50,9 +51,14 @@ mkdirSync(join(dist, "release"), { recursive: true });
 // The menu bar icon's helper (menubar/): one universal binary, in both macOS archives. Only a Mac has swiftc: the
 // release workflow builds there.
 const helper = join(dist, "menubar", "towerline-menubar");
+// What launchd starts, and starts the agent (launcher/): built the same way.
+const launcher = join(dist, "launcher", LAUNCHER);
 if (process.platform === "darwin") {
   await $`${join(root, "menubar", "build.sh")} --universal`.env({ ...process.env, OUT: join(dist, "menubar") }).quiet();
-} else console.warn("no menu bar helper (no swiftc here): don't release this build");
+  await $`${join(root, "launcher", "build.sh")} --universal`
+    .env({ ...process.env, OUT: join(dist, "launcher") })
+    .quiet();
+} else console.warn("no menu bar helper and no launcher (no Xcode tools here): don't release this build");
 
 const sums = {} as Record<Target, string>;
 // Linux first: a Mac's program is told the checksum of the Linux one its containers run (src/program.ts).
@@ -76,6 +82,10 @@ for (const target of [...TARGETS].sort((a, b) => Number(b.startsWith("linux")) -
   if (target.startsWith("darwin") && existsSync(helper)) {
     copyFileSync(helper, join(dir, "towerline-menubar"));
     files.push("towerline-menubar");
+  }
+  if (target.startsWith("darwin") && existsSync(launcher)) {
+    copyFileSync(launcher, join(dir, LAUNCHER));
+    files.push(LAUNCHER);
   }
   for (const name of files) utimesSync(join(dir, name), epoch, epoch);
   // Its npm package: the same files, and its package.json (the release workflow packs and publishes it).

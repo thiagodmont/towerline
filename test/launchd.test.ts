@@ -3,10 +3,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
+import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { LABEL, LAUNCHD_ENV, plist, plistPath } from "../src/launchd.ts";
+import { LAUNCHER } from "../src/launcher.ts";
 import { paths } from "../src/paths.ts";
-import { install, installed, marked, serves, starter, Unsupported, uninstall } from "../src/service.ts";
+import { asksAgain, install, installed, marked, serves, starter, Unsupported, uninstall } from "../src/service.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { fakeLaunchd, holdJob } from "./fixtures/launchd.ts";
 
@@ -102,6 +104,39 @@ describe("the launchd service", () => {
     // One installed by 0.1.0 doesn't tell its agent it is launchd's.
     writeFileSync(plistPath(home), plist(sys.self, paths(folder()).log));
     expect(marked(sys)).toBe(false);
+  });
+
+  it("starts the agent through the launcher in Towerline's folder, which an upgrade leaves as it is", async () => {
+    const launcher = join(home, LAUNCHER);
+    writeFileSync(launcher, "#!/bin/sh\necho towerline-launcher 1\n", { mode: 0o755 });
+    const { sys: bare, launchd } = mac();
+    // A program is asked for real; launchctl isn't.
+    const exec: System["exec"] = (command) =>
+      command[0] === "launchctl" ? launchd.exec(command) : realSystem().exec(command);
+    const sys = { ...bare, exec };
+    const p = paths(folder());
+    // Installed by a towerline without one: macOS asks again at each upgrade, which status says once there is one.
+    await install(sys, folder());
+    expect(existsSync(p.launcher)).toBe(false);
+    expect(asksAgain(sys, folder())).toBe(false);
+    const upgraded = { ...sys, env: { TOWERLINE_LAUNCHER: launcher } };
+    expect(asksAgain(upgraded, folder())).toBe(true);
+    let out = "";
+    const env = { ...upgraded.env, TOWERLINE_HOME: folder() };
+    await cli(["agent", "status"], { out: (t) => (out += t), err: () => {} }, { ...upgraded, env });
+    expect(out).toContain("macOS asks again at each upgrade whether it may use a folder such as Documents: ");
+
+    await install(upgraded, folder());
+    expect(readFileSync(plistPath(home), "utf8")).toContain(
+      `<array>\n    <string>${p.launcher}</string>\n    <string>/opt/towerline/bin/towerline</string>\n    <string>agent</string>\n  </array>`,
+    );
+    expect(asksAgain(upgraded, folder())).toBe(false);
+    expect(serves(upgraded, folder())).toBe(true);
+    // Another folder's service isn't this one's to say.
+    expect(asksAgain(upgraded, join(home, "elsewhere"))).toBe(false);
+    await uninstall(upgraded, folder());
+    expect(existsSync(p.launcher)).toBe(false);
+    expect(asksAgain(upgraded, folder())).toBe(false);
   });
 
   it("carries TOWERLINE_HOME when it was set", async () => {

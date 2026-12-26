@@ -14,8 +14,10 @@ jobs:
   # The typecheck, the lint and the tests with coverage, in a checkout of the commit: it installs first. When this
   # machine is full, on another one its user connected.
   checks/check: { runs-on: [macos, linux], run: pnpm install --frozen-lockfile --silent && pnpm -s check }
-  # The menu bar helper (macOS only): it builds, and draws the CLI's samples as its tests say.
-  checks/menubar: { run: '[ "$(uname -s)" != Darwin ] || menubar/build.sh --check' }
+  # What is macOS only: the menu bar helper builds, and draws the CLI's samples as its tests say; and launchd's launcher
+  # builds, and does what its tests say (the packages are for those).
+  checks/menubar:
+    run: '[ "$(uname -s)" != Darwin ] || { menubar/build.sh --check && pnpm install --frozen-lockfile --silent && launcher/build.sh --check; }'
   # The website (site/, towerline.dev): its typecheck, lint and static build. Here only: it waits a few seconds for a
   # slot, and a slower machine would take minutes.
   site/check: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s check }

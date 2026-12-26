@@ -91,7 +91,9 @@ The agent notices the new version and restarts into it once nothing runs or wait
 
 <Accordion title="macOS asks whether Towerline may use my Documents folder">
 
-Click Allow. The agent reads the settings of the projects whose [branches it watches](/docs/guides/watched-branches), and runs their jobs from there. macOS asks before a program may use Documents, Desktop, Downloads, iCloud Drive or another disk, and asks again after an upgrade, as it takes the new version for another program.
+Click Allow. The agent reads the settings of the projects whose [branches it watches](/docs/guides/watched-branches), and runs their jobs from there. macOS asks before a program may use Documents, Desktop, Downloads, iCloud Drive or another disk.
+
+It asks once when the agent is a service installed by 0.29.0 or later. One installed by an older Towerline is asked about again after each upgrade, as macOS takes the new version for another program: run `towerline agent install` again after you upgrade.
 
 Until you answer, the agent goes on without that folder (since 0.29.0; an older one answers nothing meanwhile): the branches of the projects in it aren't watched, and everything else runs. `towerline agent status` says which folder:
 

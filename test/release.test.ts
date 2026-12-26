@@ -40,7 +40,7 @@ describe("a release", () => {
     expect(macos.indexOf("darwin-arm64")).toBeLessThan(macos.indexOf("on_intel"));
     expect(macos).not.toContain("linux");
     expect(rb).toContain('bin.install "towerline"');
-    expect(rb).toContain('libexec.install "towerline-menubar" if OS.mac?');
+    expect(rb).toContain('libexec.install "towerline-menubar", "towerline-launcher" if OS.mac?');
     expect(() => formula("0.1.0", { ...sums, "linux-arm64": "" })).toThrow("no SHA-256 for linux-arm64");
   });
 
@@ -96,7 +96,7 @@ describe("on npm", () => {
       name: npmPackage("darwin-arm64"),
       os: ["darwin"],
       cpu: ["arm64"],
-      files: ["towerline", "towerline-menubar", "LICENSE"],
+      files: ["towerline", "towerline-menubar", "towerline-launcher", "LICENSE"],
     });
     expect(npmPlatform("0.8.0", "linux-x64")).toMatchObject({
       os: ["linux"],

@@ -25,7 +25,7 @@ on:
     tags: ["v*"]
   pull_request:
     # Not CHANGELOG.md: most pull requests add a line to it. A release's own changes package.json too.
-    paths: [".github/workflows/release.yml", "scripts/**", "package.json", "menubar/**", "npm/**"]
+    paths: [".github/workflows/release.yml", "scripts/**", "package.json", "menubar/**", "launcher/**", "npm/**"]
   workflow_dispatch:
 
 concurrency:
@@ -84,6 +84,10 @@ jobs:
             helper="dist/bin/$target/towerline-menubar"
             codesign --verify --strict "$helper"
             (cd menubar && "${run[@]}" "../$helper" --describe 1800000180000 ../docs/samples/ls*.json test/*.json | diff -u test/describe.txt -)
+            # What launchd starts, and starts the agent.
+            launcher="dist/bin/$target/towerline-launcher"
+            codesign --verify --strict "$launcher"
+            test "$("${run[@]}" "$launcher" --check)" = "towerline-launcher 1"
             export TOWERLINE_HOME="$RUNNER_TEMP/tl-$target"
             # Output kept first: grep -q stopping early would fail the step on a closed pipe (pipefail).
             out=$("${run[@]}" "$bin" ls); grep -q "no agent runs" <<<"$out"
