@@ -15,6 +15,7 @@ import {
   type ServiceName,
 } from "./api.ts";
 import { mirrorCommits } from "./boxes.ts";
+import { writeSecret } from "./certificate.ts";
 import { gitWith } from "./checkout.ts";
 import { selfCommand } from "./client.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
@@ -162,33 +163,30 @@ export interface Left {
 /**
  * Whether the state is a copy of the one its agent kept last. A whole folder copied (another machine's, a backup put
  * back as new files) has files with other numbers. The state alone put back from a backup may have its old number, but
- * not the mark beside it. The same files keep both through a crash, a restart and a move.
+ * an older mark than the one beside it. The same files keep both through a crash, a restart and a move.
  */
-function isCopy(kept: KeptIn | undefined, inode: string, mark: string): boolean {
+function isCopy(kept: KeptIn | undefined, inode: string, path: string): boolean {
   if (kept === undefined) return false;
   if (kept.inode !== inode) return true;
-  if (kept.mark === null) return false;
   try {
-    return readFileSync(mark, "utf8") !== kept.mark;
+    return !readFileSync(path, "utf8").split("\n").includes(kept.mark);
   } catch {
     return true;
   }
 }
 
 /**
- * Keeps which file the state is in, with a new mark: in the state first, then beside it, so that one that can't be
- * written leaves the two as they agreed, or no mark to compare. It never keeps the agent from starting.
+ * Keeps which file the state is in, with a new mark, as the agent starts and as it stops: a backup made before has an
+ * older one. The file beside it has both marks until the state has the new one, so that wherever this ends (a crash, a
+ * full disk) the two agree. It never keeps the agent from starting, nor from stopping.
  */
 function keepWhere(store: Store, inode: string, path: string, say: (line: string) => void): void {
   const mark = crypto.randomUUID();
   try {
+    const before = store.keptIn()?.mark;
+    writeSecret(path, before === undefined ? mark : `${mark}\n${before}`);
     store.keepIn({ inode, mark });
-    try {
-      writeFileSync(path, mark, { mode: 0o600 });
-    } catch (error) {
-      store.keepIn({ inode, mark: null });
-      throw error;
-    }
+    if (before !== undefined) writeSecret(path, mark);
   } catch (error) {
     say(`couldn't keep which file the queue's state is in: ${(error as Error).message}`);
   }
@@ -845,6 +843,7 @@ export function startAgent({
         } catch (error) {
           console.error(`towerline agent: couldn't post the statuses of the jobs just ended: ${String(error)}`);
         }
+        keepWhere(opened, inode, p.mark, say);
         closed = true;
         opened.close();
         rmSync(p.socket, { force: true });

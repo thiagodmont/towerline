@@ -580,6 +580,7 @@ describe("the agent", () => {
         agent = startAgent({
           dir: folder,
           targets: [target],
+          followMs: 5,
           hostOf: () =>
             ({
               postStatus: async (_: string, { context, state }: CommitStatus) => {
@@ -679,8 +680,13 @@ describe("the agent", () => {
       const { state, mark } = paths(mac);
       const backup = readFileSync(state);
       startOn(mac);
+      // One made while the agent runs is older than its stop.
+      const its = new Store(state);
+      const during = its.keptIn()?.mark;
+      its.close();
       await until(() => posted.length === 3 && target.canceled.length === 1);
       await stop();
+      expect(readFileSync(mark, "utf8")).not.toContain(during as string);
       const { ino } = statSync(state);
       writeFileSync(state, backup);
       expect(statSync(state).ino).toBe(ino);
@@ -694,38 +700,43 @@ describe("the agent", () => {
       expect(said).toEqual([expect.stringContaining("is a copy: the jobs that hadn't ended in it (0)")]);
     });
 
-    it("starts when it can't keep which file it is in, and goes by what it could", async () => {
+    it("starts when it can't keep which file it is in, and is no copy after", async () => {
       const mac = join(dir, "mac");
       const { mark } = paths(mac);
-      const keepIn = Store.prototype.keepIn;
+      const couldnt = (why: string) => [
+        expect.stringContaining(`couldn't keep which file the queue's state is in: ${why}`),
+      ];
+      const { keepIn, abandon } = Store.prototype;
+      // The mark is beside the state, and the state can't take it.
       Store.prototype.keepIn = () => {
         throw new Error("disk full");
       };
       try {
         startOn(mac);
+        expect(said).toEqual(couldnt("disk full"));
+        await stop();
       } finally {
         Store.prototype.keepIn = keepIn;
       }
-      expect(said).toEqual(["towerline agent: couldn't keep which file the queue's state is in: disk full"]);
-      await stop();
-      // Neither was written: they agree still.
       startOn(mac);
       expect(said).toEqual([]);
       await stop();
-      // What is beside it can't be written: its inode alone tells from then on.
-      Store.prototype.keepIn = function (this: Store, kept) {
+      // It can't even be beside it: a folder is there by then.
+      const before = readFileSync(mark);
+      Store.prototype.abandon = function (this: Store) {
         rmSync(mark, { recursive: true, force: true });
-        mkdirSync(mark);
-        keepIn.call(this, kept);
+        mkdirSync(join(mark, "full"), { recursive: true });
+        return abandon.call(this);
       };
       try {
         startOn(mac);
+        expect(said).toEqual(couldnt("E"));
+        await stop();
       } finally {
-        Store.prototype.keepIn = keepIn;
-        rmSync(mark, { recursive: true, force: true });
+        Store.prototype.abandon = abandon;
       }
-      expect(said).toEqual([expect.stringContaining("couldn't keep which file the queue's state is in: EISDIR")]);
-      await stop();
+      rmSync(mark, { recursive: true });
+      writeFileSync(mark, before);
       startOn(mac);
       expect(said).toEqual([]);
     });

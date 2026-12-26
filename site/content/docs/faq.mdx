@@ -137,7 +137,7 @@ If you clicked Don't Allow, turn it on in System Settings › Privacy & Security
 
 Don't leave both on: each would run the jobs of your [watched branches](/docs/guides/watched-branches).
 
-A copy leaves the jobs that hadn't ended when you made it alone (since 0.30.0): it ends them in its own history, but doesn't post on their commits, nor stop them on GitHub or in a box. The old computer's agent may still follow them. The same goes for a backup you put back; delete the folder that is there first, rather than copy the backup's files over it, or the agent can't tell.
+A copy leaves the jobs that hadn't ended when you made it alone (since 0.30.0): it ends them in its own history, but doesn't post on their commits, nor stop them on GitHub or in a box. The old computer's agent may still follow them. The same goes for a backup you put back: stop the agent and rename the folder that is there first, then delete it once the agent has started on the backup. When the backup's files are copied over it, or it is deleted before, the agent may not be able to tell.
 
 </Accordion>
 
