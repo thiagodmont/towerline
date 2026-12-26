@@ -597,6 +597,8 @@ interface Run {
   queued(key: string, job: Job): void;
   /** Told a job of the queue whose failure doesn't fail its own (`continue-on-error`). */
   allowed(id: string): void;
+  /** Told the names of a job's matrix entries, once they are known: those it has in the queue. */
+  entries(key: string, names: string[]): void;
   options: Options;
   /** With the repository's root as its folder. */
   sys: System;
@@ -726,13 +728,19 @@ export async function runList(
   const queuedAs = new Map<string, string[]>();
   /** Those it hasn't settled: that didn't end, or should have run and never were in the queue. */
   const unsettled = new Set(planned.keys());
+  /** The names of each job's entries, once known: one that came to the queue is told from one that never did. */
+  const entriesOf = new Map<string, string[]>();
+  /** Those that ran changes of the working tree, made since the run began: they say nothing of its commit. */
+  const changed = new Set<string>();
   const allowed: string[] = [];
   const settle = ({ key, needs }: Planned, { result, partial }: JobEnded) => {
     // Skipped by its own `if:`, there is nothing to run; as one it needs didn't pass, there is.
     const held = needs.some(
       (name) => unsettled.has(name) || !["success", "skipped"].includes(ended.get(name)?.result ?? ""),
     );
-    if (result === "skipped" ? !held : queuedAs.has(key) && partial === undefined) unsettled.delete(key);
+    if (result === "skipped" ? !held : queuedAs.has(key) && !changed.has(key) && partial === undefined) {
+      unsettled.delete(key);
+    }
   };
   // In the slot of the job that started them, its jobs are none of the queue's.
   const telling =
@@ -750,6 +758,8 @@ export async function runList(
             planned: [...planned.keys()],
           };
         });
+  /** What it hasn't settled, by the names its jobs have in the queue, and the failures it allows. */
+  const now = () => ({ left: [...unsettled].flatMap((key) => entriesOf.get(key) ?? [key]), allowed: [...allowed] });
   /** Says the jobs it is still to queue, and what each waits for: those it needs, or its turn here. */
   const tellToCome = () => {
     const over = signal !== undefined || replaced || broken !== undefined;
@@ -764,20 +774,21 @@ export async function runList(
           after: after.map((name) => ({ name, jobs: queuedAs.get(name) ?? [] })),
         };
       }),
-      left: [...unsettled],
-      allowed: [...allowed],
+      ...now(),
     });
   };
   try {
     const run: Run = {
       queued(key, job) {
         queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
+        if (job.dirty) changed.add(key);
         void tellToCome();
       },
       allowed(id) {
         allowed.push(id);
         void tellToCome();
       },
+      entries: (key, names) => void entriesOf.set(key, names),
       options,
       sys: at,
       dir,
@@ -845,7 +856,7 @@ export async function runList(
       await Promise.race(live);
     }
   } finally {
-    await telling?.end({ left: [...unsettled], allowed });
+    await telling?.end(now());
     off();
     rmSync(temp, { recursive: true, force: true });
   }
@@ -1142,9 +1153,14 @@ async function runWorkflowJob(
     return { result: "skipped", outputs: {}, code: 0 };
   }
   if (entries.length > 1) run.several = true;
+  const nameOf = (entry: Entry) => `${job.key}${entryName(entry)}`;
+  run.entries(
+    job.key,
+    entries.map(({ entry }) => nameOf(entry)),
+  );
   return runEntries(
     entries.map(({ entry, targets }) => {
-      const name = `${job.key}${entryName(entry)}`;
+      const name = nameOf(entry);
       return {
         name,
         // As the run's jobs do: in the working tree, or in the slot of the job that started the run.

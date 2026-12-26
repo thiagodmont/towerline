@@ -55,6 +55,10 @@ export interface CommitNow {
   over: boolean;
 }
 
+/** Whether a run's jobs have this one: by its name, or an entry of its matrix by the job's (`ci/test (1)`). */
+const plans = (planned: readonly string[], name: string) =>
+  planned.some((job) => name === job || name.startsWith(`${job} (`));
+
 /** What there is of a commit, from what the agent has of it. */
 export function commitNow({ jobs, runs, fetching }: CommitHere): CommitNow {
   const last = new Map<string, Job>();
@@ -69,8 +73,8 @@ export function commitNow({ jobs, runs, fetching }: CommitHere): CommitNow {
     if (run.going) continue;
     for (const name of run.left) {
       // A later run has it as its own, to settle or not.
-      const again = runs.slice(i + 1).some((other) => other.project === run.project && other.planned.includes(name));
-      // Its run went away before it could say that the job ended.
+      const again = runs.slice(i + 1).some((other) => other.project === run.project && plans(other.planned, name));
+      // Its run went away before it could say that the job ended. The name is an entry's, once its matrix was known.
       const came = jobs.some((j) => j.project === run.project && j.name === name && j.createdAt >= run.beganAt);
       if (!again && !came) never.set(JSON.stringify([run.project, name]), { project: run.project, name });
     }
@@ -202,7 +206,8 @@ export async function wait(
     if (why !== undefined) say(why);
     if (options.json) io.out(`${JSON.stringify(view)}\n`);
     else if (why === undefined) {
-      for (const job of now.neverRan) io.out(`${"never ran".padEnd(8)} ${title(job)}  its run was over before it\n`);
+      for (const job of now.neverRan)
+        io.out(`${"never ran".padEnd(8)} ${title(job)}  its run ended before it ran this commit\n`);
       io.out(`${sumLine(commit, now)}\n`);
     }
     return { passed: EXIT.ok, failed: EXIT.error, unknown: EXIT.unknown }[view.result];
@@ -254,9 +259,9 @@ export async function wait(
           io.out(`${endedLine(job, now.allowed)}\n`);
         }
       }
-      if (here.router !== null && now.jobs.length === 0) {
+      if (here.router !== null) {
         const its = printable(here.router);
-        return end(`its push went to this machine's router: run \`towerline wait --commit ${commit}\` on ${its}`);
+        return end(`its jobs are on this machine's router: run \`towerline wait --commit ${commit}\` on ${its}`);
       }
       const none = now.jobs.length + now.neverRan.length === 0;
       if (now.over && !none) return end();

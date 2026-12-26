@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,17 +105,12 @@ describe("a run telling the agent of them", () => {
 
   it("says a change made while no agent runs to the one there next", async () => {
     agent = startAgent({ dir: home });
-    let tries = 0;
-    const telling = new Telling(paths(home).socket, async () => {
-      tries++;
-      return { project: "web" };
-    });
+    const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
     telling.say({ jobs: [job("b"), job("c")] });
     await keeps([["b", "c"]]);
     await agent.stop();
-    telling.say({ jobs: [job("c")] });
     // Tried while none is there.
-    await until(() => tries >= 2);
+    await telling.say({ jobs: [job("c")] });
     agent = startAgent({ dir: home });
     await keeps([["c"]]);
     telling.say({ jobs: [job("d")] });
@@ -186,12 +181,53 @@ describe("a run telling the agent of them", () => {
     await telling.say({ jobs: [] });
     await until(() => asked > 2);
     status = 400;
-    await telling.end({ left: [] });
-    await Bun.sleep(20);
+    const before = asked;
+    await until(() => asked > before);
+    // The one that refused it is asked no more, whatever changes.
     const after = asked;
-    await Bun.sleep(20);
+    await telling.say({ jobs: [job("b")] });
+    await Bun.sleep(50);
     expect(asked).toBe(after);
+    await telling.end({ left: [] });
     await odd.stop(true);
+  });
+
+  it("keeps its connection while the agent is too busy to hear a change, and finds what it says of itself once", async () => {
+    agent = startAgent({ dir: home });
+    const commit = "a".repeat(40);
+    let found = 0;
+    const telling = new Telling(paths(home).socket, async () => {
+      found++;
+      return { project: "web", commit, planned: ["a", "b"] };
+    });
+    await telling.say({ jobs: [], left: ["a", "b"] });
+    const going = async () => {
+      const res = await client().request("GET", `/v1/commits/${commit}`);
+      return ((await res.json()) as CommitHere).runs.map((run) => [run.left, run.going]);
+    };
+    // Its changes don't come through, as with an agent that doesn't answer in time; nor does another connection.
+    const ask = AgentClient.prototype.request;
+    let refused = 0;
+    const deaf = spyOn(AgentClient.prototype, "request").mockImplementation(function (this: AgentClient, ...args) {
+      if (args[0] === "GET") return ask.apply(this, args);
+      refused++;
+      return Promise.reject(new Error("timed out"));
+    });
+    try {
+      await telling.say({ jobs: [], left: ["b"] });
+      expect(refused).toBe(2);
+      expect(await going()).toEqual([[["a", "b"], true]]);
+    } finally {
+      deaf.mockRestore();
+    }
+    await until(async () => Bun.deepEquals(await going(), [[["b"], true]]));
+    // Another agent: the run is the same.
+    await agent.stop();
+    agent = startAgent({ dir: home });
+    await until(async () => Bun.deepEquals(await going(), [[["b"], true]]));
+    expect(found).toBe(1);
+    await telling.end({ left: [] });
+    await until(async () => Bun.deepEquals(await going(), [[[], false]]));
   });
 
   it("is refused what isn't right, and a run that isn't there", async () => {

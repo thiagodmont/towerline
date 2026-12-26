@@ -302,9 +302,9 @@ export class Network {
     const { router } = joined;
     const signal = AbortSignal.timeout(waitMs);
     while (joined.link.state.why === "connecting" && !signal.aborted) await Bun.sleep(20);
-    const { connected, why, mayPush, router: says } = joined.link.state;
+    const { connected, why, mayPush } = joined.link.state;
     if (mayPush === false) return {};
-    const name = says?.name ?? router.address;
+    const name = this.routerName() as string;
     if (!connected) return { why: `not connected to the router ${name}: ${why}` };
     if (typeof push === "string") return { why: push };
     try {
@@ -324,6 +324,11 @@ export class Network {
   /** The router that took a push of this commit, for any repository, if one did. */
   pushedTo(commit: string): string | undefined {
     return [...this.#pushed].find(([its]) => its.endsWith(`\n${commit}`))?.[1];
+  }
+
+  /** Its router's name, or its address until it said it; nothing on a machine that has none. */
+  routerName(): string | undefined {
+    return this.#link === undefined ? undefined : (this.#link.link.state.router?.name ?? this.#link.router.address);
   }
 
   /** What this machine runs changed: its router is told at once. */

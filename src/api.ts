@@ -81,7 +81,7 @@ export interface CommitHere {
   runs: RunHere[];
   /** Whether a runner pushed it here, and it is on its way from its remote: its run comes. */
   fetching: boolean;
-  /** The router that took its push from here: its jobs are there. */
+  /** The router its jobs are at: one that took its push from here, or gave this machine one of them. */
   router: string | null;
 }
 

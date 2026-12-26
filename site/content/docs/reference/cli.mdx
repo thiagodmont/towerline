@@ -224,7 +224,7 @@ It prints a line for each job as it ends, with the command that shows the log of
 ```txt
 passed    web › ci/lint  jmxm8fcg7613925b0 in 11 s
 failed    web › ci/test  jmxm8fcg9a2b18e44 in 2 min 59 s (exit 1): towerline logs jmxm8fcg9a2b18e44
-never ran web › ci/e2e  its run was over before it
+never ran web › ci/e2e  its run ended before it ran this commit
 4e3f386b6521 didn't pass: 1 of its 2 jobs didn't pass, 1 never ran
 ```
 
@@ -236,7 +236,7 @@ never ran web › ci/e2e  its run was over before it
 
 - The last job of each name counts, so a job run again replaces the one before.
 - A job run on a working tree with changes isn't the commit's, and doesn't count.
-- When this machine's [router](/docs/targets/machine) took the push, the jobs are there: it exits 3 and says to run it on the router.
+- When the commit's jobs are on this machine's [router](/docs/targets/machine), it exits 3 and says to run it there.
 - It asks this machine's agent, not GitHub: jobs that GitHub Actions started by itself aren't among them.
 
 ## history

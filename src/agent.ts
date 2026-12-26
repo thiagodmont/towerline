@@ -632,15 +632,18 @@ export function startAgent({
             const kept = opened.runsOf(commit);
             // A run says itself again to an agent that started since: until it had the time to, it may go on.
             const early = Date.now() - startedAt < runsMs;
+            const jobs = opened.jobsOf(commit);
+            // What its router gave it, and knows more of: the rest of the commit's jobs, and how these end there.
+            const given = jobs.some((job) => job.given) ? network.routerName() : undefined;
             return {
               startedAt,
-              jobs: opened.jobsOf(commit),
+              jobs: jobs.filter((job) => !job.given),
               runs: kept.map(({ endedAt, ...run }) => ({
                 ...run,
                 going: coming.has(run.id) || (endedAt === null && early),
               })),
               fetching: pushes.has(commit),
-              router: network.pushedTo(commit) ?? null,
+              router: network.pushedTo(commit) ?? given ?? null,
             };
           },
         }),

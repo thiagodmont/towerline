@@ -207,6 +207,7 @@ export class Worker {
       command: ["towerline", "steps", job.name],
       weight: job.weight,
       targets: [LOCAL],
+      given: true,
     };
     const here = this.#o.queue.submit(request, listen);
     run.here = here.id;
