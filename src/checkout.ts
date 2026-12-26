@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { repoUrl } from "./codehost.ts";
+import { isRelativePath, repoUrl } from "./codehost.ts";
 
 /**
  * The variables that point git at one repository (`git rev-parse --local-env-vars`). A git hook is given some (a push
@@ -244,9 +244,6 @@ async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git)
   };
 }
 
-/** Whether git takes a remote's address for a path from its repository's folder (`~/repo.git` is from the user's). */
-const isRelativePath = (remote: string) => remote !== "" && !/^[/~]/.test(remote) && !/^[^/]*:/.test(remote);
-
 /**
  * The address of a remote of the repository at `cwd` as a job keeps it (`repoUrl`). A path from the repository's folder
  * (`../web.git`) is made whole, as it is read from other folders: a mirror's, or another machine's. From the main working
@@ -258,9 +255,22 @@ export async function remoteAddress(remote: string, cwd: string, git: Git): Prom
   const [top, own, common] = out.split("\n");
   if (code !== 0 || top === undefined || own === undefined || common === undefined) return remote;
   const shared = resolve(cwd, common);
-  const linked = resolve(cwd, own) !== shared;
-  const base = linked ? (basename(shared) === ".git" ? dirname(shared) : shared) : top;
-  return resolve(realpathSync(base), remote);
+  const base = resolve(cwd, own) === shared ? top : await mainFolder(shared, git);
+  return base === undefined ? remote : resolve(realpathSync(base), remote);
+}
+
+/**
+ * The folder that git reads a repository's paths from, by its git folder: its main working tree's, or its own when it
+ * is a bare one's. Nothing when git doesn't say where that is (one made with `--separate-git-dir`).
+ */
+async function mainFolder(shared: string, git: Git): Promise<string | undefined> {
+  // Asked of the git folder itself: a linked worktree doesn't see what is its alone (`extensions.worktreeConfig`).
+  const setting = async (name: string) => (await git(["--git-dir", shared, "config", "--get", name], shared)).out;
+  // A submodule's: its git folder is in the one of the repository it is in.
+  const tree = await setting("core.worktree");
+  if (tree !== "") return resolve(shared, tree);
+  if (basename(shared) === ".git") return dirname(shared);
+  return (await setting("core.bare")) === "true" ? shared : undefined;
 }
 
 /** Whether the folder at `path` is a worktree git knows of the repository whose top folder is `repo`. */

@@ -113,6 +113,12 @@ describe("the projects a limit is given", () => {
     ).toEqual(["https://example.com/new.git", "git@example.com:new", "example.com:a/new", "/srv/new"]);
   });
 
+  it("are not those of old jobs whose address was a path from their repository's folder", () => {
+    const old = { project: "web", repo: "../web.git" };
+    expect(repositoriesOf(["web"], [old, { project: "web", repo: "/src/web.git" }])).toEqual(["/src/web.git"]);
+    expect(() => repositoriesOf(["web"], [old])).toThrow("no repository whose jobs ran here is called `web`");
+  });
+
   it("are never guessed", () => {
     expect(() => repositoriesOf(["api"], ran)).toThrow(
       "`api` is several repositories: say which (acme/api, https://git.example.com/bo/api.git)",

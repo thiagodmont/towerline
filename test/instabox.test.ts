@@ -296,6 +296,32 @@ describe("the commits sent to a box", () => {
       const into = mkdtempSync(join(dir, "into-"));
       expect(await mirrorCommits(mirrors, git).bundle(whole, first, "job/j1", into)).toBe(true);
     }
+    // A submodule's git folder is elsewhere, and says where its main working tree is.
+    const outer = join(dir, "outer");
+    await run(dir, "clone", "-q", origin, outer);
+    await run(outer, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", origin, "in/web");
+    const module = join(outer, "in", "web");
+    await run(module, "remote", "set-url", "origin", "../web.git");
+    await run(module, "worktree", "add", "-q", join(dir, "of-module"));
+    // One with worktrees alone: its paths are from its own folder.
+    const bare = join(dir, "bare", "web.git");
+    await run(dir, "clone", "-q", "--bare", origin, bare);
+    await run(bare, "remote", "set-url", "origin", "../up.git");
+    await run(bare, "worktree", "add", "-q", join(dir, "of-bare"), "main");
+    // One that doesn't say where its working tree is: the path stays as it is, never another's.
+    const apart = join(dir, "apart");
+    await run(dir, "clone", "-q", "--separate-git-dir", join(dir, "apart-git"), origin, apart);
+    await run(apart, "remote", "set-url", "origin", "../up.git");
+    await run(apart, "worktree", "add", "-q", join(dir, "of-apart"));
+    for (const [cwd, whole] of [
+      [module, join(real, "outer/in/web.git")],
+      [join(dir, "of-module"), join(real, "outer/in/web.git")],
+      [join(dir, "of-bare"), join(real, "bare/up.git")],
+      [apart, join(real, "up.git")],
+      [join(dir, "of-apart"), "../up.git"],
+    ] as const) {
+      expect([cwd, await madeIn(cwd)]).toEqual([cwd, whole]);
+    }
     for (const remote of ["git@host:owner/repo.git", "~/repo.git", "file:///srv/repo.git", "/srv/repo.git"]) {
       await run(deep, "remote", "set-url", "origin", remote);
       expect(await madeIn(deep)).toBe(remote);

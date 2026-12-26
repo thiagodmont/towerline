@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,6 +124,28 @@ describe("towerline rerun", () => {
     // Its log says how.
     const logs = await towerline(["logs", after.id]);
     expect(logs.err).toBe(`towerline logs: it failed: \`towerline rerun ${after.id}\` runs it again\n`);
+  });
+
+  it("finds the folder of a job whose repository's remote is a relative path, kept whole or as it is written", async () => {
+    const commit = committed({ "check.sh": "exit 1\n" });
+    git("remote", "set-url", "origin", "../web.git");
+    const whole = join(repo, "..", "web.git");
+    // As a hook gives it, too.
+    for (const flags of [[], ["--repo", "../web.git"]]) {
+      expect((await towerline(["run", "--detach", ...flags, "--", "sh", "check.sh"])).code).toBe(0);
+    }
+    await settled(commit, 2);
+    expect(jobs().map((job) => job.repo)).toEqual([whole, whole]);
+    const [one, old] = jobs() as [Job, Job];
+    // One queued before Towerline kept whole paths.
+    const db = new Database(paths(home).state);
+    db.run("UPDATE jobs SET repo = ? WHERE id = ?", ["../web.git", old.id]);
+    db.close();
+    for (const [i, { id }] of [one, old].entries()) {
+      expect(await towerline(["rerun", id], home)).toMatchObject({ code: 0 });
+      await settled(commit, 3 + i);
+    }
+    expect(jobs().map((job) => job.repo)).toEqual([whole, "../web.git", whole, whole]);
   });
 
   it("runs a project's job again, with what the ones it needs gave, on the target it was sent to", async () => {

@@ -26,7 +26,8 @@ case "$1" in *'${held}'*) [ -e '${path}.open' ] || read -r line < '${path}' ;; e
 exec cat "$1"
 `,
   );
-  const lines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+  // Whole lines alone: the file is there, empty, before its first one is.
+  const lines = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(0, -1) : []);
   return {
     cat: ["/bin/sh", script],
     path,

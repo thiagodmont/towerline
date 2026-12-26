@@ -116,6 +116,9 @@ export function repoUrl(remote: string): string {
   return url.toString();
 }
 
+/** Whether git takes a remote's address for a path from its repository's folder (`~/repo.git` is from the user's). */
+export const isRelativePath = (remote: string) => remote !== "" && !/^[/~]/.test(remote) && !/^[^/]*:/.test(remote);
+
 /** `owner/repo` of a repository on github.com, from its URL in any of git's forms, or nothing. */
 export function githubRepo(repo: string): string | undefined {
   let path: string | undefined;

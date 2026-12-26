@@ -1510,7 +1510,8 @@ export async function madeFor(
   // `HEAD`, as git says of a detached head: no branch (`--branch HEAD` says so of a run made elsewhere).
   const on = options.branch ?? head;
   const branch = on === "HEAD" ? undefined : on;
-  let repo = options.repo;
+  // Given as a hook has it (git's `$2`), it may be a path from the repository's folder.
+  let repo = options.repo === undefined ? undefined : await remoteAddress(options.repo, sys.cwd, inFolder);
   if (repo === undefined && (commit !== undefined || head !== undefined)) {
     // The remote the branch pushes to (the one the run named, else the one checked out), else `origin`.
     const remote = (branch === undefined ? undefined : await git("config", `branch.${branch}.remote`)) ?? "origin";

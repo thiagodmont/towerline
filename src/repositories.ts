@@ -1,4 +1,4 @@
-import { repoUrl } from "./codehost.ts";
+import { isRelativePath, repoUrl } from "./codehost.ts";
 
 /*
  * Which repositories a machine may run jobs of (docs/PLAN.md › Limiting a machine to some projects). A project is known
@@ -102,11 +102,12 @@ export function repositoriesOf(asked: readonly string[], ran: readonly Ran[]): s
       return address;
     }
     const called = (name: string) => name.toLowerCase() === its.toLowerCase();
+    // A path from a folder is the address of no job any more (they have the whole one): of old ones alone.
     const those = eachOnce(
       ran
         .filter(({ project, repo }) => called(project) || called(shownRepository(repo)) || called(lastOf(repo)))
         .map(({ repo }) => repo),
-    ).filter(isAddress);
+    ).filter((repo) => isAddress(repo) && !isRelativePath(repo));
     if (those.length === 1) return those[0] as string;
     throw new Error(
       those.length === 0
