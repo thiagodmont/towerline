@@ -173,6 +173,11 @@ describe("old checkouts", () => {
     rmSync(base, { recursive: true });
     rememberSource(checkouts, { project: "web", repo: root });
     expect(bases(after(GONE_MS))).toEqual([]);
+    // Each run says that it is in use, as a lease does.
+    const long = new Date(Date.now() - UNSURE_MS);
+    utimesSync(base, long, long);
+    rememberSource(checkouts, { project: "web", repo: root });
+    expect(Date.now() - statSync(base).mtimeMs).toBeLessThan(GONE_MS);
     rmSync(root, { recursive: true });
     const [old] = oldCheckouts(checkouts, after(GONE_MS));
     expect(old).toMatchObject({ base, copies: [] });

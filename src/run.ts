@@ -667,7 +667,7 @@ async function handOver(
 ): Promise<Pushed> {
   const { set, job, project, report, replace, detach: _, command: __, ...more } = options;
   // More than one job, one entry of a matrix, or what passed already: this machine's own to run, as its queue knows them.
-  const own = Object.keys(more).some((name) => !["commit", "branch", "repo"].includes(name));
+  const own = Object.keys(more).some((name) => !["commit", "branch", "repo", "onRemote"].includes(name));
   if (own || made.repo === undefined) return {};
   try {
     if (readConfig(paths(dir)).router === undefined) return {};

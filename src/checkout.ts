@@ -173,6 +173,8 @@ export function rememberSource(checkouts: string, { project, repo }: Pick<Source
     const base = baseOf(checkouts, project, repo);
     mkdirSync(base, { recursive: true, mode: 0o700 });
     remember(base, { project, root: repo });
+    // When it was last used, for the agent, which deletes the old ones (`oldCheckouts`): no lock says it here.
+    utimesSync(base, new Date(), new Date());
   } catch {
     // Not needed for its jobs, as in `remember`.
   }
