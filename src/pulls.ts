@@ -9,6 +9,8 @@ import { GITHUB, HERE, HERE_VAR, jobRouting, OUTSIDE } from "./routing.ts";
 import { readSettings, type Settings } from "./settings.ts";
 import type { System } from "./system.ts";
 import {
+  type Asked,
+  bothAsked,
   type Entry,
   entryKey,
   entryName,
@@ -33,7 +35,7 @@ export interface PullPlan {
    * The machines its jobs run on, by id (`linux`, `linux-2`): each a system's (its `runs-on`), with the tools its jobs
    * set up. One for each system, and one more for each version of a tool another of its jobs asks differently.
    */
-  cells: { id: string; system: string; "runs-on": string; tools: Record<string, Record<string, string>> }[];
+  cells: { id: string; system: string; "runs-on": string; tools: Tools }[];
   /** The jobs each machine runs, by its id (those they need run there too, first). */
   jobs: Record<string, string[]>;
   /** The matrix entries of each job a machine runs, by its id and the job's (`entryKey`): only those run there. */
@@ -153,7 +155,7 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
         windows = true;
         continue;
       }
-      const tools = { ...needed, ...toolsOfEntry(wjob, entry, settings, actions, github) };
+      const tools = together(needed, toolsOfEntry(wjob, entry, settings, actions, github));
       // A matrix known only where it runs (read from a job it needs): all its entries, on one machine.
       for (const system of systems) place(plan, system, tools, job.key, known ? entry : undefined);
     }
@@ -229,7 +231,7 @@ function place(plan: PullPlan, system: string, tools: Tools, key: string, entry:
     plan.cells.push(cell);
     plan.jobs[cell.id] = [];
   }
-  Object.assign(cell.tools, tools);
+  cell.tools = together(cell.tools, tools);
   const jobs = plan.jobs[cell.id] as string[];
   if (!jobs.includes(key)) jobs.push(key);
   if (entry !== undefined) {
@@ -240,12 +242,18 @@ function place(plan: PullPlan, system: string, tools: Tools, key: string, entry:
   }
 }
 
-/** Whether two sets of tools can be on one machine: each tool both name, asked the same way. */
+type Tools = Record<string, Asked>;
+
+/** Whether two sets of tools can be on one machine: one of each tool does for both (`bothAsked`). */
 function agree(a: Tools, b: Tools): boolean {
-  return Object.keys(b).every((tool) => a[tool] === undefined || JSON.stringify(a[tool]) === JSON.stringify(b[tool]));
+  return Object.entries(b).every(([tool, said]) => bothAsked(a[tool] ?? said, said) !== undefined);
 }
 
-type Tools = Record<string, Record<string, string>>;
+/** Two sets of tools as one: each tool as both ask for it, or as `over` does when they don't agree. */
+function together(under: Tools, over: Tools): Tools {
+  const its = Object.entries(over).map(([tool, said]) => [tool, bothAsked(under[tool] ?? said, said) ?? said]);
+  return { ...under, ...Object.fromEntries(its) };
+}
 
 /** A job's matrix entries, as far as they can be read before it runs; one entry, unknown, when they can't. */
 function entriesOf(job: WorkflowJob, github: Record<string, Value>): { entries: Entry[]; known: boolean } {
@@ -292,19 +300,17 @@ function toolsOfNeeds(
   seen: Set<string> = new Set([job.key]),
 ): Tools {
   const group = job.key.slice(0, job.key.indexOf("/"));
-  const tools: Tools = {};
+  let tools: Tools = {};
   const actions = { ...ACTIONS, ...settings.actions };
   for (const id of job.needs) {
     const needed = byKey.get(`${group}/${id}`);
     if (needed === undefined || seen.has(needed.key)) continue;
     seen.add(needed.key);
-    const theirs = toolsOfNeeds(needed, settings, github, byKey, seen);
+    let theirs = toolsOfNeeds(needed, settings, github, byKey, seen);
     for (const entry of entriesOf(needed, github).entries) {
-      for (const [tool, said] of Object.entries(toolsOfEntry(needed, entry, settings, actions, github))) {
-        theirs[tool] ??= said;
-      }
+      theirs = together(toolsOfEntry(needed, entry, settings, actions, github), theirs);
     }
-    for (const [tool, said] of Object.entries(theirs)) tools[tool] ??= said;
+    tools = together(theirs, tools);
   }
   return tools;
 }

@@ -187,14 +187,14 @@ describe("the tools of a box", () => {
     const { env } = await its.install("cargo", "1.90", {}, never);
     expect(env).toEqual({ RUSTUP_HOME: `${data()}.rustup` });
     expect(lines("rustup.asked")).toEqual(["default 1.90.0"]);
-    // Of several, the first is the default: made so last.
+    // Of several, the last is the default.
     rmSync(`${data()}.asked`);
     const inputs = { targets: "wasm32-unknown-unknown, x86_64-unknown-linux-musl", components: "rust-src clippy" };
     rmSync(`${data()}.rustup.asked`);
     await its.install("cargo", "1.90, nightly", inputs, never);
     expect(lines("asked").filter((line) => line.startsWith("install"))).toEqual([
-      "install rust@nightly",
       "install rust@1.90",
+      "install rust@nightly",
     ]);
     // And only once each has what the step adds: one that fails leaves the default as it was.
     const added = [

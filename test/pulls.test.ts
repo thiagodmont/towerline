@@ -223,6 +223,31 @@ jobs:
     expect(summaryOf(plan)).toContain("- **linux-2** (ubuntu-latest): `ci/test (x, 22)`, `ci/lint`");
   });
 
+  it("gives a machine the Rust targets and components of all its jobs, and those of the jobs they need", async () => {
+    const rust = (id: string, toolchain: string, inputs: string, needs = "") => `  ${id}:
+    runs-on: ubuntu-latest${needs === "" ? "" : `\n    needs: ${needs}`}
+    steps:
+      - uses: dtolnay/rust-toolchain@${toolchain}
+        with: { ${inputs} }
+`;
+    project(
+      "defaults: { targets: [github] }\n",
+      `on: push\njobs:\n${
+        rust("lint", "stable", "components: clippy") +
+        rust("wasm", "stable", "targets: wasm32-unknown-unknown") +
+        rust("miri", "nightly", "components: miri") +
+        rust("after", "nightly", "components: rust-src", "miri")
+      }`,
+    );
+    const plan = await planPull(repo, machine(), fork);
+    if (typeof plan === "string") throw new Error(plan);
+    expect(plan.jobs).toEqual({ linux: ["ci/lint", "ci/wasm"], "linux-2": ["ci/miri", "ci/after"] });
+    expect(plan.cells.map((c) => c.tools)).toEqual([
+      { cargo: { toolchain: "stable", targets: "wasm32-unknown-unknown", components: "clippy" } },
+      { cargo: { toolchain: "nightly", components: "miri,rust-src" } },
+    ]);
+  });
+
   it("doesn't run a job that needs one whose entries run on several machines: it can't wait for them all", async () => {
     project(
       "defaults: { targets: [github] }\n",

@@ -1,6 +1,6 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { inRange, wantedVersion } from "./actions.ts";
+import { inRange, RUST_PARTS, rustParts, wantedVersion } from "./actions.ts";
 import { get } from "./program.ts";
 import type { System } from "./system.ts";
 
@@ -46,12 +46,6 @@ const JAVA: Readonly<Record<string, string>> = {
   semeru: "semeru-openj9",
   graalvm: "oracle-graalvm",
 };
-
-/** What Rust's actions add to a toolchain, by the inputs that name it, and rustup's command for it. */
-const RUST_PARTS = [
-  { inputs: ["targets", "target"], command: "target" },
-  { inputs: ["components"], command: "component" },
-];
 
 /** What a tool changes for the steps after it: the folders put first in their `PATH`, and their variables. */
 export interface Installed {
@@ -118,15 +112,15 @@ export class Installer {
     if (tool === "java" && inputs.distribution && !said.toLowerCase().includes(vendorOf(inputs))) {
       return `which doesn't say it is \`${vendorOf(inputs)}\``;
     }
-    const parts = tool === "cargo" ? RUST_PARTS.filter(({ inputs: names }) => names.some((name) => inputs[name])) : [];
-    if (parts.length > 0) return `maybe without its ${parts.map(({ command }) => `${command}s`).join(" and ")}`;
+    const parts = tool === "cargo" ? RUST_PARTS.filter((part) => rustParts(part, inputs).length > 0) : [];
+    if (parts.length > 0) return `maybe without its ${parts.map(({ name }) => name).join(" and ")}`;
     return undefined;
   }
 
   /**
    * Installs the version of `tool` a step asks for (the newest, when it asks for none in particular), as its setup action
-   * would. `asked` may be several: one a line, as setup-python takes them, the last the one `PATH` finds first; or, for
-   * Rust, between commas, the first the default. Throws why it can't.
+   * would. `asked` may be several, the last the one the next steps find: one a line, as setup-python takes them, or
+   * between commas for Rust. Throws why it can't.
    */
   async install(
     tool: string,
@@ -137,8 +131,6 @@ export class Installer {
     const rust = tool === "cargo";
     const versions = (asked ?? "").split(rust ? /[\s,]+/ : "\n").map((line) => line.trim());
     const wanted = versions.some(Boolean) ? versions.filter(Boolean) : [""];
-    // The last one is what the next steps find.
-    if (rust) wanted.reverse();
     const mise = await this.#installer(signal);
     const all: Installed = { paths: [], env: {} };
     let makeDefault = async () => {};
@@ -150,11 +142,11 @@ export class Installer {
       const { RUSTUP_TOOLCHAIN: toolchain, ...rest } = env;
       if (toolchain !== undefined) {
         const rustup = (...args: string[]) => this.#run([join(paths[0] ?? "", "rustup"), ...args], signal, rest);
-        for (const { inputs: names, command } of RUST_PARTS) {
-          const parts = names.flatMap((name) => (inputs[name] ?? "").split(/[\s,]+/).filter(Boolean));
-          const odd = parts.find((part) => !/^\w[\w.-]*$/.test(part));
+        for (const part of RUST_PARTS) {
+          const names = rustParts(part, inputs);
+          const odd = names.find((name) => !/^\w[\w.-]*$/.test(name));
           if (odd !== undefined) throw new Error(`\`${odd}\` isn't a name rustup knows`);
-          if (parts.length > 0) await rustup(command, "add", "--toolchain", toolchain, ...parts);
+          if (names.length > 0) await rustup(part.command, "add", "--toolchain", toolchain, ...names);
         }
         // Once all of it is there: a step that fails leaves the one before as it was.
         makeDefault = async () => void (await rustup("default", toolchain));

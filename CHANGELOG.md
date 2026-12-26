@@ -22,6 +22,10 @@ Each release's notes are its section here; the release workflow publishes them.
   for Node 24. They install the version asked for now, when the box's own isn't it, and the step says so. One that can't
   be installed fails its step: a job that passed with the box's version may fail now. Nothing is installed on your own
   machines, ever.
+- **A Rust job gets its targets and components on GitHub's machines too.** `dtolnay/rust-toolchain` with
+  `targets: wasm32-unknown-unknown` set up the toolchain without them there, and the build failed. uv's `version-file` and
+  Deno's `deno-version-file` were left out as well. **Copy the dispatcher again** (`.github/workflows/towerline.yml`) to
+  have them: an older copy runs your jobs as it did.
 - **A setup step finds a tool that an earlier step put in `GITHUB_PATH`**, as the steps after it do: it said that another
   version was used, or that there was none.
 - **A setup step says when the installed version isn't in the range asked for** (`>=18`), or isn't the channel (`nightly`).

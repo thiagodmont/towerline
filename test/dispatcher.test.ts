@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTIONS, actionName } from "../src/actions.ts";
+import { ACTIONS, actionName, RUST_PARTS } from "../src/actions.ts";
 import { resultIn } from "../src/remote.ts";
 import { readWorkflow } from "../src/workflows.ts";
 
@@ -26,6 +26,33 @@ describe("the dispatcher (.github/workflows/towerline.yml)", () => {
       const use = ACTIONS[actionName((step as RegExpExecArray)[1] as string)];
       expect(use?.kind === "tool" ? use.tool : undefined).toBe(tool);
     }
+  });
+
+  it("gives each tool's action all that a job's steps can ask of it", () => {
+    for (const use of Object.values(ACTIONS)) {
+      if (use.kind !== "tool") continue;
+      const carried = use.carry ?? [];
+      const asked = [
+        ...((use.version ?? []).some((name) => !carried.includes(name)) ? ["version"] : []),
+        ...(use.versionFile === undefined ? [] : ["file"]),
+        ...carried,
+        ...(use.tool === "cargo" ? RUST_PARTS.map(({ name }) => name) : []),
+      ];
+      // In both jobs' steps.
+      for (const key of asked) expect(text.split(`fromJSON(env.TOOLS).${use.tool}.${key} `)).toHaveLength(3);
+    }
+  });
+
+  it("asks for no input that Towerline doesn't send: a project's older copy takes the same ones", () => {
+    const inputs = /workflow_dispatch:\n {4}inputs:\n([\s\S]*?)\n {2}\S/.exec(text)?.[1] ?? "";
+    expect([...inputs.matchAll(/^ {6}(\S+):$/gm)].map(([, name]) => name)).toEqual([
+      "name",
+      "commit",
+      "runs-on",
+      "towerline",
+      "spec",
+      "tools",
+    ]);
   });
 
   it("runs a pull request's jobs with the same tool and Towerline steps a dispatched job has", () => {

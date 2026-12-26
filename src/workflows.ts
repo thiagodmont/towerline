@@ -10,7 +10,7 @@ import {
 } from "@actions/workflow-parser";
 import type { MappingToken } from "@actions/workflow-parser/templates/tokens/mapping-token";
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
-import { ACTIONS, type ActionUse, actionName, unrunnableAction, withRef } from "./actions.ts";
+import { ACTIONS, type ActionUse, actionName, RUST_PARTS, rustParts, unrunnableAction, withRef } from "./actions.ts";
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
 import { systemsOf } from "./model.ts";
 import { type JobRouting, jobRouting, LOCAL, skipped } from "./routing.ts";
@@ -321,20 +321,38 @@ export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
   return entries;
 }
 
+/** What a job's steps ask of a tool: its `version`, or the `file` that says it, and what its action takes more. */
+export type Asked = Record<string, string>;
+
+/**
+ * A tool asked for twice, as one that does for both: Rust's toolchain with the targets and components of each. Nothing
+ * when they ask anything else differently, its version first: one machine has one of a tool.
+ */
+export function bothAsked(a: Asked, b: Asked): Asked | undefined {
+  const both = { ...a, ...b };
+  for (const { name } of RUST_PARTS) {
+    const names = new Set([a[name], b[name]].flatMap((said) => said?.split(",") ?? []));
+    if (names.size > 0) both[name] = [...names].join(",");
+  }
+  const lists: readonly string[] = RUST_PARTS.map(({ name }) => name);
+  return Object.keys(both).every((key) => lists.includes(key) || a[key] === b[key]) ? both : undefined;
+}
+
 /**
  * The tools a job's steps set up (`uses:` an action the table maps to a tool), by the tool's name, each with the
  * version its inputs ask for (`version`) or the file that says it (`file`), as far as they can be read before it runs:
- * what a target that starts from an empty machine installs first, each its own way. One whose inputs can't be read
- * is asked for with no version (its own default, or `packageManager` for pnpm).
+ * what GitHub's dispatcher installs first (a box installs each as its step is reached: `src/tools.ts`). One whose inputs
+ * can't be read is asked for with no version (its own default, or `packageManager` for pnpm). Of two steps that ask for
+ * different versions of one, the last's: the other step says that it isn't the one it asked for.
  */
 export function toolsOf(
   job: WorkflowJob,
   actions: Readonly<Record<string, ActionUse>>,
   scope: Scope,
   settingsEnv: Record<string, string> = {},
-): Record<string, Record<string, string>> {
+): Record<string, Asked> {
   const steps = job.token.find("steps");
-  const tools: Record<string, Record<string, string>> = {};
+  const tools: Record<string, Asked> = {};
   if (steps === undefined || !isSequence(steps)) return tools;
   // What its steps see, as `towerline steps` reads it: the workflow's env, the job's, the settings'; a step's `with`
   // sees its own env, then the settings' again, then `TOWERLINE=1`.
@@ -376,14 +394,20 @@ export function toolsOf(
     const version = named.map(said).find((v) => v !== undefined);
     const file = said(use.versionFile);
     const carried = (use.carry ?? []).flatMap((key) => {
-      const value = said(key);
+      // Of several Rust toolchains, the last is the default: the dispatcher sets up one.
+      const value = use.tool === "cargo" ? said(key)?.split(",").at(-1)?.trim() : said(key);
       return value === undefined ? [] : [[key, value] as const];
     });
-    tools[use.tool] = {
+    const parts = (use.tool === "cargo" ? RUST_PARTS : []).flatMap((part) => {
+      const names = rustParts(part, asked);
+      return names.length === 0 ? [] : [[part.name, names.join(",")] as const];
+    });
+    const now: Asked = {
       ...(version === undefined ? {} : { version }),
       ...(file === undefined ? {} : { file }),
-      ...Object.fromEntries(carried),
+      ...Object.fromEntries([...carried, ...parts]),
     };
+    tools[use.tool] = bothAsked(tools[use.tool] ?? now, now) ?? now;
   }
   return tools;
 }

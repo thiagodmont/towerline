@@ -58,6 +58,9 @@ A setup step installs the version it asks for, as in a plain GitHub workflow. Th
 
 **On GitHub's machines**, the dispatcher sets the tools up before the job's steps, with each tool's setup action (GitHub's own `actions/setup-*`, and others pinned to a commit) and no cache: a cache one job wrote would be read by the next.
 
+- **One of each tool.** When two steps ask for different versions of one, the job has the last's, and the log says so at the other step (`uses the installed node 22.23.5, not 20 as asked`). On a box, each step installs its own.
+- **Rust's `targets` and `components`**, and the version file of uv and Deno, are used since 0.30.0. [Copy the dispatcher again](/docs/targets/github#set-it-up) to have them: an older copy ignores them, and runs your jobs as before.
+
 **On a box**, since 0.30.0, the step installs its tool when the box doesn't have that version:
 
 ```text
