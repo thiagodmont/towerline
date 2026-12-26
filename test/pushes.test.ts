@@ -659,6 +659,13 @@ describe("a push from a runner", () => {
       ...{ result: "failed", why: null, router: "mac", neverRan: [{ project: "web", name: "ci/two" }] },
       jobs: [{ id, name: "ci/one", state: "failed", exitCode: 3 }],
     });
+    // One that failed here counts too, and is run again here: the router's passed.
+    git(made.repo, "checkout", "-q", made.commit);
+    expect((await towerline("laptop", made.repo, "run", "--name", "own", "--", "false")).code).toBe(1);
+    const mixed = wait(made.repo);
+    expect(await mixed.code).toBe(1);
+    expect(mixed.said.out).toEndWith(`${at} didn't pass: 1 of its 3 jobs didn't pass\n`);
+    expect(mixed.said.err).toMatch(/`towerline rerun \S+` runs web › own again, which ran here\n$/);
     // The router goes away: that isn't a result.
     await mac.stop();
     agents = agents.filter((agent) => agent !== mac);
@@ -666,6 +673,9 @@ describe("a push from a runner", () => {
     expect(await away.code).toBe(3);
     expect(away.said.err).toMatch(/^towerline wait: the router mac can't be asked \(.+\): waiting for it\n/);
     expect(away.said.err).toEndWith("the router mac can't be asked: how the jobs ended isn't known\n");
+    const said = wait(made.repo, "--json");
+    expect(await said.code).toBe(3);
+    expect(JSON.parse(said.said.out)).toMatchObject({ result: "unknown", router: "mac" });
   }, 30_000);
 
   it("is no other machine's to ask about, nor one's that may not push, was removed, or may not run its project", async () => {
@@ -694,7 +704,7 @@ describe("a push from a runner", () => {
     expect(JSON.parse((await ask("tablet", ""))[1])).toEqual({ waiting: [], jobs: [], toCome: [] });
     // By the commit, too: its jobs and its run are the laptop's to hear of.
     const { commit } = made;
-    const nothing = { jobs: [], runs: [], fetching: false };
+    const nothing = { now: expect.any(Number), jobs: [], runs: [], fetching: false };
     const ofCommit = async (name: string) => JSON.parse((await ask(name, "", { commit }))[1]);
     expect(await ofCommit("laptop")).toMatchObject({ jobs: [{ id }], runs: [{ planned: ["ci/one"], left: [] }] });
     expect(await ofCommit("tablet")).toEqual(nothing);

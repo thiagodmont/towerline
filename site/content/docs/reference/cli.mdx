@@ -240,7 +240,7 @@ never ran web › ci/e2e  its run ended before it ran this commit
 
 - The last job of each name counts, so a job run again replaces the one before.
 - A job run on a working tree with changes isn't the commit's, and doesn't count.
-- When you [pushed the commit to a router](/docs/targets/machine#push-from-another-machine) from this machine, it waits for the jobs there. Only those of your push count: a job run again on the router itself isn't seen from here.
+- When you [pushed the commit to a router](/docs/targets/machine#push-from-another-machine) from this machine, it waits for the jobs there, and counts what this machine ran of the commit too. A job run again on the router itself isn't seen from here.
 - When a router only gave this machine one of the commit's jobs, it exits 3 and says to run it on the router.
 - It asks this machine's agent, not GitHub: jobs that GitHub Actions started by itself aren't among them.
 

@@ -58,7 +58,8 @@ keeps a watched branch's set from running on that commit.
 
 **A commit pushed to the router** is waited for from here (TOW-96): the agent asks the router for what this machine pushed of
 it (`GET /v1/pushed?commit=`), which are its jobs and its runs, and whether the push is on its way still. They are judged
-as above, with what this machine ran of the commit itself. A run says whose push it is of, as a job does (`pushed_by`).
+as above, with what this machine ran of the commit itself; the answer has the router's clock, so that the last job of a name is
+the last by one clock. A router that has nothing of the push is never a pass, whatever ran here. A run says whose push it is of, as a job does (`pushed_by`).
 What the router's own user runs again isn't among them, so it can still fail here: the last line says to run what didn't
 pass again on the router.
 

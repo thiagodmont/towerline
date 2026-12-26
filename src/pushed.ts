@@ -60,6 +60,8 @@ export interface PushedList {
 
 /** What a machine pushed of one commit, as its router has it (`CommitHere`): for `towerline wait`. */
 export interface PushedCommit {
+  /** What the router's clock says, as its times are by that one. */
+  now: number;
   /** Its jobs, in the order they came. */
   jobs: PushedJob[];
   runs: Omit<RunHere, "results" | "pushedBy" | "repo">[];
@@ -121,6 +123,7 @@ export class PushedJobs {
   commit(who: Pusher, commit: string): PushedCommit {
     const { jobs, runs } = this.#o.commit(commit);
     return {
+      now: Date.now(),
       jobs: jobs.filter((job) => isTheirs(job, who)).map((job) => this.#told(who, job)),
       runs: runs
         .filter((run) => isTheirs(run, who))
@@ -264,8 +267,8 @@ export function readPushedList(value: unknown): PushedList | undefined {
 
 /** What a router says of a commit pushed from here, or nothing when it isn't said as this Towerline knows it. */
 export function readPushedCommit(value: unknown): PushedCommit | undefined {
-  const { jobs, runs, fetching } = Object(value) as PushedCommit;
-  if (!Array.isArray(jobs) || !Array.isArray(runs) || typeof fetching !== "boolean") return undefined;
+  const { now, jobs, runs, fetching } = Object(value) as PushedCommit;
+  if (!isTime(now) || !Array.isArray(jobs) || !Array.isArray(runs) || typeof fetching !== "boolean") return undefined;
   const read = jobs.map(readPushed).filter((job) => job !== undefined);
   const areTexts = (list: unknown) => Array.isArray(list) && list.every(isText);
   const right =
@@ -279,6 +282,7 @@ export function readPushedCommit(value: unknown): PushedCommit | undefined {
     );
   if (!right) return undefined;
   return {
+    now,
     jobs: read,
     runs: runs.map(({ id, project, planned, left, allowed, beganAt, going }) => ({
       ...{ id, project, planned, left, allowed, beganAt, going },

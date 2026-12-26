@@ -147,11 +147,28 @@ export function waitView(
   };
 }
 
-/** The jobs and runs of a commit that this machine pushed to its router, beside its own, as one agent has them. */
-function together(here: CommitHere, there: PushedCommit): Pick<CommitHere, "jobs" | "runs" | "fetching"> {
+/** How far apart two clocks are that say the same: an answer takes a moment to come. */
+const SAME_CLOCK_MS = 5_000;
+
+/**
+ * The jobs and runs of a commit that this machine pushed to its router, beside its own, as one agent has them. The
+ * router's times are made this machine's: which job of a name is the last is told by them.
+ */
+export function together(
+  here: Pick<CommitHere, "jobs" | "runs" | "fetching">,
+  there: PushedCommit,
+  now = Date.now(),
+): Pick<CommitHere, "jobs" | "runs" | "fetching"> {
+  const by = Math.abs(now - there.now) < SAME_CLOCK_MS ? 0 : now - there.now;
+  const at = <T extends number | null>(time: T) => (time === null ? time : time + by) as T;
+  const jobs = there.jobs.map(asJob).map((job) => ({
+    ...job,
+    ...{ createdAt: at(job.createdAt), startedAt: at(job.startedAt), endedAt: at(job.endedAt) },
+  }));
+  const runs = there.runs.map((run) => ({ ...run, beganAt: at(run.beganAt) }));
   return {
-    jobs: [...here.jobs, ...there.jobs.map(asJob)].sort((a, b) => a.createdAt - b.createdAt),
-    runs: [...here.runs, ...there.runs].sort((a, b) => a.beganAt - b.beganAt),
+    jobs: [...here.jobs, ...jobs].sort((a, b) => a.createdAt - b.createdAt),
+    runs: [...here.runs, ...runs].sort((a, b) => a.beganAt - b.beganAt),
     fetching: here.fetching || there.fetching,
   };
 }
@@ -234,6 +251,9 @@ export async function wait(
   /** The router that took the commit's push from here, once it said how it goes, and the jobs whose logs it keeps. */
   let router: string | null = null;
   let logsThere = new Set<string>();
+  /** The jobs it has, and whether one of the commit's never ran there. */
+  let idsThere = new Set<string>();
+  let neverThere = false;
   /** Ends it: with the jobs' result, or with why it can't be said. */
   const end = (why?: string): number => {
     const view = waitView(commit, now, why, router);
@@ -245,10 +265,14 @@ export async function wait(
       io.out(`${sumLine(commit, now)}\n`);
       if (view.result === "failed") {
         const its = options.commit === undefined ? "" : ` --commit ${commit}`;
+        const own = now.jobs.filter((job) => !fine(job, now.allowed) && !idsThere.has(job.id));
         if (router === null) say(`\`towerline rerun --failed${its}\` runs those that didn't pass again`);
         else {
-          const on = `on ${printable(router)}, in the repository`;
-          say(`\`towerline rerun --failed --commit ${commit}\` ${on}, runs those that didn't pass again`);
+          for (const job of own) say(`\`towerline rerun ${job.id}\` runs ${title(job)} again, which ran here`);
+          if (view.jobs.some((job) => idsThere.has(job.id) && job.state !== "passed" && !job.allowed) || neverThere) {
+            const on = `on ${printable(router)}, in the repository`;
+            say(`\`towerline rerun --failed --commit ${commit}\` ${on}, runs those that didn't pass again`);
+          }
         }
       }
     }
@@ -300,7 +324,8 @@ export async function wait(
       }
     }
     if (there !== undefined && "why" in there) {
-      const at = `the router ${printable(there.router)}`;
+      router = there.router;
+      const at = `the router ${printable(router)}`;
       if (routerAway === undefined) say(`${at} can't be asked (${printable(there.why)}): waiting for it`);
       routerAway ??= Date.now();
       if (Date.now() - routerAway >= agentMs) return end(`${at} can't be asked: how the jobs ended isn't known`);
@@ -308,9 +333,22 @@ export async function wait(
       here = undefined;
     }
     if (here !== undefined) {
+      let nothingThere = false;
       if (there !== undefined && "jobs" in there) {
         routerAway = undefined;
         router = there.router;
+        nothingThere = there.jobs.length + there.runs.length === 0;
+        // This machine has another router since (or that one another name), and this one knows nothing of the push.
+        if (nothingThere && !there.fetching && here.router !== router) {
+          now = commitNow(here);
+          router = here.router;
+          const its = printable(`${router}`);
+          return end(
+            `its jobs are on the router it was pushed to: run \`towerline wait --commit ${commit}\` on ${its}`,
+          );
+        }
+        idsThere = new Set(there.jobs.map((job) => job.id));
+        neverThere = commitNow({ ...there, jobs: there.jobs.map(asJob) }).neverRan.length > 0;
         logsThere = new Set(there.jobs.filter((job) => job.log === true).map((job) => job.id));
         now = commitNow(together(here, there));
       } else now = commitNow(here);
@@ -326,11 +364,12 @@ export async function wait(
         }
       }
       const none = now.jobs.length + now.neverRan.length === 0;
-      if (now.over && now.came) return end();
+      // What this machine ran of the commit says nothing of a push that its router ran nothing of.
+      if (now.over && now.came && !nothingThere) return end();
       if (now.over && Date.now() - began >= firstMs) {
-        if (router !== null) {
+        if (nothingThere) {
           return end(
-            `the router ${printable(router)} took the push of ${short} and ran no job: its agent's log says why`,
+            `the router ${printable(`${router}`)} took the push of ${short} and ran no job: its agent's log says why`,
           );
         }
         return end(

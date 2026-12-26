@@ -90,10 +90,11 @@ describe("what a router says of the jobs pushed to it", () => {
       expect(readPushedList({ waiting: [wrong], jobs: [], toCome: [] })).toBeUndefined();
     }
     const run = { id: "r1", project: "web", planned: ["a"], left: [], allowed: ["j1"], beganAt: 1, going: true };
-    const commit = { jobs: [job], runs: [run], fetching: false };
+    const commit = { now: 5, jobs: [job], runs: [run], fetching: false };
     expect(readPushedCommit({ ...commit, runs: [{ ...run, results: {} }], router: "x" })).toEqual(commit);
     for (const wrong of [
       undefined,
+      { ...commit, now: "5" },
       { ...commit, jobs: undefined },
       { ...commit, jobs: [{ ...job, id: "" }] },
       { ...commit, fetching: 1 },
