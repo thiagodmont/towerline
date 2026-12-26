@@ -14,7 +14,7 @@ The cloud targets differ in how you sign up and what you pay. What happens to a 
 5. **The agent brings back** how it ended, its log (`towerline logs`) and, from a box, the [files it keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) (since 0.28.0).
 6. **The machine is deleted.**
 
-A start that fails is never tried twice, since the job may have started there. When a provider says it has no room, or no money left, nothing ran: the job goes to its next target, or waits. See [When a target can't take a job](/docs/targets#when-a-target-cant-take-a-job).
+A start that fails is never tried twice, since the job may have started there. When a provider says it has no room, or no money left, nothing ran: the job goes to its next target. With no other target it waits for room, and fails at once when there is no money left. See [When a target can't take a job](/docs/targets#when-a-target-cant-take-a-job).
 
 ## What leaves your machine
 
@@ -29,7 +29,7 @@ The **recipe** is what `towerline steps` runs there: the workflow file and job, 
 <Accordion title="What a box gets, file by file">
 
 - **The commit, as a git bundle.** The agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's own git access, and sends the commit with its history and the remote's branches (`refs/remotes/origin/*`), as a checkout here has them. The box never fetches from your remote, so a private repository needs nothing more.
-- **A few files beside it**: the script that runs the job, the recipe (`spec.json`), the Towerline version, the commit's id, and the remote's address, with any password taken out. Over HTTPS the user name goes too; an SSH address keeps its `git@`.
+- **A few files beside it**: the script that runs the job, the recipe (`spec.json`), the Towerline version, the commit's id, and the remote's address, without the credentials it may hold: over HTTPS its user name and password are taken out, and an SSH address keeps its `git@`.
 - **Nothing you stored with the provider.** Instabox makes the box with `--no-vault --secrets none`, Boat with `--no-env --no-snapshots`.
 - **All of it goes as files**, through the provider's own CLI, and never in a command line: Instabox keeps a history of commands. On Boat that is `boat files put`, not `boat push`, which uses SSH with a key it makes on this machine.
 
@@ -56,7 +56,7 @@ The dispatcher's scripts read them as variables, never written into them. GitHub
 
 A setup step installs the version it asks for, as in a plain GitHub workflow. These are known: `actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv`, `dtolnay/rust-toolchain` and `actions-rust-lang/setup-rust-toolchain`.
 
-**On GitHub's machines**, the dispatcher sets the tools up before the job's steps, with GitHub's own actions and no cache: a cache one job wrote would be read by the next.
+**On GitHub's machines**, the dispatcher sets the tools up before the job's steps, with each tool's setup action (GitHub's own `actions/setup-*`, and others pinned to a commit) and no cache: a cache one job wrote would be read by the next.
 
 **On a box**, since 0.30.0, the step installs its tool when the box doesn't have that version:
 

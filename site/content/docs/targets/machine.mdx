@@ -286,6 +286,7 @@ The machine whose queue it is, the one you push from, is the **router**: it deci
 
 - **The commit, as a git bundle** from the router, with its history and the remote's branches. The runner never asks your code host for anything and needs no access to it.
 - **The job's recipe**: for a one-command job, its name (the command is read from the commit); for a workflow's, the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs. No environment variable, file or credential of the router.
+- **The remote's address**, which the job's checkout has as `origin`, without the user name and password an HTTPS address may hold.
 
 So a runner sees the whole repository. Add only machines you trust with it, or [limit them to some projects](#limit-a-machine-to-some-projects).
 

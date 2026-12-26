@@ -37,7 +37,7 @@ jobs:
 | | Your machines | GitHub, Instabox, Boat |
 | --- | --- | --- |
 | A job of a workflow (`ci/test`) | Yes | Yes |
-| A one-command job (`run:`) | Yes | No |
+| A one-command job (`run:`) | Yes. On another machine than this one, when it says `runs-on` or has a `container` | No |
 | Changes you haven't committed | This machine only | No: a pushed commit only |
 | `sudo` in a step | Only if you allow it | Yes: the machine is deleted after the job |
 
