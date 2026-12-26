@@ -373,9 +373,21 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   keeps the files git ignores (installed dependencies, build caches) and removes the others, as a runner's work folder
   does. Each is locked while a job uses it, so two jobs never share one. They show in the repository's
   `git worktree list`; deleting the folder and `git worktree prune` removes them.
+- **One set for a repository, not for each of its worktrees** (TOW-90). A run started in a linked worktree takes a
+  checkout of the repository's main working tree (`sourceOf`): a worktree made for one task finds the dependencies the
+  others installed, and leaves nothing of its own behind. The set is named, and its branches watched, by the project the
+  first run named with `--project`, else by the main folder's name; a run of another name uses it too (`baseOf`). The job
+  keeps its project's name, the worktree's folder's as before. A repository with no main working tree (a bare one with
+  worktrees alone) has a set for each worktree still.
+- **It outlives the folder it was started in** (TOW-90): a coding agent deletes its worktree once its pull request is
+  merged, while the set of that merge, or its own, still runs. So a background run finds out as it begins, once, all
+  that the folder says: the commit, the branch, the project, the folder in the repository, and where the repository stays
+  (its main working tree, else git's own folder), where git runs from then on. Only when the repository itself is gone do
+  its other jobs fail, saying so. The run itself goes to Towerline's folder: a program may not start from one that is
+  gone. A run in the foreground needs its folder: it runs there.
 - **The checkouts of a folder that is gone** (TOW-61). They are found by their repository folder's path, so a project
-  with a worktree for each task leaves some for every task: 12 sets on the owner's Mac on 2026-12-23, when its disk
-  filled in the middle of a run. The agent looks once an hour and deletes those of a folder that is gone, a day after
+  with a worktree for each task left some for every task before Towerline 0.30.0: 12 sets on the owner's Mac on
+  2026-12-23, when its disk filled in the middle of a run. The agent looks once an hour and deletes those of a folder that is gone, a day after
   their last job (a lease stamps its lock file as the job starts and ends). It waits seven days when it can't tell: the
   folder it was in is gone too, as when a disk isn't mounted, or nothing says which folder it was (before 0.11.0). A
   folder the system won't let it look at counts as there. It holds each checkout's lock meanwhile, as a job does, and
@@ -450,7 +462,8 @@ watch:
 
 - **Which repositories.** Those the agent's background runs have checkouts of: making one says the repository's
   folder and the project beside it (`checkouts/<project>-<hash>/repository.json`). Which of their branches: what the
-  working tree's settings watch.
+  working tree's settings watch: the main one's, for the runs started in any of its worktrees, so watching goes on when one
+  is deleted, and a repository is looked at once.
 - **How it knows.** Every 30 seconds, and as it starts, it asks the repository's `origin` for the branches' heads (one
   `git ls-remote`), with the user's own git access: any code host. What it can't ask (no network) is asked again on
   the next look.

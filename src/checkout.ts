@@ -110,8 +110,22 @@ export function checkoutsOf(checkouts: string, project: string, repo: string): s
       .replace(/[^\w.-]+/g, "-")
       .replace(/^[.-]+/, "")
       .slice(0, 40) || "project";
-  const hash = new Bun.CryptoHasher("sha256").update(repo).digest("hex").slice(0, 10);
-  return join(checkouts, `${name}-${hash}`);
+  return join(checkouts, `${name}-${hashOf(repo)}`);
+}
+
+const hashOf = (repo: string) => new Bun.CryptoHasher("sha256").update(repo).digest("hex").slice(0, 10);
+
+/**
+ * The folder of a repository's checkouts: one that is there already, by this project's name first, else by whatever name
+ * a run gave it. A run of the same repository by another name (`--project`) makes no other set of them.
+ */
+function baseOf(checkouts: string, project: string, repo: string): string {
+  const its = checkoutsOf(checkouts, project, repo);
+  if (existsSync(its) || !existsSync(checkouts)) return its;
+  const other = readdirSync(checkouts)
+    .filter((name) => name.endsWith(`-${hashOf(repo)}`))
+    .sort()[0];
+  return other === undefined ? its : join(checkouts, other);
 }
 
 /** What a project's checkouts are of (`repository.json` beside them): the agent watches its branches from there. */
@@ -185,13 +199,57 @@ interface LeaseOf {
   project: string;
   repo: string;
   commit: string;
+  /** Where git runs, when not in `repo`: that one may be gone (`Source`). */
+  at?: string;
+}
+
+/**
+ * Where a background run is from, found as it begins: the folder it was started in may be deleted before its jobs run,
+ * as a worktree made for one task is once that is merged.
+ */
+export interface Source {
+  /**
+   * The project its checkouts are of: the one the run named, else its repository's folder's name, whatever the worktree's.
+   * A worktree for each task would leave checkouts for each otherwise, of a folder that stays.
+   */
+  project: string;
+  /**
+   * The top folder its checkouts are of: the repository's main working tree, whichever worktree it was started in, so
+   * all of them share the checkouts. Its own worktree's when there is no main one (a bare repository's).
+   */
+  repo: string;
+  /** A folder of the repository that stays: its main working tree, else git's own folder. */
+  at: string;
+  /** The folder of the repository it was started in: "" for the top one. */
+  prefix: string;
+}
+
+/** Where a run started in `cwd`, of `project` when it named one, is from; nothing when that isn't in a working tree. */
+export async function sourceOf(cwd: string, git: Git, project?: string): Promise<Source | undefined> {
+  const { code, out } = await git(["rev-parse", "--show-toplevel", "--git-common-dir", "--show-prefix"], cwd);
+  const [top, common, prefix = ""] = out.split("\n");
+  if (code !== 0 || top === undefined || common === undefined) return undefined;
+  const shared = resolve(cwd, common);
+  const main = await mainTree(shared, git);
+  const repo = main ?? top;
+  return { project: project ?? basename(repo), repo, at: main ?? shared, prefix };
+}
+
+/** The top folder of a repository's main working tree, by its git folder; nothing when it has none, or it is gone. */
+async function mainTree(shared: string, git: Git): Promise<string | undefined> {
+  const main = await mainFolder(shared, git);
+  if (main === undefined || main === shared) return undefined;
+  const { code, out } = await git(["rev-parse", "--show-toplevel", "--git-common-dir"], main);
+  const [top, common] = out.split("\n");
+  if (code !== 0 || top === undefined || common === undefined) return undefined;
+  return realpathSync(resolve(main, common)) === realpathSync(shared) ? top : undefined;
 }
 
 /** The last lease asked for in this process, whatever came of it. */
 let leasing: Promise<unknown> = Promise.resolve();
 
-async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git): Promise<Lease> {
-  const base = checkoutsOf(checkouts, project, repo);
+async function leaseNow({ checkouts, project, repo, commit, at = repo }: LeaseOf, git: Git): Promise<Lease> {
+  const base = baseOf(checkouts, project, repo);
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const numbers = readdirSync(base)
     .filter((f) => /^\d+$/.test(f))
@@ -230,7 +288,7 @@ async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git)
   // Once the lock is held, as the agent may be deleting what was there (`removeCheckouts`).
   remember(base, { project, root: repo });
   try {
-    await checkOut(path, repo, commit, git);
+    await checkOut(path, at, commit, git);
   } catch (error) {
     held.close();
     throw error;
@@ -290,7 +348,7 @@ async function mainFolder(shared: string, git: Git): Promise<string | undefined>
   return (await setting("core.bare")) === "true" ? shared : undefined;
 }
 
-/** Whether the folder at `path` is a worktree git knows of the repository whose top folder is `repo`. */
+/** Whether the folder at `path` is a worktree git knows of the repository that has the folder `repo`. */
 async function sameRepository(path: string, repo: string, git: Git): Promise<boolean> {
   // Resolved here rather than with `--path-format=absolute` (git 2.31): an older git says it relative to the folder.
   const common = async (at: string) => {

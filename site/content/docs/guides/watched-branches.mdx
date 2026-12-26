@@ -105,6 +105,7 @@ Run the set in the background once, as above, so the agent knows the repository,
 - **The agent's environment.** A watched head's jobs get what the agent was started with (`HOME`, `PATH`, the locale), not your shell's or a hook's. Put what they need in their settings (`env:`).
 - **Only `origin`'s branches,** run with this machine's access, as your own pushes are.
 - **A settings error** is said in the agent's log, once per repository.
+- **With several worktrees**, the settings read are those of the repository's main working tree (since 0.30.0). Each new commit runs the set that its own settings name, as before.
 - **A folder macOS asks you about.** The branches of a project in Documents, Desktop or Downloads wait until you let Towerline use that folder. `towerline agent status` and `towerline ls` say so. See [the FAQ](/docs/faq).
 
 ## Next

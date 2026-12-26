@@ -1,22 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { checkoutsOf, gitWith, lease, withoutGitEnv } from "../src/checkout.ts";
+import { basename, dirname, join } from "node:path";
+import { checkoutsOf, gitWith, lease, repositories, type Source, sourceOf, withoutGitEnv } from "../src/checkout.ts";
 
 let dir: string;
 let repo: string;
 let checkouts: string;
 const git = gitWith(process.env);
 
-/** Runs git in the test's repository, failing the test when git does. */
-async function inRepo(...args: string[]): Promise<string> {
-  const done = await git(args, repo);
+/** Runs git in a folder, failing the test when git does. */
+async function run(cwd: string, ...args: string[]): Promise<string> {
+  const done = await git(args, cwd);
   if (done.code !== 0) throw new Error(done.err);
   return done.out;
 }
 
+/** The same in the test's repository. */
+const inRepo = (...args: string[]) => run(repo, ...args);
+
 async function commit(file: string, text: string): Promise<string> {
+  mkdirSync(dirname(join(repo, file)), { recursive: true });
   writeFileSync(join(repo, file), text);
   await inRepo("add", "-A");
   await inRepo("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", file);
@@ -54,7 +58,61 @@ describe("git's variables", () => {
   });
 });
 
+describe("where a background run is from", () => {
+  it("is its repository's main working tree, whichever worktree it was started in, and its folder there", async () => {
+    await commit("sub/a", "1");
+    const top = realpathSync(repo);
+    const fix = join(dir, "fix");
+    await inRepo("worktree", "add", "-q", fix);
+    const main = { project: "repo", repo: top, at: top };
+    expect(await sourceOf(repo, git)).toEqual({ ...main, prefix: "" });
+    expect(await sourceOf(join(repo, "sub"), git)).toEqual({ ...main, prefix: "sub/" });
+    expect(await sourceOf(join(fix, "sub"), git)).toEqual({ ...main, prefix: "sub/" });
+    expect(await sourceOf(fix, git, "web")).toEqual({ ...main, project: "web", prefix: "" });
+    expect(await sourceOf(dir, git)).toBeUndefined();
+    expect(await sourceOf(join(dir, "gone"), git)).toBeUndefined();
+  });
+
+  it("is its own worktree, by git's folder, when the repository has no main one", async () => {
+    const sha = await commit("a", "1");
+    for (const name of ["bare.git", "in/.git"]) {
+      const bare = join(dir, name);
+      const fix = join(dir, `fix-${basename(name)}`);
+      await run(dir, "clone", "-q", "--bare", repo, bare);
+      await run(bare, "worktree", "add", "-q", "--detach", fix);
+      const from = (await sourceOf(fix, git)) as Source;
+      expect(from).toEqual({ project: basename(fix), repo: realpathSync(fix), at: realpathSync(bare), prefix: "" });
+      // Its checkouts are made, moved and found once that worktree is gone.
+      rmSync(fix, { recursive: true });
+      for (const _ of [1, 2]) {
+        const held = await lease({ checkouts, project: "web", commit: sha, repo: from.repo, at: from.at }, git);
+        expect(readFileSync(join(held.path, "a"), "utf8")).toBe("1");
+        expect(basename(held.path)).toBe("1");
+        held.release();
+      }
+    }
+  });
+});
+
 describe("a project's checkouts", () => {
+  it("are one set for a repository, whatever name a run gives its project", async () => {
+    const sha = await commit("a", "1");
+    const of = { checkouts, repo, commit: sha };
+    const [one, two] = [
+      await lease({ ...of, project: "web" }, git),
+      await lease({ ...of, project: "another-name" }, git),
+    ];
+    expect([one.path, two.path]).toEqual(["1", "2"].map((n) => join(checkoutsOf(checkouts, "web", repo), n)));
+    one.release();
+    two.release();
+    expect(repositories(checkouts)).toEqual([{ project: "web", root: repo }]);
+    // Those there by its own name already, from before, stay its own.
+    mkdirSync(checkoutsOf(checkouts, "api", repo));
+    const its = await lease({ ...of, project: "api" }, git);
+    expect(its.path).toBe(join(checkoutsOf(checkouts, "api", repo), "1"));
+    its.release();
+  });
+
   it("are in a folder named after the project and its repository", () => {
     expect(checkoutsOf("/c", "web", "/src/web")).toMatch(/^\/c\/web-[0-9a-f]{10}$/);
     expect(checkoutsOf("/c", "web", "/src/web")).not.toBe(checkoutsOf("/c", "web", "/other/web"));

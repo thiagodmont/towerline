@@ -146,6 +146,8 @@ describe("towerline wait", () => {
     const handlers = new Set<(signal: StopSignal) => void>();
     const sys: System = {
       ...realSystem(),
+      // A background run in this process: it leaves the tests where they are.
+      enter: () => {},
       env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
       cwd: repo,
       self: [process.execPath, main],

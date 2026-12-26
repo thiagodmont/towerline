@@ -814,7 +814,8 @@ export async function runList(
   const show = () => {
     for (const log of held.splice(0)) log();
   };
-  const at = { ...sys, cwd: root };
+  // A background run's jobs may run once its folder is gone.
+  const at = { ...sys, cwd: background?.from?.at ?? root };
   const contexts = new Map<string, Promise<WorkflowContext>>();
   const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
   const ended = new Map<string, JobEnded>(
