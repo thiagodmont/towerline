@@ -88,6 +88,8 @@ A Boat box is made with a 10-minute lifetime (`--ttl`). While the agent asks aft
 
 An agent that stops or crashes stops extending: Boat erases the box at most 10 minutes later. So a box can't outlive its agent by more than that, and there is no fixed delete time to wait for. The script's watchdog still stops the steps after 120 minutes.
 
+The agent doesn't rely on the box alone, as a job is its administrator (since 0.30.0). A box that still runs its job 155 minutes after the job began is deleted, and the job fails. One that still runs it 5 minutes after you canceled it is deleted, and the job is canceled.
+
 Each box is labeled with its job (`towerline-job`), and only a box with that label, for that job, is ever deleted.
 
 ## Sign-in per agent
@@ -101,6 +103,7 @@ Without a key, the agent uses your own `boat login`.
 ## Limits
 
 - **A run lasts at most 120 minutes**, stopped by the script's watchdog, and it fails.
+- **A log is 50 MB at most** (since 0.30.0). A longer one keeps its end, which says how the job ended, and its first line says so. A box that sends more all the same, or takes over 5 minutes to send it, is stopped: the job fails, and its log says why.
 - **As many boxes at once as your plan runs**: `currentLimits.activeSandboxes` in `boat limits`, read as the target is checked. The trial runs two. A project's `max_jobs` can lower this, never raise it.
 - **Boat limits how many boxes start a minute, an hour and a day.** A start past one fails the job. It is not tried again, and not moved to the job's next target.
 - **Tools are the box's own.** The box isn't given the versions your setup steps ask for: its log says which each step asked for and which the box has.

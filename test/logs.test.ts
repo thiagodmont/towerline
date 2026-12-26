@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOG_CAP, LOG_MAX_AGE_MS, LOGS_CAP, LogFile, logOf, ownKept, pruneLogs } from "../src/logs.ts";
+import { endOfLog, LOG_CAP, LOG_MAX_AGE_MS, LOGS_CAP, LogFile, logOf, ownKept, pruneLogs } from "../src/logs.ts";
 
 let dir: string;
 
@@ -27,6 +27,34 @@ afterEach(() => {
 });
 
 const bytes = (text: string) => new TextEncoder().encode(text);
+
+describe("the end of a log from elsewhere", () => {
+  const cut = "towerline: the start of the log is cut: its last 0 MB are kept\n";
+  const of = (content: string | Uint8Array, most: number) => {
+    writeFileSync(join(dir, "log"), content);
+    return endOfLog(join(dir, "log"), most);
+  };
+
+  it("is all of one that fits, and of a longer one its last bytes, after a line that says so", () => {
+    expect(of("", 1_000)).toBe("");
+    expect(of("é".repeat(500), 1_000)).toBe("é".repeat(500));
+    expect(of(`${"a".repeat(1_000)}b`, 1_000)).toBe(`${cut}${"a".repeat(743)}b`);
+  });
+
+  it("takes no more as text than it may, though its bytes aren't text", () => {
+    const text = of(new Uint8Array(900).fill(0xff), 1_000);
+    expect(text).toStartWith(cut);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1_000);
+  });
+
+  it("is only a file's", () => {
+    mkdirSync(join(dir, "folder"));
+    expect(() => endOfLog(join(dir, "folder"), 1_000)).toThrow("it isn't a file");
+    writeFileSync(join(dir, "other"), "someone's");
+    symlinkSync(join(dir, "other"), join(dir, "link"));
+    expect(() => endOfLog(join(dir, "link"), 1_000)).toThrow("it isn't a file");
+  });
+});
 
 describe("a job's log", () => {
   it("is a new file of the user's alone, with the output as it came, bytes and all", () => {

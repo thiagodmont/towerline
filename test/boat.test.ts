@@ -341,6 +341,50 @@ describe("the Boat target", () => {
     expect(BOAT_DIR).toBe("/home/user/towerline");
   });
 
+  it("keeps no box past its job's limit: it would live, and cost, as long as it says it runs", async () => {
+    let now = 0;
+    const asked: string[] = [];
+    const boxes: Boxes = {
+      ready: async () => undefined,
+      plan: async () => 2,
+      create: async () => "bx_1",
+      tagged: async () => [],
+      info: async () => ({ job: "j1", state: "idle" }),
+      push: async () => {},
+      run: async () => ({ code: 0, out: "running\n" }),
+      start: async () => {},
+      pull: async () => false,
+      remove: async (box) => void asked.push(`remove ${box}`),
+      keep: async () => void asked.push("keep"),
+    };
+    const target = new BoatTarget({
+      boxes,
+      commits: { bundle: async () => true },
+      version: "1",
+      now: () => now,
+      sleep: () => Bun.sleep(1),
+    });
+    const job = {
+      id: "j1",
+      targets: [BOAT],
+      startedAt: 0,
+      commit: "a".repeat(40),
+      repo: "https://example.com/web.git",
+      steps: { spec: { file: "ci.yml", job: "check" }, runsOn: ["ubuntu-latest"], pushed: true },
+      remote: { id: "bx_1" },
+    } as unknown as Job;
+    await target.start(job);
+    now = 154 * 60_000;
+    expect(await target.status(job)).toEqual({ state: "running" });
+    asked.length = 0;
+    now += 60_000;
+    expect(await target.status(job)).toEqual({ state: "failed", exitCode: null });
+    expect(asked).toEqual(["remove bx_1"]);
+    expect(await target.logs(job)).toBe(
+      "towerline: it ran still 155 minutes after it began, past its limit: its box is deleted\n",
+    );
+  });
+
   it("is made for an agent with `boat` that never updates itself", () => {
     const made = boatTarget({
       env: { PATH: "/bin", HOME: "/h" },

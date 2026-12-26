@@ -6,6 +6,7 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readSync,
   rmSync,
   writeSync,
 } from "node:fs";
@@ -112,6 +113,44 @@ export class LogFile {
     } catch (error) {
       this.#stopped = (error as Error).message;
     }
+  }
+}
+
+/** What a log whose start was cut says first, `most` being what is kept of it. */
+export function cutText(most: number): string {
+  return `towerline: the start of the log is cut: its last ${Math.round(most / 1024 ** 2)} MB are kept`;
+}
+
+/** How much of a log's end is kept with what says that its start was cut, so that both take `most` bytes. */
+export function keptOf(most: number): number {
+  return Math.max(0, most - NOTE_ROOM);
+}
+
+/**
+ * The text of a log that came from elsewhere, in `most` bytes at most: of a longer one the end, which says how its job
+ * ended, after a line that says so. Throws when it isn't a file. Only what is kept is read.
+ */
+export function endOfLog(path: string, most: number): string {
+  if (!lstatSync(path).isFile()) throw new Error("it isn't a file");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const { size } = fstatSync(fd);
+    const from = size > most ? size - keptOf(most) : 0;
+    const bytes = Buffer.alloc(size - from);
+    let read = 0;
+    for (let n = -1; n !== 0 && read < bytes.length; read += n)
+      n = readSync(fd, bytes, read, bytes.length - read, from + read);
+    let text = bytes.toString("utf8", 0, read);
+    let cut = from > 0;
+    // What isn't text takes more as text: a sign stands for each of its bytes.
+    const written = Buffer.from(text);
+    if (written.length > most) {
+      text = written.toString("utf8", written.length - keptOf(most));
+      cut = true;
+    }
+    return cut ? `${cutText(most)}\n${text}` : text;
+  } finally {
+    closeSync(fd);
   }
 }
 

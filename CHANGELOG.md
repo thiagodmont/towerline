@@ -4,6 +4,12 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **A box on Instabox or Boat can no longer fill this machine's disk or memory with its log.** The agent copied the whole log
+  and read it into memory, however large: a test that prints without end could stop every project's jobs. A log over 50 MB
+  keeps its end now, which says how the job ended. A box that sends more all the same is stopped, and its job fails.
+- **A box can no longer stay for ever.** The 120-minute limit was kept by the box alone, where the job can take it away. The
+  agent keeps its own now: a box that still runs its job 155 minutes after it began, or 5 minutes after a cancel, is
+  deleted. On Boat such a box had no end, and cost money until someone deleted it.
 - **Ctrl-C, or a stop signal, no longer ends `towerline run` before its command when it comes just as the command
   starts.** On a busy machine the run could end at once with exit code 130, with its command still running and no longer
   in the queue. It waits for the command now, as at any other time.

@@ -396,6 +396,17 @@ describe("the result line", () => {
     expect(resultIn(`﻿${line({ v: 1, exitCode: 4 })}\r\n`)).toEqual({ exitCode: 4 });
   });
 
+  it("is looked for among the last places that have its words, however long the log", () => {
+    const said = `${line({ v: 1, exitCode: 0 })}\n`;
+    expect(resultIn(`${said}${"\n".repeat(200_000)}`)).toEqual({ exitCode: 0 });
+    // Words of it within a line are none, nor is a line that doesn't read.
+    expect(resultIn(`${said}see ${line({ v: 1, exitCode: 1 })}\n${"towerline-result: ".repeat(10)}`)).toEqual({
+      exitCode: 0,
+    });
+    expect(resultIn(`${said}${"towerline-result: x\n".repeat(999)}`)).toEqual({ exitCode: 0 });
+    expect(resultIn(`${said}${"towerline-result: x\n".repeat(1_000)}`)).toBeUndefined();
+  });
+
   it("is only one of its version, whose result is what the steps write", () => {
     expect(resultIn(line({ v: 2, exitCode: 0 }))).toBeUndefined();
     expect(resultIn(line({ exitCode: 0 }))).toBeUndefined();

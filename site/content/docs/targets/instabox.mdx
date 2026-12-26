@@ -102,10 +102,12 @@ Canceling the job stops the script, which says how it ended. A box that is gone,
 - **Only a box tagged with that job is ever deleted.** A box you made by hand is left as it is.
 - **The box's watchdog**: when no agent has asked after the job for 10 minutes, it stops the steps and powers the box off, so only its disk waits. A box the agent later finds stopped ends its job `lost` and is deleted.
 - **A delete time**: every box is deleted 130 minutes after it was made, whatever happens.
+- **A cancel that isn't obeyed**: a box that still runs its job 5 minutes after you canceled it is deleted, and the job is canceled (since 0.30.0).
 
 ## Limits
 
 - **A run lasts at most 120 minutes**, as on GitHub's machines. The watchdog stops it then, and it fails.
+- **A log is 50 MB at most** (since 0.30.0). A longer one keeps its end, which says how the job ended, and its first line says so. A box that sends more all the same, or takes over 5 minutes to send it, is stopped: the job fails, and its log says why.
 - **As many boxes at once as your plan runs**: `maxMachines` in `instabox usage`, read as the target is checked. Instabox's Free plan runs one. Until the plan is known, one. A project's `max_jobs` can lower this, never raise it.
 - **A box you made by hand takes one of them.** A start that finds no room then fails the job. It is not tried again, and not moved to the job's next target.
 - **Tools are the box's own.** The box isn't given the versions your setup steps ask for: its log says which each step asked for and which the box has. Installing them is to come.

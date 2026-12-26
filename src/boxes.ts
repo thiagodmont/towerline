@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PackCopy } from "./boxfiles.ts";
+import { LogCopy, PackCopy } from "./boxfiles.ts";
 import type { Git } from "./checkout.ts";
 import type { ProviderKey } from "./keys.ts";
+import { cutText, keptOf, LOG_CAP } from "./logs.ts";
 import {
   type Job,
   type JobRequest,
@@ -275,16 +276,37 @@ exit "$code"
 /** Where a job's steps pack the files they keep, in its folder on its box. */
 const PACK = "files.pack";
 
+/** What is kept of a box's log: a log is `LOG_CAP` at most, with the line Towerline writes before it. */
+const LOG_MOST = LOG_CAP - 1024;
+
+/**
+ * Leaves the end of a long log on its box, in the log's place: how its job ended is on its last line. Only a box that
+ * does as it is told does it, so what comes here is limited here too (`LogCopy`).
+ */
+const cutLog = (most: number) => `if [ "$(( $(wc -c < log) ))" -gt ${most} ]; then
+  { echo "${cutText(most)}"; tail -c ${keptOf(most)} log; } > "log.$$" && mv "log.$$" log || rm -f "log.$$"
+fi 2>/dev/null`;
+
 /**
  * How a job's box is: `done` (it ended; `done files` when its steps packed files), `running`, or `gone` (its script isn't
- * running and never ended). Each ask is written down (`seen`): the box's watchdog stops a job no one asks after.
+ * running and never ended). Each ask is written down (`seen`): the box's watchdog stops a job no one asks after. The log
+ * of one that ended is cut to its last `most` bytes.
  */
-export function statusScript(dir: string): string {
+export function statusScript(dir: string, most: number = LOG_MOST): string {
   return `cd ${dir} 2>/dev/null || { echo gone; exit 0; }
 date +%s > seen
-if [ -f done ]; then [ -f ${PACK} ] && echo done files || echo done
-elif [ ! -f pid ] || kill -0 "$(cat pid)" 2>/dev/null; then echo running
-else echo gone; fi`;
+if [ -f done ]; then how=done; [ -f ${PACK} ] && how="done files"
+elif [ ! -f pid ] || kill -0 "$(cat pid)" 2>/dev/null; then echo running; exit 0
+else how=gone; fi
+${cutLog(most)}
+echo "$how"`;
+}
+
+/** Cuts the log of a job that isn't waited for any more, to its last `most` bytes. */
+export function cutScript(dir: string, most: number = LOG_MOST): string {
+  return `cd ${dir} 2>/dev/null || exit 0
+${cutLog(most)}
+exit 0`;
 }
 
 /** Stops a job's script, which then says how it ended; one that hasn't begun won't. */
@@ -313,9 +335,17 @@ export interface BoxTargetOptions {
   version: string;
   /** The folder the files of jobs are kept in (`src/files.ts`): without it, none are brought from a box. */
   files?: string;
-  /** How long a job's files may take to come, and how long one ask about the job waits for them. */
+  /** How long a job's log, or its files, may take to come, and how long one ask about the job waits for them. */
   copyMs?: number;
   copyWaitMs?: number;
+  /** How much of a job's log is kept: its end. */
+  logMost?: number;
+  /**
+   * When a job its box still says is running isn't waited for any more, from when the queue gave it its place, and from
+   * its cancel: its box is deleted then. The box has a limit of its own (120 minutes), which its job could take away.
+   */
+  mostMs?: number;
+  cancelMs?: number;
   /**
    * How many of its jobs run at once, at most: as many boxes as its plan runs at once (`maxMachines`, asked as it is
    * checked), or this when it is fewer. One until the plan is known.
@@ -336,13 +366,40 @@ export interface BoxTargetOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** How long an ask waits for a job's files: most come within it, so the job ends at that ask. */
+/** How long an ask waits for a job's log, and for its files: most come within it, so the job ends at that ask. */
 const COPY_WAIT_MS = 5_000;
 
-/** Ended jobs, once their box said so: their log, and whether their script never said how it ended. */
+/**
+ * How long a job has on a box: its run limit (120 minutes, which its box keeps), and what comes before its steps: its
+ * push (waited for up to 10 minutes), its box, its commit's way there and Towerline's install.
+ */
+const MOST_MS = 155 * 60_000;
+
+/** How long a job may take to stop once it is canceled: as long as GitHub gives one. */
+const CANCEL_MS = 5 * 60_000;
+
+/** How a job ended, once nothing runs there. */
+type End = Exclude<Status, { state: "running" }>;
+
+const LOST: End = { state: "lost", exitCode: null };
+
+/** An ended job: its log, and how it ended. */
 interface Ended {
   log: string | null;
-  gone: boolean;
+  how: End;
+}
+
+/** A job that ends, its log on its way: what its box said, and why it isn't waited for any more though it runs there. */
+interface Ending {
+  copy: LogCopy;
+  word: string;
+  past?: Past | undefined;
+}
+
+/** Why a job is given up, and how it ends then, whatever its box says. */
+interface Past {
+  why: string;
+  how: End;
 }
 
 /**
@@ -365,6 +422,9 @@ export class BoxTarget implements Target {
   readonly #files: string | undefined;
   readonly #copyMs: number | undefined;
   readonly #copyWaitMs: number;
+  readonly #logMost: number;
+  readonly #mostMs: number;
+  readonly #cancelMs: number;
   readonly #most: number;
   #room = 1;
   readonly #deleteAfter: string;
@@ -374,13 +434,15 @@ export class BoxTarget implements Target {
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
   #why: string | undefined = "not checked yet";
+  /** The jobs whose log is on its way: one copy of it at a time, however often they are asked after. */
+  readonly #ending = new Map<string, Ending>();
   readonly #ended = new Map<string, Ended>();
   /** The files of ended jobs, on their way here or here. */
   readonly #copies = new Map<string, PackCopy>();
   /** The jobs started here whose end isn't kept yet. */
   readonly #followed = new Set<string>();
-  /** The jobs asked to stop: their files aren't brought, though their steps had ended by then. */
-  readonly #canceled = new Set<string>();
+  /** The jobs asked to stop, and when first: their files aren't brought, though their steps had ended by then. */
+  readonly #canceled = new Map<string, number>();
   /** When each running job's box was last kept. */
   readonly #kept = new Map<string, number>();
 
@@ -396,6 +458,9 @@ export class BoxTarget implements Target {
     files,
     copyMs,
     copyWaitMs = COPY_WAIT_MS,
+    logMost = LOG_MOST,
+    mostMs = MOST_MS,
+    cancelMs = CANCEL_MS,
     room = Number.POSITIVE_INFINITY,
     deleteAfter = "130m",
     keepEveryMs = 60_000,
@@ -415,6 +480,9 @@ export class BoxTarget implements Target {
     this.#files = files;
     this.#copyMs = copyMs;
     this.#copyWaitMs = copyWaitMs;
+    this.#logMost = logMost;
+    this.#mostMs = mostMs;
+    this.#cancelMs = cancelMs;
     this.#most = room;
     this.#deleteAfter = deleteAfter;
     this.#keepEveryMs = keepEveryMs;
@@ -507,35 +575,28 @@ export class BoxTarget implements Target {
 
   async status(job: Job): Promise<Status> {
     const box = (job.remote as Remote).id;
-    let ended = this.#ended.get(job.id);
-    if (ended === undefined) {
-      let said: { code: number; out: string };
-      try {
-        said = await this.#boxes.run(box, statusScript(this.#dir));
-      } catch (error) {
-        if (error instanceof NoBox) return { state: "lost", exitCode: null };
-        // A box that stopped (its watchdog powered it off while no agent asked): its job is lost, and it goes.
-        const info = await this.#boxes.info(box).catch(() => undefined);
-        if (info === null) return { state: "lost", exitCode: null };
-        if (info === undefined || !STOPPED.includes(info.state)) throw error;
-        this.#ended.set(job.id, { log: null, gone: true });
-        return this.status(job);
+    if (!this.#ended.has(job.id)) {
+      if (!this.#ending.has(job.id)) {
+        const word = await this.#ask(box);
+        if (word === "none") return LOST;
+        const past = word === "running" ? this.#past(job) : undefined;
+        if (word === "running" && past === undefined) {
+          await this.#keep(box, job.id);
+          return { state: "running" };
+        }
+        // It took so long that the job was asked after again, and has ended since: nothing of it is begun anew.
+        if (!this.#followed.has(job.id)) return LOST;
+        if (word === "stopped") this.#ended.set(job.id, { log: null, how: LOST });
+        else if (!this.#ending.has(job.id)) {
+          this.#ending.set(job.id, { copy: this.#copyLog(box, past !== undefined), word, past });
+        }
       }
-      const word = said.out.trim();
-      if (word === "running") {
+      if (!(await this.#logHere(job))) {
         await this.#keep(box, job.id);
         return { state: "running" };
       }
-      if (word !== "done" && word !== "done files" && word !== "gone") {
-        throw new Error(`its box didn't say how it is (exit ${said.code}): ${word.slice(0, 200)}`);
-      }
-      ended = { log: await this.#log(box), gone: word === "gone" };
-      // It took so long that the job was asked after again, and has ended since: nothing of it is begun anew.
-      if (!this.#followed.has(job.id)) return this.#endOf(ended);
-      this.#ended.set(job.id, ended);
-      // A job that was canceled keeps none.
-      if (word === "done files" && this.#endOf(ended).state !== "canceled") this.#bring(box, job.id);
     }
+    const how = this.#ended.get(job.id)?.how ?? LOST;
     // Its box stays while its files come from it: the job runs until then.
     if (await this.#coming(job.id)) {
       await this.#keep(box, job.id);
@@ -543,12 +604,80 @@ export class BoxTarget implements Target {
     }
     // Its log is kept: the box goes. One that can't be deleted now is asked again (its delete time is the last word).
     await this.#remove(box, job.id);
-    return this.#endOf(ended);
+    return how;
   }
 
-  #endOf({ log, gone }: Ended): Exclude<Status, { state: "running" }> {
-    if (gone) return { state: "lost", exitCode: null };
-    return endOf(log === null ? undefined : resultIn(log));
+  /**
+   * What a box says of its job (`statusScript`): `stopped` for a box that runs nothing (its watchdog powered it off while
+   * no agent asked), and `none` for one that isn't there.
+   */
+  async #ask(box: string): Promise<string> {
+    let said: { code: number; out: string };
+    try {
+      said = await this.#boxes.run(box, statusScript(this.#dir, this.#logMost));
+    } catch (error) {
+      if (error instanceof NoBox) return "none";
+      const info = await this.#boxes.info(box).catch(() => undefined);
+      if (info === null) return "none";
+      if (info === undefined || !STOPPED.includes(info.state)) throw error;
+      return "stopped";
+    }
+    const word = said.out.trim();
+    if (["running", "done", "done files", "gone"].includes(word)) return word;
+    throw new Error(`its box didn't say how it is (exit ${said.code}): ${word.slice(0, 200)}`);
+  }
+
+  /** Why a job isn't waited for any more, whatever its box says, or nothing while it is. */
+  #past(job: Job): Past | undefined {
+    const [now, canceled] = [this.#now(), this.#canceled.get(job.id)];
+    const over = (ms: number) => `${Math.round(ms / 60_000)} minutes`;
+    if (canceled !== undefined && now - canceled >= this.#cancelMs) {
+      const why = `it ran still ${over(this.#cancelMs)} after it was canceled: its box is deleted`;
+      return { why, how: { state: "canceled", exitCode: null } };
+    }
+    if (job.startedAt !== null && now - job.startedAt >= this.#mostMs) {
+      const why = `it ran still ${over(this.#mostMs)} after it began, past its limit: its box is deleted`;
+      return { why, how: { state: "failed", exitCode: null } };
+    }
+    return undefined;
+  }
+
+  /** Begins to bring a box's log. `cut`: its box hasn't left only the end of a long one yet, as its job runs still. */
+  #copyLog(box: string, cut = false): LogCopy {
+    const limit = this.#copyMs === undefined ? {} : { ms: this.#copyMs };
+    const pull = async (to: string, signal: AbortSignal) => {
+      if (cut) await this.#boxes.run(box, cutScript(this.#dir, this.#logMost)).catch(() => {});
+      return this.#boxes.pull(box, `${this.#dir}/log`, to, signal);
+    };
+    return new LogCopy(this.#logMost, pull, limit);
+  }
+
+  /**
+   * Whether the log of a job that ends is here (`#ended` has it then), after a moment's wait for it. One that didn't
+   * come as the provider's CLI failed is asked for again, while the job is waited for; one stopped at a limit isn't.
+   */
+  async #logHere(job: Job): Promise<boolean> {
+    const ending = this.#ending.get(job.id);
+    if (ending === undefined) return this.#ended.has(job.id);
+    const { copy, word } = ending;
+    if (copy.came === undefined) await Promise.race([copy.ended, this.#sleep(this.#copyWaitMs)]);
+    if (copy.came === undefined) return false;
+    // Another ask waited for it too, and has it.
+    if (this.#ending.get(job.id) !== ending) return this.#ended.has(job.id);
+    this.#ending.delete(job.id);
+    const came = copy.take();
+    const past = ending.past ?? this.#past(job);
+    if ("why" in came && came.how === "failed" && past === undefined) throw new Error(came.why);
+    const text = "text" in came ? came.text : null;
+    const how = ending.past?.how ?? (word === "gone" ? LOST : endOf(text === null ? undefined : resultIn(text)));
+    const notes = [
+      ...("why" in came ? [`its log couldn't be brought from its box: ${came.why}`] : []),
+      ...(ending.past === undefined ? [] : [ending.past.why]),
+    ];
+    this.#ended.set(job.id, { log: withNotes(text, notes), how });
+    // A job that was canceled keeps none.
+    if (word === "done files" && how.state !== "canceled") this.#bring((job.remote as Remote).id, job.id);
+    return true;
   }
 
   /** Begins to bring the files a job packed on its box. */
@@ -572,6 +701,8 @@ export class BoxTarget implements Target {
   }
 
   kept(job: Pick<Job, "id">): void {
+    this.#ending.get(job.id)?.copy.remove();
+    this.#ending.delete(job.id);
     this.#ended.delete(job.id);
     this.#copies.get(job.id)?.remove();
     this.#copies.delete(job.id);
@@ -584,11 +715,14 @@ export class BoxTarget implements Target {
     this.#ended.delete(job.id);
     if (ended !== undefined) return ended.log;
     // One that didn't end here (canceled before its box said so): what its box has, while it is there.
-    return this.#log((job.remote as Remote).id).catch(() => null);
+    const copy = this.#copyLog((job.remote as Remote).id);
+    await copy.ended;
+    const came = copy.take();
+    return "text" in came ? came.text : null;
   }
 
   async cancel(job: Job): Promise<void> {
-    this.#canceled.add(job.id);
+    if (!this.#canceled.has(job.id)) this.#canceled.set(job.id, this.#now());
     this.#copies.get(job.id)?.stop("it was canceled");
     try {
       await this.#boxes.run((job.remote as Remote).id, cancelScript(this.#dir));
@@ -602,17 +736,6 @@ export class BoxTarget implements Target {
   async abandon(job: Job): Promise<void> {
     this.kept(job);
     await this.#remove((job.remote as Remote).id, job.id);
-  }
-
-  /** A box's log, or nothing when it has none. */
-  async #log(box: string): Promise<string | null> {
-    const here = mkdtempSync(join(tmpdir(), "towerline-log-"));
-    try {
-      const to = join(here, "log");
-      return (await this.#boxes.pull(box, `${this.#dir}/log`, to)) ? readFileSync(to, "utf8") : null;
-    } finally {
-      rmSync(here, { recursive: true, force: true });
-    }
   }
 
   /**
@@ -645,6 +768,13 @@ export class BoxTarget implements Target {
   async #sweep(job: string): Promise<void> {
     for (const box of await this.#boxes.tagged(job)) await this.#remove(box, job);
   }
+}
+
+/** A log with lines of Towerline's own after it; null when there is neither. */
+function withNotes(text: string | null, notes: readonly string[]): string | null {
+  if (notes.length === 0) return text;
+  const before = text === null || text === "" || text.endsWith("\n") ? (text ?? "") : `${text}\n`;
+  return before + notes.map((note) => `towerline: ${note}\n`).join("");
 }
 
 /** A box's name for a job: `tl-` and its id (letters and digits, lowercase), at most 63 characters. */
