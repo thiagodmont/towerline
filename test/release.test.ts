@@ -41,6 +41,7 @@ describe("a release", () => {
     expect(macos).not.toContain("linux");
     expect(rb).toContain('bin.install "towerline"');
     expect(rb).toContain('libexec.install "towerline-menubar", "towerline-launcher" if OS.mac?');
+    expect(rb).toContain("Installed before 0.29.0? Run that again, once");
     expect(() => formula("0.1.0", { ...sums, "linux-arm64": "" })).toThrow("no SHA-256 for linux-arm64");
   });
 

@@ -12,14 +12,15 @@ Each release's notes are its section here; the release workflow publishes them.
   project. Now it goes on without that folder, and `towerline agent status`, `towerline ls` and the agent's log say which
   one it can't open and what to click. Only the watched branches of the projects in it wait.
 - **macOS asks about your Documents folder once, not after every upgrade.** On a Mac where the agent is a service, run
-  `towerline agent install` once after this upgrade, and click Allow when macOS asks. Until then it goes on asking at each
-  version, and `towerline agent status` says so. It also ends a failure: a job that waited while Homebrew replaced
-  Towerline was refused its project's folder ("Operation not permitted").
+  `towerline agent install` again, once, after this upgrade. Upgrade when nothing runs, and be there to click Allow: macOS
+  may ask twice, about this version and then for good. Until you install it again, macOS goes on asking at each version, and
+  `towerline agent status` says so. This also ends a failure: a job that waited while Homebrew replaced Towerline could be
+  refused its project's folder ("Operation not permitted").
 - **An agent that doesn't answer is no longer said to be "not running".** `towerline agent status` and `towerline agent
   restart` say that it is there, with its pid. A job that was waiting for its slot goes on waiting for that agent, where
   it gave up after two tries.
 - **A job refused its project's folder after an upgrade says why**: "Operation not permitted" came with nothing more. macOS
-  no longer lets what the old version started use the folder, once that version is deleted.
+  may refuse the folder to what the old version started, once that version is deleted.
 - **Towerline is built with Bun 1.5** (1.4.2 before), with its security fixes for TLS and HTTP, which a router speaks to
   your other machines. The downloads are about twice as large: 65 to 76 MB, where 0.28.0's are 24 to 35 MB.
 - **Your copy of the dispatcher** (`.github/workflows/towerline.yml`): GitHub's own actions are at their latest versions,
