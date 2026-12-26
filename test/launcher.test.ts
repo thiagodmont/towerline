@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -101,9 +101,11 @@ describe("the launcher in Towerline's folder", () => {
 // What launchd runs, for real: built here unless `launcher/build.sh --check` says where it built it.
 describe.skipIf(process.platform !== "darwin")("the launcher", () => {
   let launcher = process.env.TOWERLINE_LAUNCHER ?? "";
+  let out: string | undefined;
+  const started: Bun.Subprocess[] = [];
   beforeAll(async () => {
     if (launcher !== "") return;
-    const out = mkdtempSync(join(tmpdir(), "tl-launcher-build-"));
+    out = mkdtempSync(join(tmpdir(), "tl-launcher-build-"));
     const built = Bun.spawn([join(import.meta.dir, "..", "launcher", "build.sh")], {
       env: { ...process.env, OUT: out },
       stderr: "pipe",
@@ -111,6 +113,15 @@ describe.skipIf(process.platform !== "darwin")("the launcher", () => {
     if ((await built.exited) !== 0) throw new Error(await new Response(built.stderr).text());
     launcher = join(out, LAUNCHER);
   }, 60_000);
+  afterAll(() => {
+    if (out !== undefined) rmSync(out, { recursive: true, force: true });
+  });
+  // One that a failed test left, with its program: each is the leader of a group of its own.
+  afterEach(() => {
+    for (const { pid, exitCode } of started.splice(0)) {
+      if (exitCode === null) process.kill(-pid, "SIGKILL");
+    }
+  });
 
   /** Starts it on a script, which writes to `log`; `lines` is what it wrote. */
   function start(script: string) {
@@ -120,7 +131,9 @@ describe.skipIf(process.platform !== "darwin")("the launcher", () => {
       env: { PATH: "/usr/bin:/bin", LOG: log, DIR: dir },
       stdout: "pipe",
       stderr: "pipe",
+      detached: true,
     });
+    started.push(proc);
     const lines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
     const until = async (count: number) => {
       for (let i = 0; i < 600 && lines().length < count; i++) await Bun.sleep(10);
