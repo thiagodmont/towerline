@@ -24,6 +24,7 @@ fi
 
 out=${OUT:-.build}
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 bin="$out/towerline-launcher"
 archs=(-arch "$(uname -m)")
 if [ "${1:-}" = --universal ]; then archs=(-arch arm64 -arch x86_64); fi
@@ -38,5 +39,5 @@ echo "launcher: $bin ($(lipo -archs "$bin"))" >&2
 
 if [ "${1:-}" = --check ]; then
   cd ..
-  TOWERLINE_LAUNCHER="$PWD/launcher/$bin" ./node_modules/.bin/bun test test/launcher.test.ts
+  TOWERLINE_LAUNCHER="$bin" ./node_modules/.bin/bun test test/launcher.test.ts
 fi

@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -32,6 +32,9 @@ function program(name: string, says: string, more = ""): string {
 }
 
 describe("the launcher in Towerline's folder", () => {
+  // macOS checks each new program before its first start: seconds, on a busy machine.
+  setDefaultTimeout(30_000);
+
   const p = () => paths(join(dir, "home"));
   const sys = (launcher?: string) => ({
     ...realSystem(),
@@ -89,7 +92,9 @@ describe("the launcher in Towerline's folder", () => {
     expect(launcherPath({ env: {}, self })).toBeUndefined();
     writeFileSync(join(libexec, LAUNCHER), "");
     expect(launcherPath({ env: {}, self })).toEndWith(join("libexec", LAUNCHER));
-    expect(launcherPath({ env: { TOWERLINE_LAUNCHER: "/x" }, self })).toBe("/x");
+    expect(launcherPath({ env: { TOWERLINE_LAUNCHER: self[0] as string }, self })).toBe(self[0] as string);
+    // Named, and not there: none, rather than another than the one named.
+    expect(launcherPath({ env: { TOWERLINE_LAUNCHER: "/x" }, self })).toBeUndefined();
   });
 });
 
@@ -152,10 +157,15 @@ describe.skipIf(process.platform !== "darwin")("the launcher", () => {
   it("starts it again when it fails, is killed, or asks to be, and stays the same process meanwhile", async () => {
     const { proc, lines, until } = start(`trap 'echo stopped >> "$LOG"; exit 0' TERM
 echo "$PPID" >> "$LOG"
-case $(grep -c . "$LOG") in 1) exit 1 ;; 2) kill -9 $$ ;; 3) sleep 2.1; exit 75 ;; esac
+case $(grep -c . "$LOG") in 1) exit 1 ;; 2) kill -9 $$ ;; 3) sleep 2.1; : > "$DIR/left"; exit 75 ;; esac
+: > "$DIR/back"
 while :; do sleep 0.05; done`);
     await until(4);
     expect(lines()).toEqual(Array.from({ length: 4 }, () => String(proc.pid)));
+    // At once when it asked to be: runs wait for it. A second goes by after a failure.
+    for (let i = 0; i < 200 && !existsSync(join(dir, "back")); i++) await Bun.sleep(10);
+    const at = (file: string) => statSync(join(dir, file)).mtimeMs;
+    expect(at("back") - at("left")).toBeLessThan(900);
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(0);
     expect(lines().at(-1)).toBe("stopped");

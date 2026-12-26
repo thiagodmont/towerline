@@ -10,13 +10,16 @@ export const LAUNCHER = "towerline-launcher";
 /** What one that this Towerline can use says to `--check`: another answer has it replaced. */
 const KNOWN = "towerline-launcher 1";
 
-/** Where the launcher that comes with this towerline is: `TOWERLINE_LAUNCHER`, else where it is shipped. */
+/** Where the launcher that comes with this towerline is: `TOWERLINE_LAUNCHER`, else where it is shipped; if it is there. */
 export function launcherPath(sys: Pick<System, "env" | "self">): string | undefined {
-  return sys.env.TOWERLINE_LAUNCHER || shippedPath(sys.self, LAUNCHER, "launcher");
+  const said = sys.env.TOWERLINE_LAUNCHER;
+  if (said) return existsSync(said) ? said : undefined;
+  return shippedPath(sys.self, LAUNCHER, "launcher");
 }
 
 /**
- * The launcher in Towerline's folder, put there if it isn't: where it is, or nothing when this towerline came without one.
+ * The launcher in Towerline's folder, put there if it isn't: where it is, or nothing when this towerline came without one
+ * that runs.
  * One that works is kept as it is, whatever this version ships: macOS asks the user about Documents once for each
  * different file (docs/PLAN.md › The local agent). It is named `towerline`, which is how macOS names it as it asks.
  */
@@ -25,7 +28,7 @@ export async function keepLauncher(sys: Pick<System, "env" | "self" | "exec">, p
   ownFiles([its]);
   if (existsSync(its) && (await works(sys, its))) return its;
   const shipped = launcherPath(sys);
-  if (shipped === undefined || !existsSync(shipped)) return undefined;
+  if (shipped === undefined) return undefined;
   mkdirSync(dirname(its), { recursive: true, mode: 0o700 });
   const next = `${its}.${process.pid}.tmp`;
   try {
