@@ -125,7 +125,15 @@ const MIGRATIONS: readonly string[] = [
    );
    create index runs_by_commit on runs (commit_sha);
    create index jobs_by_commit on jobs (commit_sha);
-   alter table jobs add column given integer not null default 0; -- 1: this machine's router gave it`,
+   alter table jobs add column given text; -- the router that gave it to this machine, by name
+   -- The commits a router took this machine's push of: their jobs are there.
+   create table pushed (
+     commit_sha text    not null,
+     repo       text    not null,
+     router     text    not null,
+     at         integer not null,
+     primary key (commit_sha, repo)
+   );`,
   // What running a job again needs (JSON: `Again`), and what each run's jobs that passed gave (JSON: `RunKept.results`).
   `alter table jobs add column again text;
    alter table runs add column results text not null default '{}';`,
@@ -149,7 +157,7 @@ interface Row {
   steps: string | null;
   remote: string | null;
   max_jobs: string | null;
-  given: number;
+  given: string | null;
   again: string | null;
   command: string;
   weight: number;
@@ -192,7 +200,7 @@ function toJob(row: Row): Job {
     ...(row.steps === null ? {} : { steps: JSON.parse(row.steps) as Steps }),
     ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
     ...(row.max_jobs === null ? {} : { maxJobs: JSON.parse(row.max_jobs) as Record<string, number> }),
-    ...(row.given === 1 ? { given: true } : {}),
+    ...(row.given === null ? {} : { given: row.given }),
     ...(row.again === null ? {} : { again: JSON.parse(row.again) as Again }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
@@ -306,7 +314,7 @@ export class Store {
           request.maxJobs === undefined || Object.keys(request.maxJobs).length === 0
             ? null
             : JSON.stringify(request.maxJobs),
-        given: request.given === true ? 1 : 0,
+        given: request.given ?? null,
         again: request.again === undefined ? null : JSON.stringify(request.again),
         command: JSON.stringify(request.command),
         weight: request.weight,
@@ -449,6 +457,7 @@ export class Store {
   /** Deletes the jobs that ended before `before` (ms since the epoch). Says how many. */
   prune(before: number): number {
     this.#db.query("delete from runs where coalesce(ended_at, began_at) < $before").run({ before });
+    this.#db.query("delete from pushed where at < $before").run({ before });
     return this.#db.query("delete from jobs where ended_at < $before").run({ before }).changes;
   }
 
@@ -508,6 +517,21 @@ export class Store {
         results: JSON.stringify(run.results),
         now: this.#clock.now(),
       });
+  }
+
+  /** Keeps that a router took this machine's push of a commit: it is run there. */
+  pushed({ commit, repo }: { commit: string; repo: string }, router: string): void {
+    this.#db
+      .query("insert or replace into pushed (commit_sha, repo, router, at) values ($commit, $repo, $router, $now)")
+      .run({ commit, repo, router, now: this.#clock.now() });
+  }
+
+  /** The router that took this machine's push of a commit, of this repository or any, if one did. */
+  routerOf(commit: string, repo?: string): string | undefined {
+    const row = this.#db
+      .query("select router from pushed where commit_sha = $commit and repo = coalesce($repo, repo) order by at desc")
+      .get({ commit, repo: repo ?? null }) as { router: string } | null;
+    return row?.router;
   }
 
   /** Keeps how a run is now. */

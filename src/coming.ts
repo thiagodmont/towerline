@@ -164,10 +164,11 @@ export class Coming {
   add(run: RunToCome): { id: string; remove: () => void } {
     const { id = crypto.randomUUID(), project, commit, dirty, planned, left, allowed = [], results = {} } = run;
     const held = Symbol(id);
-    this.#runs.set(id, { run, held });
     // Only a commit's: jobs that ran changes of the working tree say nothing of the commit.
     const kept = commit !== undefined && dirty !== true && planned !== undefined && left !== undefined;
+    // Kept first: were it to fail after, no connection would let go of the run.
     if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed, results });
+    this.#runs.set(id, { run, held });
     const remove = () => {
       // It connected again since: the end of an older connection isn't the run's.
       if (this.#runs.get(id)?.held !== held) return;
@@ -182,10 +183,12 @@ export class Coming {
     const its = this.#runs.get(id);
     if (its === undefined) return false;
     const before = its.run;
-    its.run = { ...before, ...now };
-    const { left, allowed = [], results = {} } = its.run;
+    const run = { ...before, ...now };
+    const { left, allowed = [], results = {} } = run;
     const same = Bun.deepEquals([left, allowed, results], [before.left, before.allowed ?? [], before.results ?? {}]);
+    // Kept first: one that isn't is said again, and is still a change then.
     if (left !== undefined && !same) this.#kept?.runNow(id, { left, allowed, results });
+    its.run = run;
     return true;
   }
 
@@ -212,7 +215,7 @@ export class Coming {
 }
 
 /** How long the agent has to take a change. */
-const TELL_MS = 5000;
+export const TELL_MS = 5000;
 
 /** How long after its agent went away a run looks for another: twice as long each time, up to `AGAIN_MOST` times it. */
 const AGAIN_MS = 250;

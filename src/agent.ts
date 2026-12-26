@@ -30,7 +30,7 @@ import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
-import { Pushes, type PushesOptions, parsePush } from "./pushes.ts";
+import { type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
 import { eachOnce, repositoriesOf } from "./repositories.ts";
@@ -382,6 +382,7 @@ export function startAgent({
           env,
           name,
           router,
+          from: () => network.routerName() ?? "",
           say,
           slots: () => queue.local.slots,
           onIdle: () => network.changed(),
@@ -628,23 +629,24 @@ export function startAgent({
           limitMachine,
           renameMachine,
           logs,
+          pushed: (push, router) => opened.pushed(push, router),
           commit: (commit, results) => {
             const kept = opened.runsOf(commit);
             // A run says itself again to an agent that started since: until it had the time to, it may go on.
             const early = Date.now() - startedAt < runsMs;
             const jobs = opened.jobsOf(commit);
-            // What its router gave it, and knows more of: the rest of the commit's jobs, and how these end there.
-            const given = jobs.some((job) => job.given) ? network.routerName() : undefined;
+            // A router that gave it one of them knows more: the rest of the commit's jobs, and how these end there.
+            const given = jobs.findLast((job) => job.given !== undefined)?.given;
             return {
               startedAt,
-              jobs: jobs.filter((job) => !job.given),
+              jobs: jobs.filter((job) => job.given === undefined),
               runs: kept.map(({ endedAt, results: its, ...run }) => ({
                 ...run,
                 ...(results ? { results: its } : {}),
                 going: coming.has(run.id) || (endedAt === null && early),
               })),
               fetching: pushes.has(commit),
-              router: network.pushedTo(commit) ?? given ?? null,
+              router: opened.routerOf(commit) ?? given ?? null,
             };
           },
         }),
@@ -695,7 +697,8 @@ export function startAgent({
         // Without the providers' keys it started with: a run leaves out those config.json names when it runs, and the
         // file may name other variables by then.
         env: withoutKeys(dir, rest.env ?? process.env),
-        ranCommit: (commit, repo) => !closed && (opened.hasCommit(commit, repo) || network.pushed(commit, repo)),
+        ranCommit: (commit, repo) =>
+          !closed && (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined),
         say: (line) => console.error(`towerline agent: ${line}`),
       });
       watcher = its;
@@ -823,6 +826,8 @@ interface Context {
   heartbeatMs: number;
   /** The jobs the runs connected now are still to queue. */
   coming: Coming;
+  /** Keeps that a router took a push of this machine's. */
+  pushed: (push: Push, router: string) => void;
   /** What there is of a commit here (`GET /v1/commits/{sha}`), with what its jobs gave when `results`. */
   commit: (commit: string, results: boolean) => CommitHere;
   /** How to end each open stream, for `stop`. */
@@ -926,7 +931,9 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/push") {
     if (method !== "POST") return notAllowed("POST");
     const push = parsePush(Object(await body(req)) as Record<string, unknown>);
-    return json(200, await ctx.network.push(push));
+    const taken = await ctx.network.push(push);
+    if (typeof push !== "string" && "router" in taken) ctx.pushed(push, taken.router);
+    return json(200, taken);
   }
   const joined = JOINED.exec(path);
   if (joined !== null) {

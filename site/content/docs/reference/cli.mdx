@@ -234,7 +234,7 @@ never ran web › ci/e2e  its run ended before it ran this commit
 | ---- | ------- |
 | `0` | Every job passed. A failure that the job allows (`continue-on-error`) doesn't count. |
 | `1` | A job didn't pass, or never ran though it should have: one it needs failed, or its run was stopped. |
-| `3` | It can't be known: no job came within a minute, `--timeout` ran out, or the agent went away and didn't come back within a minute. |
+| `3` | It can't be known: no job came within a minute (a push that this machine, as a router, still fetches is waited for), `--timeout` ran out, the agent went away and didn't come back within a minute, or the agent is from before 0.30.0 (`towerline agent restart` starts this version's). |
 
 - The last job of each name counts, so a job run again replaces the one before.
 - A job run on a working tree with changes isn't the commit's, and doesn't count.

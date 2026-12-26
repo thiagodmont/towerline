@@ -1013,10 +1013,14 @@ describe("two machines", () => {
       command: ["x"],
       weight: 1,
       targets: ["local"],
-      given: true,
+      given: "old mac",
     };
-    expect((agents[1] as Agent).queue.submit(job, () => {})).toMatchObject({ given: true });
-    expect(await here("phone", other)).toEqual({ ...none, router: "mac" });
+    expect((agents[1] as Agent).queue.submit(job, () => {})).toMatchObject({ given: "old mac" });
+    expect(await here("phone", other)).toEqual({ ...none, router: "old mac" });
+    // An agent that starts again knows it still.
+    await (agents[1] as Agent).stop();
+    machine("phone");
+    expect(await here("phone")).toEqual({ ...none, router: "mac" });
     // There it is looked for on its remote, until its jobs are queued.
     expect(await here("mac")).toEqual({ ...none, fetching: true });
   });

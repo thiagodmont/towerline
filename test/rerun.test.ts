@@ -237,6 +237,14 @@ jobs:
     expect(await refused(jobs()[1] as Job)).toContain(
       "it ran changes of a working tree, which aren't kept: run it there, with `towerline run --job checks/x`\n",
     );
+    // One its router gave it, as a runner.
+    const given = agent.queue.submit(
+      { project: "web", name: "x", command: ["x"], weight: 1, targets: ["local"], commit: "d".repeat(40), given: "mac" },
+      () => {},
+    );
+    await agent.queue.cancel(given.id);
+    await until(() => over(agent.queue.get(given.id) as Job));
+    expect(await refused(given)).toContain("the router mac gave it to this machine: run it again there");
     // One of a Towerline from before this, and one of no commit.
     const old = { project: "web", name: "x", command: ["false"], weight: 1, targets: ["local"] };
     const add = async (more: object) => {

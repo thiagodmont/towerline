@@ -55,6 +55,7 @@ const shell = (words: readonly string[]) =>
 function cannot(job: Job): string | undefined {
   const { again } = job;
   const name = ["--name", job.name];
+  if (job.given !== undefined) return `the router ${printable(job.given)} gave it to this machine: run it again there`;
   if (again === undefined) {
     // A command in a terminal, or what a Towerline from before this ran: neither kept what it takes.
     return job.background

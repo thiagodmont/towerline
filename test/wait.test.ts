@@ -55,8 +55,10 @@ describe("a commit's jobs", () => {
     // Between two jobs of a run, the queue has none that waits or runs.
     expect(commitNow(here({ jobs, runs: [run({ going: true, left: ["b"] })] }))).toMatchObject({
       over: false,
+      came: true,
       neverRan: [],
     });
+    expect(commitNow(here())).toMatchObject({ over: true, came: false });
     expect(commitNow(here({ jobs, fetching: true })).over).toBe(false);
     expect(commitNow(here({ jobs: [...jobs, job("b", { state: "running" })] })).over).toBe(false);
   });
@@ -325,6 +327,28 @@ describe("towerline wait", () => {
     expect(await cli(["run", "--name", "x", "--", "true"], quiet, sys)).toBe(0);
     expect(agent.queue.list().every((j) => j.commit === sha && j.dirty === true)).toBe(true);
     expect(await waiting({ firstMs: 20 }).done).toMatchObject({ code: 3, out: "" });
+  });
+
+  it("exits 0 when a run came and had nothing to run: each of its jobs skipped by its own `if:`", async () => {
+    agent = startAgent({ dir: home });
+    const sha = committed(`  a: { if: "false", ${steps} }\n`, "");
+    expect(await queued(sha, "--job", "ci/a").done).toBe(0);
+    const { code, out } = await waiting().done;
+    expect({ code, out }).toEqual({ code: 0, out: `${sha.slice(0, 12)} passed: no job had to run\n` });
+  });
+
+  it("says that a job never ran for the commit when another commit was made since its run began", async () => {
+    agent = startAgent({ dir: home });
+    const step = "git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m two";
+    const sha = committed(
+      `  a: { runs-on: ubuntu-latest, steps: [{ run: ${step} }] }\n  b: { runs-on: ubuntu-latest, steps: [{ run: "exit 3" }] }\n`,
+      "sets: { all: [ci/a, ci/b] }\n",
+    );
+    const quiet = { out: () => {}, err: () => {} };
+    expect(await cli(["run", "--set", "all"], quiet, machine().sys)).toBe(3);
+    const { code, out } = await waiting({}, "--commit", sha).done;
+    expect(code).toBe(1);
+    expect(out).toMatch(/^passed .* › ci\/a .*\nnever ran .* › ci\/b /);
   });
 
   it("says that a job never ran for the commit when the tree changed since its run began", async () => {

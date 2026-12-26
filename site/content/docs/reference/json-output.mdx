@@ -361,7 +361,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
 | `result` | string | `passed`, `failed`, or `unknown` when it can't be said how they ended. |
 | `why` | string or `null` | Why it is `unknown`; `null` when it isn't. |
 | `jobs[]` | array | The last job of each name, with the fields of `status --json`. When `result` is `unknown`, some may still wait or run: `waitsFor`, `usualMs`, `endsAt` and `startsAt` are always `null` here, and `status --json` has them. |
-| `jobs[].allowed` | boolean | Whether the job allows its failure (`continue-on-error`), which then doesn't count. |
+| `jobs[].allowed` | boolean | `true` for a job that failed and whose failure its run allows (`continue-on-error`): it doesn't count. `false` for any other, also one with `continue-on-error` that passed or hasn't ended. |
 | `neverRan[]` | array | The jobs that should have run and never did, each a `project` and a `name`. |
 
 ```json title="docs/samples/wait.json"

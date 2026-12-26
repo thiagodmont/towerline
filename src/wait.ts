@@ -53,6 +53,8 @@ export interface CommitNow {
   neverRan: { project: string; name: string }[];
   /** Whether all of them ended, and no run of the commit goes on. */
   over: boolean;
+  /** Whether a run of the commit, or a job, came at all. */
+  came: boolean;
 }
 
 /** Whether a run's jobs have this one: by its name, or an entry of its matrix by the job's (`ci/test (1)`). */
@@ -84,6 +86,7 @@ export function commitNow({ jobs, runs, fetching }: CommitHere): CommitNow {
     jobs: counted,
     allowed: new Set(runs.flatMap((run) => run.allowed)),
     neverRan: [...never.values()],
+    came: runs.length + jobs.length > 0,
     over: !fetching && runs.every((run) => !run.going) && counted.every((job) => FINAL.has(job.state)),
   };
 }
@@ -108,6 +111,8 @@ function sumLine(commit: string, { jobs, allowed, neverRan }: CommitNow): string
   const bad = jobs.filter((job) => !fine(job, allowed)).length;
   const its = `${jobs.length} job${jobs.length === 1 ? "" : "s"}`;
   const at = commit.slice(0, 12);
+  // A run came, and each of its jobs was skipped by its own `if:`.
+  if (jobs.length + neverRan.length === 0) return `${at} passed: no job had to run`;
   if (bad + neverRan.length === 0) {
     const spared = jobs.filter((job) => job.state !== "passed").length;
     return `${at} passed: ${its}${spared === 0 ? "" : ` (${spared} failed, which its run allows)`}`;
@@ -199,7 +204,7 @@ export async function wait(
   }
   const { commit } = found;
   const began = Date.now();
-  let now: CommitNow = { jobs: [], allowed: new Set(), neverRan: [], over: false };
+  let now: CommitNow = { jobs: [], allowed: new Set(), neverRan: [], over: false, came: false };
   /** Ends it: with the jobs' result, or with why it can't be said. */
   const end = (why?: string): number => {
     const view = waitView(commit, now, why);
@@ -268,8 +273,8 @@ export async function wait(
         return end(`its jobs are on this machine's router: run \`towerline wait --commit ${commit}\` on ${its}`);
       }
       const none = now.jobs.length + now.neverRan.length === 0;
-      if (now.over && !none) return end();
-      if (none && now.over && Date.now() - began >= firstMs) {
+      if (now.over && now.came) return end();
+      if (now.over && Date.now() - began >= firstMs) {
         return end(
           `no job of ${short} came within ${duration(firstMs)}: is it pushed, and does a hook or \`watch:\` run its jobs?`,
         );

@@ -58,6 +58,34 @@ describe("the jobs a run is still to queue", () => {
     for (const [body, why] of cases) expect(parseRunToCome(body)).toBe(why);
   });
 
+  it("are kept before they are known here, and a change again when it couldn't be", () => {
+    let full = true;
+    const said: unknown[] = [];
+    const keep =
+      (what: string) =>
+      (...args: unknown[]) => {
+        if (full) throw new Error("no space left on the disk");
+        said.push([what, ...args]);
+      };
+    const coming = new Coming({ runBegan: keep("began"), runNow: keep("now"), runEnded: keep("ended") });
+    const run = { id: "r1", project: "web", commit: "abc", planned: ["a"], left: ["a"], jobs: [] };
+    expect(() => coming.add(run)).toThrow("no space left");
+    expect(coming.has("r1")).toBe(false);
+    full = false;
+    const { remove } = coming.add(run);
+    full = true;
+    expect(() => coming.set("r1", { jobs: [], left: [] })).toThrow("no space left");
+    full = false;
+    expect(coming.set("r1", { jobs: [], left: [] })).toBe(true);
+    remove();
+    const { jobs: _, ...kept } = run;
+    expect(said).toEqual([
+      ["began", { ...kept, allowed: [], results: {} }],
+      ["now", "r1", { left: [], allowed: [], results: {} }],
+      ["ended", "r1"],
+    ]);
+  });
+
   it("go to the targets there are, or are said as they came when there is none", () => {
     const coming = new Coming();
     const { id, remove } = coming.add({ project: "web", jobs: [job("b", ["boat", "local"]), job("c", ["boat"])] });

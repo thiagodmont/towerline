@@ -92,8 +92,11 @@ export interface JobRequest {
   steps?: Steps;
   /** What `towerline rerun` needs to run it again: nothing when it can't, or its run is from before that. */
   again?: Again;
-  /** Its router gave it to this machine (`Worker`): what else its commit has, and how that ended, is the router's to say. */
-  given?: boolean;
+  /**
+   * The router that gave it to this machine (`Worker`), by name: what else its commit has, and how that ended, is the
+   * router's to say.
+   */
+  given?: string;
 }
 
 /**
