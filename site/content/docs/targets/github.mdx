@@ -1,15 +1,15 @@
 ---
 title: GitHub's machines
-description: Run workflow jobs on GitHub's hosted machines through a dispatcher workflow, post their results on the commit, and check pull requests from forks.
+description: Set up GitHub's hosted machines with Towerline, step by step. Copy the dispatcher, run a first job there, check pull requests from forks, and know its limits, costs and errors.
 ---
 
-The `github` target runs a workflow job on GitHub's hosted machines, started by your agent. This page shows how to set it up, what it sends, and what you see when it fails.
+GitHub runs jobs on its own Linux and macOS machines, free for public repositories. Your agent starts each one, so your workflows run there without GitHub ever starting them by itself. Not sure it's the one for you? [Compare them all](/docs/targets/choose).
 
-## How it works
+## What you need
 
-A job on `github` is a run of your repository's **dispatcher**, `.github/workflows/towerline.yml`. The dispatcher never starts by itself. When the queue gives a job to `github`, the agent starts the dispatcher (`workflow_dispatch`) on the repository's default branch, for the job's commit, and follows the run from outside. When it ends, the agent keeps its log (`towerline logs`) and tells the run how the steps ended.
-
-Your workflows stay in `.towerline/workflows`, which GitHub never starts. The dispatcher is the only file GitHub runs for Towerline.
+- **A repository on github.com** that you can push to.
+- **The `gh` command**, signed in, or [a token](/docs/targets/keys) on a machine with no browser.
+- **A project with a workflow job**: a workflow file in `.towerline/workflows`, as [Add it to your project](/docs/add-to-your-project) sets up. One-command jobs (`run:`) don't run on GitHub's machines.
 
 ## Set it up
 
@@ -20,7 +20,7 @@ Your workflows stay in `.towerline/workflows`, which GitHub never starts. The di
 
 Copy Towerline's [`.github/workflows/towerline.yml`](https://github.com/thiagodmont/towerline/blob/main/.github/workflows/towerline.yml) into your repository unchanged, and merge it into the default branch. GitHub only starts a `workflow_dispatch` from the default branch's copy.
 
-The file has `pull_request` on, which checks pull requests from forks (below). Comment it out in your copy to leave that off.
+The file has `pull_request` on, which checks [pull requests from forks](#pull-requests-from-forks-and-bots). Comment it out in your copy to leave that off.
 
 If your project keeps the dispatcher under another name, say it in `towerline.yml`:
 
@@ -39,74 +39,79 @@ On your own computer, the agent uses your `gh` login:
 gh auth login
 ```
 
-On a machine with no browser, give the agent a token in its own environment, `GH_TOKEN` or `GITHUB_TOKEN`. With a token it starts and follows jobs through GitHub's API over HTTPS, without `gh`. A fine-grained token needs **Actions: read and write** and **Contents: read** on the repository. Commit statuses (`--report`) are posted through `gh` alone, so a machine without `gh` posts none.
+On a machine with no browser, give the agent a token in its own environment, `GH_TOKEN` or `GITHUB_TOKEN`. With a token it starts and follows jobs through GitHub's API over HTTPS, without `gh`. A fine-grained token needs **Actions: read and write** and **Contents: read** on the repository. Commit statuses (`--report`) are posted through `gh` alone (which takes `GH_TOKEN` too), so a machine without `gh` posts none, and the login or token also needs **Commit statuses: write**.
 
 An agent the CLI starts on demand, or one its service starts, doesn't get `GH_TOKEN` from your shell. A token is for an agent you start yourself (`towerline agent`), or for systemd's service with an environment file. See [Keys on a machine without a browser](/docs/targets/keys).
 
 </Step>
 <Step>
 
-### List `github` in a job's targets
+### Check that it's ready
 
-```yaml title=".towerline/towerline.yml"
-jobs:
-  ci/check:
-    targets: [github] # or [github, local]: GitHub first, this machine when GitHub has no room
-```
-
-`github` is on by default on every machine. A job goes there only when its settings list it, or with `--on github`.
-
-</Step>
-<Step>
-
-### Check it
+`github` is on by default on every machine.
 
 ```sh
 towerline agent status
-towerline jobs
 ```
 
-`towerline agent status` says `target github: ready, at most 20 at a time`, or why it can't run jobs now. `towerline jobs` says where each job runs.
+```text
+target github: ready, at most 20 at a time
+```
+
+Anything else, and the line says what to do. See [when it fails](#when-it-fails).
 
 </Step>
 </Steps>
 
-## What the dispatcher does
+## Run your first job
 
-For each job, one run of the dispatcher, with `permissions: contents: read`:
+Commit and push your work: GitHub gets a pushed commit, never your uncommitted changes. Then send one job there, just this once. See your jobs' names with `towerline jobs`.
 
-1. **Checks out the commit** by its full id, with its whole history and every branch (`fetch-depth: 0`), as a local checkout has them, and with `persist-credentials: false`.
-2. **Installs the tools** the job's setup steps ask for, with these setup actions: `pnpm/action-setup`, `actions/setup-node`, `setup-python`, `setup-go`, `setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv` and `dtolnay/rust-toolchain`. GitHub's own `actions/*` are pinned by major version; the others are pinned by commit, their version beside. No caches: a cache one job wrote would be read by the next. An action that keeps one by itself is told not to (`package-manager-cache: false` for `setup-node`): leave that in your copy.
-3. **Installs Towerline**, at the agent's version, from Towerline's GitHub releases, checked against the release's checksums.
-4. **Runs `towerline steps`** with `TOWERLINE_TARGET=github`, so your settings under `on: { github: … }` apply.
-5. **Ends its log with one line**, `towerline-result: ` and a JSON object, which the agent reads to know how the steps ended and what they output.
+```sh
+towerline run --on github --job ci/check
+```
 
-A run stops after 120 minutes. GitHub's minutes and limits apply to these runs. The files of `actions/upload-artifact` steps aren't kept yet, and the step says so. Your repository's secrets don't reach the job: Towerline gives a job's steps no secrets, here or there.
+Its log comes when the job ends. This is [Towerline's own `ci/check`](https://github.com/thiagodmont/towerline/actions/runs/51922491562), shortened. It took 92 seconds:
 
-## What it sends to GitHub
+```text
+towerline: it runs on `github`: https://github.com/thiagodmont/towerline/actions/runs/51922491562; its log comes here when it ends
+towerline: ci/check: runs here, on Linux (runs-on: ubuntu-latest)
+towerline: step 3 of 5, actions/setup-node@v7: uses the installed node 24.24.0
+towerline: step 4 of 5, Run pnpm install --frozen-lockfile
+towerline: step 5 of 5, Run pnpm -s check
+ 1414 pass
+ 0 fail
+```
 
-The agent sends the dispatch's inputs, and nothing else:
+### Use it every time
 
-| Input       | What it is                                                                     |
-| ----------- | ------------------------------------------------------------------------------ |
-| `name`      | The job's name and id, which becomes the run's name                            |
-| `commit`    | The commit's full id                                                           |
-| `runs-on`   | The job's `runs-on`, as JSON (`"ubuntu-latest"` when it says none)             |
-| `towerline` | The agent's version, which the run installs                                    |
-| `spec`      | What `towerline steps` runs: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs |
-| `tools`     | The tools its setup steps ask for (`{"node": {"version": "24"}}`)              |
+List `github` in the job's targets. The job goes to the first place with room:
 
-The spec has no folder, user name or path of your machine. The inputs are read by the dispatcher's scripts as variables, never written into them. GitHub takes at most 65,535 characters of inputs: a job whose spec is longer can't run there.
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/check:
+    targets: [github] # or [github, local]: GitHub first, your machines when it has no room
+```
 
-## Where the results show
+### See it on the commit
 
-With `--report` (the pre-push hook's run has it), the agent posts a **commit status** for each job, named `towerline/` and the job's name: `towerline/ci/check`, or `towerline/ci/test (ubuntu-latest, 20)` for a matrix entry. A pull request shows it, and a branch rule can require it. It is the same status a local job posts, and its words say the target: `waiting for a slot on github`, `waiting for a machine on github` (since 0.30.0), `running on github`, `passed on github in 1 min 41 s`. Once GitHub has the job, the status links to the run's page.
+With `--report` (the pre-push hook's run has it), the agent posts a **commit status** for each job, named `towerline/` and the job's name: `towerline/ci/check`, or `towerline/ci/test (ubuntu-latest, 20)` for a matrix entry. A pull request shows it, and a branch rule can require it. It is the same status a local job posts, and its words say the target: `waiting for a machine on github` (since 0.30.0), `running on github`, `passed on github in 1 min 41 s`. Once GitHub has the job, the status links to the run's page.
 
-Statuses are posted through `gh` (which takes `GH_TOKEN` too), so the login also needs **Commit statuses: write**.
+The dispatcher's run is GitHub's own check on the default branch's commit, not on the job's, so it isn't the check your pull request shows.
 
-The dispatcher's run is GitHub's own check on the default branch's commit, not on the job's commit, so it isn't the check your pull request shows.
+## Limits and cost
 
-Canceling the job (`towerline cancel`, or `--replace`) cancels the run.
+| What | On GitHub |
+| --- | --- |
+| **Jobs at once** | 20. GitHub's Free plan runs 5 macOS ones at once. `max_jobs` can lower it. |
+| **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
+| **Cost** | Nothing for a public repository. For a private one, [what your plan includes](https://docs.github.com/en/billing/concepts/product-billing/github-actions) ($12 a month on Free), then $0.006 a minute on Linux and $0.062 on macOS. |
+| **System** | Linux on x64, and macOS. |
+| **Tools** | [The versions your setup steps ask for](/docs/targets/cloud-jobs#the-tools-a-job-gets). |
+| **Files** | Those of `actions/upload-artifact` steps aren't brought back yet, and the step says so. |
+| **Secrets** | Your repository's don't reach the job. Towerline gives a job's steps no secrets, here or there. |
+
+Prices and plans are GitHub's own, as read on 26 December 2026.
 
 ## Pull requests from forks and bots
 
@@ -135,7 +140,7 @@ The dispatcher runs two commands that only make sense inside GitHub's run; you n
 </Accordion>
 </Accordions>
 
-## What GitHub refuses, and what it says
+## When it fails
 
 A job only goes to `github` when it can run there. Otherwise it goes to its next target, or the run is refused with one of these:
 
@@ -166,8 +171,34 @@ When an account's Actions minutes or payments run out, GitHub takes the job, the
 
 Until GitHub gives a job a machine, its run waits: `` towerline run: waiting for a machine on `github`: https://github.com/… ``. A run that you cancel, or one that fails on its machine, in its first step too, is never taken for this.
 
+## How it works
+
+You don't need this to use GitHub's machines. [How a cloud job works](/docs/targets/cloud-jobs) says what leaves your machine. This is GitHub's own part:
+
+<Accordions>
+<Accordion title="What the dispatcher is">
+
+A job on `github` is a run of your repository's dispatcher, `.github/workflows/towerline.yml`. It never starts by itself. When the queue gives a job to `github`, the agent starts it (`workflow_dispatch`) on the repository's default branch, for the job's commit, and follows the run from outside. Canceling the job (`towerline cancel`, or `--replace`) cancels the run.
+
+Your workflows stay in `.towerline/workflows`, which GitHub never starts. The dispatcher is the only file GitHub runs for Towerline.
+
+</Accordion>
+<Accordion title="What the dispatcher does">
+
+For each job, one run, with `permissions: contents: read`:
+
+1. **Checks out the commit** by its full id, with its whole history and every branch (`fetch-depth: 0`), as a local checkout has them, and with `persist-credentials: false`.
+2. **Installs the tools** the job's setup steps ask for. GitHub's own `actions/*` are pinned by major version; the others are pinned by commit, their version beside. An action that keeps a cache by itself is told not to (`package-manager-cache: false` for `setup-node`): leave that in your copy.
+3. **Installs Towerline**, at the agent's version, from Towerline's GitHub releases, checked against the release's checksums.
+4. **Runs `towerline steps`** with `TOWERLINE_TARGET=github`, so your settings under `on: { github: … }` apply.
+5. **Ends its log with one line**, `towerline-result: ` and a JSON object, which the agent reads to know how the steps ended and what they output.
+
+</Accordion>
+</Accordions>
+
 ## Read more
 
-- [Targets and routing](/docs/targets)
+- [Choose where your jobs run](/docs/targets/choose)
+- [Targets and routing](/docs/targets): how the queue picks a place.
 - [Push first, check after](/docs/guides/push-first): the pre-push hook that queues jobs with `--report`.
-- [docs/plan/github.md › GitHub's machines](https://github.com/thiagodmont/towerline/blob/main/docs/plan/github.md#githubs-machines-github-tow-10) and [› Pull requests](https://github.com/thiagodmont/towerline/blob/main/docs/plan/github.md#pull-requests-tow-10)
+- [The plan › GitHub's machines](https://github.com/thiagodmont/towerline/blob/main/docs/plan/github.md#githubs-machines-github-tow-10) and [› Pull requests](https://github.com/thiagodmont/towerline/blob/main/docs/plan/github.md#pull-requests-tow-10)

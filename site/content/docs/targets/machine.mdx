@@ -1,26 +1,15 @@
 ---
 title: Your other machines
-description: Run one machine's jobs on your other computers, a Mac mini, a Linux box or a phone. How to connect them, what each one receives, and what happens when one goes away.
+description: Run one machine's jobs on your other computers, a Mac mini, a Linux box or a phone. Connect them step by step, run a first job there, and know what each one receives.
 ---
 
-Another computer of yours can run this one's jobs: a job whose targets have `local` runs here first, and on the other when this machine is full. It asks for jobs itself: it needs no SSH, no open port and no copy of your project. Since 0.18.0; before 0.20.0, only for a job that lists `machine`.
+Another computer of yours can run this one's jobs, free: a job whose targets have `local` runs here first, and on the other when this machine is full. It asks for jobs itself: it needs no SSH, no open port and no copy of your project. Since 0.18.0; before 0.20.0, only for a job that lists `machine`. Not sure it's what you need? [Compare every place](/docs/targets/choose).
 
-## Router and runners
+## What you need
 
-The machine whose queue it is, the one you push from, is the **router**: it decides where each job goes. The others are its **runners**. To a project they are all `local`, however many there are. This machine comes first. Of the others, the queue gives a job to the one with the most free slots, among those that run its system and are connected. A project never names someone's computer.
-
-## Which jobs go there
-
-Nothing changes in your projects when you add a machine. A job goes there when its targets have `local`, this machine has no room, and:
-
-- **it is a workflow job** whose `runs-on` names the other machine's system (`ubuntu-latest` for a Linux one, `macos-latest` for a Mac), or no system;
-- **or it is a one-command job that says `runs-on`** ([how](/docs/reference/towerline-yml#your-own-machines)). One that doesn't may need this machine's sign-ins or files, and stays here.
-
-Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
-
-- **To keep a job on this machine**: `targets: [here]`.
-- **When the processor matters**: a job may ask for one, `runs-on: [linux, x64]`. Without it, a job for Linux may go to an ARM machine. On GitHub, `ubuntu-latest` is x64.
-- **A job isn't moved once it starts.** A slow machine with a free slot gets a job that this one would have run sooner after a short wait. Leave heavy jobs `[here]`, or give the slow machine no more than one slot.
+- **Another computer with macOS or Linux** that you trust with your code. A Debian inside Termux on an Android phone works too, and isn't officially supported.
+- **Git and [Towerline](/docs/quickstart) on both**, the same version of it.
+- **A network they share**: the same Wi-Fi, or [Tailscale](#over-tailscale) on both.
 
 ## Set it up
 
@@ -44,7 +33,7 @@ Or open the dashboard's Machines page (`towerline dashboard`) and choose **Add a
 
 ### Join from it
 
-On the other machine, install `git` and [Towerline](/docs/quickstart), the same version as on the first. Then run the command it printed, within 15 minutes:
+On the other machine, run the command it printed, within 15 minutes:
 
 ```sh
 towerline join tl_3kV9wQmZ7t…
@@ -75,11 +64,9 @@ The code works once, and opens nothing after that. The first machine waits meanw
 ```
 
 </Step>
-</Steps>
+<Step>
 
-To have it take more jobs at once, run `towerline config set slots 2` there. Where there is no service, as on a phone, leave `towerline agent` open: [Keep it running](#keep-it-running) has the details.
-
-`towerline join`, with a code or a name, and `machines add` without a name are since 0.22.0. Before, `machines add phone` printed a line for `towerline config set router`.
+### Check that it's connected
 
 `towerline machines` lists them at any time, and so does the dashboard's Machines page:
 
@@ -92,6 +79,74 @@ old-mac     offline for 3 h  2       -
 ```
 
 Each one's system, processor and version are in `towerline machines --json`.
+
+</Step>
+</Steps>
+
+To have it take more jobs at once, run `towerline config set slots 2` there. Where there is no service, as on a phone, leave `towerline agent` open: [Keep it running](#keep-it-running) has the details.
+
+`towerline join`, with a code or a name, and `machines add` without a name are since 0.22.0. Before, `machines add phone` printed a line for `towerline config set router`.
+
+## Run your first job
+
+Commit and push your work: another machine gets a pushed commit, never your uncommitted changes. Then send one job there, just this once. See your jobs' names with `towerline jobs`.
+
+```sh
+towerline run --on machine --job ci/check
+```
+
+Its log comes here too. This is Towerline's own check on an Android phone, shortened. It took 5 minutes and 46 seconds:
+
+```text
+towerline: it runs on phone
+towerline: on phone, linux arm64, commit 37a63762e17e52c4496f7ae96b00e9929812dcc1
+towerline: checks/check: runs here, on Linux arm64
+ 1407 pass
+ 0 fail
+```
+
+### Which jobs go there
+
+Nothing changes in your projects when you add a machine. A job goes there when its targets have `local`, this machine has no room, and:
+
+- **it is a workflow job** whose `runs-on` names the other machine's system (`ubuntu-latest` for a Linux one, `macos-latest` for a Mac), or no system;
+- **or it is a one-command job that says `runs-on`** ([how](/docs/reference/towerline-yml#your-own-machines)). One that doesn't may need this machine's sign-ins or files, and stays here.
+
+Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
+
+- **To keep a job on this machine**: `targets: [here]`.
+- **When the processor matters**: a job may ask for one, `runs-on: [linux, x64]`. Without it, a job for Linux may go to an ARM machine. On GitHub, `ubuntu-latest` is x64.
+- **A job isn't moved once it starts.** A slow machine with a free slot gets a job that this one would have run sooner after a short wait. Leave heavy jobs `[here]`, or give the slow machine no more than one slot.
+
+## Limits and cost
+
+| What | On your other machines |
+| --- | --- |
+| **Jobs at once** | Each one's own [slots](/docs/guides/slots-and-locks). `max_jobs` can lower it. |
+| **Time** | 120 minutes for a job. Then it is stopped, and fails. |
+| **Cost** | Nothing. |
+| **System** | What each one is: macOS or Linux, Intel or ARM. |
+| **Tools** | [The machine's own](#what-a-job-gets-there). The log says which version a setup step asked for and which is there. |
+
+- **A pushed commit only**, from a clean tree, as on the cloud targets: workflow jobs, and one-command jobs that say `runs-on`.
+- **The same Towerline version on both.** A runner of another version stays connected and is given no job. `towerline machines` says which one to upgrade.
+- **When the router can't be reached**, the job goes on, and its log comes once the router is back. After 10 minutes the runner stops it.
+- **When a runner goes silent**, its job is `lost` after 12 minutes. It isn't run again somewhere else.
+- **A process that left the job's process group** (a daemon) may stay behind.
+
+## When it fails
+
+| Message                                                                         | What to do                                                              |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `` no machine was added (`towerline machines add`) ``                            | Add one, or unset `listen`                                              |
+| `it can't listen for other machines: …`                                         | The router doesn't have that address now: `towerline config set listen` finds those it has |
+| `can't reach the router at …`                                                   | Put both on the same network, or both on Tailscale, wake the router, run its agent, and let Towerline through its firewall. The code is good until 15 minutes after it was made |
+| `found no machine called …`                                                     | Leave `towerline machines add` open on the router, give the name it prints, or use the code: some networks let no machine find another |
+| `That isn't the number of the machine that asks here`                           | Type it again as the new machine shows it. If it is that number, another machine is in between: press Enter to refuse it, and use the code |
+| `that code isn't whole, or has a letter wrong`                                  | Copy it again, whole: it starts with `tl_`                              |
+| `isn't the router that made this code (its certificate is another)`             | Another machine has that address now, or the router's certificate is new: make another code there |
+| `no machine with room for it took it: is one still connected?`                  | The runner left as the job was given to it: run the job again           |
+| `gets no job: upgrade it to …` (in `towerline machines`)                         | Put the same version on both                                            |
 
 ## Names
 
@@ -206,22 +261,6 @@ What a limit can't do:
 - **Outlast its machine.** One you remove and add again may run every project, unless you add it with `--only`.
 - **Hold in an older version.** A router put back to a Towerline before 0.23.0 ignores the limits.
 
-## What a runner receives
-
-- **The commit, as a git bundle** from the router, with its history and the remote's branches. The runner never asks your code host for anything and needs no access to it.
-- **The job's recipe**: for a one-command job, its name (the command is read from the commit); for a workflow's, the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs. No environment variable, file or credential of the router.
-
-So a runner sees the whole repository. Add only machines you trust with it, or [limit them to some projects](#limit-a-machine-to-some-projects).
-
-## What a job gets there
-
-- **A new folder**, deleted when the job ends, also after a crash, when the runner's agent starts again. The [files its steps upload](/docs/guides/workflow-jobs#keep-a-jobs-files) are kept there, on the runner, and the job's log gives the command that lists them on that machine (since 0.28.0).
-- **The runner's own tools**, found on its agent's `PATH` and in Homebrew's folders. A service keeps the `PATH` of the shell you ran `towerline agent install` in, so install it from one that finds the tools (nvm's, for example), and again when they move. The job's log says which version each setup step asked for and which the runner has.
-- **A short environment**: `PATH`, `HOME`, the language and a few more, never the API keys or other variables the runner's agent has. Its steps see `TOWERLINE_TARGET=machine`, and `on: { machine: … }` holds its settings there.
-- **No `sudo`**, unless the job's settings allow it (`on: { machine: { sudo: true } }`): the machine is still yours after the job.
-
-A job runs as the user who runs the runner's agent, and can read what that user can. Give it a user account of its own, and join only a router you trust: it decides what runs there. To keep a job apart from that user's files, run it [in a container](#in-a-container).
-
 ## In a container
 
 A job that asks for [a container](/docs/guides/containers) (`container:` in towerline.yml, or `--container`) gets one on your other machines too: Docker on Linux, Apple's `container` on a Mac. Since 0.25.0.
@@ -233,7 +272,45 @@ A job that asks for [a container](/docs/guides/containers) (`container:` in towe
 
 Rootless Docker is found by its context (`docker context use rootless`), or by `DOCKER_HOST` where the runner's agent starts.
 
-## How the connection is protected
+## How it works
+
+You don't need this to use your other machines. It's here for when you want to know exactly what happens.
+
+<Accordions>
+<Accordion title="Router and runners" id="router-and-runners">
+
+The machine whose queue it is, the one you push from, is the **router**: it decides where each job goes. The others are its **runners**. To a project they are all `local`, however many there are. This machine comes first. Of the others, the queue gives a job to the one with the most free slots, among those that run its system and are connected. A project never names someone's computer.
+
+</Accordion>
+<Accordion title="What a runner receives" id="what-a-runner-receives">
+
+- **The commit, as a git bundle** from the router, with its history and the remote's branches. The runner never asks your code host for anything and needs no access to it.
+- **The job's recipe**: for a one-command job, its name (the command is read from the commit); for a workflow's, the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs. No environment variable, file or credential of the router.
+- **The remote's address**, which the job's checkout has as `origin`, without the user name and password an HTTPS address may hold.
+
+So a runner sees the whole repository. Add only machines you trust with it, or [limit them to some projects](#limit-a-machine-to-some-projects).
+
+</Accordion>
+<Accordion title="What a job gets there" id="what-a-job-gets-there">
+
+- **A new folder**, deleted when the job ends, also after a crash, when the runner's agent starts again. The [files its steps upload](/docs/guides/workflow-jobs#keep-a-jobs-files) are kept there, on the runner, and the job's log gives the command that lists them on that machine (since 0.28.0).
+- **The runner's own tools**, found on its agent's `PATH` and in Homebrew's folders. A service keeps the `PATH` of the shell you ran `towerline agent install` in, so install it from one that finds the tools (nvm's, for example), and again when they move. The job's log says which version each setup step asked for and which the runner has.
+- **A short environment**: `PATH`, `HOME`, the language and a few more, never the API keys or other variables the runner's agent has. Its steps see `TOWERLINE_TARGET=machine`, and `on: { machine: … }` holds its settings there.
+- **No `sudo`**, unless the job's settings allow it (`on: { machine: { sudo: true } }`): the machine is still yours after the job.
+
+A job runs as the user who runs the runner's agent, and can read what that user can. Give it a user account of its own, and join only a router you trust: it decides what runs there. To keep a job apart from that user's files, run it [in a container](#in-a-container).
+
+</Accordion>
+<Accordion title="While a job runs" id="while-a-job-runs">
+
+- `towerline ls` on the router says which machine runs it (`on phone`), and so do `towerline status`, the dashboard and the menu bar. On the runner, it is a job of its own queue, in its slots.
+- With `--report`, its status on the commit names the machine: `passed on phone in 1 min 41 s`. Anyone who sees the commit sees that name: it is the one in `towerline machines`, which you choose with `towerline machines add <name>` or [`rename`](#names).
+- Its log reaches the router every 10 seconds: `towerline logs -f <job>` follows it.
+- `towerline cancel` stops it within about 10 seconds.
+- The runner's own runs come first: the router only counts the slots it has free.
+
+</Accordion>
+<Accordion title="How the connection is protected" id="how-the-connection-is-protected">
 
 - **TLS 1.3 only**, on Tailscale too. The router makes its own certificate. The code carries its fingerprint, and the runner sends nothing to a machine that shows another one: on another network, your router's address may be someone else's.
 - **Joining by name takes a person on both sides**, since any machine may answer to a name. The number is made of what each side saw, the router's certificate too, so with a machine in between the two aren't the same. Your yes on the new machine comes after the router's screen shows `✓`: a false router could claim that the number was typed, but not on that screen. Check that the `✓` there has this number, and isn't an earlier one's. It works only while `towerline machines add` waits, for one machine at a time and three in all, and never gives the permission to push. Since 0.22.0.
@@ -243,39 +320,12 @@ Rootless Docker is found by its context (`docker context use rootless`), or by `
 - **If a machine is lost or stolen**, `towerline machines remove phone` on the router cuts it off at once. If the router's own files may have been copied, `towerline machines remove --all` cuts off every machine and makes a new certificate: add again those you keep. Since 0.22.0.
 - **The agent's log says who joined, was removed or was refused**, and from which address, never a code or a key. It says 20 refusals an hour at most. Since 0.22.0.
 
-## While a job runs
-
-- `towerline ls` on the router says which machine runs it (`on phone`), and so do `towerline status`, the dashboard and the menu bar. On the runner, it is a job of its own queue, in its slots.
-- With `--report`, its status on the commit names the machine: `passed on phone in 1 min 41 s`. Anyone who sees the commit sees that name: it is the one in `towerline machines`, which you choose with `towerline machines add <name>` or [`rename`](#names).
-- Its log reaches the router every 10 seconds: `towerline logs -f <job>` follows it.
-- `towerline cancel` stops it within about 10 seconds.
-- The runner's own runs come first: the router only counts the slots it has free.
-
-## Limits
-
-- **A pushed commit only**, from a clean tree, as on the cloud targets: workflow jobs, and one-command jobs that say `runs-on`.
-- **A run lasts at most 120 minutes**, then it is stopped and fails.
-- **The same Towerline version on both.** A runner of another version stays connected and is given no job. `towerline machines` says which one to upgrade.
-- **When the router can't be reached**, the job goes on, and its log comes once the router is back. After 10 minutes the runner stops it.
-- **When a runner goes silent**, its job is `lost` after 12 minutes. It isn't run again somewhere else.
-- **A process that left the job's process group** (a daemon) may stay behind.
-
-## When it doesn't run
-
-| Message                                                                         | What to do                                                              |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `` no machine was added (`towerline machines add`) ``                            | Add one, or unset `listen`                                              |
-| `it can't listen for other machines: …`                                         | The router doesn't have that address now: `towerline config set listen` finds those it has |
-| `can't reach the router at …`                                                   | Put both on the same network, or both on Tailscale, wake the router, run its agent, and let Towerline through its firewall. The code is good until 15 minutes after it was made |
-| `found no machine called …`                                                     | Leave `towerline machines add` open on the router, give the name it prints, or use the code: some networks let no machine find another |
-| `That isn't the number of the machine that asks here`                           | Type it again as the new machine shows it. If it is that number, another machine is in between: press Enter to refuse it, and use the code |
-| `that code isn't whole, or has a letter wrong`                                  | Copy it again, whole: it starts with `tl_`                              |
-| `isn't the router that made this code (its certificate is another)`             | Another machine has that address now, or the router's certificate is new: make another code there |
-| `no machine with room for it took it: is one still connected?`                  | The runner left as the job was given to it: run the job again           |
-| `gets no job: upgrade it to …` (in `towerline machines`)                         | Put the same version on both                                            |
+</Accordion>
+</Accordions>
 
 ## Read more
 
+- [Choose where your jobs run](/docs/targets/choose)
 - [Targets and routing](/docs/targets)
 - [Slots and locks](/docs/guides/slots-and-locks)
 - [docs/plan/machines.md › Your machines](https://github.com/thiagodmont/towerline/blob/main/docs/plan/machines.md#your-machines-machine-tow-41)

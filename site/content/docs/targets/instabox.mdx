@@ -1,67 +1,49 @@
 ---
-title: Instabox boxes
-description: Run workflow jobs on a new Instabox Linux box per job, deleted when the job ends, with none of your credentials. Set up, limits and what is sent.
+title: Instabox
+description: Set up Instabox with Towerline, step by step. Install its CLI, turn it on, run a first job on a new Linux box, and know its limits, costs and errors.
 ---
 
-The `instabox` target runs each workflow job on a new [Instabox](https://instabox.sh) box, a Linux VM that is deleted when the job ends. This page shows how to turn it on and exactly what the box receives. Since 0.12.0.
+[Instabox](https://instabox.sh) rents Linux machines, and its free plan runs one at a time. Towerline makes a new one for each job and deletes it when the job ends. Not sure it's the one for you? [Compare them all](/docs/targets/choose).
 
-## Why use it
+## What you need
 
-Nothing of GitHub's is used: neither GitHub Actions nor its machines. A job still runs when your GitHub minutes are spent or Actions is down, and when this machine's slots are full. It runs the same recipe as on GitHub's machines, with the same settings rules (`on: { instabox: … }`) and `TOWERLINE_TARGET=instabox` in its steps.
+- **An Instabox account.** The free plan is enough for one job at a time. Paid plans start at $20 a month ([prices](https://instabox.sh/pricing)).
+- **A project with a workflow job**: a workflow file in `.towerline/workflows`, as [Add it to your project](/docs/add-to-your-project) sets up. One-command jobs (`run:`) don't run on Instabox.
+- **Towerline 0.12.0 or later.**
 
 ## Set it up
 
 <Steps>
 <Step>
 
-### Install and sign in the `instabox` CLI
+### Install Instabox's CLI and sign in
 
-The agent uses the `instabox` CLI, found on its `PATH` or in `~/.local/bin`, where its installer puts it. Sign it in with your Instabox account:
+Install it as [instabox.sh](https://instabox.sh) says. Its installer puts it in `~/.local/bin`, where the agent looks too. Then:
 
 ```sh
 instabox login
 ```
 
-On a machine with no browser, put an API key in `CI_INSTABOX_KEY` instead (make one in Instabox's dashboard, under API keys). See [Keys on a machine without a browser](/docs/targets/keys).
+No browser on that machine, such as a server? [Use a key instead](/docs/targets/keys).
 
 </Step>
 <Step>
 
-### Turn it on for this machine
+### Turn Instabox on
 
 ```sh
 towerline config add targets instabox
 towerline agent restart
 ```
 
-It leaves the targets you have as they are. Before 0.30.0, name them all: `towerline config set targets github,instabox`. That writes this machine's [config.json](/docs/reference/config-json):
+The places you turned on before stay on. Since 0.30.0.
 
-```json title="config.json"
-{ "targets": ["github", "instabox"] }
-```
-
-`TOWERLINE_TARGETS=github,instabox` in the agent's own environment does the same and comes first. It only reaches an agent you start yourself (`towerline agent`), not one the CLI or its own service starts.
+Before 0.30.0, name every one you use, as a name left out is turned off: `towerline config set targets github,instabox`. `towerline agent status` says which are on.
 
 </Step>
 <Step>
 
-### List it in a job's targets
-
-```yaml title=".towerline/towerline.yml"
-jobs:
-  ci/test:
-    targets: [local, instabox] # this machine first, a box when its slots are full
-
-targets:
-  instabox: { max_jobs: 3 } # at most 3 of this project's jobs on Instabox at once
-```
-
-A machine that didn't turn `instabox` on skips it while another of the job's targets remains, so the project can list it before every machine has it.
-
-</Step>
-<Step>
-
-### Check that it is ready
+### Check that it's ready
 
 ```sh
 towerline agent status
@@ -71,66 +53,59 @@ towerline agent status
 target instabox: ready, with its CLI's own sign-in, at most 1 at a time
 ```
 
-When it isn't ready, the line says why and what to do (`can't run jobs now: …`).
+Anything else, and the line says what to do. See [when it fails](#when-it-fails).
 
 </Step>
 </Steps>
 
-## What the box receives
+## Run your first job
 
-A box gets your code at one commit and nothing else of yours.
+Commit and push your work: a box gets a pushed commit, never your uncommitted changes. Then send one job there, just this once. See your jobs' names with `towerline jobs`.
 
-- **The box is made without your credentials**: `instabox create --no-vault --secrets none`. None of your Instabox vault or stored secrets go to it.
-- **The commit goes as a git bundle.** The agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's own git access, and sends the commit with its history and the remote's branches (`refs/remotes/origin/*`), as a checkout here has them. The box never fetches from your remote, so a private repository needs nothing more.
-- **Beside the bundle**, a few files: the script that runs the job, the job's recipe (`spec.json`: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs), the Towerline version, the commit's id, and the remote's address (with any password taken out, and over HTTPS the user name too; an SSH address keeps its `git@`). That is all that leaves this machine: none of its environment variables, files or credentials. The values go as files, never in a command line, since Instabox keeps a history of commands.
-- **The box downloads Towerline** at the agent's version from Towerline's GitHub releases, and checks it against the release's checksums. It downloads the [tools](#tools) your setup steps ask for too.
-- **No key.** The Instabox key stays with the agent, which gives it only to the `instabox` CLI on this machine.
-
-## How a job runs there
-
-1. The agent makes a box tagged with the job (`towerline-job`), sends the files, and starts the script in the background.
-2. The script checks the commit out, installs Towerline, runs `towerline steps`, and ends its log with the result line, however it ended.
-3. The agent asks every 10 seconds whether it is done. When it is, the agent reads the log (`towerline logs`), brings the [files the job keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) (`towerline files`, since 0.28.0) and deletes the box.
-
-Canceling the job stops the script, which says how it ended. A box that is gone, or a script that stopped without saying so, ends the job `lost`.
-
-## Tools
-
-Since 0.30.0, a setup step (`actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv`, `dtolnay/rust-toolchain`, `actions-rust-lang/setup-rust-toolchain`) installs the version it asks for when the box doesn't have it, as on GitHub:
-
-```text
-towerline: step 2 of 5, actions/setup-node@v7: installs node 24: 22.23.5 is here
-towerline: step 2 of 5, actions/setup-node@v7: installed node 24.24.0, in 6 s
+```sh
+towerline run --on instabox --job ci/check
 ```
 
-- **With no version, a step takes it from the file its action reads by itself**: `.python-version` for Python, `package.json` for pnpm, `.ruby-version` or `.tool-versions` for Ruby, `uv.toml` or `pyproject.toml` for uv.
-- **`lts/*`, `latest`, `stable`, or no version anywhere** takes the box's own when it has one, and the newest otherwise. A nightly or beta isn't taken for `stable`, nor a version that an earlier step of the job asked for.
-- **A version that can't be installed fails the step**, which says why. One with no build ready for Linux on x86-64 does too: nothing is built from its source.
-- **[mise](https://mise.jdx.dev) installs them**, at a version Towerline fixes and checks. Your project's own `mise.toml` isn't read, and its `.tool-versions` only for Ruby, or for a step that names it (`node-version-file: .tool-versions`). [docs/plan/boxes.md › The tools of a box](https://github.com/thiagodmont/towerline/blob/main/docs/plan/boxes.md#the-tools-of-a-box-tow-72) says where each tool comes from and how it is checked.
-- **To keep the box's own**, leave the step out there: `on: { instabox: { skip: [<the step's id or name>] } }` in [towerline.yml](/docs/reference/towerline-yml).
+Its log comes when the job ends, and starts like this:
 
-Before 0.30.0, a setup step used what the box had, and its log said when that wasn't the version asked for.
+```text
+towerline: it runs on `instabox`; its log comes here when it ends
+towerline: on Instabox, Linux x86_64, commit 1750f951fbea870a5a7d08d534ba5f09cf76fd0b
+towerline: ci/check: runs here, on Linux (runs-on: ubuntu-latest)
+towerline: step 1 of 5, actions/checkout@v7: skipped: the job runs in this folder, at this commit
+```
 
-## Boxes are always cleaned up
+### Use it every time
 
-- **The agent deletes a job's box** when the job ends, when the agent stops while it runs, and when it starts again after a crash. A start that fails deletes what it made.
-- **Only a box tagged with that job is ever deleted.** A box you made by hand is left as it is.
-- **The box's watchdog**: when no agent has asked after the job for 10 minutes, it stops the steps and powers the box off, so only its disk waits. A box the agent later finds stopped ends its job `lost` and is deleted.
-- **A delete time**: every box is deleted 130 minutes after it was made, whatever happens.
-- **A cancel that isn't obeyed**: a box that still runs its job 5 minutes after you canceled it is deleted, and the job is canceled (since 0.30.0).
+List `instabox` in the job's targets. The job goes to the first place with room:
 
-## Limits
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/check:
+    targets: [local, instabox] # your machines first, a box when they're full
 
-- **A run lasts at most 120 minutes**, as on GitHub's machines. The watchdog stops it then, and it fails.
-- **A log is 50 MB at most** (since 0.30.0). A longer one keeps its end, which says how the job ended, and its first line says so. A box that sends more all the same, or takes over 5 minutes to send it, is stopped: the job fails, and its log says why.
-- **As many boxes at once as your plan runs**: `maxMachines` in `instabox usage`, read as the target is checked. Instabox's Free plan runs one. Until the plan is known, one. A project's `max_jobs` can lower this, never raise it.
-- **A box you made by hand takes one of them.** When Instabox [has no room](/docs/targets#when-a-target-cant-take-a-job) for a job, or too many boxes started lately, the job goes to its next target, or waits until there is room (since 0.30.0; before, it failed).
-- **Linux only** (Debian on x86-64). A job whose `runs-on` names macOS never goes there.
-- **Only a pushed commit runs there**: no commit, a dirty working tree, or no repository is refused. A run in the foreground needs its commit pushed already; a `--detach` run waits up to 10 minutes for it.
+targets:
+  instabox: { max_jobs: 3 } # optional: at most 3 of this project's jobs there at once
+```
 
-## When it can't run jobs
+Teammates without Instabox aren't affected: their machines skip it.
 
-`towerline agent status`, `towerline jobs` and a run's warning say why, in the same words:
+## Limits and cost
+
+| What | On Instabox |
+| --- | --- |
+| **Jobs at once** | What your plan allows: 1 on the free plan, 100 on Pro. A box you made by hand takes one of them. `max_jobs` can lower it. |
+| **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
+| **Cost** | Nothing on the free plan. Pro is $20 a month, which includes $20 of use: $0.004 an hour for each vCPU, and $0.00225 for each GiB of memory. |
+| **System** | Linux on x64 (Debian). A `macos-*` job never goes there. |
+| **Tools** | [The versions your setup steps ask for](/docs/targets/cloud-jobs#the-tools-a-job-gets), since 0.30.0. Before, the box's own. |
+| **New boxes** | Instabox limits how many start per minute, hour and day (3, 50 and 100 on the free plan). A job past that, or with no room, goes to its next target, or [waits](/docs/targets#when-a-target-cant-take-a-job) (since 0.30.0; before, it failed). |
+
+Prices and plans are Instabox's own, as read on 26 December 2026.
+
+## When it fails
+
+`towerline agent status` and the run itself say why, in the same words:
 
 | Message                                                                                              | What to do                                             |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -138,9 +113,31 @@ Before 0.30.0, a setup step used what the box had, and its log said when that wa
 | `` it isn't signed in: set `CI_INSTABOX_KEY` to its API key where the agent starts, or run `instabox login` `` | Sign in, or give the agent a key                       |
 | `` Instabox refused the key in `CI_INSTABOX_KEY`: it is mistyped, revoked or expired ``               | Make a new key                                         |
 | `Instabox couldn't be asked: …`                                                                      | What the CLI said; the agent asks again every 5 minutes |
+| `its commit isn't pushed yet`                                                                        | Push it, then run the job again. A run with `--detach` waits up to 10 minutes for it |
+
+The agent looks again every 5 minutes. After you add or change a key, run `towerline agent restart`.
+
+## How it works
+
+You don't need this to use Instabox. [How a cloud job works](/docs/targets/cloud-jobs) says what leaves your machine, and how a box is always cleaned up. This is Instabox's own part:
+
+<Accordions>
+<Accordion title="What it asks Instabox">
+
+How many jobs run at once is `maxMachines` in `instabox usage`, read as the target is checked. Until the plan is known, one.
+
+While a job runs, the agent asks its box every 10 seconds whether it is done. The box's script stops the steps after 120 minutes, and powers the box off when no agent has asked for 10.
+
+</Accordion>
+<Accordion title="Where its key goes">
+
+The agent gives `CI_INSTABOX_KEY` to the `instabox` CLI on this machine, in the CLI's own variable (`INSTABOX_API_KEY`). It never goes to a box or to a job. Without a key, the agent uses your own `instabox login`.
+
+</Accordion>
+</Accordions>
 
 ## Read more
 
-- [Targets and routing](/docs/targets)
-- [Keys on a machine without a browser](/docs/targets/keys)
-- [docs/plan/boxes.md › Instabox's boxes](https://github.com/thiagodmont/towerline/blob/main/docs/plan/boxes.md#instaboxs-boxes-instabox-tow-27)
+- [Choose where your jobs run](/docs/targets/choose)
+- [Targets and routing](/docs/targets): how the queue picks a place.
+- [The plan › Instabox's boxes](https://github.com/thiagodmont/towerline/blob/main/docs/plan/boxes.md#instaboxs-boxes-instabox-tow-27)

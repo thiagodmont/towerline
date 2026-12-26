@@ -94,7 +94,7 @@ Actions are never run here. Each known action is either skipped or uses a tool y
 | `actions/cache` (and `/restore`, `/save`), `Swatinem/rust-cache` | Skipped: nothing is cached between runs here. |
 | `actions/upload-artifact` | [Keeps its files](#keep-a-jobs-files) on your machine (since 0.28.0; skipped before). |
 | `actions/download-artifact` | Skipped: Towerline passes no files from one job to another. |
-| `actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv` | Uses the installed `node`, `pnpm`, `python3`, `go`, `java`, `bun`, `deno`, `ruby` or `uv`, and says when its version isn't the one asked for. On an [Instabox](/docs/targets/instabox#tools) or [Boat](/docs/targets/boat#tools) box, installs that version (since 0.30.0). |
+| `actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv` | Uses the installed `node`, `pnpm`, `python3`, `go`, `java`, `bun`, `deno`, `ruby` or `uv`, and says when its version isn't the one asked for. On an Instabox or Boat box, [installs that version](/docs/targets/cloud-jobs#the-tools-a-job-gets) (since 0.30.0). |
 | `dtolnay/rust-toolchain`, `actions-rust-lang/setup-rust-toolchain` | The same, with `cargo`. |
 
 Map an action of your own in `.towerline/towerline.yml`:
