@@ -5,6 +5,8 @@ process.env.TOWERLINE_TARGETS = "";
 
 // Git itself, with nobody's settings: a wrapper or a hook of whoever runs the tests may write into the repositories they
 // make, even once a commit is done. One that did so (git-ai) had a test's `rm -rf` of a repository fail now and then.
+// Bun starts a program with the environment this one was started with: a test that starts git gives it `process.env`.
 const { stdout } = Bun.spawnSync(["git", "--exec-path"]);
 process.env.PATH = `${stdout.toString().trim()}:${process.env.PATH}`;
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";

@@ -706,7 +706,8 @@ describe("two machines", () => {
 
   const home = (name: string) => join(root, name);
   /** The environment a runner's agent has: only the first two names are a job's to see. */
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI_BOAT_KEY: "k3y", MY_SECRET: "s3cret" };
+  const { PATH, HOME, GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM } = process.env;
+  const env = { PATH, HOME, GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM, CI_BOAT_KEY: "k3y", MY_SECRET: "s3cret" };
   function machine(name: string, more: Partial<AgentOptions> = {}): Agent {
     const agent = startAgent({
       dir: home(name),
@@ -754,7 +755,7 @@ describe("two machines", () => {
     );
     const git = (...args: string[]) => {
       const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-      const { stdout, exitCode } = Bun.spawnSync(["git", ...who, ...args], { cwd: repo });
+      const { stdout, exitCode } = Bun.spawnSync(["git", ...who, ...args], { cwd: repo, env: process.env });
       if (exitCode !== 0) throw new Error(`git ${args.join(" ")}`);
       return stdout.toString().trim();
     };
@@ -875,8 +876,10 @@ describe("two machines", () => {
       "      - uses: actions/upload-artifact@v7\n        if: failure()\n        with: { path: report.html }\n";
     writeFileSync(file, `${readFileSync(file, "utf8")}${upload}`);
     const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-    Bun.spawnSync(["git", ...who, "commit", "-qam", "two"], { cwd: of.repo });
-    const commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: of.repo }).stdout.toString().trim();
+    Bun.spawnSync(["git", ...who, "commit", "-qam", "two"], { cwd: of.repo, env: process.env });
+    const commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: of.repo, env: process.env })
+      .stdout.toString()
+      .trim();
     const mac = await router();
     const phone = await runner();
     await connected(mac);
@@ -1048,7 +1051,7 @@ describe("two machines", () => {
     );
     const git = (...args: string[]) => {
       const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-      expect(Bun.spawnSync(["git", ...who, ...args], { cwd: of.repo }).exitCode).toBe(0);
+      expect(Bun.spawnSync(["git", ...who, ...args], { cwd: of.repo, env: process.env }).exitCode).toBe(0);
     };
     git("init", "-q", "--bare", join(root, "origin.git"));
     git("add", ".");
@@ -1158,7 +1161,7 @@ jobs:
     writeFileSync(join(of.repo, ".towerline", "towerline.yml"), settings);
     const git = (...args: string[]) => {
       const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-      expect(Bun.spawnSync(["git", ...who, ...args], { cwd: of.repo }).exitCode).toBe(0);
+      expect(Bun.spawnSync(["git", ...who, ...args], { cwd: of.repo, env: process.env }).exitCode).toBe(0);
     };
     git("init", "-q", "--bare", join(root, "origin.git"));
     git("add", ".");
@@ -1491,7 +1494,7 @@ jobs:
     expect(phone.queue.recent(5)).toHaveLength(1);
 
     // Named as its jobs were, or by the folder: allowed again, the one that waited goes there.
-    const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: of.repo });
+    const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: of.repo, env: process.env });
     git("remote", "add", "origin", of.repo);
     expect((await said(["machines", "limit", "phone", "."])).err).toContain(`✓ phone runs only repo (${of.repo})`);
     expect(await waits.ended).toMatchObject({ job: { state: "passed", remote: { id: "phone" } } });
