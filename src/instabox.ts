@@ -93,6 +93,7 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
     async plan() {
       const [usage, whoami] = await Promise.all([cli(["usage", "--json"]), cli(["whoami", "--json"])]);
       if (usage.code !== 0) throw failure("usage", usage);
+      if (whoami.code !== 0) throw failure("whoami", whoami);
       const { limits } = Object(parse(usage.out)) as { limits?: { maxMachines?: unknown } };
       const { org, plans } = Object(parse(whoami.out)) as { org?: { tier?: unknown }; plans?: unknown };
       // `usage` says how many boxes there may be, stopped ones too; the plans, how many may run. Neither says 0 for none.
