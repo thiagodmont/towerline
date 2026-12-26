@@ -5,7 +5,7 @@ import { type Value, valueOf } from "./expressions.ts";
 import { githubContext, type ProjectJob, runList, settingsSource, workflowSource } from "./jobs.ts";
 import { systemsOf } from "./model.ts";
 import { folder } from "./paths.ts";
-import { GITHUB, HERE, HERE_VAR, jobRouting } from "./routing.ts";
+import { GITHUB, HERE, HERE_VAR, jobRouting, OUTSIDE } from "./routing.ts";
 import { readSettings, type Settings } from "./settings.ts";
 import type { System } from "./system.ts";
 import {
@@ -63,8 +63,21 @@ export function fromOutside(event: unknown): { outside: boolean; who: string } |
 }
 
 /**
- * Plans a pull request's jobs: those whose targets have `github`, with nothing that keeps them from running, and all
- * they need too. Each runs on the machine of the systems its `runs-on` names (Linux when it names none).
+ * Why GitHub's machines don't run a job for this pull request, by its settings; nothing when they do. For an outside
+ * one, what `outside` says goes over its targets. For the repository's own (`pull_requests: all`), its targets alone
+ * say: its pushes run its jobs where those say too.
+ */
+function settingsWhy(job: ProjectJob, outside: boolean): string | undefined {
+  if (outside ? job.outside : job.targets.includes(GITHUB)) return undefined;
+  if (outside && job.outsideSaid) return `its settings leave outside pull requests out (\`${OUTSIDE}: false\`)`;
+  const listed = `its targets (${job.targets.join(", ")}) don't have \`github\``;
+  return outside ? `${listed}, and it doesn't say \`${OUTSIDE}: true\`` : listed;
+}
+
+/**
+ * Plans a pull request's jobs: those its settings let run there (`settingsWhy`), with nothing that keeps them from
+ * running, and all they need too. Each runs on the machine of the systems its `runs-on` names (Linux when it names
+ * none).
  */
 export async function planPull(root: string, sys: System, event: unknown): Promise<PullPlan | string> {
   const settings = readSettings(root);
@@ -96,11 +109,9 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
   const notRunning = (key: string, seen: ReadonlySet<string> = new Set()): string | undefined => {
     if (whyNot.has(key)) return whyNot.get(key);
     const job = byKey.get(key) as ProjectJob;
-    let why: string | undefined;
-    if (job.run !== undefined) why = "a one-command job runs only where its run is";
-    else if (!job.targets.includes(GITHUB)) why = `its targets (${job.targets.join(", ")}) don't have \`github\``;
-    else if (job.blockers.length > 0) why = job.blockers[0];
-    else {
+    let why = job.run === undefined ? settingsWhy(job, from.outside) : "a one-command job runs only where its run is";
+    if (why === undefined && job.blockers.length > 0) why = job.blockers[0];
+    if (why === undefined) {
       const group = key.slice(0, key.indexOf("/"));
       for (const id of job.needs) {
         const needed = `${group}/${id}`;

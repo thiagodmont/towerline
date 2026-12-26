@@ -42,6 +42,7 @@ import {
   queueTargets,
   roomNotes,
   routingProblems,
+  runsForOutside,
   TARGET_NAMES,
 } from "./routing.ts";
 import {
@@ -116,6 +117,10 @@ export interface ProjectJob {
   locks: string[];
   /** Those it needs on one of the queue's targets only, by target, when it has some. */
   locksOn?: Record<string, string[]>;
+  /** Whether GitHub's machines run it for an outside pull request, when the dispatcher is started for those. */
+  outside: boolean;
+  /** Its settings say so themselves (`outside:`), rather than its targets: not in `--json`. */
+  outsideSaid?: true;
   /** A one-command job's command, and what it may run on, when it says. */
   run?: string;
   runsOn?: string[];
@@ -177,13 +182,17 @@ export function settingsProblems(settings: Settings, workflows: readonly Workflo
   return routingProblems(settings.routing, known, broken).map((problem) => `${SETTINGS_FILE}: ${problem}`);
 }
 
-function placement(routing: JobRouting): Pick<ProjectJob, "targets" | "weight" | "locks" | "locksOn" | "container"> {
-  const { targets, weight, locks, locksOn, container } = routing;
+function placement(
+  routing: JobRouting,
+): Pick<ProjectJob, "targets" | "weight" | "locks" | "locksOn" | "outside" | "outsideSaid" | "container"> {
+  const { targets, weight, locks, locksOn, outside, container } = routing;
   return {
     targets,
     weight,
     locks,
     ...(locksOn === undefined ? {} : { locksOn }),
+    outside: runsForOutside(routing),
+    ...(outside === undefined ? {} : { outsideSaid: true as const }),
     ...(container === undefined ? {} : { container: container.image }),
   };
 }
@@ -350,7 +359,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const maxJobs = typeof settings === "string" ? {} : (settings.routing.maxJobs ?? {});
   if (json) {
     const listed = found.map((job) => {
-      const { uncontained: _, job: _job, ...said } = job;
+      const { uncontained: _, job: _job, outsideSaid: _said, ...said } = job;
       return { ...said, runsHere: runsHereNow(job, runsJobsHere(known)) };
     });
     io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
@@ -401,6 +410,9 @@ export function listJobs(found: readonly ProjectJob[], io: Io, here = true): voi
       ...locksSaid(job),
       ...(job.run === undefined ? [] : [`runs \`${job.run}\``]),
       ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
+      ...(job.outsideSaid === undefined
+        ? []
+        : [`outside pull requests: ${job.outside ? "on GitHub's machines" : "not run"}`]),
       ...job.notes,
     ];
     io.out(`${job.key.padEnd(width)}  ${said.join(" · ")}\n`);

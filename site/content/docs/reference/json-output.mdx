@@ -886,6 +886,7 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
 | `jobs[].run` | string | A one-command job's command. |
 | `jobs[].runsOn` | string[] | What a one-command job may run on (`runs-on`), when it says. Since 0.20.0. |
 | `jobs[].container` | string | The image of the container it runs in on your machine, when its settings ask for one. Since 0.25.0. |
+| `jobs[].outside` | boolean | Whether GitHub's machines run it for a pull request from a fork or a bot: its settings' `outside`, else whether `github` is one of its targets. Never for a `run:` job. Since 0.30.0. |
 | `jobs[].runsHere` | boolean | It has no blockers, `local` or `here` is among its targets, and its `runsOn` is this machine's (Linux, for a job in a container), if it has one. |
 | `sets`, `watch`, `maxJobs` | object | The settings' sets, watched branches (a branch or pattern, with its set or `false`) and `max_jobs`. |
 | `problems` | string[] | What is wrong in the settings or workflows (the command exits 1 when there are any). |
@@ -906,6 +907,7 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
       ],
       "weight": 1,
       "locks": [],
+      "outside": true,
       "runsHere": false
     },
     {
@@ -919,6 +921,7 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
       ],
       "weight": 1,
       "locks": [],
+      "outside": false,
       "run": "pnpm install --frozen-lockfile --silent && pnpm -s check",
       "runsHere": true
     },
@@ -933,6 +936,7 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
       ],
       "weight": 1,
       "locks": [],
+      "outside": false,
       "run": "[ \"$(uname -s)\" != Darwin ] || menubar/build.sh --check",
       "runsHere": true
     }

@@ -209,8 +209,33 @@ describe("towerline jobs", () => {
       targets: ["local"],
       weight: 1,
       locks: [],
+      outside: false,
       runsHere: true,
     });
+  });
+
+  it("says whether outside pull requests run a job on GitHub's machines, when its settings do", async () => {
+    workflow(
+      "on: push\njobs:\n  a: { runs-on: x, steps: [{ run: echo }] }\n  b: { runs-on: x, steps: [{ run: echo }] }\n",
+    );
+    const settings = join(repo, ".towerline", "towerline.yml");
+    const { sys } = machine();
+    const said = async (yaml: string) => {
+      writeFileSync(settings, yaml);
+      const { jobs } = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+      return { text: (await towerline(sys, "jobs")).out, json: jobs.map((j: { outside: boolean }) => j.outside) };
+    };
+    const some = await said(
+      'defaults: { outside: true }\njobs:\n  ci/b: { outside: false }\n  checks/lint: { run: "true" }\n',
+    );
+    expect(some.text).toContain("ci/a         runs here · outside pull requests: on GitHub's machines\n");
+    expect(some.text).toContain("ci/b         runs here · outside pull requests: not run\n");
+    expect(some.text).toContain("checks/lint  runs here · runs `true`\n");
+    expect(some.json).toEqual([true, false, false]);
+    // By its targets alone: in the JSON only, as the targets are said already.
+    const targets = await said("jobs:\n  ci/a: { targets: [local, github] }\n");
+    expect(targets.text).not.toContain("outside pull requests");
+    expect(targets.json).toEqual([true, false]);
   });
 
   it("says what is wrong, and when there are none", async () => {

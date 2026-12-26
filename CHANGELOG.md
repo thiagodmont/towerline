@@ -59,6 +59,12 @@ Each release's notes are its section here; the release workflow publishes them.
 - **`towerline config add targets boat` turns one cloud target on, and `config remove targets boat` turns it off**, with the
   others left as they are. `config set targets` takes the whole list still, so turning Boat on with it could turn GitHub
   off. `towerline agent status`, and the refusal of a job whose targets are all off here, say the new command.
+- **A project whose jobs stay on your own machines can have outside pull requests checked on GitHub's.** `outside: true`
+  in towerline.yml, for a job or under `defaults:`, runs it there for pull requests from forks and bots, whatever its
+  `targets`; your own pushes run where they did, and never go to GitHub for it. `outside: false` leaves a job out. Until
+  now only jobs with `github` in their targets ran, so such a project got no check at all, or had its own pushes spend
+  Actions minutes when its machines were full. `towerline jobs` says it (`outside` in `--json`). An older Towerline
+  refuses a towerline.yml that says it: upgrade every machine that reads it first.
 - **A job of a repository whose remote is a relative path (`../web.git`) runs on another machine or a box too.** Its commit
   couldn't be fetched there: the path was read from Towerline's own folder. It is kept as the whole path now, one given
   with `--repo` (as a hook gives it) too, so a machine limited to such a project (`towerline machines limit`) has to be

@@ -165,7 +165,7 @@ describe("a pull request's plan", () => {
     // Only its system's entries run on a machine.
     expect(plan.entries.linux?.["ci/win"]).toEqual(['[["os","ubuntu-latest"]]']);
     expect(plan.notRun).toEqual([
-      { job: "ci/local-only", why: "its targets (local) don't have `github`" },
+      { job: "ci/local-only", why: "its targets (local) don't have `github`, and it doesn't say `outside: true`" },
       { job: "ci/after-local", why: "it needs ci/local-only, which doesn't run here" },
       { job: "ci/win (its Windows entries)", why: "Towerline has no Windows build" },
       { job: "ci/windows-only (its Windows entries)", why: "Towerline has no Windows build" },
@@ -282,6 +282,36 @@ jobs:
     });
   });
 
+  it("runs what the settings say of outside pull requests, whatever the targets; the repository's own go by those", async () => {
+    const jobs = `jobs:
+  a: { runs-on: ubuntu-latest, steps: [{ run: echo }] }
+  b: { runs-on: ubuntu-latest, steps: [{ run: echo }] }
+  c: { runs-on: ubuntu-latest, needs: b, steps: [{ run: echo }] }
+  d: { runs-on: ubuntu-latest, steps: [{ run: echo }] }
+`;
+    const settings = `pull_requests: all
+defaults: { targets: [local], outside: true }
+jobs:
+  ci/b: { outside: false }
+  ci/d: { targets: [github, local], outside: false }
+  checks/lint: { run: "true" }
+`;
+    project(settings, `on: push\n${jobs}`);
+    const outside = await planPull(repo, machine(), fork);
+    if (typeof outside === "string") throw new Error(outside);
+    expect(outside.jobs).toEqual({ linux: ["ci/a"] });
+    expect(outside.notRun).toEqual([
+      { job: "ci/b", why: "its settings leave outside pull requests out (`outside: false`)" },
+      { job: "ci/c", why: "it needs ci/b, which doesn't run here" },
+      { job: "ci/d", why: "its settings leave outside pull requests out (`outside: false`)" },
+      { job: "checks/lint", why: "a one-command job runs only where its run is" },
+    ]);
+    const inside = await planPull(repo, machine(), own);
+    if (typeof inside === "string") throw new Error(inside);
+    expect(inside.jobs).toEqual({ linux: ["ci/d"] });
+    expect(inside.notRun[0]).toEqual({ job: "ci/a", why: "its targets (local) don't have `github`" });
+  });
+
   it("says what is wrong instead: its settings, its workflows, the event", async () => {
     project("dispatcher: ../x.yml\n");
     expect(await planPull(repo, machine(), fork)).toContain("`dispatcher` is a file's name in .github/workflows");
@@ -368,6 +398,23 @@ describe("towerline pull-request", () => {
         .map((j) => j.name)
         .sort(),
     ).toEqual(["ci/changes", "ci/test", "ci/win (ubuntu-latest)"]);
+  });
+
+  it("runs a job of the user's machines that says `outside`, with its settings for GitHub's; their own runs stay here", async () => {
+    project(
+      `defaults: { targets: [local], outside: true }
+jobs:
+  ci/test: { on: { github: { env: { WHERE: there } } } }
+`,
+    );
+    agent = startAgent({ dir: home });
+    const sys = machine({ platform: "linux" }, { GITHUB_EVENT_PATH: event(fork) });
+    expect((await towerline(sys, "pull-request", "run")).code).toBe(0);
+    expect(readFileSync(join(repo, "ran-test"), "utf8")).toBe("github unset yes there\n");
+    // A run of the project's own: `github` isn't one of its targets, wherever outside pull requests run it.
+    expect((await towerline(machine(), "run", "--job", "ci/test")).code).toBe(0);
+    expect(readFileSync(join(repo, "ran-test"), "utf8")).toBe("local unset yes \n");
+    expect([...new Set(agent.queue.list().flatMap((j) => j.targets))]).toEqual(["local"]);
   });
 
   it("runs nothing for the repository's own pull request, or on a system none of its jobs is for", async () => {

@@ -40,12 +40,14 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   `weight` (how much of a target it takes, 0 for a job of a moment: › Jobs that take no slot; `--weight` says it this once), `env` (over the workflow's, the job's and
   the step's: what this machine needs), `skip` (steps left out, by `id` or `name`: a step a job can't run here, such as
   an upload, without changing the workflow), `sudo` (its steps may run `sudo`, refused otherwise), `locks` (what it needs alone, as `--lock`
-  names it: the defaults', its own and the run's together), `container` (› In a container). `defaults:` gives `targets`, `weight`, `env`, `sudo` and
-  `locks` to every job.
+  names it: the defaults', its own and the run's together), `container` (› In a container), `outside` (whether GitHub's machines
+  run it for outside pull requests, whatever its targets: `docs/plan/github.md` › Pull requests). `defaults:` gives `targets`, `weight`, `env`,
+  `sudo`, `locks` and `outside` to every job.
 - **Per target** (decided 2026-12-16, TOW-10): what is said at a job's top level applies on every target it runs on.
   `on:`, a map of target names (each one of the job's targets; under `defaults:`, one of `defaults: targets`, which
   every job not given its own runs on, `local` when it says none, or one a job lists: a block for any other target is
-  an error, not a typo that silently applies nowhere; but for `local` and `here`, as `--on here` sends any job here), says what applies on one only: `env`, `skip` and `locks` there add to the top level's (its
+  an error, not a typo that silently applies nowhere; but for `local` and `here`, as `--on here` sends any job here, and for
+  `github` with `outside: true`), says what applies on one only: `env`, `skip` and `locks` there add to the top level's (its
   `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env`, `sudo` and `locks`. The settings are
   resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`: a run
   sets it to the target that gave it its slot, never one it inherited, and GitHub's dispatcher to `github`), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine
