@@ -3,6 +3,7 @@ import type { CodeHost, CommitStatus, Posted } from "../src/codehost.ts";
 import type { Job, JobRequest } from "../src/model.ts";
 import { GAVE_UP, Reporter, SUPERSEDED, statusOf } from "../src/report.ts";
 import { Store } from "../src/store.ts";
+import { until } from "./until.ts";
 
 const sha = "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7";
 const request: JobRequest = {
@@ -29,14 +30,6 @@ function host(answer: (status: CommitStatus) => Posted | Promise<Posted> = () =>
     },
   };
   return { posted, fake };
-}
-
-async function until(check: () => boolean, ms = 2000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw new Error("timed out");
-    await Bun.sleep(2);
-  }
 }
 
 let store: Store | undefined;
@@ -241,7 +234,7 @@ describe("the reporter", () => {
     await until(() => posted.length === 1);
     there = true;
     store.end(job.id, "passed", 0);
-    await until(() => store.reported(job.id)?.startsWith("success") === true, 1000);
+    await until(() => store.reported(job.id)?.startsWith("success") === true);
   });
 
   it("gives up on a job that ended without its commit at the code host, without canceling it", async () => {
@@ -270,6 +263,7 @@ describe("the reporter", () => {
     const { store, said } = reporting(fake);
     store.add({ ...request, repo: "https://example.com/web.git" });
     store.add({ ...request, repo: "https://example.com/web.git" });
+    await until(() => said.length > 0);
     await Bun.sleep(20);
     expect(posted).toEqual([]);
     expect(said).toEqual(["can't report jobs of `https://example.com/web.git`: Towerline doesn't know its code host"]);
@@ -379,12 +373,10 @@ describe("the reporter", () => {
 
   it("stops posting once closed, leaving the rest to the next start", async () => {
     const { posted, fake } = host(() => "no-commit");
-    const { store, reporter } = reporting(fake, { retryMs: 60_000 });
+    const { store, reporter } = reporting(fake, { retryMs: 3600_000 });
     const job = store.add(request);
     await until(() => posted.length === 1);
-    const started = Date.now();
     await reporter.close(10);
-    expect(Date.now() - started).toBeLessThan(1000);
     expect(store.reported(job.id)).toBeUndefined();
     store.start(job.id, "local");
     await Bun.sleep(10);

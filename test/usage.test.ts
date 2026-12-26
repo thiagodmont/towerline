@@ -15,6 +15,7 @@ import {
   Sampler,
   treeOf,
 } from "../src/usage.ts";
+import { until } from "./until.ts";
 
 const proc = (pid: number, ppid: number, cpuMs = 0, rssBytes = 0): Proc => ({ pid, ppid, cpuMs, rssBytes });
 
@@ -79,10 +80,8 @@ describe("reading processes", () => {
     const dir = mkdtempSync(join(tmpdir(), "tl-ps-"));
     try {
       const ps = join(dir, "ps");
-      writeFileSync(ps, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
-      const started = Date.now();
+      writeFileSync(ps, "#!/bin/sh\nexec sleep 300\n", { mode: 0o755 });
       expect(await readProcs("darwin", { ps: [ps], timeoutMs: 50 })).toEqual([]);
-      expect(Date.now() - started).toBeLessThan(5000);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -233,12 +232,10 @@ describe("a command's sampler", () => {
       },
     });
     s.start(5);
-    const end = Date.now() + 2000;
-    while (reads < 2 && Date.now() < end) await Bun.sleep(5);
+    await until(() => reads >= 2);
     s.stop(1);
     const seen = reads;
     await Bun.sleep(30);
-    expect(seen).toBeGreaterThanOrEqual(2);
     expect(reads).toBe(seen);
   });
 });
@@ -309,8 +306,7 @@ describe("the machine's load", () => {
       },
     });
     load.start(5);
-    const end = Date.now() + 2000;
-    while (reads < 3 && Date.now() < end) await Bun.sleep(5);
+    await until(() => reads >= 3);
     load.stop();
     const seen = reads;
     await Bun.sleep(30);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pipe } from "../src/pipe.ts";
@@ -47,17 +47,19 @@ describe("a command's pipe", () => {
   });
 
   it("finishes soon after its command, though a process it left holds it open, or writes on", async () => {
-    for (const left of ["sleep 5", "yes"]) {
-      const pipe = Pipe.open(dir);
-      const child = Bun.spawn(["sh", "-c", `echo a; ${left} & exit 0`], { stdio: ["ignore", pipe.writer, "ignore"] });
+    // Neither is waited for: the first would end in 5 minutes, the second never.
+    for (const left of ["sleep 300", "yes"]) {
+      const [pipe, pid] = [Pipe.open(dir), join(dir, "left")];
+      const child = Bun.spawn(["sh", "-c", `echo a; ${left} & echo $! > '${pid}'`], {
+        stdio: ["ignore", pipe.writer, "ignore"],
+      });
       pipe.closeWriter();
       await child.exited;
-      const started = Date.now();
       pipe.finish(200);
       let read = 0;
       for await (const bytes of pipe.read()) read += bytes.length;
       expect(read).toBeGreaterThan(0);
-      expect(Date.now() - started).toBeLessThan(3000);
+      process.kill(Number(readFileSync(pid, "utf8")));
       pipe.close();
     }
   });

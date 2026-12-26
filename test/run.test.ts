@@ -35,6 +35,7 @@ import {
 } from "../src/run.ts";
 import { shellWord } from "../src/signals.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
+import { until } from "./until.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 
@@ -110,14 +111,6 @@ async function holdSlot(locks?: string[]) {
       }),
     hangUp: () => abort.abort(),
   };
-}
-
-async function until(check: () => boolean, ms = 5000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw new Error("timed out");
-    await Bun.sleep(5);
-  }
 }
 
 describe("towerline run's arguments", () => {
@@ -422,7 +415,7 @@ describe("towerline run", () => {
         "--",
         "sh",
         "-c",
-        `touch ${join(dir, "slow")}; exec sleep 5`,
+        `touch ${join(dir, "slow")}; exec sleep 300`,
       ],
       { out: (t) => (running.out += t), err: (t) => (running.err += t) },
       sys,
@@ -576,7 +569,7 @@ describe("towerline run", () => {
     const { sys } = machine();
     // The shell starts a sleep and waits on it: canceling must stop the sleep too, not leave it running.
     const pidFile = join(dir, "sleep.pid");
-    const run = towerline(sys, "--", "sh", "-c", `sleep 30 & echo $! > ${pidFile}; wait`);
+    const run = towerline(sys, "--", "sh", "-c", `sleep 300 & echo $! > ${pidFile}; wait`);
     await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
     const sleep = Number(readFileSync(pidFile, "utf8"));
     pids.push(sleep);
@@ -605,11 +598,34 @@ describe("towerline run", () => {
     await started("quick");
     signal("SIGINT");
     expect((await quick).code).toBe(0);
-    const slow = towerline(sys, "--", "sh", "-c", `touch ${join(dir, "slow")}; exec sleep 5`);
+    const slow = towerline(sys, "--", "sh", "-c", `touch ${join(dir, "slow")}; exec sleep 300`);
     await started("slow");
     signal("SIGTERM");
     expect((await slow).code).toBe(128 + 15);
     expect(agent.queue.list()[1]).toMatchObject({ state: "failed", exitCode: null });
+  });
+
+  it("hears stop signals from before its command starts: one may come as it does", async () => {
+    agent = startAgent({ dir });
+    let hears = 0;
+    const heardBy: number[] = [];
+    const real = realSystem();
+    const { sys } = machine({
+      onSignal: () => {
+        hears++;
+        return () => hears--;
+      },
+      spawn: (...args) => {
+        heardBy.push(hears);
+        if (args[0][0] === "false") throw new Error("permission denied");
+        return real.spawn(...args);
+      },
+    });
+    expect((await towerline(sys, "--", "true")).code).toBe(0);
+    // Nor does it go on hearing them for a command that couldn't start.
+    expect((await towerline(sys, "--", "false")).code).toBe(RUN_EXIT.cannotRun);
+    expect(heardBy).toEqual([1, 1]);
+    expect(hears).toBe(0);
   });
 
   it("refuses a command that isn't there, or arguments that aren't right, before queueing anything", async () => {
@@ -686,66 +702,58 @@ describe("towerline run", () => {
     expect(agent.queue.list()[0]).toMatchObject({ state: "failed", exitCode: RUN_EXIT.cannotRun });
   });
 
-  it(
-    "asks the next agent once when the one it waited on goes away",
-    async () => {
-      agent = startAgent({ dir });
-      await holdSlot();
-      const { sys } = machine();
+  it("asks the next agent once when the one it waited on goes away", async () => {
+    agent = startAgent({ dir });
+    await holdSlot();
+    const { sys } = machine();
+    const said = { out: "", err: "" };
+    const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+    await until(() => said.err.includes("waiting"));
+    await agent.stop();
+    agent = undefined;
+    // Its stream ends: it starts an agent of its own (a real one) and gets the slot there.
+    expect(await running).toBe(0);
+    expect(said.err).toContain("the agent went away (its stream ended): asking again");
+    const info = await new AgentClient(paths(dir).socket).info();
+    pids.push(info?.pid as number);
+  });
+
+  it("waits for an agent that is there but doesn't answer once it had its place, and gives up on it before", async () => {
+    const mute = (at: string) => Bun.serve({ unix: paths(at).socket, fetch: () => new Promise<Response>(() => {}) });
+    const start = (at: string) => {
       const said = { out: "", err: "" };
-      const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
-      await until(() => said.err.includes("waiting"));
-      await agent.stop();
-      agent = undefined;
-      // Its stream ends: it starts an agent of its own (a real one) and gets the slot there.
-      expect(await running).toBe(0);
-      expect(said.err).toContain("the agent went away (its stream ended): asking again");
-      const info = await new AgentClient(paths(dir).socket).info();
-      pids.push(info?.pid as number);
-    },
-    { timeout: 15_000 },
-  );
+      const { sys } = machine();
+      const env = { ...sys.env, TOWERLINE_HOME: at };
+      const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+      return { said, running: cli(["run", "--", "true"], io, { ...sys, env }) };
+    };
+    // One that comes while it doesn't answer: a hook would be held.
+    const other = join(dir, "other");
+    mkdirSync(other, { mode: 0o700 });
+    const never = mute(other);
+    const fresh = start(other);
 
-  it(
-    "waits for an agent that is there but doesn't answer once it had its place, and gives up on it before",
-    async () => {
-      const mute = (at: string) => Bun.serve({ unix: paths(at).socket, fetch: () => new Promise<Response>(() => {}) });
-      const start = (at: string) => {
-        const said = { out: "", err: "" };
-        const { sys } = machine();
-        const env = { ...sys.env, TOWERLINE_HOME: at };
-        const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
-        return { said, running: cli(["run", "--", "true"], io, { ...sys, env }) };
-      };
-      // One that comes while it doesn't answer: a hook would be held.
-      const other = join(dir, "other");
-      mkdirSync(other, { mode: 0o700 });
-      const never = mute(other);
-      const fresh = start(other);
-
-      agent = startAgent({ dir });
-      await holdSlot();
-      const had = start(dir);
-      await until(() => had.said.err.includes("waiting"));
-      await agent.stop();
-      agent = undefined;
-      const silent = mute(dir);
-      await until(() => had.said.err.includes("is there but doesn't answer"), 10_000);
-      expect(had.said.err).toContain(`see \`${paths(dir).log}\`: waiting for it`);
-      expect(await fresh.running).toBe(RUN_EXIT.failed);
-      expect(fresh.said.err).toContain("no slot: the agent went away (the agent is there but doesn't answer");
-      expect(fresh.said.err).not.toContain("waiting for it");
-      never.stop(true);
-      // Longer than the two tries it had before: still waiting. Then an agent answers, and it runs there.
-      expect(had.said.err).not.toContain("no slot");
-      silent.stop(true);
-      rmSync(paths(dir).socket, { force: true });
-      agent = startAgent({ dir });
-      expect(await had.running).toBe(0);
-      expect(agent.queue.list().map((job) => [job.name, job.state])).toContainEqual(["true", "passed"]);
-    },
-    { timeout: 30_000 },
-  );
+    agent = startAgent({ dir });
+    await holdSlot();
+    const had = start(dir);
+    await until(() => had.said.err.includes("waiting"));
+    await agent.stop();
+    agent = undefined;
+    const silent = mute(dir);
+    await until(() => had.said.err.includes("is there but doesn't answer"));
+    expect(had.said.err).toContain(`see \`${paths(dir).log}\`: waiting for it`);
+    expect(await fresh.running).toBe(RUN_EXIT.failed);
+    expect(fresh.said.err).toContain("no slot: the agent went away (the agent is there but doesn't answer");
+    expect(fresh.said.err).not.toContain("waiting for it");
+    never.stop(true);
+    // Longer than the two tries it had before: still waiting. Then an agent answers, and it runs there.
+    expect(had.said.err).not.toContain("no slot");
+    silent.stop(true);
+    rmSync(paths(dir).socket, { force: true });
+    agent = startAgent({ dir });
+    expect(await had.running).toBe(0);
+    expect(agent.queue.list().map((job) => [job.name, job.state])).toContainEqual(["true", "passed"]);
+  });
 
   it("says why macOS refuses a job its project's folder once an upgrade deleted the version it was started with", () => {
     const said = "fatal: Unable to read current working directory: Operation not permitted";
@@ -758,31 +766,27 @@ describe("towerline run", () => {
     expect(refusedText(said, "linux", () => true)).toBe(said);
   });
 
-  it(
-    "waits for the next agent while the one there is leaving, then runs there",
-    async () => {
-      const leaving = startAgent({ dir, checkMs: 5 });
-      agent = leaving;
-      void leaving.left.then(async () => {
-        await leaving.stop();
-        agent = undefined;
-      });
-      const held = await holdSlot();
-      await new AgentClient(paths(dir).socket).request("POST", "/v1/agent/stop", { restart: true });
-      const { sys } = machine();
-      const said = { out: "", err: "" };
-      const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
-      await until(() => said.err.includes("the agent is restarting: waiting for the next one"));
-      await held.release();
-      // The one there leaves once its job ended; the run starts the next (a real one), and runs there.
-      expect(await running).toBe(0);
-      expect(said.err.match(/restarting/g)).toHaveLength(1);
-      const info = await new AgentClient(paths(dir).socket).info();
-      expect(info?.pid).not.toBe(process.pid);
-      pids.push(info?.pid as number);
-    },
-    { timeout: 15_000 },
-  );
+  it("waits for the next agent while the one there is leaving, then runs there", async () => {
+    const leaving = startAgent({ dir, checkMs: 5 });
+    agent = leaving;
+    void leaving.left.then(async () => {
+      await leaving.stop();
+      agent = undefined;
+    });
+    const held = await holdSlot();
+    await new AgentClient(paths(dir).socket).request("POST", "/v1/agent/stop", { restart: true });
+    const { sys } = machine();
+    const said = { out: "", err: "" };
+    const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+    await until(() => said.err.includes("the agent is restarting: waiting for the next one"));
+    await held.release();
+    // The one there leaves once its job ended; the run starts the next (a real one), and runs there.
+    expect(await running).toBe(0);
+    expect(said.err.match(/restarting/g)).toHaveLength(1);
+    const info = await new AgentClient(paths(dir).socket).info();
+    expect(info?.pid).not.toBe(process.pid);
+    pids.push(info?.pid as number);
+  });
 
   it("leaves when it is asked to stop while it waits for the next agent", async () => {
     agent = startAgent({ dir });
@@ -836,20 +840,17 @@ describe("towerline run", () => {
     }
   });
 
-  it(
-    "leaves when it is asked to stop while the agent starts, even when that fails",
-    async () => {
-      // A program that starts, but never serves: the run waits for it, then gives up.
-      const { sys, signal } = machine({ self: ["/usr/bin/true"] });
-      const said = { out: "", err: "" };
-      const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
-      await Bun.sleep(200);
-      signal("SIGINT");
-      expect(await running).toBe(130);
-      expect(said.err).not.toContain("asking again");
-    },
-    { timeout: 15_000 },
-  );
+  it("leaves when it is asked to stop while the agent starts, even when that fails", async () => {
+    // A program that starts, but never serves: the run waits for it, then gives up.
+    const { sys, signal } = machine({ self: ["/usr/bin/true"] });
+    const said = { out: "", err: "" };
+    const running = cli(["run", "--", "true"], { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+    // Its log is opened as it starts.
+    await until(() => existsSync(paths(dir).log));
+    signal("SIGINT");
+    expect(await running).toBe(130);
+    expect(said.err).toBe("towerline run: left the queue\n");
+  });
 
   it("fails, saying so, when no agent can be had", async () => {
     const { sys } = machine({ self: [join(dir, "missing")] });
@@ -938,7 +939,7 @@ describe("towerline run --log", () => {
     expect((await towerline(sys, "--log", "--", "sh", "-c", `head -c ${size} /dev/zero`)).code).toBe(0);
     expect(passed).toBe(size);
     expect(statSync(agent.queue.list()[0]?.log as string).size).toBe(size);
-  }, 15_000);
+  });
 
   it("ends a canceled job soon, though no one reads what is left of its output", async () => {
     agent = startAgent({ dir });
@@ -949,12 +950,11 @@ describe("towerline run --log", () => {
     });
     const running = towerline(sys, "--log", "--", "yes");
     await until(() => agent?.queue.list()[0]?.state === "running");
-    const started = Date.now();
+    // Waited for, it would never end: what is left is never read.
     await agent.queue.cancel(agent.queue.list()[0]?.id as string);
     expect((await running).code).toBe(143);
-    expect(Date.now() - started).toBeLessThan(4500);
     expect(agent.queue.list()[0]?.state).toBe("canceled");
-  }, 15_000);
+  });
 
   it("serves without logs when its logs folder can't be used, and says so", async () => {
     writeFileSync(paths(dir).logs, "not a folder");
@@ -1106,7 +1106,7 @@ describe("towerline run --detach", () => {
     await until(() => {
       job = agent?.queue.get(id);
       return job !== undefined && job.state !== "queued" && job.state !== "running";
-    }, 15_000);
+    });
     return job as Job;
   }
 
@@ -1219,7 +1219,7 @@ describe("towerline run --detach", () => {
       "--",
       "sh",
       "-c",
-      `touch ${join(dir, "go")}; exec sleep 5`,
+      `touch ${join(dir, "go")}; exec sleep 300`,
     );
     await until(() => existsSync(join(dir, "go")));
     const running = agent.queue.list().find((j) => j.state === "running") as Job;
@@ -1394,58 +1394,47 @@ describe("towerline run, as a process", () => {
     if (info !== undefined) pids.push(info.pid);
   });
 
-  it(
-    "passes its input and output through, untouched, and exits with the command's code",
-    async () => {
-      const proc = spawnRun(["--", "sh", "-c", "cat; echo err >&2; exit 7"], "refs from git\n");
-      expect(await new Response(proc.stdout).text()).toBe("refs from git\n");
-      expect(await new Response(proc.stderr).text()).toBe("err\n");
-      expect(await proc.exited).toBe(7);
-    },
-    { timeout: 15_000 },
-  );
+  it("passes its input and output through, untouched, and exits with the command's code", async () => {
+    const proc = spawnRun(["--", "sh", "-c", "cat; echo err >&2; exit 7"], "refs from git\n");
+    expect(await new Response(proc.stdout).text()).toBe("refs from git\n");
+    expect(await new Response(proc.stderr).text()).toBe("err\n");
+    expect(await proc.exited).toBe(7);
+  });
 
-  it(
-    "with --log, keeps the output as it passes it on, and doesn't wait long for a process the command left running",
-    async () => {
-      const started = Date.now();
-      const proc = spawnRun([
-        "--log",
-        "--",
-        "sh",
-        "-c",
-        "echo out > /dev/stdout; echo err > /dev/stderr; (sleep 20; echo late) & exit 6",
-      ]);
-      expect(await new Response(proc.stdout).text()).toBe("out\n");
-      expect(await new Response(proc.stderr).text()).toBe("err\n");
-      expect(await proc.exited).toBe(6);
-      expect(Date.now() - started).toBeLessThan(15_000);
-      const [log] = readdirSync(paths(dir).logs);
-      expect(
-        readFileSync(join(paths(dir).logs, log as string), "utf8")
-          .split("\n")
-          .sort(),
-      ).toEqual(["", "err", "out"]);
-    },
-    { timeout: 30_000 },
-  );
+  it("with --log, keeps the output as it passes it on, and doesn't wait long for a process the command left running", async () => {
+    const left = join(dir, "left");
+    const proc = spawnRun([
+      "--log",
+      "--",
+      "sh",
+      "-c",
+      `echo out > /dev/stdout; echo err > /dev/stderr; sleep 300 & echo $! > ${left}; exit 6`,
+    ]);
+    expect(await new Response(proc.stdout).text()).toBe("out\n");
+    expect(await new Response(proc.stderr).text()).toBe("err\n");
+    expect(await proc.exited).toBe(6);
+    // It still runs, and holds the output open.
+    process.kill(Number(readFileSync(left, "utf8")));
+    const [log] = readdirSync(paths(dir).logs);
+    expect(
+      readFileSync(join(paths(dir).logs, log as string), "utf8")
+        .split("\n")
+        .sort(),
+    ).toEqual(["", "err", "out"]);
+  });
 
-  it(
-    "waits for its command when it gets SIGINT alone, and passes SIGTERM on",
-    async () => {
-      // Each command says it runs by making a file: the signal is sent while it runs, not before.
-      const started = (name: string) => until(() => existsSync(join(dir, name)), 10_000);
-      const done = join(dir, "done");
-      const quiet = spawnRun(["--", "sh", "-c", `touch ${join(dir, "quiet")}; sleep 0.5; touch ${done}`]);
-      await started("quiet");
-      quiet.kill("SIGINT");
-      expect(await quiet.exited).toBe(0);
-      expect(existsSync(done)).toBe(true);
-      const term = spawnRun(["--", "sh", "-c", `touch ${join(dir, "term")}; exec sleep 5`]);
-      await started("term");
-      term.kill("SIGTERM");
-      expect(await term.exited).toBe(143);
-    },
-    { timeout: 15_000 },
-  );
+  it("waits for its command when it gets SIGINT alone, and passes SIGTERM on", async () => {
+    // Each command says it runs by making a file: the signal is sent while it runs, not before.
+    const started = (name: string) => until(() => existsSync(join(dir, name)));
+    const done = join(dir, "done");
+    const quiet = spawnRun(["--", "sh", "-c", `touch ${join(dir, "quiet")}; sleep 0.5; touch ${done}`]);
+    await started("quiet");
+    quiet.kill("SIGINT");
+    expect(await quiet.exited).toBe(0);
+    expect(existsSync(done)).toBe(true);
+    const term = spawnRun(["--", "sh", "-c", `touch ${join(dir, "term")}; exec sleep 300`]);
+    await started("term");
+    term.kill("SIGTERM");
+    expect(await term.exited).toBe(143);
+  });
 });

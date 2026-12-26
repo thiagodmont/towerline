@@ -26,8 +26,8 @@ menubar/build.sh --check  # macOS: build the menu bar helper and check it draws 
 ```
 
 The code is TypeScript on Bun, with strict types, [Biome](https://biomejs.dev) for lint and format (`pnpm format`
-fixes most of it), and `bun test` with at least 95% coverage. The menu bar helper in `menubar/` is Swift and only
-draws what `towerline ls --json` says.
+fixes most of it), and tests with at least 95% coverage of each file (`pnpm test`, or one file:
+`pnpm test test/run.test.ts`). The menu bar helper in `menubar/` is Swift and only draws what `towerline ls --json` says.
 
 ## Conventions
 
@@ -35,6 +35,9 @@ draws what `towerline ls --json` says.
 - `--json` output is stable once released: fields are only added within a `schema`. The samples in `docs/samples`
   are checked by the tests; when the output changes on purpose, update them and `menubar/test/describe.txt`.
 - Messages say what happened and what to do about it, in plain words.
+- A test waits for what it needs, an event or a state, with `until` (`test/until.ts`), never for a time by which it should
+  be there: the tests run on busy and slow machines too. One time limit, in `package.json`, ends a test that hangs. A test
+  that needs longer says why, and one that checks that something _isn't_ waited for makes it last far longer than the test.
 - A user-visible change gets a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
 
 ## The website and docs

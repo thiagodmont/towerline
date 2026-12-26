@@ -836,7 +836,7 @@ async function submit(
   // A connection that fails, with an agent answering: tried a few times (it was leaving), then it's what happened.
   for (let failed = 0; ; ) {
     try {
-      await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+      await ensureAgent(dir, { self: sys.self, start: starter(sys), signal });
     } catch (error) {
       // Asked to stop meanwhile: that, not a failure to try again.
       if (signal.aborted) return undefined;
@@ -1328,14 +1328,20 @@ async function runChild(
   const pipes = capture === undefined ? new Map<Output, Pipe>() : pipesFor(capture, sys);
   const unique = [...new Set(pipes.values())];
   let child: ReturnType<System["spawn"]>;
+  // Asked to stop: what is left of its output is waited for DRAIN_MS at most, however slowly it is read.
+  let stopping = false;
+  const outputs = Object.fromEntries([...pipes].map(([output, pipe]) => [output, pipe.writer]));
+  // Heard from before it starts: on a busy machine the command may run for a while before the next line here does, and a
+  // signal no one hears ends this process at once, its job with it. So they are heard right before: a Ctrl-C that comes
+  // between the two never reached the command, which can't be told once it is heard, and the next one does.
+  const off = sys.onSignal((signal) => {
+    stopping = true;
+    if (signal !== "SIGINT") child.kill(signal);
+  });
   try {
-    child = sys.spawn(
-      command,
-      env,
-      sys.cwd,
-      Object.fromEntries([...pipes].map(([output, pipe]) => [output, pipe.writer])),
-    );
+    child = sys.spawn(command, env, sys.cwd, outputs);
   } catch (error) {
+    off();
     for (const pipe of unique) pipe.close();
     log?.note(`couldn't start \`${command[0]}\`: ${(error as Error).message}`);
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
@@ -1346,18 +1352,12 @@ async function runChild(
   const sampler = measure ? new Sampler(child.pid, { read: () => sys.processes(), cores: sys.cores }) : undefined;
   sampler?.start();
   // Set before the stream is read again: a cancel that came while it was being started is read after this.
-  // Asked to stop: what is left of its output is waited for DRAIN_MS at most, however slowly it is read.
-  let stopping = false;
   cancel.stop = () => {
     stopping = true;
     child.kill("SIGTERM");
   };
   // Asked before it started (while its checkout was made ready): stopped now.
   if (cancel.asked) cancel.stop();
-  const off = sys.onSignal((signal) => {
-    stopping = true;
-    if (signal !== "SIGINT") child.kill(signal);
-  });
   // The command has its own ends now: the pipes end when its are closed.
   for (const pipe of unique) pipe.closeWriter();
   const passing = unique.map((pipe) =>

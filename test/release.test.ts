@@ -80,7 +80,7 @@ describe("a binary", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 60_000);
+  });
 });
 
 describe("on npm", () => {

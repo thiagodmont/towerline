@@ -179,7 +179,8 @@ describe("a job's files", () => {
     expect(await made.add("a", many)).toMatchObject({ took: { files: MOST_FILES }, left: { files: 2 } });
     await made.close();
     expect(await keep()).toMatchObject({ files: MOST_FILES, left: 2 });
-  });
+    // It makes 5,000 files, one by one: a second, or over a minute on a Mac whose disk is busy.
+  }, 300_000);
 
   it("stop being packed when their time is up, and those that were there stay", async () => {
     const made = await Pack.create(pack);

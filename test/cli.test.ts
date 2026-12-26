@@ -11,6 +11,7 @@ import { Store } from "../src/store.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 import { fakeLaunchd, holdJob } from "./fixtures/launchd.ts";
+import { until } from "./until.ts";
 
 async function call(...args: string[]) {
   let out = "";
@@ -103,7 +104,7 @@ describe("towerline agent", () => {
       err,
     }));
     const said = async (text: string) => {
-      for (let i = 0; i < 2000 && !err.includes(text); i++) await Bun.sleep(5);
+      await until(() => err.includes(text)).catch(() => {});
     };
     return { ended, said };
   }
@@ -116,7 +117,7 @@ describe("towerline agent", () => {
     const { sys, stop } = machine();
     const serving = agentCall(sys);
     const client = new AgentClient(paths(dir).socket);
-    for (let i = 0; i < 200 && (await client.info()) === undefined; i++) await Bun.sleep(5);
+    await until(async () => (await client.info()) !== undefined);
     expect((await client.info())?.pid).toBe(process.pid);
     stop();
     const { code, err } = await serving;
@@ -222,7 +223,7 @@ describe("towerline agent", () => {
     } finally {
       old.stop(true);
     }
-  }, 15_000);
+  });
 
   it("installs and uninstalls the launchd service", async () => {
     const { sys, ran } = machine();
@@ -241,7 +242,7 @@ describe("towerline agent", () => {
     const { sys } = machine();
     const client = new AgentClient(paths(dir).socket);
     const wait = async () => {
-      for (let i = 0; i < 200 && (await client.info()) === undefined; i++) await Bun.sleep(5);
+      await until(async () => (await client.info()) !== undefined);
     };
     let serving = agentCall(sys);
     await wait();
@@ -264,12 +265,12 @@ describe("towerline agent", () => {
     const client = new AgentClient(paths(dir).socket);
     const first = await client.info();
     if (first !== undefined) process.kill(first.pid, "SIGTERM");
-    for (let i = 0; i < 200 && (await client.info()) !== undefined; i++) await Bun.sleep(5);
+    await until(async () => (await client.probe()) === "absent");
     // launchd's, with a job: it waits for it, then launchd starts the next.
     await agentCall(sys, "install");
     const job = await holdJob(paths(dir).socket);
     const restarting = agentCall(sys, "restart");
-    for (let i = 0; i < 200 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving);
     expect((await agentCall(sys, "status")).out).toContain(
       "leaving: stops once its 1 running job end (it takes no new one: new runs wait for the next agent)",
     );
@@ -318,7 +319,7 @@ describe("towerline agent", () => {
     await running.stop();
     running = startAgent({ dir });
     const client = new AgentClient(paths(dir).socket);
-    for (let i = 0; i < 400 && (await client.info())?.checkouts?.bytes === undefined; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.checkouts?.bytes !== undefined);
     expect((await agentCall(sys, "status")).out).toContain(`checkouts: 1 for background jobs, 0.0 GB (${checkouts})\n`);
     expect(JSON.parse((await agentCall(sys, "status", "--json")).out).agent.checkouts.count).toBe(1);
   });
@@ -328,7 +329,7 @@ describe("towerline agent", () => {
     await agentCall(sys, "install");
     const client = new AgentClient(paths(dir).socket);
     await client.request("POST", "/v1/agent/stop");
-    for (let i = 0; i < 200 && (await client.info()) !== undefined; i++) await Bun.sleep(5);
+    await until(async () => (await client.probe()) === "absent");
     running = startAgent({ dir });
     // Started by the launcher, as one installed by a towerline that has it is.
     const program = [paths(dir).launcher, ...sys.self];

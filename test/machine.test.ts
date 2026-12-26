@@ -40,6 +40,7 @@ import { realSystem } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 import { clearRuns, Worker, type WorkerOptions } from "../src/worker.ts";
 import { fakeEngines } from "./fixtures/engine.ts";
+import { until } from "./until.ts";
 
 const COMMIT = "a".repeat(40);
 const MAIN = join(import.meta.dir, "..", "src", "main.ts");
@@ -50,15 +51,6 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "tl-mac-"));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
-
-async function until<T>(what: string, ask: () => Promise<T | undefined | false> | T | undefined | false): Promise<T> {
-  for (let i = 0; i < 1000; i++) {
-    const said = await ask();
-    if (said) return said;
-    await Bun.sleep(10);
-  }
-  throw new Error(`never: ${what}`);
-}
 
 const job = (more: Partial<Job> = {}): Job => ({
   id: "j1",
@@ -813,6 +805,11 @@ describe("two machines", () => {
     const { runs } = paths(home(name));
     return existsSync(runs) ? readdirSync(runs) : [];
   };
+  /** What `agent` knows of a machine. */
+  const its = async (agent: Agent, name: string): Promise<Partial<MachineView>> => {
+    const res = await new AgentClient(agent.socket).request("GET", "/v1/machines");
+    return ((await res.json()) as { machines: MachineView[] }).machines.find((m) => m.name === name) ?? {};
+  };
   const connected = (agent: Agent) =>
     until("the runner to have room", () => agent.queue.targets().find((t) => t.name === "machine")?.systems);
 
@@ -869,7 +866,7 @@ describe("two machines", () => {
       }
     });
     expect(phone.queue.recent(1)).toMatchObject([{ name: "ci/check", state: "passed", exitCode: 0 }]);
-  }, 30_000);
+  });
 
   it("keep a job's files where it ran, and say so in its log", async () => {
     const of = repository("echo report > report.html; exit 3");
@@ -901,7 +898,7 @@ describe("two machines", () => {
       out: "",
       err: `towerline files: job \`${id}\` has none here: those of a job that ran on phone stay there, and its log says so\n`,
     });
-  }, 30_000);
+  });
 
   it("run a job in a container when it asks for one, on a machine that can make it", async () => {
     const bin = fakeEngines(root);
@@ -953,7 +950,7 @@ describe("two machines", () => {
     // It stops running: no such job is given to it again.
     why = "gone";
     await until("it to say it can't", () => !able());
-  }, 30_000);
+  });
 
   it("say as they join whether they can make a container, not at their next look", async () => {
     const mac = await router();
@@ -973,6 +970,7 @@ describe("two machines", () => {
       const { machines } = (await res.json()) as { machines: MachineView[] };
       return Object.fromEntries(machines.map((m) => [m.name, m.containers]));
     };
+    await until("it to hear its router's name", async () => "mac" in (await said()));
     // Its router isn't said to be unable: it doesn't look.
     expect(await said()).toEqual({ mac: null, phone: true });
     // With no router, nor does it.
@@ -1115,7 +1113,7 @@ describe("two machines", () => {
     expect(refused.log()).toContain("it runs `sudo`, which Towerline doesn't on `machine` unless");
     const missing = queued(mac, request({ repo: sudo.repo, commit: "b".repeat(40) }));
     expect(await missing.ended).toMatchObject({ job: { state: "failed" }, why: expect.stringContaining("pushed to") });
-  }, 30_000);
+  });
 
   it("stop a job canceled on the router, or on the runner", async () => {
     const of = repository("echo started; sleep 600");
@@ -1133,12 +1131,12 @@ describe("two machines", () => {
       await until("its folder to be gone", () => left("phone").length === 0);
       expect(phone.queue.recent(1)[0]?.state).toBe("canceled");
     }
-  }, 30_000);
+  });
 
   it("have room again at once when the runner's upgrade is taken back", async () => {
     const of = repository("true");
-    // An ask is held for longer than this waits: only what the runner says at once is heard.
-    const mac = await router({ network: { name: "mac", holdMs: 25_000, retryMs: 10, listenAgainMs: 20 } });
+    // An ask is held for longer than a test may take: only what the runner says at once is heard.
+    const mac = await router({ network: { name: "mac", holdMs: 200_000, retryMs: 10, listenAgainMs: 20 } });
     const program = join(root, "towerline");
     writeFileSync(program, "old");
     let says = "9.9.9";
@@ -1153,16 +1151,17 @@ describe("two machines", () => {
     const leaving = async () => (await new AgentClient(paths(home("phone")).socket).info())?.leaving;
     writeFileSync(program, "upgraded");
     await until("the upgrade to be seen", async () => (await leaving())?.why === "upgrade");
-    await Bun.sleep(100);
+    // What it says next to its router says too that it has no room.
+    await post("phone", "/v1/config", { slots: 3 });
+    await until("its router to hear so", async () => (await its(mac, "phone")).slots === 3);
     const { id, ended } = queued(mac, request(of));
     await Bun.sleep(100);
     expect(mac.queue.get(id)?.state).toBe("queued");
     says = VERSION;
     writeFileSync(program, "this version again");
-    const first = await Promise.race([ended, Bun.sleep(10_000).then(() => "waits")]);
-    expect(first).toMatchObject({ job: { state: "passed" } });
+    expect(await ended).toMatchObject({ job: { state: "passed" } });
     phone.queue.end(own.id, 0, token);
-  }, 30_000);
+  });
 
   it("give a job its turn behind the runner's own, and cancel it there while it waits", async () => {
     const of = repository("true");
@@ -1178,13 +1177,13 @@ describe("two machines", () => {
       },
     );
     await until("its own to run", () => phone.queue.get(own.id)?.state === "running");
-    await Bun.sleep(100);
+    await until("its router to hear so", async () => (await its(mac, "phone")).used === 1);
     const { id, ended } = queued(mac, request(of));
     await Bun.sleep(100);
     expect(mac.queue.get(id)?.state).toBe("queued");
     phone.queue.end(own.id, 0, token);
     expect(await ended).toMatchObject({ job: { state: "passed" } });
-  }, 30_000);
+  });
 
   it("start a job though one before it waits for a lock", async () => {
     const of = repository("true");
@@ -1202,7 +1201,7 @@ describe("two machines", () => {
     expect(mac.queue.get(first.id)?.state).toBe("queued");
     mac.queue.end(holder.id, 0, token);
     expect(await first.ended).toMatchObject({ job: { state: "passed" } });
-  }, 30_000);
+  });
 
   it("lose a job when the runner stops, is removed, or is gone", async () => {
     const of = repository("echo started; sleep 600");
@@ -1226,7 +1225,7 @@ describe("two machines", () => {
     expect(second.log()).toContain("`phone` was removed: the job is lost\n");
     await until("the runner to stop it", () => left("phone").length === 0);
     expect(again.queue.recent(1)[0]?.state).toBe("canceled");
-  }, 30_000);
+  });
 
   it("stop a job whose router started again, or doesn't answer for too long, or that runs too long", async () => {
     const of = repository("echo started; sleep 600");
@@ -1248,7 +1247,7 @@ describe("two machines", () => {
     const late = queued(next, request(of));
     expect(await late.ended).toMatchObject({ job: { state: "failed" }, result: { result: "failure" } });
     expect(late.log()).toContain("its limit: stopped\n");
-  }, 30_000);
+  });
 
   it("give no job to a machine whose disk is nearly full without saying why", async () => {
     const of = repository("true");
@@ -1258,7 +1257,7 @@ describe("two machines", () => {
     const { ended, log } = queued(mac, request(of));
     expect(await ended).toMatchObject({ job: { state: "failed", exitCode: null } });
     expect(log()).toContain("it couldn't run on phone: its disk is nearly full (1 MB free");
-  }, 30_000);
+  });
 
   it("go on with a job while its machine is renamed, and the next one runs under the new name", async () => {
     const go = join(root, "go");
@@ -1280,7 +1279,7 @@ describe("two machines", () => {
     expect(next.log()).toContain("towerline: on pixel, ");
     // What ran keeps the name it ran under.
     expect(mac.queue.get(first.id)?.remote).toMatchObject({ id: "phone" });
-  }, 30_000);
+  });
 
   it("keep a project from a machine that may not run it, its name too, and what it had goes on", async () => {
     const go = join(root, "go");
@@ -1370,7 +1369,7 @@ describe("two machines", () => {
     );
     const get = await new AgentClient(paths(home("mac")).socket).request("GET", "/v1/machines/phone/limit");
     expect(get.status).toBe(405);
-  }, 60_000);
+  });
 
   it("limit a machine from its first job, when it is added so", async () => {
     const of = repository("true");
@@ -1388,7 +1387,7 @@ describe("two machines", () => {
     await expect(post("mac", "/v1/machines", { only: "web" })).rejects.toThrow("`only` is a list of projects");
     await expect(post("mac", "/v1/machines", { only: ["web"] })).rejects.toThrow("no repository whose jobs ran here");
     await expect(post("mac", "/v1/machines", { only: [] })).rejects.toThrow("one project at least");
-  }, 30_000);
+  });
 
   it("tell a job's commit and take its report over the network only from the machine that has it", async () => {
     const of = repository("echo started; sleep 600");
@@ -1409,7 +1408,7 @@ describe("two machines", () => {
     expect(log()).not.toContain("lie");
     expect(mac.queue.get(id)?.state).toBe("running");
     await mac.queue.cancel(id);
-  }, 30_000);
+  });
 });
 
 describe("a runner's job", () => {

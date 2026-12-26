@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PackCopy } from "../src/boxfiles.ts";
 import { keepIts, MOST_PACK } from "../src/files.ts";
+import { until } from "./until.ts";
 
 let dir: string;
 let files: string;
@@ -90,8 +91,7 @@ describe("the copy of a job's files from its box", () => {
     await copy.ended;
     expect(copy.packed).toEqual({ why: expect.stringContaining("minutes to come from its box") });
     await stopped;
-    await Bun.sleep(5);
-    expect(existsSync(folder)).toBe(false);
+    await until(() => !existsSync(folder));
   });
 
   it("is stopped when a box sends more than a pack may be, in one file or in many", async () => {

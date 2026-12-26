@@ -19,6 +19,7 @@ import type { JobRequest, Packed, Target } from "../src/model.ts";
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget } from "./fixtures/target.ts";
+import { until } from "./until.ts";
 
 const request: JobRequest = { project: "web", name: "e2e", command: ["pnpm", "e2e"], weight: 1, targets: ["local"] };
 
@@ -125,7 +126,7 @@ describe("replacing older runs", () => {
       throw new Error("no");
     };
     failing.submit({ ...onBranch, replace: "running" }, run().listen);
-    await Bun.sleep(5);
+    await until(() => said.length > 0);
     expect(said).toEqual([new Error("no")]);
     failing.cancel = cancel;
     expect(failing.get(blocker.id)?.state).toBe("running");
@@ -419,9 +420,7 @@ describe("the queue", () => {
       q.pruneFiles([kept]);
       // Asked before that look ended, which leaves one alone: it goes in the next.
       q.pruneFiles([]);
-      for (const end = Date.now() + 2000; existsSync(join(files, `${kept}.json`)); await Bun.sleep(2)) {
-        if (Date.now() > end) throw new Error("too late");
-      }
+      await until(() => !existsSync(join(files, `${kept}.json`)));
       expect(existsSync(join(files, `${first}.json`))).toBe(false);
       await q.close();
     } finally {
@@ -741,11 +740,10 @@ describe("the queue", () => {
       throw new Error("disk full");
     };
     q.leave(first.id);
-    await Bun.sleep(40);
     // Tried again, with nothing else happening, and failed each time.
-    expect(errors.length).toBeGreaterThan(2);
+    await until(() => errors.length > 2);
     store.end = end;
-    for (let i = 0; i < 100 && b.kinds().at(-1) !== "started"; i++) await Bun.sleep(5);
+    await until(() => b.kinds().at(-1) === "started");
     expect(q.get(first.id)?.state).toBe("lost");
     expect(b.kinds().at(-1)).toBe("started");
     await q.close();
@@ -765,7 +763,7 @@ describe("the queue", () => {
     const a = run();
     const first = q.submit(request, a.listen);
     // Fails at once, then on the retries after 40 and 80 ms more: the next retry waits 160 ms.
-    for (let i = 0; i < 100 && errors.length < 3; i++) await Bun.sleep(5);
+    await until(() => errors.length >= 3);
     store.start = start;
     const b = run();
     q.submit(request, b.listen);

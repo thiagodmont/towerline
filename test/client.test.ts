@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +11,13 @@ import {
   jobsText,
   lasting,
   selfCommand,
+  spawnAgent,
   stopAgent,
   Unanswering,
   unansweringText,
 } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
+import { until } from "./until.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 const self = [process.execPath, main];
@@ -43,7 +45,7 @@ async function stop(pid: number): Promise<void> {
     return;
   }
   const client = new AgentClient(paths(dir).socket);
-  for (let i = 0; i < 200 && (await client.info()) !== undefined; i++) await Bun.sleep(10);
+  await until(async () => (await client.probe()) === "absent");
 }
 
 describe("how to start this program again", () => {
@@ -132,6 +134,54 @@ describe("the client", () => {
     expect(info.pid).toBe(process.pid);
   });
 
+  it("gives an agent it starts its time from then, however long that took", async () => {
+    const start = (d: string) => {
+      // As if starting it had taken all the time it had to answer.
+      setSystemTime(Date.now() + 10_000);
+      setTimeout(() => agents.push(startAgent({ dir: d })), 50);
+    };
+    try {
+      expect((await ensureAgent(dir, { start, waitMs: 10_000 })).pid).toBe(process.pid);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it("doesn't give one that ended as it started the time of one that starts", async () => {
+    const start = async () => {
+      const its = await spawnAgent(dir, ["/usr/bin/true"]);
+      await until(() => its.ended);
+      // Past the time of an agent that is there, and far from that of this one that starts.
+      setTimeout(() => setSystemTime(Date.now() + 10_000), 200);
+      return its;
+    };
+    try {
+      await expect(ensureAgent(dir, { start, waitMs: 600_000 })).rejects.toThrow(
+        "the agent didn't start in time: see `",
+      );
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it("ends its wait when it is told to: for one that starts, and for one that doesn't answer", async () => {
+    const stop = new AbortController();
+    const start = () => stop.abort(new Error("told to stop"));
+    await expect(ensureAgent(dir, { start, signal: stop.signal })).rejects.toThrow("told to stop");
+    const asked = new AbortController();
+    const fetch = () => {
+      asked.abort(new Error("told to stop"));
+      return new Promise<Response>(() => {});
+    };
+    const mute = Bun.serve({ unix: paths(dir).socket, idleTimeout: 0, fetch });
+    try {
+      // Its own time is longer than a test may take: only the signal can end it.
+      await expect(ensureAgent(dir, { signal: asked.signal, waitMs: 600_000 })).rejects.toThrow("told to stop");
+    } finally {
+      mute.stop(true);
+    }
+  });
+
   it("says why when the program to start isn't there", async () => {
     await expect(ensureAgent(dir, { self: [join(dir, "missing")] })).rejects.toThrow(
       `couldn't start the agent (\`${join(dir, "missing")} agent\`)`,
@@ -176,32 +226,26 @@ describe("the client", () => {
     await expect(ensureAgent(dir, { start: () => {}, waitMs: 60 })).rejects.toThrow(`see \`${paths(dir).log}\``);
   });
 
-  it(
-    "starts a real agent on its own, in the background",
-    async () => {
-      const info = await ensureAgent(dir, { self });
-      pids.push(info.pid);
-      expect(info.pid).not.toBe(process.pid);
-      // In a process group of its own: a Ctrl-C in the terminal that started it doesn't reach it.
-      const ps = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(info.pid)]);
-      expect(Number(ps.stdout.toString().trim())).toBe(info.pid);
-    },
-    { timeout: 10_000 },
-  );
+  it("starts a real agent on its own, in the background", async () => {
+    const info = await ensureAgent(dir, { self });
+    pids.push(info.pid);
+    expect(info.pid).not.toBe(process.pid);
+    // In a process group of its own: a Ctrl-C in the terminal that started it doesn't reach it.
+    const ps = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(info.pid)]);
+    expect(Number(ps.stdout.toString().trim())).toBe(info.pid);
+  });
 
-  it(
-    "still hears an upgrade's version once the folder it was started from is deleted",
-    async () => {
-      const from = join(dir, "worktree");
-      mkdirSync(from);
-      // As a compiled Towerline, it doesn't run from a folder that is gone.
-      const program = join(dir, "program");
-      writeFileSync(program, "#!/bin/sh\n/bin/pwd > /dev/null && echo 1.2.3\n", { mode: 0o755 });
-      const script = join(dir, "agent.ts");
-      const src = (file: string) => JSON.stringify(join(import.meta.dir, "..", "src", file));
-      writeFileSync(
-        script,
-        `import { rmSync } from "node:fs";
+  it("still hears an upgrade's version once the folder it was started from is deleted", async () => {
+    const from = join(dir, "worktree");
+    mkdirSync(from);
+    // As a compiled Towerline, it doesn't run from a folder that is gone.
+    const program = join(dir, "program");
+    writeFileSync(program, "#!/bin/sh\n/bin/pwd > /dev/null && echo 1.2.3\n", { mode: 0o755 });
+    const script = join(dir, "agent.ts");
+    const src = (file: string) => JSON.stringify(join(import.meta.dir, "..", "src", file));
+    writeFileSync(
+      script,
+      `import { rmSync } from "node:fs";
          import { programVersion } from ${src("agent.ts")};
          import { cli } from ${src("cli.ts")};
          import { ensureAgent } from ${src("client.ts")};
@@ -211,36 +255,30 @@ describe("the client", () => {
          console.log(await programVersion(${JSON.stringify(program)}));
          process.kill(process.pid, "SIGTERM");
          process.exit(await ended);`,
-      );
-      // Towerline's folder given from there (`../home`): the same one once the agent has left that folder.
-      const env = { ...process.env, TOWERLINE_HOME: join("..", "home") };
-      const agent = Bun.spawn([process.execPath, script], { cwd: from, env, stdout: "pipe", stderr: "inherit" });
-      expect((await new Response(agent.stdout).text()).trim()).toBe("1.2.3");
-      expect(await agent.exited).toBe(0);
-    },
-    { timeout: 10_000 },
-  );
+    );
+    // Towerline's folder given from there (`../home`): the same one once the agent has left that folder.
+    const env = { ...process.env, TOWERLINE_HOME: join("..", "home") };
+    const agent = Bun.spawn([process.execPath, script], { cwd: from, env, stdout: "pipe", stderr: "inherit" });
+    expect((await new Response(agent.stdout).text()).trim()).toBe("1.2.3");
+    expect(await agent.exited).toBe(0);
+  });
 
-  it(
-    "doesn't keep its caller's output open: a hook that started the agent ends",
-    async () => {
-      const script = join(dir, "hook.ts");
-      writeFileSync(
-        script,
-        `import { ensureAgent } from ${JSON.stringify(join(import.meta.dir, "..", "src", "client.ts"))};
+  it("doesn't keep its caller's output open: a hook that started the agent ends", async () => {
+    const script = join(dir, "hook.ts");
+    writeFileSync(
+      script,
+      `import { ensureAgent } from ${JSON.stringify(join(import.meta.dir, "..", "src", "client.ts"))};
          const info = await ensureAgent(${JSON.stringify(dir)}, { self: ${JSON.stringify(self)} });
          console.log(info.pid);`,
-      );
-      const hook = Bun.spawn([process.execPath, script], { stdout: "pipe", stderr: "pipe" });
-      // Reads to the end of its output: this returns only when every process holding it has let go.
-      const out = await new Response(hook.stdout).text();
-      expect(await hook.exited).toBe(0);
-      const pid = Number(out.trim());
-      pids.push(pid);
-      expect((await new AgentClient(paths(dir).socket).info())?.pid).toBe(pid);
-    },
-    { timeout: 10_000 },
-  );
+    );
+    const hook = Bun.spawn([process.execPath, script], { stdout: "pipe", stderr: "pipe" });
+    // Reads to the end of its output: this returns only when every process holding it has let go.
+    const out = await new Response(hook.stdout).text();
+    expect(await hook.exited).toBe(0);
+    const pid = Number(out.trim());
+    pids.push(pid);
+    expect((await new AgentClient(paths(dir).socket).info())?.pid).toBe(pid);
+  });
 });
 
 describe("asking the agent to leave", () => {
@@ -275,7 +313,7 @@ describe("asking the agent to leave", () => {
     rmSync(socket, { force: true });
     expect((await stopping)?.pid).toBe(process.pid);
     expect(said).toEqual(["waiting for the agent's 1 running job to end; new runs wait too"]);
-  }, 10_000);
+  });
 
   it("doesn't take an agent that doesn't answer for none; a socket no one listens on is none", async () => {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -309,7 +347,7 @@ describe("asking the agent to leave", () => {
     } finally {
       odd.stop(true);
     }
-  }, 15_000);
+  });
 
   it("knows no targets for a repository when no agent answers", async () => {
     expect(await new AgentClient(paths(dir).socket).targetsFor("https://example.com/web.git")).toBeUndefined();

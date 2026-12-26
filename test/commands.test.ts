@@ -462,18 +462,19 @@ describe("towerline cancel", () => {
       return Response.json({ job: running });
     });
     const io = { out: "", err: "" };
+    // Kept to 300 ms, and not to the 5 seconds a question may take.
     const cancel = () => command("cancel", ["j1"], { out: (t) => (io.out += t), err: (t) => (io.err += t) }, sys, 300);
     try {
       hangOn = "GET /v1/jobs/j1";
       let started = Date.now();
       expect(await cancel()).toBe(1);
       expect(io.out).toBe("j1 is still stopping\n");
-      expect(Date.now() - started).toBeLessThan(2000);
+      expect(Date.now() - started).toBeLessThan(4500);
       hangOn = "POST /v1/jobs/j1/cancel";
       started = Date.now();
       expect(await cancel()).toBe(1);
       expect(io.err).toContain("the agent didn't answer in time: job `j1` may be stopping or not");
-      expect(Date.now() - started).toBeLessThan(2000);
+      expect(Date.now() - started).toBeLessThan(4500);
     } finally {
       fake.stop();
     }

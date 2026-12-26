@@ -699,8 +699,10 @@ export async function runList(
   for (const { key, job } of planned.values()) for (const note of job?.notes ?? []) say(`${key}: note: ${note}`);
 
   let signal: StopSignal | undefined;
+  const stopping = new AbortController();
   const off = sys.onSignal((heard) => {
     signal ??= heard;
+    stopping.abort();
   });
   // The log of a job that ran elsewhere is shown once no job runs here: never in the middle of that one's output.
   let here: Planned | undefined;
@@ -772,7 +774,7 @@ export async function runList(
       get signal() {
         return signal;
       },
-      known: await agentTargets(options, dir, sys),
+      known: await agentTargets(options, dir, sys, stopping.signal),
       temp,
       contextOf(workflow) {
         const before = contexts.get(workflow.file);
@@ -1549,10 +1551,22 @@ async function targetsHereFor(
   return (repo === undefined ? undefined : await new AgentClient(paths(dir).socket).targetsFor(repo)) ?? all;
 }
 
-/** The agent's targets, started when none runs; nothing when it can't be (queueing says why then). */
-async function agentTargets(options: Options, dir: string, sys: System): Promise<KnownTarget[] | undefined> {
+/**
+ * The agent's targets, started when none runs; nothing when it can't be (queueing says why then), or on `signal`, which
+ * ends the wait for it.
+ */
+async function agentTargets(
+  options: Options,
+  dir: string,
+  sys: System,
+  signal?: AbortSignal,
+): Promise<KnownTarget[] | undefined> {
   try {
-    const info = await ensureAgent(dir, { self: sys.self, start: starter(sys) });
+    const info = await ensureAgent(dir, {
+      self: sys.self,
+      start: starter(sys),
+      ...(signal === undefined ? {} : { signal }),
+    });
     return keysHere(await targetsHereFor(info, options, dir, sys), sys.env, serviceOf(info));
   } catch {
     return undefined;

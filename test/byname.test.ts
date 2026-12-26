@@ -18,6 +18,7 @@ import type { About, MachinesView } from "../src/machines.ts";
 import { paths } from "../src/paths.ts";
 import { RUNNER_API } from "../src/runners.ts";
 import { realSystem, type System } from "../src/system.ts";
+import { until } from "./until.ts";
 
 const about: About = { version: "1.0.0", system: "linux", arch: "arm64", slots: 1, used: 0, running: [] };
 const soon = () => AbortSignal.timeout(20);
@@ -221,7 +222,8 @@ describe("two machines by name", () => {
     await free.stop(true);
     await post("/v1/config", { listen: `127.0.0.1:${port}` });
   }
-  const find: typeof findRouters = (name, at) => findRouters(name, at, { to: "127.0.0.1", waitMs: 200 });
+  // Waited out each time, as any number may answer: long enough for one that does, on a slow machine.
+  const find: typeof findRouters = (name, at) => findRouters(name, at, { to: "127.0.0.1", waitMs: 1000 });
   /** A person at a terminal: what each command says, and what they type when it asks. */
   function person(name: string, over: Partial<System> = {}) {
     const said = { out: "", err: "" };
@@ -245,13 +247,6 @@ describe("two machines by name", () => {
       else next(line);
     };
     return { said, io, sys, type };
-  }
-  async function until(what: string, ask: () => boolean | Promise<boolean>) {
-    for (let i = 0; i < 500; i++) {
-      if (await ask()) return;
-      await Bun.sleep(10);
-    }
-    throw new Error(`never: ${what}`);
   }
   const numberIn = (text: string) => / Type this number on \S+: ([0-9]{3} [0-9]{3})\n/.exec(text)?.[1];
 
@@ -299,7 +294,7 @@ describe("two machines by name", () => {
     await agent("third");
     expect(await joinRouter([(" " + mac.said.out.trim().split(" ").at(-1)) as string], third.io, third.sys)).toBe(1);
     expect(third.said.err).toContain("it works once, for 15 minutes");
-  }, 20_000);
+  });
 
   it("join nothing when either says no, or no one is there to say it", async () => {
     await router();
@@ -340,7 +335,7 @@ describe("two machines by name", () => {
     expect(await joinRouter(["mac"], piped.io, piped.sys, find)).toBe(1);
     expect(piped.said.err).toContain("joining by name takes a person at a terminal");
     expect(((await get("/v1/machines")) as MachinesView).machines).toHaveLength(1);
-  }, 20_000);
+  });
 
   it("take a number for the machine that asks as it is typed, and say when one that said yes didn't join", async () => {
     await router();
@@ -365,7 +360,7 @@ describe("two machines by name", () => {
     // Its yes, and then nothing.
     const code = parseCode(await second.yes());
     expect(code).toMatchObject({ addresses: [`127.0.0.1:${port}`] });
-    await Bun.sleep(50);
+    await until("it to hear of the yes", () => mac.said.err.includes("It said yes, and is joining"));
     later = 31_000;
     expect(await added).toBe(1);
     expect(mac.said.err).toContain("a yes was said there, but the machine didn't join: `towerline machines add` again");
@@ -588,7 +583,7 @@ describe("two machines by name", () => {
     expect(now).not.toBe(cert);
     expect((await get(`/v1/joins/${next}`)) as object).toEqual({ name: null, open: false });
     await expect(reach([`https://127.0.0.1:${port}`], fingerprint)).rejects.toThrow();
-  }, 20_000);
+  });
 
   it("find the router by its name on Tailscale when none answers here, before the system's word for it", async () => {
     await router();

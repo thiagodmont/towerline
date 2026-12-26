@@ -19,6 +19,7 @@ import { install, installed, marked, serves, startedBy, starter, Unsupported, un
 import { realSystem, type System } from "../src/system.ts";
 import { UNIT, unit, unitPath } from "../src/systemd.ts";
 import { holdJob } from "./fixtures/launchd.ts";
+import { until } from "./until.ts";
 
 let home: string;
 let dir: string;
@@ -235,7 +236,7 @@ describe("the systemd service", () => {
     expect(await installing).toContain("installed");
     expect((await client().info())?.service).toBe("systemd");
     await client().request("POST", "/v1/agent/stop", { restart: true });
-    for (let i = 0; i < 400 && (await client().info()) !== undefined; i++) await Bun.sleep(5);
+    await until(async () => (await client().probe()) === "absent");
     ran.length = 0;
     await starter(sys)(dir, [join(home, "missing")]);
     expect(ran).toEqual([`systemctl --user start ${UNIT}`]);

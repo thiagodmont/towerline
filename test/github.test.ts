@@ -18,6 +18,7 @@ import {
 import type { Job, JobRequest, Target } from "../src/model.ts";
 import { Queue } from "../src/queue.ts";
 import { Store } from "../src/store.ts";
+import { until } from "./until.ts";
 
 const COMMIT = "a".repeat(40);
 const steps = {
@@ -429,7 +430,7 @@ describe("the GitHub target", () => {
     const q = new Queue(new Store(":memory:"), { targets: [github], followMs: 2 });
     const events: Event[] = [];
     q.submit(request, (e) => events.push(e));
-    for (let i = 0; i < 500 && !events.some((e) => e.event === "ended"); i++) await Bun.sleep(2);
+    await until(() => events.some((e) => e.event === "ended"));
     expect(events.map((e) => e.event)).toEqual(["queued", "started", "ended"]);
     expect(events.at(-1)).toMatchObject({ job: { state: "passed", target: "github" }, result: { result: "success" } });
     // A job its targets can't run now is refused, saying why.
@@ -471,7 +472,7 @@ describe("the GitHub target", () => {
     q.submit({ ...request, targets: ["cloud"] }, () => {});
     // Away before the pass that would have started it.
     why = "logged out";
-    for (let i = 0; i < 500 && started === 0; i++) await Bun.sleep(2);
+    await until(() => started > 0);
     expect(started).toBe(1);
     await q.close();
   });

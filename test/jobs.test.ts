@@ -15,6 +15,7 @@ import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
 import { FakeTarget } from "./fixtures/target.ts";
+import { until } from "./until.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 let home: string;
@@ -376,7 +377,7 @@ describe("towerline run --job", () => {
     await stream.next();
     const { sys, signal } = machine();
     const running = towerline(sys, "run", "--job", "ci/test");
-    for (let i = 0; i < 400 && agent.queue.list("queued").length === 0; i++) await Bun.sleep(5);
+    await until(() => (agent as Agent).queue.list("queued").length > 0);
     expect(agent.queue.list("queued").length).toBeGreaterThan(0);
     signal("SIGINT");
     const ended = await running;
@@ -848,7 +849,7 @@ sets:
     boat.unavailable = () => undefined;
     expect(agent.queue.list()).toEqual([]);
     const ran = towerline(sys, "run", "--job", "ci/changes");
-    for (let i = 0; i < 1000 && boat.started.length < 1; i++) await Bun.sleep(5);
+    await until(() => boat.started.length >= 1);
     boat.end(boat.started[0]?.id as string, {
       state: "passed",
       exitCode: 0,
@@ -952,7 +953,7 @@ sets:
     const { sys } = machine();
     const running = towerline(sys, "run", "--set", "stop");
     // Canceled once its trap is set (it says so with a file).
-    for (let i = 0; i < 400 && !existsSync(join(repo, "trapped")); i++) await Bun.sleep(5);
+    await until(() => existsSync(join(repo, "trapped")));
     const id = agent.queue.list("running").find((j) => j.name === "checks/trap")?.id as string;
     expect(id).toBeDefined();
     await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${id}/cancel`);
@@ -969,7 +970,7 @@ sets:
     );
     settings("sets:\n  c: [c/then, c/last]\n");
     const again = towerline(sys, "run", "--set", "c");
-    for (let i = 0; i < 400 && !existsSync(join(repo, "trapped")); i++) await Bun.sleep(5);
+    await until(() => existsSync(join(repo, "trapped")));
     const first = agent.queue.list("running").find((j) => j.name === "c/first")?.id as string;
     await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${first}/cancel`);
     const ended = await again;
@@ -992,7 +993,7 @@ sets:
     const running = towerline(sys, "run", "--set", "stop");
     // Signalled once its command runs (it says so with a file).
     const started = async () => {
-      for (let i = 0; i < 400 && !existsSync(join(repo, "calm")); i++) await Bun.sleep(5);
+      await until(() => existsSync(join(repo, "calm")));
       expect(existsSync(join(repo, "calm"))).toBe(true);
       rmSync(join(repo, "calm"));
     };
@@ -1065,8 +1066,7 @@ sets:
     expect(code).toBe(0);
     expect(err).toContain(`ci/changes at ${sha.slice(0, 12)}`);
     expect(err).toContain("the rest of pre-push is queued with it, each job once those it needs ended");
-    for (let i = 0; i < 1500 && agent.queue.list().filter((j) => j.state === "passed").length < 4; i++)
-      await Bun.sleep(10);
+    await until(() => (agent as Agent).queue.list().filter((j) => j.state === "passed").length >= 4);
     // The lint needs nothing: it is queued with the first, before the tests, which wait for what they need.
     expect(agent.queue.list().map((j) => [j.name, j.state, j.commit])).toEqual([
       ["ci/changes", "passed", sha],
@@ -1088,11 +1088,6 @@ describe("a run's jobs, together", () => {
     exitCode,
     result: { result: "failure" as const, outputs: {} },
   });
-  /** Waits until `so`, which fails the test when it never is. */
-  async function until(so: () => boolean) {
-    for (let i = 0; i < 800 && !so(); i++) await Bun.sleep(5);
-    expect(so()).toBe(true);
-  }
   const states = () => agent?.queue.list().map((j) => [j.name, j.state, j.target]);
   const named = (name: string) => agent?.queue.list().find((j) => j.name === name);
 
@@ -1125,7 +1120,8 @@ sets:
     workflow(`on: push\njobs:\n${job("e")}`, "cloud2.yml");
     const { sha } = committed(`on: push\njobs:\n${job("a")}${job("b")}${job("same")}`);
     const { done } = background("--set", "all", "--commit", sha);
-    await until(() => agent?.queue.list().length === 6 && agent.queue.list("running").length === 5);
+    const { queue } = agent;
+    await until(() => queue.list().length === 6 && queue.list("running").length === 5);
     expect(states()).toEqual([
       ["ci/a", "running", "local"],
       ["ci/b", "running", "local"],
@@ -1154,13 +1150,10 @@ sets:
     (await towerline(machine().sys, "ls")).out.split("\n").filter((l) => l.includes("to come"));
   /** Waits until `ls` lists these jobs to come, by what it says of each. */
   async function comes(...lines: RegExp[]) {
-    let said: string[] = [];
-    for (let i = 0; i < 300; i++) {
-      said = await toCome();
-      if (said.length === lines.length && lines.every((line, i) => line.test(said[i] as string))) break;
-      await Bun.sleep(10);
-    }
-    expect(said).toEqual(lines.map((line) => expect.stringMatching(line)));
+    await until(`the jobs to come to be ${lines.join(", ")}`, async () => {
+      const said = await toCome();
+      return said.length === lines.length && lines.every((line, i) => line.test(said[i] as string));
+    });
   }
 
   it("are said by ls before they are queued, with the jobs they wait for, until they are queued or skipped", async () => {
@@ -1197,10 +1190,44 @@ jobs:
     expect((await done).code).toBe(0);
   });
 
+  it("aren't queued once their run is stopped while the agent doesn't answer, and it ends at once", async () => {
+    settings("sets: { all: [ci/a] }\n");
+    workflow("on: push\njobs:\n  a: { runs-on: ubuntu-latest, steps: [{ run: echo }] }\n");
+    const { sys, signal } = machine();
+    const asked: string[] = [];
+    const heard = Promise.withResolvers<void>();
+    // It answers as the run looks at where its jobs go, and never again: the run is stopped as it asks then.
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const mute = Bun.serve({
+      unix: paths(home).socket,
+      idleTimeout: 0,
+      fetch: (req) => {
+        asked.push(new URL(req.url).pathname);
+        if (asked.length === 1) {
+          return Response.json({ api: 1, version: "1", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 });
+        }
+        signal("SIGINT");
+        heard.resolve();
+        return new Promise<Response>(() => {});
+      },
+    });
+    try {
+      const running = towerline(sys, "run", "--set", "all");
+      await heard.promise;
+      const from = performance.now();
+      expect((await running).code).toBe(130);
+      // Not after the 5 seconds an agent has to answer.
+      expect(performance.now() - from).toBeLessThan(4500);
+      expect(asked).toEqual(["/v1/agent", "/v1/agent"]);
+    } finally {
+      mute.stop(true);
+    }
+  });
+
   it("wait for their turn in the foreground, and are no longer to come once their run is stopped, or is gone", async () => {
     agent = startAgent({ dir: home });
     settings("sets: { all: [ci/a, ci/b] }\n");
-    const wait = "{ runs-on: ubuntu-latest, steps: [{ run: sleep 30 }] }";
+    const wait = "{ runs-on: ubuntu-latest, steps: [{ run: sleep 300 }] }";
     workflow(`on: push\njobs:\n  a: ${wait}\n  b: ${wait}\n`);
     const { sys, signal } = machine();
     const stopped = towerline(sys, "run", "--set", "all");
@@ -1482,7 +1509,7 @@ sets:
     );
     await until(() => named("hold")?.state === "running");
     const old = towerline(machine().sys, "run", ...of, "--job", "n/always");
-    await until(() => agent?.queue.list().length === 2);
+    await until(() => (agent as Agent).queue.list().length === 2);
     const newer = towerline(machine().sys, "run", ...of, "--job", "n/first");
     const said = await old;
     expect(said.code).toBe(143);
@@ -1508,7 +1535,7 @@ sets:
     expect(JSON.parse(readFileSync(ready, "utf8")).id).toBe(named("ci/changes")?.id);
     signal("SIGTERM");
     expect((await done).code).toBe(143);
-    await until(() => agent?.queue.list("running").length === 0);
+    await until(() => (agent as Agent).queue.list("running").length === 0);
     expect(target.canceled).toEqual([named("ci/changes")?.id as string]);
     expect(agent.queue.list().map((j) => j.name)).toEqual(["ci/changes", "checks/wait"]);
   });
@@ -1526,8 +1553,7 @@ describe("towerline run --detach --job", () => {
     const id = out.trim();
     expect(err).toContain(`queued ${repo.split("/").at(-1)} › ci/changes at ${sha.slice(0, 12)}`);
     expect(err).toContain("the rest of ci/test is queued with it, each job once those it needs ended");
-    for (let i = 0; i < 1500 && agent.queue.list().filter((j) => j.state === "passed").length < 3; i++)
-      await Bun.sleep(10);
+    await until(() => (agent as Agent).queue.list().filter((j) => j.state === "passed").length >= 3);
     expect(agent.queue.list().map((j) => [j.name, j.state, j.commit])).toEqual([
       ["ci/changes", "passed", sha],
       ["ci/test (1)", "passed", sha],
@@ -1605,7 +1631,7 @@ describe("towerline run --detach --job", () => {
       ["ci/test (1)", "passed", "topic", repoUrl, true],
       ["ci/test (2)", "passed", "topic", repoUrl, true],
     ]);
-    for (let i = 0; i < 400 && !posted.includes("towerline/ci/test (2) success"); i++) await Bun.sleep(5);
+    await until(() => posted.includes("towerline/ci/test (2) success"));
     expect(posted).toContain("towerline/ci/changes success");
     expect(posted).toContain("towerline/ci/test (1) success");
     expect(posted).toContain("towerline/ci/test (2) success");
@@ -1632,7 +1658,7 @@ describe("towerline run --detach --job", () => {
     expect(detached.code).toBe(0);
     const id = detached.out.trim();
     const olderNow = () => agent?.queue.list().find((j) => j.id === older.job.id);
-    for (let i = 0; i < 400 && olderNow()?.state !== "canceled"; i++) await Bun.sleep(5);
+    await until(() => olderNow()?.state === "canceled");
     expect(olderNow()).toMatchObject({ state: "canceled", replacedBy: id });
     await new AgentClient(paths(home).socket).request("POST", `/v1/jobs/${hold.job.id}/end`, {
       exitCode: 0,
@@ -1643,14 +1669,14 @@ describe("towerline run --detach --job", () => {
         .list()
         .filter((j) => j.project === project && j.state !== "canceled")
         .slice(3) ?? [];
-    for (let i = 0; i < 1500 && later().filter((j) => j.state === "passed").length < 3; i++) await Bun.sleep(10);
+    await until(() => later().filter((j) => j.state === "passed").length >= 3);
     expect(later().map((j) => [j.name, j.state, j.branch, j.repo, j.report])).toEqual([
       ["ci/changes", "passed", "topic", repoUrl, true],
       ["ci/test (1)", "passed", "topic", repoUrl, true],
       ["ci/test (2)", "passed", "topic", repoUrl, true],
     ]);
     expect(later()[0]?.id).toBe(id);
-    for (let i = 0; i < 400 && !posted.includes("towerline/ci/test (2) success"); i++) await Bun.sleep(5);
+    await until(() => posted.includes("towerline/ci/test (2) success"));
     expect(posted).toContain("towerline/ci/test (2) success");
   });
 
@@ -1665,7 +1691,7 @@ describe("towerline run --detach --job", () => {
     expect(err).toContain(`checks/lint at ${sha.slice(0, 12)}: it runs in the background`);
     expect(err).not.toContain("the rest of");
     const id = out.trim();
-    for (let i = 0; i < 1500 && agent.queue.list()[0]?.state !== "passed"; i++) await Bun.sleep(10);
+    await until(() => agent?.queue.list()[0]?.state === "passed");
     expect(agent.queue.list()).toMatchObject([{ id, name: "checks/lint", state: "passed", commit: sha }]);
     expect(existsSync(join(repo, "linted"))).toBe(false);
   });
@@ -1699,7 +1725,7 @@ describe("a workflow job on a target that runs it itself", () => {
     return {
       done: code.then((c) => ({ code: c, ...out })),
       async said(text: string) {
-        for (let i = 0; i < 1000 && !out.err.includes(text); i++) await Bun.sleep(5);
+        await until(() => out.err.includes(text));
         expect(out.err).toContain(text);
       },
     };
@@ -1707,7 +1733,7 @@ describe("a workflow job on a target that runs it itself", () => {
 
   /** Waits until the target has started `n` jobs. */
   async function started(target: FakeTarget, n = 1) {
-    for (let i = 0; i < 1000 && target.started.length < n; i++) await Bun.sleep(5);
+    await until(() => target.started.length >= n);
     return target.started[n - 1] as NonNullable<(typeof target.started)[number]>;
   }
 
@@ -1756,7 +1782,7 @@ describe("a workflow job on a target that runs it itself", () => {
     const first = live(sys, "run", "--job", "ci/changes");
     const there = await started(target);
     const second = live(sys, "run", "--job", "ci/changes");
-    for (let i = 0; i < 1000 && agent.queue.list().length < 2; i++) await Bun.sleep(5);
+    await until(() => (agent as Agent).queue.list().length >= 2);
     await Bun.sleep(50);
     // The target has room for two: its project's settings let one run.
     expect(target.started).toHaveLength(1);
@@ -1803,7 +1829,7 @@ describe("a workflow job on a target that runs it itself", () => {
     const left = await ran.done;
     expect(left.code).toBe(130);
     expect(left.err).toContain("towerline run: stopped (SIGINT): the agent stops it on `cloud`\n");
-    for (let i = 0; i < 200 && agent.queue.get(there.id)?.state === "running"; i++) await Bun.sleep(5);
+    await until(() => agent?.queue.get(there.id)?.state !== "running");
     expect(target.canceled).toEqual([there.id]);
     expect(agent.queue.get(there.id)?.state).toBe("canceled");
     const again = live(sys, "run", "--job", "ci/broken");
@@ -1958,7 +1984,7 @@ describe("a workflow job on a target that runs it itself", () => {
     const { sys } = machine();
     const ran = towerline(sys, "run", "--job", "ci/broken");
     const there = await started(target);
-    for (let i = 0; i < 200 && !agent.queue.get(there.id)?.remote; i++) await Bun.sleep(5);
+    await until(() => agent?.queue.get(there.id)?.remote);
     await agent.stop();
     expect(target.canceled).toEqual([there.id]);
     // Its stream ended without an end: the agent went away.

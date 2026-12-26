@@ -24,6 +24,7 @@ import { FILES_CAP, LOGS_CAP, logOf } from "../src/logs.ts";
 import { paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { VERSION } from "../src/version.ts";
+import { until } from "./until.ts";
 
 const job = { project: "web", name: "e2e", command: ["pnpm", "e2e"] };
 
@@ -81,15 +82,6 @@ async function submit(body: unknown = job): Promise<Run> {
   });
   expect(res.status).toBe(200);
   return new Run(res, abort);
-}
-
-async function until(check: () => boolean, ms = 2000): Promise<void> {
-  // Not by `Date`: a test may move that clock on.
-  const end = performance.now() + ms;
-  while (!check()) {
-    if (performance.now() > end) throw new Error("timed out");
-    await Bun.sleep(5);
-  }
 }
 
 describe("the agent", () => {
@@ -410,23 +402,19 @@ describe("the agent", () => {
     expect(await run.next(true)).toEqual({ event: "heartbeat" });
   });
 
-  it(
-    "keeps a silent stream open past Bun's idle timeout (10 s)",
-    async () => {
-      agent = startAgent({ dir, heartbeatMs: 60_000 });
-      const first = await submit();
-      const {
-        job: { id },
-        token,
-      } = (await first.next()) as { job: { id: string }; token: string };
-      await first.next();
-      await Bun.sleep(11_000);
-      expect(agent.queue.get(id)?.state).toBe("running");
-      await client.request("POST", `/v1/jobs/${id}/end`, { exitCode: 1, token });
-      expect(await first.next()).toMatchObject({ event: "ended", job: { state: "failed" } });
-    },
-    { timeout: 20_000 },
-  );
+  it("keeps a silent stream open past Bun's idle timeout (10 s)", async () => {
+    agent = startAgent({ dir, heartbeatMs: 60_000 });
+    const first = await submit();
+    const {
+      job: { id },
+      token,
+    } = (await first.next()) as { job: { id: string }; token: string };
+    await first.next();
+    await Bun.sleep(11_000);
+    expect(agent.queue.get(id)?.state).toBe("running");
+    await client.request("POST", `/v1/jobs/${id}/end`, { exitCode: 1, token });
+    expect(await first.next()).toMatchObject({ event: "ended", job: { state: "failed" } });
+  });
 
   it("answers a mistaken request with what was wrong", async () => {
     agent = startAgent({ dir });
@@ -646,10 +634,9 @@ describe("the agent", () => {
       duplex: "half",
     } as RequestInit).catch(() => undefined);
     await Bun.sleep(50);
-    const began = Date.now();
+    // Waited for, it would never end.
     await agent.stop();
     agent = undefined;
-    expect(Date.now() - began).toBeLessThan(3000);
     await hanging;
     agent = startAgent({ dir });
   });
@@ -763,7 +750,7 @@ describe("an agent leaving", () => {
     expect((await client.info())?.leaving).toBeNull();
     says = "9.9.9";
     writeFileSync(program, "upgraded");
-    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving);
     expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
     // It takes jobs meanwhile.
     const second = await fetch("http://towerline/v1/jobs", { unix: socket, method: "POST", body: JSON.stringify(job) });
@@ -794,12 +781,12 @@ describe("an agent leaving", () => {
     const run = new Run(res, new AbortController());
     const { job: held, token } = await started(run);
     writeFileSync(program, "upgraded");
-    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving);
     expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
     // Replaced again, by one that doesn't run: it stays, as it would for its own version, or none there.
     says = undefined;
     writeFileSync(program, "broken");
-    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving === null);
     expect((await client.info())?.leaving).toBeNull();
     await client.request("POST", `/v1/jobs/${held.id}/end`, { exitCode: 0, token });
     await Bun.sleep(40);
@@ -826,11 +813,11 @@ describe("an agent leaving", () => {
     });
     const { job: held, token } = await started(new Run(res, new AbortController()));
     writeFileSync(program, "upgraded");
-    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving);
     // A later upgrade replaces the earlier one.
     version = async () => "9.9.10";
     writeFileSync(program, "upgraded again");
-    for (let i = 0; i < 100 && (await client.info())?.leaving?.version !== "9.9.10"; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving?.version === "9.9.10");
     expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.10" });
     // Changed again, and the watcher is still asking it its version when the job ends: the agent waits for that.
     let asked = false;
@@ -847,7 +834,7 @@ describe("an agent leaving", () => {
     expect(seen.left).toBeUndefined();
     // It doesn't run: the agent stays.
     answer(undefined);
-    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving === null);
     expect((await client.info())?.leaving).toBeNull();
     expect(seen.left).toBeUndefined();
   });
@@ -952,13 +939,13 @@ describe("an agent leaving", () => {
     });
     const { job: held, token } = await started(new Run(res, new AbortController()));
     relink(upgraded);
-    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving);
     expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
     relink(broken);
-    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving === null);
     expect((await client.info())?.leaving).toBeNull();
     relink(upgraded);
-    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving);
     expect((await client.info())?.leaving).toEqual({ why: "upgrade", version: "9.9.9" });
     await client.request("POST", `/v1/jobs/${held.id}/end`, { exitCode: 0, token });
     await until(() => seen.left !== undefined);
@@ -975,9 +962,9 @@ describe("an agent leaving", () => {
     const seen = watchLeft(agent);
     await fetch("http://towerline/v1/jobs", { unix: paths(home).socket, method: "POST", body: JSON.stringify(job) });
     writeFileSync(program, "upgraded");
-    for (let i = 0; i < 100 && (await client.info())?.leaving === null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving);
     rmSync(program);
-    for (let i = 0; i < 100 && (await client.info())?.leaving !== null; i++) await Bun.sleep(5);
+    await until(async () => (await client.info())?.leaving === null);
     expect((await client.info())?.leaving).toBeNull();
     says = VERSION;
     writeFileSync(program, "this version");
@@ -1000,7 +987,7 @@ describe("an agent leaving", () => {
     writeFileSync(program, "#!/bin/sh\nexit 1\n");
     expect(await programVersion(program)).toBeUndefined();
     expect(await programVersion(join(dir, "missing"))).toBeUndefined();
-    writeFileSync(program, "#!/bin/sh\nsleep 5\n");
+    writeFileSync(program, "#!/bin/sh\nexec sleep 300\n");
     expect(await programVersion(program, 50)).toBeUndefined();
   });
 });
@@ -1020,10 +1007,10 @@ describe("the agent and old checkouts", () => {
       expect((await client.info())?.checkouts?.count).toBe(2);
       const past = new Date(Date.now() - 8 * 24 * 60 * 60_000);
       for (const base of [old, kept]) for (const at of [join(base, "1"), base]) utimesSync(at, past, past);
-      for (let i = 0; i < 400 && existsSync(old); i++) await Bun.sleep(5);
+      await until(() => !existsSync(old));
       expect(existsSync(old)).toBe(false);
       expect(existsSync(join(kept, "1"))).toBe(true);
-      for (let i = 0; i < 400 && (await client.info())?.checkouts?.bytes === undefined; i++) await Bun.sleep(5);
+      await until(async () => (await client.info())?.checkouts?.bytes !== undefined);
       expect((await client.info())?.checkouts).toEqual({ count: 1, bytes: expect.any(Number) });
       expect(said.join()).toContain("deleted a checkout of `web-0123456789`: unused");
     } finally {
@@ -1051,10 +1038,11 @@ describe("the agent and jobs' containers", () => {
           });
         },
       });
+      await until(() => looks.length > 0);
       await Bun.sleep(40);
       expect(looks).toEqual([dir]);
       free();
-      for (let i = 0; i < 200 && looks.length < 3; i++) await Bun.sleep(5);
+      await until(() => looks.length >= 3);
       expect(looks).toEqual([dir, dir, dir]);
       expect(said.join()).toContain("couldn't remove what a job's container left: no engine");
       free();
