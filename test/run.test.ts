@@ -160,6 +160,8 @@ describe("towerline run's arguments", () => {
     expect(parseRun(["--pr", "0", "--", "x"])).toBe("`--pr` is a pull request's number, or its page's URL");
     expect(parseRun(["--toString", "x", "--", "x"])).toBe("unknown option `--toString`");
     expect(parseRun(["--report", "--detach", "--", "x"])).toEqual({ report: true, detach: true, command: ["x"] });
+    // As the agent says it of a watched branch's commit.
+    expect(parseRun(["--on-remote", "--set", "ci"])).toMatchObject({ onRemote: true, set: "ci" });
     expect(parseRun(["--replace", "--", "x"])).toEqual({ replace: "queued", command: ["x"] });
     expect(parseRun(["--replace=running", "--", "x"])).toEqual({ replace: "running", command: ["x"] });
     expect(parseRun(["--replace=queued", "--", "x"])).toEqual({ replace: "queued", command: ["x"] });

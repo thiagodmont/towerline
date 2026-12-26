@@ -1103,7 +1103,10 @@ async function workflowContext(workflow: Workflow, options: Options, sys: System
   return {
     github,
     inputs: dispatchInputs(workflow),
-    pushed: typeof github.sha === "string" && github.sha !== "" && (await isPushed(github.sha, sys, branch)),
+    pushed:
+      typeof github.sha === "string" &&
+      github.sha !== "" &&
+      (options.onRemote === true || (await isPushed(github.sha, sys, branch))),
   };
 }
 
@@ -1272,6 +1275,7 @@ export function placesSent(
 
 /** Whether the run's commit is on its remote already (`WorkflowContext.pushed`), for a command. */
 async function commitPushed({ options, sys }: Pick<Run, "options" | "sys">): Promise<boolean> {
+  if (options.onRemote === true) return true;
   const { commit, branch } = await madeFor(options, sys);
   return commit !== undefined && (await isPushed(commit, sys, branch));
 }

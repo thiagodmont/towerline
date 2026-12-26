@@ -29,7 +29,7 @@ A Towerline older than 0.11.0 refuses settings with `watch:`.
 <Step>
 ### Run the repository in the background once
 
-The agent watches the repositories its background runs have checkouts of. A repository is watched from its first `--detach` run with 0.11.0 or later, such as a push through a [push-first hook](/docs/guides/push-first).
+The agent watches the repositories of its background runs. A repository is watched from its first `--detach` run with 0.11.0 or later, such as a push through a [push-first hook](/docs/guides/push-first). Before 0.30.0, one of its jobs had to run on this machine itself.
 
 ```sh
 towerline run --detach --set pre-push
@@ -65,7 +65,7 @@ When the head is a commit it hasn't seen, and no job here ran that commit (a pus
 towerline run --detach --report --replace --set <set> --commit <head> --branch <branch> --repo <origin>
 ```
 
-The jobs go through the queue like any other, show in `towerline ls` and `history`, and post their statuses on the commit where Towerline knows the code host (GitHub). A head whose settings no longer watch the branch runs nothing.
+The jobs go through the queue like any other, show in `towerline ls` and `history`, and post their statuses on the commit on GitHub. On another code host they run without a status, since 0.30.0; before, they didn't run. A head whose settings no longer watch the branch runs nothing.
 
 ## The newest head only
 

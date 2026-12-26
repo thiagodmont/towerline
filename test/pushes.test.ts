@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
-import { gitWith } from "../src/checkout.ts";
+import { checkoutsOf, gitWith, REPOSITORY_FILE } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { askPushed, pushTo, readRouter } from "../src/link.ts";
 import type { MachinesView } from "../src/machines.ts";
@@ -346,10 +355,11 @@ describe("a push from a runner", () => {
   const list = async (name: string) =>
     JSON.parse((await towerline(name, root, "machines", "--json")).out) as MachinesView;
   /** A router called `mac` and a runner called `laptop`, connected. */
-  async function two(...may: string[]): Promise<{ mac: Agent; laptop: Agent }> {
+  const two = (...may: string[]) => twoWith({}, ...may);
+  async function twoWith(more: Partial<AgentOptions>, ...may: string[]): Promise<{ mac: Agent; laptop: Agent }> {
     const config = join(root, "gitconfig");
     writeFileSync(config, `[url "${join(root, "remote.git")}"]\n  insteadOf = ${URL_HERE}\n`);
-    const mac = machine("mac", { env: { ...env, GIT_CONFIG_GLOBAL: config } });
+    const mac = machine("mac", { env: { ...env, GIT_CONFIG_GLOBAL: config }, ...more });
     const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     const address = `127.0.0.1:${free.port}`;
     await free.stop(true);
@@ -539,6 +549,35 @@ describe("a push from a runner", () => {
     expect(await laptop("files", id)).toMatchObject({ code: 1, err: expect.stringContaining("its files stay there") });
     // The router's own list says nothing of whose it is.
     expect((await towerline("mac", root, "ls", "--json")).out).not.toContain("pushed");
+  }, 30_000);
+
+  it("is heard by a router that runs no job itself, from its watched branches, on any code host", async () => {
+    const made = project();
+    writeFileSync(join(made.repo, ".towerline", "towerline.yml"), 'sets: { all: [ci/one] }\nwatch: { "*": all }\n');
+    git(made.repo, "commit", "-q", "-a", "-m", "watched");
+    arrive(made);
+    const watching = { ...env, GIT_CONFIG_GLOBAL: join(root, "gitconfig"), TOWERLINE_HOME: home("mac") };
+    const branches = { self: [process.execPath, MAIN], env: watching, everyMs: 50 };
+    const { mac, laptop } = await twoWith({ branches });
+    // Its clone knows that its remote has the commit, so another machine may be given it.
+    git(made.repo, "config", `url.${made.remote}.insteadOf`, URL_HERE);
+    git(made.repo, "fetch", "-q", "origin");
+    await towerline("mac", root, "config", "set", "slots", "0");
+    expect(await towerline("mac", made.repo, "run", "--detach", "--set", "all")).toMatchObject({ code: 0 });
+    await until("its job to run on the laptop", () => jobs(mac).includes("web ci/one passed"));
+    // No job ran on it, so it has no checkout, and knows the repository all the same.
+    const folder = checkoutsOf(paths(home("mac")).checkouts, "web", realpathSync(made.repo));
+    expect(readdirSync(folder)).toEqual([REPOSITORY_FILE]);
+    await until("main to be watched", () => existsSync(paths(home("mac")).watched));
+    git(root, "clone", "-q", made.remote, join(root, "elsewhere"));
+    git(join(root, "elsewhere"), "commit", "-q", "--allow-empty", "-m", "merged");
+    git(join(root, "elsewhere"), "push", "-q", "origin", "HEAD:main");
+    const commit = git(join(root, "elsewhere"), "rev-parse", "HEAD");
+    const heard = () => mac.queue.history(0).find((job) => job.commit === commit && job.state === "passed");
+    const job = await until("the new commit's job to run", heard);
+    expect(job).toMatchObject({ project: "web", name: "ci/one", branch: "main", repo: URL_HERE, target: "machine" });
+    expect(job).not.toHaveProperty("report");
+    await until("the laptop to have run both", () => jobs(laptop).length === 2);
   }, 30_000);
 
   it("is stopped by the machine that pushed it", async () => {
