@@ -9,7 +9,7 @@ This page lists every `towerline` command, its flags and their defaults. `towerl
 
 - **stdout and stderr.** Results go to stdout; messages, warnings and errors go to stderr. A script can read stdout and leave the rest to the terminal.
 - **`--json`.** Commands that take it print one JSON object on stdout, with a `schema` number. See [JSON output](/docs/reference/json-output).
-- **The agent.** `run`, `history`, `stats`, `signals` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs`, `files` and `cancel` need an agent that runs, and exit 1 without one.
+- **The agent.** `run`, `wait`, `history`, `stats`, `signals` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs`, `files` and `cancel` need an agent that runs, and exit 1 without one.
 - **Naming a job.** `status`, `logs`, `files` and `cancel` take a job's id, or the start of it when only one id starts so. A start that matches several ids exits 2 and says how many: give more of it.
 
 ```sh
@@ -23,6 +23,7 @@ towerline status jmxm8f    # the one job whose id starts with jmxm8f
 | `0` | It worked. |
 | `1` | An error: no agent (`status`, `logs`, `files`, `cancel`, `agent status`), no such job, a job with no log or files, a problem in the project's settings (`jobs`), a job that ended `lost` or is still stopping (`cancel`). |
 | `2` | A mistake in how it was called: an unknown flag, a missing value, a job id start that matches several jobs, a job the agent refuses. |
+| `3` | `towerline wait` can't say how the commit's jobs ended. |
 | `75` | `towerline agent` stopped to be started again (its service starts it again on any exit but 0). |
 
 `towerline run` exits with its command's own code, so a hook or a script sees the test's result. Its own codes, as `env` and `timeout` use them:
@@ -199,6 +200,44 @@ It takes no flags.
 ```sh
 towerline cancel jmxm8fcg
 ```
+
+## wait
+
+Waits until every job of a commit ended, and exits with their result: for a script or a coding agent that pushed with a [push-first hook](/docs/guides/push-first). Since 0.30.0.
+
+```sh
+towerline wait [--commit C] [--timeout 30m] [--json]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--commit C` | The commit whose jobs it waits for. Outside its repository, give the full id. | `HEAD` |
+| `--timeout D` | Give up after this long: seconds, minutes or hours (`90s`, `30m`, `2h`). | None |
+| `--json` | Print one object at the end, as JSON (`schema: 1`). | Off |
+
+```sh
+git push && towerline wait
+```
+
+It prints a line for each job as it ends, with the command that shows the log of one that failed, then the sum:
+
+```txt
+passed    web › ci/lint  jmxm8fcg7613925b0 in 11 s
+failed    web › ci/test  jmxm8fcg9a2b18e44 in 2 min 59 s (exit 1): towerline logs jmxm8fcg9a2b18e44
+never ran web › ci/e2e  its run ended before it ran this commit
+4e3f386b6521 didn't pass: 1 of its 2 jobs didn't pass, 1 never ran
+```
+
+| Exit code | Means |
+| ---- | ------- |
+| `0` | Every job passed. A failure that the job allows (`continue-on-error`) doesn't count. |
+| `1` | A job didn't pass, or never ran though it should have: one it needs failed, or its run was stopped. |
+| `3` | It can't be known: no job came within a minute (a push that this machine, as a router, still fetches is waited for), `--timeout` ran out, the agent went away and didn't come back within a minute, or the agent is from before 0.30.0 (`towerline agent restart` starts this version's). |
+
+- The last job of each name counts, so a job run again replaces the one before.
+- A job run on a working tree with changes isn't the commit's, and doesn't count.
+- When the commit's jobs are on this machine's [router](/docs/targets/machine), it exits 3 and says to run it there.
+- It asks this machine's agent, not GitHub: jobs that GitHub Actions started by itself aren't among them.
 
 ## history
 

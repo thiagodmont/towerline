@@ -37,6 +37,7 @@ import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
 import { CLOUD_TARGETS, type CloudTargetKind, cloudTargetKind } from "./targets.ts";
 import { VERSION } from "./version.ts";
+import { wait } from "./wait.ts";
 
 /** Where a command writes: results to `out`, messages to `err`. */
 export interface Io {
@@ -45,10 +46,10 @@ export interface Io {
 }
 
 /**
- * Exit codes: 0 ok, 1 an error, 2 a mistake in how it was called. 75 (`EX_TEMPFAIL`) is the agent's when it stops to
- * be started again: its service starts it again on any exit but 0.
+ * Exit codes: 0 ok, 1 an error, 2 a mistake in how it was called, 3 (`wait`) that it can't be known. 75 (`EX_TEMPFAIL`)
+ * is the agent's when it stops to be started again: its service starts it again on any exit but 0.
  */
-export const EXIT = { ok: 0, error: 1, usage: 2, restart: 75 } as const;
+export const EXIT = { ok: 0, error: 1, usage: 2, unknown: 3, restart: 75 } as const;
 
 const HELP = `towerline: one queue for every project's CI jobs
 
@@ -80,6 +81,10 @@ Usage:
   towerline files <job> [--json]                        the files its steps kept (\`actions/upload-artifact\`), such
                                                         as a test report, and where they are
   towerline cancel <job>                                cancel a waiting job, or stop a running one
+  towerline wait [--commit C] [--timeout 30m] [--json]  wait until the jobs of HEAD's commit (or C's) ended, saying
+                                                        how each did: exit code 0 when all passed, 1 when one
+                                                        didn't, 3 when it can't be known (no job came, the time
+                                                        ran out)
   towerline history [--project P] [--name N] [--state S[,S…]] [--since 7d] [-n 20] [--json]
                                                         the jobs that ended, newest first: how long they waited
                                                         and ran, against their usual time
@@ -156,6 +161,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
     return command(first, args.slice(1), io, sys);
   }
   if (first === "history" || first === "stats" || first === "signals") return report(first, args.slice(1), io, sys);
+  if (first === "wait") return wait(args.slice(1), io, sys);
   if (first === "dashboard") return dashboard(args.slice(1), io, sys);
   if (first === "machines") return machines(args.slice(1), io, sys);
   if (first === "join") return joinRouter(args.slice(1), io, sys);

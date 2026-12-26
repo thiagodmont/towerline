@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
+import type { CommitHere } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
 import { Coming, type JobToCome, parseRunToCome, type RunToCome, Telling } from "../src/coming.ts";
 import { paths } from "../src/paths.ts";
@@ -32,6 +33,8 @@ describe("the jobs a run is still to queue", () => {
       jobs: [job("b")],
     });
     expect(parseRunToCome({ project: "web", jobs: [] })).toEqual({ project: "web", jobs: [] });
+    const said = { id: "r1", dirty: true, planned: ["a", "b"], left: ["b"], allowed: ["j1"] };
+    expect(parseRunToCome({ project: "web", jobs: [], ...said })).toEqual({ project: "web", jobs: [], ...said });
   });
 
   it("are refused when they aren't right, saying why", () => {
@@ -42,6 +45,11 @@ describe("the jobs a run is still to queue", () => {
       [{ ...ok, project: "" }, "`project` is a string"],
       [{ ...ok, branch: 3 }, "`branch` is a string, not a blank one"],
       [{ ...ok, pr: { number: "3", url: null } }, "`pr` is `{number, url}`: a whole number, and a string or null"],
+      [{ ...ok, id: "" }, "`id` is a string, not a blank one"],
+      [{ ...ok, dirty: "yes" }, "`dirty` is true or false"],
+      [{ ...ok, planned: "b" }, "`planned` is a list of jobs' names"],
+      [{ ...ok, left: [1] }, "`left` is a list of jobs' names"],
+      [{ ...ok, allowed: [""] }, "`allowed` is a list of jobs' ids"],
       [{ ...ok, jobs: undefined }, list],
       [{ ...ok, jobs: [{ ...job("b"), targets: [] }] }, list],
       [{ ...ok, jobs: [{ ...job("b"), after: "a" }] }, list],
@@ -50,14 +58,42 @@ describe("the jobs a run is still to queue", () => {
     for (const [body, why] of cases) expect(parseRunToCome(body)).toBe(why);
   });
 
+  it("are kept before they are known here, and a change again when it couldn't be", () => {
+    let full = true;
+    const said: unknown[] = [];
+    const keep =
+      (what: string) =>
+      (...args: unknown[]) => {
+        if (full) throw new Error("no space left on the disk");
+        said.push([what, ...args]);
+      };
+    const coming = new Coming({ runBegan: keep("began"), runNow: keep("now"), runEnded: keep("ended") });
+    const run = { id: "r1", project: "web", commit: "abc", planned: ["a"], left: ["a"], jobs: [] };
+    expect(() => coming.add(run)).toThrow("no space left");
+    expect(coming.has("r1")).toBe(false);
+    full = false;
+    const { remove } = coming.add(run);
+    full = true;
+    expect(() => coming.set("r1", { jobs: [], left: [] })).toThrow("no space left");
+    full = false;
+    expect(coming.set("r1", { jobs: [], left: [] })).toBe(true);
+    remove();
+    const { jobs: _, ...kept } = run;
+    expect(said).toEqual([
+      ["began", { ...kept, allowed: [] }],
+      ["now", "r1", { left: [], allowed: [] }],
+      ["ended", "r1"],
+    ]);
+  });
+
   it("go to the targets there are, or are said as they came when there is none", () => {
     const coming = new Coming();
-    const id = coming.add({ project: "web", jobs: [job("b", ["boat", "local"]), job("c", ["boat"])] });
+    const { id, remove } = coming.add({ project: "web", jobs: [job("b", ["boat", "local"]), job("c", ["boat"])] });
     expect(coming.list(["local"])[0]?.jobs.map((j) => j.targets)).toEqual([["local"], ["boat"]]);
-    expect(coming.set(id, [])).toBe(true);
-    expect(coming.list(["local"])[0]?.jobs).toEqual([]);
-    coming.remove(id);
-    expect([coming.list([]), coming.set(id, [])]).toEqual([[], false]);
+    expect(coming.set(id, { jobs: [] })).toBe(true);
+    expect([coming.list(["local"]), coming.has(id)]).toEqual([[], true]);
+    remove();
+    expect([coming.has(id), coming.set(id, { jobs: [] })]).toEqual([false, false]);
   });
 });
 
@@ -73,44 +109,39 @@ describe("a run telling the agent of them", () => {
   it("says each change, lets go when there are none, and says them again to an agent that started since", async () => {
     agent = startAgent({ dir: home, heartbeatMs: 5 });
     const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
-    telling.say([]);
-    telling.say([job("b"), job("c")]);
+    telling.say({ jobs: [] });
+    telling.say({ jobs: [job("b"), job("c")] });
     await keeps([["b", "c"]]);
-    telling.say([job("c")]);
+    telling.say({ jobs: [job("c")] });
     await keeps([["c"]]);
-    telling.say([]);
+    telling.say({ jobs: [] });
     await keeps([]);
-    telling.say([job("d")]);
+    telling.say({ jobs: [job("d")] });
     await keeps([["d"]]);
     await agent.stop();
+    // With no change to say: the next agent hears of it all the same.
     agent = startAgent({ dir: home });
-    expect(await kept()).toEqual([]);
-    telling.say([job("e")]);
+    await keeps([["d"]]);
+    telling.say({ jobs: [job("e")] });
     await keeps([["e"]]);
     telling.close();
     await keeps([]);
-    telling.say([job("f")]);
+    telling.say({ jobs: [job("f")] });
     await Bun.sleep(20);
     expect(await kept()).toEqual([]);
   });
 
-  it("loses a change said while no agent runs, and says the next to the one there then", async () => {
+  it("says a change made while no agent runs to the one there next", async () => {
     agent = startAgent({ dir: home });
-    let tries = 0;
-    const telling = new Telling(paths(home).socket, async () => {
-      tries++;
-      return { project: "web" };
-    });
-    telling.say([job("b"), job("c")]);
+    const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
+    telling.say({ jobs: [job("b"), job("c")] });
     await keeps([["b", "c"]]);
     await agent.stop();
-    telling.say([job("c")]);
     // Tried while none is there.
-    await until(() => tries === 2);
-    await Bun.sleep(20);
+    await telling.say({ jobs: [job("c")] });
     agent = startAgent({ dir: home });
-    expect(await kept()).toEqual([]);
-    telling.say([job("d")]);
+    await keeps([["c"]]);
+    telling.say({ jobs: [job("d")] });
     await keeps([["d"]]);
     telling.close();
     await keeps([]);
@@ -119,7 +150,7 @@ describe("a run telling the agent of them", () => {
   it("does nothing without an agent, nor with one from before it", async () => {
     let asked = 0;
     const alone = new Telling(join(home, "none.sock"), async () => ({ project: "web" }));
-    alone.say([job("b")]);
+    alone.say({ jobs: [job("b")] });
     const old = Bun.serve({
       unix: paths(home).socket,
       fetch: () => {
@@ -128,13 +159,103 @@ describe("a run telling the agent of them", () => {
       },
     });
     const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
-    telling.say([job("b")]);
+    telling.say({ jobs: [job("b")] });
     await until(() => asked > 0);
     await Bun.sleep(10);
-    telling.say([job("c")]);
+    telling.say({ jobs: [job("c")] });
     await Bun.sleep(10);
     expect(asked).toBe(1);
+    alone.close();
     await old.stop(true);
+  });
+
+  it("is with the agent once it was said, and its end too, for as long as it holds on to it", async () => {
+    agent = startAgent({ dir: home });
+    const commit = "a".repeat(40);
+    const runs = async () => {
+      const res = await client().request("GET", `/v1/commits/${commit}`);
+      return ((await res.json()) as CommitHere).runs.map(({ planned, left, allowed, going }) => ({
+        ...{ planned, left, allowed, going },
+      }));
+    };
+    const planned = ["a", "b"];
+    const telling = new Telling(paths(home).socket, async () => ({ project: "web", commit, planned }));
+    await telling.say({ jobs: [], left: planned });
+    expect(await runs()).toEqual([{ planned, left: planned, allowed: [], going: true }]);
+    // The same said again is no change, and holds back none that follows.
+    await telling.say({ jobs: [], left: planned });
+    await telling.say({ jobs: [job("b")], left: ["b"], allowed: ["j1"] });
+    expect(await runs()).toEqual([{ planned, left: ["b"], allowed: ["j1"], going: true }]);
+    await telling.end({ left: [], allowed: ["j1"] });
+    await until(async () => Bun.deepEquals(await runs(), [{ planned, left: [], allowed: ["j1"], going: false }]));
+    // One whose tree has changes isn't its commit's, nor is one of no commit.
+    const dirty = new Telling(paths(home).socket, async () => ({ project: "web", commit, planned, dirty: true }));
+    await dirty.say({ jobs: [], left: planned });
+    expect(await runs()).toHaveLength(1);
+    dirty.close();
+  });
+
+  it("is asked again by an agent that fails, and lets go of one that refuses it", async () => {
+    let status = 500;
+    let asked = 0;
+    const odd = Bun.serve({
+      unix: paths(home).socket,
+      fetch: () => {
+        asked++;
+        return Response.json({ error: "no" }, { status });
+      },
+    });
+    const telling = new Telling(paths(home).socket, async () => ({ project: "web" }), { againMs: 1, endMs: 10 });
+    await telling.say({ jobs: [] });
+    await until(() => asked > 2);
+    status = 400;
+    const before = asked;
+    await until(() => asked > before);
+    // The one that refused it is asked no more, whatever changes.
+    const after = asked;
+    await telling.say({ jobs: [job("b")] });
+    await Bun.sleep(50);
+    expect(asked).toBe(after);
+    await telling.end({ left: [] });
+    await odd.stop(true);
+  });
+
+  it("keeps its connection while the agent is too busy to hear a change, and finds what it says of itself once", async () => {
+    agent = startAgent({ dir: home });
+    const commit = "a".repeat(40);
+    let found = 0;
+    const telling = new Telling(paths(home).socket, async () => {
+      found++;
+      return { project: "web", commit, planned: ["a", "b"] };
+    });
+    await telling.say({ jobs: [], left: ["a", "b"] });
+    const going = async () => {
+      const res = await client().request("GET", `/v1/commits/${commit}`);
+      return ((await res.json()) as CommitHere).runs.map((run) => [run.left, run.going]);
+    };
+    // Its changes don't come through, as with an agent that doesn't answer in time; nor does another connection.
+    const ask = AgentClient.prototype.request;
+    let refused = 0;
+    const deaf = spyOn(AgentClient.prototype, "request").mockImplementation(function (this: AgentClient, ...args) {
+      if (args[0] === "GET") return ask.apply(this, args);
+      refused++;
+      return Promise.reject(new Error("timed out"));
+    });
+    try {
+      await telling.say({ jobs: [], left: ["b"] });
+      expect(refused).toBe(2);
+      expect(await going()).toEqual([[["a", "b"], true]]);
+    } finally {
+      deaf.mockRestore();
+    }
+    await until(async () => Bun.deepEquals(await going(), [[["b"], true]]));
+    // Another agent: the run is the same.
+    await agent.stop();
+    agent = startAgent({ dir: home });
+    await until(async () => Bun.deepEquals(await going(), [[["b"], true]]));
+    expect(found).toBe(1);
+    await telling.end({ left: [] });
+    await until(async () => Bun.deepEquals(await going(), [[[], false]]));
   });
 
   it("is refused what isn't right, and a run that isn't there", async () => {
@@ -146,5 +267,7 @@ describe("a run telling the agent of them", () => {
     expect(await status("POST", "/v1/coming", { project: "web" })).toBe(400);
     expect(await status("POST", "/v1/coming/x", { jobs: 1 })).toBe(400);
     expect(await status("POST", "/v1/coming/x", { jobs: [] })).toBe(404);
+    expect(await status("POST", `/v1/commits/${"a".repeat(40)}`)).toBe(405);
+    expect(await status("GET", "/v1/commits/HEAD")).toBe(404);
   });
 });

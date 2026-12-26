@@ -22,7 +22,11 @@ instead of slowing each other down.
 - A command that uses the dev database or port 5432 adds `--lock web:db` or `--lock port:5432`.
 - Exit code 125: Towerline couldn't run the command. 143: it was canceled, or a newer run replaced it.
 - `towerline ls` shows what runs and waits; `towerline logs <job>` shows what a run printed.
+- After a push, `towerline wait` waits for the commit's checks: exit code 0 when all passed, 1 when
+  one didn't (it names the command that shows the log), 3 when it can't tell.
 ```
+
+`towerline wait` is there since 0.30.0. Leave its line out with an older version.
 
 `towerline run --` runs the command in the same folder, with the same environment, input and output, and exits with the command's code, so an agent reads the result as it would without Towerline. A run that gets its slot at once prints nothing of its own; one that waits says, on stderr, who it waits behind.
 
@@ -59,6 +63,7 @@ Every command writes results to stdout and messages to stderr. `--json` is stabl
 towerline ls --json                    # what runs and waits, by target
 towerline status <job> --json          # one job: state, times, commit, what it waits for
 towerline logs <job> --follow          # its log, until it ends
+towerline wait --json                  # how the jobs of HEAD's commit ended, once they did (since 0.30.0)
 towerline history --project web --name test --json  # the runs that ended
 towerline jobs --json                  # the project's jobs, and whether each runs here
 ```
@@ -89,6 +94,14 @@ See [Slots, weights and locks](/docs/guides/slots-and-locks) for how to name loc
 ## Push without waiting
 
 With a push-first pre-push hook, an agent's `git push` returns at once. Its checks run in a checkout of the commit pushed, take turns with the other agents' runs, and post their statuses on the pull request. See [Push first, check after](/docs/guides/push-first).
+
+`towerline wait` then waits for them, in one command, instead of a loop on `ls` or on the pull request's statuses (since 0.30.0):
+
+```sh
+git push && towerline wait --timeout 30m
+```
+
+It prints each check as it ends and exits 0 when all passed, 1 when one didn't, and 3 when it can't be known, such as when no check came. An agent should treat 3 as "not checked", never as passed. See [wait](/docs/reference/cli#wait).
 
 A push from a worktree runs the hook in that worktree, so give the hook's `towerline run` a `--project` too (`--project web`), for its runs to share one history.
 

@@ -163,8 +163,9 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 |                              | (`usual=1`: each job's usual time, by id; `recent=N`: the last N jobs that ended, newest first) |
 |                              | (`coming=1`: the jobs that runs connected now are still to queue)                               |
 |                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target)     |
-| `POST /v1/coming`            | say the jobs a run is still to queue, held by its connection (› Jobs to come)                   |
+| `POST /v1/coming`            | say a run, and the jobs it is still to queue, held by its connection (› Jobs to come)           |
 | `POST /v1/coming/{id}`       | these are its jobs to come now                                                                  |
+| `GET /v1/commits/{sha}`      | a commit's jobs and runs: whether each goes on, and what it has left (› Waiting for a commit)   |
 | `GET /v1/jobs/{id}`          | one job                                                                                         |
 | `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
 |                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
@@ -546,15 +547,75 @@ its job waiting for one in line here, `towerline ls` showed no sign of it, nor w
   its targets and the jobs it waits for: those it needs that haven't ended, or in the foreground the one whose turn it
   is. The first line of the answer gives an id, and each change goes to `POST /v1/coming/{id}`. The agent keeps them in
   memory for as long as the connection is open. So they are gone once queued, skipped, canceled or replaced, when the
-  run says so, and when it ends or dies, with nothing to say. A run with no such job opens none.
+  run says so, and when it ends or dies, with nothing to say. A run with no such job holds one too (› Waiting for a
+  commit).
 - **They are said, not queued**: they hold no place, slot or lock, count in neither `running` nor `queued`, don't keep
   an agent from leaving, and a job's `if:` may still skip them.
-- **It never costs the run anything**: what can't be said (an agent from before this, one that went away) isn't shown.
-  The next change is said to the agent there then.
+- **It never fails the run**: what can't be said (an agent from before this, one that went away) isn't shown, and is said
+  again to the next agent. What it may cost, 5 seconds before the first job and 2 at the end, is › Waiting for a commit.
 - **Shown** by `towerline ls` under the first of their targets this agent has, with how each job they wait for is;
   `--json` has them in `targets[].toCome`, apart from `queued`, which older readers count. `ls` also says the room of
   each cloud target turned on, idle or not (`0 of 1 in use`, `targets[].room`), but for an idle one that can't run jobs
   now. The menu bar and the dashboard don't show them yet.
+
+## Waiting for a commit
+
+After a push nothing on the command line said "the checks of this commit ended, and here is how" (TOW-67). `towerline
+wait` does: it prints each job of a commit as it ends, and exits once all have, with their result.
+
+```sh
+towerline wait                     # HEAD's jobs in this repository
+towerline wait --commit <sha> --timeout 30m --json
+```
+
+**When all have ended.** The queue alone can't tell: between two jobs of a run (one ended, the next that `needs` it not
+queued yet) it has none. Nor can the jobs to come: one leaves that list as its run begins to prepare it, entries held back
+by `max-parallel` were never in it, and a run with none said nothing. So a run says that it goes on:
+
+- **Every run of the project's jobs holds its connection** (`POST /v1/coming`) from before it queues its first job to its
+  end, with jobs to come or not. It waits for the agent to have it before that first job, 5 seconds at most, and a stop
+  signal ends that wait. It says its jobs by name (`planned`), those it hasn't settled (`left`), and the ids of those whose
+  failure it allows (`allowed`, `continue-on-error`). A job is settled once every entry of it ended, or once it was skipped
+  by its own `if:`. One skipped because a job it needs didn't pass isn't: it should have run. Nor is one that ran changes
+  made to the working tree, or another commit, since the run began. The entries of a matrix are in `left` by their own
+  names, once known.
+- **The agent keeps that in its database** (the table `runs`), as each change comes, for a clean commit alone: a tree with
+  changes isn't the commit. A run is over when it closes its connection. What is in `left` then **never ran**: its run
+  died, was stopped or replaced, couldn't run it, or a job it needs didn't pass. It counts as not passed, unless a later
+  run of the commit has that job among its own, or a job of that name came since the run began (a run that died before it
+  could say that its job ended).
+- **An agent that stops isn't the end of its runs.** A run looks for the next agent after 250 ms, then twice as long each
+  time, up to 4 seconds, and says itself again by the same id. One that isn't there 15 seconds after the agent started is
+  over. A run that ends while no agent is there looks for one for 2 seconds more, to say its end. Its connection stays
+  while the agent is too busy to hear a change: the change is said again.
+- A push a router took and is fetching still counts as a run that goes on.
+
+A commit is done when a job or a run of it came, none waits or runs, and no run of it goes on. With every job skipped by
+its own `if:`, it passed. One whose jobs ran before the agent had this (0.30.0) is judged by its jobs alone: the runs of
+then weren't kept.
+
+**What counts.** The last job of each name, by project: one run again replaces the one before. All passed: exit code 0.
+One that didn't, or that never ran: 1. A failure its run allows doesn't count. One a newer push replaced says so, and
+counts as not passed. A job of a tree with changes isn't the commit's: it counts for nothing, either way, and no longer
+keeps a watched branch's set from running on that commit.
+
+**When it can't be known**, the exit code is 3, never 0 or 1:
+
+- No job came within 60 seconds: a watched branch's come up to 30 seconds after the push, and take a moment to be fetched.
+- The time given ran out (`--timeout`; none by default, as a run of an agent has a limit of its own). A result that is there
+  at the last look is said, though: it is known.
+- The agent went away. That is said, and it is waited for, 60 seconds at most: an agent that starts again has the jobs and
+  the runs in its database.
+- The agent is from before this.
+- The commit's jobs are on this machine's router, which took its push (› A push from a runner; the table `pushed`) or gave
+  this machine one of them (`jobs.given`, the router's name): it says to ask there, at once. How the ones it was given ended says nothing of the others.
+
+**What it prints**: a line for each job as it ends, to stdout, with the command that shows the log of one that failed, then
+the sum. What it waits for goes to stderr. `--json` prints one object at the end, however it ended. It asks the agent each
+second (`GET /v1/commits/{sha}`), and starts one when none runs, as `towerline history` does.
+
+Not chosen: asking the code host for the statuses (a network, a login, and only what is reported), and a filter of
+`history` by commit, which can't say that all ended.
 
 ## History and stats
 
@@ -1551,6 +1612,7 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` that have `github`
 | `towerline run --report … -- <cmd>`                        | post its status on its commit as it changes (`gh`)   |
 | `towerline run --replace[=running] … -- <cmd>`             | cancel older runs of the job on its branch           |
 | `towerline run --lock NAME … -- <cmd>`                     | run only when no running job holds the lock          |
+| `towerline wait [--commit C] [--timeout 30m] [--json]`     | wait until a commit's jobs ended: 0 when all passed  |
 | `towerline history [--project P] [--since 7d] [--json]`    | the jobs that ended, newest first, and their times   |
 | `towerline stats [--project P] [--since 7d] [--json]`      | each job's runs, share passed, p50, p90 and trend    |
 | `towerline signals [--project P] [--since 7d] [--json]`    | the patterns that cost time, and the runs of each    |

@@ -4,6 +4,13 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **`towerline wait` waits until the jobs of a commit ended, and says how**: `git push && towerline wait`. It prints each
+  job as it ends, with the command that shows the log of one that failed. Its exit code is 0 when all passed, 1 when one
+  didn't or never ran, and 3 when that can't be known: no job came within a minute, or the time of `--timeout` ran out.
+  `--commit` names another commit than `HEAD`, and `--json` prints one object at the end. The run and the agent need this
+  version or a later one.
+- **A job run on a working tree with changes no longer keeps a watched branch's jobs from running on that commit.** The
+  agent took it for the commit's own.
 - **A box on Instabox or Boat can no longer fill this machine's disk or memory with its log.** The agent copied the whole log
   and read it into memory, however large: a test that prints without end could stop every project's jobs. A log over 50 MB
   keeps its end now, which says how the job ended. A box that sends more all the same is stopped, and its job fails.

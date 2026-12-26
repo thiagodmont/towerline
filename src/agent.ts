@@ -5,6 +5,7 @@ import { NO_ADDRESS, ownAddresses } from "./address.ts";
 import {
   type AgentInfo,
   API,
+  type CommitHere,
   type Event,
   type Leaving,
   parseEnd,
@@ -16,7 +17,7 @@ import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { selfCommand } from "./client.ts";
 import { type CodeHost, PullRequests } from "./codehost.ts";
-import { Coming, parseJobsToCome, parseRunToCome, type RunToCome } from "./coming.ts";
+import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts";
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
 import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
@@ -29,7 +30,7 @@ import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
-import { Pushes, type PushesOptions, parsePush } from "./pushes.ts";
+import { type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import { Reporter } from "./report.ts";
 import { eachOnce, repositoriesOf } from "./repositories.ts";
@@ -71,6 +72,8 @@ export interface AgentOptions {
   watch?: Watch;
   /** How often a leaving agent looks whether nothing runs or waits, in milliseconds. */
   checkMs?: number;
+  /** How long after it starts a run from before may take to say itself again: until then it may go on, in milliseconds. */
+  runsMs?: number;
   /** How it finds the pull request of a job's branch, when its run didn't say one (its code host, by default). */
   pullRequests?: PullRequests;
   /** The code host of a repository, for the jobs that report their status (`hostOf`, by default). */
@@ -218,6 +221,7 @@ export function startAgent({
   service,
   watch,
   checkMs = 250,
+  runsMs = 15_000,
   pullRequests = new PullRequests(),
   hostOf,
   dashboardPort = 0,
@@ -378,6 +382,7 @@ export function startAgent({
           env,
           name,
           router,
+          from: () => network.routerName() ?? "",
           say,
           slots: () => queue.local.slots,
           onIdle: () => network.changed(),
@@ -414,7 +419,7 @@ export function startAgent({
     const startedAt = Date.now();
     let { slotsFrom } = config;
     const streams = new Set<() => void>();
-    const coming = new Coming();
+    const coming = new Coming(store);
     let leave!: (left: Left) => void;
     const left = new Promise<Left>((resolve) => {
       leave = resolve;
@@ -624,6 +629,25 @@ export function startAgent({
           limitMachine,
           renameMachine,
           logs,
+          pushed: (push, router) => opened.pushed(push, router),
+          commit: (commit) => {
+            const kept = opened.runsOf(commit);
+            // A run says itself again to an agent that started since: until it had the time to, it may go on.
+            const early = Date.now() - startedAt < runsMs;
+            const jobs = opened.jobsOf(commit);
+            // A router that gave it one of them knows more: the rest of the commit's jobs, and how these end there.
+            const given = jobs.findLast((job) => job.given !== undefined)?.given;
+            return {
+              startedAt,
+              jobs: jobs.filter((job) => job.given === undefined),
+              runs: kept.map(({ endedAt, ...run }) => ({
+                ...run,
+                going: coming.has(run.id) || (endedAt === null && early),
+              })),
+              fetching: pushes.has(commit),
+              router: opened.routerOf(commit) ?? given ?? null,
+            };
+          },
         }),
       error: (error) => json(500, { error: error.message }),
     });
@@ -672,7 +696,8 @@ export function startAgent({
         // Without the providers' keys it started with: a run leaves out those config.json names when it runs, and the
         // file may name other variables by then.
         env: withoutKeys(dir, rest.env ?? process.env),
-        ranCommit: (commit, repo) => !closed && (opened.hasCommit(commit, repo) || network.pushed(commit, repo)),
+        ranCommit: (commit, repo) =>
+          !closed && (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined),
         say: (line) => console.error(`towerline agent: ${line}`),
       });
       watcher = its;
@@ -800,6 +825,10 @@ interface Context {
   heartbeatMs: number;
   /** The jobs the runs connected now are still to queue. */
   coming: Coming;
+  /** Keeps that a router took a push of this machine's. */
+  pushed: (push: Push, router: string) => void;
+  /** What there is of a commit here (`GET /v1/commits/{sha}`). */
+  commit: (commit: string) => CommitHere;
   /** How to end each open stream, for `stop`. */
   streams: Set<() => void>;
   /** Whether it takes no new job: it is stopping, or was asked to leave (it drains). */
@@ -852,6 +881,7 @@ const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
 const COMING = /^\/v1\/coming\/([^/]+)$/;
+const COMMIT = /^\/v1\/commits\/([0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOG = /^\/v1\/jobs\/([^/]+)\/log$/;
 
 const areWords = (value: unknown): value is string[] =>
@@ -900,7 +930,9 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/push") {
     if (method !== "POST") return notAllowed("POST");
     const push = parsePush(Object(await body(req)) as Record<string, unknown>);
-    return json(200, await ctx.network.push(push));
+    const taken = await ctx.network.push(push);
+    if (typeof push !== "string" && "router" in taken) ctx.pushed(push, taken.router);
+    return json(200, taken);
   }
   const joined = JOINED.exec(path);
   if (joined !== null) {
@@ -970,13 +1002,20 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     }
     return json(200, { jobs: ctx.queue.history(since) });
   }
+  const commit = COMMIT.exec(path);
+  if (commit !== null) {
+    if (method !== "GET") return notAllowed("GET");
+    return json(200, ctx.commit(commit[1] as string));
+  }
   if (path === "/v1/coming") return method === "POST" ? come(req, ctx) : notAllowed("POST");
   const coming = COMING.exec(path);
   if (coming !== null) {
     if (method !== "POST") return notAllowed("POST");
-    const jobs = parseJobsToCome(Object(await body(req)).jobs);
-    if (typeof jobs === "string") return json(400, { error: jobs });
-    return ctx.coming.set(coming[1] as string, jobs) ? json(200, {}) : json(404, { error: "no such run" });
+    const now = parseRunNow(await body(req));
+    if (typeof now === "string") return json(400, { error: now });
+    return ctx.coming.set(decodeURIComponent(coming[1] as string), now)
+      ? json(200, {})
+      : json(404, { error: "no such run" });
   }
   if (path === "/v1/jobs") {
     if (method === "GET") {
@@ -1119,20 +1158,20 @@ async function submit(req: Request, ctx: Context): Promise<Response> {
 }
 
 /**
- * `POST /v1/coming`: keeps the jobs a run is still to queue while its connection is open (`Coming`). The first line says
- * the id its changes go to (`POST /v1/coming/{id}`); then a heartbeat now and then.
+ * `POST /v1/coming`: keeps a run, with the jobs it is still to queue, while its connection is open (`Coming`). The first
+ * line says the id its changes go to (`POST /v1/coming/{id}`); then a heartbeat now and then. A connection the agent
+ * closes, as it stops, isn't the run's end: it goes on, and says itself to the next agent.
  */
 async function come(req: Request, ctx: Context): Promise<Response> {
   const run = parseRunToCome(await body(req));
   if (typeof run === "string") return json(400, { error: run });
   const encoder = new TextEncoder();
-  const id = ctx.coming.add(run);
+  const { id, remove } = ctx.coming.add(run);
   let beat: ReturnType<typeof setInterval> | undefined;
   let close: (() => void) | undefined;
   const over = () => {
     clearInterval(beat);
     if (close !== undefined) ctx.streams.delete(close);
-    ctx.coming.remove(id);
   };
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -1145,7 +1184,10 @@ async function come(req: Request, ctx: Context): Promise<Response> {
       };
       ctx.streams.add(close);
     },
-    cancel: over,
+    cancel: () => {
+      over();
+      remove();
+    },
   });
   return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
 }

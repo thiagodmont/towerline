@@ -59,6 +59,32 @@ export interface AgentInfo {
   folders?: Unopened[];
 }
 
+/** A run of a commit's jobs: its jobs by name, those it has left (`RunNow`), and whether it goes on. */
+export interface RunHere {
+  id: string;
+  project: string;
+  planned: string[];
+  left: string[];
+  /** The ids of its jobs whose failure doesn't fail it. */
+  allowed: string[];
+  beganAt: number;
+  going: boolean;
+}
+
+/** What an agent has of a commit (`GET /v1/commits/{sha}`), for `towerline wait`. */
+export interface CommitHere {
+  /** When the agent started. */
+  startedAt: number;
+  /** Its jobs, in the order they came. */
+  jobs: Job[];
+  /** The runs of the project's jobs for it, in the order they began. */
+  runs: RunHere[];
+  /** Whether a runner pushed it here, and it is on its way from its remote: its run comes. */
+  fetching: boolean;
+  /** The router its jobs are at: one that took its push from here, or gave this machine one of them. */
+  router: string | null;
+}
+
 /**
  * Why an agent is leaving, and how. `upgrade`: its program changed on disk (an upgrade), to `version`; it restarts into
  * it once nothing runs or waits, taking jobs meanwhile. `asked` (`POST /v1/agent/stop`): it takes no new job, and stops

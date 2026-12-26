@@ -137,8 +137,11 @@ describe("a push the router took", () => {
     router.take("laptop", one);
     await Bun.sleep(100);
     expect([started.length, router.busy]).toEqual([0, true]);
+    // `towerline wait` counts it as a run to come.
+    expect([router.has(made.commit), router.has("0".repeat(40))]).toEqual([true, false]);
     arrive(made);
     await until("both to be started", () => !router.busy);
+    expect(router.has(made.commit)).toBe(false);
     const [clone] = readdirSync(join(root, "pushed"));
     const cwd = join(root, "pushed", clone as string);
     expect(readdirSync(cwd)).toEqual([".git"]);

@@ -12,7 +12,7 @@ import {
 import { cpus as cores, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
-import { type Event, parseRequest } from "../src/api.ts";
+import { type CommitHere, type Event, parseRequest } from "../src/api.ts";
 import type { Commits } from "../src/boxes.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
@@ -986,6 +986,43 @@ describe("two machines", () => {
       const info = await new AgentClient(paths(home("phone")).socket).info();
       return info?.containers?.why === "no more files";
     });
+  });
+
+  it("say which router took a push, to who waits for its commit's jobs", async () => {
+    await router();
+    code = ((await post("mac", "/v1/machines", { name: "phone", mayPush: true })) as { code: string }).code;
+    await runner();
+    const commit = "a".repeat(40);
+    const repo = "https://example.com/acme/web.git";
+    const push = { project: "web", set: "all", commit, branch: "b", repo, report: false };
+    await until("it to be taken", async () => ((await post("phone", "/v1/push", push)) as { router?: string }).router);
+    const here = async (name: string, of = commit) => {
+      const res = await new AgentClient(paths(home(name)).socket).request("GET", `/v1/commits/${of}`);
+      const { router, fetching, jobs, runs } = (await res.json()) as CommitHere;
+      return { router, fetching, jobs, runs };
+    };
+    const none = { router: null, fetching: false, jobs: [], runs: [] };
+    expect(await here("phone")).toEqual({ ...none, router: "mac" });
+    expect(await here("phone", "b".repeat(40))).toEqual(none);
+    // Nor does a job its router gave it say how the commit's ended: the others are there.
+    const other = "c".repeat(40);
+    const job = {
+      project: "web",
+      name: "x",
+      commit: other,
+      command: ["x"],
+      weight: 1,
+      targets: ["local"],
+      given: "old mac",
+    };
+    expect((agents[1] as Agent).queue.submit(job, () => {})).toMatchObject({ given: "old mac" });
+    expect(await here("phone", other)).toEqual({ ...none, router: "old mac" });
+    // An agent that starts again knows it still.
+    await (agents[1] as Agent).stop();
+    machine("phone");
+    expect(await here("phone")).toEqual({ ...none, router: "mac" });
+    // There it is looked for on its remote, until its jobs are queued.
+    expect(await here("mac")).toEqual({ ...none, fetching: true });
   });
 
   it("share a project's `local` jobs: this one first, then the other, a command only when it says what it runs on", async () => {

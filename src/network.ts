@@ -128,8 +128,6 @@ export class Network {
   readonly #free: (worker: RunnerWork) => number;
   /** Takes a push of one of its runners: whether it did. */
   readonly #push: (name: string, push: Push) => boolean;
-  /** The commits its router took, with their repository: run there, not here again (a watched branch). */
-  readonly #pushed = new Set<string>();
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
@@ -302,9 +300,9 @@ export class Network {
     const { router } = joined;
     const signal = AbortSignal.timeout(waitMs);
     while (joined.link.state.why === "connecting" && !signal.aborted) await Bun.sleep(20);
-    const { connected, why, mayPush, router: says } = joined.link.state;
+    const { connected, why, mayPush } = joined.link.state;
     if (mayPush === false) return {};
-    const name = says?.name ?? router.address;
+    const name = joined.link.state.router?.name ?? router.address;
     if (!connected) return { why: `not connected to the router ${name}: ${why}` };
     if (typeof push === "string") return { why: push };
     try {
@@ -312,13 +310,12 @@ export class Network {
     } catch (error) {
       return { why: `the router ${name} didn't take it: ${(error as Error).message}` };
     }
-    this.#pushed.add(`${push.repo}\n${push.commit}`);
     return { router: name };
   }
 
-  /** Whether its router took a push of this commit. */
-  pushed(commit: string, repo: string): boolean {
-    return this.#pushed.has(`${repo}\n${commit}`);
+  /** Its router's name, or its address until it said it; nothing on a machine that has none. */
+  routerName(): string | undefined {
+    return this.#link === undefined ? undefined : (this.#link.link.state.router?.name ?? this.#link.router.address);
   }
 
   /** What this machine runs changed: its router is told at once. */
