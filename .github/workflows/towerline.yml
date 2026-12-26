@@ -114,6 +114,7 @@ jobs:
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: ${{ fromJSON(env.TOOLS).deno.version }}
+          deno-version-file: ${{ fromJSON(env.TOOLS).deno.file }}
       - if: fromJSON(env.TOOLS).ruby
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
@@ -122,11 +123,14 @@ jobs:
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: ${{ fromJSON(env.TOOLS).uv.version }}
+          version-file: ${{ fromJSON(env.TOOLS).uv.file }}
           enable-cache: false
       - if: fromJSON(env.TOOLS).cargo
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ fromJSON(env.TOOLS).cargo.toolchain || 'stable' }}
+          targets: ${{ fromJSON(env.TOOLS).cargo.targets }}
+          components: ${{ fromJSON(env.TOOLS).cargo.components }}
       # The inputs reach the scripts as variables, never written into them.
       - name: Towerline ${{ inputs.towerline || vars.TOWERLINE_VERSION || '(the latest)' }}
         env:
@@ -279,6 +283,7 @@ jobs:
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: ${{ fromJSON(env.TOOLS).deno.version }}
+          deno-version-file: ${{ fromJSON(env.TOOLS).deno.file }}
       - if: fromJSON(env.TOOLS).ruby
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
@@ -287,11 +292,14 @@ jobs:
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: ${{ fromJSON(env.TOOLS).uv.version }}
+          version-file: ${{ fromJSON(env.TOOLS).uv.file }}
           enable-cache: false
       - if: fromJSON(env.TOOLS).cargo
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ fromJSON(env.TOOLS).cargo.toolchain || 'stable' }}
+          targets: ${{ fromJSON(env.TOOLS).cargo.targets }}
+          components: ${{ fromJSON(env.TOOLS).cargo.components }}
       # The inputs reach the scripts as variables, never written into them.
       - name: Towerline ${{ inputs.towerline || vars.TOWERLINE_VERSION || '(the latest)' }}
         env:

@@ -11,6 +11,13 @@ a checkout here has), installs the agent's Towerline release
 (its checksums checked) and the tools with GitHub's actions, runs `towerline steps`, and ends its log with the result
 line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives a job's steps no secrets, as here).
 
+- **The tools are set up before the steps, one of each** (TOW-92): the versions, or the files that say them, that the
+  job's setup steps ask for (`toolsOf`), with what Rust's add to a toolchain: its targets and components, those of all the
+  steps that ask for the same one. Two steps that ask for different versions of a tool get the last's, and the other says
+  in the log that it isn't the one it asked for. On a box each step installs its own (`docs/plan/boxes.md` › The tools of
+  a box); the dispatcher could do the same one day, and keeps to the tools' own actions until something needs more.
+- **A project's copy may be older than its Towerline**: the dispatch sends the same inputs always (GitHub refuses one that
+  a copy doesn't have), and what is new goes inside `tools` or `spec`, where a copy that doesn't read it ignores it.
 - **The agent has it** unless `TOWERLINE_TARGETS` says otherwise (a comma-separated list; `TOWERLINE_TARGETS=` for
   none). A job goes there only when its settings list `github` (or `--on github`).
 - **Credentials are the agent's machine's**, never the repository's: a token in the agent's environment (`GH_TOKEN`

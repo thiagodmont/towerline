@@ -57,7 +57,7 @@ export const ACTIONS: Readonly<Record<string, ActionUse>> = {
     carry: ["distribution"],
   },
   "oven-sh/setup-bun": { kind: "tool", tool: "bun", version: ["bun-version"], versionFile: "bun-version-file" },
-  "denoland/setup-deno": { kind: "tool", tool: "deno", version: ["deno-version"] },
+  "denoland/setup-deno": { kind: "tool", tool: "deno", version: ["deno-version"], versionFile: "deno-version-file" },
   "ruby/setup-ruby": { kind: "tool", tool: "ruby", version: ["ruby-version"] },
   "astral-sh/setup-uv": { kind: "tool", tool: "uv", version: ["version"], versionFile: "version-file" },
   "dtolnay/rust-toolchain": {
@@ -74,6 +74,23 @@ export const ACTIONS: Readonly<Record<string, ActionUse>> = {
     carry: ["toolchain"],
   },
 };
+
+/**
+ * What Rust's actions add to a toolchain, each a list of names: what it is called, the inputs that give it, and rustup's
+ * command for it.
+ */
+export const RUST_PARTS = [
+  { name: "targets", inputs: ["targets", "target"], command: "target" },
+  { name: "components", inputs: ["components"], command: "component" },
+] as const;
+
+/** The names a step's inputs give for one of them, each once. */
+export function rustParts(
+  { inputs: names }: (typeof RUST_PARTS)[number],
+  inputs: Readonly<Record<string, string>>,
+): string[] {
+  return [...new Set(names.flatMap((name) => (inputs[name] ?? "").split(/[\s,]+/).filter(Boolean)))];
+}
 
 /** How a program says its version, when it isn't with `--version`: whichever action sets it up. */
 export const VERSION_ARGS: Readonly<Record<string, readonly string[]>> = { go: ["version"], java: ["-version"] };

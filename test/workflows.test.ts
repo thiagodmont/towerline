@@ -365,6 +365,52 @@ jobs:
     expect(toolsOf(jobOf("none/j"), ACTIONS, scope())).toEqual({});
   });
 
+  it("has the targets and components of all its Rust steps, and the last version of a tool two steps ask for", () => {
+    const job = (steps: string) => {
+      write("rust.yml", `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n${steps}`);
+      return toolsOf(jobOf("rust/j"), ACTIONS, scope());
+    };
+    const rust = (uses: string, inputs: string) => `      - uses: ${uses}\n        with: { ${inputs} }\n`;
+    expect(
+      job(
+        rust("dtolnay/rust-toolchain@1.90", 'targets: "wasm32-unknown-unknown, x86_64-unknown-linux-musl"') +
+          rust("dtolnay/rust-toolchain@1.90", "target: wasm32-unknown-unknown, components: clippy rustfmt"),
+      ),
+    ).toEqual({
+      cargo: {
+        toolchain: "1.90",
+        targets: "wasm32-unknown-unknown,x86_64-unknown-linux-musl",
+        components: "clippy,rustfmt",
+      },
+    });
+    // Another toolchain is another tool: what the first adds to its own isn't the second's.
+    expect(
+      job(
+        rust("dtolnay/rust-toolchain@stable", "targets: wasm32-unknown-unknown") +
+          rust("actions-rust-lang/setup-rust-toolchain@v1", 'toolchain: "stable, nightly", components: miri'),
+      ),
+    ).toEqual({ cargo: { toolchain: "nightly", components: "miri" } });
+    // With none named it is `stable`, as the dispatcher has it; an empty name in a list is none.
+    expect(
+      job(
+        rust("dtolnay/rust-toolchain@stable", "targets: wasm32-unknown-unknown") +
+          rust("actions-rust-lang/setup-rust-toolchain@v1", 'toolchain: ",", components: clippy'),
+      ),
+    ).toEqual({ cargo: { toolchain: "stable", targets: "wasm32-unknown-unknown", components: "clippy" } });
+    expect(job(rust("actions-rust-lang/setup-rust-toolchain@v1", 'toolchain: "stable, nightly,"'))).toEqual({
+      cargo: { toolchain: "nightly" },
+    });
+    expect(
+      job(rust("actions/setup-node@v6", "node-version: 20") + rust("actions/setup-node@v6", "node-version: 22")),
+    ).toEqual({ node: { version: "22" } });
+    expect(
+      job(
+        rust("astral-sh/setup-uv@v7", "version-file: uv.toml") +
+          rust("denoland/setup-deno@v2", "deno-version-file: .dvmrc"),
+      ),
+    ).toEqual({ uv: { file: "uv.toml" }, deno: { file: ".dvmrc" } });
+  });
+
   it("is the systems its runs-on names, and whether a target that runs some runs it", () => {
     expect([...systemsNamed(["self-hosted", "macOS", "ARM64"])]).toEqual(["macos"]);
     expect([...systemsNamed("ubuntu-24.04")]).toEqual(["linux"]);
