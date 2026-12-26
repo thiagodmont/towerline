@@ -8,7 +8,7 @@ import { SCHEMA } from "./views.ts";
 
 /*
  * What the jobs the agent keeps say: how long they waited and ran, their usual times, slow runs, percentiles and
- * trends (docs/PLAN.md › History and stats). Pure: the jobs and the time come in, numbers and views go out.
+ * trends (docs/plan/commits.md › History and stats). Pure: the jobs and the time come in, numbers and views go out.
  */
 
 /** How far back usual times look. */

@@ -92,8 +92,9 @@ function oldAfter(root: string | undefined): number | undefined {
 
 /**
  * The checkouts no run can use any more: those of a repository folder (a worktree made for one task, often) that is
- * gone, once unused for a while (docs/PLAN.md › Push first, check after). A checkout is found by its folder's path, so
- * nothing else would take them. What is in them isn't looked at: jobs made it, from a commit the repository has.
+ * gone, once unused for a while (docs/plan/pushes.md › Push first, check after). A checkout is found by its folder's
+ * path, so nothing else would take them. What is in them isn't looked at: jobs made it, from a commit the repository
+ * has.
  */
 export function oldCheckouts(checkouts: string, now = Date.now()): OldCheckouts[] {
   const old = (base: string): OldCheckouts[] => {

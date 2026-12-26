@@ -1,7 +1,8 @@
 /**
- * Where a project's jobs may run and how, as `.towerline/towerline.yml` says (docs/PLAN.md › Routing): `defaults:` for
- * every job, `jobs:` for one, keyed as `towerline run --job` names it (`ci/check`). Read here, checked against the
- * workflows there are (`routingProblems`), and resolved for one job (`jobRouting`): nothing here asks the machine.
+ * Where a project's jobs may run and how, as `.towerline/towerline.yml` says (docs/plan/routing.md › Routing):
+ * `defaults:` for every job, `jobs:` for one, keyed as `towerline run --job` names it (`ci/check`). Read here, checked
+ * against the workflows there are (`routingProblems`), and resolved for one job (`jobRouting`): nothing here asks the
+ * machine.
  */
 
 import { badLock, type Job, lockList, locksByTarget, MAX_LOCKS } from "./model.ts";

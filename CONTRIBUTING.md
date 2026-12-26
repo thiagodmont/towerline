@@ -5,7 +5,8 @@ Thanks for helping. Bug reports, docs fixes, new targets and ideas are all welco
 ## Before you start
 
 - Read [docs/PLAN.md](docs/PLAN.md): the words Towerline uses (job, target, slot, queue, lock, agent), the job
-  states, and how each part works. A change that alters the design updates PLAN in the same pull request.
+  states, and the list of its parts, in [docs/plan](docs/plan). Read the part you change: it says how it works and
+  why. A change that alters the design updates that part in the same pull request.
 - Towerline is general-purpose. Nothing in it is specific to one project, language, test runner or CI provider: a
   project's jobs come from its own configuration, and providers and code hosts are each behind one interface
   ([PLAN › What stays out of the core](docs/PLAN.md#what-stays-out-of-the-core)).

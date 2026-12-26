@@ -7,7 +7,8 @@
 # forks, the default).
 
 defaults:
-  # The user's machines. A job with no `runs-on` stays on the one the push was made on (docs/PLAN.md › Your machines).
+  # The user's machines. A job with no `runs-on` stays on the one the push was made on (docs/plan/machines.md › Your
+  # machines).
   targets: [local]
 
 jobs:

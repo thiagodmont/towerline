@@ -6,10 +6,10 @@ import { endOfLog, ownKept } from "./logs.ts";
 import type { Packed } from "./model.ts";
 
 /*
- * Bringing what a job left on its box: the pack its steps wrote there (docs/PLAN.md › The files a job keeps), and its
- * log. Each is copied by the provider's own CLI into a folder of its own here. The box ran anyone's commit, and what it
- * sends is its to say: the copy is watched from here, and stopped when it takes too much or too long. A pack that came is
- * checked as any is (`keepFiles`), and of a log only the end is read.
+ * Bringing what a job left on its box: the pack its steps wrote there (docs/plan/workflows.md › The files a job keeps),
+ * and its log. Each is copied by the provider's own CLI into a folder of its own here. The box ran anyone's commit, and
+ * what it sends is its to say: the copy is watched from here, and stopped when it takes too much or too long. A pack
+ * that came is checked as any is (`keepFiles`), and of a log only the end is read.
  */
 
 /** How long a copy may take: its box waits for it, and so does its job's end. */

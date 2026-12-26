@@ -48,7 +48,7 @@ const plain = (text: string) => text.replaceAll("%", "%%");
 
 const quoted = (text: string) => `"${plain(text).replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
-/** systemd, the user's own (docs/PLAN.md › The local agent). */
+/** systemd, the user's own (docs/plan/agent.md › The local agent). */
 export function systemd(sys: Pick<System, "exec" | "home" | "uid">): Manager {
   const path = unitPath(sys.home);
   /** A program that isn't there ends with 127, as a shell says. */

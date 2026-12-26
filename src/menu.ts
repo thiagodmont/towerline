@@ -8,7 +8,9 @@ import { shippedPath } from "./shipped.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 
-/** The menu bar helper's program (menubar/): it draws `towerline ls --json` (docs/PLAN.md › The menu bar). */
+/**
+ * The menu bar helper's program (menubar/): it draws `towerline ls --json` (docs/plan/interfaces.md › The menu bar).
+ */
 export const HELPER = "towerline-menubar";
 
 /**

@@ -1,8 +1,8 @@
 import type { Status } from "./model.ts";
 
 /**
- * What every target that runs jobs itself shares (docs/PLAN.md › Cloud targets): how a job run there says how it
- * ended. Its log's last word is one line, `towerline-result: ` and a JSON object, its contract's version first.
+ * What every target that runs jobs itself shares (docs/plan/targets.md › Cloud targets): how a job run there says how
+ * it ended. Its log's last word is one line, `towerline-result: ` and a JSON object, its contract's version first.
  */
 
 /** The line's start. */

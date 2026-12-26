@@ -148,7 +148,7 @@ export function remember(base: string, repository: Repository): void {
     writeFileSync(next, `${JSON.stringify(repository)}\n`, { mode: 0o600 });
     renameSync(next, file);
   } catch {
-    // Not needed for the job: only a watched branch is missed (docs/PLAN.md › Watched branches).
+    // Not needed for the job: only a watched branch is missed (docs/plan/pushes.md › Watched branches).
   }
 }
 

@@ -298,7 +298,8 @@ function unrunnable(program: string, env: System["env"], cwd: string): [string, 
 
 /**
  * `towerline run -- <command>`: waits for a slot, runs the command here (this terminal, environment and folder), and
- * exits with its code (docs/PLAN.md › Local jobs run where they were asked for). It says nothing unless it has to wait.
+ * exits with its code (docs/plan/running.md › Local jobs run where they were asked for). It says nothing unless it has
+ * to wait.
  */
 export async function run(args: readonly string[], given: Io, sys: System): Promise<number> {
   const options = parseRun(args);
@@ -631,8 +632,9 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
 }
 
 /**
- * Has this machine's router run the project's jobs a background run asks for, when it has one and may (docs/PLAN.md › A
- * push from a runner): as they are, with nothing more than a push's hook says. Nothing on a machine with no router.
+ * Has this machine's router run the project's jobs a background run asks for, when it has one and may
+ * (docs/plan/machines.md › A push from a runner): as they are, with nothing more than a push's hook says. Nothing on a
+ * machine with no router.
  */
 async function handOver(
   options: Options,
@@ -702,7 +704,8 @@ export async function runHere(
   const parent =
     sys.env.TOWERLINE_JOB && background === undefined ? await jobState(dir, sys.env.TOWERLINE_JOB) : "ended";
   if (parent !== "ended") {
-    // In its job's slot, with its job's locks: one its job doesn't hold, and it doesn't run (docs/PLAN.md › Locks).
+    // In its job's slot, with its job's locks: one its job doesn't hold, and it doesn't run (docs/plan/queue.md ›
+    // Locks).
     const on = parent === "unknown" ? LOCAL : (parent.target ?? LOCAL);
     const locks = locksAt(options, on);
     if (parent === "unknown" && locks.length > 0) {
@@ -1455,7 +1458,7 @@ async function runChild(
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
     return { code: null, signal: null };
   }
-  // How heavy it is: its process tree read while it runs (docs/PLAN.md › CPU and memory).
+  // How heavy it is: its process tree read while it runs (docs/plan/running.md › CPU and memory).
   const started = performance.now();
   const sampler = measure ? new Sampler(child.pid, { read: () => sys.processes(), cores: sys.cores }) : undefined;
   sampler?.start();

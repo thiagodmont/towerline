@@ -91,8 +91,8 @@ import {
 } from "./workflows.ts";
 
 /**
- * Where a project's jobs come from (docs/PLAN.md › Workflow jobs): its workflows in `.towerline/workflows` first;
- * one-command jobs from its settings next. Each source lists its jobs, with what keeps each from running here.
+ * Where a project's jobs come from (docs/plan/workflows.md › Workflow jobs): its workflows in `.towerline/workflows`
+ * first; one-command jobs from its settings next. Each source lists its jobs, with what keeps each from running here.
  */
 export interface JobSource {
   read(root: string): { jobs: ProjectJob[]; problems: string[] };
@@ -731,8 +731,9 @@ function turns(): () => Turn {
 
 /**
  * Jobs run together: those of a set or of `--job`, or those a pull request runs (`pulls.ts`), and the ones they need,
- * each once (docs/PLAN.md › Routing › Sets). Every job is checked before the first is queued. Then each is queued as
- * soon as those it needs ended, in the run's order, and the scheduler gives it the first of its targets with room.
+ * each once (docs/plan/routing.md › Routing › Sets). Every job is checked before the first is queued. Then each is
+ * queued as soon as those it needs ended, in the run's order, and the scheduler gives it the first of its targets with
+ * room.
  *
  * In the foreground, those that may run here take turns, in that order: they run in one folder, the working tree. So do
  * all of a run started from a job, which runs in that job's slot. A background run's have a checkout each.

@@ -1,9 +1,9 @@
 import { printable } from "./run.ts";
 
 /*
- * What a machine with no key may ask of a router (docs/PLAN.md › Your machines): to join, with a code, checked before
- * anything else it sends is read, and then a small body that comes at once. A code has 128 random bits, so failed tries
- * aren't counted against a place, where a neighbour's would keep the owner's own machine out.
+ * What a machine with no key may ask of a router (docs/plan/joining.md › What protects it): to join, with a code,
+ * checked before anything else it sends is read, and then a small body that comes at once. A code has 128 random bits,
+ * so failed tries aren't counted against a place, where a neighbour's would keep the owner's own machine out.
  */
 
 /** The largest body of a join with a good code, and how long it has to come. */

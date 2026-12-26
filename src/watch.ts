@@ -43,9 +43,9 @@ export interface WatcherOptions {
 }
 
 /**
- * Watched branches (docs/PLAN.md › Watched branches): for each repository the background runs have checkouts of, the
- * branches its settings watch (`watch:`) are asked after on its `origin`. A new head no job here ran (a merge on the
- * code host, a push from elsewhere) runs the set the head's own settings name for it, as the pre-push hook's run
+ * Watched branches (docs/plan/pushes.md › Watched branches): for each repository the background runs have checkouts of,
+ * the branches its settings watch (`watch:`) are asked after on its `origin`. A new head no job here ran (a merge on
+ * the code host, a push from elsewhere) runs the set the head's own settings name for it, as the pre-push hook's run
  * would: `towerline run --detach --report --replace --set …` for that commit. The first head seen of a branch is only
  * kept: the agent checks what changes once it watches, not what was there before. So it is for the branches a pattern
  * (`*`) finds at first; one that appears later is new, and its first head runs, which is how CI starts for every push

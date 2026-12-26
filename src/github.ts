@@ -155,7 +155,7 @@ const neverStarted = ({ conclusion, runner_id, steps }: RunJob) =>
 const RELEASES = "thiagodmont/towerline";
 
 /**
- * GitHub's machines (docs/PLAN.md › Cloud targets): a job runs in a run of the repository's dispatcher
+ * GitHub's machines (docs/plan/targets.md › Cloud targets): a job runs in a run of the repository's dispatcher
  * (`.github/workflows/towerline.yml`), started for its commit with its spec and tools, followed, its log kept. Only a
  * workflow job of a commit that is (or is about to be) on GitHub, from a clean tree, goes there.
  */
@@ -282,7 +282,7 @@ export class GitHubTarget implements Target {
     }
     if (answer.status === 404) {
       throw new Error(
-        `${slug} has no .github/workflows/${workflow} on ${ref}, or this login can't start it: copy Towerline's dispatcher there (docs/PLAN.md › Cloud targets)`,
+        `${slug} has no .github/workflows/${workflow} on ${ref}, or this login can't start it: copy Towerline's dispatcher there (docs/plan/targets.md › Cloud targets)`,
       );
     }
     if (answer.status === 422) {

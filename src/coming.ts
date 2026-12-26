@@ -3,9 +3,9 @@ import { type PullRequest, repoUrl } from "./codehost.ts";
 import { targetsHere } from "./routing.ts";
 
 /*
- * The jobs a run still has to queue (docs/PLAN.md › Jobs to come): a job is queued once those it needs ended, and until
- * then only its run knows of it. The run says them to the agent (`Telling`), which keeps them while it is connected
- * (`Coming`). They hold nothing: no place, slot or lock.
+ * The jobs a run still has to queue (docs/plan/queue.md › Jobs to come): a job is queued once those it needs ended, and
+ * until then only its run knows of it. The run says them to the agent (`Telling`), which keeps them while it is
+ * connected (`Coming`). They hold nothing: no place, slot or lock.
  *
  * That it goes on is said the same way, from before its first job to its end, with what it hasn't settled (› Waiting for
  * a commit): `towerline wait` can't tell from the queue, which has nothing of a run between two of its jobs.

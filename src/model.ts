@@ -71,8 +71,8 @@ export interface JobRequest {
    */
   replace?: "queued" | "running";
   /**
-   * What it needs alone (`towerline run --lock`): it starts only when no running job holds any of them (docs/PLAN.md ›
-   * Locks). Sorted, each once; nothing when it names none.
+   * What it needs alone (`towerline run --lock`): it starts only when no running job holds any of them
+   * (docs/plan/queue.md › Locks). Sorted, each once; nothing when it names none.
    */
   locks?: readonly string[];
   /**
@@ -100,9 +100,9 @@ export interface JobRequest {
 }
 
 /**
- * How a job is run again (docs/PLAN.md › Running a job again): as the job of its project it is (`job`), with its matrix
- * entry's name when it has one; or as the command of a background run, in the `folder` of its repository it was run from
- * ("" for the top one). With what its run said of it once, over the settings.
+ * How a job is run again (docs/plan/commits.md › Running a job again): as the job of its project it is (`job`), with
+ * its matrix entry's name when it has one; or as the command of a background run, in the `folder` of its repository it
+ * was run from ("" for the top one). With what its run said of it once, over the settings.
  */
 export type Again = ({ job: string; entry?: string } | { folder: string }) & {
   on?: string;
@@ -163,8 +163,8 @@ export interface Job extends JobRequest {
   /** Why it never ran, when its target couldn't start it. */
   why?: string;
   /**
-   * How heavy it was, when its run could tell (docs/PLAN.md › CPU and memory). CPU is a share of the machine (0 to 1).
-   * `cpuP95`: the 95th percentile of its 2 s readings, none with fewer than 3 readings.
+   * How heavy it was, when its run could tell (docs/plan/running.md › CPU and memory). CPU is a share of the machine (0
+   * to 1). `cpuP95`: the 95th percentile of its 2 s readings, none with fewer than 3 readings.
    */
   cpuP95?: number;
   /** Its CPU time over its whole run. */
@@ -339,8 +339,8 @@ function slotCount(slots: number): number {
 
 /**
  * This machine. It only gives out slots: a local job runs where it was asked for, in that terminal, and the run says
- * how it ended (`ended`) (docs/PLAN.md › Local jobs run where they were asked for). A job that asked to keep its log
- * is given a file for it (`logOf`), which its run writes; the target itself never reads it.
+ * how it ended (`ended`) (docs/plan/running.md › Local jobs run where they were asked for). A job that asked to keep
+ * its log is given a file for it (`logOf`), which its run writes; the target itself never reads it.
  */
 export class LocalTarget implements Target {
   readonly name: string;
@@ -494,7 +494,8 @@ export class StartCanceled extends Error {}
 
 /**
  * A start that a target refused, and that surely made nothing: its job goes back in the queue, for its next target or
- * for this one later (docs/PLAN.md › A start that is refused). Never one whose answer was lost: that may have started.
+ * for this one later (docs/plan/targets.md › A start that is refused). Never one whose answer was lost: that may have
+ * started.
  */
 export class StartRefused extends Error {
   /** How long its provider says to wait before the next, in ms, when it says. */

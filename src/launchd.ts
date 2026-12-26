@@ -69,7 +69,7 @@ export function xml(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-/** launchd, in the user's session (docs/PLAN.md › The local agent). */
+/** launchd, in the user's session (docs/plan/agent.md › The local agent). */
 export function launchd(sys: Pick<System, "exec" | "home" | "uid">): Manager {
   const path = plistPath(sys.home);
   const domain = `gui/${sys.uid}`;

@@ -47,8 +47,9 @@ export interface FoldersOptions {
  * The watched projects' folders, opened for the agent. macOS asks the user before a program may read what is in
  * Documents, Desktop or Downloads, on another disk or in iCloud, and the program that opens a file there stops until
  * they answer: minutes, or hours with nobody at the Mac. So the agent never opens one itself, or it would answer nobody
- * meanwhile (docs/PLAN.md › The local agent): a process does, and one that doesn't end is left waiting for its answer
- * while the agent goes on. One at a time for all that is in a folder macOS asks about, so it is asked about once.
+ * meanwhile (docs/plan/agent.md › The local agent): a process does, and one that doesn't end is left waiting for its
+ * answer while the agent goes on. One at a time for all that is in a folder macOS asks about, so it is asked about
+ * once.
  */
 export class Folders {
   readonly #say: (line: string) => void;

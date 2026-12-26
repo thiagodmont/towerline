@@ -5,7 +5,7 @@ import type { Usage } from "./model.ts";
 
 /*
  * How heavy a job is: its command's CPU and memory, read from its process tree while it runs, and how busy the machine
- * was while jobs waited (docs/PLAN.md › CPU and memory).
+ * was while jobs waited (docs/plan/running.md › CPU and memory).
  */
 
 /** A process, as a reading sees it: never its command line. */

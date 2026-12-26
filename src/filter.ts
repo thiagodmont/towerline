@@ -2,7 +2,7 @@ import type { PullRequest } from "./codehost.ts";
 
 /*
  * Which runs the dashboard's runs page shows: those of a project, a branch, a pull request and a job, running, waiting
- * or ended alike (docs/PLAN.md › The dashboard). Pure.
+ * or ended alike (docs/plan/interfaces.md › The dashboard). Pure.
  */
 
 /** What a run is of: a kept job, or one `ls` shows. */

@@ -24,8 +24,8 @@ export interface CloudTargetKind {
 }
 
 /**
- * The cloud targets Towerline has, by name: the agent makes its targets from this table, and `towerline jobs` reads their
- * systems here (docs/PLAN.md › Cloud targets).
+ * The cloud targets Towerline has, by name: the agent makes its targets from this table, and `towerline jobs` reads
+ * their systems here (docs/plan/targets.md › Cloud targets).
  */
 export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.freeze({
   [GITHUB]: {

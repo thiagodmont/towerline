@@ -10,8 +10,8 @@ import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
 
 /*
- * The machines that share one queue (docs/PLAN.md › Your machines): those this router knows, each with a key of its own,
- * and all of them in one list, which `towerline machines` and the dashboard show.
+ * The machines that share one queue (docs/plan/machines.md › The machines, in one list): those this router knows, each
+ * with a key of its own, and all of them in one list, which `towerline machines` and the dashboard show.
  */
 
 /** What a machine says of itself each time it asks. */

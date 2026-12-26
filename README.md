@@ -107,7 +107,7 @@ or on another machine of yours when it says `runs-on`.
 Early. Towerline checks its own pushes: its pre-push hook queues the set `pre-push` of its
 [`.towerline/towerline.yml`](.towerline/towerline.yml). The `--json` output is stable (fields are only added within a
 `schema`). The [changelog](CHANGELOG.md) says what each release added, and [docs/PLAN.md](docs/PLAN.md) has the
-design.
+design, in parts.
 
 ## Contributing
 

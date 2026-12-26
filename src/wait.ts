@@ -11,8 +11,8 @@ import type { System } from "./system.ts";
 import { type StatusView, statusView } from "./views.ts";
 
 /*
- * `towerline wait` (docs/PLAN.md › Waiting for a commit): says how each job of a commit ends, and exits once all have.
- * What can't be known is never said to have passed, nor to have failed: it has an exit code of its own.
+ * `towerline wait` (docs/plan/commits.md › Waiting for a commit): says how each job of a commit ends, and exits once
+ * all have. What can't be known is never said to have passed, nor to have failed: it has an exit code of its own.
  */
 
 const USAGE = "usage: towerline wait [--commit <sha>] [--timeout 30m] [--json]";

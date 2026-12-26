@@ -3,9 +3,9 @@ import { isIPv4 } from "node:net";
 import { hostPort, isHost } from "./address.ts";
 
 /*
- * The code that joins a machine to its router (docs/PLAN.md › Your machines), `tl_…`: where the router may be reached,
- * its certificate's fingerprint, and a secret that works once. In one word, which a double click selects and a shell
- * takes as it is; its last bytes tell one that was cut or mistyped before anything is asked of the network.
+ * The code that joins a machine to its router (docs/plan/joining.md › Connecting them), `tl_…`: where the router may be
+ * reached, its certificate's fingerprint, and a secret that works once. In one word, which a double click selects and a
+ * shell takes as it is; its last bytes tell one that was cut or mistyped before anything is asked of the network.
  */
 
 export interface Code {

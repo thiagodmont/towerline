@@ -2,10 +2,11 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { About } from "./machines.ts";
 
 /*
- * Joining by the router's name, with no code (docs/PLAN.md › Your machines): the router's side. A name proves nothing,
- * so both machines make one number of what each saw, the router's certificate too, and a person types the one the new
- * machine shows on the router. The machine gives its random part only sealed (`sealOf`), before it has the router's, so
- * neither end, nor one in between, can choose the number. Only while someone waits for it, one machine at a time.
+ * Joining by the router's name, with no code (docs/plan/joining.md › Joining by name): the router's side. A name proves
+ * nothing, so both machines make one number of what each saw, the router's certificate too, and a person types the one
+ * the new machine shows on the router. The machine gives its random part only sealed (`sealOf`), before it has the
+ * router's, so neither end, nor one in between, can choose the number. Only while someone waits for it, one machine at
+ * a time.
  */
 
 /** How long a machine has from asking to the last yes. */

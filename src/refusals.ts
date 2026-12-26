@@ -2,8 +2,9 @@ import type { StartRefused } from "./model.ts";
 import { duration } from "./run.ts";
 
 /*
- * The targets that refused a start (docs/PLAN.md › A start that is refused): each takes no job for a while, then one
- * alone, which says whether it has room again. Kept in memory only: a job that waits doesn't outlive its agent.
+ * The targets that refused a start (docs/plan/targets.md › A start that is refused): each takes no job for a while,
+ * then one alone, which says whether it has room again. Kept in memory only: a job that waits doesn't outlive its
+ * agent.
  *
  * A target is named here by its place (`placeOf`): one that refuses the jobs of one repository takes those of others.
  */

@@ -248,10 +248,10 @@ const ANSWER_MS = 5000;
 const START_MS = 15_000;
 
 /**
- * The agent serving `dir`, started when none runs (docs/PLAN.md › The local agent: the CLI starts it when it isn't
- * running). Two callers at once may each start one: the second finds the first's lock and leaves. So one that ended as it
- * started may be such a second: the other has the time of an agent that is there, and no more is waited for one that
- * can't start. One that is there but doesn't answer in time is `Unanswering`.
+ * The agent serving `dir`, started when none runs (docs/plan/agent.md › The local agent: the CLI starts it when it
+ * isn't running). Two callers at once may each start one: the second finds the first's lock and leaves. So one that
+ * ended as it started may be such a second: the other has the time of an agent that is there, and no more is waited for
+ * one that can't start. One that is there but doesn't answer in time is `Unanswering`.
  */
 export async function ensureAgent(
   dir: string,

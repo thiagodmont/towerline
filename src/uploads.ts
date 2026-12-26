@@ -4,9 +4,9 @@ import { countText, type Found, JOB_FILES_CAP, MOST_FILES, type Pack } from "./f
 import { bytes } from "./size.ts";
 
 /*
- * An `actions/upload-artifact` step, as Towerline does it (docs/PLAN.md › The files a job keeps): what GitHub's own would
- * upload is packed for whoever runs the job. Its `path` is read as `@actions/glob` reads it, so a workflow keeps the same
- * files here and there: that package itself would bring an HTTP client with it.
+ * An `actions/upload-artifact` step, as Towerline does it (docs/plan/workflows.md › The files a job keeps): what
+ * GitHub's own would upload is packed for whoever runs the job. Its `path` is read as `@actions/glob` reads it, so a
+ * workflow keeps the same files here and there: that package itself would bring an HTTP client with it.
  */
 
 /** Its inputs aren't right: the step fails, as on GitHub. */

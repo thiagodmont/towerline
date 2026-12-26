@@ -9,7 +9,7 @@ const SOCKET_PATH_MAX = 103;
  * Towerline's own folder, as an absolute path: its state, its socket and the agent's log. `TOWERLINE_HOME` puts it
  * elsewhere (a relative one from the current folder, so launchd, which starts in `/`, gets the same one); otherwise
  * it is `~/Library/Application Support/towerline` on macOS and `$XDG_STATE_HOME/towerline` elsewhere
- * (docs/PLAN.md › The local agent).
+ * (docs/plan/agent.md › The local agent).
  */
 export function folder(
   env: Readonly<Record<string, string | undefined>> = process.env,

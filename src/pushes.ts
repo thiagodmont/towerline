@@ -7,8 +7,8 @@ import { SET_NAME } from "./routing.ts";
 import { lastLine, type Ran, startCommand } from "./watch.ts";
 
 /*
- * A push from a runner (docs/PLAN.md › A push from a runner): the runner asks its router to run the project's jobs for a
- * commit, and the router runs them as its own, from a clone of its own.
+ * A push from a runner (docs/plan/machines.md › A push from a runner): the runner asks its router to run the project's
+ * jobs for a commit, and the router runs them as its own, from a clone of its own.
  */
 
 /** What a runner asks of its router for a push: which of the project's jobs to run, for what, and no more. */

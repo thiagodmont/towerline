@@ -2,8 +2,8 @@ import { release } from "node:os";
 import type { System } from "./system.ts";
 
 /*
- * What makes a job's container (docs/PLAN.md › In a container): Docker on Linux, Apple's `container` on a Mac. Both run
- * Linux ones, and take nearly the same words; what differs is here.
+ * What makes a job's container (docs/plan/containers.md › In a container): Docker on Linux, Apple's `container` on a
+ * Mac. Both run Linux ones, and take nearly the same words; what differs is here.
  */
 
 /** A container to make: what it is of, what it may use, and all it sees of this machine (`mounts`). */

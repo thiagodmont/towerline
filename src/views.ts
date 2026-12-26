@@ -131,7 +131,7 @@ export function waitsAmong(
   );
 }
 
-/** A job a run is still to queue, once those it waits for ended (docs/PLAN.md › Jobs to come). */
+/** A job a run is still to queue, once those it waits for ended (docs/plan/queue.md › Jobs to come). */
 export interface LsToCome {
   project: string;
   name: string;
