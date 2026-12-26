@@ -774,7 +774,10 @@ export async function runList(
         queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
         void tellToCome();
       },
-      allowed: (id) => void allowed.push(id),
+      allowed(id) {
+        allowed.push(id);
+        void tellToCome();
+      },
       options,
       sys: at,
       dir,

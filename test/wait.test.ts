@@ -10,6 +10,7 @@ import { Telling } from "../src/coming.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { DETACHED_ENV, MIN_FREE_BYTES } from "../src/run.ts";
+import { Store } from "../src/store.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { commitNow, endedLine, type WaitTimes, type WaitView, wait, waitView } from "../src/wait.ts";
 import { FakeTarget } from "./fixtures/target.ts";
@@ -253,13 +254,15 @@ describe("towerline wait", () => {
       `  m:\n    runs-on: ubuntu-latest\n    continue-on-error: true\n    strategy: { max-parallel: 1, matrix: { n: [1, 2] } }\n    steps: [{ run: "true" }]\n`,
     );
     const background = queued(sha, "--job", "ci/m");
-    const { said, done } = waiting();
+    // A look a second after the job ended finds that its run allows it: it is said so.
+    const { said, done } = waiting({ askMs: 200 });
     await ends(target, "ci/m (1)", failed);
     await until(() => said.out.includes("ci/m (1)"));
     expect(said.code).toBeUndefined();
     await ends(target, "ci/m (2)", passed);
     const { code, out } = await done;
     expect(code).toBe(0);
+    expect(out).toContain("(exit 4), which its run allows: towerline logs ");
     expect(out).toEndWith("passed: 2 jobs (1 failed, which its run allows)\n");
     expect(await background.done).toBe(0);
   });
@@ -290,6 +293,13 @@ describe("towerline wait", () => {
     await until(() => said.err.includes("waiting for its first job"));
     await agent.stop();
     await until(() => said.err.includes("the agent went away"));
+    // An agent that stops isn't the end of the runs it had.
+    const store = new Store(paths(home).state);
+    expect(store.runsOf(sha).map((r) => [r.left, r.endedAt])).toEqual([
+      [["ci/a"], null],
+      [["ci/b"], null],
+    ]);
+    store.close();
     // It died with no agent there to hear of it.
     dies?.close();
     agent = startAgent({ dir: home, targets: [target], followMs: 5, runsMs: 300 });
