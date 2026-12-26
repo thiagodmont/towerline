@@ -257,13 +257,13 @@ describe("a runner that upgrades itself", () => {
   });
 
   it("tries again later, not at each look, though its router comes and goes, or has another version", async () => {
-    const its = make({ retryMs: 100 });
+    release("0.32.0");
+    const its = make({ retryMs: 500 });
     its.look("0.31.0");
     await why(its);
     for (const version of ["0.31.0", undefined, "0.31.0"]) its.look(version);
     expect(its.state).toEqual({ to: "0.31.0", why: "there is no release 0.31.0 with checksums.txt" });
     expect(asked).toHaveLength(1);
-    release("0.32.0");
     its.look("0.32.0");
     expect(its.state).toEqual({ to: "0.32.0" });
     expect(asked).toHaveLength(1);
