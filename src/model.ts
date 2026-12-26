@@ -202,7 +202,7 @@ export interface Started {
 export interface StartTurn {
   /** It waits for something of the job's own (its commit, whose push is on its way). */
   waits(): void;
-  /** That came: its provider is asked now. */
+  /** That came: its provider is asked now. Throws when it may not be (it refused another meanwhile): the start ends so. */
   asks(): void;
 }
 

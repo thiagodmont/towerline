@@ -36,6 +36,9 @@ export class NotYours extends Error {
 /** Something a job's run is told. */
 export type Listener = (event: Event) => void;
 
+/** A job whose commit came while its target took no job, as it refused another: it wasn't asked for, and waits. */
+class NotNow extends Error {}
+
 /**
  * The queue the agent owns: its store, its targets and the runs waiting on it. Every change (a job in, a job's end, a
  * run gone) is followed by a scheduling pass; the passes run one at a time, so no slot is handed out twice.
@@ -766,6 +769,7 @@ export class Queue {
         if (this.#refusals.any) this.#schedule();
       },
       asks: () => {
+        if (this.#refusals.shut(target.name)) throw new NotNow(this.#refusals.full(target.name)?.why);
         start = this.#refusals.starts(target.name);
       },
     };
@@ -773,10 +777,9 @@ export class Queue {
       ({ remote } = await target.start(job, turn));
       this.#refusals.took(start);
     } catch (error) {
-      if (error instanceof StartRefused) {
-        this.#refusals.refused(start, error);
-        if (this.#takeBack(target, job)) return;
-      } else this.#refusals.over(start);
+      if (error instanceof StartRefused) this.#refusals.refused(start, error);
+      else this.#refusals.over(start);
+      if ((error instanceof StartRefused || error instanceof NotNow) && this.#takeBack(target, job)) return;
       const why = `it couldn't start on \`${target.name}\`: ${message(error)}`;
       // Canceled before it began (its commit was never pushed); otherwise failed. Nothing ran either way.
       const state = error instanceof StartCanceled ? "canceled" : "failed";

@@ -469,6 +469,38 @@ describe("a target that refuses a start", () => {
     await q.close();
   });
 
+  it("isn't asked for a job whose commit came while it takes none: that waits with the others", async () => {
+    const box = new FakeTarget("box", 3);
+    const { q, store } = with_([box], { refusals: { waits: [80], most: 80, giveUp: 60_000 } });
+    const start = box.start.bind(box);
+    let pushed = () => {};
+    let asked = 0;
+    box.start = async (job, turn) => {
+      if (job.id === first.id && asked++ === 0) {
+        turn?.waits();
+        await new Promise<void>((resolve) => {
+          pushed = resolve;
+        });
+        turn?.asks();
+      }
+      return start(job);
+    };
+    const its = run();
+    const first = q.submit(there, its.listen);
+    await until("it to wait for its commit", () => asked === 1);
+    box.startError = full();
+    q.submit({ ...there, name: "unit" }, run().listen);
+    await until("the other to be refused", () => q.targets().some((t) => t.full !== undefined));
+    pushed();
+    await until("it to wait again", () => store.get(first.id)?.state === "queued");
+    expect(starts(box)).not.toContain(first.id);
+    await until("it to be told why", () => its.events.at(-1)?.event === "waiting");
+    box.startError = undefined;
+    await until("both to run", () => box.started.length === 2);
+    expect(its.kinds().at(-1)).toBe("started");
+    await q.close();
+  });
+
   it("leaves a job that a newer one came to replace meanwhile replaced, not back in its place", async () => {
     const box = new FakeTarget("box", 1);
     box.startError = full();

@@ -504,21 +504,21 @@ jobs:
     const { queue } = agent;
     await until("it to be refused", () => queue.targets().some((t) => t.full !== undefined));
     const [job] = queue.list();
-    const now = "takes no job now: one box at a time; asked again in 1 s";
+    const now = "takes no job now: one box at a time; asked again (in 1 s|now)";
     const [ls, json, status, all] = await Promise.all([
       towerline(sys, "ls"),
       towerline(sys, "ls", "--json"),
       towerline(sys, "status", job?.id as string),
       towerline(sys, "agent", "status"),
     ]);
-    expect(ls.out).toContain(`\ninstabox: 0 of 2 in use\n  ${now}\n`);
+    expect(ls.out).toMatch(new RegExp(`\ninstabox: 0 of 2 in use\n  ${now}\n`));
     const view = JSON.parse(json.out) as { targets: { name: string; full?: object }[] };
     expect(view.targets.find((t) => t.name === "instabox")?.full).toEqual({
       why: "one box at a time",
       again: expect.any(Number),
     });
-    expect(status.out).toContain(`\nwaits      for \`instabox\`, which ${now}\n`);
-    expect(all.out).toContain(`target instabox: ${now}, at most 2 at a time\n`);
+    expect(status.out).toMatch(new RegExp(`\nwaits      for \`instabox\`, which ${now}\n`));
+    expect(all.out).toMatch(new RegExp(`target instabox: ${now}, at most 2 at a time\n`));
     instabox.startError = undefined;
     const started = await until("it to run", () => instabox.started[0]);
     instabox.end(started.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } }, "");

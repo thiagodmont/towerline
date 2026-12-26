@@ -524,10 +524,11 @@ export interface KnownTarget {
   key?: { variable: string; set: boolean };
 }
 
-/** Why a target takes no job now, in words, and when it is asked again: "takes no job now: …; asked again in 30 s". */
+/** Why a target takes no job now, in words, and when it is asked again: "takes no job now: …; asked again in 30 s" ("now", as it is). */
 export function fullText({ why, again }: { why: string; again: number }, now: number): string {
   const s = Math.max(1, Math.round((again - now) / 1000));
-  return `takes no job now: ${why}; asked again in ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`}`;
+  const when = again <= now ? "now" : `in ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`}`;
+  return `takes no job now: ${why}; asked again ${when}`;
 }
 
 /**

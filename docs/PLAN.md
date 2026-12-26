@@ -1060,7 +1060,8 @@ targets had room: with `targets: [instabox, boat]`, a box made by hand on the In
   or as long as the provider says (`retryAfterSeconds`) when that is longer, 15 minutes at most. A job of its own that ends
   there has it asked at once, unless the provider said when. Then one job alone is given to it, the first in line, and the
   others once that one is taken: ten jobs that wait are one start a try, not ten. While that one waits for its own push,
-  which can take minutes, the next in line is asked for in its place. The time is counted on a clock that no one sets.
+  which can take minutes, the next in line is asked for in its place. Its push come while the target takes none, it
+  goes back in the queue too, and waits with the others. The time is counted on a clock that no one sets.
 - **Refusals are in a row while the target is asked again as soon as it may be.** With no job to ask for it for a minute
   past that, the next refusal is a first one: what it would have said meanwhile isn't known. Those of one push, asked for
   as it arrived, are one refusal.
