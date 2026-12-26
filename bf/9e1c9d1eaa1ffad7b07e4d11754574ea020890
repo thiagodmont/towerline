@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_c92c061a4e43fb::t_96bf682744f516 5-12
+CONTRIBUTING.md
+  s_d3901b6d5c4af3::t_cbcbbd7fce0dc6 29-30,38-40
+test/coming.test.ts
+  s_9603ee032f59d3::t_a7beef513c5d05 99-103,108-109,121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bf9e1c9d1eaa1ffad7b07e4d11754574ea020890",
+  "prompts": {},
+  "sessions": {
+    "s_9603ee032f59d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "30205f16-9ff9-48df-be67-1db9305e328a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_c92c061a4e43fb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d2328dd5-0659-43a2-91cb-a7f6232da183",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
