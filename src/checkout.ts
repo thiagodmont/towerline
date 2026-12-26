@@ -10,7 +10,8 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { repoUrl } from "./codehost.ts";
 
 /**
  * The variables that point git at one repository (`git rev-parse --local-env-vars`). A git hook is given some (a push
@@ -241,6 +242,25 @@ async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git)
       held.close();
     },
   };
+}
+
+/** Whether git takes a remote's address for a path from its repository's folder (`~/repo.git` is from the user's). */
+const isRelativePath = (remote: string) => remote !== "" && !/^[/~]/.test(remote) && !/^[^/]*:/.test(remote);
+
+/**
+ * The address of a remote of the repository at `cwd` as a job keeps it (`repoUrl`). A path from the repository's folder
+ * (`../web.git`) is made whole, as it is read from other folders: a mirror's, or another machine's. From the main working
+ * tree's, whichever worktree asks: git made each of those where it is, and the address is one.
+ */
+export async function remoteAddress(remote: string, cwd: string, git: Git): Promise<string> {
+  if (!isRelativePath(remote)) return repoUrl(remote);
+  const { code, out } = await git(["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"], cwd);
+  const [top, own, common] = out.split("\n");
+  if (code !== 0 || top === undefined || own === undefined || common === undefined) return remote;
+  const shared = resolve(cwd, common);
+  const linked = resolve(cwd, own) !== shared;
+  const base = linked ? (basename(shared) === ".git" ? dirname(shared) : shared) : top;
+  return resolve(realpathSync(base), remote);
 }
 
 /** Whether the folder at `path` is a worktree git knows of the repository whose top folder is `repo`. */

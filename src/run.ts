@@ -14,7 +14,7 @@ import {
 import { constants as os } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
-import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
+import { gitWith, lease, remoteAddress, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events, Unanswering } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
@@ -1515,7 +1515,7 @@ export async function madeFor(
     // The remote the branch pushes to (the one the run named, else the one checked out), else `origin`.
     const remote = (branch === undefined ? undefined : await git("config", `branch.${branch}.remote`)) ?? "origin";
     const url = await git("remote", "get-url", remote);
-    repo = url === undefined ? undefined : repoUrl(url);
+    repo = url === undefined ? undefined : await remoteAddress(url, sys.cwd, inFolder);
   }
   // A number alone gets its page when the code host is known.
   const pr =

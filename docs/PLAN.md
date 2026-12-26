@@ -1465,7 +1465,9 @@ or `machines add --only web` before its first job. It is about **code**: a machi
 project it may not run.
 
 - **A project is its repository's address here**, never its name: a name is a folder's, so one repository has several
-  (worktrees), and `--project` lets any run take any. The address is what the commit is fetched from. A name given to the
+  (worktrees), and `--project` lets any run take any. The address is what the commit is fetched from: a remote that is a
+  path from its repository's folder (`../web.git`) is kept as the whole path, from the main working tree's folder, as it
+  is read from others (`remoteAddress`, TOW-75). A name given to the
   command is looked up among the repositories jobs ran of here, and one that is two repositories' is refused, with both.
 - **Only that address answers for it.** Git follows an HTTP address that sends it on to another, signed in there as the
   router's user, so an allowed address's server could have had the code of a forbidden one sent. Once a machine has a
