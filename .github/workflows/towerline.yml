@@ -176,9 +176,15 @@ jobs:
           code=$(cat "$RUNNER_TEMP/exit" 2>/dev/null || echo null)
           echo "towerline-result: $(jq -cn --argjson ended "$result" --argjson code "$code" '{v: 1, exitCode: $code} + $ended')"
 
-  # A pull request's jobs: which run, on which systems, with which tools (the run's summary says the rest).
+  # A pull request's jobs: which run, on which systems, with which tools (the run's summary says the rest). For one from
+  # a branch of the repository it usually says that they don't run here, and in a private repository that costs a minute
+  # at each push. With the repository's variable TOWERLINE_PULL_REQUESTS set to `outside`, GitHub skips it for those, at
+  # no cost, and only the pull requests of forks and bots get here (as src/pulls.ts tells them, `fromOutside`).
   plan:
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' && (vars.TOWERLINE_PULL_REQUESTS != 'outside' ||
+      github.event.pull_request.user.type == 'Bot' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     name: pull request
     runs-on: ubuntu-latest
     timeout-minutes: 10

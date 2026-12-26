@@ -2,6 +2,12 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **Your own pull requests cost no Actions minutes** in a private repository that checks those of forks and bots on GitHub's
+  machines: set the repository's variable `TOWERLINE_PULL_REQUESTS` to `outside`, and copy the dispatcher again. Each push to
+  them cost a minute, to say that their jobs run elsewhere.
+
 ## 0.30.0
 
 `towerline wait` and `towerline rerun`, the tool versions a job asks for on Instabox and Boat, and jobs that wait when a

@@ -103,4 +103,10 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` it may (below: whi
   no `towerline/<job>` status there. For the team's own pull requests, the plan runs and passes, saying its jobs
   don't run here, and the machines' checks are skipped, which a branch rule counts as passed: their pushes' statuses
   (`--report`) are their checks.
+- **What the team's own pull requests cost** (TOW-74): the plan is a job, and GitHub bills a private repository a minute for
+  each, however short: about 1,200 a month at 40 pushes a day, to hear that nothing runs there. Only the workflow itself can
+  spare them, before a machine starts, and it can't read towerline.yml. So the repository's variable
+  `TOWERLINE_PULL_REQUESTS`, set to `outside`, has GitHub skip the plan for them (`if:`), and what needs it; a skipped job
+  costs nothing. It isn't the default: `pull_requests: all` needs the plan, and a public repository pays nothing. With both
+  set, the variable wins.
 - **Which Towerline**: the repository's variable `TOWERLINE_VERSION`, else the latest release.

@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACTIONS, actionName, RUST_PARTS } from "../src/actions.ts";
+import { evaluate, truthy, type Value } from "../src/expressions.ts";
 import { resultIn } from "../src/remote.ts";
 import { readWorkflow } from "../src/workflows.ts";
 
@@ -82,6 +83,29 @@ describe("the dispatcher (.github/workflows/towerline.yml)", () => {
     expect(dispatched).toContain("name: dispatched job\n");
     expect(pull).toContain("name: pull request\n");
     expect(text).not.toMatch(/^\s+pull_request_target:/m);
+  });
+
+  it("plans every pull request, or those from outside alone when the repository's variable says so", () => {
+    const condition = /\n {2}plan:\n {4}if: >-\n((?: {6}.*\n)+)/.exec(text)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
+    const plans = (said: string | undefined, type: string, head: string | null) => {
+      const github: Value = {
+        event_name: "pull_request",
+        repository: "acme/web",
+        event: { pull_request: { user: { type }, head: { repo: head === null ? null : { full_name: head } } } },
+      };
+      const vars: Value = said === undefined ? {} : { TOWERLINE_PULL_REQUESTS: said };
+      return truthy(evaluate(condition, { contexts: { github, vars }, status: "success" }));
+    };
+    // As `fromOutside` tells them: a bot's, a fork's, one whose fork is gone.
+    const outside = [
+      ["Bot", "acme/web"],
+      ["User", "someone/web"],
+      ["User", null],
+    ] as const;
+    for (const [type, head] of outside) expect(plans("outside", type, head)).toBe(true);
+    expect(plans("outside", "User", "acme/web")).toBe(false);
+    for (const [type, head] of [...outside, ["User", "acme/web"] as const])
+      expect(plans(undefined, type, head)).toBe(true);
   });
 
   it("caches nothing: a job may run any commit, and the next would read what it left", () => {
