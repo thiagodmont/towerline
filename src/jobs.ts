@@ -5,7 +5,7 @@ import { ACTIONS, type ActionUse } from "./actions.ts";
 import type { AgentInfo } from "./api.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
-import { Telling } from "./coming.ts";
+import { TELL_MS, Telling } from "./coming.ts";
 import { type Config, readConfig } from "./config.ts";
 import { type ContainSpec, noContainers } from "./container.ts";
 import {
@@ -730,7 +730,9 @@ export async function runList(
   const unsettled = new Set(planned.keys());
   /** The names of each job's entries, once known: one that came to the queue is told from one that never did. */
   const entriesOf = new Map<string, string[]>();
-  /** Those that ran changes of the working tree, made since the run began: they say nothing of its commit. */
+  /** What the run is of, as it began. */
+  let made: Awaited<ReturnType<typeof madeFor>> | undefined;
+  /** Those that ran changes of the working tree, or another commit, made since then: they say nothing of its commit. */
   const changed = new Set<string>();
   const allowed: string[] = [];
   const settle = ({ key, needs }: Planned, { result, partial }: JobEnded) => {
@@ -747,13 +749,14 @@ export async function runList(
     sys.env.TOWERLINE_JOB && background === undefined
       ? undefined
       : new Telling(paths(dir).socket, async () => {
-          const [made, dirty] = await Promise.all([
+          const [found, dirty] = await Promise.all([
             madeFor(options, at),
             background === undefined ? hasChanges(at) : false,
           ]);
+          made = found;
           return {
             project: options.project ?? projectOf(root),
-            ...made,
+            ...found,
             ...(dirty ? { dirty } : {}),
             planned: [...planned.keys()],
           };
@@ -781,7 +784,7 @@ export async function runList(
     const run: Run = {
       queued(key, job) {
         queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
-        if (job.dirty) changed.add(key);
+        if (job.dirty || (made !== undefined && job.commit !== made.commit)) changed.add(key);
         void tellToCome();
       },
       allowed(id) {
@@ -825,8 +828,10 @@ export async function runList(
       },
     };
     // The agent knows of the run before it queues its first job: between two of them it isn't over.
-    const stopped = new Promise((resolve) => stopping.signal.addEventListener("abort", resolve, { once: true }));
-    if (signal === undefined) await Promise.race([tellToCome(), stopped]);
+    // It is given a moment for it, git's included, and no more.
+    const enough = AbortSignal.any([stopping.signal, AbortSignal.timeout(TELL_MS)]);
+    const waited = new Promise((resolve) => enough.addEventListener("abort", resolve, { once: true }));
+    if (signal === undefined) await Promise.race([tellToCome(), waited]);
     const live = new Set<Promise<void>>();
     for (;;) {
       for (const job of left) {

@@ -90,8 +90,11 @@ export interface JobRequest {
    * (`towerline steps`), the system it asks for, and the tools to set up first. Nothing for a command.
    */
   steps?: Steps;
-  /** Its router gave it to this machine (`Worker`): what else its commit has, and how that ended, is the router's to say. */
-  given?: boolean;
+  /**
+   * The router that gave it to this machine (`Worker`), by name: what else its commit has, and how that ended, is the
+   * router's to say.
+   */
+  given?: string;
 }
 
 /** A workflow job as a target other than this machine runs it (`JobRequest.steps`). */

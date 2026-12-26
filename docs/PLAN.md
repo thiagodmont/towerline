@@ -551,8 +551,8 @@ its job waiting for one in line here, `towerline ls` showed no sign of it, nor w
   commit).
 - **They are said, not queued**: they hold no place, slot or lock, count in neither `running` nor `queued`, don't keep
   an agent from leaving, and a job's `if:` may still skip them.
-- **It never costs the run anything**: what can't be said (an agent from before this, one that went away) isn't shown.
-  The next change is said to the agent there then.
+- **It never fails the run**: what can't be said (an agent from before this, one that went away) isn't shown, and is said
+  again to the next agent. What it may cost, 5 seconds before the first job and 2 at the end, is › Waiting for a commit.
 - **Shown** by `towerline ls` under the first of their targets this agent has, with how each job they wait for is;
   `--json` has them in `targets[].toCome`, apart from `queued`, which older readers count. `ls` also says the room of
   each cloud target turned on, idle or not (`0 of 1 in use`, `targets[].room`), but for an idle one that can't run jobs
@@ -577,7 +577,8 @@ by `max-parallel` were never in it, and a run with none said nothing. So a run s
   signal ends that wait. It says its jobs by name (`planned`), those it hasn't settled (`left`), and the ids of those whose
   failure it allows (`allowed`, `continue-on-error`). A job is settled once every entry of it ended, or once it was skipped
   by its own `if:`. One skipped because a job it needs didn't pass isn't: it should have run. Nor is one that ran changes
-  made to the working tree since the run began. The entries of a matrix are in `left` by their own names, once known.
+  made to the working tree, or another commit, since the run began. The entries of a matrix are in `left` by their own
+  names, once known.
 - **The agent keeps that in its database** (the table `runs`), as each change comes, for a clean commit alone: a tree with
   changes isn't the commit. A run is over when it closes its connection. What is in `left` then **never ran**: its run
   died, was stopped or replaced, couldn't run it, or a job it needs didn't pass. It counts as not passed, unless a later
@@ -589,7 +590,9 @@ by `max-parallel` were never in it, and a run with none said nothing. So a run s
   while the agent is too busy to hear a change: the change is said again.
 - A push a router took and is fetching still counts as a run that goes on.
 
-A commit is done when it has a job, none waits or runs, and no run of it goes on.
+A commit is done when a job or a run of it came, none waits or runs, and no run of it goes on. With every job skipped by
+its own `if:`, it passed. One whose jobs ran before the agent had this (0.30.0) is judged by its jobs alone: the runs of
+then weren't kept.
 
 **What counts.** The last job of each name, by project: one run again replaces the one before. All passed: exit code 0.
 One that didn't, or that never ran: 1. A failure its run allows doesn't count. One a newer push replaced says so, and
@@ -599,12 +602,13 @@ keeps a watched branch's set from running on that commit.
 **When it can't be known**, the exit code is 3, never 0 or 1:
 
 - No job came within 60 seconds: a watched branch's come up to 30 seconds after the push, and take a moment to be fetched.
-- The time given ran out (`--timeout`; none by default, as a run of an agent has a limit of its own).
+- The time given ran out (`--timeout`; none by default, as a run of an agent has a limit of its own). A result that is there
+  at the last look is said, though: it is known.
 - The agent went away. That is said, and it is waited for, 60 seconds at most: an agent that starts again has the jobs and
   the runs in its database.
 - The agent is from before this.
-- The commit's jobs are on this machine's router, which took its push (› A push from a runner) or gave this machine one of
-  them (`jobs.given`): it says to ask there, at once. How the ones it was given ended says nothing of the others.
+- The commit's jobs are on this machine's router, which took its push (› A push from a runner; the table `pushed`) or gave
+  this machine one of them (`jobs.given`, the router's name): it says to ask there, at once. How the ones it was given ended says nothing of the others.
 
 **What it prints**: a line for each job as it ends, to stdout, with the command that shows the log of one that failed, then
 the sum. What it waits for goes to stderr. `--json` prints one object at the end, however it ended. It asks the agent each

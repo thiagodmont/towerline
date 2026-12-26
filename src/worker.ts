@@ -76,6 +76,8 @@ export interface WorkerOptions {
   limitMs?: number;
   graceMs?: number;
   freeBytes?: (path: string) => number;
+  /** Its router's name, for the jobs it gives. */
+  from?: () => string;
 }
 
 /** A job it has, until the router has its end. */
@@ -111,6 +113,7 @@ export class Worker {
       aloneMs: ALONE_MS,
       limitMs: LIMIT_MS,
       graceMs: GRACE_MS,
+      from: () => "its router",
       freeBytes: (path) => {
         const { bavail, bsize } = statfsSync(path);
         return Number(bavail) * Number(bsize);
@@ -207,7 +210,7 @@ export class Worker {
       command: ["towerline", "steps", job.name],
       weight: job.weight,
       targets: [LOCAL],
-      given: true,
+      given: this.#o.from(),
     };
     const here = this.#o.queue.submit(request, listen);
     run.here = here.id;

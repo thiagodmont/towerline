@@ -214,7 +214,7 @@ describe("the store", () => {
       ${sql.replace(/"jobs"/, "jobs").replace("weight >= 0", "weight >= 1")};
       insert into jobs select * from now; drop table now;
       create index jobs_by_state on jobs (state, seq); create index jobs_by_end on jobs (ended_at);
-      alter table jobs drop column locks_on; drop table runs;
+      alter table jobs drop column locks_on; drop table runs; drop table pushed;
       pragma user_version = 10;`);
     old.close();
     const after = new Store(path);
@@ -379,6 +379,18 @@ describe("a commit's jobs", () => {
     // A working tree's changes aren't the commit.
     store.add({ ...request, commit: "abc", repo: "r", dirty: true });
     expect([store.hasCommit("abc", "r"), store.jobsOf("abc").map((j) => j.id)]).toEqual([false, [job.id]]);
+  });
+
+  it("may be at a router, which took this machine's push of it", () => {
+    const clock = fixedClock();
+    const store = new Store(":memory:", clock);
+    clock.at = 1000;
+    store.pushed({ commit: "abc", repo: "r" }, "mac");
+    expect([store.routerOf("abc"), store.routerOf("abc", "r"), store.routerOf("abc", "other")]).toEqual([
+      ...["mac", "mac", undefined],
+    ]);
+    store.prune(2000);
+    expect(store.routerOf("abc")).toBeUndefined();
   });
 
   it("have the runs they are of, over or not, kept as long as the jobs are", () => {
