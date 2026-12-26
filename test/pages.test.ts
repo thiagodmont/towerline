@@ -645,6 +645,7 @@ describe("the settings page", () => {
     keys: { instabox: setting("CI_INSTABOX_KEY"), boat: setting("MY_BOAT_KEY") },
     listen: { value: null, set: false, running: null },
     router: { value: null, set: false, running: null },
+    upgrade: { value: null, set: false, running: null },
     targetsOver: null,
     restart: false,
     ...over,

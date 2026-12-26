@@ -4,8 +4,10 @@ import {
   constants as fs,
   mkdirSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +23,22 @@ import { VERSION } from "./version.ts";
 /** The checksum of this release's Linux archive, which the release puts in the Mac's program as it is built. */
 declare const TOWERLINE_LINUX_ARM64_SHA256: string;
 const RELEASED = typeof TOWERLINE_LINUX_ARM64_SHA256 === "undefined" ? undefined : TOWERLINE_LINUX_ARM64_SHA256;
+
+/** What `path` is on disk now (the file it leads to, and that file's identity), or nothing when it isn't there. */
+export function identity(path: string): string | undefined {
+  try {
+    const real = realpathSync(path);
+    const { ino, size, mtimeMs } = statSync(real);
+    return `${real}:${ino}:${size}:${mtimeMs}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where a file of a released version is: this repository's Releases, and nowhere else. */
+export function releaseUrl(version: string, file: string): string {
+  return `https://github.com/thiagodmont/towerline/releases/download/v${version}/${file}`;
+}
 
 /** A program to use instead, for Towerline run from its source. */
 export const LINUX_VAR = "TOWERLINE_LINUX";
@@ -51,8 +69,7 @@ export async function linuxProgram(
   const { linux } = paths(dir);
   const kept = join(linux, `towerline-${VERSION}-${sha256.slice(0, 12)}`);
   if (!existsSync(kept)) {
-    const url = `https://github.com/thiagodmont/towerline/releases/download/v${VERSION}/towerline-${VERSION}-linux-arm64.tar.gz`;
-    const archive = await download(url, signal);
+    const archive = await download(releaseUrl(VERSION, `towerline-${VERSION}-linux-arm64.tar.gz`), signal);
     const is = new Bun.CryptoHasher("sha256").update(archive).digest("hex");
     if (is !== sha256) throw new Error(`Towerline's program for Linux isn't the one released: its checksum is ${is}`);
     // Made aside, and put there whole: two jobs may ask for it at once.

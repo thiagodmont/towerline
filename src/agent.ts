@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { NO_ADDRESS, ownAddresses } from "./address.ts";
 import {
@@ -31,6 +31,7 @@ import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
+import { identity } from "./program.ts";
 import { type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import type { RefusalTimes } from "./refusals.ts";
@@ -38,7 +39,9 @@ import { Reporter } from "./report.ts";
 import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { LOCAL, MACHINE } from "./routing.ts";
+import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { MoveRefused, Store } from "./store.ts";
+import { realSystem } from "./system.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
@@ -123,6 +126,8 @@ export interface AgentOptions {
   sweepMs?: number;
   /** How often it looks for the checkouts of folders that are gone, in milliseconds (`TIDY_MS`). */
   tidyMs?: number;
+  /** How often it looks whether its router has another version, in milliseconds, and how it gets it: for tests. */
+  upgrades?: { everyMs?: number } & Pick<UpgraderOptions, "own" | "fetch" | "kind" | "retryMs">;
   workerTimes?: Pick<WorkerOptions, "reportMs" | "aloneMs" | "limitMs" | "graceMs" | "freeBytes">;
 }
 
@@ -165,17 +170,6 @@ export interface Agent {
   left: Promise<Left>;
   /** Stops serving, ends the runs still connected, and lets go of the folder. */
   stop(): Promise<void>;
-}
-
-/** What `path` is on disk now (the file it leads to, and that file's identity), or nothing when it isn't there. */
-export function identity(path: string): string | undefined {
-  try {
-    const real = realpathSync(path);
-    const { ino, size, mtimeMs } = statSync(real);
-    return `${real}:${ino}:${size}:${mtimeMs}`;
-  } catch {
-    return undefined;
-  }
 }
 
 /** The version `program --version` says, or nothing when it doesn't run, or doesn't say one, within `timeoutMs`. */
@@ -246,6 +240,7 @@ export function startAgent({
   sweepContainers = sweepHere,
   canContain = noContainersHere,
   sweepMs = SWEEP_MS,
+  upgrades = {},
   tidyMs = TIDY_MS,
 }: AgentOptions): Agent {
   const p = paths(dir);
@@ -353,6 +348,7 @@ export function startAgent({
       containers = why === undefined ? {} : { why };
       if (could !== (why === undefined)) network.changed();
     };
+    let upgrader: Upgrader | undefined;
     // The other machines: those that run its jobs, or the router it runs jobs for.
     const network: Network = new Network({
       paths: p,
@@ -364,6 +360,7 @@ export function startAgent({
           used: running.reduce((used, job) => used + job.weight, 0),
           running: running.filter(({ repo }) => may(repo)).map(({ project, name }) => ({ project, name })),
           ...(containers !== undefined && containers.why === undefined ? { containers: true } : {}),
+          ...(upgrader?.state === undefined ? {} : { upgrade: upgrader.state }),
         });
       },
       say,
@@ -694,6 +691,32 @@ export function startAgent({
     tidyNow();
     const tidies = setInterval(tidyNow, tidyMs);
     tidies.unref?.();
+    // Its router's version, when its user has it go there by itself: the file as it is now says so.
+    const { everyMs: everyLook = 30_000, ...how } = upgrades;
+    if (watch !== undefined) {
+      upgrader = new Upgrader({
+        program: watch.program,
+        paths: p,
+        env,
+        exec: realSystem().exec,
+        idle: () => !stopping && leaving === undefined && !network.busy && !pushes.busy && queue.empty(),
+        changed: () => network.changed(),
+        say,
+        ...how,
+      });
+    }
+    const lookAtRouter = () => {
+      if (stopping || leaving !== undefined) return;
+      let on = false;
+      try {
+        on = readConfig(p).upgrade !== undefined;
+      } catch {
+        // A file that is wrong now: said by whoever changes it.
+      }
+      upgrader?.look(on ? network.routerVersion() : undefined);
+    };
+    const looksAtRouter = setInterval(lookAtRouter, everyLook);
+    looksAtRouter.unref?.();
     // The watched branches: looked at now, which keeps their heads (a first look runs nothing), then on a timer. Not
     // while the agent leaves: the runs a look starts would be refused.
     let branchLooks: ReturnType<typeof setInterval> | undefined;
@@ -730,6 +753,8 @@ export function startAgent({
         clearInterval(branchLooks);
         clearInterval(sweeps);
         clearInterval(tidies);
+        clearInterval(looksAtRouter);
+        await upgrader?.stop();
         tidier.stop();
         watcher?.stop();
         load.stop();

@@ -48,7 +48,8 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
   runs or waits, taking jobs meanwhile. A program that doesn't run is asked on up to 10 looks (5 minutes: one still being
   installed, or that macOS checks on its first start, runs a moment later), then left until it changes again (half
   copied, or not for this machine); the agent's log then says to run `towerline agent restart` once it runs.
-  `towerline agent status` says when the agent is leaving, and when it is another version than the CLI.
+  `towerline agent status` says when the agent is leaving, and when it is another version than the CLI. A runner can
+  replace its program itself, with its router's version (Your machines › A runner that upgrades itself).
 - **A folder that doesn't open** (TOW-87). macOS asks the user before a program may read what is in Documents, Desktop or
   Downloads, on another disk or in iCloud, and a program that opens a file there stops until they answer. On 2026-12-25 an
   upgraded agent, which macOS takes for a new program, answered nobody for 13 minutes: it had opened a watched

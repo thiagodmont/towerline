@@ -129,7 +129,7 @@ Either way it runs a pushed commit: a job on your working tree with changes, or 
 | **Tools** | [The machine's own](#what-a-job-gets-there). The log says which version a setup step asked for and which is there. |
 
 - **A pushed commit only**, from a clean tree, as on the cloud targets: workflow jobs, and one-command jobs that say `runs-on`.
-- **The same Towerline version on both.** A runner of another version stays connected and is given no job. `towerline machines` says which one to upgrade.
+- **The same Towerline version on both.** A runner of another version stays connected and is given no job. `towerline machines` says which one to upgrade. Or let it [upgrade itself](#let-a-runner-upgrade-itself).
 - **When the router can't be reached**, the job goes on, and its log comes once the router is back. After 10 minutes the runner stops it.
 - **When a runner goes silent**, its job is `lost` after 12 minutes. It isn't run again somewhere else.
 - **A process that left the job's process group** (a daemon) may stay behind.
@@ -146,7 +146,8 @@ Either way it runs a pushed commit: a job on your working tree with changes, or 
 | `that code isn't whole, or has a letter wrong`                                  | Copy it again, whole: it starts with `tl_`                              |
 | `isn't the router that made this code (its certificate is another)`             | Another machine has that address now, or the router's certificate is new: make another code there |
 | `no machine with room for it took it: is one still connected?`                  | The runner left as the job was given to it: run the job again           |
-| `gets no job: upgrade it to …` (in `towerline machines`)                         | Put the same version on both                                            |
+| `gets no job: upgrade it to …` (in `towerline machines`)                         | Put the same version on both, or let it [upgrade itself](#let-a-runner-upgrade-itself) |
+| `needs upgrade … (it couldn't by itself: …)`                                    | It says why, and tries again by itself. Or upgrade it by hand           |
 
 ## Names
 
@@ -209,6 +210,31 @@ The agent must run on the runner. `towerline agent install` makes it a service, 
 - **Without either**, run `towerline agent` under what starts that machine's programs. It stays in the foreground, and on SIGTERM it stops its jobs and leaves.
 
 A Debian inside Termux on an Android phone works too, and isn't officially supported.
+
+## Let a runner upgrade itself
+
+After you upgrade the router, a runner gets no job until it has the same version. Since 0.30.0 it can go there by itself. Turn it on once, on the runner:
+
+```sh
+towerline config set upgrade router
+```
+
+When its router has a newer release, the runner downloads it from [Towerline's Releases](https://github.com/thiagodmont/towerline/releases), checks it against the release's checksums, and puts it in place of its own program once nothing runs there. Its agent then restarts into it and takes jobs again. `towerline machines` says so meanwhile, or why it couldn't:
+
+```text
+NAME        STATUS            SLOTS   NOW
+mac (here)  router            1 of 2  web › ci/e2e
+phone       upgrading itself  0 of 2  to 0.31.0
+```
+
+- **Off by default.** What it downloads runs as your user there. The router only says a version: never an address or a file. An older version, or one that wasn't released, is refused.
+- **What the checksums show**: that the file arrived whole. Releases have no signature yet.
+- **It needs a service**, or whatever else starts the agent again when it stops ([Keep it running](#keep-it-running)).
+- **Not where Homebrew or npm installed Towerline**: the setting is refused, with the command that upgrades it there.
+- **If it fails**, the old program stays as it was. It tries again after 10 minutes, then less often.
+- **To go back**, the program it replaced is in `upgrades/` in [Towerline's folder](/docs/reference/config-json#whats-in-towerlines-folder). Turn the setting off first: `towerline config unset upgrade`.
+
+A runner older than 0.30.0 is upgraded by hand once more.
 
 ## Push from another machine
 

@@ -15,7 +15,8 @@
       "used": 1,
       "running": [{ "project": "web", "name": "e2e" }],
       "mayPush": null,
-      "projects": null
+      "projects": null,
+      "upgrade": null
     },
     {
       "name": "old-mac",
@@ -31,7 +32,8 @@
       "used": null,
       "running": [],
       "mayPush": true,
-      "projects": null
+      "projects": null,
+      "upgrade": null
     },
     {
       "name": "phone",
@@ -47,7 +49,8 @@
       "used": 0,
       "running": [],
       "mayPush": false,
-      "projects": ["https://github.com/acme/web.git"]
+      "projects": ["https://github.com/acme/web.git"],
+      "upgrade": null
     }
   ]
 }

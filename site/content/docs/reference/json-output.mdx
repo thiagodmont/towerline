@@ -968,6 +968,7 @@ This machine's settings, as `towerline config` says them; `config set`, `unset`,
 | `slots`, `targets`, `keys.<provider>` | object | A setting: its `value`, whether the file says it (`set`; else it is the default), and what the agent runs with (`running`; `null` when none runs or it doesn't say). |
 | `keys.<provider>.value` | string | The name of the variable the key is in, never the key. |
 | `listen`, `router` | object | The same, for where it listens for other machines and the router it runs jobs for: `value` is `null` for none. Several addresses of `listen` have commas between them (since 0.22.0). Since 0.18.0. |
+| `upgrade` | object | The same, for whether it upgrades itself: `value` is `router` (to its router's version) or `null` (by hand). `running` is always `null`: the agent goes by the file. Since 0.30.0. |
 | `targetsOver` | string or `null` | `TOWERLINE_TARGETS` when the agent was started with it: its targets come from there, over the file. |
 | `restart` | boolean | Whether the agent takes these settings only once restarted. |
 
@@ -984,6 +985,7 @@ This machine's settings, as `towerline config` says them; `config set`, `unset`,
   },
   "listen": { "value": "192.168.1.10:7433", "set": true, "running": "192.168.1.10:7433" },
   "router": { "value": null, "set": false, "running": null },
+  "upgrade": { "value": null, "set": false, "running": null },
   "targetsOver": null,
   "restart": true
 }
@@ -1007,6 +1009,7 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
 | `machines[].running[]` | array | The jobs it runs: `project` and `name`. |
 | `machines[].mayPush` | boolean or `null` | Whether what is pushed from it runs on the router. `null` for the router itself, or when a runner hasn't heard yet. |
 | `machines[].projects` | array or `null` | The addresses of the repositories whose jobs it may run ([`machines limit`](/docs/reference/cli#machines)). `null` for all of them, for the router itself, and on a runner, which isn't told. Since 0.23.0. |
+| `machines[].upgrade` | object or `null` | On a runner that [upgrades itself](/docs/targets/machine#let-a-runner-upgrade-itself), while it isn't at its router's version: `to`, the version it goes to, and `why`, a string when it couldn't yet, else `null`. Since 0.30.0. |
 
 ```json title="docs/samples/machines.json"
 {
@@ -1026,7 +1029,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "used": 1,
       "running": [{ "project": "web", "name": "e2e" }],
       "mayPush": null,
-      "projects": null
+      "projects": null,
+      "upgrade": null
     },
     {
       "name": "old-mac",
@@ -1042,7 +1046,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "used": null,
       "running": [],
       "mayPush": true,
-      "projects": null
+      "projects": null,
+      "upgrade": null
     },
     {
       "name": "phone",
@@ -1058,7 +1063,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "used": 0,
       "running": [],
       "mayPush": false,
-      "projects": ["https://github.com/acme/web.git"]
+      "projects": ["https://github.com/acme/web.git"],
+      "upgrade": null
     }
   ]
 }

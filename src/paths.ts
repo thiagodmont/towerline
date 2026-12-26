@@ -68,6 +68,8 @@ export interface Paths {
   containers: string;
   /** Towerline's program for Linux, on a Mac: what a job's container runs. */
   linux: string;
+  /** On a runner that upgrades itself: a release as it is downloaded, and the program it replaced (`Upgrader`). */
+  upgrades: string;
   /** On a router: its clones of what its runners push (`Pushes`). */
   pushed: string;
   /** What a runner keeps of its router: its address, its certificate and this machine's key there. */
@@ -101,6 +103,7 @@ export function paths(dir: string): Paths {
     runs: join(dir, "runs"),
     containers: join(dir, "containers"),
     linux: join(dir, "linux"),
+    upgrades: join(dir, "upgrades"),
     pushed: join(dir, "pushed"),
     router: join(dir, "router.json"),
     home: join(dir, "home.json"),

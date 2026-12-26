@@ -26,6 +26,14 @@ export interface About {
   running: { project: string; name: string }[];
   /** Whether it can make a container for a job now: only when it can. */
   containers?: true;
+  /** What it does about its router having another version, when it upgrades itself. */
+  upgrade?: Upgrade;
+}
+
+/** A machine that upgrades itself: the version it goes to, and why it couldn't (it tries again), when it didn't yet. */
+export interface Upgrade {
+  to: string;
+  why?: string;
 }
 
 /** What a router keeps of what a machine says. */
@@ -53,6 +61,8 @@ export interface MachineView {
   mayPush: boolean | null;
   /** The repositories whose jobs it may run, by their addresses. Null: any, or it isn't one this machine limits. */
   projects: string[] | null;
+  /** The upgrade it makes by itself: to which version, and why it couldn't yet. Null: none, or it isn't known now. */
+  upgrade: { to: string; why: string | null } | null;
 }
 
 /** The machines, as `towerline machines --json` says them: the router first. */
@@ -127,7 +137,7 @@ export function runningJobs(jobs: readonly { project: string; name: string }[]):
 /** What another machine says of itself, checked: it is shown here, and goes on to the dashboard. */
 export function parseAbout(value: unknown): About | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "a machine says what it is";
-  const { version, system, arch, slots, used, running, containers } = value as Record<string, unknown>;
+  const { version, system, arch, slots, used, running, containers, upgrade } = value as Record<string, unknown>;
   if (!isWord(version, A_VERSION) || !isWord(system, A_KIND) || !isWord(arch, A_KIND)) {
     return "a machine says its `version`, `system` and `arch`";
   }
@@ -149,7 +159,15 @@ export function parseAbout(value: unknown): About | string {
     used: most(used),
     running: runningJobs(running),
     ...(containers === true ? { containers } : {}),
+    ...upgradeSaid(upgrade),
   };
+}
+
+/** What a machine says of its upgrade, shown safely; nothing when it isn't said as this Towerline knows it. */
+function upgradeSaid(value: unknown): { upgrade?: Upgrade } {
+  const { to, why } = Object(value) as Record<string, unknown>;
+  if (!isWord(to, A_VERSION)) return {};
+  return { upgrade: { to, ...(typeof why === "string" ? { why: printable(why.slice(0, 200)) } : {}) } };
 }
 
 /** A machine the router knows, as it keeps it: its key only as a hash. */
@@ -518,11 +536,12 @@ export function viewOf(
     running: connected ? (about?.running ?? []) : [],
     mayPush,
     projects,
+    upgrade: connected && about?.upgrade !== undefined ? { why: null, ...about.upgrade } : null,
   };
 }
 
 /** Whether version `a` is before `b`, by their numbers. */
-function before(a: string, b: string): boolean {
+export function isBefore(a: string, b: string): boolean {
   const [x, y] = [a, b].map((v) => v.split(/[-+]/)[0]?.split(".").map(Number) ?? []) as [number[], number[]];
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
   return false;
@@ -540,7 +559,7 @@ function doing({ running: [first, ...more], used }: MachineView): string {
 
 /** Which of a runner and its router to upgrade, and to what: both have one version, or the runner gets no job. */
 export function olderOf(runner: string, router: string, it = "it"): string {
-  return before(runner, router) ? `${it} to ${router}` : `the router to ${runner}`;
+  return isBefore(runner, router) ? `${it} to ${router}` : `the router to ${runner}`;
 }
 
 /** How many jobs a machine with `slots` takes, in words. */
@@ -559,7 +578,11 @@ export function machineStatus(machine: MachineView, router: MachineView | undefi
   }
   const theirs = router?.version ?? null;
   if (machine !== router && machine.version !== null && theirs !== null && machine.version !== theirs) {
-    return [`needs upgrade${pushes}`, olderOf(machine.version, theirs, "").trim()];
+    // One that upgrades itself, to that version: under way, or why not yet. (An agent from before says none.)
+    const its = machine.upgrade?.to === theirs ? machine.upgrade : null;
+    if (its !== null && its.why === null) return [`upgrading itself${pushes}`, `to ${its.to}`];
+    const why = its === null ? "" : ` (it couldn't by itself: ${its.why})`;
+    return [`needs upgrade${pushes}`, `${olderOf(machine.version, theirs, "").trim()}${why}`];
   }
   return [`${is}${pushes}`, doing(machine)];
 }

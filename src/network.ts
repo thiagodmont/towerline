@@ -318,6 +318,12 @@ export class Network {
     return this.#link === undefined ? undefined : (this.#link.link.state.router?.name ?? this.#link.router.address);
   }
 
+  /** The version its router has, while it is connected to it. */
+  routerVersion(): string | undefined {
+    const { connected, router } = this.#link?.link.state ?? {};
+    return connected === true ? router?.about.version : undefined;
+  }
+
   /** What this machine runs changed: its router is told at once. */
   changed(): void {
     this.#link?.link.changed();

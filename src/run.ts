@@ -1628,9 +1628,12 @@ export function describe(ahead: readonly Ahead[]): string {
   return ahead.length > 3 ? `${named} and ${ahead.length - 3} more` : named;
 }
 
-/** Another job's words, safe to print to this terminal: control characters (escapes, new lines) shown as `?`. */
+/**
+ * Another job's words, safe to print to this terminal: control characters (escapes, new lines), and those that turn the
+ * direction of the text around them, shown as `?`.
+ */
 export function printable(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "?");
 }
 
 /** A wait, in words: "45 s", "2 min 13 s". */
