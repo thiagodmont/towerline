@@ -5,7 +5,15 @@ import { writeSecret } from "./certificate.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
 import { parseCode } from "./code.ts";
-import { BadChange, type Config, type ConfigChange, changeConfig, DEFAULT_PORT, readConfig } from "./config.ts";
+import {
+  BadChange,
+  type Config,
+  type ConfigChange,
+  changeConfig,
+  checkCloudName,
+  DEFAULT_PORT,
+  readConfig,
+} from "./config.ts";
 import { join, type RouterFile, readRouter, routerText } from "./link.ts";
 import { type About, atOnce, type MachinesView, olderOf, ownName, runningJobs } from "./machines.ts";
 import { systemsOf } from "./model.ts";
@@ -126,7 +134,7 @@ export function configText(view: ConfigView): string {
 }
 
 const USAGE =
-  "usage: towerline config [--json] | config set <setting> <value> | config set listen [address] | config unset <setting>";
+  "usage: towerline config [--json] | config set <setting> <value> | config set listen [address] | config unset <setting> | config add targets <name> | config remove targets <name>";
 const SETTINGS = ["slots", "targets", ...Object.keys(KEY_VARS).map((name) => `keys.${name}`), "listen", "router"];
 
 /** The change `set <setting> <value>` or `unset <setting>` asks for (`value` undefined), or what is wrong with it. */
@@ -143,6 +151,28 @@ function changeOf(setting: string, value: string | undefined): ConfigChange | st
   }
   if (setting === "listen" || setting === "router") return { [setting]: value?.trim() ?? null };
   return { keys: { [setting.slice("keys.".length)]: value ?? null } };
+}
+
+/**
+ * Turns the cloud targets `asked` on, or off, leaving the others as the file has them (`github`, when it says none).
+ * Those that were so already are said, and a change of nothing isn't written.
+ */
+async function turn(p: Paths, client: AgentClient, asked: string[], on: boolean, io: Io): Promise<ConfigView> {
+  const now = cloudTargetNames({}, readConfig(p).targets);
+  // One the file names though Towerline has no such target (written by hand) can be taken out.
+  for (const name of asked) if (on || !now.includes(name)) checkCloudName(name);
+  const already = asked.filter((name) => now.includes(name) === on);
+  const others = now.filter((name) => !asked.includes(name));
+  const view =
+    already.length === asked.length
+      ? configView(p, await client.info())
+      : await apply(p, client, { targets: on ? [...new Set([...now, ...asked])] : others });
+  if (already.length > 0) {
+    io.err(
+      `towerline config: ${already.join(", ")} ${already.length === 1 ? "is" : "are"} ${on ? "on" : "off"} already\n`,
+    );
+  }
+  return view;
 }
 
 /** `towerline config`: says this machine's settings, or changes one of them. It starts no agent. */
@@ -169,6 +199,15 @@ export async function configure(args: readonly string[], io: Io, sys: System): P
       return EXIT.ok;
     }
     const [setting, value] = rest;
+    if (what === "add" || what === "remove") {
+      const names = cloudTargetNames({}, value?.split(","));
+      if (rest.length !== 2 || names.length === 0) return usage(USAGE);
+      if (setting !== "targets") return usage(`\`${what}\` is for \`targets\`: \`set\` changes the other settings`);
+      const view = await turn(p, client, names, what === "add", io);
+      show(view);
+      restart(view);
+      return EXIT.ok;
+    }
     const set = what === "set";
     const find = set && setting === "listen" && rest.length === 1;
     const expected = set ? 2 : what === "unset" ? 1 : undefined;

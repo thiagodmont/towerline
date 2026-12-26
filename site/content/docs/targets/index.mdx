@@ -88,14 +88,14 @@ The project says where its jobs may run. Each machine says which cloud targets i
 { "targets": ["github", "instabox"] }
 ```
 
-`"targets"` lists the cloud targets this machine turns on, each once, and replaces the default: `["instabox"]` leaves `github` out, and `[]` turns every cloud target off. `local` is always there. `towerline config set targets github,instabox` writes it for you. The agent reads the list as it starts: run `towerline agent restart` after you change it.
+`"targets"` lists the cloud targets this machine turns on, each once, and replaces the default: `["instabox"]` leaves `github` out, and `[]` turns every cloud target off. `local` is always there. `towerline config add targets instabox` turns one on for you and leaves the others as they are, and `towerline config remove targets instabox` turns it off (both since 0.30.0; before, `towerline config set targets github,instabox`, with the whole list). The agent reads the list as it starts: run `towerline agent restart` after you change it.
 
 `TOWERLINE_TARGETS` in the agent's own environment comes first when it is set: a comma-separated list (`TOWERLINE_TARGETS=github,boat`), empty for none (`TOWERLINE_TARGETS=`). An agent the CLI starts on demand, or `towerline agent install`'s service, doesn't get it from your shell: it is for an agent you start yourself (`towerline agent`). `config.json` is the lasting way.
 
 A project may list a target that not every machine has. On a machine that didn't turn it on, that target is skipped while another of the job's targets remains, with no warning. When none remains, the job is refused, saying so:
 
 ```text
-ci/test: none of its targets is on this machine: `instabox` isn't turned on here (`"targets"` in config.json, or TOWERLINE_TARGETS; there are: local, github)
+ci/test: none of its targets is on this machine: `instabox` isn't turned on here (`towerline config add targets instabox`, then restart the agent; there are: local, github)
 ```
 
 A name Towerline has no target of (`instabx`) is refused as the typo it is.
@@ -105,7 +105,7 @@ A name Towerline has no target of (`instabx`) is refused as the typo it is.
 ```text
 target github: ready, at most 20 at a time
 target instabox: ready, with its CLI's own sign-in, at most 1 at a time
-not turned on: boat (`towerline config set targets` takes the whole list of those to turn on, then restart the agent)
+not turned on: boat (`towerline config add targets boat` turns it on, then restart the agent)
 ```
 
 ## What a job's steps see

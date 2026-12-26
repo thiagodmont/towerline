@@ -214,7 +214,7 @@ export function noTargetHere(key: string, targets: readonly string[], here: read
   const cloud = skipped.filter((name) => name !== MACHINE);
   if (cloud.length === 0) return `${key}: none of its targets is on this machine: ${listens}; ${there}`;
   const list = cloud.map((name) => `\`${name}\``).join(", ");
-  return `${key}: none of its targets is on this machine: ${list} ${cloud.length === 1 ? "isn't" : "aren't"} turned on here (\`"targets"\` in config.json, or TOWERLINE_TARGETS; ${there})${cloud.length === skipped.length ? "" : `; ${listens}`}`;
+  return `${key}: none of its targets is on this machine: ${list} ${cloud.length === 1 ? "isn't" : "aren't"} turned on here (\`towerline config add targets ${cloud.join(",")}\`, then restart the agent; ${there})${cloud.length === skipped.length ? "" : `; ${listens}`}`;
 }
 
 /**
