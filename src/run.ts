@@ -681,15 +681,17 @@ export async function runHere(
 ): Promise<number> {
   const { command } = options;
   const program = command[0] as string;
-  // A background run's program by its path is its commit's: looked for in the checkout, once it has its slot.
-  const why = background !== undefined && program.includes("/") ? undefined : unrunnable(program, sys.env, sys.cwd);
+  // A background run's was looked for as it was started, in the folder it was started in. One by its path is its
+  // commit's: looked for in the checkout, once it has its slot.
+  const why = background !== undefined ? undefined : unrunnable(program, sys.env, sys.cwd);
   if (why !== undefined) {
     io.err(`towerline run: ${why[0]}\n`);
     return why[1];
   }
   // Checked again before the command runs here; a job that runs only elsewhere needs no room here.
   const onlyElsewhere = options.steps !== undefined && !targetsAsked(options).includes(LOCAL);
-  const full = onlyElsewhere ? undefined : diskFull(sys);
+  // A background run's checkout is in Towerline's folder: its repository may be gone, which its job says.
+  const full = onlyElsewhere ? undefined : diskFull(background === undefined ? sys : { ...sys, cwd: dir });
   if (full !== undefined) {
     io.err(`towerline run: ${full}\n`);
     return RUN_EXIT.failed;

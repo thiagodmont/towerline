@@ -36,6 +36,7 @@ import {
 } from "../src/run.ts";
 import { shellWord } from "../src/signals.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
+import { WORKFLOWS_DIR } from "../src/workflows.ts";
 import { until } from "./until.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -1151,6 +1152,42 @@ describe("towerline run --detach", () => {
     expect(then).toMatchObject({ name: "a/then", state: "failed" });
     const why = `its repository is gone (\`${top}\`): run it again from a folder that has its commit`;
     expect(readFileSync(then?.log as string, "utf8")).toContain(why);
+  });
+
+  it("says that the repository is gone of a job that is queued only once it is, too", async () => {
+    agent = startAgent({ dir });
+    const { repo, git } = repository();
+    const step = (run: string) => `    runs-on: ubuntu-latest\n    steps: [{ run: '${run}' }]\n`;
+    mkdirSync(join(repo, WORKFLOWS_DIR), { recursive: true });
+    writeFileSync(
+      join(repo, WORKFLOWS_DIR, "ci.yml"),
+      `on: push\njobs:\n  a:\n${step(`rm -rf ${repo}`)}  b:\n    needs: a\n${step("true")}`,
+    );
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "two");
+    const sha = git("rev-parse", "HEAD");
+    const { code } = await towerline(machine({ cwd: repo }).sys, "--detach", "--job", "ci/a", "--job", "ci/b");
+    expect(code).toBe(0);
+    const [first, then] = await both(sha);
+    expect(first).toMatchObject({ name: "ci/a", state: "passed" });
+    expect(then).toMatchObject({ name: "ci/b", state: "failed" });
+    expect(readFileSync(then?.log as string, "utf8")).toContain("its repository is gone");
+  });
+
+  it("finds a program in a folder that `PATH` names from the one it was started in", async () => {
+    agent = startAgent({ dir });
+    const { repo, git } = repository();
+    const app = join(repo, "packages", "app");
+    mkdirSync(join(app, "bin"), { recursive: true });
+    writeFileSync(join(app, "bin", "check-app"), "#!/bin/sh\npwd\n", { mode: 0o755 });
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "two");
+    const env = { ...machine().sys.env, PATH: `bin:${process.env.PATH}` };
+    const { code, out } = await towerline(machine({ cwd: app, env }).sys, "--detach", "--", "check-app");
+    expect(code).toBe(0);
+    const job = await ended(out.trim());
+    expect(job).toMatchObject({ name: "check-app", state: "passed" });
+    expect(readFileSync(job.log as string, "utf8")).toMatch(/\/checkouts\/web-[0-9a-f]+\/1\/packages\/app\n/);
   });
 
   async function ended(id: string): Promise<Job> {
