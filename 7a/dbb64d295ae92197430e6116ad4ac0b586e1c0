@@ -1,0 +1,25 @@
+site/content/docs/targets/choose.mdx
+  s_4bc306d3b0ad37::t_9fd81b37676576 40
+site/content/docs/targets/cloud-jobs.mdx
+  s_4bc306d3b0ad37::t_2778d4397c9267 17,32,59
+site/content/docs/targets/index.mdx
+  s_4bc306d3b0ad37::t_50069e14d62143 154
+site/content/docs/targets/machine.mdx
+  s_4bc306d3b0ad37::t_1d97a3cb267eeb 289
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7adbb64d295ae92197430e6116ad4ac0b586e1c0",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
