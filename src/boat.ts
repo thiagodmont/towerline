@@ -1,9 +1,19 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { type Boxes, BoxTarget, type BoxTargetOptions, CLI_MOST, JOB_TAG, mirrorCommits, NoBox } from "./boxes.ts";
+import {
+  type Boxes,
+  BoxTarget,
+  type BoxTargetOptions,
+  CLI_MOST,
+  JOB_TAG,
+  mirrorCommits,
+  NoBox,
+  waitOf,
+} from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { type Exec, execWith } from "./codehost.ts";
 import { type ProviderKey, providerKey, signedOut, unsaid } from "./keys.ts";
+import { StartRefused } from "./model.ts";
 import { BOAT, KEY_VARS } from "./routing.ts";
 
 export { BOAT };
@@ -86,6 +96,22 @@ function notFound(said: { out: string }): boolean {
   return last(said.out)?.code === "not_found";
 }
 
+/**
+ * What Boat answers when it made no box (https://docs.boat.dev/limits.md), and whether that ends by itself: too many
+ * starts, as many boxes as the plan or the organization runs at once, no machine ready. Its `service_unavailable`
+ * ("your box could not start") doesn't say that there is none.
+ */
+const REFUSED: Readonly<Record<string, boolean>> = {
+  rate_limited: true,
+  limit_reached: true,
+  member_limit_reached: true,
+  IP_RATE_LIMIT_EXCEEDED: true,
+  no_ready_machine: true,
+  trial_compute_limit_reached: false,
+  billing_required: false,
+  team_member_cap_reached: false,
+};
+
 /** What to do about a reason Boat gives for starting no box, for those known: the others are said as Boat says them. */
 const BLOCKED: Readonly<Record<string, string>> = {
   subscription_required: "its account needs a subscription (https://boat.dev/pricing)",
@@ -146,6 +172,16 @@ export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boa
     const error = last(said.out)?.error;
     return new Error(`\`boat ${what}\` failed: ${typeof error === "string" ? error : `exit ${said.code}`}`);
   };
+  /** The refusal a failed `new` said, which made nothing; or nothing when it failed in any other way. */
+  const refusal = (said: { code: number; out: string }) => {
+    const line = last(said.out);
+    // Its API has the code as the `error` and the words as the `message`; its CLI has a `code` beside the words.
+    const code = [line?.code, line?.error].find((w) => typeof w === "string" && Object.hasOwn(REFUSED, w));
+    if (code === undefined) return undefined;
+    const why = [line?.message, line?.error, code].find((w) => typeof w === "string" && w !== "");
+    const afterMs = waitOf(line?.retryAfterSeconds ?? line?.retryAfter);
+    return new StartRefused(`\`boat new\` failed: ${why}`, { afterMs, ends: REFUSED[code as string] === true });
+  };
   return {
     async ready() {
       if (!signed) {
@@ -176,7 +212,7 @@ export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boa
         "--label",
         `${JOB_TAG}=${job}`,
       ]);
-      if (said.code !== 0) throw failure("new", said);
+      if (said.code !== 0) throw refusal(said) ?? failure("new", said);
       // It prints what happens, a line each: the box is there once it is ready.
       const ready = lines(said.out).find((line) => line.event === "ready");
       if (typeof ready?.id !== "string") throw new Error("`boat new` didn't say its box is ready");

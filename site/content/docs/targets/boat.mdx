@@ -105,7 +105,7 @@ Without a key, the agent uses your own `boat login`.
 - **A run lasts at most 120 minutes**, stopped by the script's watchdog, and it fails.
 - **A log is 50 MB at most** (since 0.30.0). A longer one keeps its end, which says how the job ended, and its first line says so. A box that sends more all the same, or takes over 5 minutes to send it, is stopped: the job fails, and its log says why.
 - **As many boxes at once as your plan runs**: `currentLimits.activeSandboxes` in `boat limits`, read as the target is checked. The trial runs two. A project's `max_jobs` can lower this, never raise it.
-- **Boat limits how many boxes start a minute, an hour and a day.** A start past one fails the job. It is not tried again, and not moved to the job's next target.
+- **Boat limits how many boxes start a minute, an hour and a day.** A job past one goes to its next target, or [waits until there is room](/docs/targets#when-a-target-cant-take-a-job) (since 0.30.0; before, it failed).
 - **Tools are the box's own.** The box isn't given the versions your setup steps ask for: its log says which each step asked for and which the box has.
 - **Linux only** (Ubuntu on x86-64). A job whose `runs-on` names macOS never goes there.
 - **Only a pushed commit runs there**, as on Instabox: a run in the foreground needs its commit pushed already; a `--detach` run waits up to 10 minutes for it.

@@ -13,6 +13,7 @@ import {
   type Remote,
   StartCanceled,
   type Started,
+  StartRefused,
   type Status,
   type Target,
 } from "./model.ts";
@@ -35,6 +36,10 @@ const STOPPED = ["stopped", "stopping", "suspended", "paused"];
 
 /** No such box: deleted, or never made. */
 export class NoBox extends Error {}
+
+/** How long a provider says to wait before the next start, in ms, from the seconds it gives; or nothing. */
+export const waitOf = (seconds: unknown): number | undefined =>
+  typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
 
 /**
  * A provider's boxes, as a box target asks for them: through its CLI, with its user's own sign-in (as the GitHub
@@ -558,7 +563,12 @@ export class BoxTarget implements Target {
         box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter);
       } catch (error) {
         // It may have made one all the same (an answer lost): none is left behind.
-        await this.#sweep(job.id).catch(() => {});
+        const swept = await this.#sweep(job.id).then(
+          () => true,
+          () => false,
+        );
+        // Refused, and yet it can't be seen that there is none: not surely.
+        if (error instanceof StartRefused && !swept) throw new Error(error.message);
         throw error;
       }
       try {

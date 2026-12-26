@@ -107,7 +107,7 @@ Canceling the job stops the script, which says how it ended. A box that is gone,
 - **A run lasts at most 120 minutes**, as on GitHub's machines. The watchdog stops it then, and it fails.
 - **A log is 50 MB at most** (since 0.30.0). A longer one keeps its end, which says how the job ended, and its first line says so. A box that sends more all the same, or takes over 5 minutes to send it, is stopped: the job fails, and its log says why.
 - **As many boxes at once as your plan runs**: `maxMachines` in `instabox usage`, read as the target is checked. Instabox's Free plan runs one. Until the plan is known, one. A project's `max_jobs` can lower this, never raise it.
-- **A box you made by hand takes one of them.** A start that finds no room then fails the job. It is not tried again, and not moved to the job's next target.
+- **A box you made by hand takes one of them.** When Instabox [has no room](/docs/targets#when-a-target-cant-take-a-job) for a job, or too many boxes started lately, the job goes to its next target, or waits until there is room (since 0.30.0; before, it failed).
 - **Tools are the box's own.** The box isn't given the versions your setup steps ask for: its log says which each step asked for and which the box has. Installing them is to come.
 - **Linux only** (Debian on x86-64). A job whose `runs-on` names macOS never goes there.
 - **Only a pushed commit runs there**: no commit, a dirty working tree, or no repository is refused. A run in the foreground needs its commit pushed already; a `--detach` run waits up to 10 minutes for it.

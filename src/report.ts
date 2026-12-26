@@ -1,6 +1,6 @@
 import { type CodeHost, type CommitStatus, hostOf as codeHostOf } from "./codehost.ts";
 import { FINAL, type Job } from "./model.ts";
-import { machineOf, takesNoSlot } from "./routing.ts";
+import { LOCAL, machineOf, takesNoSlot } from "./routing.ts";
 import { duration } from "./run.ts";
 import type { Store } from "./store.ts";
 
@@ -13,8 +13,10 @@ export function statusOf(job: Job): CommitStatus {
   const context = `towerline/${job.name}`.slice(0, 200);
   const took = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
   const on = job.target === null ? "" : ` on ${machineOf(job) ?? job.target}`;
+  // One that its target is asked to start waits still: refused, it goes back in the queue, and its status with it.
+  const starting = job.state === "running" && job.target !== LOCAL && job.remote === undefined;
   const [state, description]: [CommitStatus["state"], string] = (() => {
-    switch (job.state) {
+    switch (starting ? "queued" : job.state) {
       case "queued":
         // Where it will run, when only one target may run it.
         return [

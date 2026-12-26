@@ -10,10 +10,12 @@ import {
   mirrorCommits,
   NoBox,
   statusScript,
+  waitOf,
 } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { type Exec, execWith } from "./codehost.ts";
 import { type ProviderKey, providerKey, signedOut, unsaid } from "./keys.ts";
+import { StartRefused } from "./model.ts";
 import { INSTABOX, KEY_VARS } from "./routing.ts";
 
 export { INSTABOX };
@@ -28,6 +30,21 @@ export const BOX_DIR = "/data/home/towerline";
 export const JOB_SCRIPT = jobScript(BOX_DIR, INSTABOX, "Instabox");
 export const STATUS_SCRIPT = statusScript(BOX_DIR);
 export const CANCEL_SCRIPT = cancelScript(BOX_DIR);
+
+/**
+ * What `instabox create` answers when it made no box (its `error.code`, https://instabox.sh/docs/errors), and whether
+ * that ends by itself: no host has room, too many starts, or as many boxes as the plan has (`concurrency_limit` for
+ * those that run at once, `quota_exceeded` for all there are). By code, never by exit code: 75 is also an answer that
+ * was lost on the way, whose box may be there.
+ */
+const REFUSED: Readonly<Record<string, boolean>> = {
+  no_capacity: true,
+  rate_limited: true,
+  concurrency_limit: true,
+  quota_exceeded: true,
+  credit_exhausted: false,
+  spend_limit_reached: false,
+};
 
 /** How long one `instabox` command may take: a push of a large repository's commit included. */
 const CLI_MS = 10 * 60_000;
@@ -59,6 +76,14 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
     if (said.code === 3) return new Error(signedOut("Instabox", "instabox login", key));
     return new Error(`\`instabox ${what}\` failed: ${why}`);
   };
+  /** The refusal a failed `create` said, which made nothing; or nothing when it failed in any other way. */
+  const refusal = (said: { code: number; out: string }) => {
+    const error = (parse(said.out) as { error?: Record<string, unknown> } | undefined)?.error;
+    if (typeof error?.code !== "string" || !Object.hasOwn(REFUSED, error.code)) return undefined;
+    // `no_capacity` that isn't `retryable` is an account no host is for: it stays so.
+    const ends = REFUSED[error.code] === true && !(error.code === "no_capacity" && error.retryable === false);
+    return new StartRefused(failure("create", said).message, { afterMs: waitOf(error.retryAfterSeconds), ends });
+  };
   return {
     async ready() {
       const said = await exec(["instabox", "whoami", "--json"]);
@@ -86,7 +111,7 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
         "--json",
       ]);
       const id = (parse(said.out) as { id?: unknown } | undefined)?.id;
-      if (said.code !== 0) throw failure("create", said);
+      if (said.code !== 0) throw refusal(said) ?? failure("create", said);
       if (typeof id !== "string") throw new Error("`instabox create` didn't say which box it made");
       return id;
     },

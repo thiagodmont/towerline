@@ -18,7 +18,7 @@ import { folder, ownFolder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
 import { rerun } from "./rerun.ts";
 import { roleOf, roleText } from "./role.ts";
-import { CLOUD_NAMES, cloudTargetNames, keysHere, LOCAL } from "./routing.ts";
+import { CLOUD_NAMES, cloudTargetNames, fullText, keysHere, LOCAL } from "./routing.ts";
 import { printable, run } from "./run.ts";
 import {
   asksAgain,
@@ -341,7 +341,9 @@ function targetsText(info: AgentInfo, env: System["env"]): string {
     if (t.unavailable !== undefined) return `target ${t.name}: can't run jobs now: ${t.unavailable}\n`;
     const by =
       t.key === undefined ? "" : t.key.set ? `, with the key in \`${t.key.variable}\`` : ", with its CLI's own sign-in";
-    return `target ${t.name}: ready${by}${t.room === undefined ? "" : `, at most ${t.room} at a time`}\n`;
+    const most = t.room === undefined ? "" : `, at most ${t.room} at a time`;
+    if (t.full !== undefined) return `target ${t.name}: ${fullText(t.full, Date.now())}${most}\n`;
+    return `target ${t.name}: ready${by}${most}\n`;
   });
   const off = CLOUD_NAMES.filter((name) => !cloud.some((t) => t.name === name));
   if (off.length > 0) {

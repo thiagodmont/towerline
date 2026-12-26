@@ -32,6 +32,7 @@ import { type Adding, Network } from "./network.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
+import type { RefusalTimes } from "./refusals.ts";
 import { Reporter } from "./report.ts";
 import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
@@ -88,6 +89,8 @@ export interface AgentOptions {
   followMs?: number;
   /** How often those targets are asked whether they can run jobs, in milliseconds. */
   checkTargetsMs?: number;
+  /** How long a target that refused a start takes no job, and how long a job waits for such ones. */
+  refusals?: RefusalTimes;
   /**
    * The watched branches (`watch:` in a project's settings): how to start Towerline again, for the runs of their new
    * commits, and how often their heads are asked after (`WATCH_MS`). None watched without it.
@@ -229,6 +232,7 @@ export function startAgent({
   targetsFrom,
   followMs,
   checkTargetsMs,
+  refusals,
   branches,
   network: { name = machineName(hostname()), addresses = ownAddresses, ...networkTimes } = {},
   self = selfCommand(),
@@ -301,6 +305,7 @@ export function startAgent({
       targets: [others, ...(targets ?? [])],
       ...(followMs === undefined ? {} : { followMs }),
       ...(checkTargetsMs === undefined ? {} : { checkMs: checkTargetsMs }),
+      ...(refusals === undefined ? {} : { refusals }),
     });
     // The jobs that report their status: posted as they change, from the jobs this start ends on.
     const reporter = new Reporter({

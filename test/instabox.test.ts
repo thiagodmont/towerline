@@ -31,7 +31,7 @@ import {
   JOB_SCRIPT,
   STATUS_SCRIPT,
 } from "../src/instabox.ts";
-import { type Job, type JobRequest, StartCanceled } from "../src/model.ts";
+import { type Job, type JobRequest, StartCanceled, StartRefused } from "../src/model.ts";
 import { until } from "./until.ts";
 
 const COMMIT = "a".repeat(40);
@@ -134,6 +134,40 @@ describe("the instabox CLI", () => {
     await expect(fake({ create: { code: 1, out: "not json" } }).boxes.create("a", "j", "1h")).rejects.toThrow(
       "failed: exit 1",
     );
+  });
+
+  it("tells a refusal, which made no box, from every other failure", async () => {
+    const failing = async (code: number, out: unknown) =>
+      (await fake({ create: { code, out: out as object } })
+        .boxes.create("a", "j", "1h")
+        .catch((error: unknown) => error)) as Error;
+    const refusal = async (code: number, its: object) => {
+      const error = await failing(code, { error: { message: "no", ...its } });
+      return error instanceof StartRefused ? [error.message, error.ends, error.afterMs] : error.message;
+    };
+    const why = "`instabox create` failed: no";
+    // No host has room, too many starts, and as many boxes as the plan has: at once, or in all.
+    expect(await refusal(75, { code: "no_capacity", retryable: true, retryAfterSeconds: 60 })).toEqual([
+      ...[why, true, 60_000],
+    ]);
+    expect(await refusal(5, { code: "rate_limited", retryable: true, retryAfterSeconds: 7 })).toEqual([
+      why,
+      true,
+      7000,
+    ]);
+    expect(await refusal(5, { code: "concurrency_limit", retryable: false })).toEqual([why, true, undefined]);
+    expect(await refusal(5, { code: "quota_exceeded", retryable: false })).toEqual([why, true, undefined]);
+    // Someone has to do something about these.
+    expect(await refusal(1, { code: "no_capacity", retryable: false })).toEqual([why, false, undefined]);
+    expect(await refusal(5, { code: "credit_exhausted" })).toEqual([why, false, undefined]);
+    expect(await refusal(5, { code: "spend_limit_reached" })).toEqual([why, false, undefined]);
+    // It may have made one: an answer that was lost, or that says nothing of it, whatever the exit code.
+    expect(await refusal(75, { code: "internal", retryable: true })).toBe(why);
+    expect(await refusal(75, { code: "host_unavailable", retryable: true })).toBe(why);
+    expect(await refusal(6, { code: "create_timeout" })).toBe(why);
+    expect(await refusal(5, { code: "toString" })).toBe(why);
+    expect(await failing(75, "not json")).not.toBeInstanceOf(StartRefused);
+    expect(await failing(5, {})).not.toBeInstanceOf(StartRefused);
   });
 
   it("finds a job's boxes by their tag, each checked again", async () => {
@@ -592,6 +626,15 @@ describe("the Instabox target", () => {
     unswept.fail.create = new Error("one box at a time");
     unswept.fail.tagged = new Error("no network");
     await expect(unswept.instabox.start(job())).rejects.toThrow("one box at a time");
+    // One the provider refused is said so once it is seen that no box is there; else one may be.
+    const refused = target();
+    refused.fail.create = new StartRefused("one box at a time");
+    await expect(refused.instabox.start(job())).rejects.toBeInstanceOf(StartRefused);
+    expect(refused.asked).toEqual(["create tl-j1 j1", "tagged j1"]);
+    refused.fail.tagged = new Error("no network");
+    const unsure = await refused.instabox.start(job()).catch((error: unknown) => error);
+    expect(unsure).not.toBeInstanceOf(StartRefused);
+    expect(unsure).toEqual(new Error("one box at a time"));
     const unremoved = target();
     unremoved.fail.push = new Error("no room on its disk");
     unremoved.fail.info = new Error("no network");

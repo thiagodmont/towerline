@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Event } from "../src/api.ts";
 import { keptOf, Pack } from "../src/files.ts";
 import { LOGS_CAP } from "../src/logs.ts";
-import type { JobRequest, Packed, Target } from "../src/model.ts";
+import { type JobRequest, type Packed, StartRefused, type Target } from "../src/model.ts";
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget } from "./fixtures/target.ts";
@@ -355,6 +355,168 @@ describe("a target that runs its jobs itself", () => {
       expect(why.state).toBe("canceled");
       expect(why.log).not.toContain("files");
     });
+  });
+});
+
+describe("a target that refuses a start", () => {
+  const there = {
+    ...request,
+    targets: ["box"],
+    commit: "a".repeat(40),
+    steps: { spec: {}, runsOn: ["ubuntu-latest"] },
+  };
+  const times = { waits: [30], most: 200, giveUp: 60_000 };
+  const with_ = (targets: Target[], more: { slots?: number; refusals?: typeof times } = {}) => {
+    const store = new Store(":memory:");
+    return { store, q: new Queue(store, { slots: 1, followMs: 5, targets, refusals: times, ...more }) };
+  };
+  const full = () => new StartRefused("no room");
+  const starts = (target: FakeTarget) => target.started.map((job) => job.id);
+
+  it("gives its job to the next one, whose run never hears of it", async () => {
+    const [box, boat] = [new FakeTarget("box"), new FakeTarget("boat")];
+    box.startError = full();
+    const { q } = with_([box, boat]);
+    const its = run();
+    const job = q.submit({ ...there, targets: ["box", "boat"] }, its.listen);
+    await until("it to run on the next", () => its.kinds().includes("started"));
+    expect(starts(boat)).toEqual([job.id]);
+    expect(its.kinds()).toEqual(["queued", "started"]);
+    expect(q.get(job.id)).toMatchObject({ state: "running", target: "boat", remote: { id: `run-${job.id}` } });
+    boat.end(job.id, { state: "passed", exitCode: 0 });
+    await until("it to end", () => its.kinds().includes("ended"));
+    expect(q.targets().find((t) => t.name === "box")?.full).toMatchObject({ why: "no room" });
+    await q.close();
+  });
+
+  it("is given its job again later, at its place, and says so meanwhile", async () => {
+    const box = new FakeTarget("box", 1);
+    box.startError = full();
+    const { q, store } = with_([box]);
+    const [first, second] = [run(), run()];
+    const one = q.submit(there, first.listen);
+    const two = q.submit({ ...there, name: "unit" }, second.listen);
+    await until("both to hear of it", () => [first, second].every((r) => r.kinds().includes("waiting")));
+    const why = { target: "box", why: "no room", again: expect.any(Number) };
+    expect(first.events[1]).toEqual({ event: "waiting", ahead: [], full: [why] });
+    expect(second.events.at(-1)).toMatchObject({ event: "waiting", ahead: [{ id: one.id }], full: [why] });
+    expect(q.get(one.id)).toMatchObject({ state: "queued", target: null, startedAt: null, log: null });
+    // Asked again and again: neither is told a second time.
+    const told = [first.events.length, second.events.length];
+    await Bun.sleep(100);
+    expect([first.events.length, second.events.length]).toEqual(told);
+    box.startError = undefined;
+    await until("the first to run", () => first.kinds().includes("started"));
+    expect(starts(box)).toEqual([one.id]);
+    // It has room again: the other waits for the first as ever.
+    await until("the second to hear it", () => (second.events.at(-1) as { full?: unknown }).full === undefined);
+    box.end(one.id, { state: "passed", exitCode: 0 });
+    await until("the second to run", () => second.kinds().includes("started"));
+    expect(store.list("running").map((job) => job.id)).toEqual([two.id]);
+    await q.close();
+  });
+
+  it("is asked by one job alone, then given the others", async () => {
+    const box = new FakeTarget("box", 3);
+    box.startError = full();
+    let asked = 0;
+    const start = box.start.bind(box);
+    box.start = (job) => {
+      asked++;
+      return start(job);
+    };
+    const { q } = with_([box]);
+    const jobs = ["a", "b", "c"].map((name) => q.submit({ ...there, name }, run().listen));
+    await until("each to be refused once", () => asked === 3);
+    await until("the first to be asked for again", () => asked === 4);
+    let let_ = () => {};
+    box.hold = new Promise((resolve) => {
+      let_ = resolve;
+    });
+    await until("it to be asked again, and not to answer", () => asked === 5);
+    box.startError = undefined;
+    await Bun.sleep(60);
+    expect(asked).toBe(5);
+    let_();
+    await until("all to run", () => box.started.length === 3);
+    expect(starts(box)).toEqual(jobs.map((job) => job.id));
+    await q.close();
+  });
+
+  it("is never given again a job whose start may have been taken", async () => {
+    const box = new FakeTarget("box");
+    box.startError = new Error("the answer was lost");
+    const boat = new FakeTarget("boat");
+    const { q } = with_([box, boat]);
+    const its = run();
+    const job = q.submit({ ...there, targets: ["box", "boat"] }, its.listen);
+    await until("it to end", () => its.kinds().includes("ended"));
+    expect(q.get(job.id)).toMatchObject({ state: "failed", target: "box" });
+    expect(its.events.at(-1)).toMatchObject({ why: "it couldn't start on `box`: the answer was lost" });
+    expect(boat.started).toEqual([]);
+    expect(q.targets().find((t) => t.name === "box")).not.toHaveProperty("full");
+    await q.close();
+  });
+
+  it("holds its job's locks, and its project's limit, only while it is asked", async () => {
+    const box = new FakeTarget("box", 5);
+    box.startError = full();
+    const { q } = with_([box], { slots: 2 });
+    const held = q.submit({ ...there, locks: ["db"], maxJobs: { box: 1 } }, run().listen);
+    const [behind, free] = [run(), run()];
+    await until("it to wait again", () => q.get(held.id)?.state === "queued");
+    // It keeps its lock's place, as any that waits.
+    q.submit({ ...request, locks: ["db"] }, behind.listen);
+    q.submit(request, free.listen);
+    await q.idle();
+    expect(free.kinds()).toContain("started");
+    expect(behind.events[0]).toMatchObject({ lock: { name: "db", by: { id: held.id } } });
+    // Canceled as it waits, it leaves as any other: what waited for its lock goes on.
+    expect((await q.cancel(held.id)).state).toBe("canceled");
+    await until("the one behind it to run", () => behind.kinds().includes("started"));
+    await q.close();
+  });
+
+  it("cancels a job that was asked to stop while its target refused it, and one whose run left", async () => {
+    const box = new FakeTarget("box");
+    const { q } = with_([box]);
+    for (const stop of [(id: string) => void q.cancel(id), (id: string) => q.leave(id)]) {
+      let let_ = () => {};
+      box.hold = new Promise((resolve) => {
+        let_ = resolve;
+      });
+      box.startError = full();
+      const job = q.submit(there, run().listen);
+      await until("it to be asked for", () => q.get(job.id)?.state === "running");
+      stop(job.id);
+      let_();
+      await until("it to end", () => q.get(job.id)?.endedAt !== null);
+      expect(q.get(job.id)?.state).toBe("canceled");
+    }
+    await q.close();
+  });
+
+  it("fails a job no target takes for too long, or for what doesn't end by itself, saying why", async () => {
+    const [box, unpaid] = [new FakeTarget("box"), new FakeTarget("unpaid")];
+    box.startError = full();
+    unpaid.startError = new StartRefused("no credit left", { ends: false });
+    const { q } = with_([box, unpaid], { refusals: { waits: [20], most: 5000, giveUp: 150 } });
+    const [long, never, other] = [run(), run(), run()];
+    q.submit(there, long.listen);
+    const last = q.submit({ ...there, targets: ["unpaid"] }, never.listen);
+    await until("the second to fail", () => never.kinds().includes("ended"));
+    expect(never.events.at(-1)).toMatchObject({
+      job: { state: "failed", target: "unpaid", exitCode: null },
+      why: "it couldn't start on `unpaid`: no credit left",
+    });
+    expect(q.get(last.id)?.endedAt).not.toBeNull();
+    // The next isn't even asked for: it wouldn't wait either.
+    q.submit({ ...there, targets: ["unpaid"] }, other.listen);
+    await until("it to fail at once", () => other.kinds().includes("ended"));
+    expect(long.kinds()).not.toContain("ended");
+    await until("the first to give up", () => long.kinds().includes("ended"));
+    expect(long.events.at(-1)).toMatchObject({ why: expect.stringContaining("`box`: no room (it waited") });
+    await q.close();
   });
 });
 
