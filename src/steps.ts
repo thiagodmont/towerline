@@ -641,8 +641,8 @@ async function useAction(
     return upload(given, { cwd: workspace, home: sys.env.HOME || homedir() }, await packed(), say, signal);
   }
   /**
-   * The one that a step with this environment finds: what it says of its version (no words when it fails), or nothing
-   * when there is none.
+   * The one that a step with this environment finds: what it says of its version (no words when it doesn't run), or
+   * nothing when there is none.
    */
   const look = async (its: Record<string, string | undefined>) => {
     const found = Bun.which(use.tool, its.PATH ? { PATH: its.PATH } : {});
@@ -652,9 +652,9 @@ async function useAction(
       const { code, out, err } = await sys.exec(command, { env: its, signal });
       // Java says before it which options it takes from its variables: they may have numbers.
       return code === 0 ? `${out}\n${err}`.replace(/^(?:NOTE: )?Picked up .*$/gm, "") : "";
-    } catch (error) {
-      if (signal.aborted) return "";
-      throw error;
+    } catch {
+      // It can't start (built for another machine, its interpreter gone), or it was stopped.
+      return "";
     }
   };
   const stopped = () => {

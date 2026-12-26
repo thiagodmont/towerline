@@ -104,7 +104,7 @@ towerline: step 2 of 5, actions/setup-node@v7: installed node 24.24.0, in 6 s
 ```
 
 - **With no version, a step takes it from the file its action reads by itself**: `.python-version` for Python, `package.json` for pnpm, `.ruby-version` or `.tool-versions` for Ruby, `uv.toml` or `pyproject.toml` for uv.
-- **`lts/*`, `latest`, `stable`, or no version anywhere** takes the box's own when it has one, and the newest otherwise.
+- **`lts/*`, `latest`, `stable`, or no version anywhere** takes the box's own when it has one, and the newest otherwise. A nightly or beta isn't taken for `stable`, nor a version that an earlier step of the job asked for.
 - **A version that can't be installed fails the step**, which says why. One with no build ready for Linux on x86-64 does too: nothing is built from its source.
 - **[mise](https://mise.jdx.dev) installs them**, at a version Towerline fixes and checks. Your project's own `mise.toml` isn't read, and its `.tool-versions` only for Ruby, or for a step that names it (`node-version-file: .tool-versions`). [docs/PLAN.md › The tools of a box](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#the-tools-of-a-box-tow-72) says where each tool comes from and how it is checked.
 - **To keep the box's own**, leave the step out there: `on: { instabox: { skip: [<the step's id or name>] } }` in [towerline.yml](/docs/reference/towerline-yml).

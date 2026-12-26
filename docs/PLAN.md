@@ -1270,6 +1270,8 @@ user's own machines are theirs, and nothing is ever installed there.
   (Ruby and Python can be): that takes many minutes, if the box can do it at all. A version with no build ready fails in
   seconds instead.
 - **Nothing is kept between jobs**: each box is new.
+- **A tool needs what its publisher says it does of the system**, which nothing here installs: Node 26 needs `libatomic1`,
+  which a small image lacks (it comes with gcc). mise runs what it installed, so its step fails and says what is missing.
 - **Measured** on 2026-12-26 in containers of the systems the providers' boxes have (Debian 13 and Ubuntu 24.04, on x86-64
   emulated by an Apple computer, with one CPU): 3 to 19 s a tool, 31 s for Rust, and the installer once, in the first. Node
   and pnpm took 6 s together on a real Instabox box (TOW-27).

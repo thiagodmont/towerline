@@ -301,6 +301,8 @@ jobs:
     );
     program("cargo", 'echo "error: rustup 1.28 could not choose a version of cargo to run" >&2; exit 1');
     program("rustc", "echo rustc 1.92.0-nightly");
+    // One that can't even start.
+    writeFileSync(join(bin, "uv"), "#!/nowhere/python\n", { mode: 0o755 });
     const yaml = `on: push
 jobs:
   j:
@@ -310,6 +312,7 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 21 }
       - uses: dtolnay/rust-toolchain@1.28
+      - uses: astral-sh/setup-uv@v7
       - uses: acme/java@v1
       - uses: acme/rustc@v1
 `;
@@ -318,12 +321,13 @@ jobs:
     const { err } = await runJob(yaml, "j", {}, system, undefined, own);
     expect(err).toContain("actions/setup-java@v5: uses the installed java 21.0.5\n");
     expect(err).toContain("dtolnay/rust-toolchain@1.28: uses the installed cargo (1.28 is asked for)\n");
+    expect(err).toContain("astral-sh/setup-uv@v7: uses the installed uv\n");
     // Whichever action sets it up, it is asked its version its own way.
     expect(err).toContain("acme/java@v1: uses the installed java 21.0.5\n");
     expect(err).toContain("acme/rustc@v1: uses the installed rustc 1.92.0-nightly\n");
     const { its, asked } = fakeInstaller();
     const { err: installs } = await runJob(yaml, "j", {}, system, its, own);
-    expect(asked.map(([tool]) => tool)).toEqual(["cargo"]);
+    expect(asked.map(([tool]) => tool)).toEqual(["cargo", "uv"]);
     expect(installs).toContain("installs cargo 1.28: the one here doesn't say its version\n");
   });
 

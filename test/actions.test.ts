@@ -149,6 +149,13 @@ describe("a tool's version", () => {
     expect(toml("pyproject.toml", `[project]\nname = "x"\n${poetry}`, "python3")).toBeUndefined();
     expect(toml("pyproject.toml", `[tool.uv]\nrequired-version = "==0.8.0"\n`, "uv")).toBe("==0.8.0");
     expect(toml("uv.toml", `required-version = "0.9.1"\n`, "uv")).toBe("0.9.1");
+    const locked = `version = 1\nrequires-python = ">=3.11"\n[[package]]\nname = "ruff"\nversion = "0.5"\n`;
+    expect(toml("uv.lock", locked, "uv")).toBeUndefined();
+    expect(toml("uv.lock", `${locked}[[package]]\nname = "uv"\nversion = "0.8.1"\n`, "uv")).toBe("0.8.1");
+    expect(toml("requirements.txt", "ruff==0.5\nuvicorn==1\nuv\n", "uv")).toBeUndefined();
+    expect(toml("requirements.txt", "ruff==0.5\nuv >=0.8, <0.10 ; python_version > '3' # why\n", "uv")).toBe(
+      ">=0.8, <0.10",
+    );
     for (const odd of ["[project\n", "", "[project]\nrequires-python = 3\n"]) {
       expect(toml("pyproject.toml", odd, "python3")).toBeUndefined();
     }

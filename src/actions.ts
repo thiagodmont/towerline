@@ -191,7 +191,7 @@ const TOOL_VERSIONS: Readonly<Record<string, string>> = {
 
 /**
  * The version a file says for `tool`: `package.json`'s `packageManager`, `volta` or `engines`, `go.mod`'s `go`, what
- * `pyproject.toml` or `uv.toml` requires, its line of `.tool-versions`, else the file's first line. Nothing when there
+ * `pyproject.toml` or `uv.toml` requires (or `uv.lock`, `requirements.txt` for uv itself), its line of `.tool-versions`, else the file's first line. Nothing when there
  * is none.
  */
 export function versionFromFile(path: string, tool: string): string | undefined {
@@ -220,7 +220,11 @@ export function versionFromFile(path: string, tool: string): string | undefined 
   if (name === ".tool-versions") {
     return only(new RegExp(`^${TOOL_VERSIONS[tool] ?? tool}\\s+(\\S+)`, "m").exec(content)?.[1]);
   }
-  if (name.endsWith(".toml")) return versionFromToml(content, name, tool);
+  if (name.endsWith(".toml") || name === "uv.lock") return versionFromToml(content, name, tool);
+  // A list of a project's packages: its line for the tool, when it has one with a version.
+  if (name.endsWith(".txt") && tool === "uv") {
+    return /^uv\s*((?:[<>=!~]=?=?\s*[^\s,;#]+[\s,]*)+)/m.exec(content)?.[1]?.trim();
+  }
   const lines = content.split("\n").map((line) => line.trim());
   return only(lines.find((line) => line !== "" && !line.startsWith("#")));
 }
@@ -235,7 +239,11 @@ function versionFromToml(content: string, name: string, tool: string): string | 
   }
   const at = (...keys: string[]) => keys.reduce<unknown>((on, key) => (on as Record<string, unknown>)?.[key], its);
   let said: unknown;
-  if (tool === "uv") said = name === "uv.toml" ? at("required-version") : at("tool", "uv", "required-version");
+  if (tool === "uv") {
+    said = name === "uv.toml" ? at("required-version") : at("tool", "uv", "required-version");
+    const locked = at("package");
+    if (Array.isArray(locked)) said = locked.find((its) => its?.name === "uv")?.version;
+  }
   if (tool === "python3") {
     said =
       at("project") === undefined ? at("tool", "poetry", "dependencies", "python") : at("project", "requires-python");
