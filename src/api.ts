@@ -198,7 +198,7 @@ export function parseRequest(body: unknown): JobRequest | string {
     return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
   }
   if (b.again !== undefined && !isAgain(b.again)) {
-    return "`again` is `{job, entry?}` or `{folder}`, with `on` and `container` when they were given: strings";
+    return "`again` is `{job, entry?}` or `{folder}`, with `on`, `container`, `weight` and `locks` when they were given: strings, a whole number, and a list of strings";
   }
   if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
     return "a job that reports its status needs a `commit` and a `repo`";
@@ -240,8 +240,10 @@ function isLocksOn(value: unknown): value is Record<string, string[]> {
 /** Whether a value says how a job is run again. */
 function isAgain(value: unknown): value is Again {
   if (!isObject(value)) return false;
-  const { job, entry, folder, on, container } = value;
+  const { job, entry, folder, on, container, weight, locks } = value;
   if ([entry, on, container].some((text) => text !== undefined && !isText(text))) return false;
+  if (weight !== undefined && !(Number.isSafeInteger(weight) && (weight as number) >= 0)) return false;
+  if (locks !== undefined && !isStrings(locks)) return false;
   return job === undefined ? typeof folder === "string" && entry === undefined : isText(job) && folder === undefined;
 }
 

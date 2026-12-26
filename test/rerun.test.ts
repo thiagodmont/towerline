@@ -221,6 +221,159 @@ jobs:
     expect(out).toEndWith("didn't pass: 1 of its 6 jobs didn't pass\n");
   });
 
+  describe("of a matrix whose entries each give their own output", () => {
+    const yml = `on: push
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { n: [1, 2] } }
+    outputs: { one: "\${{ steps.s.outputs.one }}", two: "\${{ steps.s.outputs.two }}" }
+    steps: [{ run: "true" }]
+  after: { needs: m, runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+`;
+    /** An entry that passed, with an empty output for what it didn't set, as \`towerline steps\` says it. */
+    const gave = (outputs: Record<string, string>) => ({ ...passed, result: { result: "success" as const, outputs } });
+    const names = () => cloud.started.map((job) => job.name);
+    const ends = async (name: string, nth: number, how: Parameters<FakeTarget["end"]>[1]) => {
+      const its = await until(`${name} to run`, () => cloud.started.filter((j) => j.name === name)[nth]);
+      cloud.end(its.id, how);
+      return its;
+    };
+    /** What the jobs that need the matrix saw of it. */
+    const seen = (job: Job | undefined) => (job?.steps?.spec as { needs?: Record<string, unknown> }).needs?.m;
+    /** A run of all of it, whose second entry fails: its commit. */
+    const oneFails = async (one: string, ...flags: string[]) => {
+      const settings = "defaults: { targets: [cloud] }\n";
+      const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": settings });
+      const run = ["run", "--detach", "--project", "web", ...flags, "--job", "ci/after"];
+      expect((await towerline(run)).code).toBe(0);
+      await ends("ci/m (1)", 0, gave({ one, two: "" }));
+      await ends("ci/m (2)", 0, failed);
+      await settled(commit, 2);
+      return commit;
+    };
+
+    it("gives what the entries that passed gave too, to those that need it", async () => {
+      const commit = await oneFails("1");
+      expect((await towerline(["rerun", "--failed"])).code).toBe(0);
+      await ends("ci/m (2)", 1, gave({ one: "", two: "2" }));
+      await ends("ci/after", 0, passed);
+      await settled(commit, 4);
+      expect(names()).toEqual(["ci/m (1)", "ci/m (2)", "ci/m (2)", "ci/after"]);
+      expect(seen(cloud.started[3])).toEqual({ result: "success", outputs: { one: "1", two: "2" } });
+    });
+
+    it("runs none of its entries for a job that needs it, once each passed", async () => {
+      const commit = await oneFails("1");
+      const [, second] = jobs();
+      expect((await towerline(["rerun", second?.id as string])).code).toBe(0);
+      await ends("ci/m (2)", 1, gave({ one: "", two: "2" }));
+      await settled(commit, 3);
+      expect((await towerline(["rerun", "--failed"])).code).toBe(0);
+      await ends("ci/after", 0, passed);
+      await settled(commit, 4);
+      expect(names()).toEqual(["ci/m (1)", "ci/m (2)", "ci/m (2)", "ci/after"]);
+      expect(seen(cloud.started[3])).toEqual({ result: "success", outputs: { one: "1", two: "2" } });
+      expect((await towerline(["wait"])).code).toBe(0);
+    });
+
+    it("runs an entry again whose outputs were too large to keep, when another job needs them", async () => {
+      const commit = await oneFails("1".repeat(70_000));
+      expect((await towerline(["rerun", "--failed"])).code).toBe(0);
+      await ends("ci/m (1)", 1, gave({ one: "1", two: "" }));
+      await ends("ci/m (2)", 1, gave({ one: "", two: "2" }));
+      await ends("ci/after", 0, passed);
+      await settled(commit, 5);
+      expect(seen(cloud.started[4])).toEqual({ result: "success", outputs: { one: "1", two: "2" } });
+    });
+
+    it("doesn't run one that a run that goes on is still to queue, by its id or as one of the failed", async () => {
+      const commit = await oneFails("1", "--lock", "db", "--weight", "2");
+      const [, second] = jobs();
+      expect(second?.again).toEqual({ job: "ci/m", entry: "ci/m (2)", weight: 2, locks: ["db"] });
+      expect((await towerline(["rerun", "--failed"])).code).toBe(0);
+      expect(await ends("ci/m (2)", 1, passed)).toMatchObject({ weight: 2, locks: ["db"] });
+      const after = await ends("ci/after", 0, failed);
+      await settled(commit, 4);
+      // All of it anew: what needs the matrix comes once that ended.
+      expect((await towerline(["run", "--detach", "--project", "web", "--job", "ci/after"])).code).toBe(0);
+      await until("its entries to run", () => cloud.started.length === 6);
+      expect(await towerline(["rerun", after.id])).toMatchObject({
+        code: 1,
+        err: expect.stringContaining("is there again already: a run that goes on is to queue it"),
+      });
+      expect(await towerline(["rerun", "--failed"])).toMatchObject({
+        code: 0,
+        err: expect.stringContaining("3 of its jobs run, wait or are to come still: those aren't run again"),
+      });
+      await ends("ci/m (1)", 1, passed);
+      await ends("ci/m (2)", 2, passed);
+      await ends("ci/after", 1, passed);
+      await settled(commit, 7);
+    });
+
+    it("runs jobs that were run in different ways together, each lock kept, and says so", async () => {
+      const commit = await oneFails("1", "--lock", "db");
+      const [, second] = jobs();
+      expect((await towerline(["rerun", second?.id as string, "--on", "cloud"])).code).toBe(0);
+      await ends("ci/m (2)", 1, passed);
+      await settled(commit, 3);
+      expect((await towerline(["run", "--detach", "--project", "web", "--reuse", "--job", "ci/after"])).code).toBe(0);
+      await ends("ci/after", 0, failed);
+      await settled(commit, 4);
+      expect((await towerline(["rerun", second?.id as string, "--on", "cloud"])).code).toBe(0);
+      await ends("ci/m (2)", 2, failed);
+      await settled(commit, 5);
+      const { code, err } = await towerline(["rerun", "--failed"]);
+      expect(code).toBe(0);
+      expect(err).toContain("were run with different --on: now as the settings say");
+      await ends("ci/m (2)", 3, passed);
+      const last = await ends("ci/after", 1, passed);
+      expect(last).toMatchObject({ locks: ["db"], again: { job: "ci/after", locks: ["db"] } });
+      await settled(commit, 7);
+    });
+  });
+
+  it("runs an entry for another system where it is sent, or says that it can't: never that it was skipped", async () => {
+    const other = process.platform === "darwin" ? "ubuntu-latest" : "macos-latest";
+    const mine = process.platform === "darwin" ? "macos-latest" : "ubuntu-latest";
+    const yml = `on: push\njobs:\n  m: { runs-on: "\${{ matrix.os }}", strategy: { matrix: { os: [${other}, ${mine}] } }, steps: [{ run: "true" }] }\n`;
+    const settings = "defaults: { targets: [cloud] }\n";
+    committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": settings });
+    const run = await towerline(["run", "--on", "local", "--job", "ci/m", "--entry", `ci/m (${other})`]);
+    expect(run.code).not.toBe(0);
+    expect(run.err).toContain(`ci/m (${other}): can't run: none of its targets (local) runs ${other}`);
+    expect(jobs()).toEqual([]);
+  });
+
+  it("runs a job of no branch again as one of none, though its repository has one checked out", async () => {
+    const yml = `on: push\njobs:\n  a: { runs-on: ubuntu-latest, steps: [{ run: "exit 3" }] }\n`;
+    const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": "" });
+    git("checkout", "-q", "--detach");
+    expect((await towerline(["run", "--detach", "--project", "web", "--job", "ci/a"])).code).toBe(0);
+    await settled(commit, 1);
+    git("checkout", "-q", "main");
+    expect((await towerline(["rerun", jobs()[0]?.id as string])).code).toBe(0);
+    await settled(commit, 2);
+    expect(jobs().map((job) => job.branch)).toEqual([undefined, undefined]);
+  });
+
+  it("minds where a job it needs would go only when that runs", async () => {
+    const step = 'runs-on: ubuntu-latest, steps: [{ run: "true" }]';
+    const yml = `on: push\njobs:\n  a: { ${step} }\n  b: { needs: a, runs-on: ubuntu-latest, steps: [{ run: "exit 3" }] }\n`;
+    // More than this machine's slots: on the cloud only.
+    const settings = "jobs:\n  ci/a: { weight: 8, targets: [cloud] }\n";
+    const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": settings });
+    expect((await towerline(["run", "--detach", "--project", "web", "--job", "ci/b"])).code).toBe(0);
+    await until("ci/a to run", () => cloud.started.length === 1);
+    cloud.end(cloud.started[0]?.id as string, passed);
+    await settled(commit, 2);
+    const { code, err } = await towerline(["rerun", jobs()[1]?.id as string, "--on", "local"]);
+    expect([code, err]).toEqual([0, expect.stringContaining("queued web › ci/b")]);
+    await settled(commit, 3);
+    expect(await towerline(["run", "--detach", "--job", "ci/b", "--on", "local"])).toMatchObject({ code: 2 });
+  });
+
   it("refuses what it can't run again, saying what to type instead", async () => {
     const commit = committed({ ".towerline/towerline.yml": "jobs:\n  checks/x: { run: 'exit 1' }\n" });
     const refused = async (job: Job, cwd?: string) => {
@@ -239,7 +392,15 @@ jobs:
     );
     // One its router gave it, as a runner.
     const given = agent.queue.submit(
-      { project: "web", name: "x", command: ["x"], weight: 1, targets: ["local"], commit: "d".repeat(40), given: "mac" },
+      {
+        project: "web",
+        name: "x",
+        command: ["x"],
+        weight: 1,
+        targets: ["local"],
+        commit: "d".repeat(40),
+        given: "mac",
+      },
       () => {},
     );
     await agent.queue.cancel(given.id);
@@ -255,6 +416,10 @@ jobs:
       return job;
     };
     expect(await refused(await add({ background: true, commit }))).toContain("a Towerline from before `rerun`");
+    const steps = ["towerline", "steps", "/tmp/towerline-run-1/ci%2Ftest-0.json"];
+    expect(await refused(await add({ name: "ci/test (1)", command: steps, commit }))).toContain(
+      "a Towerline from before `rerun`, which kept too little of it: run it with `towerline run --job ci/test`\n",
+    );
     expect(await refused(await add({ background: true, again: { folder: "" } }))).toContain("it was run for no commit");
     // A commit no repository known here has, or of another remote, or a folder that isn't there any more.
     const gone = await add({ background: true, commit: "a".repeat(40), again: { folder: "" } });
@@ -267,6 +432,17 @@ jobs:
     const { code, err } = await towerline(["rerun", "--failed", "--commit", commit]);
     expect(code).toBe(1);
     expect(err).toContain("can't run web › x");
+  });
+
+  it("runs the others when one of them can't be, and exits 0 then: what comes after it in a script goes on", async () => {
+    const commit = committed({ a: "" });
+    await towerline(["run", "--project", "web", "--name", "typed", "--", "false"]);
+    expect((await towerline(["run", "--detach", "--project", "web", "--name", "pushed", "--", "false"])).code).toBe(0);
+    await settled(commit, 2);
+    const { code, err } = await towerline(["rerun", "--failed"]);
+    expect([code, err]).toEqual([0, expect.stringContaining("can't run web › typed")]);
+    await settled(commit, 3);
+    expect(jobs().map((job) => job.name)).toEqual(["typed", "pushed", "pushed"]);
   });
 
   it("says what an agent from before it, and one whose router has the jobs, can't say", async () => {
@@ -354,8 +530,13 @@ describe("a run of several jobs, of some entries, or with what passed", () => {
     expect(
       ((await res.json()) as CommitHere).runs.map(({ planned, left, results }) => [planned, left, results]),
     ).toEqual([
-      [["ci/a", "ci/m (2)"], [], { "ci/a": { result: "success", outputs: {} } }],
-      [["ci/m (3)"], ["ci/m (3)"], {}],
+      [
+        ["ci/a", "ci/m (2)"],
+        [],
+        { "ci/a": { result: "success", outputs: {} }, "ci/m (2)": { result: "success", outputs: {} } },
+      ],
+      // Nor is an entry that isn't there one that never ran.
+      [["ci/m (3)"], [], {}],
     ]);
   });
 });

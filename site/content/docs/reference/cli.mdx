@@ -252,19 +252,20 @@ towerline rerun --failed [--commit C] [--on TARGET]
 
 | Flag | What it does | Default |
 | ---- | ------------ | ------- |
-| `--failed` | Run again every job of a commit that didn't pass, and those that never ran because of it, as one run. | A job's id |
+| `--failed` | Run again every job of a commit that didn't pass, and those that never ran because of it. A project's jobs are one run; each background command is a run of its own. | A job's id |
 | `--commit C` | With `--failed`, the commit whose jobs to run again. | `HEAD` |
-| `--on TARGET` | Run on this target, this once. | Where the job was sent with `--on`, else its `targets` |
+| `--on TARGET` | Run on this target, this once. | Where the job was sent with `--on`, else its `targets`. Jobs that were sent to different targets go to their `targets` |
 
 ```sh
 towerline rerun jmxm8f       # one job, from any folder
 towerline rerun --failed && towerline wait
 ```
 
-It prints the id of each run's first job, as `towerline run --detach` does.
+It prints the id of each run's first job, one per line, as `towerline run --detach` does.
 
 - The jobs it needs that passed for the commit aren't run again: their results and outputs are used. Those that didn't pass are.
-- One entry of a matrix runs alone.
+- One entry of a matrix runs alone. A job that needs the matrix gets what the entries that passed gave too. An entry whose outputs weren't kept (more than 64 KB) runs again with it.
+- `--failed` runs what it can, and says which jobs it can't run again. It exits 0 when a run started, and 1 when none could or one couldn't start.
 - The settings and workflows are the commit's own. A background command gets the environment of the terminal you type this in.
 - It is refused, saying what to type instead, for a job that runs or waits still, a command you ran in a terminal, a job that ran uncommitted changes, a commit that no repository known here has, and a job run by a Towerline before 0.30.0.
 - On a machine that pushes to a [router](/docs/targets/machine), run it on the router, which has the jobs.

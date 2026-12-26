@@ -58,7 +58,7 @@ export interface CommitNow {
 }
 
 /** Whether a run's jobs have this one: by its name, or an entry of its matrix by the job's (`ci/test (1)`). */
-const plans = (planned: readonly string[], name: string) =>
+export const plans = (planned: readonly string[], name: string) =>
   planned.some((job) => name === job || name.startsWith(`${job} (`));
 
 /** What there is of a commit, from what the agent has of it. */

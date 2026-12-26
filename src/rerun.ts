@@ -8,11 +8,12 @@ import { repoUrl } from "./codehost.ts";
 import { findJob } from "./commands.ts";
 import { readConfig } from "./config.ts";
 import { title } from "./history.ts";
+import { keyOf } from "./jobs.ts";
 import { type Again, FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { printable, run } from "./run.ts";
 import type { System } from "./system.ts";
-import { commitNow, commitOf, fine } from "./wait.ts";
+import { commitNow, commitOf, fine, plans } from "./wait.ts";
 import { repoRoot } from "./workflows.ts";
 
 /*
@@ -57,7 +58,11 @@ function cannot(job: Job): string | undefined {
   const name = ["--name", job.name];
   if (job.given !== undefined) return `the router ${printable(job.given)} gave it to this machine: run it again there`;
   if (again === undefined) {
-    // A command in a terminal, or what a Towerline from before this ran: neither kept what it takes.
+    // A command in a terminal, or what a Towerline from before this ran: neither kept what it takes. A workflow's job
+    // ran `towerline steps`, with a file that went with its run.
+    if (["steps", "contain"].includes(job.command.at(-2) ?? "")) {
+      return `it was run by a Towerline from before \`rerun\`, which kept too little of it: run it with \`towerline run --job ${printable(keyOf(job.name))}\``;
+    }
     return job.background
       ? "it was run by a Towerline from before `rerun`, which kept too little of it: push again, or run it with `towerline run --detach`"
       : `it ran in a terminal, whose folder and environment aren't kept: run it there, with \`towerline run ${printable(shell([...name, "--", ...job.command]))}\``;
@@ -103,16 +108,38 @@ function madeFor(job: Pick<Job, "project" | "commit" | "branch" | "repo" | "pr">
   return [
     ...["--project", project],
     ...["--commit", commit as string],
-    ...(branch === undefined ? [] : ["--branch", branch]),
+    // For none, as git says it: else the run would take the branch its repository has checked out now.
+    ...["--branch", branch ?? "HEAD"],
     ...(repo === undefined ? [] : ["--repo", repo]),
     ...(pr === undefined ? [] : ["--pr", pr.url ?? String(pr.number)]),
   ];
 }
 
-const once = ({ on, container }: Pick<Again, "on" | "container">, asked?: string) => [
-  ...(asked !== undefined || on !== undefined ? ["--on", asked ?? (on as string)] : []),
-  ...(container === undefined ? [] : ["--container", container]),
-];
+/**
+ * What the runs of these jobs said once over the settings, for one run of them all: what all of them said alike, and
+ * every lock. `apart`: the options they weren't alike in, where the settings hold then. `asked`: `rerun --on`.
+ */
+function once(all: readonly Partial<Again>[], asked?: string): { words: string[]; apart: string[] } {
+  const apart: string[] = [];
+  const alike = (option: "on" | "container" | "weight"): string[] => {
+    const [first, ...others] = new Set(all.map((one) => one[option]));
+    if (others.length > 0) apart.push(`--${option}`);
+    return others.length > 0 || first === undefined ? [] : [`--${option}`, String(first)];
+  };
+  const words = [
+    ...(asked === undefined ? alike("on") : ["--on", asked]),
+    ...alike("container"),
+    ...alike("weight"),
+    ...[...new Set(all.flatMap(({ locks = [] }) => locks))].flatMap((lock) => ["--lock", lock]),
+  ];
+  return { words, apart };
+}
+
+/** Whether a run that goes on is still to queue a job of this name: one that came since it began isn't to come. */
+const isToCome = ({ runs }: CommitHere, job: Job) =>
+  runs.some(
+    (run) => run.going && run.project === job.project && plans(run.left, job.name) && job.createdAt < run.beganAt,
+  );
 
 /** `towerline rerun`: runs a job again, or the failed ones of a commit, for the same commit, in the background. */
 export async function rerun(args: readonly string[], io: Io, sys: System): Promise<number> {
@@ -152,10 +179,11 @@ async function rerunOne({ job: ref, on }: Options, client: AgentClient, io: Io, 
     say(`can't run ${what} again: ${why}`);
     return EXIT.error;
   }
-  const { jobs } = await commitHere(client, job.commit as string);
-  const other = jobs.find((j) => j.project === job.project && j.name === job.name && !FINAL.has(j.state));
-  if (other !== undefined) {
-    say(`${what} is there again already: ${other.id} is ${other.state}`);
+  const here = await commitHere(client, job.commit as string);
+  const other = here.jobs.find((j) => j.project === job.project && j.name === job.name && !FINAL.has(j.state));
+  if (other !== undefined || isToCome(here, job)) {
+    const how = other === undefined ? "a run that goes on is to queue it" : `${other.id} is ${other.state}`;
+    say(`${what} is there again already: ${how}`);
     return EXIT.error;
   }
   return start([job], [], io, sys, dir, on);
@@ -183,11 +211,10 @@ async function rerunFailed({ commit: asked, on }: Options, client: AgentClient, 
     say(`no job of ${short} is known here`);
     return EXIT.error;
   }
-  // One that a run has still, or is about to queue again, isn't.
-  const going = new Set(here.runs.flatMap((run) => (run.going ? run.left : [])));
-  const failed = jobs.filter((job) => FINAL.has(job.state) && !fine(job, allowed) && !going.has(job.name));
-  const left = jobs.filter((job) => !FINAL.has(job.state)).length;
-  if (left > 0) say(`${left} of its jobs run or wait still: those aren't run again`);
+  const goesOn = (job: Job) => !FINAL.has(job.state) || isToCome(here, job);
+  const failed = jobs.filter((job) => !goesOn(job) && !fine(job, allowed));
+  const left = jobs.filter(goesOn).length;
+  if (left > 0) say(`${left} of its jobs run, wait or are to come still: those aren't run again`);
   if (failed.length + neverRan.length === 0) {
     say(`no job of ${short} failed`);
     return EXIT.ok;
@@ -197,31 +224,26 @@ async function rerunFailed({ commit: asked, on }: Options, client: AgentClient, 
   for (const job of failed) {
     const why = cannot(job);
     if (why === undefined) able.push(job);
-    else {
-      say(`can't run ${title(job)} (${job.id}) again: ${why}`);
-      code = EXIT.error;
-    }
+    else say(`can't run ${title(job)} (${job.id}) again: ${why}`);
   }
+  // The others go on without it: what waits for the commit then says that this one didn't pass.
+  if (able.length + neverRan.length === 0) return EXIT.error;
   for (const project of new Set([...able, ...neverRan].map((job) => job.project))) {
     const its = able.filter((job) => job.project === project);
     // What the ones that never ran were for is what the project's others of this commit were.
     const like = its.at(-1) ?? jobs.findLast((job) => job.project === project) ?? { project, commit };
     const names = neverRan.filter((job) => job.project === project).map((job) => job.name);
     // A command of a background run is a run of its own; the project's jobs are one run, so that what several of them
-    // need runs once. One that was given a target of its own keeps it.
+    // need runs once, before them.
     const own = its.filter((job) => "folder" in (job.again as Again));
     for (const job of own) code = (await start([job], [], io, sys, dir, on)) || code;
     const rest = its.filter((job) => !own.includes(job));
-    const ways = Map.groupBy(rest, (job) => JSON.stringify(once(job.again as Again, on)));
-    const groups = ways.size === 0 && names.length > 0 ? [[]] : [...ways.values()];
-    for (const [i, group] of groups.entries()) {
-      code = (await start(group, i === 0 ? names : [], io, sys, dir, on, like)) || code;
-    }
+    if (rest.length + names.length > 0) code = (await start(rest, names, io, sys, dir, on, like)) || code;
   }
   return code;
 }
 
-/** Starts one background run of these jobs, which are run the same way, with those that `never` ran, by name. */
+/** Starts one background run of these jobs, with those that `never` ran, by name. */
 async function start(
   jobs: readonly Job[],
   never: readonly string[],
@@ -240,11 +262,18 @@ async function start(
     return EXIT.error;
   }
   const again: Partial<Again> = jobs[0]?.again ?? {};
+  const { words: said, apart } = once(
+    jobs.map((job) => job.again as Again),
+    on,
+  );
+  if (apart.length > 0) {
+    say(`${jobs.map(title).join(", ")} were run with different ${apart.join(" and ")}: now as the settings say`);
+  }
   const made = [
     "--detach",
     ...([...jobs, like].some((job) => job.report) ? ["--report"] : []),
     ...madeFor(like),
-    ...once(again, on),
+    ...said,
   ];
   const [first] = jobs;
   if (first !== undefined && "folder" in again) {
@@ -267,7 +296,7 @@ async function start(
   const wanted = [
     ...jobs.map(({ again }) => again as { job: string; entry?: string }),
     ...never.map((name) => {
-      const job = name.replace(/ \(.*$/s, "");
+      const job = keyOf(name);
       return job === name ? { job } : { job, entry: name };
     }),
   ];

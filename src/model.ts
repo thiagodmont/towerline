@@ -104,7 +104,12 @@ export interface JobRequest {
  * entry's name when it has one; or as the command of a background run, in the `folder` of its repository it was run from
  * ("" for the top one). With what its run said of it once, over the settings.
  */
-export type Again = ({ job: string; entry?: string } | { folder: string }) & { on?: string; container?: string };
+export type Again = ({ job: string; entry?: string } | { folder: string }) & {
+  on?: string;
+  container?: string;
+  weight?: number;
+  locks?: string[];
+};
 
 /** A workflow job as a target other than this machine runs it (`JobRequest.steps`). */
 export interface Steps {

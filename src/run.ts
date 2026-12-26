@@ -518,8 +518,9 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     const noted = new Set<string>();
     const given = await reusedOf(options, dir, sys, made.commit);
     for (const found of plans) {
+      const left = stillRun(keys, found.jobs, given);
       // Said once, whatever number of its jobs it is true of.
-      const misplaced = await misplacement(found, options, dir, sys, true, (text) => {
+      const misplaced = await misplacement({ ...found, jobs: left }, options, dir, sys, true, (text) => {
         if (!noted.has(text)) io.err(`towerline run: ${text}\n`);
         noted.add(text);
       });
@@ -527,7 +528,6 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
         io.err(`towerline run: ${misplaced}\n`);
         return 2;
       }
-      const left = stillRun(keys, found.jobs, given);
       const first = left[0];
       // The commit, branch and repository already found: asked of git once. A one-command job is one entry.
       more ||=
@@ -1507,7 +1507,9 @@ export async function madeFor(
       : git("rev-parse", "--verify", "--quiet", `${options.commit}^{commit}`).then((full) => full ?? options.commit),
     options.branch === undefined || options.repo === undefined ? git("rev-parse", "--abbrev-ref", "HEAD") : undefined,
   ]);
-  const branch = options.branch ?? (head === "HEAD" ? undefined : head);
+  // `HEAD`, as git says of a detached head: no branch (`--branch HEAD` says so of a run made elsewhere).
+  const on = options.branch ?? head;
+  const branch = on === "HEAD" ? undefined : on;
   let repo = options.repo;
   if (repo === undefined && (commit !== undefined || head !== undefined)) {
     // The remote the branch pushes to (the one the run named, else the one checked out), else `origin`.

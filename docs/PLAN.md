@@ -632,19 +632,26 @@ towerline rerun --failed             # the jobs of HEAD's commit that didn't pas
   history and the signals as a run of its own. The settings are the commit's, as for any background run.
 - **What the queue keeps for it** (`jobs.again`): which job of the project it is, with its matrix entry's name; or, for a
   background command, the folder of its repository it was run from. And what its run said once, over the settings (`--on`,
-  `--container`): the job run again goes there too, unless `rerun --on` says otherwise.
+  `--container`, `--weight`, `--lock`): the job run again has them too, unless `rerun --on` says otherwise.
 - **The jobs it needs aren't run again when they passed.** `--reuse` takes what they gave, their result and outputs, from
   the last run of the commit that had them (`runs.results`, said by each run as they end: 64 KB of outputs a job at most).
   One that didn't pass, or that nothing is kept of, runs again. Without this, running a last job such as `ci/passed` again,
-  which needs all the others, would run everything.
-- **A matrix's entry runs alone** (`--entry`, by its name in the queue). For the jobs that need it, the job then ends as
-  these entries do, as on GitHub. The run says nothing of the job as a whole, only of these entries.
-- **The failed jobs of a commit are one run**, so that what several of them need runs once. A background command is a run
-  of its own, as is each group given a target of its own.
+  which needs all the others, would run everything. A run keeps 1 MB of them at most. The jobs named always run.
+- **A matrix's entry runs alone** (`--entry`, by its name in the queue). What each entry gave is kept too, so the jobs that
+  need the matrix get what all its entries gave, those run before included, as on GitHub. When one isn't known (it is of an
+  older Towerline, or was too large), that entry runs too if a job of the run needs the matrix, which would else get less
+  than all without a word. When none does, the run says nothing of the job as a whole, only of these entries.
+- **An entry's empty output replaces none**: each entry says every output of the job, an empty one for what it didn't set.
+- **The failed jobs of a project are one run**, so that what several of them need runs once, and first. A run has one
+  `--on`, `--container` and `--weight`: jobs that were run with different ones go as the settings say, and it says so. It
+  has every lock any of them had. A background command is a run of its own.
+- **One that can't be run again keeps no other from it.** It is said, and the exit code is 1 only when none could be, or a
+  run couldn't start: `rerun --failed && towerline wait` then waits, and says that this one didn't pass.
 - **Where it runs from**: a repository that has the commit and the job's remote. First those the project's background runs
   have checkouts of (a push from a runner has its clone on the router), then the folder it is asked in. It works from any
   folder.
-- **Refused**, saying what to type instead: a job that runs or waits still, or is there again already; a command from a
+- **Refused**, saying what to type instead: a job that runs or waits still, or is there again already (in the queue, or to
+  come in a run that goes on); a command from a
   terminal (its folder and environment aren't kept); one that ran a working tree's changes; one of a Towerline from before
   this; a commit no known repository has. A job a router gave this machine is run again there.
 - A background command gets the environment of the terminal `rerun` is typed in, not the one it had: that isn't kept.
