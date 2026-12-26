@@ -1,0 +1,27 @@
+test/browser/dashboard.ts
+  s_4bc306d3b0ad37::t_46f0fcdd04b995 15,37,41-42,134-135
+test/browser/page.ts
+  s_4bc306d3b0ad37::t_1bc5ab6d76c57f 29-34,40-41,50,55-60,102,135
+test/findagain.test.ts
+  s_4bc306d3b0ad37::t_db03bb1b8e7e11 4
+test/network.test.ts
+  s_4bc306d3b0ad37::t_813b5b4e796abd 37
+test/port.ts
+  s_4bc306d3b0ad37::t_ef24512a4fc8dd 1-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "564b2530ac4fc46835cb99d0cb52299d4f0b4939",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
