@@ -127,6 +127,9 @@ why: whether anything ran there is unknown, so it is never asked again.
   It lets nobody do more than before: a program that runs as the user can have it start another, as it could already have
   the agent run a job. A service installed before 0.29.0 starts the agent itself: `agent status` says to install again. Where
   the agent is started on demand, the terminal or the hook's program is responsible, and nothing is asked anew.
+  Tried on 2026-12-25 on macOS 26.7.3, over two versions laid out as Homebrew does, with a project in Documents: macOS
+  asked once, about the launcher, and the same launcher then ran the second version, whose jobs opened the folder. A job that
+  waited as its version was deleted passed. A paid Apple Developer ID isn't needed for this.
 - **What the service has.** One interface, `Manager` (`src/manager.ts`), with launchd's and systemd's own in a file each. The
   launchd service is of the `ProcessType` `Interactive`: with none, macOS holds back the CPU and disk of the agent and all it
   starts, a watched branch's jobs among them (measured on 2026-12-23: their CPU work took over twice as long as from a
