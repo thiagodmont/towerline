@@ -73,6 +73,12 @@ export interface Boxes {
    * `deleteAfter` is then their lifetime (an agent that stops asking leaves its boxes only that long).
    */
   keep?(box: string, lifetime: string): Promise<void>;
+  /**
+   * Deletes the boxes made for jobs that aren't `followed`: a provider that never deletes one by itself has it, and
+   * `forget`, for a folder that is a copy of another agent's (`Target.tidy`).
+   */
+  tidy?(followed: (job: string) => boolean): Promise<void>;
+  forget?(): void;
 }
 
 /** A job's commit, as a git bundle a box can read without any credential. */
@@ -195,9 +201,10 @@ export async function commitInto(
  * What runs on a job's box, in the background (`exec` is at most 10 minutes): its commit from the bundle, Towerline at
  * the agent's version (checked against the release's checksums), then its steps, as the dispatcher runs them on
  * GitHub's machines. Its values are files beside it, never its words. Its log ends with the result line, and `done`
- * says it ended, however it ended; `pid` is the script's (whether it runs), `pgid` what a cancel stops.
+ * says it ended, however it ended; `pid` is the script's (whether it runs), `pgid` what a cancel stops. `powerOff` is
+ * how a box of the provider's is powered off from inside.
  */
-export function jobScript(dir: string, target: string, provider: string): string {
+export function jobScript(dir: string, target: string, provider: string, powerOff = "sudo -n poweroff"): string {
   return `#!/bin/bash
 set -u
 base=${dir}
@@ -235,7 +242,7 @@ main=$$
       echo "towerline: no agent asked for $idle seconds: its steps stopped, and the box powered off"
       kill -TERM -- "-$(cat pgid)" 2>/dev/null
       for _ in $(seq 1 30); do [ -f done ] && break; sleep 1; done
-      sudo -n poweroff
+      ${powerOff}
       exit 0
     fi
     if [ ! -f timedout ] && [ $(( now - started )) -ge "$limit" ]; then
@@ -292,7 +299,7 @@ const LOG_MOST = LOG_CAP - 1024;
  * Leaves the end of a long log on its box, in the log's place: how its job ended is on its last line. Only a box that
  * does as it is told does it, so what comes here is limited here too (`LogCopy`).
  */
-const cutLog = (most: number) => `if [ "$(( $(wc -c < log) ))" -gt ${most} ]; then
+const cutLog = (most: number) => `if [ "$(( $(wc -c < log || echo 0) ))" -gt ${most} ]; then
   { echo "${cutText(most)}"; tail -c ${keptOf(most)} log; } > "log.$$" && mv "log.$$" log || rm -f "log.$$"
 fi 2>/dev/null`;
 
@@ -318,11 +325,14 @@ ${cutLog(most)}
 exit 0`;
 }
 
-/** Stops a job's script, which then says how it ended; one that hasn't begun won't. */
+/**
+ * Stops a job's script, which then says how it ended; one that hasn't begun won't. In `kill -s TERM`'s words: a
+ * provider may run it with a `sh` that takes no `--` after `-TERM` (Celesto's, dash).
+ */
 export function cancelScript(dir: string): string {
   return `cd ${dir} 2>/dev/null || exit 0
 touch cancel
-[ -f pgid ] && kill -TERM -- "-$(cat pgid)" 2>/dev/null
+[ -f pgid ] && kill -s TERM -- "-$(cat pgid)" 2>/dev/null
 exit 0`;
 }
 
@@ -336,6 +346,8 @@ export interface BoxTargetOptions {
   systems: readonly string[];
   /** Where a job's files are on its box. */
   dir: string;
+  /** How its box is powered off from inside, when `sudo poweroff` isn't there. */
+  powerOff?: string;
   /** Its provider's key, when it can have one from the environment. */
   key?: ProviderKey;
   boxes: Boxes;
@@ -425,6 +437,7 @@ export class BoxTarget implements Target {
   readonly key?: { variable: string; set: boolean };
   readonly #provider: string;
   readonly #dir: string;
+  readonly #powerOff: string | undefined;
   readonly #boxes: Boxes;
   readonly #commits: Commits;
   readonly #version: string;
@@ -448,8 +461,9 @@ export class BoxTarget implements Target {
   readonly #ended = new Map<string, Ended>();
   /** The files of ended jobs, on their way here or here. */
   readonly #copies = new Map<string, PackCopy>();
-  /** The jobs started here whose end isn't kept yet. */
+  /** The jobs started here whose end isn't kept yet; and those that start. */
   readonly #followed = new Set<string>();
+  readonly #starting = new Set<string>();
   /** The jobs asked to stop, and when first: their files aren't brought, though their steps had ended by then. */
   readonly #canceled = new Map<string, number>();
   /** When the box of each job first said that it ended, while its log isn't here: that is tried again for a while. */
@@ -462,6 +476,7 @@ export class BoxTarget implements Target {
     provider,
     systems,
     dir,
+    powerOff,
     key,
     boxes,
     commits,
@@ -484,6 +499,7 @@ export class BoxTarget implements Target {
     this.#provider = provider;
     this.systems = [...systems];
     this.#dir = dir;
+    this.#powerOff = powerOff;
     if (key !== undefined) this.key = { variable: key.variable, set: key.value !== undefined };
     this.#boxes = boxes;
     this.#commits = commits;
@@ -517,6 +533,11 @@ export class BoxTarget implements Target {
     }
   }
 
+  async tidy(copy: boolean): Promise<void> {
+    if (copy) this.#boxes.forget?.();
+    else await this.#boxes.tidy?.((job) => this.#followed.has(job) || this.#starting.has(job));
+  }
+
   /** How many of its jobs run at once now. */
   get room(): number {
     return this.#room;
@@ -538,6 +559,7 @@ export class BoxTarget implements Target {
     const steps = job.steps;
     if (steps === undefined) throw new Error("it isn't a workflow job");
     const staged = mkdtempSync(join(tmpdir(), "towerline-box-"));
+    this.#starting.add(job.id);
     try {
       const times = { pushWaitMs: this.#pushWaitMs, pushPollMs: this.#pushPollMs, now: this.#now, sleep: this.#sleep };
       await commitInto(this.#commits, job, staged, times, turn);
@@ -547,7 +569,7 @@ export class BoxTarget implements Target {
         ...(this.#files === undefined ? {} : { files: `${this.#dir}/${PACK}` }),
       };
       const files: Record<string, string> = {
-        "job.sh": jobScript(this.#dir, this.name, this.#provider),
+        "job.sh": jobScript(this.#dir, this.name, this.#provider, this.#powerOff),
         "spec.json": JSON.stringify(spec),
         version: this.#version,
         commit: job.commit as string,
@@ -580,6 +602,7 @@ export class BoxTarget implements Target {
       const remote: Remote = { id: box };
       return { log: null, remote };
     } finally {
+      this.#starting.delete(job.id);
       rmSync(staged, { recursive: true, force: true });
     }
   }

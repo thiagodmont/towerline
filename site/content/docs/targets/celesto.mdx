@@ -1,0 +1,164 @@
+---
+title: Celesto
+description: Set up Celesto with Towerline, step by step. Get its key, turn it on, run a first job on a new Linux computer, and know its limits, costs and errors.
+---
+
+[Celesto](https://celesto.ai) rents small Linux computers by the second, with no subscription. Towerline makes a new one for each job and deletes it when the job ends. Not sure it's the one for you? [Compare them all](/docs/targets/choose).
+
+## What you need
+
+- **A Celesto account.** It starts with a one-time trial credit of $5. After it, you add credit and pay only for what runs ([prices](https://celesto.ai/pricing)).
+- **A project with a workflow job**: a workflow file in `.towerline/workflows`, as [Add it to your project](/docs/add-to-your-project) sets up. One-command jobs (`run:`) don't run on Celesto.
+- **Towerline 0.31.0 or later.**
+
+## Set it up
+
+<Steps>
+<Step>
+
+### Give Towerline your key
+
+Copy the key from [Celesto's API key page](https://celesto.ai/api-key). Then either save it with Celesto's CLI, which asks for it:
+
+```sh
+pip install celesto
+celesto auth login
+```
+
+or set it as `CI_CELESTO_KEY` where the agent starts. Towerline needs no CLI for that: it asks Celesto's API itself. [Keys on a machine without a browser](/docs/targets/keys) says how the agent gets a variable.
+
+</Step>
+<Step>
+
+### Turn Celesto on
+
+```sh
+towerline config add targets celesto
+towerline agent restart
+```
+
+The places you turned on before stay on.
+
+</Step>
+<Step>
+
+### Check that it's ready
+
+```sh
+towerline agent status
+```
+
+```text
+target celesto: ready, with the key in `CI_CELESTO_KEY`, at most 10 at a time
+```
+
+Anything else, and the line says what to do. See [when it fails](#when-it-fails).
+
+</Step>
+</Steps>
+
+## Run your first job
+
+Commit and push your work: a computer there gets a pushed commit, never your uncommitted changes. Then send one job there, just this once. See your jobs' names with `towerline jobs`.
+
+```sh
+towerline run --on celesto --job ci/quick
+```
+
+Its log comes when the job ends. This is a small job that says its Node version, shortened. It took 32 seconds, with the computer made and deleted:
+
+```text
+towerline: it runs on `celesto`; its log comes here when it ends
+towerline: on Celesto, Linux x86_64, commit df610db6f461ef57ba9dd7b6154d41055880a45d
+towerline: step 2 of 4, actions/setup-node@v7: uses the installed node 24.16.0
+towerline: step 3 of 4, Run node --version
+v24.16.0
+```
+
+### Use it every time
+
+List `celesto` in the job's targets. The job goes to the first place with room:
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/check:
+    targets: [local, celesto] # your machines first, Celesto when they're full
+
+targets:
+  celesto: { max_jobs: 3 } # optional: at most 3 of this project's jobs there at once
+```
+
+Teammates without Celesto aren't affected: their machines skip it.
+
+## Limits and cost
+
+| What | On Celesto |
+| --- | --- |
+| **Jobs at once** | 10 in the trial. After it, what Celesto says your account may run. `max_jobs` can lower it. |
+| **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
+| **Cost** | Celesto bills the time a computer runs: $0.04 an hour for the size Towerline uses. |
+| **Size** | 2 vCPU and 8 GB of memory, the largest that the trial has. A job that keeps more processors busy runs faster on a box of [Instabox](/docs/targets/instabox) or [Boat](/docs/targets/boat), which has 4. |
+| **System** | Linux on x64 (Ubuntu). A `macos-*` job never goes there. |
+| **Tools** | [The versions your setup steps ask for](/docs/targets/cloud-jobs#the-tools-a-job-gets). It has git, Python, Node, `jq` and a C compiler. |
+| **Docker** | Not there: a job that needs it goes to another target. |
+
+Prices and limits are Celesto's own, as read on 26 December 2026.
+
+## When it fails
+
+`towerline agent status` and the run itself say why, in the same words:
+
+| Message | What to do |
+| --- | --- |
+| `` it isn't signed in: set `CI_CELESTO_KEY` to its API key where the agent starts, or run `celesto auth login` `` | Give the agent a key, or sign the CLI in |
+| `` Celesto refused the key in `CI_CELESTO_KEY`: it is mistyped, revoked or expired `` | Copy it again from [the key page](https://celesto.ai/api-key) |
+| `` Celesto refused the key its CLI has: run `celesto auth login` again `` | Sign in again |
+| `Celesto made no computer: …` | It says why: too many at once, or no credit left. The job goes to its next target or [waits](/docs/targets#when-a-target-cant-take-a-job) |
+| `Celesto's computer took over 3 minutes to start` | Run the job again. Most start in 5 seconds; we saw some take over a minute |
+| `job … computer may still run on Celesto: …` (in the agent's log) | The agent asks again every 5 minutes. [Your computers](#cleaned-up) says how to look yourself |
+| `its commit isn't pushed yet` | Push it, then run the job again. A run with `--detach` waits up to 10 minutes for it |
+
+The agent looks again every 5 minutes. After you add or change a key, run `towerline agent restart`.
+
+## How it works
+
+You don't need this to use Celesto. [How a cloud job works](/docs/targets/cloud-jobs) says what leaves your machine. This is Celesto's own part:
+
+<Accordions>
+<Accordion title="How the agent signs in" id="sign-in">
+
+With `CI_CELESTO_KEY` set, the agent uses that key. Without it, it reads the one that `celesto auth login` saved (`~/.celesto/credentials`), each time it asks, so signing in needs no restart. A key saved for another address than Celesto's own isn't used. It goes to `https://api.celesto.ai` alone, as a bearer token.
+
+</Accordion>
+<Accordion title="How its computers are always cleaned up" id="cleaned-up">
+
+Celesto names its computers itself, and keeps no word of yours with one. So the agent writes down each one it asks for, before it asks, in `celesto/` in Towerline's folder. It deletes only those.
+
+- **The job ends, is canceled, or the agent stops**: its computer is deleted.
+- **The agent crashes**: the next one finds the computer in that folder and deletes it, even one whose id never came back. It looks again every 5 minutes while it runs, until Celesto says that each is gone.
+- **No agent comes back**: after 10 minutes the computer stops the job and powers itself off. We left one like that for 5 minutes, and it took nothing more from the credit. It stays in your account, with the state `error`, until an agent runs again or you delete it.
+
+To look yourself, run `celesto computer list`.
+
+</Accordion>
+<Accordion title="How your commit gets there">
+
+Celesto's API takes no files. So the agent starts a small server on the computer, gives it a public `https` address for as long as the files go, and takes the address away before the job begins. The same brings the log and the [files a job keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) back at the end.
+
+The server answers only to a token made for that one time, 256 random bits, which it never sees itself: what starts it has the token's checksum. Each file is checked once it is there.
+
+</Accordion>
+<Accordion title="What it asks Celesto">
+
+The target is ready when Celesto lists your computers. How many run at once is what it says of your account's usage, and 10 in the trial or when it doesn't say.
+
+A computer is the size `memory` with the template `coding-agent`. A job's steps run as its administrator (`root`).
+
+</Accordion>
+</Accordions>
+
+## Read more
+
+- [Choose where your jobs run](/docs/targets/choose)
+- [Targets and routing](/docs/targets): how the queue picks a place.
+- [The plan › Celesto's computers](https://github.com/thiagodmont/towerline/blob/main/docs/plan/boxes.md#celestos-computers-celesto-tow-54)

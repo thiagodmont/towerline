@@ -95,6 +95,18 @@ export function rustParts(
 /** How a program says its version, when it isn't with `--version`: whichever action sets it up. */
 export const VERSION_ARGS: Readonly<Record<string, readonly string[]>> = { go: ["version"], java: ["-version"] };
 
+/**
+ * What has a program say its own version, not that of the one its project names, which it would hand over to: pnpm 12
+ * does, but refuses `pnpm -s <script>` first, which the version it hands over to takes. By either name of the setting,
+ * which pnpm's versions read.
+ */
+export const OWN_VERSION: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  pnpm: {
+    npm_config_manage_package_manager_versions: "false",
+    pnpm_config_manage_package_manager_versions: "false",
+  },
+};
+
 /** An action's name in the table: `owner/repo[/path]`, lower case, without its ref. */
 export function actionName(uses: string): string {
   return uses.replace(/@.*$/, "").toLowerCase();

@@ -133,6 +133,9 @@ export const INSTABOX = "instabox";
 /** Boat's boxes (TOW-34). */
 export const BOAT = "boat";
 
+/** Celesto's computers (TOW-54). */
+export const CELESTO = "celesto";
+
 /**
  * The user's other machines, those that run jobs for this one (TOW-41): there while this one listens for them. In a
  * project's settings, only them.
@@ -200,10 +203,14 @@ export type KeyVars = Readonly<Record<string, string>>;
  * Where a provider's API key is looked for, unless `config.json`'s `keys` names another variable: on a machine with no
  * browser to sign its CLI in. `github` has its own (`GH_TOKEN`, `GITHUB_TOKEN`).
  */
-export const KEY_VARS: KeyVars = Object.freeze({ [INSTABOX]: "CI_INSTABOX_KEY", [BOAT]: "CI_BOAT_KEY" });
+export const KEY_VARS: KeyVars = Object.freeze({
+  [INSTABOX]: "CI_INSTABOX_KEY",
+  [BOAT]: "CI_BOAT_KEY",
+  [CELESTO]: "CI_CELESTO_KEY",
+});
 
 /** The cloud targets a machine may turn on (`src/targets.ts`). */
-export const CLOUD_NAMES: readonly string[] = Object.freeze([GITHUB, INSTABOX, BOAT]);
+export const CLOUD_NAMES: readonly string[] = Object.freeze([GITHUB, INSTABOX, BOAT, CELESTO]);
 
 /** The targets Towerline has: this machine, the user's others, and the cloud targets. */
 export const TARGET_NAMES: readonly string[] = Object.freeze([LOCAL, MACHINE, ...CLOUD_NAMES]);

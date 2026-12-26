@@ -1,7 +1,7 @@
 # Towerline
 
 **Every project, one queue, any machine.** All your projects share one queue, and each CI job runs where it fits: this
-machine, GitHub's runners, or a Linux box on Instabox or Boat. Each result lands on its pull request, and the command
+machine, GitHub's runners, or a Linux box on Instabox, Boat or Celesto. Each result lands on its pull request, and the command
 line and the macOS menu bar show every project's jobs, wherever they run.
 
 [![Latest release](https://img.shields.io/github/v/release/thiagodmont/towerline?color=111111&label=release)](https://github.com/thiagodmont/towerline/releases)
@@ -95,11 +95,12 @@ Towerline's own setup as the example ([`.towerline/towerline.yml`](.towerline/to
 | `machine`  | Your other machines only, which connect to this one and run jobs in their slots.                | [Your other machines](https://towerline.dev/docs/targets/machine)    |
 | `instabox` | A new [Instabox](https://instabox.sh) Linux box per job, deleted when it ends.                  | [Instabox](https://towerline.dev/docs/targets/instabox)              |
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job, with none of your stored secrets.             | [Boat](https://towerline.dev/docs/targets/boat)                      |
+| `celesto`  | A new [Celesto](https://celesto.ai) Linux box per job, on credit, with no subscription.         | [Celesto](https://towerline.dev/docs/targets/celesto)                |
 
 Each job lists its targets, and runs on the first with room: one target to pin it, a second for when the first is full;
 with no list (in the job or `defaults:`), it runs here. Cloud targets run workflow jobs; a `run:` command runs here,
 or on another machine of yours when it says `runs-on`.
-`github` is on by default, Instabox and Boat once a machine turns them on, and more providers are coming.
+`github` is on by default, Instabox, Boat and Celesto once a machine turns them on, and more providers are coming.
 [Targets and routing](https://towerline.dev/docs/targets).
 
 ## Status

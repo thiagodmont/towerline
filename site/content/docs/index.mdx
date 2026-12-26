@@ -1,6 +1,6 @@
 ---
 title: What is Towerline
-description: "Towerline is one queue for every project's CI jobs, on any machine: each job runs where you send it (your machine, GitHub's runners, Instabox or Boat), and reports on the pull request."
+description: "Towerline is one queue for every project's CI jobs, on any machine: each job runs where you send it (your machine, GitHub's runners, Instabox, Boat or Celesto), and reports on the pull request."
 ---
 
 Towerline is one queue for every project's CI jobs, on any machine. This page says the problem it solves, what it does, and where to start.
@@ -19,7 +19,7 @@ So neither all in the cloud nor all on the laptop works: what fits is a choice p
 
 ## What Towerline does
 
-A local agent owns one queue for the machine. Each job lists its targets, the places it may run: this machine, GitHub's runners, or a new Linux box on Instabox or Boat. One project can run its quick checks here, its browser tests on a box and its macOS build on GitHub. A job waits for a slot, then runs on the first of its targets with room, so a second target takes it when the first is full. No job depends on one provider. Its result is posted on the commit and its pull request, and the command line, the macOS menu bar and a local dashboard show what runs and what waits, for every project at once.
+A local agent owns one queue for the machine. Each job lists its targets, the places it may run: this machine, GitHub's runners, or a new Linux box on Instabox, Boat or Celesto. One project can run its quick checks here, its browser tests on a box and its macOS build on GitHub. A job waits for a slot, then runs on the first of its targets with room, so a second target takes it when the first is full. No job depends on one provider. Its result is posted on the commit and its pull request, and the command line, the macOS menu bar and a local dashboard show what runs and what waits, for every project at once.
 
 ## How it fits your day
 
@@ -50,6 +50,7 @@ Towerline is early: 0.30.0. The agent and the CLI run on macOS and Linux; the me
 | `github`   | GitHub's machines, through a workflow in your repository | 0.9.0  |
 | `instabox` | a new Instabox box (Linux), deleted when the job ends    | 0.12.0 |
 | `boat`     | a new Boat box (Linux), deleted when the job ends        | 0.13.0 |
+| `celesto`  | a new Celesto box (Linux), deleted when the job ends     | 0.31.0 |
 | `machine`  | the others only, connected to this one                   | 0.18.0 |
 
 The [CHANGELOG](https://github.com/thiagodmont/towerline/blob/main/CHANGELOG.md) says what shipped in each version, and [the plan](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md) describes the design.

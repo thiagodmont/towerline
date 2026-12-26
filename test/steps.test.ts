@@ -470,6 +470,22 @@ jobs:
     expect(readFileSync(join(dir, "said"), "utf8")).toBe(`24.0.0 1.90.0.0 ${home} ${home} none\n`);
   });
 
+  it("install the pnpm asked for where the one there only hands over to it, on a machine that is theirs", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    // As pnpm 12 in a project that names another: it says that one's version, unless it is told not to hand over.
+    const pnpm = `[ "$pnpm_config_manage_package_manager_versions" = false ] && echo 12.8.1 || echo 11.25.0`;
+    writeFileSync(join(bin, "pnpm"), `#!/bin/sh\n${pnpm}\n`, { mode: 0o755 });
+    const system = sys({ env: { PATH: `${bin}:/usr/bin:/bin` } });
+    const yaml = `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: pnpm/action-setup@v4\n        with: { version: 11.25.0 }\n`;
+    const { its, asked } = fakeInstaller();
+    const { err, code } = await runJob(yaml, "j", {}, system, its);
+    expect([code, asked.map(([tool, version]) => [tool, version])]).toEqual([0, [["pnpm", "11.25.0"]]]);
+    expect(err).toContain("installs pnpm 11.25.0: 12.8.1 is here\n");
+    // On the user's own machine, it hands over, and nothing is installed.
+    expect((await runJob(yaml, "j", {}, system)).err).toContain("uses the installed pnpm 11.25.0\n");
+  });
+
   it("fail when a tool can't be installed, saying which and why", async () => {
     const system = sys({ env: { PATH: "/usr/bin:/bin" } });
     const yaml = (more = "") =>

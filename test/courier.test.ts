@@ -1,0 +1,200 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bringFile, type CourierBox, type CourierOptions, sendFiles } from "../src/courier.ts";
+
+/** This machine as a box: its scripts run here, and its ports have `https://box.test` as their address. */
+function here(more: Partial<CourierBox> = {}) {
+  const scripts: string[] = [];
+  const ports: number[] = [];
+  const asked: { url: string; authorization: string }[] = [];
+  let port = 0;
+  const box: CourierBox = {
+    async run(script) {
+      scripts.push(script);
+      const its = Bun.spawn(["sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      return { out: await new Response(its.stdout).text(), code: await its.exited };
+    },
+    async publish(given) {
+      port = given;
+      ports.push(given);
+      return "https://box.test";
+    },
+    async unpublish(given) {
+      if (given !== port) throw new Error(`port ${given} isn't published`);
+      port = 0;
+    },
+    ...more,
+  };
+  const ask = ((url: string, init: RequestInit) => {
+    asked.push({ url, authorization: new Headers(init.headers).get("authorization") ?? "" });
+    if (!port) return Promise.resolve(new Response("no such address", { status: 404 }));
+    return fetch(url.replace("https://box.test", `http://127.0.0.1:${port}`), init);
+  }) as typeof fetch;
+  const options: CourierOptions = { fetch: ask, sleep: () => Bun.sleep(5) };
+  return { box, scripts, ports, asked, options, published: () => port !== 0 };
+}
+
+const never = new AbortController().signal;
+
+describe("files to and from a box that has no way of its own", () => {
+  let dir = "";
+  let [from, there] = ["", ""];
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "towerline-courier-"));
+    [from, there] = [join(dir, "from"), join(dir, "there")];
+    for (const folder of [from, there]) mkdirSync(folder);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("go whole, and come back whole, and nothing is left there that listens", async () => {
+    const files: Record<string, Buffer> = {
+      "job.bundle": randomBytes(3_000_000),
+      "job.sh": Buffer.from("echo é\n"),
+      empty: Buffer.alloc(0),
+    };
+    for (const [name, its] of Object.entries(files)) writeFileSync(join(from, name), its);
+    const { box, scripts, ports, asked, options, published } = here();
+    await sendFiles(box, from, there, options);
+    expect(readdirSync(there).sort()).toEqual(Object.keys(files).sort());
+    for (const [name, its] of Object.entries(files)) expect(readFileSync(join(there, name)).equals(its)).toBe(true);
+    expect(published()).toBe(false);
+    expect(await bringFile(box, join(there, "job.bundle"), join(dir, "back"), never, options)).toBe(true);
+    expect(readFileSync(join(dir, "back")).equals(files["job.bundle"] as Buffer)).toBe(true);
+    // One that isn't there is no failure.
+    expect(await bringFile(box, join(there, "none"), join(dir, "none"), never, options)).toBe(false);
+    expect(existsSync(join(dir, "none"))).toBe(false);
+    expect(published()).toBe(false);
+    // Each has a token of its own, which no script has.
+    const tokens = new Set(asked.map((a) => a.authorization));
+    expect(tokens.size).toBe(3);
+    for (const token of tokens) {
+      expect(token).toMatch(/^Bearer [\w-]{43}$/);
+      expect(scripts.join("\n")).not.toContain(token.slice(7));
+    }
+    for (const port of ports) expect(await fetch(`http://127.0.0.1:${port}/`).catch(() => "gone")).toBe("gone");
+  });
+
+  it("are given to no one else, and nothing else is given", async () => {
+    writeFileSync(join(there, "log"), "said");
+    writeFileSync(join(there, "secret"), "s");
+    const answers: Record<string, number> = {};
+    const { box, options } = here();
+    const ask = options.fetch as typeof fetch;
+    const spying = (async (url: string, init: RequestInit) => {
+      if (url.endsWith("/log")) {
+        const at = (path: string, more: RequestInit = {}) =>
+          ask(`https://box.test${path}`, { ...init, ...more }).then((res) => res.status);
+        answers.stranger = await at("/log", { headers: {} });
+        answers.guess = await at("/log", { headers: { authorization: `Bearer ${"x".repeat(43)}` } });
+        answers.other = await at("/secret");
+        answers.above = await at("/..%2fsecret");
+        answers.put = await at("/new", { method: "PUT", body: "x" });
+      }
+      return ask(url, init);
+    }) as typeof fetch;
+    expect(await bringFile(box, join(there, "log"), join(dir, "log"), never, { ...options, fetch: spying })).toBe(true);
+    expect(answers).toEqual({ stranger: 401, guess: 401, other: 403, above: 400, put: 403 });
+    expect(readdirSync(there).sort()).toEqual(["log", "secret"]);
+  });
+
+  it("fail when one didn't come whole, or its box's address can't be taken away after", async () => {
+    writeFileSync(join(from, "job.sh"), "x");
+    const { box, options, published } = here();
+    const ask = options.fetch as typeof fetch;
+    const cut = ((url: string, init: RequestInit) =>
+      ask(url, init.method === "PUT" ? { ...init, body: "y" } : init)) as typeof fetch;
+    await expect(sendFiles(box, from, there, { ...options, fetch: cut })).rejects.toThrow(
+      "the box didn't take `job.sh` whole (201)",
+    );
+    expect(published()).toBe(false);
+    const open = here({ unpublish: () => Promise.reject(new Error("it stays")) });
+    await expect(sendFiles(open.box, from, there, open.options)).rejects.toThrow("it stays");
+    // Of a job that ended, the box goes: its file is here.
+    expect(await bringFile(open.box, join(there, "job.sh"), join(dir, "back"), never, open.options)).toBe(true);
+  });
+
+  it("say what went wrong first, not that the box couldn't be cleaned up after", async () => {
+    writeFileSync(join(from, "job.sh"), "x");
+    const its = here();
+    const run = its.box.run;
+    let server = "";
+    const box: CourierBox = {
+      ...its.box,
+      async run(script) {
+        if (script.startsWith("kill ")) throw new Error("the box can't be asked");
+        const said = await run(script);
+        server = said.out.trim();
+        return said;
+      },
+      unpublish: () => Promise.reject(new Error("it stays")),
+    };
+    const ask = its.options.fetch as typeof fetch;
+    const refusing = ((url: string, init: RequestInit) =>
+      init.method === "PUT" ? Promise.resolve(new Response("", { status: 507 })) : ask(url, init)) as typeof fetch;
+    await expect(sendFiles(box, from, there, { ...its.options, fetch: refusing })).rejects.toThrow(
+      "the box didn't take `job.sh` whole (507)",
+    );
+    process.kill(Number(server));
+  });
+
+  it("go only to an https address of the box, and only while they may", async () => {
+    writeFileSync(join(from, "job.sh"), "x");
+    for (const given of ["http://box.test", "nothing", "https://u:p@box.test", "https://box.test/?a=1"]) {
+      const { box, options, asked } = here({ publish: async () => given });
+      await expect(sendFiles(box, from, there, options)).rejects.toThrow("was given no https address");
+      expect(asked).toEqual([]);
+    }
+    // An address may take a moment to lead there.
+    const slow = here();
+    const ask = slow.options.fetch as typeof fetch;
+    let asks = 0;
+    const later = ((url: string, init: RequestInit) =>
+      ++asks < 3 ? Promise.reject(new Error("no such host")) : ask(url, init)) as typeof fetch;
+    await sendFiles(slow.box, from, there, { ...slow.options, fetch: later });
+    expect(readFileSync(join(there, "job.sh"), "utf8")).toBe("x");
+    const nowhere = here({ publish: async () => "https://box.test" });
+    await expect(sendFiles(nowhere.box, from, there, { ...nowhere.options, readyMs: 20 })).rejects.toThrow(
+      "the box's address never led there",
+    );
+    const stop = new AbortController();
+    stop.abort(new Error("canceled"));
+    const { box, options, published } = here();
+    await expect(bringFile(box, join(there, "log"), join(dir, "log"), stop.signal, options)).rejects.toThrow(
+      "canceled",
+    );
+    expect(published()).toBe(false);
+  });
+
+  it("don't go when the box can't take them, or answers something else", async () => {
+    writeFileSync(join(from, "job.sh"), "x");
+    let tries = 0;
+    const without = here({
+      run: async () => {
+        tries++;
+        return { code: 127, out: "sh: python3: not found\n" };
+      },
+    });
+    await expect(sendFiles(without.box, from, there, without.options)).rejects.toThrow(
+      "the box couldn't take files (exit 127: sh: python3: not found)",
+    );
+    expect(tries).toBe(3);
+    const { box, options } = here();
+    const ask = options.fetch as typeof fetch;
+    const broken = ((url: string, init: RequestInit) =>
+      url.endsWith("/log") ? Promise.resolve(new Response("no", { status: 502 })) : ask(url, init)) as typeof fetch;
+    await expect(
+      bringFile(box, join(there, "log"), join(dir, "log"), never, { ...options, fetch: broken }),
+    ).rejects.toThrow("the box didn't give `log` (502)");
+  });
+
+  it("say a token's hash only, where the server starts", async () => {
+    writeFileSync(join(from, "job.sh"), "x");
+    const { box, scripts, asked, options } = here();
+    await sendFiles(box, from, there, options);
+    const token = asked[0]?.authorization as string;
+    expect(scripts[0]).toContain(createHash("sha256").update(token).digest("hex"));
+  });
+});

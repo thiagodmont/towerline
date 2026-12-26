@@ -29,10 +29,18 @@ const config = (value: unknown) => writeFileSync(paths(dir).config, JSON.stringi
 
 describe("the providers' keys", () => {
   it("are in their default variables, unless config.json names others", () => {
-    expect(keyVars()).toEqual({ instabox: "CI_INSTABOX_KEY", boat: "CI_BOAT_KEY" });
+    expect(keyVars()).toEqual({
+      instabox: "CI_INSTABOX_KEY",
+      boat: "CI_BOAT_KEY",
+      celesto: "CI_CELESTO_KEY",
+    });
     expect(keyVarsOf(paths(dir))).toEqual(keyVars());
     config({ keys: { boat: "MY_BOAT" } });
-    expect(keyVarsOf(paths(dir))).toEqual({ instabox: "CI_INSTABOX_KEY", boat: "MY_BOAT" });
+    expect(keyVarsOf(paths(dir))).toEqual({
+      instabox: "CI_INSTABOX_KEY",
+      boat: "MY_BOAT",
+      celesto: "CI_CELESTO_KEY",
+    });
     // One the agent refuses: it says why when it starts.
     writeFileSync(paths(dir).config, "{");
     expect(keyVarsOf(paths(dir))).toEqual(keyVars());

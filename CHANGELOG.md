@@ -4,6 +4,11 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **Celesto, one more cloud with a new Linux box for each job**: `towerline config add targets celesto`, with its API key. No
+  subscription, no CLI to install, and a trial credit that runs 10 jobs at once.
+  [How to set it up](https://towerline.dev/docs/targets/celesto).
+- **On a cloud box, a setup step installs the pnpm your project names** when the box's own is newer and would only hand over
+  to it: that one refused `pnpm -s <script>`.
 - **Your own pull requests cost no Actions minutes** in a private repository that checks those of forks and bots on GitHub's
   machines: set the repository's variable `TOWERLINE_PULL_REQUESTS` to `outside`, and copy the dispatcher again. Each push to
   them cost a minute, to say that their jobs run elsewhere.

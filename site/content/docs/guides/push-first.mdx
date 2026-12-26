@@ -155,7 +155,7 @@ towerline run --report --name test -- pnpm test
 It waits for a slot, runs the command in your working tree, exits with its code, and still reports. It still takes turns with other projects' jobs.
 
 <Callout type="warn" title="Local jobs only">
-A run in the foreground needs its commit pushed already to run on a cloud target, and a pre-push hook's run holds the push, so it would wait for itself. Keep jobs with a cloud target (`github`, `instabox`, `boat`) in a `--detach` hook.
+A run in the foreground needs its commit pushed already to run on a cloud target, and a pre-push hook's run holds the push, so it would wait for itself. Keep jobs with a cloud target (`github`, `instabox`, `boat`, `celesto`) in a `--detach` hook.
 </Callout>
 
 ## See what happened

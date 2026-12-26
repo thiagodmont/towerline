@@ -117,6 +117,7 @@ const TARGETS: Readonly<Record<string, string>> = {
   github: "GitHub",
   instabox: "Instabox",
   boat: "Boat",
+  celesto: "Celesto",
 };
 
 function targetName(target: string): string {

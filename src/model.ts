@@ -275,6 +275,12 @@ export interface Target {
   /** Checks again whether it can run jobs (`unavailable`): the agent asks now and then. */
   check?(): Promise<void>;
   /**
+   * Deletes what it made for jobs that no one follows (its agent crashed as it was made, its provider couldn't be asked):
+   * only the agent that serves asks, as it starts and after each check. `copy`: its folder is a copy of another agent's,
+   * who may follow them still, so what is written there of them is forgotten instead.
+   */
+  tidy?(copy: boolean): Promise<void>;
+  /**
    * The systems it runs (of `SYSTEMS`: `linux`, `macos`, `windows`), when not every one: a job's matrix entry goes where
    * its `runs-on` is run.
    */

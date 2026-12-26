@@ -86,7 +86,7 @@ here, in the code or on a card, is the section of that name: this list says whic
   requests from outside.
   › GitHub's machines · › Pull requests
 - [boxes](plan/boxes.md): before you change a provider of boxes, or the tools installed there.
-  › Instabox's boxes · › Boat's boxes · › The tools of a box
+  › Instabox's boxes · › Boat's boxes · › Celesto's computers · › The tools of a box
 - [containers](plan/containers.md): before you change `--container`, or the engines that run one.
   › In a container
 - [machines](plan/machines.md): before you change how a router gives jobs to its runners, what a runner may run, or a

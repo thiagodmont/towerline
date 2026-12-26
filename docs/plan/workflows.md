@@ -110,8 +110,8 @@ already, in its `actions/upload-artifact` step, so Towerline keeps those, and as
   file of a pack's size, and checked as any other. On another of the user's machines, that one keeps them, as its own
   queue's job, and the log says its name and that job's id: the router has the log alone. On GitHub's machines they aren't
   kept yet, and the step says so. In the slot of another job (a run in a run) they aren't either.
-- **From a box** (`instabox`, `boat`: `src/boxfiles.ts`), the agent brings the pack once the job ended, before it deletes the
-  box, with the provider's own CLI (`Boxes.pull`): one file, into a folder of its own in `files/`. The job runs until then,
+- **From a box** (`instabox`, `boat`, `celesto`: `src/boxfiles.ts`), the agent brings the pack once the job ended, before it deletes the
+  box, with the provider's own CLI, or Celesto's address (`Boxes.pull`): one file, into a folder of its own in `files/`. The job runs until then,
   its box kept meanwhile, so its files are there once it ended. The box is never believed about what it sends: what
   comes is measured here twice a second, and the CLI stopped past twice a pack's size, 1,000 files (a folder in the
   pack's place) or 5 minutes; then it is checked as any pack is. Files that can't come cost the job nothing but them: its

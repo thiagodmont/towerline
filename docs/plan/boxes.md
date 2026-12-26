@@ -1,4 +1,4 @@
-# Boxes: Instabox and Boat
+# Boxes: Instabox, Boat and Celesto
 
 Part of [the plan](../PLAN.md). Read it before you change a provider of boxes, or the tools installed there.
 
@@ -97,12 +97,55 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
   Boat also limits how many boxes start a minute, an hour and a day; a start past one is refused, and its job goes to its
   next target or waits (› A start that is refused).
 
+## Celesto's computers (`celesto`, TOW-54)
+
+The third provider of boxes: a job there gets a new [Celesto](https://celesto.ai) computer (a microVM, Ubuntu 24.04 on
+x86-64, 2 vCPU and 8 GB), deleted when it ends. What runs a job is again what every provider of boxes has (`src/boxes.ts`).
+Celesto has less than the two others: no word of ours with a computer, no greatest age, no file sent or fetched, and at most
+5 minutes and 10,000 characters a command. What stands in for each is below. Looked at on 2026-12-26.
+
+- **Its API is asked, not its CLI** (`https://api.celesto.ai/v1`, `src/celesto.ts`): the CLI makes a computer with no key of
+  ours, which is all that finds one again. So there is nothing to install. The key is `CI_CELESTO_KEY`'s, else the one its
+  CLI saved (`~/.celesto/credentials`), read at each ask, and not when it was saved for another address.
+- **Whose each computer is, is written here, before it is asked for** (`src/made.ts`): a file in `celesto/` for each start,
+  with the job and an `Idempotency-Key` made for it, then the computer's id, and removed once Celesto says `deleted`. The
+  same key with the same request gives the same computer, even one deleted since. So a start whose answer never came (the
+  network, a crash) is asked again with its key, and what that gives is deleted. Only what is written there is ever deleted.
+- **What no job follows is deleted by the agent that serves**, as it starts and every 5 minutes (`Target.tidy`), until
+  Celesto says that it is gone. A folder that is a copy of another agent's forgets them instead: that agent may follow them.
+- **With no agent, a computer powers itself off**: the script's watchdog after 10 minutes, as on Instabox, and a guard from
+  when it is made until the job begins, after 15. It has no `poweroff`: the kernel is asked (`/proc/sysrq-trigger`), and
+  Celesto says `error` of it a few seconds later. In 5 minutes that way one took nothing from the credit. It counts among
+  those the trial keeps, until an agent deletes it.
+- **Files go through a server of our own** (`src/courier.ts`): Celesto gives a port of a computer a public `https` address.
+  The agent starts a small server there (Python's, which the template has), publishes its port, sends each file and compares
+  its SHA-256, then stops the server and takes the address away, before the job begins: a start fails when it can't be. A
+  job's log and files come back the same way, only the one file asked for. Each server has a token of its own (256 random
+  bits). What starts it says the token's hash, since a provider may keep the commands it is given; it lives 11 minutes at
+  most; and no redirect is followed. The address goes through Celesto's own edge, where https ends: what goes there, its
+  owner could read, as it could on the computer.
+- **The size is `memory`**, the largest that the trial has too, with the template `coding-agent` (git, Python, Node, `jq`,
+  a compiler; no Docker). It is asked for by name: Celesto's default depends on the account. Another size would be a
+  setting; there is none yet.
+- **As many at once as the account may run**: `running_limit` of `/billing/usage-overview`, which its docs don't have, so
+  10 when it doesn't say. 10 in the trial, which keeps no more, stopped ones too.
+- **Its shell is `dash`**: the scripts that the agent has a provider run are written for any `sh`.
+
+Drilled on real computers on 2026-12-26: the agent killed before Celesto answered, and just after; a cancel while the
+steps ran; a job that fails; the account full, whose job waited and then ran; and no agent for 11 minutes. Each ended with
+none left. Most were there in 5 seconds; some took over a minute, so a start waits up to 3.
+
+Not chosen: Celesto's GitHub Actions runners (`runs-on: celesto-…`), which need GitHub Actions to run; and sending files
+inside commands, 10,000 characters at a time, which would take thousands of them for one commit's history.
+
 ## The tools of a box (TOW-72)
 
 A job that asks for Node 24 gets Node 24 on a box too, whatever the box has (Instabox's has Node 22), so a job passes or
 fails alike on every target. It is for every provider of boxes, and only for them: a box is one job's alone, while the
 user's own machines are theirs, and nothing is ever installed there.
 
+- **A `pnpm` is judged by its own version**, not that of the project's `packageManager`, which a newer one says and hands
+  over to: pnpm 12 refuses `pnpm -s check` before it does (seen on Celesto's). So the one asked for is installed there.
 - **A setup step installs its tool as it is reached** (`src/tools.ts`), in `towerline steps`: one that its `if:` leaves out
   installs nothing, its `timeout-minutes` holds, and a version that an earlier step says is known by then. The box's
   script says where (`TOWERLINE_TOOLS`), which is also what turns it on, but in a container of the user's machines, whose

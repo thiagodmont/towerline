@@ -48,5 +48,16 @@ describe("the cloud targets", () => {
     expect(boat?.key).toEqual({ variable: "CI_BOAT_KEY", set: false });
     expect(boat?.unavailable?.()).toBe("not checked yet");
     expect(cloudTargetKind("boat")?.systems).toEqual(["linux"]);
+    // Celesto's, the same way.
+    const celesto = CLOUD_TARGETS.celesto?.make({
+      env: { PATH: "/nowhere" },
+      version: "1.2.3",
+      dir: "/nowhere",
+      keys: keyVars(),
+    });
+    expect(celesto?.name).toBe("celesto");
+    expect(celesto?.key).toEqual({ variable: "CI_CELESTO_KEY", set: false });
+    expect(celesto?.unavailable?.()).toBe("not checked yet");
+    expect(cloudTargetKind("celesto")?.systems).toEqual(["linux"]);
   });
 });
