@@ -1,0 +1,37 @@
+CHANGELOG.md
+  s_4bc306d3b0ad37::t_cf5f9dc952e7d7 9-11,14-16
+docs/PLAN.md
+  s_4bc306d3b0ad37::t_ef96015d59c198 635,639-649,653-654
+site/content/docs/reference/cli.mdx
+  s_4bc306d3b0ad37::t_b03421e44a1c5d 255,257,264,267-268
+src/api.ts
+  s_4bc306d3b0ad37::t_339fb621c9d5e4 201,243,245-246
+src/jobs.ts
+  s_4bc306d3b0ad37::t_de2efece1c70b7 475-482,491,557-566,568-570,588,590-592,594,661-664,683-690,759,761,766,794-801,839-845,847-851,856-857,859,913-920,1240-1243,1264-1271,1276-1278,1280,1282-1292,1294-1295,1316-1317,1320,1322-1323,1327-1329,1355,1366-1369,1388-1395,1438-1442,1448,1479-1483,1619-1625
+src/model.ts
+  s_4bc306d3b0ad37::t_212286f402d309 107-112
+src/rerun.ts
+  s_4bc306d3b0ad37::t_3b13fee4da47a8 11,16,61-65,111-112,118-142,182-186,214-217,227,229-230,237,241,246,265-271,276,299
+src/run.ts
+  s_4bc306d3b0ad37::t_1ed63608245d6f 521,523,1510-1512
+src/wait.ts
+  s_4bc306d3b0ad37::t_bfb99f5e156ead 61
+test/rerun.test.ts
+  s_4bc306d3b0ad37::t_3e385a516b1ee7 224-376,395-403,419-422,437-447,533-539
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d82b97e5b9cec2df22d94a8e007b556b70fa3564",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
