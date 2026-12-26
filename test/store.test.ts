@@ -157,7 +157,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 13 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 14 });
     db.close();
   });
 
@@ -396,19 +396,20 @@ describe("a commit's jobs", () => {
   it("have the runs they are of, over or not, kept as long as the jobs are", () => {
     const clock = fixedClock();
     const store = new Store(":memory:", clock);
-    const run = { project: "web", commit: "abc", planned: ["a", "b"], left: ["a", "b"], allowed: [] };
+    const run = { project: "web", commit: "abc", planned: ["a", "b"], left: ["a", "b"], allowed: [], results: {} };
     clock.at = 1000;
     store.runBegan({ ...run, id: "r1" });
     store.runBegan({ ...run, id: "r2" });
-    store.runNow("r1", { left: ["b"], allowed: ["j1"] });
+    const results = { a: { result: "success" as const, outputs: { word: "hello" } } };
+    store.runNow("r1", { left: ["b"], allowed: ["j1"], results });
     clock.at = 2000;
     store.runEnded("r1");
     const { commit: _, ...kept } = run;
-    const first = { ...kept, id: "r1", left: ["b"], allowed: ["j1"], beganAt: 1000, endedAt: 2000 };
+    const first = { ...kept, id: "r1", left: ["b"], allowed: ["j1"], results, beganAt: 1000, endedAt: 2000 };
     expect(store.runsOf("abc")).toEqual([first, { ...kept, id: "r2", beganAt: 1000, endedAt: null }]);
     // There again, after an agent before this one: it goes on, in its place.
     store.runBegan({ ...run, id: "r1", left: ["b"] });
-    expect(store.runsOf("abc")[0]).toEqual({ ...first, allowed: [], endedAt: null });
+    expect(store.runsOf("abc")[0]).toEqual({ ...first, allowed: [], results: {}, endedAt: null });
     store.runEnded("r1");
     store.prune(1500);
     expect(store.runsOf("abc").map((r) => r.id)).toEqual(["r1"]);

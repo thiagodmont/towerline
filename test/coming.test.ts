@@ -80,8 +80,8 @@ describe("the jobs a run is still to queue", () => {
     remove();
     const { jobs: _, ...kept } = run;
     expect(said).toEqual([
-      ["began", { ...kept, allowed: [] }],
-      ["now", "r1", { left: [], allowed: [] }],
+      ["began", { ...kept, allowed: [], results: {} }],
+      ["now", "r1", { left: [], allowed: [], results: {} }],
       ["ended", "r1"],
     ]);
   });

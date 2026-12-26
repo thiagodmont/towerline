@@ -2,10 +2,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACTIONS, type ActionUse } from "./actions.ts";
-import type { AgentInfo } from "./api.ts";
+import type { AgentInfo, CommitHere } from "./api.ts";
+import { gitWith } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
-import { TELL_MS, Telling } from "./coming.ts";
+import { type Given, TELL_MS, Telling } from "./coming.ts";
 import { type Config, readConfig } from "./config.ts";
 import { type ContainSpec, noContainers } from "./container.ts";
 import {
@@ -19,7 +20,7 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { type Job, lockList, locksAt, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
+import { type Again, type Job, lockList, locksAt, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { NO_SLOTS } from "./role.ts";
 import {
@@ -471,6 +472,14 @@ interface Strategy {
   maxParallel: number;
 }
 
+/** A job of the project's and those it needs, itself last: or one command of the settings (`run:`). */
+interface JobPlan {
+  root: string;
+  settings: Settings;
+  jobs: WorkflowJob[];
+  command?: string;
+}
+
 /**
  * The jobs `towerline run --job` runs, in order, as the project's `.towerline` files say them: the working tree's, or a
  * commit's (one run in a checkout of it). Or why not, with the exit code that says so.
@@ -479,9 +488,7 @@ export async function jobPlan(
   options: Options,
   sys: System,
   commit?: string,
-): Promise<
-  { root: string; settings: Settings; jobs: WorkflowJob[]; command?: string } | { why: string; code: number }
-> {
+): Promise<JobPlan | { why: string; code: number }> {
   const root = repoRoot(sys.cwd);
   if (root === undefined) {
     return { why: `\`--job\` runs a job of the project's ${WORKFLOWS_DIR}: run it in a git repository`, code: 2 };
@@ -527,7 +534,7 @@ export async function jobsOf(
   sys: System,
   commit?: string,
 ): Promise<string[] | { why: string; code: number }> {
-  if (options.set === undefined) return [options.job as string];
+  if (options.set === undefined) return [options.job as string, ...(options.others ?? [])];
   const root = repoRoot(sys.cwd);
   if (root === undefined)
     return { why: "`--set` runs a set of the project's jobs: run it in a git repository", code: 2 };
@@ -542,6 +549,76 @@ export async function jobsOf(
     why: `no set \`${options.set}\` in ${SETTINGS_FILE} (${names.length === 0 ? "it has no `sets:`" : `its sets: ${names.join(", ")}`})`,
     code: 2,
   };
+}
+
+/** What a job may give another run at most, as JSON: one with larger outputs is run again. */
+const GIVEN_MOST = 64 * 1024;
+
+/** What the jobs of one run may give in all, as JSON: the first that end. */
+const RESULTS_MOST = 1024 * 1024;
+
+/** The job that a name in the queue is of: its own, or the one whose matrix has that entry (`ci/test (1)`). */
+export const keyOf = (name: string): string => name.replace(/ \(.*$/s, "");
+
+/** The entries of a job's matrix that a run was asked for alone (`--entry`), by name. */
+const onlyOf = (options: Options, key: string): string[] =>
+  options.entries?.filter((name) => name.startsWith(`${key} (`)) ?? [];
+
+/**
+ * What the jobs that passed for a run's commit gave, by key, and each entry of a matrix by name, for one that reuses it
+ * (`--reuse`): the last run of each says so. One that failed since, or that a run has still, has nothing to give; nor has
+ * any with no agent to ask.
+ */
+export async function reusedOf(
+  options: Options,
+  dir: string,
+  sys: System,
+  commit = options.commit,
+): Promise<ReadonlyMap<string, Given>> {
+  const given = new Map<string, Given>();
+  if (!options.reuse || commit === undefined) return given;
+  const full = (await gitWith(sys.env)(["rev-parse", "--verify", "--quiet", `${commit}^{commit}`], sys.cwd)).out;
+  const project = options.project ?? projectOf(sys.cwd);
+  try {
+    const path = `/v1/commits/${full}?results=1`;
+    const res = await new AgentClient(paths(dir).socket).request("GET", path, undefined, AbortSignal.timeout(5000));
+    if (!res.ok) return given;
+    for (const run of ((await res.json()) as CommitHere).runs) {
+      if (run.project !== project) continue;
+      // What the run has as its own is as it says: an entry it ran anew, the job as a whole isn't what it was.
+      for (const name of run.planned) {
+        for (const other of [...given.keys()]) {
+          if (other === name || other === keyOf(name) || other.startsWith(`${name} (`)) given.delete(other);
+        }
+      }
+      for (const [name, its] of Object.entries(run.results ?? {})) given.set(name, its);
+    }
+  } catch {
+    // They are run again.
+  }
+  return given;
+}
+
+/** Of these jobs, those to run for `keys`: they, and what they need but for what is `given` already. */
+export function stillRun<Of extends { key: string; needs: string[]; workflow?: { name: string } }>(
+  keys: readonly string[],
+  jobs: readonly Of[],
+  given: ReadonlyMap<string, Given>,
+): Of[] {
+  const byKey = new Map(jobs.map((job) => [job.key, job]));
+  const run = new Set<string>();
+  const add = (key: string) => {
+    const job = byKey.get(key);
+    if (job === undefined || run.has(key)) return;
+    run.add(key);
+    // A workflow's job names those it needs by their id; a run's, by their key.
+    for (const id of job.needs) {
+      const need = job.workflow === undefined ? id : `${job.workflow.name}/${id}`;
+      if (!given.has(need)) add(need);
+    }
+  };
+  for (const key of keys) add(key);
+  return jobs.filter((job) => run.has(job.key));
 }
 
 /** `towerline run --job J` or `--set S`: those jobs, and the ones they need, as `runList` runs them. */
@@ -581,6 +658,10 @@ interface JobEnded {
   as?: BackgroundJob;
   /** Whether an entry of it never was in the queue, though it should have run. */
   partial?: true;
+  /** Whether it is of some entries of its matrix only (`--entry`): it says nothing of the job as a whole. */
+  some?: true;
+  /** Whether nothing of it ran, as each of its entries had passed already (`--reuse`). */
+  reused?: true;
 }
 
 /** A place in the order a run queues its jobs: `ready` once those before it are queued, `done` once this one is. */
@@ -599,6 +680,14 @@ interface Run {
   allowed(id: string): void;
   /** Told the names of a job's matrix entries, once they are known: those it has in the queue. */
   entries(key: string, names: string[]): void;
+  /** Told what an entry of a job's matrix gave, by name, once it passed: here, or before (`given`). */
+  gave(name: string, given: Given): void;
+  /** What passed already for its commit (`reusedOf`). */
+  given: ReadonlyMap<string, Given>;
+  /** Whether it was asked for this job by name, rather than for one that needs it. */
+  asked(key: string): boolean;
+  /** Whether another of its jobs needs this one. */
+  needed(key: string): boolean;
   options: Options;
   /** With the repository's root as its folder. */
   sys: System;
@@ -667,18 +756,14 @@ export async function runList(
   // What its settings ask that a target doesn't give: said once for the run.
   const notes = new Set<string>();
   let root = sys.cwd;
+  const plans: JobPlan[] = [];
   for (const key of keys) {
-    const of = { ...options, job: key };
-    const found = await jobPlan(of, sys, commit);
+    const found = await jobPlan({ ...options, job: key }, sys, commit);
     if ("why" in found) {
       say(found.why);
       return found.code;
     }
-    const misplaced = await misplacement(found, of, dir, sys, background !== undefined, (text) => notes.add(text));
-    if (misplaced !== undefined) {
-      say(misplaced);
-      return 2;
-    }
+    plans.push(found);
     root = found.root;
     const { settings } = found;
     const inTurn = (name: string) => {
@@ -702,6 +787,18 @@ export async function runList(
     for (const job of its) if (!planned.has(job.key)) planned.set(job.key, job);
     asked.push(its.map((job) => job.key));
   }
+  // What passed for this commit isn't run again, nor what only that needed.
+  const given = await reusedOf(options, dir, { ...sys, cwd: root });
+  const run = new Set(stillRun(keys, [...planned.values()], given).map((job) => job.key));
+  for (const key of [...planned.keys()]) if (!run.has(key)) planned.delete(key);
+  for (const found of plans) {
+    // Of those that run: where one that passed already would go is of no matter.
+    const its = { ...found, jobs: found.jobs.filter((job) => run.has(job.key)) };
+    const misplaced = await misplacement(its, options, dir, sys, background !== undefined, (text) => notes.add(text));
+    if (misplaced === undefined) continue;
+    say(misplaced);
+    return 2;
+  }
   for (const text of notes) say(text);
   for (const { key, job } of planned.values()) for (const note of job?.notes ?? []) say(`${key}: note: ${note}`);
 
@@ -720,7 +817,9 @@ export async function runList(
   const at = { ...sys, cwd: root };
   const contexts = new Map<string, Promise<WorkflowContext>>();
   const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
-  const ended = new Map<string, JobEnded>();
+  const ended = new Map<string, JobEnded>(
+    [...given].filter(([key]) => !run.has(key)).map(([key, its]) => [key, { ...its, code: 0 }]),
+  );
   let replaced = false;
   let broken: { error: unknown } | undefined;
   const left = new Set(planned.values());
@@ -735,14 +834,29 @@ export async function runList(
   /** Those that ran changes of the working tree, or another commit, made since then: they say nothing of its commit. */
   const changed = new Set<string>();
   const allowed: string[] = [];
-  const settle = ({ key, needs }: Planned, { result, partial }: JobEnded) => {
+  /** What its jobs gave, for a run that reuses it. */
+  const results: Record<string, Given> = {};
+  let size = 0;
+  const keep = (name: string, its: Given) => {
+    const more = JSON.stringify(its).length;
+    if (more > GIVEN_MOST || size + more > RESULTS_MOST) return;
+    size += more;
+    results[name] = its;
+  };
+  /** A job by the names the agent hears: its own, or those of the entries it was asked for alone. */
+  const namesOf = (key: string) => {
+    const only = onlyOf(options, key);
+    return only.length === 0 ? [key] : only;
+  };
+  const settle = ({ key, needs }: Planned, { result, outputs, partial, some, reused }: JobEnded) => {
     // Skipped by its own `if:`, there is nothing to run; as one it needs didn't pass, there is.
     const held = needs.some(
       (name) => unsettled.has(name) || !["success", "skipped"].includes(ended.get(name)?.result ?? ""),
     );
-    if (result === "skipped" ? !held : queuedAs.has(key) && !changed.has(key) && partial === undefined) {
-      unsettled.delete(key);
-    }
+    const ran = queuedAs.has(key) || reused !== undefined;
+    if (result === "skipped" ? held : !ran || changed.has(key) || partial !== undefined) return;
+    unsettled.delete(key);
+    if ((result === "success" || result === "skipped") && some === undefined) keep(key, { result, outputs });
   };
   // In the slot of the job that started them, its jobs are none of the queue's.
   const telling =
@@ -758,11 +872,15 @@ export async function runList(
             project: options.project ?? projectOf(root),
             ...found,
             ...(dirty ? { dirty } : {}),
-            planned: [...planned.keys()],
+            planned: [...planned.keys()].flatMap(namesOf),
           };
         });
-  /** What it hasn't settled, by the names its jobs have in the queue, and the failures it allows. */
-  const now = () => ({ left: [...unsettled].flatMap((key) => entriesOf.get(key) ?? [key]), allowed: [...allowed] });
+  /** What it hasn't settled, by the names its jobs have in the queue, the failures it allows, and what its jobs gave. */
+  const now = () => ({
+    left: [...unsettled].flatMap((key) => entriesOf.get(key) ?? namesOf(key)),
+    allowed: [...allowed],
+    results: { ...results },
+  });
   /** Says the jobs it is still to queue, and what each waits for: those it needs, or its turn here. */
   const tellToCome = () => {
     const over = signal !== undefined || replaced || broken !== undefined;
@@ -781,7 +899,7 @@ export async function runList(
     });
   };
   try {
-    const run: Run = {
+    const shared: Run = {
       queued(key, job) {
         queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
         if (job.dirty || (made !== undefined && job.commit !== made.commit)) changed.add(key);
@@ -792,6 +910,14 @@ export async function runList(
         void tellToCome();
       },
       entries: (key, names) => void entriesOf.set(key, names),
+      gave(name, its) {
+        if (changed.has(keyOf(name))) return;
+        keep(name, its);
+        void tellToCome();
+      },
+      given,
+      asked: (key) => keys.includes(key),
+      needed: (key) => [...planned.values()].some((job) => job.needs.includes(key)),
       options,
       sys: at,
       dir,
@@ -800,7 +926,7 @@ export async function runList(
       io: (name) => ({
         out: (text) => {
           const log = () => {
-            if (run.several && name !== undefined && background === undefined) say(`${name}: its log:`);
+            if (shared.several && name !== undefined && background === undefined) say(`${name}: its log:`);
             io.out(text);
           };
           if (here === undefined) log();
@@ -808,7 +934,7 @@ export async function runList(
         },
         err: (text) =>
           io.err(
-            run.several && name !== undefined ? text.replace(/^towerline run: /, `towerline run: ${name}: `) : text,
+            shared.several && name !== undefined ? text.replace(/^towerline run: /, `towerline run: ${name}: `) : text,
           ),
       }),
       say,
@@ -839,7 +965,7 @@ export async function runList(
         if (!job.needs.every((key) => ended.has(key)) || (job.inTurn && here !== undefined)) continue;
         left.delete(job);
         if (job.inTurn) here = job;
-        const going = runPlanned(job, ended, run)
+        const going = runPlanned(job, ended, shared)
           .then(({ replaced: newer, ...how }) => {
             ended.set(job.key, how);
             settle(job, how);
@@ -984,6 +1110,7 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
     key,
     {
       name: key,
+      again: { job: key, ...once(run.options) },
       ...(container === undefined
         ? { command: ["sh", "-c", routing.run as string] }
         : contained(container, { command: key }, routing, file, run)),
@@ -1110,7 +1237,10 @@ async function runWorkflowJob(
     wanted = contained.places;
   }
   let all: Entry[];
-  let entries: { entry: Entry; targets: string[] }[];
+  let entries: { entry: Entry; targets: string[]; given?: Given }[];
+  /** Whether it is of some entries of its matrix only: `--entry`, and what the others gave isn't known. */
+  let some = false;
+  const nameOf = (entry: Entry) => `${job.key}${entryName(entry)}`;
   let strategy: Strategy;
   let runsOnFor: (entry: Entry) => Value = () => null;
   try {
@@ -1129,14 +1259,45 @@ async function runWorkflowJob(
     const here = entriesHere(all, runsOnFor, container === undefined ? run.sys.platform : "linux");
     const suited = (entry: Entry) => container === undefined || containerSuits(runsOnFor(entry));
     const local = onlyOwn(asked);
-    // A pull request's machine runs the entries its plan gave it, of the jobs it named.
+    // A pull request's machine runs the entries its plan gave it, of the jobs it named; `--entry`, those it names.
     const only = options.pull?.entries[job.key];
+    const named = onlyOf(options, job.key);
+    const none = named.filter((name) => !all.some((entry) => nameOf(entry) === name));
+    if (none.length > 0) {
+      // One it doesn't have is no job of the commit's: nothing is left to run of it.
+      const its = named.filter((name) => !none.includes(name));
+      run.entries(job.key, its);
+      throw new MatrixFailure(`its matrix has no \`${none[0]}\``);
+    }
     const known = knownTo(container, run.known);
     const systemsOf = (name: string) => known?.find((k) => k.name === name)?.systems;
     const theirs = all.filter((entry) => runsOnSystems(runsOnFor(entry), systemsOf(MACHINE)));
     const own = runsJobsHere(run.known ?? []) || theirs.length === 0 ? here : theirs;
-    const mine = (local ? own : all).filter((entry) => only === undefined || only.includes(entryKey(entry)));
+    // One asked for by name is never left out: with no target that runs it, it fails, saying so.
+    const asks = (entry: Entry) => named.includes(nameOf(entry));
+    // What passed already isn't run again, but for what was asked for: the entries named, or the job.
+    const had = (entry: Entry) =>
+      asks(entry) || (named.length === 0 && run.asked(job.key)) ? undefined : run.given.get(nameOf(entry));
+    // Where one that passed already could run is of no matter: what it gave counts.
+    let mine = all.filter(
+      (entry) =>
+        asks(entry) ||
+        had(entry) !== undefined ||
+        ((!local || own.includes(entry)) && (only === undefined || only.includes(entryKey(entry)))),
+    );
+    // Those for other systems are left out here as ever, and yet are the job's.
+    some = named.length > 0 && all.some((entry) => !mine.includes(entry));
+    const others = named.length === 0 ? [] : mine.filter((entry) => !asks(entry) && had(entry) === undefined);
+    if (others.length > 0 && run.needed(job.key)) {
+      // Those that need it would get what some of its entries gave as if it were all.
+      say(`${job.key}: runs ${others.map(nameOf).join(", ")} too: what it gave isn't known, and another job needs it`);
+    } else if (others.length > 0) {
+      some = true;
+      mine = mine.filter((entry) => !others.includes(entry));
+    }
     entries = mine.map((entry) => {
+      const given = had(entry);
+      if (given !== undefined) return { entry, targets: [], given };
       const could = wanted.filter((t) =>
         t === LOCAL ? here.includes(entry) && suited(entry) : runsOnSystems(runsOnFor(entry), systemsOf(t)),
       );
@@ -1157,17 +1318,20 @@ async function runWorkflowJob(
     say(`${job.key}: skipped (its matrix's \`exclude\` leaves no entry)`);
     return { result: "skipped", outputs: {}, code: 0 };
   }
-  if (entries.length > 1) run.several = true;
-  const nameOf = (entry: Entry) => `${job.key}${entryName(entry)}`;
+  const running = entries.filter(({ given }) => given === undefined);
+  if (running.length > 1) run.several = true;
   run.entries(
     job.key,
-    entries.map(({ entry }) => nameOf(entry)),
+    running.map(({ entry }) => nameOf(entry)),
   );
-  return runEntries(
-    entries.map(({ entry, targets }) => {
+  const how = await runEntries(
+    entries.map(({ entry, targets, given }) => {
       const name = nameOf(entry);
       return {
         name,
+        ...(given === undefined ? {} : { given }),
+        // A job with no matrix has one, named as the job: what that gave is said of the job.
+        gave: (its: Given) => (name === job.key ? undefined : run.gave(name, its)),
         // As the run's jobs do: in the working tree, or in the slot of the job that started the run.
         inTurn: planned.inTurn && (Boolean(run.sys.env.TOWERLINE_JOB) || targets.includes(LOCAL)),
         lenient: () => continuesOnError(job, scope, entry),
@@ -1193,6 +1357,7 @@ async function runWorkflowJob(
     first,
     replaced,
   );
+  return { ...how, ...(some ? { some } : {}), ...(running.length === 0 ? { reused: true } : {}) };
 }
 
 /** How one entry ended; `unrun` when its steps never ran. */
@@ -1203,6 +1368,10 @@ interface EntryToRun {
   name: string;
   /** Whether it takes its turn with the job's others that do. */
   inTurn: boolean;
+  /** What it gave, when it passed already (`--reuse`): it doesn't run. */
+  given?: Given;
+  /** Told what it gave, once it passed. */
+  gave(given: Given): void;
   /** Whether the job goes on when it fails (`continue-on-error`). */
   lenient(): boolean;
   start(turn: Turn, stopped: Stopped): Promise<EntryEnded>;
@@ -1220,10 +1389,15 @@ async function runEntries(
   first: Turn,
   replaced: () => void,
 ): Promise<JobEnded> {
-  const left = new Set(entries);
   const ended = new Map<EntryToRun, EntryEnded>();
-  /** Those that came to the queue. */
-  const came = new Set<EntryToRun>();
+  for (const entry of entries) {
+    if (entry.given === undefined) continue;
+    ended.set(entry, { ...entry.given, code: 0 });
+    entry.gave(entry.given);
+  }
+  const left = new Set(entries.filter((entry) => !ended.has(entry)));
+  /** Those that came to the queue, now or before. */
+  const came = new Set<EntryToRun>(ended.keys());
   /** Those that run or wait, and how fail-fast cancels each. */
   const live = new Map<EntryToRun, { going: Promise<void>; cut(): void }>();
   let failedFirst: EntryToRun | undefined;
@@ -1266,12 +1440,17 @@ async function runEntries(
           }
           if (cut && how.result !== "success") return;
           ended.set(entry, how);
-          if (how.result === "cancelled" || (how.result === "success" && how.code === 0)) return;
+          if (how.result === "cancelled") return;
+          if (how.result === "success" && how.code === 0) {
+            entry.gave({ result: "success", outputs: how.outputs });
+            return;
+          }
           // The job's failure, not Towerline's: an entry that never ran fails the job all the same.
           if (how.unrun === undefined && entry.lenient()) {
             run.say(`${entry.name} failed; the job goes on (continue-on-error)`);
             if (id !== undefined) run.allowed(id);
             ended.set(entry, { ...how, result: "success", code: 0 });
+            entry.gave({ result: "success", outputs: how.outputs });
             return;
           }
           if (!failFast || failedFirst !== undefined) return;
@@ -1302,7 +1481,11 @@ async function runEntries(
     for (const { name } of left) run.say(`${name}: not run (fail-fast: ${failedFirst.name} failed)`);
   }
   const all = entries.flatMap((entry) => ended.get(entry) ?? []);
-  const outputs: Record<string, string> = Object.assign({}, ...all.map((how) => how.outputs));
+  // Each entry says every output of the job, an empty one for what it didn't set: that replaces none, as on GitHub.
+  const outputs: Record<string, string> = {};
+  for (const how of all)
+    for (const [name, text] of Object.entries(how.outputs))
+      if (text !== "" || outputs[name] === undefined) outputs[name] = text;
   // One that failed says how the job ended, before one canceled.
   const bad = all.filter((how) => how.result !== "success" || how.code !== 0);
   const worst = bad.find((how) => how.result !== "cancelled") ?? bad[0];
@@ -1405,6 +1588,11 @@ async function runEntry(
     job.key,
     {
       name: `${job.key}${entryName(entry)}`,
+      again: {
+        job: job.key,
+        ...(entryName(entry) === "" ? {} : { entry: `${job.key}${entryName(entry)}` }),
+        ...once(run.options),
+      },
       ...(container === undefined
         ? { command: [...run.sys.self, "steps", specFile] }
         : contained(container, request.spec, routing, file, run)),
@@ -1429,6 +1617,16 @@ async function runEntry(
     code: code === 0 ? 1 : code,
     unrun: true,
     ...its,
+  };
+}
+
+/** What a run says of its jobs this once, over their settings: kept, for when one is run again. */
+function once({ on, container, weight, locks }: Options): Omit<Again, "job" | "entry" | "folder"> {
+  return {
+    ...(on === undefined ? {} : { on }),
+    ...(container === undefined ? {} : { container }),
+    ...(weight === undefined ? {} : { weight }),
+    ...(locks === undefined ? {} : { locks }),
   };
 }
 

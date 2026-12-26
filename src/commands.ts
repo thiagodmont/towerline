@@ -167,6 +167,9 @@ async function logs({ args, io, client }: Call, given: Job): Promise<number> {
     if (!follow || FINAL.has(job.state)) {
       const rest = decoder.decode();
       if (rest !== "") io.out(rest);
+      if (job.state === "failed" && job.again !== undefined && !job.dirty) {
+        io.err(`towerline logs: it failed: \`towerline rerun ${job.id}\` runs it again\n`);
+      }
       return EXIT.ok;
     }
     job = await again(job);
@@ -268,7 +271,7 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
  * The job `ref` names: its id, or the start of one id (the agent's jobs are asked). Or the exit code, said: an error
  * when there is none (or no agent), a usage mistake when the start names several.
  */
-async function findJob({ io, client }: Call, ref: string): Promise<Job | number> {
+export async function findJob({ io, client }: Pick<Call, "io" | "client">, ref: string): Promise<Job | number> {
   const probe = await client.probe();
   if (typeof probe === "string") {
     const why = probe === "absent" ? "no agent runs, so there is no job" : "the agent doesn't answer: can't look for";

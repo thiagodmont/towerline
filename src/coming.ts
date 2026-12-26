@@ -38,6 +38,14 @@ export interface RunToCome {
   left?: string[];
   /** The jobs of the queue whose failure doesn't fail it (`continue-on-error`), by id. */
   allowed?: string[];
+  /** What those of its jobs that passed, or were skipped by their `if:`, gave, by name: for a run that reuses it. */
+  results?: Record<string, Given>;
+}
+
+/** What a job that needn't run again gave: its result, and its outputs for the jobs that need it. */
+export interface Given {
+  result: "success" | "skipped";
+  outputs: Record<string, string>;
 }
 
 /** What of a run changes as it goes. */
@@ -45,6 +53,7 @@ export interface RunNow {
   jobs: JobToCome[];
   left?: string[];
   allowed?: string[];
+  results?: Record<string, Given>;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -101,13 +110,31 @@ export function parseRunToCome(body: unknown): RunToCome | string {
 
 /** What of a run is so now, as it says it, checked: or what is wrong with it. */
 export function parseRunNow(body: unknown): RunNow | string {
-  const { jobs: given, left, allowed } = Object(body) as Record<string, unknown>;
+  const { jobs: given, left, allowed, results } = Object(body) as Record<string, unknown>;
   const jobs = parseJobsToCome(given);
   if (typeof jobs === "string") return jobs;
   if (left !== undefined && !areTexts(left)) return "`left` is a list of jobs' names";
   if (allowed !== undefined && !areTexts(allowed)) return "`allowed` is a list of jobs' ids";
-  return { jobs, ...(left === undefined ? {} : { left }), ...(allowed === undefined ? {} : { allowed }) };
+  if (results !== undefined && !areGiven(results)) {
+    return "`results` is an object of `{result, outputs}` by job: `success` or `skipped`, and an object of strings";
+  }
+  return {
+    jobs,
+    ...(left === undefined ? {} : { left }),
+    ...(allowed === undefined ? {} : { allowed }),
+    ...(results === undefined ? {} : { results }),
+  };
 }
+
+const areGiven = (value: unknown): value is Record<string, Given> =>
+  isObject(value) &&
+  Object.values(value).every(
+    (one) =>
+      isObject(one) &&
+      (one.result === "success" || one.result === "skipped") &&
+      isObject(one.outputs) &&
+      Object.values(one.outputs).every((output) => typeof output === "string"),
+  );
 
 /** Where the runs of commits are kept (`Store`): what they had left, once they are over or the agent started again. */
 export interface RunsKept {
@@ -120,6 +147,7 @@ export interface RunsKept {
 export interface RunKept {
   left: string[];
   allowed: string[];
+  results: Record<string, Given>;
 }
 
 /** The runs connected now, as the agent keeps them: in memory, for as long as each is connected. */
@@ -134,12 +162,12 @@ export class Coming {
 
   /** A run connected: the id it says its changes by, and what lets go of it once its connection closes. */
   add(run: RunToCome): { id: string; remove: () => void } {
-    const { id = crypto.randomUUID(), project, commit, dirty, planned, left, allowed = [] } = run;
+    const { id = crypto.randomUUID(), project, commit, dirty, planned, left, allowed = [], results = {} } = run;
     const held = Symbol(id);
     // Only a commit's: jobs that ran changes of the working tree say nothing of the commit.
     const kept = commit !== undefined && dirty !== true && planned !== undefined && left !== undefined;
     // Kept first: were it to fail after, no connection would let go of the run.
-    if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed });
+    if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed, results });
     this.#runs.set(id, { run, held });
     const remove = () => {
       // It connected again since: the end of an older connection isn't the run's.
@@ -156,10 +184,10 @@ export class Coming {
     if (its === undefined) return false;
     const before = its.run;
     const run = { ...before, ...now };
-    const { left, allowed = [] } = run;
-    const same = Bun.deepEquals([left, allowed], [before.left, before.allowed ?? []]);
+    const { left, allowed = [], results = {} } = run;
+    const same = Bun.deepEquals([left, allowed, results], [before.left, before.allowed ?? [], before.results ?? {}]);
     // Kept first: one that isn't is said again, and is still a change then.
-    if (left !== undefined && !same) this.#kept?.runNow(id, { left, allowed });
+    if (left !== undefined && !same) this.#kept?.runNow(id, { left, allowed, results });
     its.run = run;
     return true;
   }
@@ -176,7 +204,7 @@ export class Coming {
   list(here: readonly string[]): RunToCome[] {
     return [...this.#runs.values()].flatMap(({ run }) => {
       if (run.jobs.length === 0) return [];
-      const { id: _i, dirty: _d, planned: _p, left: _l, allowed: _a, ...shown } = run;
+      const { id: _i, dirty: _d, planned: _p, left: _l, allowed: _a, results: _r, ...shown } = run;
       const jobs = run.jobs.map((job) => {
         const { targets } = targetsHere(job.targets, here);
         return targets.length === 0 ? job : { ...job, targets };

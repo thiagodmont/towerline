@@ -16,6 +16,7 @@ import type { Target } from "./model.ts";
 import { networkText } from "./network.ts";
 import { folder, ownFolder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
+import { rerun } from "./rerun.ts";
 import { roleOf, roleText } from "./role.ts";
 import { CLOUD_NAMES, cloudTargetNames, keysHere, LOCAL } from "./routing.ts";
 import { printable, run } from "./run.ts";
@@ -85,6 +86,9 @@ Usage:
                                                         how each did: exit code 0 when all passed, 1 when one
                                                         didn't, 3 when it can't be known (no job came, the time
                                                         ran out)
+  towerline rerun <job> [--on TARGET]                   run a job again for its commit, in the background
+  towerline rerun --failed [--commit C] [--on TARGET]   run the jobs of HEAD's commit (or C's) that didn't pass again,
+                                                        with the results of those that did
   towerline history [--project P] [--name N] [--state S[,S…]] [--since 7d] [-n 20] [--json]
                                                         the jobs that ended, newest first: how long they waited
                                                         and ran, against their usual time
@@ -162,6 +166,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   }
   if (first === "history" || first === "stats" || first === "signals") return report(first, args.slice(1), io, sys);
   if (first === "wait") return wait(args.slice(1), io, sys);
+  if (first === "rerun") return rerun(args.slice(1), io, sys);
   if (first === "dashboard") return dashboard(args.slice(1), io, sys);
   if (first === "machines") return machines(args.slice(1), io, sys);
   if (first === "join") return joinRouter(args.slice(1), io, sys);

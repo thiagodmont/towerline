@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import type { PullRequest } from "./codehost.ts";
-import type { RunKept } from "./coming.ts";
+import type { Given, RunKept } from "./coming.ts";
 import {
+  type Again,
   type EndState,
   type Job,
   type JobRequest,
@@ -133,6 +134,9 @@ const MIGRATIONS: readonly string[] = [
      at         integer not null,
      primary key (commit_sha, repo)
    );`,
+  // What running a job again needs (JSON: `Again`), and what each run's jobs that passed gave (JSON: `RunKept.results`).
+  `alter table jobs add column again text;
+   alter table runs add column results text not null default '{}';`,
 ];
 
 interface Row {
@@ -154,6 +158,7 @@ interface Row {
   remote: string | null;
   max_jobs: string | null;
   given: string | null;
+  again: string | null;
   command: string;
   weight: number;
   targets: string;
@@ -171,7 +176,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, given, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, given, again, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -196,6 +201,7 @@ function toJob(row: Row): Job {
     ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
     ...(row.max_jobs === null ? {} : { maxJobs: JSON.parse(row.max_jobs) as Record<string, number> }),
     ...(row.given === null ? {} : { given: row.given }),
+    ...(row.again === null ? {} : { again: JSON.parse(row.again) as Again }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -229,6 +235,7 @@ export interface KeptRun {
   planned: string[];
   left: string[];
   allowed: string[];
+  results: Record<string, Given>;
   beganAt: number;
   endedAt: number | null;
 }
@@ -282,10 +289,10 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, locks_on, steps, max_jobs, given, command, weight, targets, state,
+                           locks, locks_on, steps, max_jobs, given, again, command, weight, targets, state,
                            created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $locks_on, $steps, $max_jobs, $given, $command, $weight, $targets, 'queued', $now)`,
+                 $locks, $locks_on, $steps, $max_jobs, $given, $again, $command, $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -308,6 +315,7 @@ export class Store {
             ? null
             : JSON.stringify(request.maxJobs),
         given: request.given ?? null,
+        again: request.again === undefined ? null : JSON.stringify(request.again),
         command: JSON.stringify(request.command),
         weight: request.weight,
         targets: JSON.stringify(request.targets),
@@ -466,7 +474,7 @@ export class Store {
   runsOf(commit: string): KeptRun[] {
     const rows = this.#db
       .query(
-        "select id, project, planned, unsettled, allowed, began_at, ended_at from runs where commit_sha = $commit order by seq",
+        "select id, project, planned, unsettled, allowed, results, began_at, ended_at from runs where commit_sha = $commit order by seq",
       )
       .all({ commit }) as {
       id: string;
@@ -474,6 +482,7 @@ export class Store {
       planned: string;
       unsettled: string;
       allowed: string;
+      results: string;
       began_at: number;
       ended_at: number | null;
     }[];
@@ -483,6 +492,7 @@ export class Store {
       planned: JSON.parse(row.planned) as string[],
       left: JSON.parse(row.unsettled) as string[],
       allowed: JSON.parse(row.allowed) as string[],
+      results: JSON.parse(row.results) as Record<string, Given>,
       beganAt: row.began_at,
       endedAt: row.ended_at,
     }));
@@ -492,9 +502,10 @@ export class Store {
   runBegan(run: { id: string; project: string; commit: string; planned: string[] } & RunKept): void {
     this.#db
       .query(
-        `insert into runs (id, project, commit_sha, planned, unsettled, allowed, began_at)
-         values ($id, $project, $commit, $planned, $left, $allowed, $now)
-         on conflict (id) do update set unsettled = excluded.unsettled, allowed = excluded.allowed, ended_at = null`,
+        `insert into runs (id, project, commit_sha, planned, unsettled, allowed, results, began_at)
+         values ($id, $project, $commit, $planned, $left, $allowed, $results, $now)
+         on conflict (id) do update set unsettled = excluded.unsettled, allowed = excluded.allowed,
+                                        results = excluded.results, ended_at = null`,
       )
       .run({
         id: run.id,
@@ -503,6 +514,7 @@ export class Store {
         planned: JSON.stringify(run.planned),
         left: JSON.stringify(run.left),
         allowed: JSON.stringify(run.allowed),
+        results: JSON.stringify(run.results),
         now: this.#clock.now(),
       });
   }
@@ -523,10 +535,13 @@ export class Store {
   }
 
   /** Keeps how a run is now. */
-  runNow(id: string, { left, allowed }: RunKept): void {
-    this.#db
-      .query("update runs set unsettled = $left, allowed = $allowed where id = $id")
-      .run({ id, left: JSON.stringify(left), allowed: JSON.stringify(allowed) });
+  runNow(id: string, { left, allowed, results }: RunKept): void {
+    this.#db.query("update runs set unsettled = $left, allowed = $allowed, results = $results where id = $id").run({
+      id,
+      left: JSON.stringify(left),
+      allowed: JSON.stringify(allowed),
+      results: JSON.stringify(results),
+    });
   }
 
   /** A run is over: what it has left never ran. */

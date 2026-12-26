@@ -24,9 +24,11 @@ instead of slowing each other down.
 - `towerline ls` shows what runs and waits; `towerline logs <job>` shows what a run printed.
 - After a push, `towerline wait` waits for the commit's checks: exit code 0 when all passed, 1 when
   one didn't (it names the command that shows the log), 3 when it can't tell.
+- `towerline rerun --failed` runs the commit's failed checks again. Only for a failure that isn't
+  the change's: read the log first.
 ```
 
-`towerline wait` is there since 0.30.0. Leave its line out with an older version.
+`towerline wait` and `towerline rerun` are there since 0.30.0. Leave their lines out with an older version.
 
 `towerline run --` runs the command in the same folder, with the same environment, input and output, and exits with the command's code, so an agent reads the result as it would without Towerline. A run that gets its slot at once prints nothing of its own; one that waits says, on stderr, who it waits behind.
 
@@ -101,7 +103,13 @@ With a push-first pre-push hook, an agent's `git push` returns at once. Its chec
 git push && towerline wait --timeout 30m
 ```
 
-It prints each check as it ends and exits 0 when all passed, 1 when one didn't, and 3 when it can't be known, such as when no check came. An agent should treat 3 as "not checked", never as passed. See [wait](/docs/reference/cli#wait).
+When one failed for a reason that has nothing to do with the change, run it again for the same commit, with its status on the pull request:
+
+```sh
+towerline rerun --failed && towerline wait --timeout 30m
+```
+
+`towerline wait` prints each check as it ends and exits 0 when all passed, 1 when one didn't, and 3 when it can't be known, such as when no check came. An agent should treat 3 as "not checked", never as passed. See [wait](/docs/reference/cli#wait) and [rerun](/docs/reference/cli#rerun).
 
 A push from a worktree runs the hook in that worktree, so give the hook's `towerline run` a `--project` too (`--project web`), for its runs to share one history.
 

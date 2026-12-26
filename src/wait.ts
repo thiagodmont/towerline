@@ -58,7 +58,7 @@ export interface CommitNow {
 }
 
 /** Whether a run's jobs have this one: by its name, or an entry of its matrix by the job's (`ci/test (1)`). */
-const plans = (planned: readonly string[], name: string) =>
+export const plans = (planned: readonly string[], name: string) =>
   planned.some((job) => name === job || name.startsWith(`${job} (`));
 
 /** What there is of a commit, from what the agent has of it. */
@@ -92,7 +92,7 @@ export function commitNow({ jobs, runs, fetching }: CommitHere): CommitNow {
 }
 
 /** Whether a job that ended doesn't count against its commit. */
-const fine = (job: Job, allowed: ReadonlySet<string>) =>
+export const fine = (job: Job, allowed: ReadonlySet<string>) =>
   job.state === "passed" || (job.state === "failed" && allowed.has(job.id));
 
 /** A job that ended, in words: how, where, and for one that didn't pass what shows its log. */
@@ -165,7 +165,7 @@ function parse(args: readonly string[]): Options | string {
 }
 
 /** The full id of the commit asked for, or why there is none. */
-async function commitOf(asked: string | undefined, sys: System): Promise<{ commit: string } | { why: string }> {
+export async function commitOf(asked: string | undefined, sys: System): Promise<{ commit: string } | { why: string }> {
   const { code, out } = await gitWith(sys.env)(
     ["rev-parse", "--verify", "--quiet", "--end-of-options", `${asked ?? "HEAD"}^{commit}`],
     sys.cwd,
@@ -214,6 +214,10 @@ export async function wait(
       for (const job of now.neverRan)
         io.out(`${"never ran".padEnd(8)} ${title(job)}  its run ended before it ran this commit\n`);
       io.out(`${sumLine(commit, now)}\n`);
+      if (view.result === "failed") {
+        const its = options.commit === undefined ? "" : ` --commit ${commit}`;
+        say(`\`towerline rerun --failed${its}\` runs those that didn't pass again`);
+      }
     }
     return { passed: EXIT.ok, failed: EXIT.error, unknown: EXIT.unknown }[view.result];
   };

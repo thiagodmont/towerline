@@ -9,8 +9,8 @@ This page lists every `towerline` command, its flags and their defaults. `towerl
 
 - **stdout and stderr.** Results go to stdout; messages, warnings and errors go to stderr. A script can read stdout and leave the rest to the terminal.
 - **`--json`.** Commands that take it print one JSON object on stdout, with a `schema` number. See [JSON output](/docs/reference/json-output).
-- **The agent.** `run`, `wait`, `history`, `stats`, `signals` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs`, `files` and `cancel` need an agent that runs, and exit 1 without one.
-- **Naming a job.** `status`, `logs`, `files` and `cancel` take a job's id, or the start of it when only one id starts so. A start that matches several ids exits 2 and says how many: give more of it.
+- **The agent.** `run`, `wait`, `history`, `stats`, `signals` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs`, `files`, `cancel` and `rerun` need an agent that runs, and exit 1 without one.
+- **Naming a job.** `status`, `logs`, `files`, `cancel` and `rerun` take a job's id, or the start of it when only one id starts so. A start that matches several ids exits 2 and says how many: give more of it.
 
 ```sh
 towerline status jmxm8f    # the one job whose id starts with jmxm8f
@@ -63,7 +63,9 @@ Everything after `--` is the command, word for word. Give exactly one of `-- <co
 | `--branch B` | The branch it runs for (`refs/heads/` is dropped). | The current branch; none on a detached head |
 | `--repo URL` | The repository it runs for. | The URL of the branch's remote, else `origin`'s |
 | `--pr N\|URL` | The pull request it runs for: a number (`12`, `#12`) or its page's URL. | Found by the agent |
-| `--job W/J` | Run a job of `.towerline/workflows` (`<workflow>/<job>`), after the jobs it needs, or a one-command job of towerline.yml (`run:`). Each matrix entry waits for a slot. Since 0.8.0. | None |
+| `--job W/J` | Run a job of `.towerline/workflows` (`<workflow>/<job>`), after the jobs it needs, or a one-command job of towerline.yml (`run:`). Each matrix entry waits for a slot. Repeat it for several jobs, run as one (since 0.30.0). Since 0.8.0. | None |
+| `--entry NAME` | Of the matrix of a `--job`, run this entry only, by its name in `towerline ls` (`"ci/test (1)"`). Repeat it for several. Since 0.30.0. | Every entry |
+| `--reuse` | Don't run again the jobs it needs that passed for this commit: use their results and outputs. With `--detach`. Since 0.30.0. | Off |
 | `--set NAME` | Run the jobs of a set in towerline.yml, at the same time where there is room (without `--detach`, those that may run here take turns). All of them run; it exits with the code of the first in the set's order that failed. Since 0.8.0; one after the other before 0.16.0. | None |
 | `--on TARGET` | Run the job (and those it needs) on this target, this once, over what towerline.yml says. `--on here` is this machine only. For `--job` and `--set`. Since 0.8.0. | The job's `targets` |
 | `--container IMAGE` | Run the job (and those it needs) in [a container](/docs/guides/containers) of this image, this once. The job's other `container` settings still apply. For `--job` and `--set`. Since 0.25.0. | The job's `container`, else none |
@@ -238,6 +240,35 @@ never ran web › ci/e2e  its run ended before it ran this commit
 - A job run on a working tree with changes isn't the commit's, and doesn't count.
 - When the commit's jobs are on this machine's [router](/docs/targets/machine), it exits 3 and says to run it there.
 - It asks this machine's agent, not GitHub: jobs that GitHub Actions started by itself aren't among them.
+
+## rerun
+
+Runs a job again for the same commit, in the background: the same job, branch, repository and pull request, with its status on the commit when it had one. Since 0.30.0.
+
+```sh
+towerline rerun <job> [--on TARGET]
+towerline rerun --failed [--commit C] [--on TARGET]
+```
+
+| Flag | What it does | Default |
+| ---- | ------------ | ------- |
+| `--failed` | Run again every job of a commit that didn't pass, and those that never ran because of it. A project's jobs are one run; each background command is a run of its own. | A job's id |
+| `--commit C` | With `--failed`, the commit whose jobs to run again. | `HEAD` |
+| `--on TARGET` | Run on this target, this once. | Where the job was sent with `--on`, else its `targets`. Jobs that were sent to different targets go to their `targets` |
+
+```sh
+towerline rerun jmxm8f       # one job, from any folder
+towerline rerun --failed && towerline wait
+```
+
+It prints the id of each run's first job, one per line, as `towerline run --detach` does.
+
+- The jobs it needs that passed for the commit aren't run again: their results and outputs are used. Those that didn't pass are.
+- One entry of a matrix runs alone. A job that needs the matrix gets what the entries that passed gave too. An entry whose outputs weren't kept (more than 64 KB) runs again with it.
+- `--failed` runs what it can, and says which jobs it can't run again. It exits 0 when each run it tried started, or when no job failed, and 1 when no job could be run again. When a run couldn't start, it exits with that run's code, as `towerline run --detach` does (`127` when the command isn't there).
+- The settings and workflows are the commit's own. A background command gets the environment of the terminal you type this in.
+- It is refused, saying what to type instead, for a job that runs or waits still, a command you ran in a terminal, a job that ran uncommitted changes, a commit that no repository known here has, and a job run by a Towerline before 0.30.0.
+- On a machine that pushes to a [router](/docs/targets/machine), run it on the router, which has the jobs.
 
 ## history
 
