@@ -1,0 +1,27 @@
+site/content/docs/reference/towerline-yml.mdx
+  s_4bc306d3b0ad37::t_7d011f16018436 121
+src/import.ts
+  s_4bc306d3b0ad37::t_2be360daae0cee 4-5,77
+src/jobs.ts
+  s_4bc306d3b0ad37::t_1d55ef22f67130 25,124,358
+src/pulls.ts
+  s_4bc306d3b0ad37::t_2e0690b34dbafb 5,8,65-97,201-219
+test/jobs.test.ts
+  s_4bc306d3b0ad37::t_8885af06314de0 243-258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ef6cab76d48a552a38fe92ca6e93c2a3c145d9f5",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
