@@ -18,11 +18,12 @@ import {
 } from "../src/dashboard.ts";
 import { type MachineView, viewOf } from "../src/machines.ts";
 import type { Job, JobState } from "../src/model.ts";
-import type { Joining } from "../src/network.ts";
+import type { Joining, PushedThere } from "../src/network.ts";
 import { ticks } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
+import type { PushedJob } from "../src/pushed.ts";
 import { LOG_GONE, lsView } from "../src/views.ts";
-import { history, historyAt, info, passed } from "./fixtures/jobs.ts";
+import { cloudInfo, coming, history, historyAt, info, lsAt, passed, pushed } from "./fixtures/jobs.ts";
 
 const KEY = "ab".repeat(32);
 const PORT = 4321;
@@ -166,14 +167,16 @@ describe("the dashboard's server", () => {
     expect((await serve(ask("/", { host: `localhost:${PORT}` }), source(), ACCESS, PORT)).status).toBe(200);
   });
 
-  it("only reads, but for its settings and machines", async () => {
+  it("only reads, but for its settings, its machines and a job run again", async () => {
     const res = await serve(ask("/api/runs", { method: "POST" }), source(), ACCESS, PORT);
     expect(res.status).toBe(405);
     expect(res.headers.get("allow")).toBe("GET");
-    // A change to the machines is never a page, nor a GET that a link could make.
-    for (const method of ["GET", "PUT"]) {
-      const change = await serve(ask("/api/machines/add", { method }), source(), ACCESS, PORT);
-      expect([change.status, change.headers.get("allow")]).toEqual([405, "POST"]);
+    // A change to the machines, or a job run again, is never a page, nor a GET that a link could make.
+    for (const path of ["/api/machines/add", "/api/runs/jmxm7f00000000000/again"]) {
+      for (const method of ["GET", "PUT"]) {
+        const change = await serve(ask(path, { method }), source(), ACCESS, PORT);
+        expect([change.status, change.headers.get("allow")]).toEqual([405, "POST"]);
+      }
     }
     const put = await serve(ask("/api/settings", { method: "PUT" }), source(), ACCESS, PORT);
     expect([put.status, put.headers.get("allow")]).toEqual([405, "GET, POST"]);
@@ -670,6 +673,293 @@ describe("the dashboard's server", () => {
     const page = await (await serve(ask(`/api/runs/${queued.id}`), withUsual, ACCESS, PORT)).text();
     expect(page).toContain("<dt>Usual time</dt><dd>1 min 0 s</dd>");
     expect(page).toMatch(/waits for a slot on Local, starts in about \d+ /);
+  });
+});
+
+describe("a job run again from its page", () => {
+  const FAILED = "jmxm7f00000000000";
+  const failed = history.find((job) => job.id === FAILED) as Job;
+  /** The dashboard of these jobs, and the ids it had run again: each is then in the queue, as `then` says. */
+  const dashboard = (jobs: readonly Job[] = history, then: (id: string) => Job[] = () => []) => {
+    const asked: string[] = [];
+    let now = jobs;
+    const of = (): DashboardSource => ({
+      ...source(now),
+      again: async (id) => {
+        asked.push(id);
+        now = [...now, ...then(id)];
+      },
+    });
+    // The queue is asked as it is at each request, as an agent's.
+    const its: DashboardSource = {
+      ...of(),
+      ls: (at) => of().ls(at),
+      queue: { ...source().queue, get: (id) => of().queue.get(id), history: (since) => of().queue.history(since) },
+    };
+    const page = async (id: string) => (await serve(ask(`/api/runs/${id}`), its, ACCESS, PORT)).text();
+    const click = async (id: string, init: Parameters<typeof ask>[1] = {}) => {
+      const headers = { origin: `http://127.0.0.1:${PORT}` };
+      const res = await serve(ask(`/api/runs/${id}/again`, { method: "POST", headers, ...init }), its, ACCESS, PORT);
+      return [res.status, await res.text()] as const;
+    };
+    return { asked, page, click, its };
+  };
+
+  it("is, for the same commit, and its page then says how the new run goes", async () => {
+    const { endedAt: _, exitCode: _e, ...ran } = failed;
+    const anew: Job = {
+      ...ran,
+      ...{ id: "jagain", state: "queued", target: null, startedAt: null, endedAt: null, exitCode: null },
+      createdAt: historyAt - 5_000,
+    };
+    const { asked, page, click } = dashboard(history, () => [anew]);
+    expect(await page(FAILED)).toContain('<button type="button" data-again>Run again on Local</button>');
+    const [status, after] = await click(FAILED);
+    expect([status, asked]).toEqual([200, [FAILED]]);
+    expect(after).toContain('It runs again: <a class="job" href="#/runs/jagain">jagain</a>, 3rd in line for Local.');
+    expect(after).not.toContain("data-again");
+    expect(await page(FAILED)).toContain("It runs again: ");
+    // One that passed has nothing to press.
+    expect(await page("jmxm7a200000000000")).not.toContain('class="again"');
+  });
+
+  it("says how its newer run went, or that one is to come: of the same job, commit and repository", async () => {
+    const newer = { ...failed, id: "jnewer", state: "passed" as const, exitCode: 0, createdAt: failed.createdAt + 1 };
+    const again = async (jobs: Job[]) =>
+      /<div class="again">(.*?)<\/div>/.exec(await dashboard(jobs).page(FAILED))?.[1];
+    const link = '<a class="job" href="#/runs/jnewer">jnewer</a>';
+    expect(await again([failed, newer])).toBe(`<p tabindex="-1">It ran again: ${link}, passed 2 h ago.</p>`);
+    const running = {
+      ...newer,
+      state: "running" as const,
+      startedAt: historyAt - 9_000,
+      endedAt: null,
+      target: "local",
+    };
+    expect(await again([failed, running])).toBe(
+      `<p tabindex="-1">It runs again: ${link}, running on this machine for 9 s.</p>`,
+    );
+    const tiny = {
+      ...running,
+      state: "queued" as const,
+      target: null,
+      startedAt: null,
+      weight: 0,
+      createdAt: historyAt,
+    };
+    expect(await again([failed, tiny])).toBe(`<p tabindex="-1">It runs again: ${link}, waiting for 0 s.</p>`);
+    for (const other of [{ commit: "other" }, { name: "unit" }, { project: "api" }, { repo: "https://x.test/a.git" }]) {
+      expect(await again([failed, { ...newer, ...other }])).toContain("data-again");
+    }
+    // Nor is it run again by a run of a working tree with changes at its commit.
+    expect(await again([failed, { ...newer, dirty: true }])).toContain("data-again");
+    // The run it was in is still to queue it again.
+    const its = { ...dashboard([failed]).its };
+    const run = { project: "web", commit: failed.commit as string, jobs: [] };
+    const toCome = (after: { name: string; jobs: string[] }[]) => ({
+      ...its,
+      ls: (now: number) =>
+        lsView(info, [], { coming: [{ ...run, jobs: [{ name: "e2e", targets: ["local"], after }] }] }, now),
+    });
+    const said = async (of: DashboardSource) => (await serve(ask(`/api/runs/${FAILED}`), of, ACCESS, PORT)).text();
+    expect(await said(toCome([{ name: "build", jobs: [] }]))).toContain(
+      '<p tabindex="-1">It is to run again, after build.</p>',
+    );
+    expect(await said(toCome([]))).toContain('<p tabindex="-1">It is to run again.</p>');
+    // The newest of all, though it ran again before and failed then too.
+    const twice = { ...toCome([]), queue: dashboard([failed, { ...newer, state: "failed", exitCode: 1 }]).its.queue };
+    expect(await said(twice)).toContain('<p tabindex="-1">It is to run again.</p>');
+  });
+
+  it("says that an entry of a matrix is to come, which its run says by the job's name, when it is one of its", async () => {
+    const entry = { ...failed, id: "jentry", name: "e2e (2)" };
+    const { its } = dashboard([entry]);
+    const run = { project: "web", commit: failed.commit as string };
+    const jobs = [{ name: "e2e", targets: ["local"], after: [{ name: "build", jobs: [] }] }];
+    const said = async (left: string[] | undefined, going = true) => {
+      const runs = [{ ...run, id: "r", planned: left ?? [], left: left ?? [], allowed: [], beganAt: historyAt, going }];
+      const of: DashboardSource = {
+        ...its,
+        ls: (now) => lsView(info, [], { coming: [{ ...run, jobs }] }, now),
+        ...(left === undefined ? {} : { commit: () => ({ runs }) }),
+      };
+      return (await serve(ask("/api/runs/jentry"), of, ACCESS, PORT)).text();
+    };
+    for (const left of [["e2e"], ["build", "e2e (2)"]]) expect(await said(left)).toContain("It is to run again, after");
+    // Another entry alone, a run that is over, or no word of the runs.
+    expect(await said(["e2e (1)"])).toContain("data-again");
+    expect(await said(["e2e (2)"], false)).toContain("data-again");
+    expect(await said(undefined)).toContain("data-again");
+  });
+
+  it("isn't without the key, nor from another site's page, nor by one that says no origin", async () => {
+    const { asked, click } = dashboard();
+    expect((await click(FAILED, { key: null }))[0]).toBe(401);
+    expect((await click(FAILED, { key: "cd".repeat(32) }))[0]).toBe(401);
+    for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"]) {
+      expect((await click(FAILED, { headers: { origin } }))[0]).toBe(403);
+    }
+    expect((await click(FAILED, { headers: {} }))[0]).toBe(403);
+    expect((await click(FAILED, { host: "evil.example" }))[0]).toBe(403);
+    expect(asked).toEqual([]);
+  });
+
+  it("isn't when it can't be, and says why", async () => {
+    const own = { ...failed, id: "jown", again: { folder: "" } };
+    const { asked, click, page, its } = dashboard([...history, own]);
+    expect(await click("jnothere")).toEqual([404, "no such run"]);
+    expect(await click("j%E0%A4%A")).toEqual([404, "no such run"]);
+    expect((await click("jmxm7a200000000000"))[0]).toBe(409);
+    expect((await click("jmxm8fcg7613925b0"))[0]).toBe(409);
+    const [status, why] = await click("jown");
+    expect([status, why]).toEqual([409, expect.stringContaining("In a terminal: `towerline rerun jown`")]);
+    // The page says so before it is asked, with a button that can't be pressed.
+    expect(await page("jown")).toContain('<button type="button" disabled>Run again</button>');
+    expect(await page("jown")).toContain("In a terminal: <code>towerline rerun jown</code>.");
+    expect(asked).toEqual([]);
+    const refuses = { ...its, again: () => Promise.reject(new Error("its folder is gone")) };
+    const request = () =>
+      ask(`/api/runs/${FAILED}/again`, { method: "POST", headers: { origin: `http://127.0.0.1:${PORT}` } });
+    const res = await serve(request(), refuses, ACCESS, PORT);
+    expect([res.status, await res.text()]).toEqual([409, "its folder is gone"]);
+    // A dashboard that runs nothing offers nothing.
+    expect((await serve(request(), source(), ACCESS, PORT)).status).toBe(404);
+    expect(await (await serve(ask(`/api/runs/${FAILED}`), source(), ACCESS, PORT)).text()).not.toContain(
+      'class="again"',
+    );
+  });
+});
+
+describe("the jobs to come, and those pushed from here", () => {
+  /** A dashboard of nothing else, as it is when the samples were taken. */
+  const its = (more: Partial<DashboardSource> = {}): DashboardSource => ({
+    ...source([]),
+    now: () => lsAt,
+    ls: (now) => lsView(info, [], { coming }, now),
+    ...more,
+  });
+  const at = async (path: string, of = its()) => (await serve(ask(path), of, ACCESS, PORT)).text();
+  const there = (said: PushedThere | undefined) => its({ pushed: async () => said });
+
+  it("are on the runs page, filtered as the rest", async () => {
+    const all = await at("/api/runs", there(pushed));
+    expect(all).toContain('<span class="job">web › ci/browser</span>');
+    expect(all).toContain("to come, after e2e, unit");
+    expect(all).toContain("Pushed from here <span>on the router studio</span>");
+    for (const name of ["ci/check", "ci/browser", "ci/lint", "ci/types"]) expect(all).toContain(`">web › ${name}</a>`);
+    expect(all).toContain('<span class="job">api › pre-push</span> <code class="quiet">0a1b2c3</code>');
+    // A job to come has the branch and pull request of its push.
+    expect(all).toMatch(/web › ci\/passed<\/span> <span class="sub made">.*?tow-12-login.*?#14/);
+    const api = await at("/api/runs?project=api", there(pushed));
+    expect(api).toContain("api › pre-push");
+    expect(api).not.toContain("ci/check");
+    expect(api).not.toContain("to come");
+    const pull = await at("/api/runs?pr=14", there(pushed));
+    expect(pull).toContain('">web › ci/check</a>');
+    expect(pull).toContain('<span class="job">web › ci/passed</span>');
+    expect(pull).not.toContain("api › pre-push");
+    // A name that only they have is one to choose, and is found whole: not another that has it in it.
+    const [job] = (pushed as { jobs: PushedJob[] }).jobs as [PushedJob];
+    const long = { ...job, id: "jlong", name: "ci/check-more", branch: "tow-12-login-2" };
+    const two = there({ router: "studio", waiting: [], jobs: [job, long], toCome: [] });
+    expect(await at("/api/runs", two)).toContain('<option value="tow-12-login">');
+    for (const query of ["branch=tow-12-login", "name=ci/check"]) {
+      const found = await at(`/api/runs?${query}`, two);
+      expect(found).toContain("#/pushed/jmxm80a0000000000");
+      expect(found).not.toContain("#/pushed/jlong");
+    }
+    // Nothing that matches, nothing pushed, or a machine that may not push: no such part.
+    for (const [path, of] of [
+      ["/api/runs?project=old", there(pushed)],
+      ["/api/runs", there({ router: "studio", waiting: [], jobs: [], toCome: [] })],
+      ["/api/runs", there(undefined)],
+      ["/api/runs", its()],
+    ] as const) {
+      expect(await at(path, of)).not.toContain("Pushed from here");
+    }
+    const away = await at("/api/runs?project=old", there({ router: "studio", why: "it's away" }));
+    expect(away).toContain("The router can't be asked now: it&#39;s away. Its jobs go on there.");
+  });
+
+  it("have a page and a log each, as their router says them", async () => {
+    const [job] = (pushed as { jobs: object[] }).jobs;
+    const asked: unknown[] = [];
+    const answers = (res: () => Response) =>
+      its({
+        ofPushed: async (...args) => {
+          asked.push(args);
+          return res();
+        },
+      });
+    const page = await at(
+      "/api/pushed/jmxm80a0000000000",
+      answers(() => Response.json({ router: "studio", job })),
+    );
+    expect(page).toContain("Pushed from here, on the router studio");
+    expect(page).toContain('data-title="running: web › ci/check"');
+    expect(page).toContain("https://github.com/acme/web/pull/14");
+    expect(page).not.toContain("data-again");
+    const log = (
+      from = "",
+      of = answers(() => new Response("ok\n", { headers: { "x-log-next": "3", "x-other": "1" } })),
+    ) => serve(ask(`/api/pushed/jmxm80a0000000000/log${from}`), of, ACCESS, PORT);
+    const part = await log();
+    expect([await part.text(), part.headers.get("x-log-next"), part.headers.get("x-other")]).toEqual([
+      "ok\n",
+      "3",
+      null,
+    ]);
+    expect(part.headers.get("content-security-policy")).not.toBeNull();
+    await log("?from=3");
+    const id = "jmxm80a0000000000";
+    expect(asked).toEqual([
+      [id, undefined, "0"],
+      [id, "log", "0"],
+      [id, "log", "3"],
+    ]);
+    // One that a provider has: where, as the router says, with a link on its page.
+    const url = "https://github.com/acme/web/actions/runs/7/job/9";
+    const elsewhere = its({
+      ofPushed: async (_, what) =>
+        what === "log"
+          ? Response.json({ error: "no log" }, { status: 404 })
+          : Response.json({ router: "studio", job: { ...job, log: url } }),
+    });
+    expect(await (await log("", elsewhere)).text()).toBe(`its log is ${url}`);
+    expect(await at("/api/pushed/j1", elsewhere)).toContain(
+      `<dt>Log</dt><dd><a href="${url}" rel="noreferrer">Open it on GitHub</a></dd>`,
+    );
+    // Gone, or not to be asked for now.
+    const gone = answers(() => Response.json({ error: "no such job" }, { status: 404 }));
+    const away = answers(() => Response.json({ router: "studio", error: "it's away" }, { status: 502 }));
+    for (const of of [gone, its()]) {
+      expect(await at("/api/pushed/j1", of)).toContain("Nothing called <code>j1</code> was pushed from here");
+      expect((await log("", of)).status).toBe(404);
+    }
+    expect(await at("/api/pushed/j1", away)).toContain("The router studio can&#39;t be asked now: it&#39;s away.");
+    const none = await log("", away);
+    expect([none.status, await none.text()]).toEqual([502, "its log can't be asked for now: it's away"]);
+    // An id is one: nothing of another path is asked of the router; and neither is served without the key.
+    const before = asked.length;
+    for (const path of ["/api/pushed/..%2fjobs", "/api/pushed/j1/cancel", "/api/pushed/"]) {
+      expect((await serve(ask(path), gone, ACCESS, PORT)).status).toBe(404);
+    }
+    for (const path of ["/api/pushed/j1", "/api/pushed/j1/log"]) {
+      expect((await serve(ask(path, { key: null }), gone, ACCESS, PORT)).status).toBe(401);
+    }
+    expect(asked).toHaveLength(before);
+  });
+});
+
+describe("the runs that a filter leaves out", () => {
+  it("still take the room of their target", async () => {
+    const [running] = history.filter((job) => job.state === "running") as [Job];
+    const there: Job = { ...running, id: "japi", project: "api", target: "instabox", targets: ["instabox"] };
+    const of: DashboardSource = { ...source([there]), ls: (now) => lsView(cloudInfo, [there], { coming }, now) };
+    const page = await (await serve(ask("/api/runs?project=web"), of, ACCESS, PORT)).text();
+    expect(page).toContain("<h3>Instabox<span>1 of 1 in use</span></h3>");
+    expect(page).toContain("web › ci/browser");
+    expect(page).not.toContain("#/runs/japi");
   });
 });
 

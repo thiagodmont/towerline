@@ -109,6 +109,11 @@ towerline rerun --failed             # the jobs of HEAD's commit that didn't pas
   terminal (its folder and environment aren't kept); one that ran a working tree's changes; one of a Towerline from before
   this; a commit no known repository has. A job a router gave this machine is run again there.
 - A background command gets the environment of the terminal `rerun` is typed in, not the one it had: that isn't kept.
+- **By a click, in the menu bar and on the dashboard** (TOW-89): for a job that failed, was canceled or was lost, `towerline
+  rerun <job>` itself, so that it does and refuses the same in the same words. It names every target the job may run on and
+  adds no `--on`: the job goes where it would have before, as its commit's settings say, or the `--on` it was run with. A
+  background command has no such button, as neither place has a terminal's environment: the dashboard says the command to
+  type. Nor has a job that a newer one replaced.
 
 Not chosen: `--reuse` in the foreground, as the working tree isn't the commit whose jobs passed.
 

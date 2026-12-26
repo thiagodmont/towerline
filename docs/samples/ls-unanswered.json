@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "agent": null,
+  "running": 0,
+  "queued": 0,
+  "targets": [],
+  "recent": [],
+  "towerline": {
+    "version": "0.1.0"
+  },
+  "unanswered": true
+}

@@ -14,6 +14,12 @@ struct LsView: Decodable {
   let targets: [Target]
   /// The jobs that ended lately, newest first; nil from a Towerline before they were said.
   let recent: [Recent]?
+  /// True when an agent is there that doesn't answer: what runs and waits isn't known then (since 0.29.0).
+  let unanswered: Bool?
+  /// The folders the agent can't open, whose projects' branches wait (since 0.29.0).
+  let folders: [Folder]?
+  /// What was pushed from this machine, which its router runs: only on one that may push to it (since 0.30.0).
+  let pushed: Pushed?
 
   struct Agent: Decodable {
     let pid: Int
@@ -26,6 +32,74 @@ struct LsView: Decodable {
     let used: Int
     let running: [Job]
     let queued: [Job]
+    /// The jobs that runs are still to queue, for this target first (nil from a Towerline before 0.26.0).
+    let toCome: [ToCome]?
+  }
+
+  /// A job to come: it holds nothing, has no log, and may still be skipped.
+  struct ToCome: Decodable {
+    let project: String
+    let name: String
+    /// The jobs it waits for.
+    let after: [Named]
+    struct Named: Decodable { let name: String }
+  }
+
+  struct Folder: Decodable {
+    let projects: [String]
+    /// Why the system refused it; nil while it doesn't answer at all.
+    let refused: String?
+  }
+
+  struct Pushed: Decodable {
+    let router: String
+    /// Why the router can't be asked now: the lists are empty then.
+    let why: String?
+    let waiting: [Push]
+    let jobs: [Job]
+    let toCome: [ToCome]
+
+    /// A push whose jobs aren't queued yet: its commit isn't on its remote so far.
+    struct Push: Decodable {
+      let project: String
+      let what: String
+      let commit: String
+      let at: Double
+    }
+
+    struct ToCome: Decodable {
+      let project: String
+      let name: String
+      let after: [String]
+    }
+
+    struct Job: Decodable {
+      let id: String
+      let project: String
+      let name: String
+      let branch: String?
+      let pr: PullRequest?
+      let state: String
+      let target: String?
+      let machine: String?
+      let createdAt: Double
+      let startedAt: Double?
+      let endedAt: Double?
+      let exitCode: Int?
+      let replacedBy: String?
+      let usualMs: Double?
+      let log: Log
+    }
+
+    /// Where its log is: an address, when a provider has it; else whether the router keeps it.
+    enum Log: Decodable {
+      case at(String)
+      case kept(Bool)
+      init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let kept = try? value.decode(Bool.self) { self = .kept(kept) } else { self = .at(try value.decode(String.self)) }
+      }
+    }
   }
 
   struct Job: Decodable {
@@ -69,6 +143,8 @@ struct LsView: Decodable {
     let endedAt: Double
     let ranMs: Double?
     let log: String?
+    /// The targets a click may run it on again; nil when none may (and from a Towerline before 0.31.0).
+    let again: [String]?
   }
 
   struct PullRequest: Decodable {
@@ -123,10 +199,12 @@ func answeredBy(_ data: Data) -> String? {
   return (try? JSONDecoder().decode(Said.self, from: data))?.towerline?.version
 }
 
-/// Where a job's log can be opened: a file, opened in a text editor, or an https page. Anything else isn't opened.
+/// Where a job's log can be opened: a file, opened in a text editor, an https page, or the router that keeps it, which
+/// `towerline logs` asks. Anything else isn't opened.
 enum LogPlace: Equatable {
   case file(String)
   case page(URL)
+  case router(id: String)
 }
 
 func logPlace(_ log: String?) -> LogPlace? {
@@ -142,6 +220,10 @@ enum Entry {
   case info(String)
   case job(JobRow)
   case separator
+  /// Copies a command, for a terminal: what the menu can't say itself.
+  case copy(String)
+  /// Opens the system's settings where a folder is allowed.
+  case settings
   /// Opens the dashboard in the browser (`towerline dashboard`): only while an agent runs, as the menu starts none.
   case dashboard
   case quit
@@ -153,13 +235,22 @@ struct JobRow {
   let detail: String
   let running: Bool
   let log: LogPlace?
-  /// A job that ended: its log only, nothing to cancel.
+  /// A job that ended: its log, and to run it again when it may; nothing to cancel.
   var ended = false
+  /// Where it may run again by a click, by name: "Instabox", "Local or GitHub".
+  var again: String? = nil
 }
 
-/// What is beside the icon: how many run, then how many wait ("2", "2·3"); nothing when nothing runs or waits.
+/// The page of the system's settings where a program is allowed a folder.
+let settingsTitle = "Open Privacy & Security › Files and Folders"
+let foldersSettings = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders"
+
+/// What is beside the icon: how many run, then how many wait ("2", "2·3"); nothing when nothing runs or waits. Not
+/// those to come, which hold no place, nor what the router runs. "?" when it isn't known.
 func iconText(_ shown: Shown) -> String? {
-  guard case .view(let view) = shown, view.running + view.queued > 0 else { return nil }
+  guard case .view(let view) = shown else { return nil }
+  if view.unanswered == true { return "?" }
+  guard view.running + view.queued > 0 else { return nil }
   return view.queued == 0 ? "\(view.running)" : "\(view.running)·\(view.queued)"
 }
 
@@ -168,30 +259,43 @@ func iconLabel(_ shown: Shown) -> String {
   switch shown {
   case .problem(let why): return "Towerline: \(why)"
   case .view(let view):
+    if view.unanswered == true { return "Towerline: the agent doesn't answer, jobs may be running" }
     if view.agent == nil { return "Towerline: no agent runs" }
     if view.running + view.queued == 0 { return "Towerline: nothing runs or waits" }
     return "Towerline: \(view.running) running, \(view.queued) waiting"
   }
 }
 
-/// The menu for what is shown, at `now` (ms since the epoch): each target with its jobs, the dashboard, then Quit.
-func entries(of shown: Shown, now: Double) -> [Entry] {
+/// The menu for what is shown, at `now` (ms since the epoch): each target with its jobs, what was pushed from here, the
+/// dashboard, then Quit. `unansweredSince`: since when the agent has been asked with no answer.
+func entries(of shown: Shown, now: Double, unansweredSince: Double? = nil) -> [Entry] {
   var list: [Entry] = []
   switch shown {
   case .problem(let why):
     list.append(.info(why))
   case .view(let view):
+    if view.unanswered == true {
+      let asked = unansweredSince.map { "Asked for \(duration(now - $0)). " } ?? ""
+      list.append(.info("The agent doesn't answer: jobs may be running"))
+      list.append(.info("\(asked)On a very busy Mac it may take a moment"))
+      list.append(.copy("towerline agent status"))
+      break
+    }
     guard let agent = view.agent else {
       list.append(.info("No agent runs: nothing runs or waits"))
       break
     }
     list.append(.info("Towerline \(printable(agent.version))"))
+    let folders = view.folders ?? []
+    for folder in folders { list.append(.info(closed(folder))) }
+    if folders.contains(where: isMacOSs) { list.append(.settings) }
     // The user's machines are one target, as `towerline ls` has it: this one's slots, then its jobs and the others'.
     let others = view.targets.first { $0.name == "machine" }
     let isHere = view.targets.contains { $0.name == "local" }
     for target in view.targets where !(isHere && target.name == "machine") {
       // A cloud target with nothing on it: `towerline ls` says its room, the menu only what runs or waits.
-      if target.name != "local" && target.running.isEmpty && target.queued.isEmpty { continue }
+      let coming = target.toCome ?? []
+      if target.name != "local" && target.running.isEmpty && target.queued.isEmpty && coming.isEmpty { continue }
       list.append(.separator)
       let theirs = target.name == "local" ? others : nil
       let slots = target.slots.map { $0 == 0 ? ": no slots" : ": \(target.used) of \($0) slot\($0 == 1 ? "" : "s") in use" } ?? ""
@@ -199,9 +303,12 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
       let more = elsewhere == 0 ? "" : ", \(elsewhere) job\(elsewhere == 1 ? "" : "s") on your other machines"
       list.append(.info("\(printable(target.name))\(slots)\(more)"))
       let jobs = target.running + (theirs?.running ?? []) + target.queued + (theirs?.queued ?? [])
-      if jobs.isEmpty { list.append(.info("Nothing runs or waits")) }
+      let toCome = (coming + (theirs?.toCome ?? [])).map { ($0.project, $0.name, $0.after.map(\.name)) }
+      if jobs.isEmpty && toCome.isEmpty { list.append(.info("Nothing runs or waits")) }
       for job in jobs { list.append(.job(row(job, now: now))) }
+      list += toComeLines(toCome)
     }
+    if let pushed = view.pushed { list += pushedLines(pushed, now: now) }
     if let recent = view.recent, !recent.isEmpty {
       list.append(.separator)
       list.append(.info("Lately"))
@@ -213,6 +320,86 @@ func entries(of shown: Shown, now: Double) -> [Entry] {
   list.append(.separator)
   list.append(.quit)
   return list
+}
+
+/// How many jobs to come are named, of one target: a run may have dozens.
+let namedToCome = 3
+
+/// The jobs to come, in words, each with those it waits for: "To come: web › ci/e2e, after ci/test".
+func toComeLines(_ jobs: [(project: String, name: String, after: [String])]) -> [Entry] {
+  var lines: [Entry] = jobs.prefix(namedToCome).map { job in
+    let after = job.after.isEmpty ? "" : ", after \(job.after.map { printable($0) }.joined(separator: ", "))"
+    return .info("To come: \(printable(job.project)) › \(printable(job.name))\(after)")
+  }
+  if jobs.count > namedToCome { lines.append(.info("\(jobs.count - namedToCome) more to come")) }
+  return lines
+}
+
+/// How long a pushed job that ended is shown, in ms, as in `towerline ls`.
+let pushedShown: Double = 3_600_000
+
+/// What was pushed from here, on its router: apart, as it takes none of this machine's slots. Nothing when nothing goes
+/// on there, nor ended lately.
+func pushedLines(_ pushed: LsView.Pushed, now: Double) -> [Entry] {
+  let heading: [Entry] = [.separator, .info("Pushed from here, on \(printable(pushed.router))")]
+  if let why = pushed.why {
+    return heading + [.info("The router can't be asked now: \(printable(why)). Its jobs go on there")]
+  }
+  let going = pushed.jobs.filter { $0.endedAt == nil }
+  let ended = pushed.jobs.filter { $0.endedAt.map { now - $0 < pushedShown } ?? false }
+  var lines: [Entry] = pushed.waiting.map { push in
+    let what = "\(printable(push.project)) › \(printable(push.what))"
+    return .info("\(what) waits for \(duration(now - push.at)), until its remote has \(printable(push.commit, max: 13))")
+  }
+  lines += going.map { .job(pushedRow($0, router: pushed.router, now: now)) }
+  lines += toComeLines(pushed.toCome.map { ($0.project, $0.name, $0.after) })
+  lines += ended.map { .job(pushedRow($0, router: pushed.router, now: now)) }
+  return lines.isEmpty ? [] : heading + lines
+}
+
+func pushedRow(_ job: LsView.Pushed.Job, router: String, now: Double) -> JobRow {
+  let log: LogPlace?
+  switch job.log {
+  case .at(let address): log = logPlace(address).flatMap { if case .page = $0 { return $0 } else { return nil } }
+  // Its id names a file here, and is the router's word: an id, or nothing.
+  case .kept(let kept):
+    log = kept && job.id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } ? .router(id: job.id) : nil
+  }
+  let title = "\(printable(job.project)) › \(printable(job.name))"
+  if let ended = job.endedAt {
+    let ran = job.startedAt.map { ", ran \(duration(ended - $0))" } ?? ""
+    let how = endedHow(job.state, exitCode: job.exitCode, replaced: job.replacedBy != nil)
+    return JobRow(
+      id: job.id, title: title, detail: "\(how) \(about(now - ended)) ago\(ran)", running: false, log: log, ended: true)
+  }
+  let running = job.state == "running"
+  let since = running ? (job.startedAt ?? job.createdAt) : job.createdAt
+  var detail = "\(running ? "running" : "waiting") for \(duration(now - since))"
+  if running {
+    // On the router's own machine, its name says where.
+    detail += " on \(printable(job.machine ?? (job.target == "local" ? router : job.target ?? router)))"
+    detail += timeLeft(ends: job.usualMs.map { since + $0 }, usual: job.usualMs, now: now)
+  }
+  let madeFor = [job.branch.map { printable($0, max: 40) }, job.pr.map { "#\($0.number)" }].compactMap { $0 }
+  if !madeFor.isEmpty { detail += " · \(madeFor.joined(separator: " "))" }
+  return JobRow(id: job.id, title: title, detail: detail, running: running, log: log)
+}
+
+/// What macOS says of a folder that its user didn't let a program open.
+let notAllowed = "Operation not permitted"
+
+/// Whether a folder waits for the user, in the system's settings or its question.
+func isMacOSs(_ folder: LsView.Folder) -> Bool { folder.refused == nil || folder.refused == notAllowed }
+
+/// A folder that doesn't open, by the projects in it, whose branches aren't watched meanwhile.
+func closed(_ folder: LsView.Folder) -> String {
+  let names = folder.projects.map { printable($0, max: 40) }.joined(separator: ", ")
+  let theirs = folder.projects.count == 1 ? "its" : "their"
+  switch folder.refused {
+  case notAllowed: return "macOS doesn't let Towerline open \(names): \(theirs) branches aren't watched"
+  case nil: return "macOS may be asking whether Towerline may open \(names): \(theirs) branches aren't watched"
+  case .some(let why): return "Towerline can't open \(names) (\(printable(why))): \(theirs) branches aren't watched"
+  }
 }
 
 func row(_ job: LsView.Job, now: Double) -> JobRow {
@@ -232,31 +419,58 @@ func row(_ job: LsView.Job, now: Double) -> JobRow {
 
 /// What a job's usual time says now, as the CLI says it: ", about 4 min left", ", starts in about 3 min", or nothing.
 func estimate(_ job: LsView.Job, now: Double) -> String {
-  if job.state == "running" {
-    guard let ends = job.endsAt, let usual = job.usualMs else { return "" }
-    return ends > now ? ", about \(about(ends - now)) left" : ", longer than usual (\(duration(usual)))"
-  }
+  if job.state == "running" { return timeLeft(ends: job.endsAt, usual: job.usualMs, now: now) }
   guard let starts = job.startsAt else { return "" }
   return starts > now ? ", starts in about \(about(starts - now))" : ", starts about now"
 }
 
+/// About how long a running job has left, against its usual time; nothing when it has none.
+func timeLeft(ends: Double?, usual: Double?, now: Double) -> String {
+  guard let ends, let usual else { return "" }
+  return ends > now ? ", about \(about(ends - now)) left" : ", longer than usual (\(duration(usual)))"
+}
+
+/// How a job ended, in words.
+func endedHow(_ state: String, exitCode: Int?, replaced: Bool) -> String {
+  switch state {
+  case "failed": return exitCode.map { "failed (exit \($0))" } ?? "failed"
+  case "canceled": return replaced ? "replaced" : "canceled"
+  default: return printable(state, max: 20)
+  }
+}
+
+/// A target's name for a command that sends a job there: "Instabox", "Local or GitHub".
+func named(_ targets: [String]) -> String {
+  let names = targets.map { target -> String in
+    switch target {
+    case "github": return "GitHub"
+    case "machine": return "another of your machines"
+    default:
+      let name = printable(target, max: 40)
+      return name.prefix(1).uppercased() + name.dropFirst()
+    }
+  }
+  guard let last = names.last, names.count > 1 else { return names.first ?? "" }
+  return "\(names.dropLast().joined(separator: ", ")) or \(last)"
+}
+
 /// A job that ended lately: how, how long ago, and how long it ran.
 func endedRow(_ job: LsView.Recent, now: Double) -> JobRow {
-  let how: String
-  switch job.state {
-  case "failed": how = job.exitCode.map { "failed (exit \($0))" } ?? "failed"
-  case "canceled": how = job.replacedBy == nil ? "canceled" : "replaced"
-  default: how = printable(job.state, max: 20)
-  }
+  let how = endedHow(job.state, exitCode: job.exitCode, replaced: job.replacedBy != nil)
   let ran = job.ranMs.map { ", ran \(duration($0))" } ?? ""
   return JobRow(
     id: job.id, title: "\(printable(job.project)) › \(printable(job.name))",
-    detail: "\(how) \(about(now - job.endedAt)) ago\(ran)", running: false, log: logPlace(job.log), ended: true)
+    detail: "\(how) \(about(now - job.endedAt)) ago\(ran)", running: false, log: logPlace(job.log), ended: true,
+    again: job.again.flatMap { $0.isEmpty ? nil : named($0) })
 }
+
+/// Whole seconds, none under 0. However large the number, which may be another machine's: `Int` stops the program at one
+/// it can't hold.
+func seconds(_ ms: Double) -> Int { Int((min(max(0, ms), 1e16) / 1000).rounded()) }
 
 /// A while, in a few words, as the CLI says it: "40 s", "12 min", "5 h", "3 d".
 func about(_ ms: Double) -> String {
-  let s = Int((max(0, ms) / 1000).rounded())
+  let s = seconds(ms)
   if s < 60 { return "\(s) s" }
   if s < 3600 { return "\(s / 60) min" }
   if s < 48 * 3600 { return "\(s / 3600) h" }
@@ -281,7 +495,7 @@ func printable(_ text: String, max: Int = 80) -> String {
 
 /// A time, in words, as the CLI says it: "45 s", "2 min 13 s".
 func duration(_ ms: Double) -> String {
-  let s = Int((max(0, ms) / 1000).rounded())
+  let s = seconds(ms)
   return s < 60 ? "\(s) s" : "\(s / 60) min \(s % 60) s"
 }
 
@@ -300,9 +514,12 @@ func ordinal(_ n: Int) -> String {
 /// The menu as text: what `--describe` prints for menubar/test/describe.txt.
 func describe(_ shown: Shown, now: Double) -> String {
   var out = ["icon: \(iconText(shown).map { "\"\($0)\"" } ?? "-") · \(iconLabel(shown))"]
-  for entry in entries(of: shown, now: now) {
+  // As if it had been asked for 40 s, when it doesn't answer.
+  for entry in entries(of: shown, now: now, unansweredSince: now - 40_000) {
     switch entry {
     case .info(let text): out.append("  \(text)")
+    case .copy(let command): out.append("  Copy \(command) → the clipboard")
+    case .settings: out.append("  \(settingsTitle) → \(foldersSettings)")
     case .separator: out.append("  ---")
     case .dashboard: out.append("  Open dashboard → towerline dashboard --no-start")
     case .quit: out.append("  Quit Towerline's menu bar icon")
@@ -312,8 +529,10 @@ func describe(_ shown: Shown, now: Double) -> String {
       switch job.log {
       case .file(let path): out.append("      Open its log → open -t \(path)")
       case .page(let url): out.append("      Open its log → \(url.absoluteString)")
+      case .router(let id): out.append("      Open its log → towerline logs \(id)")
       case nil: out.append("      (no log)")
       }
+      if let again = job.again { out.append("      Run again on \(again) → towerline rerun \(job.id)") }
       if !job.ended { out.append("      Cancel\(job.running ? "… (asks first)" : "") → towerline cancel \(job.id)") }
     }
   }

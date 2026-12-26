@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import { X509Certificate } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +27,7 @@ import {
   ownName,
   parseAbout,
 } from "../src/machines.ts";
-import { Network, networkText } from "../src/network.ts";
+import { Network, networkText, type PushedThere } from "../src/network.ts";
 import { machinesPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { MACHINE_NAME } from "../src/routing.ts";
@@ -792,6 +792,49 @@ describe("a router with two addresses", () => {
       expect((await reach([`https://${at[1]}`], fingerprint)).address).toBe(`https://${at[1]}`);
       expect(await open(at[0])).toBe(false);
     } finally {
+      await network.stop();
+    }
+  });
+
+  it("keeps no page waiting for its router: it gives what that one said last", async () => {
+    const p = paths(home("mac"));
+    const worker = () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} });
+    const own = { paths: p, name: "mac", about: () => about, say: () => {} };
+    const network = new Network({ ...own, worker, free: () => 1 } as never);
+    const list = { waiting: [], jobs: [], toCome: [] };
+    const said = (router: string): PushedThere => ({ router, ...list });
+    const answers: ((router: string) => Promise<void>)[] = [];
+    network.askPushed = () =>
+      new Promise((resolve) => {
+        answers.push(async (router) => {
+          resolve({ router, res: Response.json(list) });
+          await Bun.sleep(5);
+        });
+      });
+    // Each question a while after the one before, which is asked again then.
+    const lately = (ms: number) => {
+      setSystemTime(Date.now() + 10_000);
+      return network.pushedLately(ms);
+    };
+    try {
+      // Nothing yet, then what came after that page was made.
+      expect(await lately(1)).toBeUndefined();
+      await answers[0]?.("first");
+      expect(await lately(1)).toEqual(said("first"));
+      const now = lately(60_000);
+      await answers[2]?.("third");
+      expect(await now).toEqual(said("third"));
+      // The second question's answer comes only now: it is older than the third's.
+      await answers[1]?.("second");
+      expect(await lately(1)).toEqual(said("third"));
+      // Of another router it knows nothing until that one says it.
+      const address = "https://127.0.0.1:1";
+      mkdirSync(p.dir, { recursive: true });
+      writeFileSync(p.router, JSON.stringify({ address, name: "mac", cert: makeCertificate().cert, key: "k" }));
+      await network.follow({ router: address });
+      expect(await network.pushedLately(1)).toBeUndefined();
+    } finally {
+      setSystemTime();
       await network.stop();
     }
   });

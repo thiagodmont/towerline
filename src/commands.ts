@@ -368,8 +368,8 @@ async function logsThere({ args, io, client }: Call, { router, job }: There): Pr
     const more = next > from && part.byteLength > 0;
     if (more) from = next;
     const done = res.headers.get("x-log-done") === "1";
-    // All there was when it was asked: one that prints on isn't run after.
-    if (done || (!follow && part.byteLength < LOG_CHUNK)) {
+    // All there was when it was asked: one that prints on isn't run after. Nor is one that says the same again.
+    if (done || (!follow && (!more || part.byteLength < LOG_CHUNK))) {
       // Of a cloud's job, the router has it only once the job ended.
       if (!done && !said) {
         io.err(`towerline logs: ${at} has nothing of its log yet (\`--follow\` waits for it)\n`);

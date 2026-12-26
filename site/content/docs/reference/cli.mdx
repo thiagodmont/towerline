@@ -272,6 +272,7 @@ It prints the id of each run's first job, one per line, as `towerline run --deta
 - The settings and workflows are the commit's own. A background command gets the environment of the terminal you type this in.
 - It is refused, saying what to type instead, for a job that runs or waits still, a command you ran in a terminal, a job that ran uncommitted changes, a commit that no repository known here has, and a job run by a Towerline before 0.30.0.
 - On a machine that pushes to a [router](/docs/targets/machine), run it on the router, which has the jobs.
+- The [menu bar and the dashboard](/docs/guides/menu-bar-and-dashboard#run-a-job-again) do it with a click, since 0.31.0.
 
 ## history
 
@@ -465,7 +466,7 @@ towerline agent uninstall
 
 ## menu
 
-Shows Towerline's icon in the macOS menu bar: what runs and waits, each job's log, and cancel. macOS only (exit 1 elsewhere). See [Menu bar and dashboard](/docs/guides/menu-bar-and-dashboard).
+Shows Towerline's icon in the macOS menu bar: what runs, waits and is to come, each job's log, cancel, and a failed job run again. macOS only (exit 1 elsewhere). See [Menu bar and dashboard](/docs/guides/menu-bar-and-dashboard).
 
 ```sh
 towerline menu [--stop]

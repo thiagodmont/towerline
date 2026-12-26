@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { cannot } from "./again.ts";
 import type { CommitHere } from "./api.ts";
 import { gitWith, remoteAddress, repositories } from "./checkout.ts";
 import { EXIT, type Io } from "./cli.ts";
@@ -14,7 +15,7 @@ import { folder, paths } from "./paths.ts";
 import { MACHINE } from "./routing.ts";
 import { printable, run } from "./run.ts";
 import type { System } from "./system.ts";
-import { commitNow, commitOf, fine, plans } from "./wait.ts";
+import { commitNow, commitOf, fine, isToCome, plans } from "./wait.ts";
 import { repoRoot } from "./workflows.ts";
 
 /*
@@ -48,32 +49,6 @@ function parse(args: readonly string[]): Options | string {
   if (options.failed === (options.job !== undefined)) return USAGE;
   if (options.commit !== undefined && !options.failed) return "`--commit` goes with `--failed`: a job has its own";
   return options;
-}
-
-/** Words as a shell takes them, for a command to copy. */
-const shell = (words: readonly string[]) =>
-  words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`)).join(" ");
-
-/** Why a job can't be run again, and what to type instead; nothing when it can. */
-function cannot(job: Job): string | undefined {
-  const { again } = job;
-  const name = ["--name", job.name];
-  if (job.given !== undefined) return `the router ${printable(job.given)} gave it to this machine: run it again there`;
-  if (again === undefined) {
-    // A command in a terminal, or what a Towerline from before this ran: neither kept what it takes. A workflow's job
-    // ran `towerline steps`, with a file that went with its run.
-    if (["steps", "contain"].includes(job.command.at(-2) ?? "")) {
-      return `it was run by a Towerline from before \`rerun\`, which kept too little of it: run it with \`towerline run --job ${printable(keyOf(job.name))}\``;
-    }
-    return job.background
-      ? "it was run by a Towerline from before `rerun`, which kept too little of it: push again, or run it with `towerline run --detach`"
-      : `it ran in a terminal, whose folder and environment aren't kept: run it there, with \`towerline run ${printable(shell([...name, "--", ...job.command]))}\``;
-  }
-  if (job.commit === undefined) return "it was run for no commit";
-  if (job.dirty) {
-    return `it ran changes of a working tree, which aren't kept: run it there, with \`towerline run ${"job" in again ? `--job ${printable(again.job)}` : printable(shell([...name, "--", ...job.command]))}\``;
-  }
-  return undefined;
 }
 
 /**
@@ -144,12 +119,6 @@ function once(all: readonly Partial<Again>[], asked?: string): { words: string[]
   ];
   return { words, apart };
 }
-
-/** Whether a run that goes on is still to queue a job of this name: one that came since it began isn't to come. */
-const isToCome = ({ runs }: CommitHere, job: Job) =>
-  runs.some(
-    (run) => run.going && run.project === job.project && plans(run.left, job.name) && job.createdAt < run.beganAt,
-  );
 
 /** `towerline rerun`: runs a job again, or the failed ones of a commit, for the same commit, in the background. */
 export async function rerun(args: readonly string[], io: Io, sys: System): Promise<number> {

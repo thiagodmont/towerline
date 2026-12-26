@@ -4,6 +4,15 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **A failed job runs again with a click**: Run again, in its menu in the menu bar and on its page of the dashboard, does what
+  `towerline rerun` does. The page then says how the new run goes.
+- **The menu bar and the dashboard show the jobs to come**, at the end of each target, with what each waits for. An idle cloud
+  with a job on its way doesn't look idle any more.
+- **A laptop that pushes to a router sees those jobs in its menu bar and dashboard too**, with their logs. The numbers beside
+  the icon stay those of the machine's own jobs.
+- **The menu bar says when the agent doesn't answer**, with a `?` beside the icon, instead of "no agent runs"; and which
+  projects' folders macOS keeps closed, with the settings page that opens them.
+- `towerline ls --json` says where a job that ended lately may run again (`recent[].again`).
 - **Celesto, one more cloud with a new Linux box for each job**: `towerline config add targets celesto`, with its API key. No
   subscription, no CLI to install, and a trial credit that runs 10 jobs at once.
   [How to set it up](https://towerline.dev/docs/targets/celesto).

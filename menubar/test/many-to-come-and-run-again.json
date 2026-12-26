@@ -1,0 +1,265 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.31.0",
+    "api": 1
+  },
+  "running": 0,
+  "queued": 0,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 2,
+      "used": 0,
+      "room": null,
+      "running": [],
+      "queued": [],
+      "toCome": []
+    },
+    {
+      "name": "instabox",
+      "slots": null,
+      "used": 0,
+      "room": 5,
+      "running": [],
+      "queued": [],
+      "toCome": [
+        {
+          "project": "web",
+          "name": "ci/e2e",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            },
+            {
+              "name": "ci/lint",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/browser (1/8)",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/browser (2/8)",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/browser (3/8)",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/browser (4/8)",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/browser (5/8)",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/browser (6/8)",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/browser (7/8)",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/browser (8/8)",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/build",
+              "jobs": []
+            }
+          ]
+        },
+        {
+          "project": "web",
+          "name": "ci/passed",
+          "targets": ["instabox"],
+          "commit": null,
+          "branch": null,
+          "repo": null,
+          "pr": null,
+          "after": [
+            {
+              "name": "ci/e2e",
+              "jobs": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "recent": [
+    {
+      "id": "j1",
+      "project": "web",
+      "name": "ci/test",
+      "state": "failed",
+      "exitCode": 1,
+      "replacedBy": null,
+      "endedAt": 1800000140000,
+      "ranMs": 61000,
+      "log": null,
+      "again": ["local", "instabox"]
+    },
+    {
+      "id": "j2",
+      "project": "web",
+      "name": "ci/build",
+      "state": "lost",
+      "exitCode": null,
+      "replacedBy": null,
+      "endedAt": 1799999880000,
+      "ranMs": null,
+      "log": null,
+      "again": ["github"]
+    },
+    {
+      "id": "j3",
+      "project": "web",
+      "name": "ci/site",
+      "state": "canceled",
+      "exitCode": null,
+      "replacedBy": null,
+      "endedAt": 1799999780000,
+      "ranMs": 61000,
+      "log": null,
+      "again": ["machine", "boat", "celesto"]
+    },
+    {
+      "id": "j4",
+      "project": "web",
+      "name": "ci/lint",
+      "state": "passed",
+      "exitCode": 0,
+      "replacedBy": null,
+      "endedAt": 1799999680000,
+      "ranMs": 61000,
+      "log": null,
+      "again": null
+    },
+    {
+      "id": "j5",
+      "project": "web",
+      "name": "fmt",
+      "state": "failed",
+      "exitCode": 1,
+      "replacedBy": null,
+      "endedAt": 1799999580000,
+      "ranMs": 61000,
+      "log": null,
+      "again": null
+    }
+  ],
+  "towerline": {
+    "version": "0.31.0"
+  },
+  "folders": [
+    {
+      "folder": "/Volumes/work",
+      "projects": ["web"],
+      "since": 1800000000000,
+      "refused": "Input/output error"
+    }
+  ],
+  "pushed": {
+    "router": "studio",
+    "why": "it didn't answer within 5 s",
+    "waiting": [],
+    "jobs": [],
+    "toCome": []
+  }
+}

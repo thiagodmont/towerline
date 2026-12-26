@@ -241,7 +241,7 @@ about the jobs it pushed, and about no other: `towerline ls`, `status`, `logs` a
   neither: `cancel` must not end another job than the one meant. `files` stay on the router.
 
 **Not decided**: whether a machine may see all of its router's queue. It would show it other projects, so it needs a yes of its
-own on the router. The menu bar and the dashboard don't show the pushed jobs yet.
+own on the router. The menu bar and the dashboard show the pushed jobs apart, under the router's name (interfaces.md).
 
 ### In what order
 

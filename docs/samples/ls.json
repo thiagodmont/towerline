@@ -117,7 +117,8 @@
       "replacedBy": null,
       "endedAt": 1799995330000,
       "ranMs": 300000,
-      "log": "/Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log"
+      "log": "/Users/me/Library/Application Support/towerline/logs/jmxm7f00000000000.log",
+      "again": ["local"]
     },
     {
       "id": "jmxm7r00000000000",
@@ -128,7 +129,8 @@
       "replacedBy": "jmxm8fcot0cce706e",
       "endedAt": 1799995200000,
       "ranMs": null,
-      "log": null
+      "log": null,
+      "again": null
     },
     {
       "id": "jmxm7a200000000000",
@@ -139,7 +141,8 @@
       "replacedBy": null,
       "endedAt": 1799991345000,
       "ranMs": 140000,
-      "log": null
+      "log": null,
+      "again": null
     }
   ],
   "towerline": {

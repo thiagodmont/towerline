@@ -2,8 +2,9 @@
 // in place, again every few seconds; a run's log it follows on its own. The key comes once in the address, after
 // `#` (or a ticket for it, good once: what `towerline dashboard` opens), and is kept by the browser for this address
 // only: it goes in a header, never in an address. It only reads, but for the settings, which it sends when one is saved,
-// and the machines: it adds one, sends the number typed for one that asks by name, renames and removes them. The code
-// that adds a machine is only in this page's memory: never kept, nor in an address.
+// the machines: it adds one, sends the number typed for one that asks by name, renames and removes them; and a job that
+// didn't pass, which it asks to run again. The code that adds a machine is only in this page's memory: never kept, nor in
+// an address.
 "use strict";
 
 const KEY = "towerline-key";
@@ -18,6 +19,8 @@ const PAGES = {
   "/settings": "settings",
 };
 const LOG_MS = 1000;
+/** The most of a log that one answer has (`LOG_CHUNK`). */
+const LOG_PART = 256 * 1024;
 /** How often the Machines page asks while it waits for a machine: the wait by name stays open only while it asks. */
 const JOIN_MS = 1000;
 
@@ -145,6 +148,7 @@ function put(body, refreshing) {
     replacing = false;
   }
   showCode();
+  showRefused();
   for (const el of view.querySelectorAll("details")) if (open.has(el.dataset.key)) el.open = true;
   for (const el of view.querySelectorAll("button[data-push]")) {
     const choice = chosen.get(el.dataset.push);
@@ -160,9 +164,10 @@ async function show(force = false) {
   // A tab not seen asks nothing: it asks again once it is.
   if (document.visibilityState === "hidden") return;
   const { path, query } = where();
-  const run = /^\/runs\/([^/]+)$/.exec(path);
+  // A run of this agent's, or one pushed from here that its router has: each has its page and its log at one address.
+  const run = /^\/(?:runs|pushed)\/[^/]+$/.exec(path);
   const page = PAGES[path] ?? "runs";
-  const api = run === null ? `/api/${page}?${query}` : `/api/runs/${run[1]}`;
+  const api = run === null ? `/api/${page}?${query}` : `/api${path}`;
   for (const link of document.querySelectorAll("header nav a")) {
     // A run is one of the runs.
     const here = link.dataset.page === (run === null ? page : "runs");
@@ -199,7 +204,7 @@ async function show(force = false) {
     if (location.hash !== asked) return;
     unanswered();
   }
-  follow(run === null ? null : run[1]);
+  follow(run === null ? null : api);
   refresh = setTimeout(show, page === "machines" && /(^|&)join=/.test(query) ? JOIN_MS : REFRESH_MS);
 }
 
@@ -608,7 +613,58 @@ view.addEventListener("click", (event) => {
   );
 });
 
-/** Follows a run's log: its end first, then what it adds, until the run ended and all of it is shown. */
+/** Why a job wasn't run again, by its page: said there until it is asked again. */
+const refusedAgain = new Map();
+
+/** Says why this page's job wasn't run again, when it wasn't. */
+function showRefused() {
+  const said = view.querySelector(".again [role='status']");
+  const why = refusedAgain.get(where().path);
+  if (said === null || why === undefined) return;
+  said.replaceChildren(...quoted(why));
+  said.classList.add("refused");
+}
+
+/** Has this page's job run again: the agent answers with the page as it is then, or with why it doesn't. */
+async function runAgain(button) {
+  if (button.getAttribute("aria-disabled") === "true") return;
+  const { path } = where();
+  const said = view.querySelector(".again [role='status']");
+  button.setAttribute("aria-disabled", "true");
+  said.classList.remove("refused");
+  said.replaceChildren("Starting…");
+  refusedAgain.delete(path);
+  saves++;
+  try {
+    const res = await fetch(`/api${path}/again`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${localStorage.getItem(KEY) ?? ""}` },
+      cache: "no-store",
+    });
+    const text = await res.text();
+    if (!res.ok) refusedAgain.set(path, `It doesn't run again: ${text}.`);
+    if (where().path !== path) return;
+    if (res.ok) {
+      put(text, true);
+      // The button is gone: what became of it is read from there.
+      view.querySelector(".again p[tabindex]")?.focus({ preventScroll: true });
+    }
+  } catch {
+    refusedAgain.set(path, "The agent didn't answer: it may not run again.");
+  } finally {
+    saves++;
+    button.setAttribute("aria-disabled", "false");
+    if (where().path === path) showRefused();
+    // What was asked for meanwhile was dropped: a refresh, or the page the reader went to.
+    show();
+  }
+}
+view.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-again]");
+  if (button !== null) runAgain(button);
+});
+
+/** Follows a run's log (at its page's address): its end first, then what it adds, until the run ended and all of it is shown. */
 function follow(id) {
   if (following?.id === id) return;
   clearTimeout(following?.timer);
@@ -627,7 +683,7 @@ function follow(id) {
       return;
     }
     try {
-      const res = await ask(`/api/runs/${id}/log${state.next === null ? "" : `?from=${state.next}`}`);
+      const res = await ask(`${id}/log${state.next === null ? "" : `?from=${state.next}`}`);
       if (following !== state) return;
       if (!res.ok) {
         logNote.textContent = await res.text();
@@ -640,13 +696,20 @@ function follow(id) {
         state.note = "Its last part: towerline logs shows all of it.";
       }
       const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-      log.append(state.decoder.decode(new Uint8Array(await res.arrayBuffer()), { stream: true }));
+      const part = new Uint8Array(await res.arrayBuffer());
+      log.append(state.decoder.decode(part, { stream: true }));
       if (atEnd) log.scrollTop = log.scrollHeight;
-      state.next = Number(res.headers.get("x-log-next") ?? state.next ?? 0);
+      const before = state.next ?? 0;
+      state.next = Number(res.headers.get("x-log-next") ?? before);
       logNote.textContent = log.textContent === "" ? "Nothing in it so far." : state.note;
       if (res.headers.get("x-log-done") === "1") {
         // What the decoder kept of a character the log ended in the middle of.
         log.append(state.decoder.decode());
+        return;
+      }
+      // A whole part, and new: there is more to ask for now. A router's log comes from its start.
+      if (part.length >= LOG_PART && state.next > before) {
+        state.timer = setTimeout(step, 0);
         return;
       }
     } catch {

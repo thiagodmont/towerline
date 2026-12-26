@@ -11,7 +11,10 @@ import { findRouters } from "../../src/find.ts";
 import { joinRouter } from "../../src/join.ts";
 import type { MachinesView } from "../../src/machines.ts";
 import { paths } from "../../src/paths.ts";
+import type { PushedJob } from "../../src/pushed.ts";
 import { realSystem, type System } from "../../src/system.ts";
+import { lsView } from "../../src/views.ts";
+import { info, lsAt, pushed } from "../fixtures/jobs.ts";
 import { freePort } from "../port.ts";
 import { until } from "../until.ts";
 import { type Hand, Page, startBrowser } from "./page.ts";
@@ -25,6 +28,8 @@ let root: string;
 let agents: Agent[];
 let pages: Page[];
 const home = (name: string) => join(root, name);
+/** How Towerline is started, by a command and by the agent. */
+const self = [process.execPath, join(import.meta.dir, "..", "..", "src", "main.ts")];
 const WEB = "https://example.com/acme/web.git";
 const API = "https://example.com/acme/api.git";
 
@@ -52,7 +57,7 @@ async function post<T>(path: string, body: unknown = {}): Promise<T> {
 function machine(name: string, dashboardPort = 0): Agent {
   const network = { name, addresses: async () => [], holdMs: 100, retryMs: 10, listenAgainMs: 20 };
   const targets = { targets: [], targetsFrom: "TOWERLINE_TARGETS" };
-  const agent = startAgent({ dir: home(name), dashboardPort, ...targets, network });
+  const agent = startAgent({ dir: home(name), dashboardPort, self, ...targets, network });
   agents.push(agent);
   return agent;
 }
@@ -82,12 +87,6 @@ async function run(
   { project = "web", branch = "main", repo = WEB } = {},
   detached = false,
 ) {
-  const sys: System = {
-    ...realSystem(),
-    env: { ...withoutGitEnv(process.env), TOWERLINE_HOME: home("mac"), TOWERLINE_NOTIFY: "0", TOWERLINE_JOB: "" },
-    cwd: detached ? repository() : root,
-    self: [process.execPath, join(import.meta.dir, "..", "..", "src", "main.ts")],
-  };
   const of = [
     "--project",
     project,
@@ -99,18 +98,29 @@ async function run(
     name,
     ...(detached ? ["--detach"] : []),
   ];
-  return cli(["run", ...of, "--", "sh", "-c", script], { out: () => {}, err: () => {} }, sys);
+  return towerline(["run", ...of, "--", "sh", "-c", script], detached ? repository() : root);
 }
-/** A git repository with one commit. */
-function repository(): string {
+/** A command of Towerline's in a folder: its exit code. */
+function towerline(args: readonly string[], cwd: string): Promise<number> {
+  const env = { ...withoutGitEnv(process.env), TOWERLINE_HOME: home("mac"), TOWERLINE_NOTIFY: "0", TOWERLINE_JOB: "" };
+  return cli(args, { out: () => {}, err: () => {} }, { ...realSystem(), env, cwd, self });
+}
+/** A git repository with one commit, of these files. */
+function repository(files: Record<string, string> = {}): string {
   const repo = join(root, "web");
   mkdirSync(repo);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(repo, name, ".."), { recursive: true });
+    writeFileSync(join(repo, name), text);
+  }
   const git = (...args: string[]) => {
     const as = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
     const done = Bun.spawnSync(["git", "-C", repo, ...as, ...args], { env: withoutGitEnv(process.env) });
     if (done.exitCode !== 0) throw new Error(done.stderr.toString());
   };
   git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", WEB);
+  git("add", "-A");
   git("commit", "-q", "--allow-empty", "-m", "one");
   return repo;
 }
@@ -198,6 +208,72 @@ describe("the agent", () => {
   });
 });
 
+describe("what was pushed from here", () => {
+  const [, , , job] = (pushed as { jobs: PushedJob[] }).jobs as [PushedJob, PushedJob, PushedJob, PushedJob];
+  /** A dashboard whose router answers so when it is asked for the job's log from there on. */
+  const routed = (logFrom: (from: number) => Response) =>
+    startDashboard(
+      {
+        ...{ ls: () => lsView(info, []), machines: () => ({ schema: 1 as const, machines: [] }), now: () => lsAt },
+        queue: { list: () => [], history: () => [], get: () => undefined },
+        pushed: async () => pushed,
+        ofPushed: async (_: string, what: "log" | undefined, from: string) =>
+          what === undefined ? Response.json({ router: "studio", job }) : logFrom(Number(from)),
+      } as unknown as Parameters<typeof startDashboard>[0],
+      { access: new Access("ab".repeat(32)) },
+    );
+
+  it("has a page, and a log that is followed to its end, from its router", async () => {
+    // A long log, which comes in parts, and whose end is written while the page is open.
+    let text = "x".repeat(99).concat("\n").repeat(6000);
+    let done = false;
+    const server = routed((from) => {
+      const part = Buffer.from(text).subarray(from, from + 256 * 1024);
+      const next = from + part.length;
+      const headers = {
+        "x-log-from": `${from}`,
+        "x-log-next": `${next}`,
+        "x-log-done": done && next === text.length ? "1" : "0",
+      };
+      return new Response(part, { headers });
+    });
+    try {
+      const page = await open(server.url());
+      await page.sees("Pushed from here on the router studio");
+      await page.use(`a[href='#/pushed/${job.id}']`);
+      await page.sees("ci/types", "h1");
+      await page.sees("Pushed from here, on the router studio");
+      const length = () => page.js<number>("document.querySelector('#log').textContent.length");
+      await until("all of it so far", async () => (await length()) === text.length);
+      text += "the end\n";
+      done = true;
+      await page.sees("the end", "#log");
+      expect(await length()).toBe(text.length);
+      expect(await page.js('document.querySelector("header nav a[aria-current]")?.dataset.page')).toBe("runs");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("is asked for its log no faster than any other's by a router that says the same part again and again", async () => {
+    let asks = 0;
+    const server = routed(() => {
+      asks++;
+      return new Response("x".repeat(256 * 1024), { headers: { "x-log-from": "0", "x-log-next": "0" } });
+    });
+    try {
+      const page = await open(server.url());
+      await page.use(`a[href='#/pushed/${job.id}']`);
+      await until("its log is asked for", async () => asks > 0);
+      await Bun.sleep(2_500);
+      // Once a second; at once each time, it would be many more.
+      expect(asks).toBeLessThanOrEqual(4);
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
 for (const hand of ["pointer", "keyboard"] as const) {
   describe(`with the ${hand}`, () => {
     it("the runs are filtered, and a filter being typed stays through a refresh", async () => {
@@ -251,6 +327,76 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await page.use("header nav a[data-page='queue']");
       await page.sees("Queue", "h1");
       expect(await page.shown("#log-part")).toBe(false);
+    });
+
+    it("the jobs to come are unfolded, and one that failed is run again", async () => {
+      const page = await mac("/", hand);
+      await post("/v1/config", { slots: 2 });
+      const go = join(root, "go");
+      const waits = `while [ -d '${root}' ] && [ ! -e '${go}' ]; do sleep 0.05; done; exit 3`;
+      const later = [1, 2, 3, 4, 5].map(
+        (n) => `  l${n}: { needs: first, runs-on: ubuntu-latest, steps: [{ run: "true" }] }`,
+      );
+      const yml = `on: push\njobs:\n  first: { runs-on: ubuntu-latest, steps: [{ run: "${waits}" }] }\n${later.join("\n")}\n`;
+      const repo = repository({
+        ".towerline/workflows/ci.yml": yml,
+        ".towerline/towerline.yml": "sets: { all: [ci/first, ci/l1, ci/l2, ci/l3, ci/l4, ci/l5] }\n",
+      });
+      expect(await towerline(["run", "--detach", "--project", "web", "--set", "all"], repo)).toBe(0);
+      const queue = agents[0]?.queue;
+      const job = await until("it to run", () => queue?.list("running")[0]);
+      await page.look();
+      await page.sees("2 more to come");
+      await page.sees("to come, after ci/first");
+      expect(await page.shown("li.rest")).toBe(false);
+      await page.use("button.more");
+      expect(await page.shown("li.rest")).toBe(true);
+      expect(await page.text("li.rest")).toContain("ci/l5");
+      // A refresh that has news keeps it as it was left, and the keyboard where it was.
+      expect(await run("unit", "true")).toBe(0);
+      await page.look();
+      await page.sees("1 job in", ".count");
+      expect(await page.shown("li.rest")).toBe(true);
+      expect(await page.js("document.activeElement.className")).toBe("more");
+      await page.use("button.more");
+      expect(await page.shown("li.rest")).toBe(false);
+      writeFileSync(go, "");
+      await until("it to end", () => queue?.get(job.id)?.state === "failed");
+      await until("those to come to be skipped", async () => {
+        await page.look();
+        return !(await page.text("#view")).includes("to come");
+      });
+      // Its page has it run again, then says how that goes, where the focus is.
+      await page.js(`location.hash = "#/runs/${job.id}"`);
+      await page.sees("Run again on Local", ".again");
+      await page.use("button[data-again]");
+      await page.sees("again: ", ".again");
+      expect(await page.js("document.activeElement.closest('.again') !== null")).toBe(true);
+      const newer = await until("the new one to end", () => queue?.list("failed").find(({ id }) => id !== job.id));
+      expect(newer).toMatchObject({ name: "ci/first", commit: job.commit });
+      await page.look();
+      await page.sees(`It ran again: ${newer.id}, failed, exit 3`, ".again");
+      // Left while it was asked for: the page gone to is shown, and goes on being asked for.
+      await page.use(".again a");
+      await page.sees("Run again on Local", ".again");
+      await page.js("document.querySelector('button[data-again]').click(), (location.hash = '#/machines')");
+      await page.sees("Machines", "h1");
+      const seen = await page.text("#updated");
+      await until("it to be asked for again", async () => (await page.text("#updated")) !== seen);
+      const last = await until("the last one to end", () =>
+        queue?.list("failed").find(({ id }) => id !== job.id && id !== newer.id),
+      );
+      await page.js(`location.hash = "#/runs/${last.id}"`);
+      await page.sees("Run again on Local", ".again");
+      // One that can't be says why, through a refresh, until it is asked again.
+      rmSync(repo, { recursive: true, force: true });
+      await page.use("button[data-again]");
+      const why = "It doesn't run again: can't run web › ci/first again: no repository known here has";
+      await page.sees(why, ".again [role='status']");
+      const at = await page.text("#updated");
+      await until("a refresh", async () => (await page.text("#updated")) !== at);
+      expect(await page.text(".again [role='status']")).toContain(why);
+      expect(await page.js("document.activeElement.hasAttribute('data-again')")).toBe(true);
     });
 
     it("a setting is saved, one refused keeps what was typed, and a refresh leaves the one being changed", async () => {

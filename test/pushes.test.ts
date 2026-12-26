@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
 import { checkoutsOf, gitWith, REPOSITORY_FILE } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
+import { AgentClient } from "../src/client.ts";
 import { askPushed, pushTo, readRouter } from "../src/link.ts";
 import type { MachinesView } from "../src/machines.ts";
 import type { Job } from "../src/model.ts";
@@ -391,6 +392,19 @@ describe("a push from a runner", () => {
     expect(mac.queue.history(0)[0]).toMatchObject({ commit: made.commit, branch: "main", repo: URL_HERE });
     expect(readFileSync(mac.queue.history(0)[0]?.log as string, "utf8")).toContain("first\n");
     expect(jobs(laptop)).toEqual([]);
+    // Its own dashboard shows them, with a page and a log each, which the router gives.
+    const socket = new AgentClient(paths(home("laptop")).socket);
+    const { url } = (await (await socket.request("POST", "/v1/dashboard")).json()) as { url: string };
+    const { origin, hash } = new URL(url);
+    const page = async (path: string) => {
+      const res = await fetch(`${origin}${path}`, { headers: { authorization: `Bearer ${hash.slice(5)}` } });
+      return res.text();
+    };
+    const first = mac.queue.history(0).find(({ name }) => name === "ci/one") as Job;
+    await until("its dashboard to have them", async () => (await page("/api/runs")).includes(`#/pushed/${first.id}`));
+    expect(await page("/api/runs")).toContain("Pushed from here <span>on the router mac</span>");
+    expect(await page(`/api/pushed/${first.id}`)).toContain("Pushed from here, on the router mac");
+    expect(await page(`/api/pushed/${first.id}/log`)).toContain("first\n");
     // Both say it may; the list's words too.
     expect((await list("mac")).machines.map((m) => m.mayPush)).toEqual([null, true]);
     expect((await list("laptop")).machines.map((m) => m.mayPush)).toEqual([null, true]);
@@ -766,29 +780,30 @@ describe("a push from a runner", () => {
         await Bun.sleep(1_600);
         return (await towerline("laptop", root, "ls")).out.split("\n").at(-2);
       };
+      const id = "jmxm80a0000000000";
       const cant = "pushed from here: the router mac can't be asked how it goes: ";
       expect(await ls(() => Response.json({ error: "no such path" }, { status: 404 }))).toBe(
         `${cant}its Towerline is from before this: upgrade it`,
       );
-      expect(await ls(() => Response.json({ jobs: [{ id: "j1" }] }))).toBe(`${cant}it answered 200`);
+      expect(await ls(() => Response.json({ jobs: [{ id }] }))).toBe(`${cant}it answered 200`);
       expect(await ls(() => new Response("busy", { status: 503 }))).toBe(`${cant}it answered 503`);
       expect(await ls(() => Promise.reject(new Error("the line broke")))).toStartWith(cant);
       const status = (answer: typeof there) => {
         there = answer;
-        return towerline("laptop", root, "status", "j1");
+        return towerline("laptop", root, "status", id);
       };
-      expect((await status(() => Response.json({ job: { id: "j1" } }))).err).toBe(
-        "towerline: no job `j1` here, and the router mac can't be asked: it answered 200\n",
+      expect((await status(() => Response.json({ job: { id } }))).err).toBe(
+        `towerline: no job \`${id}\` here, and the router mac can't be asked: it answered 200\n`,
       );
       expect((await status(() => Response.json({ error: "no\u001b[2J" }, { status: 500 }))).err).toMatch(
-        /^towerline: no job `j1` here, and the router mac can't be asked: no\S*\n$/,
+        new RegExp(`^towerline: no job \`${id}\` here, and the router mac can't be asked: no\\S*\\n$`),
       );
       expect((await status(() => Response.json({ error: "no such path" }, { status: 404 }))).err).toBe(
-        "towerline: no job `j1`\n",
+        `towerline: no job \`${id}\`\n`,
       );
       // It runs on a cloud: the router has its log once it ends.
       const running = {
-        ...{ id: "j1", project: "web", name: "ci/one", commit: null, branch: null, repo: null, pr: null, weight: 1 },
+        ...{ id, project: "web", name: "ci/one", commit: null, branch: null, repo: null, pr: null, weight: 1 },
         ...{ report: true, targets: ["boat"], state: "running", target: "boat", machine: null, createdAt: 1 },
         ...{ startedAt: 2, endedAt: null, exitCode: null, why: null, replacedBy: null, log: true, usualMs: null },
       };
@@ -798,7 +813,7 @@ describe("a push from a runner", () => {
           : path.endsWith("/cancel")
             ? Response.json({ error: "no\u001b[2J" }, { status: 409 })
             : Response.json({ job: running });
-      expect(await towerline("laptop", root, "logs", "j1")).toEqual({
+      expect(await towerline("laptop", root, "logs", id)).toEqual({
         ...{ code: 1, out: "" },
         err: "towerline logs: the router mac has nothing of its log yet (`--follow` waits for it)\n",
       });
@@ -807,19 +822,28 @@ describe("a push from a runner", () => {
       const more = (path: string, init: ResponseInit = {}) => new Response(path, init);
       let asks = 0;
       there = (path) => (path.endsWith("/log") ? more("x", { headers: { "x-log-next": String(++asks) } }) : job(path));
-      expect(await towerline("laptop", root, "logs", "j1")).toEqual({ code: 0, out: "x", err: "" });
+      expect(await towerline("laptop", root, "logs", id)).toEqual({ code: 0, out: "x", err: "" });
+      expect(asks).toBe(1);
+      // Nor is one that says a whole part, and that the next is the same again.
+      asks = 0;
+      there = (path) => {
+        if (!path.endsWith("/log")) return job(path);
+        asks++;
+        return more("x".repeat(256 * 1024), { headers: { "x-log-next": "0" } });
+      };
+      expect((await towerline("laptop", root, "logs", id)).out).toHaveLength(256 * 1024);
       expect(asks).toBe(1);
       // One that says far too much is read no further.
       there = (path) => (path.endsWith("/log") ? more("x".repeat(2 ** 20 + 1)) : job(path));
-      expect(await towerline("laptop", root, "logs", "j1")).toEqual({
+      expect(await towerline("laptop", root, "logs", id)).toEqual({
         ...{ code: 1, out: "" },
         err: "towerline logs: the router mac can't be asked: its answer is too long, or didn't come whole in time\n",
       });
       there = job;
-      const { code, err } = await towerline("laptop", root, "cancel", "j1");
+      const { code, err } = await towerline("laptop", root, "cancel", id);
       expect(code).toBe(1);
       expect(err).toMatch(/^towerline cancel: no[^\u001b]*\n$/);
-      expect((await towerline("laptop", root, "status", "j1")).out).toContain("reports ");
+      expect((await towerline("laptop", root, "status", id)).out).toContain("reports ");
     } finally {
       globalThis.fetch = real;
     }
