@@ -1,0 +1,31 @@
+docs/PLAN.md
+  s_9603ee032f59d3::t_72258dbcc4dd6b 1014-1015
+src/boxes.ts
+  s_4bc306d3b0ad37::t_c25eb32adc89aa 449-450,596,667-669,681-683,723
+test/instabox.test.ts
+  s_4bc306d3b0ad37::t_12962a16556239 953,955-960
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "71f766930a423de5e77eeec52fe747f6a5a5db96",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_9603ee032f59d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "30205f16-9ff9-48df-be67-1db9305e328a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
