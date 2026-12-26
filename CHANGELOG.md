@@ -16,6 +16,8 @@ cloud has no room instead of failing.
 - **A project whose jobs all run on other machines is watched now**, if its settings say `watch:`. They were passed over.
 - **Upgrade each of your other machines by hand once more.** `towerline config set upgrade router`, on one, then has it follow
   its router by itself.
+- **Give a limited machine its project again** (`towerline machines limit`) if that project's remote is a relative path, such as
+  `../web.git`: it counts as the whole path now.
 
 ### New
 
