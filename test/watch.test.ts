@@ -222,7 +222,7 @@ describe("the watched branches", () => {
           "towerline",
           "run",
           "--detach",
-          "--report",
+          "--on-remote",
           "--replace",
           "--project",
           "web",

@@ -108,8 +108,9 @@ watch:
   every push starts its jobs, whichever machine or tool made it, as a hosted CI does, and a project needs no pre-push
   hook. `false` leaves branches out: a bot's are in the repository itself, and its updates would run here.
 
-- **Which repositories.** Those the agent's background runs have checkouts of: making one says the repository's
-  folder and the project beside it (`checkouts/<project>-<hash>/repository.json`). Which of their branches: what the
+- **Which repositories.** Those that background runs are from: as its first job is queued, a run says the repository's
+  folder and the project (`checkouts/<project>-<hash>/repository.json`), beside the checkouts if a job makes one. (Until
+  0.30.0 only a job that ran here said it, so a machine that only routes, TOW-94, watched nothing.) Which of their branches: what the
   working tree's settings watch: the main one's, for the runs started in any of its worktrees, so watching goes on when one
   is deleted, and a repository is looked at once.
 - **How it knows.** Every 30 seconds, and as it starts, it asks the repository's `origin` for the branches' heads (one
@@ -117,9 +118,10 @@ watch:
   the next look.
 - **What runs.** A head it hasn't seen whose commit no job here ran (a push from this machine queued its own): its
   commit is fetched (by its id: `origin/<branch>` and `FETCH_HEAD` don't move), and the set its own settings name for
-  the branch runs as the pre-push hook's would, `towerline run --detach --report --replace --set <set> --commit
-  <head> --branch <branch> --repo <origin>`, of the project its checkouts are of: in the queue, in history, and its
-  statuses on the commit where Towerline knows the code host (GitHub). A head whose settings don't watch the branch
+  the branch runs as the pre-push hook's would, `towerline run --detach --report --on-remote --replace --set <set>
+  --commit <head> --branch <branch> --repo <origin>`, of the project its checkouts are of: in the queue, in history, and
+  its statuses on the commit. Without `--report` where Towerline doesn't know the code host (any but GitHub), since a run
+  refuses it there. `--on-remote` says what no branch here does: another machine may be given the commit. A head whose settings don't watch the branch
   any more runs nothing.
 - **The newest only.** A look sees the branch's head, not each commit that came: after a sleep, three merges run
   once, for the last. `--replace` cancels an older head's jobs still waiting; those running go on.

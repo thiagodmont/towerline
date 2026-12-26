@@ -11,6 +11,7 @@ import { title } from "./history.ts";
 import { keyOf } from "./jobs.ts";
 import { type Again, FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
+import { MACHINE } from "./routing.ts";
 import { printable, run } from "./run.ts";
 import type { System } from "./system.ts";
 import { commitNow, commitOf, fine, plans } from "./wait.ts";
@@ -97,9 +98,15 @@ async function folderOf(
     if (repo === undefined) return root;
     const remotes = (await git(["remote"], root)).out.split("\n").filter((name) => name !== "");
     for (const name of remotes) {
-      const { out } = await git(["remote", "get-url", name], root);
-      // As it is written too: a job from before Towerline 0.30.0 has the relative path.
-      if (repoUrl(out) === repo || (await remoteAddress(out, root, git)) === repo) return root;
+      // What git makes of it, and what the settings have: a watched branch's job has that, whatever `insteadOf` says.
+      const asked = [
+        ["remote", "get-url", name],
+        ["config", "--get", `remote.${name}.url`],
+      ];
+      for (const { out } of await Promise.all(asked.map((args) => git(args, root)))) {
+        // As it is written too: a job from before Towerline 0.30.0 has the relative path.
+        if (repoUrl(out) === repo || (await remoteAddress(out, root, git)) === repo) return root;
+      }
     }
   }
   return undefined;
@@ -261,7 +268,8 @@ async function start(
   sys: System,
   dir: string,
   on: string | undefined,
-  like: Pick<Job, "project" | "commit" | "branch" | "repo" | "pr" | "report" | "again"> = jobs[0] as Job,
+  like: Pick<Job, "project" | "commit" | "branch" | "repo" | "pr" | "report" | "again"> &
+    Partial<Pick<Job, "targets">> = jobs[0] as Job,
 ): Promise<number> {
   const say = (line: string) => io.err(`towerline rerun: ${line}\n`);
   const root = await folderOf({ ...like, commit: like.commit as string }, sys, dir);
@@ -282,6 +290,8 @@ async function start(
   const made = [
     "--detach",
     ...([...jobs, like].some((job) => job.report) ? ["--report"] : []),
+    // Another machine could be given its commit then, so its remote has it, though no branch here may say so.
+    ...([...jobs, like].some((job) => job.targets?.includes(MACHINE)) ? ["--on-remote"] : []),
     ...madeFor(like),
     ...said,
   ];

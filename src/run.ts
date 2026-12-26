@@ -14,7 +14,7 @@ import {
 import { constants as os } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
-import { gitWith, lease, remoteAddress, type Source, sourceOf, withoutGitEnv } from "./checkout.ts";
+import { gitWith, lease, rememberSource, remoteAddress, type Source, sourceOf, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events, Unanswering } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
@@ -141,6 +141,8 @@ export interface Options {
   entries?: string[];
   /** The machine that pushed what it runs, as the agent starts it for one (`Pushes`): not for its user to say. */
   pushedBy?: string;
+  /** Its commit is on its remote, as the agent saw there (`Watcher`): not for its user to say. */
+  onRemote?: boolean;
   /** The jobs it needs that passed for the commit aren't run again: what they gave is used (`--reuse`). */
   reuse?: boolean;
   /** A set of the project's jobs to run, by its name in towerline.yml (`sets:`): `towerline run --set`. */
@@ -193,6 +195,11 @@ export function parseRun(args: readonly string[]): Options | string {
       const which = flag === "--replace" ? "queued" : flag.slice("--replace=".length);
       if (which !== "queued" && which !== "running") return "`--replace` is `--replace` or `--replace=running`";
       options.replace = which;
+      i -= 1;
+      continue;
+    }
+    if (flag === "--on-remote") {
+      options.onRemote = true;
       i -= 1;
       continue;
     }
@@ -374,6 +381,8 @@ export class Background {
   #lastSaid = "it ended";
   /** Where it is from (`sourceOf`); nothing when that is no repository. */
   readonly from: Source | undefined;
+  readonly #checkouts: string;
+  #remembered = false;
   /** Its job, once queued: a command's run. */
   readonly #own: BackgroundJob;
   /** A run of the project's jobs: the one that failed (its job, when it was queued), and with what code. */
@@ -385,6 +394,7 @@ export class Background {
     this.from = from;
     this.#own = this.job();
     const p = paths(dir);
+    this.#checkouts = p.checkouts;
     try {
       ownFolder(p);
       this.#fd = openLog(p, p.detachedLog);
@@ -398,6 +408,13 @@ export class Background {
         if (this.#fd !== undefined) writeSync(this.#fd, `${new Date().toISOString()} [${process.pid}] ${text}`);
       },
     };
+  }
+
+  /** Says where it is from, once a job of its is queued: one that runs elsewhere makes no checkout that would. */
+  #remember(): void {
+    if (this.from === undefined || this.#remembered) return;
+    this.#remembered = true;
+    rememberSource(this.#checkouts, this.from);
   }
 
   /** A command's job is queued. */
@@ -422,6 +439,7 @@ export class Background {
           this.io.err(`towerline run: queued again as ${job.id}, after the agent restarted (it was ${last.id})\n`);
         } else this.io.err(`towerline run: queued ${title(job)} as ${job.id}\n`);
         last = job;
+        this.#remember();
         // The first of them only: the run that started it left then.
         this.#tell({ id: job.id, title: title(job) });
       },
@@ -649,7 +667,7 @@ async function handOver(
 ): Promise<Pushed> {
   const { set, job, project, report, replace, detach: _, command: __, ...more } = options;
   // More than one job, one entry of a matrix, or what passed already: this machine's own to run, as its queue knows them.
-  const own = Object.keys(more).some((name) => !["commit", "branch", "repo"].includes(name));
+  const own = Object.keys(more).some((name) => !["commit", "branch", "repo", "onRemote"].includes(name));
   if (own || made.repo === undefined) return {};
   try {
     if (readConfig(paths(dir)).router === undefined) return {};

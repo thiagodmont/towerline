@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Git, gitWith, type Repository, remoteAddress, repositories, withoutGitEnv } from "./checkout.ts";
+import { hostOf } from "./codehost.ts";
 import { Folders, type FoldersOptions, type Unopened } from "./folders.ts";
 import { paths } from "./paths.ts";
 import { commitFiles, isPattern, readSettings, watchedBy } from "./settings.ts";
@@ -43,7 +44,7 @@ export interface WatcherOptions {
 }
 
 /**
- * Watched branches (docs/plan/pushes.md › Watched branches): for each repository the background runs have checkouts of,
+ * Watched branches (docs/plan/pushes.md › Watched branches): for each repository that background runs are from,
  * the branches its settings watch (`watch:`) are asked after on its `origin`. A new head no job here ran (a merge on
  * the code host, a push from elsewhere) runs the set the head's own settings name for it, as the pre-push hook's run
  * would: `towerline run --detach --report --replace --set …` for that commit. The first head seen of a branch is only
@@ -184,7 +185,10 @@ export class Watcher {
           ...this.#self,
           "run",
           "--detach",
-          "--report",
+          // Refused for a code host that isn't known: its statuses would go nowhere.
+          ...(repo !== undefined && hostOf(repo) !== undefined ? ["--report"] : []),
+          // Fetched by its id, no branch here says so, and another machine is given only what its remote has.
+          "--on-remote",
           "--replace",
           "--project",
           project,

@@ -128,7 +128,7 @@ function baseOf(checkouts: string, project: string, repo: string): string {
   return other === undefined ? its : join(checkouts, other);
 }
 
-/** What a project's checkouts are of (`repository.json` beside them): the agent watches its branches from there. */
+/** What a project's checkouts are of (`repository.json` beside them, or alone when its jobs run elsewhere): the agent watches its branches from there. */
 export interface Repository {
   /** The project's name, as its jobs have it. */
   project: string;
@@ -164,7 +164,23 @@ export function readRepository(file: string): Repository | undefined {
   }
 }
 
-/** The repositories the background runs have checkouts of, each once, as their `repository.json` says. */
+/**
+ * Says where a background run is from, wherever its jobs run: the agent watches the repository's branches from there. A
+ * job that runs here makes its checkout beside it.
+ */
+export function rememberSource(checkouts: string, { project, repo }: Pick<Source, "project" | "repo">): void {
+  try {
+    const base = baseOf(checkouts, project, repo);
+    mkdirSync(base, { recursive: true, mode: 0o700 });
+    remember(base, { project, root: repo });
+    // When it was last used, for the agent, which deletes the old ones (`oldCheckouts`): no lock says it here.
+    utimesSync(base, new Date(), new Date());
+  } catch {
+    // Not needed for its jobs, as in `remember`.
+  }
+}
+
+/** The repositories the background runs are from, each once, as their `repository.json` says. */
 export function repositories(checkouts: string): Repository[] {
   if (!existsSync(checkouts)) return [];
   const found = new Map<string, Repository>();

@@ -15,7 +15,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkoutsOf, type Git, gitWith, lease, readRepository } from "../src/checkout.ts";
+import {
+  checkoutsOf,
+  type Git,
+  gitWith,
+  lease,
+  readRepository,
+  rememberSource,
+  repositories,
+} from "../src/checkout.ts";
 import { folderAt, GONE_MS, oldCheckouts, removeCheckouts, sizeOf, Tidier, UNSURE_MS } from "../src/tidy.ts";
 
 let dir: string;
@@ -149,6 +157,35 @@ describe("old checkouts", () => {
     writeFileSync(file, "");
     expect(oldCheckouts(file)).toEqual([]);
     expect(new Tidier(file, git, () => {}).size()).toBeUndefined();
+  });
+
+  it("go with what says a repository whose jobs all ran elsewhere: it has none", async () => {
+    const root = await task("web");
+    const base = checkoutsOf(checkouts, "web", root);
+    rememberSource(checkouts, { project: "web", repo: root });
+    // By another name, it is the same repository: watched once.
+    rememberSource(checkouts, { project: "other", repo: root });
+    expect(repositories(checkouts)).toEqual([{ project: "web", root }]);
+    // A job that runs here later makes its checkout beside it.
+    const path = await job(root);
+    expect(path).toBe(join(base, "1"));
+    expect(repositories(checkouts)).toEqual([{ project: "web", root }]);
+    rmSync(base, { recursive: true });
+    rememberSource(checkouts, { project: "web", repo: root });
+    expect(bases(after(GONE_MS))).toEqual([]);
+    // Each run says that it is in use, as a lease does.
+    const long = new Date(Date.now() - UNSURE_MS);
+    utimesSync(base, long, long);
+    rememberSource(checkouts, { project: "web", repo: root });
+    expect(Date.now() - statSync(base).mtimeMs).toBeLessThan(GONE_MS);
+    rmSync(root, { recursive: true });
+    const [old] = oldCheckouts(checkouts, after(GONE_MS));
+    expect(old).toMatchObject({ base, copies: [] });
+    expect(await removeCheckouts(old as NonNullable<typeof old>, git)).toBe(true);
+    expect(existsSync(base)).toBe(false);
+    // Where nothing can be written, its jobs go on.
+    writeFileSync(join(dir, "file"), "");
+    rememberSource(join(dir, "file"), { project: "web", repo: root });
   });
 
   it("aren't old while jobs use them: a lease stamps them as it starts and ends", async () => {

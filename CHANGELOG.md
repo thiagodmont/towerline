@@ -95,6 +95,9 @@ Each release's notes are its section here; the release workflow publishes them.
   only the router could show it. `towerline ls` on the laptop lists what was pushed from there now, with the router's name,
   and `towerline status`, `logs`, `logs --follow` and `cancel` take those jobs' ids. It shows nothing of the router's other
   jobs. The router needs this version, and only jobs pushed after its upgrade are shown.
+- **A watched branch runs when your jobs all run elsewhere.** The agent only knew a repository once a job of it had run on
+  that machine: with `slots: 0`, or with every job on a cloud, `watch:` ran nothing and didn't say so.
+- **A watched branch runs on any code host**, without a status where that isn't GitHub. Its set was refused at each look.
 
 ## 0.29.0
 
