@@ -149,6 +149,16 @@ export interface ConfigChange {
   name?: string;
 }
 
+/** Refuses a name that is no cloud target of Towerline's, so none this machine can turn on or off. */
+export function checkCloudName(name: string): void {
+  if (CLOUD_NAMES.includes(name)) return;
+  if (name === LOCAL) throw new BadChange("`targets` names the cloud targets: `local`, this machine, is always on");
+  if (name === MACHINE) {
+    throw new BadChange("`targets` names the cloud targets: `machine` is on while this machine listens (`listen`)");
+  }
+  throw new BadChange(`no cloud target is called \`${name}\` (${CLOUD_NAMES.join(", ")})`);
+}
+
 /** A change that can't be made, as asked: nothing was written. */
 export class BadChange extends Error {
   constructor(message: string) {
@@ -198,13 +208,9 @@ export function changeConfig(p: Paths, change: unknown): { config: Config; write
   } catch (error) {
     throw new BadChange((error as Error).message);
   }
-  const unknown =
-    isObject(change) && change.targets != null && config.targets?.find((name) => !CLOUD_NAMES.includes(name));
-  if (unknown === LOCAL) throw new BadChange("`targets` names the cloud targets: `local`, this machine, is always on");
-  if (unknown === MACHINE) {
-    throw new BadChange("`targets` names the cloud targets: `machine` is on while this machine listens (`listen`)");
-  }
-  if (unknown) throw new BadChange(`no cloud target is called \`${unknown}\` (${CLOUD_NAMES.join(", ")})`);
+  // One the file has already, written by hand, isn't this change's: the agent leaves it out, and says so.
+  const had = (before as { targets?: string[] }).targets ?? [];
+  if (change.targets != null) for (const name of config.targets ?? []) if (!had.includes(name)) checkCloudName(name);
   return { config, write: () => writeConfig(p, after) };
 }
 

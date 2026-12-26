@@ -276,22 +276,26 @@ towerline dashboard --no-open
 
 ## config
 
-This machine's role (a router, or a router and runner) and its settings ([config.json](/docs/reference/config-json)): each one's value, whether it is the default, and what the agent runs with when that differs. With `set` or `unset`, changes one and prints them all; after `set listen` and `set router`, what came of it and what to do next (with `--json`, always the settings). It starts no agent. Since 0.15.0.
+This machine's role (a router, or a router and runner) and its settings ([config.json](/docs/reference/config-json)): each one's value, whether it is the default, and what the agent runs with when that differs. With `set`, `unset`, `add` or `remove`, changes one and prints them all; after `set listen` and `set router`, what came of it and what to do next (with `--json`, always the settings). It starts no agent. Since 0.15.0.
 
 ```sh
 towerline config [--json]
 towerline config set <setting> <value>
 towerline config set listen [address]
 towerline config unset <setting>
+towerline config add targets <name>
+towerline config remove targets <name>
 ```
 
 | Setting | Value | Taken |
 | ------- | ----- | ----- |
 | `slots` | A whole number, 0 or more. With 0, this machine [only routes jobs](/docs/guides/slots-and-locks#no-slots-a-router-only) (since 0.17.0). | At once, by the agent that runs |
-| `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list. | Once the agent restarts |
+| `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list: `add` and `remove` change one. | Once the agent restarts |
 | `listen` | This machine's address, as your other machines reach it, and a port (`192.168.1.10:7433`; 7433 when you give none), or several with commas (since 0.22.0). They can then run its jobs. Since 0.18.0. Given no address, it finds this machine's (since 0.19.0), the one on Tailscale too (since 0.22.0). | At once |
 | `router` | The code `towerline machines add` makes on another machine: this one then runs that one's jobs, as [`towerline join`](#join) does. It can't be set with `listen`, or with 0 slots. Since 0.18.0. | At once |
 | `keys.instabox`, `keys.boat` | The name of the variable the provider's API key is in, never the key. | Once the agent restarts |
+
+`add targets boat` turns a cloud target on, and `remove targets boat` turns it off. Both leave the others as they are, with nothing set too: `github`, the default, stays. Several go with commas. One that is on already, or off, is said so on stderr, with exit code 0. Since 0.30.0; before, `set targets` with the whole list is the way.
 
 `unset` puts a setting back to its default. A change is refused, with nothing written, when the value is wrong, when `config.json` is wrong already, or when a waiting job needs more slots than you ask for. When the agent must restart to take a change, the command says so on stderr.
 

@@ -69,6 +69,7 @@ The easiest way to change a setting is [`towerline config`](/docs/reference/cli#
 
 ```sh
 towerline config set slots 3
+towerline config add targets boat # since 0.30.0: leaves the other targets as they are
 ```
 
 The agent reads the file itself only when it starts. After you edit it by hand, or change `targets` or `keys`, restart the agent:

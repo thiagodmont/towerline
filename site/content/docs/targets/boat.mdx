@@ -32,11 +32,11 @@ On a machine with no browser, put an API key in `CI_BOAT_KEY` instead. Make one 
 ### Turn it on for this machine
 
 ```sh
-towerline config set targets github,boat
+towerline config add targets boat
 towerline agent restart
 ```
 
-That writes `config.json`:
+It leaves the targets you have as they are. Before 0.30.0, name them all: `towerline config set targets github,boat`. That writes `config.json`:
 
 ```json title="config.json"
 { "targets": ["github", "boat"] }
