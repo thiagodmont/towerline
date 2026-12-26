@@ -1137,6 +1137,63 @@ describe("two machines", () => {
     // It runs some twenty jobs: 30 s on a phone.
   }, 120_000);
 
+  it("run on the other what only its settings there let run, with the entries it runs, holding no turn here", async () => {
+    const of = repository("echo unused");
+    const [mine, theirs] =
+      process.platform === "darwin" ? ["ubuntu-latest", "macos-latest"] : ["macos-latest", "ubuntu-latest"];
+    // It ends once the set's other job ran, which takes its turn on this machine.
+    const wait = `until [ -e "${root}/near" ]; do sleep 0.02; done`;
+    writeFileSync(
+      join(of.repo, ".towerline", "workflows", "n.yml"),
+      `on: push
+jobs:
+  away:
+    runs-on: \${{ matrix.os }}
+    strategy: { matrix: { os: [${mine}, ${theirs}] } }
+    steps: [{id: sign, run: 'echo "\${{ secrets.KEY }}"'}, {run: ${JSON.stringify(wait)}}]
+  near: { runs-on: x, steps: [{run: ${JSON.stringify(`touch "${root}/near"`)}}] }
+`,
+    );
+    const settings = "jobs:\n  n/away: { on: { machine: { skip: [sign] } } }\nsets:\n  both: [n/away, n/near]\n";
+    writeFileSync(join(of.repo, ".towerline", "towerline.yml"), settings);
+    const git = (...args: string[]) => {
+      const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+      expect(Bun.spawnSync(["git", ...who, ...args], { cwd: of.repo }).exitCode).toBe(0);
+    };
+    git("init", "-q", "--bare", join(root, "origin.git"));
+    git("add", ".");
+    git("commit", "-q", "-m", "two");
+    git("remote", "add", "origin", join(root, "origin.git"));
+    git("push", "-q", "origin", "main");
+    const mac = await router({ slots: 1 });
+    const phone = await runner({ slots: 2 });
+    await connected(mac);
+    // This machine runs another system than the other: of the job's entries, only the other's can run.
+    const sys = {
+      ...realSystem(),
+      platform: process.platform === "darwin" ? "linux" : "darwin",
+      env: { ...process.env, TOWERLINE_HOME: home("mac"), TOWERLINE_JOB: "", TOWERLINE_TARGETS: "" },
+      cwd: of.repo,
+      self: [process.execPath, MAIN],
+    } as const;
+    const towerline = async (...args: string[]) => {
+      const said = { out: "", err: "" };
+      const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+      return { code, ...said };
+    };
+    const why = "n/away can't run here (the secret `KEY`): it goes to machine\n";
+    expect(await towerline("run", "--set", "both")).toMatchObject({ code: 0, err: expect.stringContaining(why) });
+    expect(phone.queue.recent(5).map((j) => j.name)).toEqual([`n/away (${theirs})`]);
+    // In the background too, whose run is a process of its own, of this machine's real system.
+    const detached = await towerline("run", "--detach", "--set", "both");
+    expect(detached).toMatchObject({ code: 0, err: expect.stringContaining(why) });
+    await until("both to have run there", () => mac.queue.recent(9).filter((j) => j.state === "passed").length === 4);
+    expect(phone.queue.recent(5).map((j) => j.name)).toEqual(Array(2).fill(`n/away (${theirs})`));
+    // Here this once, it can't.
+    const here = await towerline("run", "--job", "n/away", "--on", "here");
+    expect(here).toMatchObject({ code: 125, err: "towerline run: n/away can't run here: the secret `KEY`\n" });
+  }, 60_000);
+
   it("say how it failed: its step's code, sudo refused, a commit that can't be had", async () => {
     const of = repository("exit 7");
     const mac = await router();

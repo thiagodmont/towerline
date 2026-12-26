@@ -8,7 +8,7 @@ import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
-import { queuesMore } from "../src/jobs.ts";
+import { type ProjectJob, queuesMore } from "../src/jobs.ts";
 import { StartRefused } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { DETACHED_ENV, MIN_FREE_BYTES, parseRun, RUN_EXIT, runHere } from "../src/run.ts";
@@ -736,6 +736,94 @@ jobs:
       err: expect.stringContaining("more/where: its weight, 3, is more than any of its targets takes (local: 2 slots)"),
     });
     expect(agent.queue.list()).toHaveLength(queued);
+  });
+
+  it("sends a job to those of its targets whose settings let it run there, and refuses one that none can run", async () => {
+    const boat = new FakeTarget("boat", 4);
+    agent = startAgent({ dir: home, targets: [boat], followMs: 5 });
+    const steps = `[{id: sign, run: 'echo \${{ secrets.KEY }}'}, {id: act, uses: acme/deploy@v1}, {run: 'true'}]`;
+    const one = (id: string) => `  ${id}:\n    runs-on: ubuntu-latest\n    steps: ${steps}\n`;
+    workflow(`on: push\njobs:\n${["there", "here", "none", "same", "only"].map(one).join("")}`, "w.yml");
+    settings(`defaults: { targets: [local, boat] }
+jobs:
+  w/there: { on: { boat: { skip: [sign, act] } } }
+  w/here: { on: { local: { skip: [sign, act] } } }
+  w/none: { on: { local: { skip: [sign] }, boat: { skip: [act] } } }
+  w/same: { skip: [act] }
+  w/only: { targets: [boat], on: { local: { skip: [sign, act] } } }
+`);
+    const { sys } = machine();
+    const key = "the secret `KEY`";
+    const both = `the action \`acme/deploy@v1\`; ${key}`;
+    const { out } = await towerline(sys, "jobs");
+    expect(out.split("\n").map((line) => line.replace(/ +/g, " "))).toEqual([
+      `w/there runs elsewhere · on local, boat · not here (${both})`,
+      `w/here runs here · on local, boat · not on \`boat\` (${both})`,
+      `w/none can't run here: the action \`acme/deploy@v1\` · on local, boat · nor on \`boat\` (${key})`,
+      `w/same can't run here: ${key} · on local, boat`,
+      `w/only can't run here: it can't run on \`boat\` (${both}) · on boat`,
+      "",
+    ]);
+    const { jobs } = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+    const said = jobs.map((job: ProjectJob & { runsHere: boolean }) => [job.runsHere, job.blockers.length > 0]);
+    expect(said).toEqual([[false, true], [true, false], ...Array(3).fill([false, true])]);
+    expect(jobs[0]).not.toHaveProperty("barred");
+    expect(jobs[0]).not.toHaveProperty("elsewhere");
+
+    const run = (...args: string[]) => towerline(sys, "run", ...args);
+    // Each by what keeps it from each target; for one target, or the same everywhere, plainly.
+    const no = "towerline run: w/";
+    expect((await run("--job", "w/none")).err).toBe(
+      `${no}none can't run here (the action \`acme/deploy@v1\`), nor on \`boat\` (${key})\n`,
+    );
+    expect((await run("--job", "w/same")).err).toBe(`${no}same can't run here: ${key}\n`);
+    expect((await run("--job", "w/only")).err).toBe(`${no}only can't run on \`boat\` (${both})\n`);
+    expect((await run("--job", "w/there", "--on", "local")).err).toBe(`${no}there can't run here: ${both}\n`);
+    expect((await run("--job", "w/here", "--on", "boat")).err).toBe(`${no}here can't run on \`boat\` (${both})\n`);
+    expect(agent.queue.list()).toEqual([]);
+
+    const here = await run("--job", "w/here");
+    expect(here).toMatchObject({
+      code: 0,
+      err: expect.stringContaining(`w/here can't run on \`boat\` (${both}): it goes to local`),
+    });
+    const there = run("--job", "w/there");
+    await until(() => boat.started.length === 1);
+    boat.end(boat.started[0]?.id as string, {
+      state: "passed",
+      exitCode: 0,
+      result: { result: "success", outputs: {} },
+    });
+    expect(await there).toMatchObject({
+      code: 0,
+      err: expect.stringContaining(`w/there can't run here (${both}): it goes to boat`),
+    });
+    expect(agent.queue.list().map((j) => [j.name, j.targets])).toEqual([
+      ["w/here", ["local"]],
+      ["w/there", ["boat"]],
+    ]);
+    // In the slot of another job it runs here, wherever it may go: refused.
+    const nested = await run("--name", "outer", "--", ...sys.self, "run", "--job", "w/there");
+    expect(nested.code).toBe(125);
+    // Not in that of one that ended.
+    const leftover = towerline({ ...sys, env: { ...sys.env, TOWERLINE_JOB: "gone" } }, "run", "--job", "w/there");
+    await until(() => boat.started.length === 2);
+    boat.end(boat.started[1]?.id as string, {
+      state: "passed",
+      exitCode: 0,
+      result: { result: "success", outputs: {} },
+    });
+    expect((await leftover).code).toBe(0);
+    // A target there isn't is a typo, not one that can't run it.
+    settings("jobs:\n  w/here: { targets: [local, baot], on: { local: { skip: [sign, act] } } }\n");
+    expect((await run("--job", "w/here")).err).toContain("w/here: no target is called `baot`");
+    expect((await towerline(sys, "jobs")).out).toMatch(/w\/here +can't run here: no target is called `baot`/);
+    settings("jobs:\n  w/there: { targets: [local, boat], on: { boat: { skip: [sign, act] } } }\n");
+    // Its one able target not turned on: it says both.
+    await agent.stop();
+    agent = startAgent({ dir: home });
+    expect((await run("--job", "w/there")).err).toMatch(/w\/there.*boat.*; it can't run here \(the action/);
+    expect((await towerline(sys, "jobs")).out).toMatch(/w\/there +can't run here: the action/);
   });
 
   it("runs a one-command job through the queue, with its env and TOWERLINE=1", async () => {

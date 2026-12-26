@@ -264,6 +264,13 @@ function inspect(job: WorkflowJob, actions: Readonly<Record<string, ActionUse>>,
   }
 }
 
+/** What keeps a job from running on `target`, as its settings are there (`blockers`: where it was read for). */
+export function blockersOn(job: WorkflowJob, settings: Settings, target: string): string[] {
+  const there = { ...job, blockers: [], notes: [] };
+  inspect(there, { ...ACTIONS, ...settings.actions }, jobRouting(settings.routing, job.key, target));
+  return there.blockers;
+}
+
 /** A matrix that isn't one GitHub would make: the job can't run, as one whose expression fails can't. */
 export class MatrixFailure extends Error {}
 

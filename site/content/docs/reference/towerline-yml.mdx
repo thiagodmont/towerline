@@ -49,7 +49,7 @@ Keyed by the job's name as `towerline run --job` takes it: `<workflow>/<job>` fo
     targets: { type: "string[]", description: "The targets it may run on, in the order it prefers them. The queue gives it the first with room.", default: "defaults' targets, else [local]" },
     weight: { type: "integer", description: "How much of a target it takes: 0 for a tiny job that shouldn't wait for a slot (since 0.26.0). towerline run --weight overrides it once.", default: "defaults' weight, else 1" },
     env: { type: "mapping", description: "Variables over the workflow's, the job's and the step's, and over defaults' env." },
-    skip: { type: "string[]", description: "Steps left out, by their id or name. Not for a run: job." },
+    skip: { type: "string[]", description: "Steps left out, by their id or name. Under on:, on that target only: a job goes to those of its targets that can run what is left of it (since 0.30.0). Not for a run: job." },
     sudo: { type: "boolean", description: "Whether its steps may run sudo. Not for a run: job.", default: "defaults' sudo, else false on local and machine, true elsewhere" },
     locks: { type: "string[]", description: "What it needs alone: it starts only when no running job holds any of these. With defaults', 16 at most." },
     run: { type: "string", description: "Makes this a one-command job: sh -c the command, in the repository's root, with its env and TOWERLINE=1. Runs on your own machines only: this one, and the others when it says runs-on." },

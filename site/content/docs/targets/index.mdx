@@ -45,6 +45,12 @@ jobs:
 
 `sudo` is allowed by default on every cloud target (each gives a job a fresh machine, thrown away after it) and refused by default on `local` and `machine`, which are still someone's after the job.
 
+A job whose step needs what Towerline can't give it, such as a secret, runs on the targets where `skip` leaves that step out. The others are passed over, and the run says why (since 0.30.0; before, only the settings for this machine counted):
+
+```text
+towerline run: ci/release can't run here (the secret `SIGNING_KEY`): it goes to github
+```
+
 `targets` and `weight` decide where a job is queued, before its target is known, so they stay at the job's top level and can't go under `on:`.
 
 ### Overflow from this machine to a cloud
