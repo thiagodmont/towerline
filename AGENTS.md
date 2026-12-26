@@ -26,10 +26,11 @@
   `site/deploy` (wrangler, with the maintainer's Cloudflare sign-in).
 - Dependabot opens its pull requests weekly (`.github/dependabot.yml`), and once a week an agent handles all that are
   open: nothing starts it by itself, so whoever works here in a week without it does it. Read each update first (its
-  release notes, what it now does by default, and what uses it here), then merge it when its `pull request (…)` checks
-  are green: they are all a bot's pull request gets. One that fails, or that changes more than a version, is a branch
-  of its own with the fix, which closes it. `@types/bun` has Bun's version. Dependabot doesn't read
-  `.towerline/workflows`: give its actions the same versions by hand. The dispatcher
+  release notes, what it now does by default, and what uses it here), then merge it once all its checks are green: the
+  `pull request (…)` ones and, when it changes `package.json` or `release.yml`, Release's dry run. None of them builds
+  the website: for an update in `site/`, run `pnpm check` there on its branch first. One that fails, or that needs more
+  than a version, gets a branch of its own with the fix, and Dependabot closes its own. `@types/bun` has Bun's version.
+  Dependabot doesn't read `.towerline/workflows`: give its actions the same versions by hand. The dispatcher
   (`.github/workflows/towerline.yml`) runs pull requests from forks: its setup actions keep their caches off.
 - Releases: set the version in `package.json`, turn `## Unreleased` in `CHANGELOG.md` into its section, merge, then push the tag
   `v<version>` (`.github/workflows/release.yml` says what it does and needs).
