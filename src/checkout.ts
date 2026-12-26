@@ -246,8 +246,9 @@ async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git)
 
 /**
  * The address of a remote of the repository at `cwd` as a job keeps it (`repoUrl`). A path from the repository's folder
- * (`../web.git`) is made whole, as it is read from other folders: a mirror's, or another machine's. From the main working
- * tree's, whichever worktree asks: git made each of those where it is, and the address is one.
+ * (`../web.git`) is made whole, as it is read from other folders: a mirror's, or another machine's. Git reads it from the
+ * top of the worktree it runs in, so from there when a repository is there. From most linked worktrees (Towerline's own
+ * checkouts, too) it leads nowhere: then it is the main working tree's, where the remote was named.
  */
 export async function remoteAddress(remote: string, cwd: string, git: Git): Promise<string> {
   if (!isRelativePath(remote)) return repoUrl(remote);
@@ -255,8 +256,12 @@ export async function remoteAddress(remote: string, cwd: string, git: Git): Prom
   const [top, own, common] = out.split("\n");
   if (code !== 0 || top === undefined || own === undefined || common === undefined) return remote;
   const shared = resolve(cwd, common);
-  const base = resolve(cwd, own) === shared ? top : await mainFolder(shared, git);
-  return base === undefined ? remote : resolve(realpathSync(base), remote);
+  const from = (folder: string) => resolve(realpathSync(folder), remote);
+  // As git finds it: with its `.git` or not.
+  if (resolve(cwd, own) === shared || [from(top), `${from(top)}.git`].some((path) => existsSync(path)))
+    return from(top);
+  const main = await mainFolder(shared, git);
+  return main === undefined || !existsSync(main) ? remote : from(main);
 }
 
 /**

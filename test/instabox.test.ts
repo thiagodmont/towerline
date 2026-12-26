@@ -296,6 +296,14 @@ describe("the commits sent to a box", () => {
       const into = mkdtempSync(join(dir, "into-"));
       expect(await mirrorCommits(mirrors, git).bundle(whole, first, "job/j1", into)).toBe(true);
     }
+    // Where a worktree's own folder leads to another repository, that is the one git asks from there.
+    const other = join(dir, "x", "origin.git");
+    await run(dir, "clone", "-q", "--bare", origin, other);
+    await run(deep, "remote", "set-url", "origin", "../../../origin.git");
+    const further = join(dir, "x", "a", "b", "further");
+    await run(deep, "worktree", "add", "-q", further);
+    await run(further, "ls-remote", "origin");
+    expect(await madeIn(further)).toBe(join(real, "x", "origin.git"));
     // A submodule's git folder is elsewhere, and says where its main working tree is.
     const outer = join(dir, "outer");
     await run(dir, "clone", "-q", origin, outer);

@@ -61,7 +61,7 @@ Everything after `--` is the command, word for word. Give exactly one of `-- <co
 | `--replace=running` | The same, and stop the running ones too. | Off |
 | `--commit SHA` | The commit it runs for: 7 to 64 hex characters. `--detach` runs this commit. | `HEAD` |
 | `--branch B` | The branch it runs for (`refs/heads/` is dropped). | The current branch; none on a detached head |
-| `--repo URL` | The repository it runs for. | The URL of the branch's remote, else `origin`'s |
+| `--repo URL` | The repository it runs for. A path from its folder, such as `../web.git`, is kept as the whole path (since 0.30.0). | The URL of the branch's remote, else `origin`'s |
 | `--pr N\|URL` | The pull request it runs for: a number (`12`, `#12`) or its page's URL. | Found by the agent |
 | `--job W/J` | Run a job of `.towerline/workflows` (`<workflow>/<job>`), after the jobs it needs, or a one-command job of towerline.yml (`run:`). Each matrix entry waits for a slot. Repeat it for several jobs, run as one (since 0.30.0). Since 0.8.0. | None |
 | `--entry NAME` | Of the matrix of a `--job`, run this entry only, by its name in `towerline ls` (`"ci/test (1)"`). Repeat it for several. Since 0.30.0. | Every entry |
