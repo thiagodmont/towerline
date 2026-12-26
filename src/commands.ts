@@ -343,7 +343,7 @@ const REPORT_USAGE = {
 
 /**
  * `towerline history`, `stats` and `signals`: what the jobs the agent keeps say (docs/plan/commits.md › History and
- * stats, Signals). Asks the agent, starting it when none runs.
+ * stats, docs/plan/running.md › Signals). Asks the agent, starting it when none runs.
  */
 export async function report(
   name: ReportName,
