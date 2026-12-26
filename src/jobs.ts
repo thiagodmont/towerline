@@ -22,6 +22,7 @@ import {
 } from "./expressions.ts";
 import { type Again, type Job, lockList, locksAt, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
 import { folder, paths } from "./paths.ts";
+import { sayOutside } from "./pulls.ts";
 import { NO_SLOTS } from "./role.ts";
 import {
   awayNotes,
@@ -36,7 +37,6 @@ import {
   keysHere,
   LOCAL,
   MACHINE,
-  OUTSIDE,
   onlyOwn,
   othersRun,
   placementProblem,
@@ -121,7 +121,7 @@ export interface ProjectJob {
   locksOn?: Record<string, string[]>;
   /** Whether GitHub's machines run it for an outside pull request, when the dispatcher is started for those. */
   outside: boolean;
-  /** Its settings say so themselves (`outside:`), rather than its targets: not in `--json`. */
+  /** Its settings say it themselves (`outside:`), rather than its targets: not in `--json`. */
   outsideSaid?: true;
   /** Why they don't, though its settings let them: not in `--json` either. */
   outsideWhy?: string;
@@ -256,51 +256,6 @@ function commandSystems({ runsOn, container }: { runsOn?: string[]; container?: 
   return runsOn ?? (container === undefined ? undefined : ["linux"]);
 }
 
-/**
- * Why GitHub's machines don't run each of a project's jobs for a pull request, by its key; nothing for one they run.
- * `jobs` are as read for those machines (`read(root, GITHUB)`). For an outside pull request, what `outside` says goes
- * over a job's targets. For the repository's own (`pull_requests: all`), its targets alone say: its pushes run its jobs
- * where those say too. A job that needs one that doesn't run there doesn't either.
- */
-export function notForPulls(jobs: readonly ProjectJob[], outside: boolean): (key: string) => string | undefined {
-  const byKey = new Map(jobs.map((job) => [job.key, job]));
-  const settingsWhy = (job: ProjectJob): string | undefined => {
-    if (job.run !== undefined) return "a one-command job runs only where its run is";
-    if (outside ? job.outside : job.targets.includes(GITHUB)) return undefined;
-    if (outside && job.outsideSaid) return `its settings leave outside pull requests out (\`${OUTSIDE}: false\`)`;
-    const listed = `its targets (${job.targets.join(", ")}) don't have \`github\``;
-    return outside ? `${listed}, and it doesn't say \`${OUTSIDE}: true\`` : listed;
-  };
-  const known = new Map<string, string | undefined>();
-  const whyNot = (key: string, seen: ReadonlySet<string> = new Set()): string | undefined => {
-    if (known.has(key)) return known.get(key);
-    const job = byKey.get(key) as ProjectJob;
-    let why = settingsWhy(job) ?? job.blockers[0];
-    if (why === undefined) {
-      const group = key.slice(0, key.indexOf("/"));
-      const needed = job.needs
-        .map((id) => `${group}/${id}`)
-        .find((id) => !seen.has(id) && byKey.has(id) && whyNot(id, new Set([...seen, key])) !== undefined);
-      if (needed !== undefined) why = `it needs ${needed}, which isn't run`;
-    }
-    known.set(key, why);
-    return why;
-  };
-  return (key) => whyNot(key);
-}
-
-/** Of jobs whose settings let GitHub's machines run them for outside pull requests, says those that can't run there. */
-export function sayOutside(found: readonly ProjectJob[], root: string): void {
-  if (!found.some((job) => job.outside)) return;
-  const why = notForPulls(workflowSource.read(root, GITHUB).jobs, true);
-  for (const job of found) {
-    const not = job.outside ? why(job.key) : undefined;
-    if (not === undefined) continue;
-    job.outside = false;
-    job.outsideWhy = not;
-  }
-}
-
 export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): ProjectJob {
   const placed = placement(jobRouting(settings.routing, job.key));
   return {
@@ -400,7 +355,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   }
   const sources = [workflowSource, settingsSource].map((source) => source.read(root));
   const found = sources.flatMap((s) => s.jobs);
-  sayOutside(found, root);
+  await sayOutside(found, root, sys);
   const known = await placeJobs(found, sys);
   const problems = sources.flatMap((s) => s.problems);
   const settings = readSettings(root);

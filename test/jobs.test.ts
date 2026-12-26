@@ -240,6 +240,22 @@ describe("towerline jobs", () => {
     expect(none.text).toContain("outside pull requests: not run (services (pg): Towerline starts none)\n");
     expect(none.text).toContain("outside pull requests: not run (it needs ci/a, which isn't run)\n");
     expect(none.json).toEqual([false, false]);
+    // As the plan has them: Windows, a matrix on several machines, and the steps there are on GitHub's machines.
+    workflow(`on: push
+jobs:
+  win: { runs-on: windows-latest, steps: [{ run: echo }] }
+  both:
+    strategy: { matrix: { os: [ubuntu-latest, macos-latest] } }
+    runs-on: \${{ matrix.os }}
+    steps: [{ run: echo }]
+  after: { runs-on: ubuntu-latest, needs: both, steps: [{ run: echo }] }
+  here: { runs-on: ubuntu-latest, steps: [{ name: upload, run: 'echo \${{ secrets.KEY }}' }] }
+`);
+    const plan = await said("defaults: { outside: true }\njobs:\n  ci/here: { on: { local: { skip: [upload] } } }\n");
+    expect(plan.json).toEqual([false, true, false, false]);
+    expect(plan.text).toContain("outside pull requests: not run (Towerline has no Windows build)\n");
+    expect(plan.text).toContain("not run (it needs every entry of ci/both, which run on several machines)\n");
+    expect(plan.text).toMatch(/ci\/here +runs here · outside pull requests: not run \(the secret `KEY`\)\n/);
     workflow(
       "on: push\njobs:\n  a: { runs-on: x, steps: [{ run: echo }] }\n  b: { runs-on: x, steps: [{ run: echo }] }\n",
     );

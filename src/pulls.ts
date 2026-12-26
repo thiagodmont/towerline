@@ -2,10 +2,10 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { ACTIONS } from "./actions.ts";
 import type { Io } from "./cli.ts";
 import { type Value, valueOf } from "./expressions.ts";
-import { githubContext, notForPulls, type ProjectJob, runList, settingsSource, workflowSource } from "./jobs.ts";
+import { githubContext, type ProjectJob, runList, settingsSource, workflowSource } from "./jobs.ts";
 import { systemsOf } from "./model.ts";
 import { folder } from "./paths.ts";
-import { GITHUB, HERE, HERE_VAR, jobRouting } from "./routing.ts";
+import { GITHUB, HERE, HERE_VAR, jobRouting, OUTSIDE } from "./routing.ts";
 import { readSettings, type Settings } from "./settings.ts";
 import type { System } from "./system.ts";
 import {
@@ -60,6 +60,39 @@ export function fromOutside(event: unknown): { outside: boolean; who: string } |
   // A fork deleted since has no head repository: it was one.
   if (typeof head !== "string" || head !== base) return { outside: true, who: "a fork's" };
   return { outside: false, who: "the repository's own" };
+}
+
+/**
+ * Why GitHub's machines don't run each of a project's jobs for a pull request, by its key; nothing for one they run.
+ * `jobs` are as read for those machines (`read(root, GITHUB)`). For an outside pull request, what `outside` says goes
+ * over a job's targets. For the repository's own (`pull_requests: all`), its targets alone say: its pushes run its jobs
+ * where those say too. A job that needs one that doesn't run there doesn't either.
+ */
+function notForPulls(jobs: readonly ProjectJob[], outside: boolean): (key: string) => string | undefined {
+  const byKey = new Map(jobs.map((job) => [job.key, job]));
+  const settingsWhy = (job: ProjectJob): string | undefined => {
+    if (job.run !== undefined) return "a one-command job runs only where its run is";
+    if (outside ? job.outside : job.targets.includes(GITHUB)) return undefined;
+    if (outside && job.outsideSaid) return `its settings leave outside pull requests out (\`${OUTSIDE}: false\`)`;
+    const listed = `its targets (${job.targets.join(", ")}) don't have \`github\``;
+    return outside ? `${listed}, and it doesn't say \`${OUTSIDE}: true\`` : listed;
+  };
+  const known = new Map<string, string | undefined>();
+  const whyNot = (key: string, seen: ReadonlySet<string> = new Set()): string | undefined => {
+    if (known.has(key)) return known.get(key);
+    const job = byKey.get(key) as ProjectJob;
+    let why = settingsWhy(job) ?? job.blockers[0];
+    if (why === undefined) {
+      const group = key.slice(0, key.indexOf("/"));
+      const needed = job.needs
+        .map((id) => `${group}/${id}`)
+        .find((id) => !seen.has(id) && byKey.has(id) && whyNot(id, new Set([...seen, key])) !== undefined);
+      if (needed !== undefined) why = `it needs ${needed}, which isn't run`;
+    }
+    known.set(key, why);
+    return why;
+  };
+  return (key) => whyNot(key);
 }
 
 /**
@@ -163,6 +196,25 @@ export async function planPull(root: string, sys: System, event: unknown): Promi
   const order = Object.keys(MACHINES);
   plan.cells.sort((a, b) => order.indexOf(a.system) - order.indexOf(b.system));
   return plan;
+}
+
+/**
+ * Of jobs whose settings let GitHub's machines run them for outside pull requests, says those that aren't run there, and
+ * why: as the plan of one would (one that changes nothing, so its jobs are those there are).
+ */
+export async function sayOutside(found: readonly ProjectJob[], root: string, sys: System): Promise<void> {
+  if (!found.some((job) => job.outside)) return;
+  const plan = await planPull(root, { ...sys, cwd: root }, { pull_request: {} });
+  // What is wrong in the project's files is said by whoever lists its jobs.
+  if (typeof plan === "string") return;
+  const run = new Set(Object.values(plan.jobs).flat());
+  for (const job of found) {
+    if (!job.outside || run.has(job.key)) continue;
+    job.outside = false;
+    // Of a job left out for its matrix's entries, the plan names those.
+    const why = plan.notRun.find(({ job: name }) => name === job.key || name.startsWith(`${job.key} (`))?.why;
+    if (why !== undefined) job.outsideWhy = why;
+  }
 }
 
 /**
