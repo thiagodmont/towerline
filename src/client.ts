@@ -182,7 +182,7 @@ export function lasting(execPath: string, exists: (path: string) => boolean = ex
  * output to the agent's log, so a git hook or a pipe waiting on this process isn't kept open by it. Resolves once it
  * started; rejects, saying why, when it couldn't be (a program that isn't there).
  */
-export function spawnAgent(dir: string, self: readonly string[]): Promise<void> {
+export function spawnAgent(dir: string, self: readonly string[]): Promise<Started> {
   const p = paths(dir);
   // Checked here too: the log is opened before the agent can check anything.
   ownFolder(p);
@@ -195,16 +195,25 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<void> 
     env: { ...agentEnv(dir), ...keysIn(dir, process.env) },
   });
   child.unref();
+  const its: Started = { ended: false };
+  child.once("exit", () => {
+    its.ended = true;
+  });
   return new Promise((resolve, reject) => {
     child.once("spawn", () => {
       closeSync(log);
-      resolve();
+      resolve(its);
     });
     child.once("error", (error) => {
       closeSync(log);
       reject(new Error(`couldn't start the agent (\`${self.join(" ")} agent\`): ${error.message}`));
     });
   });
+}
+
+/** An agent's process, once started: whether it is over. */
+export interface Started {
+  ended: boolean;
 }
 
 /** What a started agent needs from the environment, and no more: not the secrets a hook was given for its command. */
@@ -240,8 +249,9 @@ const START_MS = 15_000;
 
 /**
  * The agent serving `dir`, started when none runs (docs/PLAN.md › The local agent: the CLI starts it when it isn't
- * running). Two callers at once may each start one: the second finds the first's lock and leaves. One that is there but
- * doesn't answer in time is `Unanswering`.
+ * running). Two callers at once may each start one: the second finds the first's lock and leaves. So one that ended as it
+ * started may be such a second: the other has the time of an agent that is there, and no more is waited for one that
+ * can't start. One that is there but doesn't answer in time is `Unanswering`.
  */
 export async function ensureAgent(
   dir: string,
@@ -253,17 +263,22 @@ export async function ensureAgent(
   // last one too has time to be answered, or none there would be taken for one that doesn't answer.
   const left = () => Math.max(250, until - Date.now());
   let started = false;
+  let its: Started | undefined;
   for (;;) {
     const said = await client.probe(left(), signal);
     signal?.throwIfAborted();
     if (typeof said === "object") return said;
+    if (its?.ended) {
+      its = undefined;
+      until = Math.min(until, Date.now() + ANSWER_MS);
+    }
     if (said === "absent" && !started) {
       started = true;
-      await start(dir, self);
+      its = (await start(dir, self)) ?? undefined;
       until = Date.now() + (waitMs ?? START_MS);
     } else if (Date.now() >= until) {
       if (said === "unknown") throw new Unanswering(`${unansweringText(dir)}: see \`${paths(dir).log}\``);
-      throw new Error(`the agent didn't start within ${(waitMs ?? START_MS) / 1000} s: see \`${paths(dir).log}\``);
+      throw new Error(`the agent didn't start in time: see \`${paths(dir).log}\``);
     }
     await Bun.sleep(25);
   }
@@ -275,7 +290,7 @@ export interface EnsureOptions {
   /** How long an agent has to answer, and one just started: `ANSWER_MS` and `START_MS` when not said. */
   waitMs: number;
   /** Starts the agent (`spawnAgent`). */
-  start: (dir: string, self: readonly string[]) => void | Promise<void>;
+  start: (dir: string, self: readonly string[]) => void | Started | Promise<Started | undefined>;
   /** Ends the wait, with its reason. */
   signal: AbortSignal;
 }

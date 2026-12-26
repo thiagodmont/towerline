@@ -183,7 +183,7 @@ jobs:
     timeout-minutes: 0.002
     steps:
       - timeout-minutes: 0.001
-        run: sleep 5
+        run: sleep 300
       - if: always()
         run: sleep 1
       - if: always()
@@ -286,7 +286,7 @@ jobs:
   j:
     runs-on: x
     steps:
-      - run: echo started > started; sleep 5
+      - run: echo started > started; sleep 300
       - if: always()
         run: echo after > after
 `,

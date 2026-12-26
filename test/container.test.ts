@@ -366,7 +366,9 @@ describe("a job in a container", () => {
 
 describe("a job in a container, stopped", () => {
   it("is asked to stop, then its container is removed", async () => {
-    const engine = new FakeEngine((box) => `trap 'exit 3' TERM; touch ${quoted(join(top, box.name))}; sleep 30 & wait`);
+    const engine = new FakeEngine(
+      (box) => `trap 'exit 3' TERM; touch ${quoted(join(top, box.name))}; sleep 300 & wait`,
+    );
     const run = start(engine);
     await until(() => engine.boxes[0] !== undefined && existsSync(join(top, engine.boxes[0].name)));
     run.stop();
@@ -379,7 +381,7 @@ describe("a job in a container, stopped", () => {
     const files = join(top, "files of one stopped");
     const engine = new FakeEngine(
       (box) =>
-        `trap 'exit 3' TERM; printf packed > ${quoted(join(seen(box, "run"), "files"))}; touch ${quoted(join(top, box.name))}; sleep 30 & wait`,
+        `trap 'exit 3' TERM; printf packed > ${quoted(join(seen(box, "run"), "files"))}; touch ${quoted(join(top, box.name))}; sleep 300 & wait`,
     );
     const run = start(engine, { files });
     await until(() => engine.boxes[0] !== undefined && existsSync(join(top, engine.boxes[0].name)));
@@ -425,7 +427,7 @@ describe("a job in a container, stopped", () => {
   });
 
   it("is stopped at once when that came as the engine made its command", async () => {
-    const engine = new FakeEngine(() => "sleep 30");
+    const engine = new FakeEngine(() => "sleep 300");
     const { run: making } = engine;
     let stop = () => {};
     engine.run = async (box) => {

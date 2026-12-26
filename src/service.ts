@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AgentInfo, ServiceName } from "./api.ts";
-import { AgentClient, spawnAgent, stopAgent } from "./client.ts";
+import { AgentClient, type Started, spawnAgent, stopAgent } from "./client.ts";
 import { readConfig } from "./config.ts";
 import { LAUNCHD_ENV, launchd, xml } from "./launchd.ts";
 import { keepLauncher, LAUNCHER, launcherPath, removeLauncher } from "./launcher.ts";
@@ -128,14 +128,17 @@ function serviceEnv(sys: System, dir: string, name: ServiceName): Record<string,
  * serving is the service's; else here. Here too when its manager doesn't start it, or its agent isn't there within
  * `serviceMs`.
  */
-export function starter(sys: System, serviceMs = 2000): (dir: string, self: readonly string[]) => Promise<void> {
+export function starter(
+  sys: System,
+  serviceMs = 2000,
+): (dir: string, self: readonly string[]) => Promise<Started | undefined> {
   return async (dir, self) => {
     if (serves(sys, dir)) {
       // It may be held back a while (a service started again too soon): not past `serviceMs`.
       const started = await Promise.race([managerOf(sys)?.start(), Bun.sleep(serviceMs).then(() => undefined)]);
-      if (started?.code === 0 && (await comes(new AgentClient(paths(dir).socket), serviceMs))) return;
+      if (started?.code === 0 && (await comes(new AgentClient(paths(dir).socket), serviceMs))) return undefined;
     }
-    await spawnAgent(dir, self);
+    return spawnAgent(dir, self);
   };
 }
 

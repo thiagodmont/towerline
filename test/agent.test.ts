@@ -987,7 +987,7 @@ describe("an agent leaving", () => {
     writeFileSync(program, "#!/bin/sh\nexit 1\n");
     expect(await programVersion(program)).toBeUndefined();
     expect(await programVersion(join(dir, "missing"))).toBeUndefined();
-    writeFileSync(program, "#!/bin/sh\nsleep 5\n");
+    writeFileSync(program, "#!/bin/sh\nexec sleep 300\n");
     expect(await programVersion(program, 50)).toBeUndefined();
   });
 });

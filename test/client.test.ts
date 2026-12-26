@@ -11,6 +11,7 @@ import {
   jobsText,
   lasting,
   selfCommand,
+  spawnAgent,
   stopAgent,
   Unanswering,
   unansweringText,
@@ -146,6 +147,23 @@ describe("the client", () => {
     }
   });
 
+  it("doesn't give one that ended as it started the time of one that starts", async () => {
+    const start = async () => {
+      const its = await spawnAgent(dir, ["/usr/bin/true"]);
+      await until(() => its.ended);
+      // Past the time of an agent that is there, and far from that of this one that starts.
+      setTimeout(() => setSystemTime(Date.now() + 10_000), 200);
+      return its;
+    };
+    try {
+      await expect(ensureAgent(dir, { start, waitMs: 600_000 })).rejects.toThrow(
+        "the agent didn't start in time: see `",
+      );
+    } finally {
+      setSystemTime();
+    }
+  });
+
   it("ends its wait when it is told to: for one that starts, and for one that doesn't answer", async () => {
     const stop = new AbortController();
     const start = () => stop.abort(new Error("told to stop"));
@@ -155,9 +173,10 @@ describe("the client", () => {
       asked.abort(new Error("told to stop"));
       return new Promise<Response>(() => {});
     };
-    const mute = Bun.serve({ unix: paths(dir).socket, fetch });
+    const mute = Bun.serve({ unix: paths(dir).socket, idleTimeout: 0, fetch });
     try {
-      await expect(ensureAgent(dir, { signal: asked.signal })).rejects.toThrow("told to stop");
+      // Its own time is longer than a test may take: only the signal can end it.
+      await expect(ensureAgent(dir, { signal: asked.signal, waitMs: 600_000 })).rejects.toThrow("told to stop");
     } finally {
       mute.stop(true);
     }

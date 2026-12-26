@@ -221,7 +221,8 @@ describe("running a code host's program", () => {
     writeFileSync(slow, "#!/bin/sh\nexec /bin/sleep 300\n");
     chmodSync(slow, 0o755);
     const stop = new AbortController();
-    const running = execWith(dir)(["slow"], undefined, stop.signal);
+    // Its own limit is longer than a test may take: only the signal can stop it.
+    const running = execWith(dir, 600_000)(["slow"], undefined, stop.signal);
     setTimeout(() => stop.abort(), 50);
     expect([0, 127]).not.toContain((await running).code);
     // One told before it began, and one that doesn't listen.

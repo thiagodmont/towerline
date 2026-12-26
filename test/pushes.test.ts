@@ -283,7 +283,7 @@ describe("a push the router took, when a stopped agent was looking for its commi
     mkdirSync(bin);
     writeFileSync(
       join(bin, "git"),
-      `#!/bin/sh\nif [ "$1" = fetch ]; then echo $$ > '${pid}.new'; mv '${pid}.new' '${pid}'; exec sleep 30; fi\nexec '${Bun.which("git")}' "$@"\n`,
+      `#!/bin/sh\nif [ "$1" = fetch ]; then echo $$ > '${pid}.new'; mv '${pid}.new' '${pid}'; exec sleep 300; fi\nexec '${Bun.which("git")}' "$@"\n`,
       { mode: 0o755 },
     );
     const router = pushes(gitWith({ ...process.env, PATH: `${bin}:${process.env.PATH}` }));

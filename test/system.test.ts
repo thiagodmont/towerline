@@ -172,7 +172,7 @@ describe("the real system, for towerline run", () => {
   it("stops a shell's commands with it, not only the shell", async () => {
     const sys = realSystem();
     // The shell waits on its sleep (it doesn't exec it): stopping the shell alone would leave the sleep running.
-    const shell = sys.spawn(["sh", "-c", "sleep 30; true"], { PATH: process.env.PATH }, sys.cwd);
+    const shell = sys.spawn(["sh", "-c", "sleep 300; true"], { PATH: process.env.PATH }, sys.cwd);
     const below = await until(() => {
       const found = descendants(shell.pid);
       return found.length > 0 && found;
@@ -249,10 +249,10 @@ describe("what is typed", () => {
     // What was there before the question, and what came too soon after it, is no answer to it.
     const ahead = new PassThrough();
     ahead.write("y\n");
-    const answer = lineOf(100, ahead);
+    const answer = lineOf(1000, ahead);
     await Bun.sleep(20);
     ahead.write("y\n");
-    await Bun.sleep(150);
+    await Bun.sleep(1500);
     ahead.write("n\n");
     expect(await answer).toBe("n");
     const ended = new PassThrough();

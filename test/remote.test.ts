@@ -54,7 +54,6 @@ function queue(target = new FakeTarget(), store = new Store(":memory:"), askMs =
   return { q, target, store };
 }
 
-/** Waits until `done` holds, a little at a time. */
 describe("a target that runs its jobs itself", () => {
   it("starts a workflow job there, follows it to its end, keeps its log and tells its run what it produced", async () => {
     const { q, target } = queue();

@@ -1088,7 +1088,6 @@ describe("a run's jobs, together", () => {
     exitCode,
     result: { result: "failure" as const, outputs: {} },
   });
-  /** Waits until `so`, which fails the test when it never is. */
   const states = () => agent?.queue.list().map((j) => [j.name, j.state, j.target]);
   const named = (name: string) => agent?.queue.list().find((j) => j.name === name);
 
@@ -1191,10 +1190,44 @@ jobs:
     expect((await done).code).toBe(0);
   });
 
+  it("aren't queued once their run is stopped while the agent doesn't answer, and it ends at once", async () => {
+    settings("sets: { all: [ci/a] }\n");
+    workflow("on: push\njobs:\n  a: { runs-on: ubuntu-latest, steps: [{ run: echo }] }\n");
+    const { sys, signal } = machine();
+    const asked: string[] = [];
+    const heard = Promise.withResolvers<void>();
+    // It answers as the run looks at where its jobs go, and never again: the run is stopped as it asks then.
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const mute = Bun.serve({
+      unix: paths(home).socket,
+      idleTimeout: 0,
+      fetch: (req) => {
+        asked.push(new URL(req.url).pathname);
+        if (asked.length === 1) {
+          return Response.json({ api: 1, version: "1", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 });
+        }
+        signal("SIGINT");
+        heard.resolve();
+        return new Promise<Response>(() => {});
+      },
+    });
+    try {
+      const running = towerline(sys, "run", "--set", "all");
+      await heard.promise;
+      const from = performance.now();
+      expect((await running).code).toBe(130);
+      // Not after the 5 seconds an agent has to answer.
+      expect(performance.now() - from).toBeLessThan(4500);
+      expect(asked).toEqual(["/v1/agent", "/v1/agent"]);
+    } finally {
+      mute.stop(true);
+    }
+  });
+
   it("wait for their turn in the foreground, and are no longer to come once their run is stopped, or is gone", async () => {
     agent = startAgent({ dir: home });
     settings("sets: { all: [ci/a, ci/b] }\n");
-    const wait = "{ runs-on: ubuntu-latest, steps: [{ run: sleep 30 }] }";
+    const wait = "{ runs-on: ubuntu-latest, steps: [{ run: sleep 300 }] }";
     workflow(`on: push\njobs:\n  a: ${wait}\n  b: ${wait}\n`);
     const { sys, signal } = machine();
     const stopped = towerline(sys, "run", "--set", "all");

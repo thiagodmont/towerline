@@ -1330,19 +1330,16 @@ async function runChild(
   let child: ReturnType<System["spawn"]>;
   // Asked to stop: what is left of its output is waited for DRAIN_MS at most, however slowly it is read.
   let stopping = false;
+  const outputs = Object.fromEntries([...pipes].map(([output, pipe]) => [output, pipe.writer]));
   // Heard from before it starts: on a busy machine the command may run for a while before the next line here does, and a
-  // signal no one hears ends this process at once, its job with it.
+  // signal no one hears ends this process at once, its job with it. So they are heard right before: a Ctrl-C that comes
+  // between the two never reached the command, which can't be told once it is heard, and the next one does.
   const off = sys.onSignal((signal) => {
     stopping = true;
     if (signal !== "SIGINT") child.kill(signal);
   });
   try {
-    child = sys.spawn(
-      command,
-      env,
-      sys.cwd,
-      Object.fromEntries([...pipes].map(([output, pipe]) => [output, pipe.writer])),
-    );
+    child = sys.spawn(command, env, sys.cwd, outputs);
   } catch (error) {
     off();
     for (const pipe of unique) pipe.close();

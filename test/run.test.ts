@@ -415,7 +415,7 @@ describe("towerline run", () => {
         "--",
         "sh",
         "-c",
-        `touch ${join(dir, "slow")}; exec sleep 5`,
+        `touch ${join(dir, "slow")}; exec sleep 300`,
       ],
       { out: (t) => (running.out += t), err: (t) => (running.err += t) },
       sys,
@@ -569,7 +569,7 @@ describe("towerline run", () => {
     const { sys } = machine();
     // The shell starts a sleep and waits on it: canceling must stop the sleep too, not leave it running.
     const pidFile = join(dir, "sleep.pid");
-    const run = towerline(sys, "--", "sh", "-c", `sleep 30 & echo $! > ${pidFile}; wait`);
+    const run = towerline(sys, "--", "sh", "-c", `sleep 300 & echo $! > ${pidFile}; wait`);
     await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
     const sleep = Number(readFileSync(pidFile, "utf8"));
     pids.push(sleep);
@@ -598,7 +598,7 @@ describe("towerline run", () => {
     await started("quick");
     signal("SIGINT");
     expect((await quick).code).toBe(0);
-    const slow = towerline(sys, "--", "sh", "-c", `touch ${join(dir, "slow")}; exec sleep 5`);
+    const slow = towerline(sys, "--", "sh", "-c", `touch ${join(dir, "slow")}; exec sleep 300`);
     await started("slow");
     signal("SIGTERM");
     expect((await slow).code).toBe(128 + 15);
@@ -1219,7 +1219,7 @@ describe("towerline run --detach", () => {
       "--",
       "sh",
       "-c",
-      `touch ${join(dir, "go")}; exec sleep 5`,
+      `touch ${join(dir, "go")}; exec sleep 300`,
     );
     await until(() => existsSync(join(dir, "go")));
     const running = agent.queue.list().find((j) => j.state === "running") as Job;
@@ -1432,7 +1432,7 @@ describe("towerline run, as a process", () => {
     quiet.kill("SIGINT");
     expect(await quiet.exited).toBe(0);
     expect(existsSync(done)).toBe(true);
-    const term = spawnRun(["--", "sh", "-c", `touch ${join(dir, "term")}; exec sleep 5`]);
+    const term = spawnRun(["--", "sh", "-c", `touch ${join(dir, "term")}; exec sleep 300`]);
     await started("term");
     term.kill("SIGTERM");
     expect(await term.exited).toBe(143);

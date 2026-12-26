@@ -39,5 +39,5 @@ echo "launcher: $bin ($(lipo -archs "$bin"))" >&2
 
 if [ "${1:-}" = --check ]; then
   cd ..
-  TOWERLINE_LAUNCHER="$bin" ./node_modules/.bin/bun test test/launcher.test.ts
+  TOWERLINE_LAUNCHER="$bin" ./node_modules/.bin/bun test --timeout 60000 test/launcher.test.ts
 fi
