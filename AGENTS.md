@@ -29,8 +29,9 @@
   Work on a branch and open a pull request.
 - The website (towerline.dev) is `site/`: Next.js, Tailwind and Fumadocs, a static export served by Cloudflare, with its
   own lockfile (`cd site && pnpm install`, `pnpm dev`, `pnpm check`). Its docs are `site/content/docs`: a change to the
-  CLI's behavior updates them in the same pull request. A new commit of `main` runs the set `main`, which ends with
-  `site/deploy` (wrangler, with the maintainer's Cloudflare sign-in).
+  CLI's behavior updates them in the same pull request, and each target of the cloud has a page there, all in one shape
+  (`test/docs.test.ts` says which sections). A new commit of `main` runs the set `main`, which ends with `site/deploy`
+  (wrangler, with the maintainer's Cloudflare sign-in).
 - Dependabot opens its pull requests weekly (`.github/dependabot.yml`), and once a week an agent handles all that are
   open: nothing starts it by itself, so whoever works here in a week without it does it. Read each update first (its
   release notes, what it now does by default, and what uses it here), then merge it once all its checks are green: the
