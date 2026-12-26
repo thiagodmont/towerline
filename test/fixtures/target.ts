@@ -1,4 +1,4 @@
-import type { Job, Started, StartTurn, Status, Target } from "../../src/model.ts";
+import type { Ended, Job, Started, StartRefused, StartTurn, Status, Target } from "../../src/model.ts";
 
 /**
  * A target that runs its jobs itself, as a cloud provider's would, held by the test: it says each job runs until the
@@ -33,6 +33,8 @@ export class FakeTarget implements Target {
   saysWhere = true;
   /** Why it can't run jobs now, when it can't. */
   away: string | undefined;
+  /** Whether its provider takes a job before it has a machine for it (`machine`, `refuse`). */
+  waits = false;
   /** The variable its provider's key comes from, and whether it is set. */
   key?: { variable: string; set: boolean };
   readonly #statuses = new Map<string, Status>();
@@ -65,11 +67,10 @@ export class FakeTarget implements Target {
     const running = this.started.filter((j) => this.#statuses.get(j.id)?.state === "running");
     if (!this.hasRoom(job, running)) throw new Error(`no room for job \`${job.id}\``);
     this.started.push(job);
-    this.#statuses.set(job.id, { state: "running" });
-    return {
-      log: null,
-      ...(this.saysWhere ? { remote: { id: `run-${job.id}`, url: `https://cloud.example/runs/${job.id}` } } : {}),
-    };
+    const waits = this.waits ? { waits: true as const } : {};
+    this.#statuses.set(job.id, { state: "running", ...waits });
+    const remote = { id: `run-${job.id}`, url: `https://cloud.example/runs/${job.id}`, ...waits };
+    return { log: null, ...(this.saysWhere ? { remote } : {}) };
   }
 
   async status(job: Job): Promise<Status> {
@@ -92,9 +93,19 @@ export class FakeTarget implements Target {
   }
 
   /** Ends a job it runs, as its provider would say. */
-  end(id: string, status: Exclude<Status, { state: "running" }>, log?: string): void {
+  end(id: string, status: Ended, log?: string): void {
     this.#statuses.set(id, status);
     if (log !== undefined) this.logsOf.set(id, log);
+  }
+
+  /** Gives a job that waits a machine, as its provider would. */
+  machine(id: string): void {
+    this.#statuses.set(id, { state: "running" });
+  }
+
+  /** Ends a job without giving it a machine, as its provider would. */
+  refuse(id: string, why: StartRefused): void {
+    this.#statuses.set(id, { state: "refused", why });
   }
 
   /** Forgets a job, as a provider that lost it would. */

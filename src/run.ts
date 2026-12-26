@@ -1006,6 +1006,8 @@ async function hold(
     let told = "";
     // One that takes no slot waits for others like it only.
     const turn = request.weight === 0 ? "its turn" : "a slot";
+    /** The target it waits for a machine of, whichever takes it in the end. */
+    let asked: string | undefined;
     for (let next = await stream.next(); !next.done; next = await stream.next()) {
       const event = next.value;
       if (event.event === "queued") {
@@ -1031,7 +1033,15 @@ async function hold(
         }
         queued(event.job);
       }
-      if (event.event === "queued" || event.event === "waiting") {
+      if (event.event === "waiting" && event.asked !== undefined) {
+        const { target, url } = event.asked;
+        since ??= Date.now();
+        asked = target;
+        told = "";
+        io.err(
+          `towerline run: waiting for a machine on ${printable(`\`${target}\`${url === undefined ? "" : `: ${url}`}`)}\n`,
+        );
+      } else if (event.event === "queued" || event.event === "waiting") {
         // Waiting for a lock, it says that: the slots don't matter until it has it. Behind its run's own jobs, nothing:
         // they were all queued together.
         const others = event.ahead.filter((ahead) => !siblings.has(ahead.id));
@@ -1059,7 +1069,10 @@ async function hold(
           : { kind: "canceled", replacedBy: event.job.replacedBy };
       }
       if (event.event === "started") {
-        if (since !== undefined) io.err(`towerline run: got ${turn} after ${duration(Date.now() - since)}\n`);
+        const got = asked !== undefined && event.job.target === asked ? "a machine" : turn;
+        // One that ends while it waits for a machine, canceled say, got none.
+        if (since !== undefined && event.job.remote?.waits !== true)
+          io.err(`towerline run: got ${got} after ${duration(Date.now() - since)}\n`);
         return { kind: "started", job: event.job, token, abort, rest: stream, remote: event.remote === true };
       }
       // Ended before it started: its target couldn't start it, and may have; or each refused to for too long.
@@ -1091,7 +1104,10 @@ async function followThere(
   // One of the user's machines by its name, as its status says it; a provider's, by its target.
   const its = machineOf(job);
   const on = its === null ? `\`${job.target}\`` : printable(its);
-  io.err(`towerline run: it runs on ${on}${its === null && job.remote?.url ? `: ${printable(job.remote.url)}` : ""}\n`);
+  if (job.remote?.waits !== true)
+    io.err(
+      `towerline run: it runs on ${on}${its === null && job.remote?.url ? `: ${printable(job.remote.url)}` : ""}\n`,
+    );
   let left: StopSignal | undefined;
   const off = sys.onSignal((signal) => {
     left = signal;

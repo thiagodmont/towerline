@@ -15,7 +15,7 @@ import {
   parseAnswer,
   readable,
 } from "../src/github.ts";
-import type { Job, JobRequest, Target } from "../src/model.ts";
+import { type Job, type JobRequest, StartRefused, type Status, type Target } from "../src/model.ts";
 import { Queue } from "../src/queue.ts";
 import { Store } from "../src/store.ts";
 import { until } from "./until.ts";
@@ -77,7 +77,7 @@ function target(
     },
     ...extra,
   });
-  return { github, asked: fake.asked, wait: (ms: number) => (now += ms) };
+  return { github, ...fake, wait: (ms: number) => (now += ms) };
 }
 
 const job = (more: Partial<Job> = {}): Job => ({
@@ -228,7 +228,7 @@ describe("the GitHub target", () => {
     const turn = { waits: () => void turns.push("waits"), asks: () => void turns.push("asks") };
     expect(await github.start(job({ background: true }), turn)).toEqual({
       log: null,
-      remote: { id: "77", url: "https://github.com/acme/web/actions/runs/77" },
+      remote: { id: "77", url: "https://github.com/acme/web/actions/runs/77", waits: true },
     });
     // It says that it waits for the commit, then that it asks for the run.
     expect(turns).toEqual(["waits", "asks"]);
@@ -259,7 +259,7 @@ describe("the GitHub target", () => {
     });
     expect(await ci.github.start(job({ steps: { ...steps, dispatcher: "ci.yml" } }))).toEqual({
       log: null,
-      remote: { id: "78" },
+      remote: { id: "78", waits: true },
     });
   });
 
@@ -340,8 +340,8 @@ describe("the GitHub target", () => {
     });
     const { github, wait } = target(
       {
-        "GET repos/acme/web/actions/runs/77": [run("queued"), run("completed", "success")],
-        "GET repos/acme/web/actions/runs/77/jobs": ok({ jobs: [{ id: 9 }] }),
+        "GET repos/acme/web/actions/runs/77": [run("queued"), run("in_progress"), run("completed", "success")],
+        "GET repos/acme/web/actions/runs/77/jobs": ok({ jobs: [{ id: 8, conclusion: "skipped" }, { id: 9 }] }),
         "GET repos/acme/web/actions/jobs/9/logs": log(
           'towerline-result: {"v":1,"exitCode":0,"result":"success","outputs":{"a":"1"}}',
         ),
@@ -349,6 +349,7 @@ describe("the GitHub target", () => {
       { logWaitMs: 1000 },
     );
     const started = job({ remote: { id: "77" } });
+    expect(await github.status(started)).toEqual({ state: "running" });
     expect(await github.status(started)).toEqual({ state: "running" });
     expect(await github.status(started)).toEqual({
       state: "passed",
@@ -360,6 +361,96 @@ describe("the GitHub target", () => {
       '##[group]Run x\ntowerline-result: {"v":1,"exitCode":0,"result":"success","outputs":{"a":"1"}}\n',
     );
     wait(0);
+  });
+
+  it("says that a job waits until GitHub gave it a machine, by the job: its run has others, skipped", async () => {
+    const skipped = { id: 8, status: "completed", conclusion: "skipped", runner_id: null, steps: [] };
+    const jobs = (...its: object[]) => ok({ jobs: [skipped, ...its] });
+    const { github, asked } = target({
+      "GET repos/acme/web/actions/runs/77": ok({ status: "in_progress", conclusion: null }),
+      "GET repos/acme/web/actions/runs/77/jobs": [
+        jobs(),
+        jobs({ id: 9, status: "queued", conclusion: null, runner_id: null, steps: [] }),
+        jobs({ id: 9, status: "in_progress", conclusion: null, runner_id: 1021, steps: [{ name: "Set up job" }] }),
+      ],
+    });
+    const waits = job({ remote: { id: "77", waits: true } });
+    expect(await github.status(waits)).toEqual({ state: "running", waits: true });
+    expect(await github.status(waits)).toEqual({ state: "running", waits: true });
+    expect(await github.status(waits)).toEqual({ state: "running" });
+    // Known to have one, its job isn't asked after until it ended.
+    const before = asked.length;
+    expect(await github.status(job({ remote: { id: "77" } }))).toEqual({ state: "running" });
+    expect(asked).toHaveLength(before + 1);
+  });
+
+  describe("a run that GitHub ended without giving it a machine", () => {
+    // What it answered on 2026-11-19 for a job of an account whose payments had failed.
+    const WORDS =
+      "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings";
+    const ITS = { id: 9, conclusion: "failure", runner_id: 0, runner_name: "", steps: [] as object[] };
+    const NOTES = "GET repos/acme/web/check-runs/9/annotations";
+    const page = "https://github.com/acme/web/actions/runs/77";
+    const ended = (its: object, notes: Answer = { status: 404, body: "{}" }, conclusion = "failure") =>
+      target(
+        {
+          "GET repos/acme/web/actions/runs/77": ok({ status: "completed", conclusion }),
+          "GET repos/acme/web/actions/runs/77/jobs": ok({ jobs: [its] }),
+          [NOTES]: notes,
+        },
+        { logWaitMs: 1000 },
+      );
+    const started = job({ remote: { id: "77", url: page, waits: true } });
+
+    it("is refused at once, in GitHub's words when they can be read", async () => {
+      const { github, asked } = ended(ITS, ok([{ annotation_level: "failure", title: "", message: WORDS }]));
+      const status = await github.status(started);
+      expect(status).toEqual({ state: "refused", why: expect.any(StartRefused) });
+      const { why } = status as Extract<Status, { state: "refused" }>;
+      expect(why.message).toBe(WORDS.replace("The job was not started because ", ""));
+      // Nothing says that it ends by itself.
+      expect([why.ends, why.afterMs]).toEqual([false, undefined]);
+      expect(asked.map((a) => a.path)).not.toContain("repos/acme/web/actions/jobs/9/logs");
+      // A runner GitHub says is none, too.
+      expect(await ended({ ...ITS, runner_id: null }).github.status(started)).toMatchObject({ state: "refused" });
+    });
+
+    it("is refused all the same when they can't, saying where they are", async () => {
+      const said = `GitHub gave it no machine: ${page} says why`;
+      for (const notes of [{ status: 403, body: "{}" }, { status: 200, body: "not JSON" }, ok([]), ok([null, {}])]) {
+        const { why } = (await ended(ITS, notes).github.status(started)) as Extract<Status, { state: "refused" }>;
+        expect(why.message).toBe(said);
+      }
+      const { github, api } = ended(ITS);
+      const ask = api.request.bind(api);
+      api.request = async (method, path, body) => {
+        if (path.endsWith("/annotations")) throw new Error("no network");
+        return ask(method, path, body);
+      };
+      const { why } = (await github.status(job({ remote: { id: "77" } }))) as Extract<Status, { state: "refused" }>;
+      expect(why.message).toBe("GitHub gave it no machine: its run's page says why");
+    });
+
+    it("isn't one that failed on a machine, whatever its step, nor one that was canceled", async () => {
+      const step = { name: "Set up job", conclusion: "failure" };
+      for (const its of [
+        { ...ITS, runner_id: 1021, steps: [step] },
+        { ...ITS, runner_id: 1021 },
+        { ...ITS, steps: [step] },
+        { id: 9 },
+      ]) {
+        const { github, wait } = ended(its);
+        const had = "runner_id" in its && its.runner_id === 1021;
+        expect(await github.status(started)).toEqual({ state: "running", ...(had ? {} : { waits: true }) });
+        wait(1000);
+        expect(await github.status(started)).toEqual({ state: "failed", exitCode: null });
+      }
+      // It never had a machine, and isn't said to have had one while its log is waited for.
+      const canceled = ended({ ...ITS, conclusion: "cancelled" }, undefined, "cancelled");
+      expect(await canceled.github.status(started)).toEqual({ state: "running", waits: true });
+      canceled.wait(1000);
+      expect(await canceled.github.status(started)).toEqual({ state: "canceled", exitCode: null });
+    });
   });
 
   it("waits a while for an ended run's log, then ends it without", async () => {
@@ -436,7 +527,7 @@ describe("the GitHub target", () => {
     const events: Event[] = [];
     q.submit(request, (e) => events.push(e));
     await until(() => events.some((e) => e.event === "ended"));
-    expect(events.map((e) => e.event)).toEqual(["queued", "started", "ended"]);
+    expect(events.map((e) => e.event)).toEqual(["queued", "waiting", "started", "ended"]);
     expect(events.at(-1)).toMatchObject({ job: { state: "passed", target: "github" }, result: { result: "success" } });
     // A job its targets can't run now is refused, saying why.
     const away = new GitHubTarget({ api: fakeApi({}, "`gh` isn't logged in").api, version: "1" });
@@ -451,6 +542,43 @@ describe("the GitHub target", () => {
     });
     await q.close();
     await refused.close();
+  });
+
+  it("takes no job for a while once GitHub gave one no machine, whatever the check of its login says", async () => {
+    const { github, asked } = target({
+      ...RELEASED,
+      ...REPO,
+      ...PUSHED,
+      ...STARTED,
+      "GET repos/acme/web/actions/runs/77": ok({ status: "completed", conclusion: "failure" }),
+      "GET repos/acme/web/actions/runs/77/jobs": ok({
+        jobs: [{ id: 9, conclusion: "failure", runner_id: 0, steps: [] }],
+      }),
+      "GET repos/acme/web/check-runs/9/annotations": ok([
+        { message: "The job was not started because recent account payments have failed" },
+      ]),
+    });
+    await github.check();
+    const q = new Queue(new Store(":memory:"), { targets: [github], followMs: 2, checkMs: 5 });
+    const why = "it couldn't start on `github`: recent account payments have failed";
+    for (const _ of [1, 2]) {
+      const events: Event[] = [];
+      q.submit(request, (e) => events.push(e));
+      await until(() => events.some((e) => e.event === "ended"));
+      expect(events.at(-1)).toMatchObject({ why, job: { state: "failed", why } });
+      await Bun.sleep(20);
+    }
+    // The second wasn't sent there.
+    expect(asked.filter((a) => a.path.endsWith("/dispatches"))).toHaveLength(1);
+    const [full, ...more] = q.targets().find((t) => t.name === "github")?.full ?? [];
+    expect(full).toMatchObject({ why: "recent account payments have failed", repo: "acme/web" });
+    expect((full?.again as number) - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect(more).toEqual([]);
+    // Another repository's account is another matter: its job is sent there.
+    const events: Event[] = [];
+    q.submit({ ...request, repo: "git@github.com:acme/open.git" }, (e) => events.push(e));
+    await until(() => asked.some((a) => a.path.startsWith("repos/acme/open/")));
+    await q.close();
   });
 
   it("takes the jobs that wait for it once a check says it can run them again", async () => {

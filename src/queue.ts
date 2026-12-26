@@ -4,11 +4,13 @@ import type { PullRequest } from "./codehost.ts";
 import { keepIts, pruneFiles } from "./files.ts";
 import { logOf, pruneLogs } from "./logs.ts";
 import {
+  type Ended,
   invalid,
   type Job,
   type JobRequest,
   type JobState,
   LocalTarget,
+  type Placed,
   StartCanceled,
   StartRefused,
   type StartTurn,
@@ -17,7 +19,7 @@ import {
   takes,
   type Usage,
 } from "./model.ts";
-import { Refusals, type RefusalTimes } from "./refusals.ts";
+import { placeOf, Refusals, type RefusalTimes, type Starting } from "./refusals.ts";
 import { type KnownTarget, machineOf, noTargetHere, targetsHere } from "./routing.ts";
 import { ableAmong, type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
@@ -35,6 +37,9 @@ export class NotYours extends Error {
 
 /** Something a job's run is told. */
 export type Listener = (event: Event) => void;
+
+/** Where a refusal of a job by a target holds (`Target.scope`). */
+const placeIn = (target: Target, job: Placed): string => placeOf(target.name, target.scope?.(job));
 
 /** A job whose commit came while its target took no job, as it refused another: it wasn't asked for, and waits. */
 class NotNow extends Error {}
@@ -78,6 +83,8 @@ export class Queue {
   readonly #refusals: Refusals;
   /** The newer job of each that was being started as that came to replace those that wait: when it is taken back. */
   readonly #overtaken = new Map<string, string>();
+  /** The start of each job whose target has it and waits for a machine there: its provider may refuse it still. */
+  readonly #unproven = new Map<string, Starting>();
   /** Why each job a target couldn't start didn't, until its end is kept. */
   readonly #unstarted = new Map<string, { state: "failed" | "canceled"; why: string }>();
   /** The jobs a target couldn't stop, when asked: asked again each time they are followed, said once. */
@@ -287,14 +294,14 @@ export class Queue {
       const { systems, mostSlots, containers } = its ?? t;
       const unavailable = its === undefined ? t.unavailable?.() : its.unavailable;
       const slots = t instanceof LocalTarget ? t.slots : mostSlots;
-      const full = this.#refusals.full(t.name);
+      const full = this.#refusals.allFull(t.name);
       return {
         name: t.name,
         ...(slots === undefined ? {} : { slots }),
         ...(systems === undefined ? {} : { systems: [...systems] }),
         ...(containers === true ? { containers } : {}),
         ...(unavailable === undefined ? {} : { unavailable }),
-        ...(full === undefined ? {} : { full }),
+        ...(full.length === 0 ? {} : { full }),
         ...(t.room === undefined ? {} : { room: t.room }),
         ...(t.key === undefined ? {} : { key: t.key }),
       };
@@ -425,7 +432,9 @@ export class Queue {
           old.branch === job.branch,
       );
     // One whose target is asked to start it may wait again: replaced then.
-    for (const old of older) if (this.#dispatching.has(old.id)) this.#overtaken.set(old.id, job.id);
+    for (const old of older) {
+      if (this.#dispatching.has(old.id) || this.#unproven.has(old.id)) this.#overtaken.set(old.id, job.id);
+    }
     return older.filter((old) => old.state === "queued" || replace === "running");
   }
 
@@ -520,9 +529,11 @@ export class Queue {
       return canceled;
     }
     if (job.state !== "running") throw new MoveRefused(`job \`${id}\` has ended already: it is ${job.state}`);
+    const target = this.#targets.find((t) => t.name === job.target);
+    // One that waits for a machine is followed from here by its run, which hears of the cancel and of its end.
+    if (target !== undefined) this.#prove(target, job, false);
     this.#canceling.add(id);
     if (replacedBy !== undefined) this.#replacing.set(id, replacedBy);
-    const target = this.#targets.find((t) => t.name === job.target);
     if (target?.runsJobs === true) {
       // Its run says so, and waits for its end as before: the target stops it.
       this.#listeners.get(id)?.({ event: "cancel", ...(replacedBy === undefined ? {} : { replacedBy }) });
@@ -662,14 +673,14 @@ export class Queue {
   /** Starts the jobs the scheduler gives a target now. Says whether one couldn't start, leaving room. */
   async #startDue(): Promise<boolean> {
     let freed = this.#refusals.any && this.#giveUp();
-    const shut = (name: string) => this.#refusals.shut(name);
+    const shut = (target: Target, job: Job) => this.#refusals.shut(placeIn(target, job));
     for (const start of schedule(this.#store.list("queued", "running"), this.#on(), shut)) {
       const job = this.#store.get(start.job);
       const target = this.#targets.find((t) => t.name === start.target);
       if (job?.state !== "queued" || target === undefined) continue;
       if (target.runsJobs === true) {
         // It refused one: another is asked for first, alone. The rest are looked at again, for their next target.
-        if (shut(target.name)) freed = true;
+        if (shut(target, job)) freed = true;
         else this.#startThere(target, job);
         continue;
       }
@@ -711,8 +722,10 @@ export class Queue {
     let some = false;
     for (const job of jobs) {
       const names = able(job);
-      const why = this.#refusals.hopeless(job.createdAt, names);
-      const target = on.find((t) => t.name === names[0]);
+      const its = names.flatMap((name) => on.find((t) => t.name === name) ?? []);
+      const places = its.map((target) => placeIn(target, job));
+      const why = this.#refusals.hopeless(job.createdAt, places);
+      const target = its[0];
       if (why === undefined || target === undefined) continue;
       some = true;
       const failed = this.#toStart(target, job);
@@ -758,24 +771,26 @@ export class Queue {
   /**
    * Asks the target to start a job, then tells its run where it runs. A start that fails fails the job, saying why: it
    * may have started there. One that the target refused, which surely made nothing, puts the job back in the queue. One
-   * canceled or left meanwhile is stopped there at once.
+   * canceled or left meanwhile is stopped there at once. While its provider has no machine for it yet (`waits`), its run
+   * waits on, told where: it is told that it runs once it has one (`#prove`).
    */
   async #dispatch(target: Target, job: Job): Promise<void> {
     let remote: Job["remote"];
-    let start = this.#refusals.starts(target.name);
+    const place = placeIn(target, job);
+    let start = this.#refusals.starts(place);
     const turn: StartTurn = {
       waits: () => {
         this.#refusals.over(start);
         if (this.#refusals.any) this.#schedule();
       },
       asks: () => {
-        if (this.#refusals.shut(target.name)) throw new NotNow(this.#refusals.full(target.name)?.why);
-        start = this.#refusals.starts(target.name);
+        if (this.#refusals.shut(place)) throw new NotNow(this.#refusals.full(place)?.why);
+        start = this.#refusals.starts(place);
       },
     };
     try {
       ({ remote } = await target.start(job, turn));
-      this.#refusals.took(start);
+      if (remote?.waits !== true) this.#refusals.took(start);
     } catch (error) {
       if (error instanceof StartRefused) this.#refusals.refused(start, error);
       else this.#refusals.over(start);
@@ -795,22 +810,73 @@ export class Queue {
     } catch (error) {
       // Not kept: it can't be followed, so it ends lost, stopped there when its target said where it runs.
       this.#onError(new Error(`couldn't keep where job \`${job.id}\` runs: ${message(error)}`));
+      this.#refusals.over(start);
       await this.#stopThere(target, { ...job, ...(remote === undefined ? {} : { remote }) });
       await this.#finish(target, job, { state: "lost", exitCode: null });
       return;
     }
-    if (started.log !== null) {
+    if (remote.waits === true) {
+      this.#unproven.set(job.id, start);
+      if (!this.#canceling.has(job.id)) {
+        const asked = { target: target.name, ...(remote.url === undefined ? {} : { url: remote.url }) };
+        this.#told.delete(job.id);
+        this.#listeners.get(job.id)?.({ event: "waiting", ahead: [], asked });
+        this.#startFollowing();
+        return;
+      }
+      started = this.#prove(target, started, false);
+      await this.#stopThere(target, started);
+      return;
+    }
+    if (this.#canceling.has(job.id)) await this.#stopThere(target, started);
+    this.#runsThere(target, started);
+  }
+
+  /** Says where a job a target has runs: in its log, and to its run, which follows it from here. */
+  #runsThere(target: Target, job: Job): void {
+    // One that ends as it waits for a machine never ran.
+    if (job.log !== null && job.remote?.waits !== true) {
       // What `towerline logs` shows until it ends: where it runs. Its log there is added then.
-      const machine = machineOf(started);
-      const on = machine ?? `\`${target.name}\`${remote.url === undefined ? "" : `: ${remote.url}`}`;
+      const machine = machineOf(job);
+      const on = machine ?? `\`${target.name}\`${job.remote?.url === undefined ? "" : `: ${job.remote.url}`}`;
       const log = target.liveLog === true ? "" : "; its log comes here when it ends";
-      this.#write(started, `towerline: it runs on ${on}${log}\n`);
+      this.#write(job, `towerline: it runs on ${on}${log}\n`);
     }
     this.#told.delete(job.id);
     this.#overtaken.delete(job.id);
-    if (this.#canceling.has(job.id)) await this.#stopThere(target, started);
-    this.#listeners.get(job.id)?.({ event: "started", job: started, remote: true });
+    this.#listeners.get(job.id)?.({ event: "started", job, remote: true });
     this.#startFollowing();
+  }
+
+  /**
+   * A job that waited for a machine waits no more: it has one (`took`), or it ends some other way than refused. Its run
+   * hears that it started, and by its `remote.waits` when it has none; from here it isn't put back in the queue. The job
+   * as it is then: as it was, for any other.
+   */
+  #prove(target: Target, job: Job, took: boolean): Job {
+    const start = this.#unproven.get(job.id);
+    if (start === undefined || job.remote === undefined) return job;
+    const { waits: _, ...remote } = job.remote;
+    const started = took ? this.#store.setRemote(job.id, remote) : job;
+    this.#unproven.delete(job.id);
+    if (took) this.#refusals.took(start);
+    else this.#refusals.over(start);
+    this.#runsThere(target, started);
+    return started;
+  }
+
+  /**
+   * A target's provider ended a job without giving it a machine: nothing of it ran, so it is as a start it refused. One
+   * that its run was told had started isn't put back: it fails, saying why.
+   */
+  async #turnedDown(target: Target, job: Job, refused: StartRefused): Promise<void> {
+    const start = this.#unproven.get(job.id);
+    this.#unproven.delete(job.id);
+    this.#refusals.refused(start ?? this.#refusals.starts(placeIn(target, job)), refused);
+    if (start !== undefined && this.#takeBack(target, job)) return;
+    const why = `it couldn't start on \`${target.name}\`: ${message(refused)}`;
+    this.#unstarted.set(job.id, { state: "failed", why });
+    await this.#finish(target, job, { state: "failed", exitCode: null }, why);
   }
 
   /**
@@ -895,7 +961,16 @@ export class Queue {
       return;
     }
     this.#unanswered.delete(job.id);
-    if (status.state !== "running") await this.#finish(target, job, status);
+    if (status.state === "refused") await this.#turnedDown(target, job, status.why);
+    else if (status.state !== "running") {
+      // One that failed with no code of its own may never have had a machine: that isn't known.
+      const ran = status.state === "passed" || (status.state === "failed" && status.exitCode !== null);
+      await this.#finish(target, this.#prove(target, job, ran), status);
+    } else if (status.waits !== true) this.#prove(target, job, true);
+    else {
+      const start = this.#unproven.get(job.id);
+      if (start !== undefined) this.#refusals.waiting(start);
+    }
   }
 
   /**
@@ -903,7 +978,7 @@ export class Queue {
    * end (`canceled` when it was asked to stop), and tells its run. Once: an end already kept is left alone. A store
    * that fails leaves it running, and the next poll tries again.
    */
-  async #finish(target: Target, job: Job, status: Exclude<Status, { state: "running" }>, why?: string): Promise<void> {
+  async #finish(target: Target, job: Job, status: Ended, why?: string): Promise<void> {
     if (this.#finishing.has(job.id)) return;
     this.#finishing.add(job.id);
     try {
@@ -931,6 +1006,8 @@ export class Queue {
           canceled ? "canceled" : status.state,
           status.exitCode,
           (canceled && this.#replacing.get(job.id)) || null,
+          undefined,
+          why,
         );
       } catch (error) {
         if (this.#store.get(job.id)?.state === "running") this.#onError(error);
@@ -943,7 +1020,7 @@ export class Queue {
       this.#unstarted.delete(job.id);
       this.#told.delete(job.id);
       this.#overtaken.delete(job.id);
-      if (job.remote !== undefined) this.#refusals.left(target.name);
+      if (job.remote !== undefined) this.#refusals.left(placeIn(target, job));
       target.kept?.(job);
       this.#listeners.get(job.id)?.({
         event: "ended",
@@ -1006,11 +1083,13 @@ export class Queue {
   /** Of these jobs, those that wait for targets that refuse to start one: each that could ever take it, by its id. */
   refused(jobs: readonly Job[] = this.#store.list("queued")): Map<string, FullAt[]> {
     if (!this.#refusals.any) return new Map();
-    const able = ableAmong(this.#on());
+    const on = this.#on();
+    const able = ableAmong(on);
     return new Map(
       jobs.flatMap((job) => {
         const names = job.state === "queued" ? able(job) : [];
-        const said = names.map((target) => ({ target, ...this.#refusals.full(target) }));
+        const its = names.flatMap((name) => on.find((t) => t.name === name) ?? []);
+        const said = its.map((t) => ({ target: t.name, ...this.#refusals.full(placeIn(t, job)) }));
         const full = said.filter((one): one is FullAt => one.why !== undefined);
         // While one of them may take it, that is what it waits for.
         return full.length > 0 && full.length === names.length ? [[job.id, full] as const] : [];

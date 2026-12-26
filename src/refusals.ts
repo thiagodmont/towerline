@@ -4,7 +4,15 @@ import { duration } from "./run.ts";
 /*
  * The targets that refused a start (docs/PLAN.md › A start that is refused): each takes no job for a while, then one
  * alone, which says whether it has room again. Kept in memory only: a job that waits doesn't outlive its agent.
+ *
+ * A target is named here by its place (`placeOf`): one that refuses the jobs of one repository takes those of others.
  */
+
+/** Where a refusal holds: a target, for all its jobs or for those of one repository only (`Target.scope`). */
+export const placeOf = (target: string, scope?: string): string =>
+  scope === undefined ? target : `${target}\0${scope}`;
+
+const partsOf = (place: string): [target: string, scope?: string] => place.split("\0") as [string, string?];
 
 /** How long things last here, in ms. */
 export interface RefusalTimes {
@@ -14,6 +22,8 @@ export interface RefusalTimes {
   most: number;
   /** How long a job waits for targets that refuse, before it fails. */
   giveUp: number;
+  /** How long a provider that took a job may keep it without a machine, and refuse it still: past that, it has room. */
+  accepts?: number;
 }
 
 export const REFUSAL_TIMES: RefusalTimes = {
@@ -22,11 +32,15 @@ export const REFUSAL_TIMES: RefusalTimes = {
   giveUp: 2 * 3600_000,
 };
 
+const ACCEPTS_MS = 60_000;
+
 /** Why a target takes no job now, and when it is asked again. */
 export interface Full {
   why: string;
   /** When it is given a job again, in ms since 1970. */
   again: number;
+  /** The repository whose jobs it doesn't take, when it takes those of others (`acme/web`). */
+  repo?: string;
 }
 
 /** A start on its way. */
@@ -144,6 +158,14 @@ export class Refusals {
     its.again = Date.now();
   }
 
+  /**
+   * Its provider took it, and has no machine for it yet. One that refuses says so within seconds: after a while it is as
+   * one that has room, however long this job waits (for a kind of machine there are few of).
+   */
+  waiting(start: Starting): void {
+    if (this.#clock() - start.at >= (this.#times.accepts ?? ACCEPTS_MS) && this.#starting.has(start)) this.took(start);
+  }
+
   /** Whether a target takes no job now: it refused one lately, or one is asked alone whether it has room again. */
   shut(target: string): boolean {
     const its = this.#refusing.get(target);
@@ -155,6 +177,15 @@ export class Refusals {
   full(target: string): Full | undefined {
     const its = this.#refusing.get(target);
     return its === undefined || !this.shut(target) ? undefined : { why: its.why, again: its.again };
+  }
+
+  /** Why a target takes no job now, for each repository it is so for, when not for all. */
+  allFull(target: string): Full[] {
+    return [...this.#refusing.keys()].flatMap((place) => {
+      const [name, repo] = partsOf(place);
+      const its = name === target ? this.full(place) : undefined;
+      return its === undefined ? [] : [{ ...its, ...(repo === undefined ? {} : { repo }) }];
+    });
   }
 
   /**
@@ -170,7 +201,9 @@ export class Refusals {
       if (its === undefined || !this.#waits(its)) return undefined;
       const long = Math.min(this.#clock() - its.since, age) >= this.#times.giveUp;
       if (its.ends && !long) return undefined;
-      said.push(`on \`${target}\`: ${its.why}${its.ends ? ` (it waited ${duration(this.#times.giveUp)})` : ""}`);
+      said.push(
+        `on \`${partsOf(target)[0]}\`: ${its.why}${its.ends ? ` (it waited ${duration(this.#times.giveUp)})` : ""}`,
+      );
     }
     return said.length === 0 ? undefined : `it couldn't start ${said.join("; nor ")}`;
   }

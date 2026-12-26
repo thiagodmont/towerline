@@ -157,7 +157,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 14 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 15 });
     db.close();
   });
 

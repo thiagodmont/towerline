@@ -154,8 +154,8 @@ export interface LsTarget {
   used: number;
   /** How many jobs it runs at once, for a target that runs them itself and says so; nothing for the user's machines. */
   room: number | null;
-  /** Why it takes no job now, when it refused to start one, and when it is asked again (ms since 1970). */
-  full?: { why: string; again: number };
+  /** Why it takes no job now (of `repo`), when it refused to start one, and when it is asked again (ms since 1970). */
+  full?: { why: string; again: number; repo?: string }[];
   running: LsJob[];
   queued: LsJob[];
   /** The jobs that runs are still to queue, for this target first: they hold nothing, and may still be skipped. */
@@ -376,7 +376,7 @@ export function lsText(view: LsView, now: number): string {
     const elsewhere = theirs?.running.length ?? 0;
     const more = elsewhere === 0 ? "" : `, ${elsewhere} job${elsewhere === 1 ? "" : "s"} on your other machines`;
     lines.push(`${t.name}${slots}${more}`);
-    if (t.full !== undefined) lines.push(`  ${printable(fullText(t.full, now))}`);
+    for (const full of t.full ?? []) lines.push(`  ${printable(fullText(full, now))}`);
     const rows = [...t.running, ...(theirs?.running ?? []), ...t.queued, ...(theirs?.queued ?? [])];
     const toCome = [...t.toCome, ...(theirs?.toCome ?? [])];
     // An idle cloud's room says it.
@@ -464,6 +464,7 @@ export type StatusJob = Omit<
   | "cpuAvg"
   | "peakRss"
   | "waitLoad"
+  | "why"
 > & {
   /** Its command's CPU as a share of the machine (0 to 1), and its peak memory in bytes, once its run measured them. */
   cpuP95: number | null;
@@ -485,6 +486,8 @@ export type StatusJob = Omit<
   startsAt: number | null;
   /** The newer job that replaced it (`run --replace`); nothing when none did. */
   replacedBy: string | null;
+  /** Why it never ran, when its target couldn't start it. */
+  why: string | null;
   /** Whether its status is posted on its commit at the code host (`run --report`). */
   report: boolean;
   commit: string | null;
@@ -523,6 +526,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       pr: job.pr ?? null,
       report: job.report === true,
       replacedBy: job.replacedBy ?? null,
+      why: job.why ?? null,
       locks: [...(job.locks ?? [])],
       locksOn: locksByTarget(job.locksOn ?? {}),
       waitsFor: waitsFor(wait),
@@ -577,6 +581,8 @@ export function statusText(
   if (usualMs !== null) rows.push(["usually", duration(usualMs)]);
   const waiting = waitsFor(wait);
   if (waiting !== null) rows.push(["waits", `${waitText(waiting)} (${waiting.job.id})`]);
+  else if (job.state === "running" && job.remote?.waits === true)
+    rows.push(["waits", `for a machine on \`${job.target}\``]);
   else for (const one of full) rows.push(["waits", printable(`for \`${one.target}\`, which ${fullText(one, now)}`)]);
   rows.push(["command", printable(job.command.join(" "))]);
   if (job.commit !== undefined) {
@@ -597,6 +603,7 @@ export function statusText(
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${on}`]);
   if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
   if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);
+  if (job.why !== undefined) rows.push(["why", printable(job.why)]);
   const cpu = [
     ...(job.cpuP95 === undefined ? [] : [`p95 ${percent(job.cpuP95)}`]),
     ...(job.cpuAvg === undefined ? [] : [`average ${percent(job.cpuAvg)}`]),

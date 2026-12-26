@@ -5,6 +5,7 @@ import {
   type Remote,
   StartCanceled,
   type Started,
+  StartRefused,
   type StartTurn,
   type Status,
   type Target,
@@ -135,6 +136,21 @@ export interface GitHubOptions {
 /** The systems GitHub's hosted runners run Towerline on: Linux and macOS (Towerline has no Windows build). */
 export const GITHUB_SYSTEMS: readonly string[] = Object.freeze(["linux", "macos"]);
 
+/** A run's job, as GitHub says it. */
+interface RunJob {
+  id: number;
+  conclusion?: unknown;
+  runner_id?: unknown;
+  steps?: unknown;
+}
+
+/** Whether GitHub gave a job a machine: it says none by null while the job waits, and by 0 once it ended without. */
+const hasMachine = ({ runner_id }: RunJob) => typeof runner_id === "number" && runner_id !== 0;
+
+/** Whether GitHub ended a job without giving it a machine: none of its steps began. Never one that was canceled. */
+const neverStarted = ({ conclusion, runner_id, steps }: RunJob) =>
+  conclusion === "failure" && (runner_id === 0 || runner_id === null) && Array.isArray(steps) && steps.length === 0;
+
 /** Towerline's own repository: where its releases are, which GitHub's machines install. */
 const RELEASES = "thiagodmont/towerline";
 
@@ -220,6 +236,11 @@ export class GitHubTarget implements Target {
     return this.#room;
   }
 
+  /** Each repository's own account pays, and a public one's jobs are free: what GitHub refuses one says nothing of others. */
+  scope(job: Pick<Job, "repo">): string | undefined {
+    return job.repo === undefined ? undefined : githubRepo(job.repo)?.toLowerCase();
+  }
+
   async start(job: Job, turn?: StartTurn): Promise<Started> {
     const slug = githubRepo(job.repo as string) as string;
     const commit = job.commit as string;
@@ -250,7 +271,7 @@ export class GitHubTarget implements Target {
     if (answer.status === 200) {
       const run = json(answer.body) as { workflow_run_id?: unknown; html_url?: unknown };
       if (typeof run.workflow_run_id !== "number") throw new Error("GitHub didn't say which run it started");
-      const remote: Remote = { id: String(run.workflow_run_id) };
+      const remote: Remote = { id: String(run.workflow_run_id), waits: true };
       if (typeof run.html_url === "string") remote.url = run.html_url;
       return { log: null, remote };
     }
@@ -279,13 +300,29 @@ export class GitHubTarget implements Target {
     if (answer.status === 404) return { state: "lost", exitCode: null };
     if (answer.status !== 200) throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
     const run = json(answer.body) as { status?: unknown; conclusion?: unknown };
-    if (run.status !== "completed") return { state: "running" };
+    if (run.status !== "completed") {
+      if ((job.remote as Remote).waits !== true) return { state: "running" };
+      // By its job, not by the run: that has others, skipped, which may count as begun.
+      const its = await this.#jobOf(slug, id);
+      return its !== undefined && hasMachine(its) ? { state: "running" } : { state: "running", waits: true };
+    }
+    const { url: page, waits } = job.remote as Remote;
+    const its = this.#logs.has(job.id) ? undefined : await this.#jobOf(slug, id);
+    if (run.conclusion === "failure" && its !== undefined && neverStarted(its)) {
+      this.#ended.delete(job.id);
+      return { state: "refused", why: await this.#whyNot(slug, its.id, page) };
+    }
     // Its end is said with its log, which says how its steps ended: a log not there yet is waited for a while.
-    const log = await this.#log(slug, id, job.id);
+    const log = await this.#log(slug, its, job.id);
     if (log === undefined) {
       const since = this.#ended.get(job.id) ?? this.#now();
       this.#ended.set(job.id, since);
-      if (this.#now() - since < this.#logWaitMs) return { state: "running" };
+      if (this.#now() - since < this.#logWaitMs) {
+        // Its job may still be to end, refused: it isn't said to have had a machine unless it had one.
+        return waits === true && !(its !== undefined && hasMachine(its))
+          ? { state: "running", waits: true }
+          : { state: "running" };
+      }
     }
     this.#ended.delete(job.id);
     const end = log === undefined ? undefined : resultIn(log);
@@ -298,7 +335,8 @@ export class GitHubTarget implements Target {
 
   async logs(job: Job): Promise<string | null> {
     const slug = githubRepo(job.repo as string) as string;
-    const log = this.#logs.get(job.id) ?? (await this.#log(slug, (job.remote as Remote).id, job.id));
+    const log =
+      this.#logs.get(job.id) ?? (await this.#log(slug, await this.#jobOf(slug, (job.remote as Remote).id), job.id));
     this.#logs.delete(job.id);
     return log === undefined ? null : readable(log);
   }
@@ -312,15 +350,48 @@ export class GitHubTarget implements Target {
     }
   }
 
-  /** The run's log (its one job's), kept once read; nothing while GitHub has none yet. */
-  async #log(slug: string, runId: string, jobId: string): Promise<string | undefined> {
-    const kept = this.#logs.get(jobId);
-    if (kept !== undefined) return kept;
+  /** The job a run was dispatched for, when GitHub says it: the dispatcher's others, for pull requests, are skipped. */
+  async #jobOf(slug: string, runId: string): Promise<RunJob | undefined> {
     const jobs = await this.#api.request("GET", `repos/${slug}/actions/runs/${runId}/jobs`);
     if (jobs.status !== 200) throw new Error(`GitHub answered ${jobs.status}: ${message(jobs)}`);
-    const first = (json(jobs.body) as { jobs?: { id?: unknown }[] }).jobs?.[0]?.id;
-    if (typeof first !== "number") return undefined;
-    const log = await this.#api.request("GET", `repos/${slug}/actions/jobs/${first}/logs`);
+    const its = (json(jobs.body) as { jobs?: RunJob[] }).jobs?.find((one) => one.conclusion !== "skipped");
+    return typeof its?.id === "number" ? its : undefined;
+  }
+
+  /**
+   * Why GitHub gave a job no machine, in its words when this login may read them (a fine-grained personal token may not,
+   * in a private repository). It never fails: what it can't read, the run's page says. None of the reasons it gives is
+   * known to end by itself (payments that failed, a spending limit reached).
+   */
+  async #whyNot(slug: string, id: number, page: string | undefined): Promise<StartRefused> {
+    let said: string | undefined;
+    try {
+      const answer = await this.#api.request("GET", `repos/${slug}/check-runs/${id}/annotations`);
+      const notes = answer.status === 200 ? json(answer.body) : undefined;
+      if (Array.isArray(notes)) {
+        said = (notes as { message?: unknown }[])
+          .map((n) => n?.message)
+          .find((m): m is string => typeof m === "string");
+      }
+    } catch {
+      // GitHub couldn't be asked: said without its words.
+    }
+    const words = said
+      ?.replace(/\s+/g, " ")
+      .replace(/^The job was not started because /, "")
+      .trim()
+      .slice(0, 300);
+    return new StartRefused(words || `GitHub gave it no machine: ${page ?? "its run's page"} says why`, {
+      ends: false,
+    });
+  }
+
+  /** The log of a run's job, kept once read; nothing while GitHub has none yet. */
+  async #log(slug: string, its: RunJob | undefined, jobId: string): Promise<string | undefined> {
+    const kept = this.#logs.get(jobId);
+    if (kept !== undefined) return kept;
+    if (its === undefined) return undefined;
+    const log = await this.#api.request("GET", `repos/${slug}/actions/jobs/${its.id}/logs`);
     // Not there yet (404): waited for. Anything else is GitHub failing to say, asked again later.
     if (log.status === 404) return undefined;
     if (log.status !== 200) throw new Error(`GitHub answered ${log.status}: ${message(log)}`);

@@ -75,8 +75,8 @@ function underItsMost(job: Job, target: string, running: readonly Pick<Job, "pro
 export function schedule(
   jobs: readonly Job[],
   targets: readonly Target[],
-  /** Whether a target takes no job for now: it refused one (`Refusals`). Its line waits, as for room. */
-  shut: (target: string) => boolean = () => false,
+  /** Whether a target doesn't take a job for now: it refused one (`Refusals`), of its repository maybe. */
+  shut: (target: Target, job: Job) => boolean = () => false,
 ): Start[] {
   const byName = new Map(targets.map((t) => [t.name, t]));
   const running = new Map<string, (Placed & Pick<Job, "project">)[]>(targets.map((t) => [t.name, []]));
@@ -99,13 +99,14 @@ export function schedule(
         underItsMost(job, target.name, running.get(target.name) ?? []),
     );
     const target = candidates.find(
-      (t) => !shut(t.name) && t.hasRoom(job, running.get(t.name) ?? [], ahead.get(t.name) ?? []),
+      (t) => !shut(t, job) && t.hasRoom(job, running.get(t.name) ?? [], ahead.get(t.name) ?? []),
     );
     // Its locks are its own from here: taken to run with, or reserved while it waits, for wherever it may go.
     taken.take(job, target === undefined ? could.map((t) => t.name) : [target.name]);
     if (target === undefined) {
       for (const t of candidates) {
-        if (t.apart?.(job) === true) continue;
+        // One it is shut for holds up no other: it may take that one, of another repository.
+        if (t.apart?.(job) === true || shut(t, job)) continue;
         ahead.set(t.name, [...(ahead.get(t.name) ?? []), job]);
       }
       continue;

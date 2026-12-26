@@ -10,6 +10,12 @@ Each release's notes are its section here; the release workflow publishes them.
   The run, `towerline ls`, `status` and `agent status` say why and when. It fails once each target that could take it
   refused for 2 hours, or at once when waiting doesn't help (an account with no credit left) and it has no other target. A
   start that failed in any other way still fails the job: it may have started there.
+- **A job that GitHub gives no machine no longer looks like a test that failed.** When an account's Actions minutes or
+  payments run out, GitHub takes a job, then ends it without running anything: it failed two minutes later, with no log and
+  no reason. It goes to its next target now, or fails at once, its log and its commit's status saying why in GitHub's
+  words, and `github` takes no job of that repository for 15 minutes. `towerline status --json` has `job.why`.
+- **`towerline run` says when a job waits for one of GitHub's machines**, with its page there, and says that it runs once
+  it has one. Its commit's status does too.
 - **A commit's status says `running` once the job runs on its cloud target**, not while that is still asked to start it.
 - **Deleting the worktree you pushed from no longer fails the jobs still to run.** A background run made each job's checkout
   from the folder it was started in, so `git worktree remove` after a merge failed the rest of its set. It needs the
