@@ -1,0 +1,63 @@
+.githooks/pre-push
+  s_9603ee032f59d3::t_befbc6ce934725 22-25
+.github/workflows/release.yml
+  s_9603ee032f59d3::t_b3fad25882f5fc 28,87-90
+.gitignore
+  s_9603ee032f59d3::t_4cb26a91293f29 7
+.towerline/towerline.yml
+  s_9603ee032f59d3::t_836c8e5bafbde2 17-20
+scripts/build.ts
+  s_9603ee032f59d3::t_3a1a418b7e2bac 19,54-55,58-61,86-89
+scripts/release.ts
+  s_9603ee032f59d3::t_d6a6e7780bdd03 3-4,64-65,143
+src/cli.ts
+  s_9603ee032f59d3::t_0bc94f20502462 23,370-372
+src/launchd.ts
+  s_9603ee032f59d3::t_dbd4ea0bd02f76 67-68
+src/menu.ts
+  s_9603ee032f59d3::t_f0ae0989a3c82b 7,24
+src/paths.ts
+  s_9603ee032f59d3::t_6fea12040f8c27 35-36,86
+src/service.ts
+  s_9603ee032f59d3::t_550d69ce3beea8 6-7,95-103,181-184,294-295,303
+test/launchd.test.ts
+  s_9603ee032f59d3::t_98d04ab1881d65 6,9,11,109-141
+test/paths.test.ts
+  s_9603ee032f59d3::t_9d4bd230e76f1a 28
+test/release.test.ts
+  s_9603ee032f59d3::t_33f6268e1b85a9 43,99
+launcher/build.sh
+  s_d3901b6d5c4af3::t_fa63cb41a04e1f 1-42
+launcher/launcher.c
+  s_d3901b6d5c4af3::t_5982c5b2e581ed 1-132
+src/launcher.ts
+  s_d3901b6d5c4af3::t_49d7200b378f5f 1-56
+src/shipped.ts
+  s_d3901b6d5c4af3::t_98bf095a3d242d 1-30
+test/launcher.test.ts
+  s_d3901b6d5c4af3::t_e486dd08886065 1-201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8c5cace7dd06d6c312304ef144b21dd3832526e4",
+  "prompts": {},
+  "sessions": {
+    "s_9603ee032f59d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "30205f16-9ff9-48df-be67-1db9305e328a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
