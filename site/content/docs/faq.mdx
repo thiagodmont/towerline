@@ -23,7 +23,7 @@ It depends on the job's target:
 
 - **`local`**: not beyond your own machines. The job runs here, in your terminal or in a checkout in Towerline's folder, or on [another machine of yours](/docs/targets/machine) that you connected, which gets the commit from this one. With `--report`, its status (its name, state and a short text) is posted on the commit at GitHub.
 - **`github`**: the job runs on GitHub's machines, which check the commit out from GitHub, so it must be pushed there already. The agent sends the job's recipe (its steps, its `runs-on` and the tools it sets up) when it starts the dispatcher. GitHub's secrets aren't given to the job's steps.
-- **`instabox` and `boat`**: the agent sends the job's commit to a new box as a git bundle, with its history and the remote's branches, from a mirror it fetches with your own git access. The box gets none of your credentials, stored secrets or snapshots, and is deleted when the job ends.
+- **`instabox`, `boat` and `celesto`**: the agent sends the job's commit to a new box as a git bundle, with its history and the remote's branches, from a mirror it fetches with your own git access. The box gets none of your credentials, stored secrets or snapshots, and is deleted when the job ends. If your machine goes off before that, the box stops by itself. Celesto's stays in your account until the agent is back ([how it is cleaned up](/docs/targets/celesto#cleaned-up)).
 
 A job never gets a provider's API key, and a cloud target runs only the jobs whose settings list it, or that you run there with `--on`.
 
@@ -31,7 +31,7 @@ A job never gets a provider's API key, and a cloud target runs only the jobs who
 
 <Accordion title="Which platforms does it run on?">
 
-The agent and the CLI run on macOS and Linux, on arm64 and x64. The menu bar helper runs on macOS 13 or later. The `instabox` and `boat` targets run jobs on Linux boxes.
+The agent and the CLI run on macOS and Linux, on arm64 and x64. The menu bar helper runs on macOS 13 or later. The `instabox`, `boat` and `celesto` targets run jobs on Linux boxes.
 
 </Accordion>
 
@@ -160,7 +160,7 @@ Run `towerline ls`. For a waiting job, it says whether it waits for a slot or fo
 
 - **A slot**: other jobs are ahead of it. Let them end, cancel one (`towerline cancel <job>`), or give the machine more slots (`towerline config set slots 2`).
 - **A lock**: a running job holds a lock it names, or an earlier waiting job reserved it. More slots don't help: it starts once that job ends.
-- **A cloud target**: the project's `max_jobs` there, or the provider's own limit (an Instabox or Boat plan's boxes), may be full.
+- **A cloud target**: the project's `max_jobs` there, or the provider's own limit (the boxes of an Instabox or Boat plan, or a Celesto account), may be full.
 
 A job whose weight is more than any of its targets takes doesn't wait: it is refused before it is queued, with exit code 2. A background job for a target that needs the commit pushed is canceled if the commit doesn't reach the code host within 10 minutes.
 

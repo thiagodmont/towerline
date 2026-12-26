@@ -1,6 +1,6 @@
 ---
 title: How a cloud job works
-description: What leaves your machine, what tools a job gets, how long it may run, and how its machine is cleaned up, on GitHub's machines, Instabox and Boat.
+description: What leaves your machine, what tools a job gets, how long it may run, and how its machine is cleaned up, on GitHub's machines, Instabox, Boat and Celesto.
 ---
 
 The cloud targets differ in how you sign up and what you pay. What happens to a job there is the same on all of them, and this page has it once. You don't need it to [set one up](/docs/targets/choose).
@@ -8,9 +8,9 @@ The cloud targets differ in how you sign up and what you pay. What happens to a 
 ## From start to end
 
 1. **The queue picks the place**: the first of the job's `targets` with room. Only a workflow job of a pushed commit goes to a cloud, from a clean working tree.
-2. **The agent asks for a new machine, for this job alone.** On GitHub that is a run of your repository's dispatcher; on Instabox and Boat, a box tagged with the job.
+2. **The agent asks for a new machine, for this job alone.** On GitHub that is a run of your repository's dispatcher; on Instabox, Boat and Celesto, a box for the job.
 3. **The machine gets the commit, Towerline and the tools.** Towerline is the agent's version, downloaded from its GitHub releases and checked against their checksums.
-4. **It runs the job's steps**, as your own machine would. They see `TOWERLINE_TARGET` (`github`, `instabox` or `boat`), and your settings under `on:` for that target apply.
+4. **It runs the job's steps**, as your own machine would. They see `TOWERLINE_TARGET` (`github`, `instabox`, `boat` or `celesto`), and your settings under `on:` for that target apply.
 5. **The agent brings back** how it ended, its log (`towerline logs`) and, from a box, the [files it keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) (since 0.28.0).
 6. **The machine is deleted.**
 
@@ -21,7 +21,7 @@ A start that fails is never tried twice, since the job may have started there. W
 | Target | What it gets | What it never gets |
 | --- | --- | --- |
 | **GitHub** | The commit's id, the job's recipe, its `runs-on` and its tools. GitHub has the code already | Your repository's secrets, the agent's token |
-| **Instabox** and **Boat** | The commit with its history, the job's recipe, the remote's address | Your environment, files and credentials; what you stored with the provider; the provider's key |
+| **Instabox**, **Boat** and **Celesto** | The commit with its history, the job's recipe, the remote's address | Your environment, files and credentials; what you stored with the provider; the provider's key |
 
 The **recipe** is what `towerline steps` runs there: the workflow file and job, its matrix entry, its `github`, `inputs` and `strategy` contexts, and the results and outputs of the jobs it needs. It has no path, folder or user name of your machine, and none of its environment variables. The steps, and your settings, are read there from the commit itself.
 
@@ -30,8 +30,8 @@ The **recipe** is what `towerline steps` runs there: the workflow file and job, 
 
 - **The commit, as a git bundle.** The agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's own git access, and sends the commit with its history and the remote's branches (`refs/remotes/origin/*`), as a checkout here has them. The box never fetches from your remote, so a private repository needs nothing more.
 - **A few files beside it**: the script that runs the job, the recipe (`spec.json`), the Towerline version, the commit's id, and the remote's address, without the credentials it may hold: over HTTPS its user name and password are taken out, and an SSH address keeps its `git@`.
-- **Nothing you stored with the provider.** Instabox makes the box with `--no-vault --secrets none`, Boat with `--no-env --no-snapshots`.
-- **All of it goes as files**, through the provider's own CLI, and never in a command line: Instabox keeps a history of commands. On Boat that is `boat files put`, not `boat push`, which uses SSH with a key it makes on this machine.
+- **Nothing you stored with the provider.** Instabox makes the box with `--no-vault --secrets none`, Boat with `--no-env --no-snapshots`. Celesto stores nothing of yours that a new computer gets.
+- **All of it goes as files**, through the provider's own CLI or, on Celesto, [an address that is there while they go](/docs/targets/celesto#how-it-works), and never in a command line: Instabox keeps a history of commands. On Boat that is `boat files put`, not `boat push`, which uses SSH with a key it makes on this machine.
 
 </Accordion>
 <Accordion title="What GitHub gets, input by input">
@@ -89,10 +89,11 @@ A box's log is 50 MB at most (since 0.30.0). A longer one keeps its end, which s
 - **On GitHub's machines**, the run ends, and GitHub throws the machine away.
 - **On Instabox**, the agent deletes the box when the job ends, when the agent stops, and when it starts again after a crash. If no agent asks after the job for 10 minutes, the box stops the steps and powers itself off. And each box is made with a delete time: 130 minutes later, whatever happens.
 - **On Boat**, a box is made to live 10 minutes, and the agent gives it 10 more each minute while it asks after the job. When the agent stops or crashes, Boat erases the box at most 10 minutes later.
+- **On Celesto**, the agent deletes the computer as it does Instabox's, from [what it wrote down](/docs/targets/celesto#cleaned-up). If no agent asks after the job for 10 minutes, the computer powers itself off, and the next agent deletes it.
 
-Only a box tagged with its job (`towerline-job`) is ever deleted. One you made by hand is left as it is.
+Only a box tagged with its job (`towerline-job`), or written down as made for it on Celesto, is ever deleted. One you made by hand is left as it is.
 
-A job is its box's administrator, so the agent doesn't rely on the box alone (since 0.30.0). A box that still runs its job 5 minutes after you canceled it is deleted, and the job is canceled. On Boat, which has no fixed delete time, one that still runs it 155 minutes after the job began is deleted, and the job fails. A box that is gone, or that stopped without saying how the job went, ends the job `lost`.
+A job is its box's administrator, so the agent doesn't rely on the box alone (since 0.30.0). A box that still runs its job 5 minutes after you canceled it is deleted, and the job is canceled. On Boat and Celesto, which have no fixed delete time, one that still runs it 155 minutes after the job began is deleted, and the job fails. A box that is gone, or that stopped without saying how the job went, ends the job `lost`.
 
 ## Read more
 

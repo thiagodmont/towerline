@@ -4,7 +4,7 @@ One queue for every project's CI jobs. Towerline runs each job on this machine, 
 request, and shows what is running and waiting from the command line and the menu bar.
 
 Jobs can also run on another machine of yours, on a cloud ([Instabox](https://towerline.dev/docs/targets/instabox),
-[Boat](https://towerline.dev/docs/targets/boat)) or on GitHub's machines, when this one is busy.
+[Boat](https://towerline.dev/docs/targets/boat) or [Celesto](https://towerline.dev/docs/targets/celesto)) or on GitHub's machines, when this one is busy.
 
 ## Install
 

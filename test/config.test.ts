@@ -60,7 +60,9 @@ describe("the configuration", () => {
       return "";
     };
     expect(why(["boat"])).toContain('such as {"boat": "CI_BOAT_KEY"}');
-    expect(why({ mars: "M" })).toContain("`keys: mars`: no provider with a key is called that (instabox, boat)");
+    expect(why({ mars: "M" })).toContain(
+      "`keys: mars`: no provider with a key is called that (instabox, boat, celesto)",
+    );
     expect(why({ github: "G" })).toContain("GitHub's token is in `GH_TOKEN` or `GITHUB_TOKEN`");
     expect(why({ boat: 5 })).toContain("is the name of the variable");
     const pasted = why({ instabox: "ibk_abcdef234567" });
@@ -133,7 +135,7 @@ describe("a change to the configuration", () => {
       [{ slots: -1 }, "`slots` is a whole number, 0 or more"],
       [{ slot: 2 }, "a setting Towerline doesn't know: `slot`"],
       [{ targets: "github" }, "`targets` is a list of target names"],
-      [{ targets: ["mars"] }, "no cloud target is called `mars` (github, instabox, boat)"],
+      [{ targets: ["mars"] }, "no cloud target is called `mars` (github, instabox, boat, celesto)"],
       [{ targets: ["local"] }, "`local`, this machine, is always on"],
       [{ keys: { mars: "M" } }, "no provider with a key is called that"],
       [{ keys: "B" }, "`keys` names the variable"],

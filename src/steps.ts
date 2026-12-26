@@ -8,6 +8,7 @@ import {
   type ActionUse,
   actionName,
   askedVersion,
+  OWN_VERSION,
   unrunnableAction,
   VERSION_ARGS,
   versionMatches,
@@ -649,7 +650,9 @@ async function useAction(
     if (found === null) return undefined;
     try {
       const command = [found, ...(VERSION_ARGS[use.tool] ?? ["--version"])];
-      const { code, out, err } = await sys.exec(command, { env: its, signal });
+      // Where the one asked for can be installed, one that only hands over to it won't do.
+      const own = installer?.has(use.tool) ? OWN_VERSION[use.tool] : undefined;
+      const { code, out, err } = await sys.exec(command, { env: { ...its, ...own }, signal });
       // Java says before it which options it takes from its variables: they may have numbers.
       return code === 0 ? `${out}\n${err}`.replace(/^(?:NOTE: )?Picked up .*$/gm, "") : "";
     } catch {

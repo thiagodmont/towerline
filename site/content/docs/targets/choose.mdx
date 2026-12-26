@@ -1,6 +1,6 @@
 ---
 title: Choose where your jobs run
-description: Your own machines, GitHub's, Instabox or Boat, side by side. What each one runs, what it costs, how many jobs at once, and which to pick first.
+description: Your own machines, GitHub's, Instabox, Boat or Celesto, side by side. What each one runs, what it costs, how many jobs at once, and which to pick first.
 ---
 
 Your own machine runs your jobs already, free, with nothing to set up. Add another place when yours is busy, or when a job needs a system you don't have.
@@ -14,6 +14,7 @@ Your own machine runs your jobs already, free, with nothing to set up. Add anoth
 | **[GitHub](/docs/targets/github)** | Linux and macOS | Free for public repositories. For private ones, [what your plan includes](https://docs.github.com/en/billing/concepts/product-billing/github-actions), then per minute | 20, of them 5 on macOS | A `gh` login, and one file in your repository |
 | **[Instabox](/docs/targets/instabox)** | Linux on x64 (Debian) | [Free plan](https://instabox.sh/pricing), then from $20 a month, which includes $20 of use | 1 on the free plan, 100 on Pro | An account and its CLI |
 | **[Boat](/docs/targets/boat)** | Linux on x64 (Ubuntu) | [7-day trial](https://boat.dev/pricing), then from $20 a month | 2 in the trial, 100 on the $20 plan | An account, a card and its CLI |
+| **[Celesto](/docs/targets/celesto)** (since 0.31.0) | Linux on x64 (Ubuntu), without Docker | [$5 of trial credit](https://celesto.ai/pricing), then what you use, with no subscription | 10 in the trial | An account and its API key |
 
 Prices and plans are the providers' own, as read on 26 December 2026. Follow the links for today's.
 
@@ -21,8 +22,9 @@ Prices and plans are the providers' own, as read on 26 December 2026. Follow the
 
 - **You have another computer at home or at work:** [use it](/docs/targets/machine). It's free, and the only other place that runs one-command jobs (`run:`).
 - **Your repository is public, or a job needs macOS:** [GitHub](/docs/targets/github).
-- **You want to try a cloud machine without paying:** [Instabox](/docs/targets/instabox)'s free plan, one job at a time.
+- **You want to try a cloud machine without paying:** [Instabox](/docs/targets/instabox)'s free plan, one job at a time, or [Celesto](/docs/targets/celesto)'s trial credit, 10 at once.
 - **You push often and want many jobs at once, away from GitHub:** [Boat](/docs/targets/boat), or a paid plan of Instabox.
+- **You have few jobs, and want no subscription:** [Celesto](/docs/targets/celesto).
 
 You can use several. A job lists its places in order, and goes to the first with room:
 
@@ -34,7 +36,7 @@ jobs:
 
 ## What can go where
 
-| | Your machines | GitHub, Instabox, Boat |
+| | Your machines | GitHub, Instabox, Boat, Celesto |
 | --- | --- | --- |
 | A job of a workflow (`ci/test`) | Yes | Yes |
 | A one-command job (`run:`) | Yes. On another machine than this one, when it says `runs-on` or has a `container` | No |
@@ -45,6 +47,6 @@ Another machine gets your code at that commit, with its history. It never gets y
 
 ## Next
 
-- Set one up: [your other machines](/docs/targets/machine), [GitHub](/docs/targets/github), [Instabox](/docs/targets/instabox) or [Boat](/docs/targets/boat).
+- Set one up: [your other machines](/docs/targets/machine), [GitHub](/docs/targets/github), [Instabox](/docs/targets/instabox), [Boat](/docs/targets/boat) or [Celesto](/docs/targets/celesto).
 - [How a cloud job works](/docs/targets/cloud-jobs): what leaves your machine, and how a cloud machine is always cleaned up.
 - [Targets and routing](/docs/targets): every rule of how the queue picks a place.

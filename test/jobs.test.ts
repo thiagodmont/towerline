@@ -1120,7 +1120,7 @@ sets:
     expect(said).toContain("target instabox: ready, with its CLI's own sign-in, at most 1 at a time\n");
     expect(said).toContain("target cloud: ready, at most 3 at a time\n");
     expect(said).toContain(
-      "not turned on: github (`towerline config add targets github` turns it on, then restart the agent)\n",
+      "not turned on: github, celesto (`towerline config add targets <name>` turns one on, then restart the agent)\n",
     );
     boat.away = "Boat refused the key in `CI_BOAT_KEY`";
     expect((await towerline(sys, "agent", "status")).out).toContain(

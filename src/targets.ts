@@ -1,10 +1,11 @@
 import { BOAT_SYSTEMS, boatTarget, signInHome } from "./boat.ts";
+import { CELESTO_SYSTEMS, celestoTarget } from "./celesto.ts";
 import { GITHUB_SYSTEMS, GitHubTarget, githubApi } from "./github.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
 import { providerKey } from "./keys.ts";
 import type { Target } from "./model.ts";
 import { paths } from "./paths.ts";
-import { BOAT, GITHUB, INSTABOX, type KeyVars } from "./routing.ts";
+import { BOAT, CELESTO, GITHUB, INSTABOX, type KeyVars } from "./routing.ts";
 
 /** What an agent makes its targets for: its environment, its version, and Towerline's folder. */
 export interface ForAgent {
@@ -45,6 +46,14 @@ export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.f
       const { mirrors, files, boat } = paths(dir);
       const key = providerKey(keys[BOAT] as string, env);
       return boatTarget({ env, version, mirrors, files, home: signInHome(boat), key });
+    },
+  },
+  [CELESTO]: {
+    systems: CELESTO_SYSTEMS,
+    make: ({ env, version, dir, keys }) => {
+      const { mirrors, files, celesto } = paths(dir);
+      const key = providerKey(keys[CELESTO] as string, env);
+      return celestoTarget({ env, version, mirrors, files, folder: celesto, key });
     },
   },
 });

@@ -24,6 +24,7 @@ import { AgentClient } from "../src/client.ts";
 import type { CodeHost, CommitStatus } from "../src/codehost.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { FILES_CAP, LOGS_CAP, logOf } from "../src/logs.ts";
+import { Made } from "../src/made.ts";
 import { paths } from "../src/paths.ts";
 import { identity } from "../src/program.ts";
 import { Store } from "../src/store.ts";
@@ -673,6 +674,38 @@ describe("the agent", () => {
       startOn(join(dir, "mac"));
       await until(() => posted.length === 3 && target.canceled.length === 1);
       expect(posted.toSorted()).toEqual(itsOwn);
+    });
+
+    it.skipIf(process.getuid?.() === 0)(
+      "leaves the machines that the other agent made to it, or doesn't start",
+      async () => {
+        const copy = join(dir, "copy");
+        new Made(paths(join(dir, "mac")).celesto).ask("j1", {});
+        cpSync(join(dir, "mac"), copy, { recursive: true });
+        chmodSync(paths(copy).celesto, 0o500);
+        try {
+          expect(() => startOn(copy)).toThrow(
+            "is a copy of another agent's, whose machines it says, and can't be removed",
+          );
+          // Nor the next time: it is a copy still.
+          expect(() => startOn(copy)).toThrow("is a copy of another agent's");
+        } finally {
+          chmodSync(paths(copy).celesto, 0o700);
+        }
+        startOn(copy);
+        expect(existsSync(paths(copy).celesto)).toBe(false);
+        expect(existsSync(paths(join(dir, "mac")).celesto)).toBe(true);
+      },
+    );
+
+    it("says what may still run on a provider that is turned off", () => {
+      const mac = join(dir, "mac");
+      new Made(paths(mac).celesto).ask("j1", {});
+      startOn(mac);
+      expect(said).toEqual([
+        expect.stringContaining("1 of its computers may still run on Celesto, which is turned off here"),
+      ]);
+      expect(existsSync(paths(mac).celesto)).toBe(true);
     });
 
     it("takes a backup of the state put back over it for a copy, though the file is the same one", async () => {

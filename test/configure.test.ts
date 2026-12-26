@@ -113,7 +113,7 @@ describe("towerline config", () => {
     expect(code).toBe(EXIT.ok);
     expect(out).toBe(
       "role: router and runner: it decides where jobs go, and runs some itself\nslots: 1 (the default)\ntargets: github (the default)\nkeys.instabox: CI_INSTABOX_KEY (the default)\n" +
-        `keys.boat: CI_BOAT_KEY (the default)\nlisten: none (the default)\nrouter: none (the default)\nupgrade: by hand (the default)\nfile: ${paths(dir).config}\n`,
+        `keys.boat: CI_BOAT_KEY (the default)\nkeys.celesto: CI_CELESTO_KEY (the default)\nlisten: none (the default)\nrouter: none (the default)\nupgrade: by hand (the default)\nfile: ${paths(dir).config}\n`,
     );
     expect(err).toBe("");
     expect(existsSync(paths(dir).socket)).toBe(false);
@@ -132,6 +132,7 @@ describe("towerline config", () => {
       keys: {
         instabox: { value: "CI_INSTABOX_KEY", set: false, running: null },
         boat: { value: "CI_BOAT_KEY", set: false, running: null },
+        celesto: { value: "CI_CELESTO_KEY", set: false, running: null },
       },
       listen: { value: null, set: false, running: null },
       router: { value: null, set: false, running: null },
@@ -162,7 +163,7 @@ describe("towerline config", () => {
       expect(err).toContain("usage: towerline config");
     }
     expect((await config("set", "slot", "2")).err).toContain(
-      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, listen, router, upgrade)",
+      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, keys.celesto, listen, router, upgrade)",
     );
     expect((await config("set", "slots", "two")).code).toBe(EXIT.usage);
     const { code, err } = await config("set", "targets", "mars");
@@ -206,7 +207,7 @@ describe("towerline config", () => {
     for (const what of ["add", "remove"]) {
       const { code, err } = await config(what, "targets", "boat,mars");
       expect(code).toBe(EXIT.error);
-      expect(err).toBe("towerline config: no cloud target is called `mars` (github, instabox, boat)\n");
+      expect(err).toBe("towerline config: no cloud target is called `mars` (github, instabox, boat, celesto)\n");
       expect((await config(what, "targets", "none")).err).toContain("no cloud target is called `none`");
       expect((await config(what, "targets", "local")).err).toContain("`local`, this machine, is always on");
       expect((await config(what, "targets", "machine")).err).toContain("`machine` is on while this machine listens");
@@ -348,7 +349,7 @@ describe("towerline config", () => {
     const sys = { ...realSystem(), env: { TOWERLINE_HOME: dir } };
     await cli(["agent", "status"], { out: (text) => (status += text), err: () => {} }, sys);
     expect(status).toContain(
-      "not turned on: github, instabox (the agent was started with TOWERLINE_TARGETS, which names those that are)\n",
+      "not turned on: github, instabox, celesto (the agent was started with TOWERLINE_TARGETS, which names those that are)\n",
     );
   });
 

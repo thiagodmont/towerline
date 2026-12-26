@@ -533,13 +533,13 @@ function fakeBoxes() {
       for (const f of readdirSync(folder)) b.files[f] = readFileSync(join(folder, f), "utf8");
     },
     async run(box, script) {
-      const what = script.includes("kill -TERM") ? "cancel" : script.includes("> seen") ? "status" : "cut";
+      const what = script.includes("touch cancel") ? "cancel" : script.includes("> seen") ? "status" : "cut";
       asked.push(`run ${box} ${what}`);
       failing("run");
       const b = boxes.get(box);
       if (b === undefined) throw new NoBox(box);
       if (b.box !== undefined && b.box !== "running") throw new Error(`box ${box} is ${b.box}`);
-      if (script.includes("kill -TERM")) b.state = "canceling";
+      if (script.includes("touch cancel")) b.state = "canceling";
       return { code: 0, out: `${b.state}\n` };
     },
     async start(box, command) {
@@ -1295,8 +1295,10 @@ describe("the script a box runs", () => {
     if (done.code !== 0) throw new Error(done.err);
     return done.out;
   };
+  /** What a provider runs a script with may be the least of shells (Celesto's is dash), which bash takes all of. */
+  const least = ["/bin/dash", "/bin/sh"].find((shell) => existsSync(shell)) as string;
   const sh = (script: string) => {
-    const done = Bun.spawnSync(["bash", "-c", script], { env });
+    const done = Bun.spawnSync([least, "-c", script], { env });
     return done.stdout.toString().trim();
   };
 

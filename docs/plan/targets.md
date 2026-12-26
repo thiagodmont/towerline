@@ -68,6 +68,10 @@ targets had room: with `targets: [instabox, boat]`, a box made by hand on the In
   | Instabox | `no_capacity`, `rate_limited`, `concurrency_limit`, `quota_exceeded` (a plan's boxes, all there)      | `credit_exhausted`, `spend_limit_reached`, `no_capacity` not `retryable`     |
   | Boat     | `rate_limited`, `limit_reached`, `member_limit_reached`, `IP_RATE_LIMIT_EXCEEDED`, `no_ready_machine` | `billing_required`, `trial_compute_limit_reached`, `team_member_cap_reached` |
 
+  Celesto's are by status: a 429 ends by itself, and a 402, or a 403 with `trial_micro_only` or
+  `promotional_size_not_allowed`, doesn't. Of these, `trial_retained_sandbox_limit_reached` (429) was seen for real on
+  2026-12-26: a job waited, and ran once there was room.
+
   They are the providers' documented ones. Instabox's `rate_limited` was seen for real on 2026-12-26, on Pro: of 36
   boxes asked for at once 6 were refused (exit 5, HTTP 429, `retryAfterSeconds: 60`), and a job queued then waited as
   announced and ran once. The others were not seen. Boat's `service_unavailable` ("your box could not start") doesn't
@@ -102,11 +106,12 @@ for a machine of the user's that was given a job and never said it has it (› A
 
 A machine with no browser (a server, a CI runner) can't sign a provider's CLI in: it has an API key instead.
 
-| Target     | Its key, by default        | Else             | Make one                                                                               |
-| ---------- | -------------------------- | ---------------- | -------------------------------------------------------------------------------------- |
-| `github`   | `GH_TOKEN`, `GITHUB_TOKEN` | `gh auth login`  | › GitHub's machines says what it needs                                                 |
-| `instabox` | `CI_INSTABOX_KEY`          | `instabox login` | Instabox's dashboard › API keys                                                        |
-| `boat`     | `CI_BOAT_KEY`              | `boat login`     | `boat api-key create NAME` (sandboxes: make, run, files, extend, delete, list, limits) |
+| Target     | Its key, by default        | Else                 | Make one                                                                               |
+| ---------- | -------------------------- | -------------------- | -------------------------------------------------------------------------------------- |
+| `github`   | `GH_TOKEN`, `GITHUB_TOKEN` | `gh auth login`      | › GitHub's machines says what it needs                                                 |
+| `instabox` | `CI_INSTABOX_KEY`          | `instabox login`     | Instabox's dashboard › API keys                                                        |
+| `boat`     | `CI_BOAT_KEY`              | `boat login`         | `boat api-key create NAME` (sandboxes: make, run, files, extend, delete, list, limits) |
+| `celesto`  | `CI_CELESTO_KEY`           | `celesto auth login` | https://celesto.ai/api-key                                                             |
 
 - **A key that is set comes first**; with none, the CLI's own sign-in is used, as on one's own computer. A blank one
   isn't set. `config.json` names another variable: `{"keys": {"boat": "MY_BOAT_KEY"}}`. Its value is a variable's
@@ -122,6 +127,7 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   Towerline's folder, the user's alone), so the user's own sign-in, the agent's, and that of an agent starting beside
   it (which leaves, finding it) never mix. The agent that serves deletes every other one (of agents gone, of a key no
   longer given, of `boat` no longer turned on); its own goes when it stops.
+- **Celesto's** goes to its API alone, over https (› Celesto's computers).
 - **A key is never anyone else's**: no job is given one (a job's environment loses every key's variable, the
   defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name.
 

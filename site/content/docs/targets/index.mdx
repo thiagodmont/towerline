@@ -1,6 +1,6 @@
 ---
 title: Targets and routing
-description: Where a job can run (this machine, your other ones, GitHub's machines, Instabox or Boat boxes) and how the queue picks the first of a job's targets with room.
+description: Where a job can run (this machine, your other ones, GitHub's machines, Instabox, Boat or Celesto boxes) and how the queue picks the first of a job's targets with room.
 ---
 
 A target is a place a job can run. This page explains how a project lists a job's targets, how the queue chooses one, and how a machine turns cloud targets on.
@@ -13,6 +13,7 @@ A target is a place a job can run. This page explains how a project lists a job'
 | `github`   | GitHub's hosted machines, through the dispatcher       | GitHub Actions minutes and limits of the repository    | By default                     |
 | `instabox` | A new [Instabox](https://instabox.sh) Linux box per job | Your Instabox account and its plan                     | When the machine says so       |
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job        | Your Boat account and its plan                         | When the machine says so       |
+| `celesto`  | A new [Celesto](https://celesto.ai) Linux box per job   | Your Celesto account and its credit                    | When the machine says so       |
 
 Two more names are for a job that can't run on just any of yours: `here` is this machine only, and `machine` the others only ([which is which](/docs/reference/towerline-yml#your-own-machines)).
 
@@ -20,7 +21,7 @@ This machine runs commands and workflow jobs, of your working tree as it is. Eve
 
 `local` was this machine only before 0.20.0.
 
-New here? [Choose where your jobs run](/docs/targets/choose) compares them, and says what each costs. Each has its own page: [your other machines](/docs/targets/machine), [GitHub's machines](/docs/targets/github), [Instabox](/docs/targets/instabox), [Boat](/docs/targets/boat). A machine with no browser uses [API keys](/docs/targets/keys).
+New here? [Choose where your jobs run](/docs/targets/choose) compares them, and says what each costs. Each has its own page: [your other machines](/docs/targets/machine), [GitHub's machines](/docs/targets/github), [Instabox](/docs/targets/instabox), [Boat](/docs/targets/boat), [Celesto](/docs/targets/celesto). A machine with no browser uses [API keys](/docs/targets/keys).
 
 ## How a job is routed
 
@@ -73,7 +74,7 @@ The queue walks the jobs in the order they came. A waiting job keeps its place o
 
 `targets:` at the top level of `towerline.yml` holds the project's settings for each cloud target. Today it has one: `max_jobs`, the most of the project's jobs that run at once on that target, on each machine. When the project is at its `max_jobs`, the target's room goes to other projects.
 
-The target's own limit holds over it: GitHub's 20 jobs at once, or the boxes your Instabox or Boat plan runs at once. A `max_jobs` above that is said by the run and by `towerline jobs`, not refused. `machine` takes a `max_jobs` too. `local` takes no settings here: this machine's room is `slots` in [config.json](/docs/reference/config-json).
+The target's own limit holds over it: GitHub's 20 jobs at once, or the boxes your Instabox, Boat or Celesto account runs at once. A `max_jobs` above that is said by the run and by `towerline jobs`, not refused. `machine` takes a `max_jobs` too. `local` takes no settings here: this machine's room is `slots` in [config.json](/docs/reference/config-json).
 
 ## Run on one target, once
 
@@ -116,7 +117,7 @@ not turned on: boat (`towerline config add targets boat` turns it on, then resta
 
 ## What a job's steps see
 
-A workflow job's steps see `TOWERLINE=1` and `TOWERLINE_TARGET`, the target that runs them: `local`, `machine`, `github`, `instabox` or `boat` ([Environment](/docs/reference/environment) lists every variable). It is `local` on this machine only: on another of yours it is `machine`. Use it to tell this machine from any other in a workflow:
+A workflow job's steps see `TOWERLINE=1` and `TOWERLINE_TARGET`, the target that runs them: `local`, `machine`, `github`, `instabox`, `boat` or `celesto` ([Environment](/docs/reference/environment) lists every variable). It is `local` on this machine only: on another of yours it is `machine`. Use it to tell this machine from any other in a workflow:
 
 ```yaml title=".towerline/workflows/ci.yml"
 steps:
@@ -127,7 +128,7 @@ steps:
 
 The settings under `on:` for that target apply as the steps start.
 
-`targets` says which provider runs a job, and `runs-on` says which system it needs: each matrix entry goes to those of its targets that run its system. GitHub's machines run Linux and macOS; Instabox and Boat boxes run Linux; your own machines run what they are. A `macos-latest` job never goes to a Linux box, and an entry none of its targets runs fails, saying so.
+`targets` says which provider runs a job, and `runs-on` says which system it needs: each matrix entry goes to those of its targets that run its system. GitHub's machines run Linux and macOS; Instabox, Boat and Celesto boxes run Linux; your own machines run what they are. A `macos-latest` job never goes to a Linux box, and an entry none of its targets runs fails, saying so.
 
 ## When a target can't take a job
 
@@ -143,7 +144,7 @@ warning: `boat` is passed over: it can't run jobs now: it isn't signed in: set `
 
 **The target won't take this job.** A cloud target takes a workflow job of a commit that is pushed, from a clean tree. A job with uncommitted changes, or a foreground run whose commit isn't pushed yet, goes to its next target. When none of its targets takes it, the run is refused and names the reason of its first target.
 
-**The target has no room after all.** A provider can refuse to start a job: a box you made by hand took the last place on the account, or too many boxes started in the last hour. When Instabox or Boat says so, nothing ran, so the job goes back to its place in the queue (since 0.30.0; before, it failed). Its next target with room takes it, or it waits:
+**The target has no room after all.** A provider can refuse to start a job: a box you made by hand took the last place on the account, or too many boxes started in the last hour. When Instabox, Boat or Celesto says so, nothing ran, so the job goes back to its place in the queue (since 0.30.0; before, it failed). Its next target with room takes it, or it waits:
 
 ```text
 towerline run: waiting for room: `instabox` takes no job now: `instabox create` failed: your plan runs 1 machine; asked again in 15 s
@@ -157,7 +158,7 @@ A run with `--detach` (the pre-push hook's) is queued as the push goes. Its star
 
 ## What another machine receives
 
-The commit, the job's recipe and the remote's address: never your environment, files or credentials. [How a cloud job works](/docs/targets/cloud-jobs#what-leaves-your-machine) has it for GitHub, Instabox and Boat, and [Your other machines](/docs/targets/machine#what-a-runner-receives) for those.
+The commit, the job's recipe and the remote's address: never your environment, files or credentials. [How a cloud job works](/docs/targets/cloud-jobs#what-leaves-your-machine) has it for GitHub, Instabox, Boat and Celesto, and [Your other machines](/docs/targets/machine#what-a-runner-receives) for those.
 
 ## Read more
 

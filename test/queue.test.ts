@@ -1401,3 +1401,71 @@ describe("a job whose provider has no machine for it yet", () => {
     await q.close();
   });
 });
+
+describe("what a target made for jobs no one follows", () => {
+  /** A target that counts how often it was asked to delete it. */
+  class Tidying extends FakeTarget {
+    readonly asked: string[] = [];
+    async check(): Promise<void> {}
+    /** What keeps it from deleting it, by how often it was asked. */
+    fails: (times: number) => boolean = (times) => times === 2;
+    async tidy(all = false): Promise<void> {
+      this.asked.push(all ? "tidy all" : "tidy");
+      if (this.fails(this.asked.length)) throw new Error("not now");
+    }
+  }
+
+  it("is deleted as the agent that serves starts, and after each check; a failure is only said", async () => {
+    const target = new Tidying();
+    const errors: unknown[] = [];
+    const q = new Queue(new Store(":memory:"), { targets: [target], checkMs: 5, onError: (e) => errors.push(e) });
+    // One that only looks deletes nothing.
+    await Bun.sleep(30);
+    expect(target.asked).toEqual([]);
+    q.recover();
+    await until(() => target.asked.length >= 3);
+    expect(new Set(target.asked)).toEqual(new Set(["tidy"]));
+    expect(errors.map(String)).toEqual(["Error: not now"]);
+    q.close();
+  });
+
+  it("that can't be deleted is said once, however often it is asked", async () => {
+    const target = new Tidying();
+    target.fails = (times) => times < 4 || times === 5;
+    const errors: unknown[] = [];
+    const q = new Queue(new Store(":memory:"), { targets: [target], checkMs: 5, onError: (e) => errors.push(e) });
+    q.recover();
+    await until(() => target.asked.length >= 6);
+    // Once until it could be, then once more.
+    expect(errors.map(String)).toEqual(["Error: not now", "Error: not now"]);
+    q.close();
+  });
+
+  it("is deleted for every job as the agent stops, or said to be there still", async () => {
+    const target = new Tidying();
+    const errors: unknown[] = [];
+    const q = new Queue(new Store(":memory:"), { targets: [target], checkMs: 60_000, onError: (e) => errors.push(e) });
+    // One that only looks stops nothing.
+    await q.abandon(20);
+    expect(target.asked).toEqual([]);
+    q.recover();
+    await until(() => target.asked.length === 1);
+    target.tidy = (all) => {
+      target.asked.push(all ? "tidy all" : "tidy");
+      return new Promise(() => {});
+    };
+    await q.abandon(20);
+    expect(target.asked).toEqual(["tidy", "tidy all"]);
+    expect(errors.map(String)).toEqual([expect.stringContaining("made may still be there: it didn't answer in 0.0")]);
+    q.close();
+  });
+
+  it("is left alone as the agent of a copy of its folder starts", async () => {
+    const target = new Tidying();
+    const q = new Queue(new Store(":memory:"), { targets: [target], checkMs: 60_000 });
+    q.recover({ copy: true });
+    await Bun.sleep(10);
+    expect(target.asked).toEqual([]);
+    q.close();
+  });
+});

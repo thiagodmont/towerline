@@ -28,13 +28,13 @@ description: The machine's own Towerline settings in config.json, slots, cloud t
     },
     targets: {
       type: "string[]",
-      description: "The cloud targets the agent turns on, by name (github, instabox, boat), each once. [] turns none on. TOWERLINE_TARGETS, when set where the agent starts, comes first. A name Towerline has no target of is left out, and the agent says so. Since 0.12.0.",
+      description: "The cloud targets the agent turns on, by name (github, instabox, boat, and celesto since 0.31.0), each once. [] turns none on. TOWERLINE_TARGETS, when set where the agent starts, comes first. A name Towerline has no target of is left out, and the agent says so. Since 0.12.0.",
       default: '["github"]',
     },
     keys: {
       type: "object",
-      description: "Per provider (instabox, boat), the name of the environment variable its API key is in. The value is a variable's name (capitals, digits and _), never the key itself. github can't be set here: its token is in GH_TOKEN or GITHUB_TOKEN. Since 0.13.0.",
-      default: '{"instabox": "CI_INSTABOX_KEY", "boat": "CI_BOAT_KEY"}',
+      description: "Per provider (instabox, boat, celesto), the name of the environment variable its API key is in. The value is a variable's name (capitals, digits and _), never the key itself. github can't be set here: its token is in GH_TOKEN or GITHUB_TOKEN. Since 0.13.0.",
+      default: '{"instabox": "CI_INSTABOX_KEY", "boat": "CI_BOAT_KEY", "celesto": "CI_CELESTO_KEY"}',
     },
     listen: {
       type: "string",
@@ -132,6 +132,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
     <Folder name="pushed" />
     <Folder name="upgrades" />
     <Folder name="boat" />
+    <Folder name="celesto" />
   </Folder>
 </Files>
 
@@ -148,11 +149,12 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `checkouts/` | The checkouts `--detach` runs use, by project (`<project>-<hash>/1`, `2`…): git worktrees of the repository. They show in `git worktree list`. The agent deletes those of a folder you deleted. |
 | `detached.log` | What the background runs of `towerline run --detach` say. |
 | `watched.json` | The heads of watched branches the agent has seen (`watch:`). |
-| `mirrors/` | Bare repositories a job's commit is sent from (`instabox`, `boat`, `machine`), one per repository URL. |
+| `mirrors/` | Bare repositories a job's commit is sent from (`instabox`, `boat`, `celesto`, `machine`), one per repository URL. |
 | `runs/` | On a runner (`router`): a folder for each job it runs for its router, deleted when the job ends. |
 | `pushed/` | On a router: its own clones, with no files checked out, of the repositories your other machines push (`machines add --may-push`), one per repository URL. |
 | `upgrades/` | On a runner that [upgrades itself](/docs/targets/machine#let-a-runner-upgrade-itself): the program it replaced last, and a release while it is downloaded. Since 0.30.0. |
 | `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
+| `celesto/` | The computers asked of Celesto that aren't gone yet, a file each: what the agent deletes them by. Don't remove it before `celesto computer list` shows that they are gone. Since 0.31.0. |
 | `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. `towerline machines remove --all` makes a new one. |
 | `machines.json` | On a router: the machines that may connect, each key only as a hash, and the projects each may run when it has a limit. |
 | `router.json` | On a runner (`router`): its router's addresses and certificate, and this machine's key there. |

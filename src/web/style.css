@@ -36,6 +36,7 @@
   --github: #3a6fd8;
   --instabox: #2e9e62;
   --boat: #e0522b;
+  --celesto: #0b4f6c;
   /* The projects: told apart from each other, from the targets' uses and from red, with any colour vision. */
   --p0: #8e44ad;
   --p1: #6f7d12;
@@ -58,6 +59,7 @@
     --log-text: #f1f1ed;
     --github: #5b8cf0;
     --instabox: #37b372;
+    --celesto: #8fe3f5;
     --p0: #b26fd6;
     --p1: #8a9a2b;
     --p2: #7f93e8;
@@ -418,6 +420,9 @@ header nav a[aria-current] {
 }
 .t-boat {
   --c: var(--boat);
+}
+.t-celesto {
+  --c: var(--celesto);
 }
 .t-other {
   --c: var(--quiet);

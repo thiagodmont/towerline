@@ -1,6 +1,6 @@
 ---
 title: Keys on a machine without a browser
-description: Give the agent API keys for Instabox and Boat on a server or CI runner, rename their variables, and check which cloud targets are ready and why not.
+description: Give the agent API keys for Instabox, Boat and Celesto on a server or CI runner, rename their variables, and check which cloud targets are ready and why not.
 ---
 
 A machine with no browser, such as a server or a CI runner, can't sign a provider's CLI in. Give the agent an API key instead. This page says where each key goes, how the agent gets it, and how to check that a target is ready. Since 0.13.0.
@@ -12,6 +12,7 @@ A machine with no browser, such as a server or a CI runner, can't sign a provide
 | `github`   | `GH_TOKEN`, `GITHUB_TOKEN` | `gh auth login`   | A fine-grained token: Actions read and write, Contents read, Commit statuses write ([GitHub's machines](/docs/targets/github)) |
 | `instabox` | `CI_INSTABOX_KEY`          | `instabox login`  | Instabox's dashboard, under API keys                                                       |
 | `boat`     | `CI_BOAT_KEY`              | `boat login`      | `boat api-key create NAME`, with the sandbox permissions make, run, files, extend, delete, list and limits |
+| `celesto`  | `CI_CELESTO_KEY`           | `celesto auth login` | [Celesto's API key page](https://celesto.ai/api-key) (since 0.31.0) |
 
 A key that is set comes first. With none, the agent uses the CLI's own sign-in, as on your own computer. A blank value isn't set.
 
@@ -23,7 +24,7 @@ When the key is in a variable of another name, say which in this machine's [conf
 { "targets": ["github", "boat"], "keys": { "boat": "MY_BOAT_KEY" } }
 ```
 
-The value is a variable's name (capital letters, digits and `_`), never the key itself: a config file would keep a key in the open. A value that isn't a variable's name is refused, and the error doesn't repeat it. `keys` takes `instabox` and `boat`; GitHub's token is always in `GH_TOKEN` or `GITHUB_TOKEN`.
+The value is a variable's name (capital letters, digits and `_`), never the key itself: a config file would keep a key in the open. A value that isn't a variable's name is refused, and the error doesn't repeat it. `keys` takes `instabox`, `boat` and `celesto`; GitHub's token is always in `GH_TOKEN` or `GITHUB_TOKEN`.
 
 ## How the agent gets the key
 
@@ -54,11 +55,11 @@ The CLI tells you when it sees a key the agent lacks: for a target that can't ru
 
 - **Instabox's** goes to the `instabox` CLI in the CLI's own variable, `INSTABOX_API_KEY`.
 - **Boat's** goes over stdin to `boat login --key-stdin`, which reads no variable. The agent runs `boat` in a home of its own (`boat/<pid>` in Towerline's folder, readable by your user alone), so your own `boat` sign-in and the agent's never mix. See [how the agent signs in to Boat](/docs/targets/boat#sign-in).
-- **GitHub's** is sent to GitHub's API over HTTPS as a bearer token.
+- **GitHub's** and **Celesto's** are sent to the provider's own API over HTTPS as a bearer token.
 
 A key is never anyone else's:
 
-- **No job gets one.** A job run here loses the providers' key variables from its environment: the defaults' (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`) and those `"keys"` names. A job on a cloud target gets none of this machine's environment at all. `GH_TOKEN` and `GITHUB_TOKEN` are not in that list: a local job started from a shell that has them sees them.
+- **No job gets one.** A job run here loses the providers' key variables from its environment: the defaults' (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`, `CI_CELESTO_KEY`) and those `"keys"` names. A job on a cloud target gets none of this machine's environment at all. `GH_TOKEN` and `GITHUB_TOKEN` are not in that list: a local job started from a shell that has them sees them.
 - **No message repeats one.** What a provider's CLI says is shown with the key replaced by `…`. A key that is refused is named by its variable.
 
 ## Check which targets are ready
