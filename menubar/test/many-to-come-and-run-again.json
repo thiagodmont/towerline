@@ -203,7 +203,7 @@
       "exitCode": null,
       "replacedBy": null,
       "endedAt": 1799999880000,
-      "ranMs": 61000,
+      "ranMs": null,
       "log": null,
       "again": ["github"]
     },

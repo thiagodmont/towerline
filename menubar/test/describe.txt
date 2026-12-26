@@ -187,7 +187,7 @@ icon: - · Towerline: nothing runs or waits
       (no log)
       Run again on Local or Instabox → towerline rerun j1
   web › ci/build
-      lost 5 min ago, ran 1 min 1 s
+      lost 5 min ago
       (no log)
       Run again on GitHub → towerline rerun j2
   web › ci/site
@@ -264,6 +264,24 @@ icon: "2·1" · Towerline: 2 running, 1 waiting
       waiting for 10 s, 1st in line
       (no log)
       Cancel → towerline cancel j3
+  ---
+  Open dashboard → towerline dashboard --no-start
+  ---
+  Quit Towerline's menu bar icon
+
+## times-no-clock-says.json
+icon: "1·1" · Towerline: 1 running, 1 waiting
+  Towerline 0.26.0
+  ---
+  local: 1 of 1 slot in use
+  web › ci/test
+      running for 166666666666 min 40 s on local
+      (no log)
+      Cancel… (asks first) → towerline cancel j1
+  web › ci/e2e
+      waiting for 144030000003 min 0 s, 1st in line
+      (no log)
+      Cancel → towerline cancel j4
   ---
   Open dashboard → towerline dashboard --no-start
   ---

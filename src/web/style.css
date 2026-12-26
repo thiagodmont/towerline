@@ -586,7 +586,7 @@ header nav a[aria-current] {
   border-radius: 50%;
 }
 
-.more {
+button.more {
   padding: 2px 0;
   border: 0;
   font: inherit;

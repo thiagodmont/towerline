@@ -177,6 +177,12 @@ export class Access {
   }
 }
 
+/**
+ * How long an answer may take, in seconds, before its connection is given up: over the minute that a job run again may
+ * take to start (`startCommand`), and what a router has to say something of a job pushed from here. Bun's own is 10.
+ */
+const ANSWER_S = 90;
+
 /** Starts the dashboard on 127.0.0.1, on `port` (any free one by default). */
 export function startDashboard(source: DashboardSource, { port = 0, access = new Access() } = {}): Dashboard {
   // The port it got, once listening: a request comes only then.
@@ -184,6 +190,7 @@ export function startDashboard(source: DashboardSource, { port = 0, access = new
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
+    idleTimeout: ANSWER_S,
     fetch: (req): Promise<Response> => serve(req, source, access, at),
     error: () => text(500, "the dashboard failed"),
   });
@@ -386,7 +393,10 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number, ther
   const jobs = withPulls(source.queue.history(readSince(now, ms)));
   // Those to choose from: what runs and waits, and what ended in the stretch.
   const recent = jobs.filter((job) => job.endedAt === null || job.endedAt >= now - ms);
-  const only = asks(filter, recent);
+  const ls = source.ls(now);
+  // With the jobs to come, and those pushed from here: a name that only they have is a name too.
+  const among = [...recent, ...ls.targets.flatMap((t) => t.toCome), ...madeThere(there)];
+  const only = asks(filter, among);
   const done = recent.filter((job) => ended(job) && only(job));
   const counts: Record<string, number> = {};
   for (const job of done) counts[stateOf(job)] = (counts[stateOf(job)] ?? 0) + 1;
@@ -398,7 +408,6 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number, ther
   const { pushes, listed } = newestPushes(
     states.length === 0 ? done : done.filter((job) => states.includes(stateOf(job))),
   );
-  const ls = source.ls(now);
   const live = <T extends Made>(of: readonly T[]) => withPulls(of, jobs).filter(only);
   return runsPage(
     {
@@ -411,6 +420,7 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number, ther
           toCome: live(t.toCome),
         })),
       },
+      on: Object.fromEntries(ls.targets.map((t) => [t.name, t.running.length])),
       ...(there === undefined ? {} : { pushed: pushedOf(there, only, now) }),
       machines: source.machines().machines,
       history: {
@@ -425,7 +435,7 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number, ther
       },
       ended: { all: done.length, states: counts },
       ...(one ? { job: first } : {}),
-      choices: choicesOf(recent, filter.project),
+      choices: choicesOf(among, filter.project),
     },
     filter,
     now,
@@ -611,6 +621,12 @@ async function change(body: string, source: DashboardSource, now: number): Promi
   return page(settingsOf(source, now));
 }
 
+/** The jobs and sets pushed from here, as runs to choose from. */
+function madeThere(there: PushedThere | undefined): Made[] {
+  if (there === undefined || "why" in there) return [];
+  return [...there.jobs, ...there.toCome, ...there.waiting.map(({ what, ...push }) => ({ ...push, name: what }))];
+}
+
 /** What was pushed from here, of the runs asked for: each job to come with the branch and pull request of its push. */
 function pushedOf(there: PushedThere, only: (job: Made) => boolean, now: number): PushedView {
   const { router } = there;
@@ -629,11 +645,18 @@ function pushedOf(there: PushedThere, only: (job: Made) => boolean, now: number)
   };
 }
 
-/** The page of a job pushed from here, as its router tells it now: less than is known of one here. */
-async function pushedRun(source: DashboardSource, id: string, now: number): Promise<Response> {
+/** A job pushed from here, as its router tells it now, or why it can't be asked; nothing when it knows no such job. */
+async function toldOf(source: DashboardSource, id: string): Promise<Told | undefined> {
   const res = await source.ofPushed?.(id, undefined, "0");
-  if (res === undefined || res.status === 404) return page(noPushedPage(id).text);
-  const { router, job, error } = (await res.json()) as { router: string; job?: PushedJob; error?: string };
+  return res === undefined || res.status === 404 ? undefined : ((await res.json()) as Told);
+}
+type Told = { router: string; job?: PushedJob; error?: string };
+
+/** The page of a job pushed from here: less than is known of one here. */
+async function pushedRun(source: DashboardSource, id: string, now: number): Promise<Response> {
+  const told = await toldOf(source, id);
+  if (told === undefined) return page(noPushedPage(id).text);
+  const { router, job, error } = told;
   if (job === undefined) return page(noPushedPage(id, { router, why: String(error) }).text);
   const { usualMs } = job;
   const status = statusView(asJob(job), undefined, usualMs === null ? {} : { usualMs });
@@ -643,7 +666,11 @@ async function pushedRun(source: DashboardSource, id: string, now: number): Prom
 /** A part of its log, as `logPart` gives one of a job here: from its start when none is asked for. */
 async function pushedLog(source: DashboardSource, id: string, from: string | null): Promise<Response> {
   const res = await source.ofPushed?.(id, "log", from ?? "0");
-  if (res === undefined || res.status === 404) return text(404, "its router keeps no log of it (any more)");
+  if (res === undefined || res.status === 404) {
+    // A provider may have it instead: the router says where, as `towerline logs` does.
+    const at = (await toldOf(source, id))?.job?.log;
+    return text(404, typeof at === "string" ? `its log is ${at}` : "its router keeps no log of it (any more)");
+  }
   if (!res.ok) {
     const { error } = (await res.json()) as { error?: string };
     return text(res.status, `its log can't be asked for now: ${error}`);
@@ -682,7 +709,10 @@ function againOf(job: Job, ls: LsView, source: DashboardSource): Again | undefin
     (one.repo ?? undefined) === job.repo;
   const click = byClick(job);
   if (click === undefined || job.commit === undefined) return click;
-  const newer = source.queue.history(job.createdAt).filter((one) => one.createdAt > job.createdAt && same(one));
+  // One that ran a working tree's changes says nothing of the commit.
+  const newer = source.queue
+    .history(job.createdAt)
+    .filter((one) => one.createdAt > job.createdAt && one.dirty !== true && same(one));
   const latest = newer.reduce<Job | undefined>(
     (a, b) => (a === undefined || b.createdAt > a.createdAt ? b : a),
     undefined,

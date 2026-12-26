@@ -13,8 +13,10 @@ import type { Queue } from "../src/queue.ts";
 import { Store } from "../src/store.ts";
 
 const COMMIT = "a".repeat(40);
+/** Ids as long as a queue makes them. */
+const [ID, OTHER] = ["jmxm80a0000000001", "jmxm80a0000000002"];
 const job: PushedJob = {
-  id: "j1",
+  id: ID,
   project: "web",
   name: "ci/one",
   commit: COMMIT,
@@ -45,7 +47,7 @@ describe("what a router says of the jobs pushed to it", () => {
     const ended: PushedJob = {
       ...job,
       ...{ commit: null, branch: null, repo: null, pr: null, target: null, machine: null, startedAt: null },
-      ...{ state: "canceled", endedAt: 3000, exitCode: 1, why: "stopped", replacedBy: "j2", log: "https://ci/1" },
+      ...{ state: "canceled", endedAt: 3000, exitCode: 1, why: "stopped", replacedBy: OTHER, log: "https://ci/1" },
       usualMs: null,
     };
     expect(readPushed(ended)).toEqual(ended);
@@ -61,18 +63,27 @@ describe("what a router says of the jobs pushed to it", () => {
     for (const wrong of [
       { id: "../jobs" },
       { id: 1 },
+      // It might be the start of the id of a job here, which `cancel` would take it for.
+      { id: ID.slice(0, -1) },
       { name: undefined },
       { project: "x".repeat(5000) },
       { commit: "\u001b[2J" },
       { branch: 1 },
       { pr: { number: "7" } },
       { pr: { number: 7, url: 1 } },
+      { pr: { number: 7.5, url: null } },
+      { weight: 1e300 },
       { targets: "local" },
       { targets: [1] },
       { state: "gone" },
       { createdAt: "now" },
       { startedAt: "now" },
+      // No clock says it.
+      { createdAt: 1e300 },
+      { endedAt: -1e16 },
+      { usualMs: 1e300 },
       { exitCode: "0" },
+      { exitCode: 1e300 },
       { usualMs: Number.NaN },
       { log: null },
       { report: 1 },
@@ -86,10 +97,16 @@ describe("what a router says of the jobs pushed to it", () => {
       expect(readPushedList(no)).toBeUndefined();
     }
     const push = { project: "web", what: "all", commit: COMMIT, branch: "main", at: 1 };
-    for (const wrong of [null, { ...push, commit: "main" }, { ...push, at: null }, { ...push, branch: 1 }]) {
+    for (const wrong of [
+      null,
+      { ...push, commit: "main" },
+      { ...push, at: null },
+      { ...push, at: 1e300 },
+      { ...push, branch: 1 },
+    ]) {
       expect(readPushedList({ waiting: [wrong], jobs: [], toCome: [] })).toBeUndefined();
     }
-    const run = { id: "r1", project: "web", planned: ["a"], left: [], allowed: ["j1"], beganAt: 1, going: true };
+    const run = { id: "r1", project: "web", planned: ["a"], left: [], allowed: [ID], beganAt: 1, going: true };
     const commit = { now: 5, jobs: [job], runs: [run], fetching: false };
     expect(readPushedCommit({ ...commit, runs: [{ ...run, results: {} }], router: "x" })).toEqual(commit);
     for (const wrong of [
@@ -142,9 +159,9 @@ describe("what a router says of the jobs pushed to it", () => {
     const bare = asJob({
       ...job,
       ...{ commit: null, branch: null, repo: null, pr: null, target: "local", log: "https://ci/1" },
-      ...{ why: "stopped", replacedBy: "j2" },
+      ...{ why: "stopped", replacedBy: OTHER },
     });
-    expect(bare).toMatchObject({ log: "https://ci/1", why: "stopped", replacedBy: "j2" });
+    expect(bare).toMatchObject({ log: "https://ci/1", why: "stopped", replacedBy: OTHER });
     for (const field of ["commit", "branch", "repo", "pr", "remote"]) expect(bare).not.toHaveProperty(field);
   });
 });

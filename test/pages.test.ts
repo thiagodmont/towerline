@@ -431,8 +431,9 @@ describe("a run's page", () => {
     expect(waiting).toContain("<dt>Weight</dt><dd>2</dd>");
     expect(waiting).toContain("<dt>Why</dt><dd>no room</dd>");
     expect(waiting).not.toContain("<dt>Commit</dt>");
-    const hostile = page({ name: HOSTILE, branch: HOSTILE, repo: HOSTILE, why: HOSTILE });
+    const hostile = page({ name: HOSTILE, branch: HOSTILE, repo: HOSTILE, why: HOSTILE, log: HOSTILE });
     expect(hostile).not.toContain("<script>");
+    expect(page({ log: "javascript:alert(1)" })).toContain("<dt>Log</dt><dd>javascript:alert(1)</dd>");
     expect(noPushedPage("<b>").text).toContain("<code>&lt;b&gt;</code>");
     expect(noPushedPage("j1", { router: "<b>", why: "<i>" }).text).toContain(
       "The router &lt;b&gt; can&#39;t be asked now: &lt;i&gt;. Its jobs go on there.",

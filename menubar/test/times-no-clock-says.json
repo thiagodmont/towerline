@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.26.0",
+    "api": 1
+  },
+  "running": 1,
+  "queued": 1,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 1,
+      "used": 1,
+      "running": [
+        {
+          "id": "j1",
+          "project": "web",
+          "name": "ci/test",
+          "state": "running",
+          "target": "local",
+          "machine": null,
+          "targets": ["local"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000000000,
+          "startedAt": -1e300,
+          "since": -1e300,
+          "position": null,
+          "usualMs": 1e300
+        }
+      ],
+      "queued": [
+        {
+          "id": "j4",
+          "project": "web",
+          "name": "ci/e2e",
+          "state": "queued",
+          "target": null,
+          "machine": null,
+          "targets": ["local"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000120000,
+          "startedAt": null,
+          "since": -8640000000000000.0,
+          "position": 1
+        }
+      ]
+    }
+  ],
+  "recent": []
+}

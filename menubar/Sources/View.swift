@@ -464,9 +464,13 @@ func endedRow(_ job: LsView.Recent, now: Double) -> JobRow {
     again: job.again.flatMap { $0.isEmpty ? nil : named($0) })
 }
 
+/// Whole seconds, none under 0. However large the number, which may be another machine's: `Int` stops the program at one
+/// it can't hold.
+func seconds(_ ms: Double) -> Int { Int((min(max(0, ms), 1e16) / 1000).rounded()) }
+
 /// A while, in a few words, as the CLI says it: "40 s", "12 min", "5 h", "3 d".
 func about(_ ms: Double) -> String {
-  let s = Int((max(0, ms) / 1000).rounded())
+  let s = seconds(ms)
   if s < 60 { return "\(s) s" }
   if s < 3600 { return "\(s / 60) min" }
   if s < 48 * 3600 { return "\(s / 3600) h" }
@@ -491,7 +495,7 @@ func printable(_ text: String, max: Int = 80) -> String {
 
 /// A time, in words, as the CLI says it: "45 s", "2 min 13 s".
 func duration(_ ms: Double) -> String {
-  let s = Int((max(0, ms) / 1000).rounded())
+  let s = seconds(ms)
   return s < 60 ? "\(s) s" : "\(s / 60) min \(s % 60) s"
 }
 

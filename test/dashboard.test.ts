@@ -21,8 +21,9 @@ import type { Job, JobState } from "../src/model.ts";
 import type { Joining, PushedThere } from "../src/network.ts";
 import { ticks } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
+import type { PushedJob } from "../src/pushed.ts";
 import { LOG_GONE, lsView } from "../src/views.ts";
-import { coming, history, historyAt, info, lsAt, passed, pushed } from "./fixtures/jobs.ts";
+import { cloudInfo, coming, history, historyAt, info, lsAt, passed, pushed } from "./fixtures/jobs.ts";
 
 const KEY = "ab".repeat(32);
 const PORT = 4321;
@@ -750,6 +751,8 @@ describe("a job run again from its page", () => {
     for (const other of [{ commit: "other" }, { name: "unit" }, { project: "api" }, { repo: "https://x.test/a.git" }]) {
       expect(await again([failed, { ...newer, ...other }])).toContain("data-again");
     }
+    // Nor is it run again by a run of a working tree with changes at its commit.
+    expect(await again([failed, { ...newer, dirty: true }])).toContain("data-again");
     // The run it was in is still to queue it again.
     const its = { ...dashboard([failed]).its };
     const run = { project: "web", commit: failed.commit as string, jobs: [] };
@@ -831,6 +834,16 @@ describe("the jobs to come, and those pushed from here", () => {
     expect(pull).toContain('">web › ci/check</a>');
     expect(pull).toContain('<span class="job">web › ci/passed</span>');
     expect(pull).not.toContain("api › pre-push");
+    // A name that only they have is one to choose, and is found whole: not another that has it in it.
+    const [job] = (pushed as { jobs: PushedJob[] }).jobs as [PushedJob];
+    const long = { ...job, id: "jlong", name: "ci/check-more", branch: "tow-12-login-2" };
+    const two = there({ router: "studio", waiting: [], jobs: [job, long], toCome: [] });
+    expect(await at("/api/runs", two)).toContain('<option value="tow-12-login">');
+    for (const query of ["branch=tow-12-login", "name=ci/check"]) {
+      const found = await at(`/api/runs?${query}`, two);
+      expect(found).toContain("#/pushed/jmxm80a0000000000");
+      expect(found).not.toContain("#/pushed/jlong");
+    }
     // Nothing that matches, nothing pushed, or a machine that may not push: no such part.
     for (const [path, of] of [
       ["/api/runs?project=old", there(pushed)],
@@ -880,6 +893,18 @@ describe("the jobs to come, and those pushed from here", () => {
       [id, "log", "0"],
       [id, "log", "3"],
     ]);
+    // One that a provider has: where, as the router says, with a link on its page.
+    const url = "https://github.com/acme/web/actions/runs/7/job/9";
+    const elsewhere = its({
+      ofPushed: async (_, what) =>
+        what === "log"
+          ? Response.json({ error: "no log" }, { status: 404 })
+          : Response.json({ router: "studio", job: { ...job, log: url } }),
+    });
+    expect(await (await log("", elsewhere)).text()).toBe(`its log is ${url}`);
+    expect(await at("/api/pushed/j1", elsewhere)).toContain(
+      `<dt>Log</dt><dd><a href="${url}" rel="noreferrer">Open it on GitHub</a></dd>`,
+    );
     // Gone, or not to be asked for now.
     const gone = answers(() => Response.json({ error: "no such job" }, { status: 404 }));
     const away = answers(() => Response.json({ router: "studio", error: "it's away" }, { status: 502 }));
@@ -899,6 +924,18 @@ describe("the jobs to come, and those pushed from here", () => {
       expect((await serve(ask(path, { key: null }), gone, ACCESS, PORT)).status).toBe(401);
     }
     expect(asked).toHaveLength(before);
+  });
+});
+
+describe("the runs that a filter leaves out", () => {
+  it("still take the room of their target", async () => {
+    const [running] = history.filter((job) => job.state === "running") as [Job];
+    const there: Job = { ...running, id: "japi", project: "api", target: "instabox", targets: ["instabox"] };
+    const of: DashboardSource = { ...source([there]), ls: (now) => lsView(cloudInfo, [there], { coming }, now) };
+    const page = await (await serve(ask("/api/runs?project=web"), of, ACCESS, PORT)).text();
+    expect(page).toContain("<h3>Instabox<span>1 of 1 in use</span></h3>");
+    expect(page).toContain("web › ci/browser");
+    expect(page).not.toContain("#/runs/japi");
   });
 });
 

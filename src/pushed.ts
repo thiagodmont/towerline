@@ -205,10 +205,15 @@ function told(job: Job, usualMs?: number): Omit<PushedJob, "replacedBy"> {
 }
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.length <= 4096;
-/** An id is part of a path, and a commit is shown as it is. */
-const isId = (value: unknown): boolean => isText(value) && /^[A-Za-z0-9-]{1,64}$/.test(value);
+/**
+ * An id is part of a path, and what `cancel` is given: as long as a queue makes them (`j`, the time, 8 more), or it might
+ * be the start of the id of a job here. A commit is shown as it is.
+ */
+const isId = (value: unknown): boolean => isText(value) && /^[A-Za-z0-9-]{17,64}$/.test(value);
 const isCommit = (value: unknown): boolean => isText(value) && /^[0-9a-f]{40,64}$/.test(value);
-const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+/** A time, or how long something took: one a clock can say, as others can't be shown. */
+const isTime = (value: unknown): value is number => typeof value === "number" && Math.abs(value) <= 8.64e15;
+const isWhole = (value: unknown): boolean => Number.isSafeInteger(value);
 const orNull = (value: unknown, is: (value: unknown) => boolean): boolean => value === null || is(value);
 
 /** A job as a router told it, with these fields alone, or nothing when that isn't one. */
@@ -220,9 +225,11 @@ export function readPushed(value: unknown): PushedJob | undefined {
     orNull(job.commit, isCommit) &&
     [job.project, job.name].every(isText) &&
     [job.branch, job.repo, job.target, job.machine, job.why].every((it) => orNull(it, isText)) &&
-    orNull(job.pr, (pr) => isTime(Object(pr).number) && orNull(Object(pr).url, isText)) &&
-    [job.weight, job.createdAt].every(isTime) &&
-    [job.startedAt, job.endedAt, job.exitCode, job.usualMs].every((it) => orNull(it, isTime)) &&
+    orNull(job.pr, (pr) => isWhole(Object(pr).number) && orNull(Object(pr).url, isText)) &&
+    isWhole(job.weight) &&
+    orNull(job.exitCode, isWhole) &&
+    isTime(job.createdAt) &&
+    [job.startedAt, job.endedAt, job.usualMs].every((it) => orNull(it, isTime)) &&
     Array.isArray(job.targets) &&
     job.targets.every(isText) &&
     (STATES as readonly unknown[]).includes(job.state) &&

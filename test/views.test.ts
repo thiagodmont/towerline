@@ -5,7 +5,7 @@ import type { Job } from "../src/model.ts";
 import type { PushedThere } from "../src/network.ts";
 import type { PushedJob } from "../src/pushed.ts";
 import { lsText, lsView, statusText, statusView } from "../src/views.ts";
-import { cloudInfo, coming, info, jobs, lsAt, lsExtra, passed, running } from "./fixtures/jobs.ts";
+import { closedInfo, cloudInfo, coming, info, jobs, lsAt, lsExtra, passed, pushed, running } from "./fixtures/jobs.ts";
 
 const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", name), "utf8"));
@@ -93,6 +93,15 @@ describe("ls", () => {
     expect(lsView(cloudInfo, jobs, { coming, towerline: "0.1.0" }, lsAt)).toEqual(
       sample("ls-to-come.json") as ReturnType<typeof lsView>,
     );
+    // An agent kept out of folders, one that doesn't answer, and what was pushed from here.
+    const idle = { ...info, running: 0, queued: 0 };
+    for (const [name, view] of [
+      ["ls-folders.json", lsView(closedInfo, [], { towerline: "0.1.0" }, lsAt)],
+      ["ls-unanswered.json", lsView(undefined, [], { unanswered: true, towerline: "0.1.0" }, lsAt)],
+      ["ls-pushed.json", lsView(idle, [], { pushed, towerline: "0.1.0" }, lsAt)],
+    ] as const) {
+      expect(JSON.parse(JSON.stringify(view))).toEqual(sample(name) as object);
+    }
     // A Towerline from before it said its version.
     expect(lsView(undefined, [])).not.toHaveProperty("towerline");
   });

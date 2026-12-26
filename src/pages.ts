@@ -284,6 +284,8 @@ function textField(
 export interface RunsView {
   /** What runs and waits now, and is to come, of the runs asked for. */
   ls: LsView;
+  /** How many jobs run on each target, those not asked for too: they take its room all the same. */
+  on?: Readonly<Record<string, number>>;
   /** What was pushed from this machine to its router, of the same. */
   pushed?: PushedView;
   /** Every machine that shares this queue, with its slots. */
@@ -313,7 +315,7 @@ type ToCome = Pick<LsToCome, "project" | "name" | "commit" | "branch" | "pr"> & 
 
 /** The runs page: its filters, what runs and waits now, then the jobs that ended, by push. */
 export function runsPage(view: RunsView, filter: RunsFilter, now: number, clock: Clock): Html {
-  const { ls, machines, history, ended, choices } = view;
+  const { history, ended, choices } = view;
   const asked = [filter.project, filter.branch, filter.pr, filter.name].some((v) => v !== undefined);
   const clear = html`<a href="${route("/", { since: filter.since })}">Clear filters</a>`;
   const fields = html`${projectField(choices.projects, filter.project)}
@@ -365,7 +367,7 @@ ${asked ? clear : ""}`;
     { state: filter.state, since: filter.since },
     fields,
     html`<h1 class="sr" tabindex="-1">Runs</h1>
-${nowPart(ls, machines, asked, filter.since, now)}
+${nowPart(view, asked, filter.since, now)}
 ${view.pushed === undefined ? "" : pushedPart(view.pushed, filter.since, now)}
 <section>
 <div class="bar"><h2>Ended</h2>${tabs("State", states)}${sinceTabs("/", filter, SINCE_CHOICES)}</div>
@@ -408,11 +410,11 @@ function endedText(total: number, history: HistoryView, pushes: number, job: Run
 type Branch = Pick<LsTarget, "name" | "slots" | "running" | "queued" | "toCome"> & { said: string; room: boolean };
 
 /** The targets as branches: the user's machines are one, whose words say each machine's slots. */
-function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
+function branchesOf(ls: LsView, machines: readonly MachineView[], on: RunsView["on"]): Branch[] {
   const own = ls.targets.filter((t) => isOwn(t.name));
   const clouds = ls.targets
     .filter((t) => !isOwn(t.name))
-    .map((t) => ({ ...t, said: slotsText(t), room: (t.slots ?? 0) > 0 }));
+    .map((t) => ({ ...t, said: slotsText(t, on?.[t.name]), room: (t.slots ?? 0) > 0 }));
   const here = own.find((t) => t.name === LOCAL);
   if (here === undefined && own.length === 0) return clouds;
   // Those that run this one's jobs: none, when this one runs another's.
@@ -431,7 +433,7 @@ function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
       running: own.flatMap((t) => t.running),
       queued: own.flatMap((t) => t.queued),
       toCome: own.flatMap((t) => t.toCome),
-      said: alone && here !== undefined ? slotsText(here) : said.join(", "),
+      said: alone && here !== undefined ? slotsText(here, on?.[LOCAL]) : said.join(", "),
       // The others' slots are there to see when this one has none.
       room: !alone || (here?.slots ?? 0) > 0,
     },
@@ -441,8 +443,8 @@ function branchesOf(ls: LsView, machines: readonly MachineView[]): Branch[] {
 
 /** What runs and waits, as the line it is: those that wait on it, in their order, and a branch for each target, whose
  * jobs to come are at its end. */
-function nowPart(ls: LsView, machines: readonly MachineView[], asked: boolean, since: string, now: number): Html {
-  const branches = branchesOf(ls, machines);
+function nowPart({ ls, machines, on }: RunsView, asked: boolean, since: string, now: number): Html {
+  const branches = branchesOf(ls, machines, on);
   const waiting = branches.flatMap((t) => t.queued);
   const used = branches.filter((t) => t.running.length + t.toCome.length > 0 || t.room);
   if (waiting.length === 0 && branches.every((t) => t.running.length + t.toCome.length === 0)) {
@@ -521,10 +523,10 @@ function pushedPart({ router, why, waiting, jobs, toCome }: PushedView, since: s
     )}</div></div></section>`;
 }
 
-function slotsText(t: LsTarget): string {
-  if (t.slots === null)
-    return t.room === null ? `${t.running.length} running` : `${t.running.length} of ${t.room} in use`;
-  if (t.slots === 0) return t.running.length === 0 ? "no slots" : `${t.running.length} running, no slots`;
+/** A target's slots in words, `on` it so many jobs. */
+function slotsText(t: LsTarget, on = t.running.length): string {
+  if (t.slots === null) return t.room === null ? `${on} running` : `${on} of ${t.room} in use`;
+  if (t.slots === 0) return on === 0 ? "no slots" : `${on} running, no slots`;
   return `${t.used} of ${t.slots} slots in use`;
 }
 
@@ -698,6 +700,15 @@ ${trip({ ...job, machine }, now, clock, usualMs)}
     ["Weight", weight === 1 ? null : String(weight)],
     ["Usual time", job.startedAt !== null || usualMs === null ? null : span(usualMs)],
     ["Why", job.why],
+    // Where a provider has it, as the router says: only a web page's address is a link.
+    [
+      "Log",
+      job.log === null
+        ? null
+        : /^https:\/\//.test(job.log)
+          ? html`<a href="${job.log}" rel="noreferrer">Open it on ${hostOf(job.log)}</a>`
+          : job.log,
+    ],
     ["Run", html`<code>${job.id}</code>`],
   ])}
 <p class="sub">The router keeps the rest: its command, what it used of the machine, and its files.</p></aside>`;

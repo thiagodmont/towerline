@@ -209,29 +209,34 @@ describe("the agent", () => {
 });
 
 describe("what was pushed from here", () => {
+  const [, , , job] = (pushed as { jobs: PushedJob[] }).jobs as [PushedJob, PushedJob, PushedJob, PushedJob];
+  /** A dashboard whose router answers so when it is asked for the job's log from there on. */
+  const routed = (logFrom: (from: number) => Response) =>
+    startDashboard(
+      {
+        ...{ ls: () => lsView(info, []), machines: () => ({ schema: 1 as const, machines: [] }), now: () => lsAt },
+        queue: { list: () => [], history: () => [], get: () => undefined },
+        pushed: async () => pushed,
+        ofPushed: async (_: string, what: "log" | undefined, from: string) =>
+          what === undefined ? Response.json({ router: "studio", job }) : logFrom(Number(from)),
+      } as unknown as Parameters<typeof startDashboard>[0],
+      { access: new Access("ab".repeat(32)) },
+    );
+
   it("has a page, and a log that is followed to its end, from its router", async () => {
-    const access = new Access("ab".repeat(32));
     // A long log, which comes in parts, and whose end is written while the page is open.
     let text = "x".repeat(99).concat("\n").repeat(6000);
     let done = false;
-    const [, , , job] = (pushed as { jobs: PushedJob[] }).jobs as [PushedJob, PushedJob, PushedJob, PushedJob];
-    const source = {
-      ...{ ls: () => lsView(info, []), machines: () => ({ schema: 1 as const, machines: [] }), now: () => lsAt },
-      queue: { list: () => [], history: () => [], get: () => undefined },
-      pushed: async () => pushed,
-      ofPushed: async (_: string, what: "log" | undefined, from: string) => {
-        if (what === undefined) return Response.json({ router: "studio", job });
-        const part = Buffer.from(text).subarray(Number(from), Number(from) + 256 * 1024);
-        const next = Number(from) + part.length;
-        const headers = {
-          "x-log-from": from,
-          "x-log-next": `${next}`,
-          "x-log-done": done && next === text.length ? "1" : "0",
-        };
-        return new Response(part, { headers });
-      },
-    } as unknown as Parameters<typeof startDashboard>[0];
-    const server = startDashboard(source, { access });
+    const server = routed((from) => {
+      const part = Buffer.from(text).subarray(from, from + 256 * 1024);
+      const next = from + part.length;
+      const headers = {
+        "x-log-from": `${from}`,
+        "x-log-next": `${next}`,
+        "x-log-done": done && next === text.length ? "1" : "0",
+      };
+      return new Response(part, { headers });
+    });
     try {
       const page = await open(server.url());
       await page.sees("Pushed from here on the router studio");
@@ -245,6 +250,24 @@ describe("what was pushed from here", () => {
       await page.sees("the end", "#log");
       expect(await length()).toBe(text.length);
       expect(await page.js('document.querySelector("header nav a[aria-current]")?.dataset.page')).toBe("runs");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("is asked for its log no faster than any other's by a router that says the same part again and again", async () => {
+    let asks = 0;
+    const server = routed(() => {
+      asks++;
+      return new Response("x".repeat(256 * 1024), { headers: { "x-log-from": "0", "x-log-next": "0" } });
+    });
+    try {
+      const page = await open(server.url());
+      await page.use(`a[href='#/pushed/${job.id}']`);
+      await until("its log is asked for", async () => asks > 0);
+      await Bun.sleep(2_500);
+      // Once a second; at once each time, it would be many more.
+      expect(asks).toBeLessThanOrEqual(4);
     } finally {
       await server.stop();
     }
@@ -353,9 +376,19 @@ for (const hand of ["pointer", "keyboard"] as const) {
       expect(newer).toMatchObject({ name: "ci/first", commit: job.commit });
       await page.look();
       await page.sees(`It ran again: ${newer.id}, failed, exit 3`, ".again");
-      // One that can't be says why, through a refresh, until it is asked again.
+      // Left while it was asked for: the page gone to is shown, and goes on being asked for.
       await page.use(".again a");
       await page.sees("Run again on Local", ".again");
+      await page.js("document.querySelector('button[data-again]').click(), (location.hash = '#/machines')");
+      await page.sees("Machines", "h1");
+      const seen = await page.text("#updated");
+      await until("it to be asked for again", async () => (await page.text("#updated")) !== seen);
+      const last = await until("the last one to end", () =>
+        queue?.list("failed").find(({ id }) => id !== job.id && id !== newer.id),
+      );
+      await page.js(`location.hash = "#/runs/${last.id}"`);
+      await page.sees("Run again on Local", ".again");
+      // One that can't be says why, through a refresh, until it is asked again.
       rmSync(repo, { recursive: true, force: true });
       await page.use("button[data-again]");
       const why = "It doesn't run again: can't run web › ci/first again: no repository known here has";

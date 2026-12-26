@@ -654,11 +654,9 @@ async function runAgain(button) {
   } finally {
     saves++;
     button.setAttribute("aria-disabled", "false");
-    if (where().path === path) {
-      showRefused();
-      // A refresh asked for meanwhile was dropped.
-      show();
-    }
+    if (where().path === path) showRefused();
+    // What was asked for meanwhile was dropped: a refresh, or the page the reader went to.
+    show();
   }
 }
 view.addEventListener("click", (event) => {
@@ -698,18 +696,19 @@ function follow(id) {
         state.note = "Its last part: towerline logs shows all of it.";
       }
       const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-      log.append(state.decoder.decode(new Uint8Array(await res.arrayBuffer()), { stream: true }));
+      const part = new Uint8Array(await res.arrayBuffer());
+      log.append(state.decoder.decode(part, { stream: true }));
       if (atEnd) log.scrollTop = log.scrollHeight;
-      const from = Number(res.headers.get("x-log-from") ?? 0);
-      state.next = Number(res.headers.get("x-log-next") ?? state.next ?? 0);
+      const before = state.next ?? 0;
+      state.next = Number(res.headers.get("x-log-next") ?? before);
       logNote.textContent = log.textContent === "" ? "Nothing in it so far." : state.note;
       if (res.headers.get("x-log-done") === "1") {
         // What the decoder kept of a character the log ended in the middle of.
         log.append(state.decoder.decode());
         return;
       }
-      // A whole part: there is more to ask for now. A router's log comes from its start.
-      if (state.next - from >= LOG_PART) {
+      // A whole part, and new: there is more to ask for now. A router's log comes from its start.
+      if (part.length >= LOG_PART && state.next > before) {
         state.timer = setTimeout(step, 0);
         return;
       }
