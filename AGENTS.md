@@ -42,4 +42,5 @@
   (`.github/workflows/towerline.yml`) runs pull requests from forks: its setup actions keep their caches off. Nor does it
   see mise's version in `src/tools.ts`: look at its advisories then too (`docs/plan/boxes.md` › The tools of a box).
 - Releases: set the version in `package.json`, turn `## Unreleased` in `CHANGELOG.md` into its section, merge, then push the tag
-  `v<version>` (`.github/workflows/release.yml` says what it does and needs).
+  `v<version>` (`.github/workflows/release.yml` says what it does and needs). The pull request's own dry run on GitHub must pass
+  too. Once it is out, name it in the website's docs (`index.mdx`, `quickstart.mdx`) and in `site/PRODUCT.md`.
