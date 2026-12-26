@@ -125,7 +125,7 @@ The settings under `on:` for that target apply as the steps start.
 
 ## When a target can't take a job
 
-There are three cases, and Towerline says each one.
+There are four cases, and Towerline says each one.
 
 **The target can't run jobs now.** A cloud target is checked as the agent starts and every 5 minutes: its CLI is missing, nobody is signed in, or its key was refused. A run whose job lists that target, while another of its targets can take the job, prints one warning and goes on:
 
@@ -137,7 +137,15 @@ warning: `boat` is passed over: it can't run jobs now: it isn't signed in: set `
 
 **The target won't take this job.** A cloud target takes a workflow job of a commit that is pushed, from a clean tree. A job with uncommitted changes, or a foreground run whose commit isn't pushed yet, goes to its next target. When none of its targets takes it, the run is refused and names the reason of its first target.
 
-**The start fails.** Once a cloud target has the job, the job is `running` (it holds its room and locks) while the provider is asked. A start that fails ends the job `failed`, saying why: no dispatcher in the repository, the agent's Towerline version not released, no room left on the account. It is never started again and never moved to its next target, since it may have started there.
+**The target has no room after all.** A provider can refuse to start a job: a box you made by hand took the last place on the account, or too many boxes started in the last hour. When Instabox or Boat says so, nothing ran, so the job goes back to its place in the queue (since 0.30.0; before, it failed). Its next target with room takes it, or it waits:
+
+```text
+towerline run: waiting for room: `instabox` takes no job now: `instabox create` failed: your plan runs 1 machine; asked again in 15 s
+```
+
+The target is asked again after 15 seconds, then less and less often, up to every 5 minutes, or when its provider says. `towerline ls`, `towerline status` and `towerline agent status` say why and when. A job fails, saying why, once each target that could take it refused for 2 hours: counted for each from its first refusal, or from when the job came if that is later. While one of them only has other jobs before it (this machine, say), the job waits on. When waiting doesn't help, as with an account that has no credit left, a job with no other target fails at once.
+
+**The start fails.** Once a cloud target has the job, the job is `running` (it holds its room and locks) while the provider is asked. Any other start that fails ends the job `failed`, saying why: no dispatcher in the repository, the agent's Towerline version not released, an answer that never came. It is never started again and never moved to its next target, since it may have started there.
 
 A run with `--detach` (the pre-push hook's) is queued as the push goes. Its start waits up to 10 minutes for the commit to reach the remote, and the job is canceled if it never does.
 

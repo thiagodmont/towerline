@@ -72,7 +72,12 @@ function underItsMost(job: Job, target: string, running: readonly Pick<Job, "pro
   return most === undefined || running.filter((j) => j.project === job.project).length < most;
 }
 
-export function schedule(jobs: readonly Job[], targets: readonly Target[]): Start[] {
+export function schedule(
+  jobs: readonly Job[],
+  targets: readonly Target[],
+  /** Whether a target takes no job for now: it refused one (`Refusals`). Its line waits, as for room. */
+  shut: (target: string) => boolean = () => false,
+): Start[] {
   const byName = new Map(targets.map((t) => [t.name, t]));
   const running = new Map<string, (Placed & Pick<Job, "project">)[]>(targets.map((t) => [t.name, []]));
   const taken = locks();
@@ -93,7 +98,9 @@ export function schedule(jobs: readonly Job[], targets: readonly Target[]): Star
         (target.severalMachines === true || target.apart?.(job) === true || !ahead.has(target.name)) &&
         underItsMost(job, target.name, running.get(target.name) ?? []),
     );
-    const target = candidates.find((t) => t.hasRoom(job, running.get(t.name) ?? [], ahead.get(t.name) ?? []));
+    const target = candidates.find(
+      (t) => !shut(t.name) && t.hasRoom(job, running.get(t.name) ?? [], ahead.get(t.name) ?? []),
+    );
     // Its locks are its own from here: taken to run with, or reserved while it waits, for wherever it may go.
     taken.take(job, target === undefined ? could.map((t) => t.name) : [target.name]);
     if (target === undefined) {

@@ -45,13 +45,14 @@ The fix is a queue: a heavy run waits its turn instead of colliding.
 ## Job states
 
 ```
-queued ──> running ──> passed | failed | canceled | lost
+queued <─> running ──> passed | failed | canceled | lost
    └──────────────────────────────> canceled
 ```
 
 `lost` is a running job whose owner went away without saying how it ended (a crash, a restart): its slots are free
-again. A job a target couldn't start (a cloud provider that refused it) goes `running` then `failed` at once, saying
-why: whether anything ran there is unknown, so it is never asked again.
+again. A job a target couldn't start goes `running` then `failed` at once, saying why: whether anything ran there is
+unknown, so it is never asked again. Only one that its target refused, which surely ran nothing, is `queued` again
+(› A start that is refused).
 
 ## The local agent
 
@@ -162,7 +163,8 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `GET /v1/jobs`               | every job, in the order they came; `?state=queued,running` for those in some states only        |
 |                              | (`usual=1`: each job's usual time, by id; `recent=N`: the last N jobs that ended, newest first) |
 |                              | (`coming=1`: the jobs that runs connected now are still to queue)                               |
-|                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target)     |
+|                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target;     |
+|                              | `full`: those whose targets refuse to start one, with what each said)                           |
 | `POST /v1/coming`            | say a run, and the jobs it is still to queue, held by its connection (› Jobs to come)           |
 | `POST /v1/coming/{id}`       | these are its jobs to come now                                                                  |
 | `GET /v1/commits/{sha}`      | a commit's jobs and runs: whether each goes on, and what it has left (› Waiting for a commit)   |
@@ -1017,7 +1019,8 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
   `outputs` when they did (`resultIn`, for every target).
 - **The agent starts it, and no pass waits for that**: the job is `running` (holding its room and locks) while the
   provider is asked; this machine's jobs start meanwhile. Its run is then told where it runs (`started`, `remote`).
-  A start that fails fails the job, saying why; it is never asked again (it may have started there). A target has a
+  A start that fails fails the job, saying why; it is never asked again (it may have started there), but for one that
+  its target refused (› A start that is refused). A target has a
   minute to say how a job is doing; one that doesn't is asked again later.
 - **The agent follows it**: it asks the target how its jobs are doing every 10 seconds while there are some, and
   when one ended keeps its log (`towerline logs`), then its end, and tells its run, which shows the log and hands its
@@ -1033,6 +1036,50 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
   the system its `runs-on` names (labels that name none: any). This machine takes the entries it always did (those for
   its system when `runs-on` changes with the matrix, else all, `runs-on` a notice). An entry none of its targets runs
   fails, saying so: never passed for not running.
+
+### A start that is refused (TOW-70)
+
+A provider with no room, or with too many starts behind it, failed the job, though nothing had run and another of its
+targets had room: with `targets: [instabox, boat]`, a box made by hand on the Instabox account was enough.
+
+- **A target may say that a start surely made nothing** (`StartRefused`). Only then does the job go back in the queue, at
+  its old place: its next target with room takes it, or it waits. Any other failure ends the job as before, an answer that
+  was lost first of all: it may have started there, and would run twice.
+- **By what the provider says, never by an exit code.** `instabox create` exits 75 for `no_capacity`, and for a server
+  that failed halfway too. The codes that count:
+
+  | Provider | Ends by itself                                                                                        | Doesn't                                                                      |
+  | -------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+  | Instabox | `no_capacity`, `rate_limited`, `concurrency_limit`, `quota_exceeded` (a plan's boxes, all there)      | `credit_exhausted`, `spend_limit_reached`, `no_capacity` not `retryable`     |
+  | Boat     | `rate_limited`, `limit_reached`, `member_limit_reached`, `IP_RATE_LIMIT_EXCEEDED`, `no_ready_machine` | `billing_required`, `trial_compute_limit_reached`, `team_member_cap_reached` |
+
+  They are the providers' documented ones: neither account was filled to see them. Boat's `service_unavailable` ("your box
+  could not start") doesn't say that there is no box, so it fails the job. And a refusal counts only once the boxes tagged
+  with the job were listed and none is left.
+- **The target takes no job for a while**, whoever asks: 15 seconds, 30, 1 minute, 2, then 5 after each refusal in a row,
+  or as long as the provider says (`retryAfterSeconds`) when that is longer, 15 minutes at most. A job of its own that ends
+  there has it asked at once, unless the provider said when. Then one job alone is given to it, the first in line, and the
+  others once that one is taken: ten jobs that wait are one start a try, not ten. While that one waits for its own push,
+  which can take minutes, the next in line is asked for in its place. Its push come while the target takes none, it
+  goes back in the queue too, and waits with the others. The time is counted on a clock that no one sets.
+- **Refusals are in a row while the target is asked again as soon as it may be.** With no job to ask for it for a minute
+  past that, the next refusal is a first one: what it would have said meanwhile isn't known. Those of one push, asked for
+  as it arrived, are one refusal.
+- **A job gives up after 2 hours** when each of the targets that could take it refuses, counted from the target's first
+  refusal in a row (the time the machine sleeps left out), or from when the job came if that is later. So those behind it in line don't each wait 2 hours in turn.
+  When nothing says that it ends by itself (no credit), or the provider says to come back in over 2 hours, a job that has
+  no other target fails at once, and the target is tried again with a job that comes 15 minutes later. It fails as a start
+  that failed does, saying what each target said.
+- **It is said where one looks**: the run says once what it waits for (`full` in its `waiting` event), `towerline ls`,
+  `towerline status` and `towerline agent status` why and when it is asked again (`targets[].full` in `--json`). The
+  dashboard and the menu bar don't show it yet.
+- **A commit's status doesn't go back and forth.** One that its target is still asked to start is `waiting`, as it was:
+  `running` is posted once it runs there.
+- **A job that a newer run replaces (`--replace`) is canceled when its start is refused**, not put back: both would run.
+- **Nothing is kept of it**: a job that waits doesn't outlive its agent, so neither does what its targets said.
+
+Not chosen: to leave the target out for that job alone (each job behind it would find out by itself), and to do the same
+for a machine of the user's that was given a job and never said it has it (› A job there): it may run it.
 
 ### GitHub's machines (`github`, TOW-10)
 
@@ -1131,9 +1178,9 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
 - **Tools are the box's own** for now: its log says which a job's setup steps asked for and which version the box
   has (Node 22, Bun, Python 3, Go and more); installing those asked for is to come.
 - **As many boxes at once as its plan runs** (`maxMachines` in `instabox usage`, asked as the target is checked: one on
-  Instabox's Free plan), one until it is known. A box of the account made by hand takes one of them, and a start
-  that finds no room then fails. A run is at most 120 minutes, as on GitHub's machines: the watchdog stops it then,
-  and it fails.
+  Instabox's Free plan), one until it is known. A box of the account made by hand takes one of them: a start that finds
+  no room is refused, and its job goes to its next target or waits (› A start that is refused). A run is at most 120
+  minutes, as on GitHub's machines: the watchdog stops it then, and it fails.
 
 ### Boat's boxes (`boat`, TOW-34)
 
@@ -1163,7 +1210,8 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
   120 minutes, as everywhere, by the script's watchdog, and a box whose job took that away is kept no more than any
   other (› What a box says is never taken on trust, above).
 - **As many boxes at once as its plan runs** (`currentLimits.activeSandboxes` in `boat limits`: two on the trial).
-  Boat also limits how many boxes start a minute, an hour and a day; a start past one fails.
+  Boat also limits how many boxes start a minute, an hour and a day; a start past one is refused, and its job goes to its
+  next target or waits (› A start that is refused).
 
 ### In a container (TOW-43)
 
@@ -1412,8 +1460,8 @@ its runners, so one must never join a router that isn't its owner's.
   the most free slots. A job that waits keeps its turn only on the runners that could run it: one for Linux that waits for
   the one Linux runner holds up none for a Mac.
 - **A runner that leaves as it is given a job** hasn't said it has it: after 30 seconds the job goes to another, and after
-  2 minutes with none it fails. It doesn't go back to the queue, nor to its next target, as on every target. A runner that
-  took it after all, its answer lost, is told to stop it.
+  2 minutes with none it fails. It doesn't go back to the queue, nor to its next target, as no one refused it (› A start
+  that is refused). A runner that took it after all, its answer lost, is told to stop it.
 - **On the runner**, the job takes its slots in the runner's own queue, so `towerline ls` there shows it. If a run of its own
   took the slot in the same moment, the job waits there for the next.
 - **The commit comes from the router**, as a git bundle from its mirror, as for a box. The runner needs no clone, no

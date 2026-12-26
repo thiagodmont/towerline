@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { parseRequest } from "../src/api.ts";
 import {
+  fullText,
   isContainer,
   jobRouting,
   noTargetHere,
@@ -485,4 +486,12 @@ describe("a job's `container`", () => {
       "`steps` is",
     );
   });
+});
+
+it("a target that refused a job is said to be asked again when it will be, or now as it is", () => {
+  const at = (again: number) => fullText({ why: "full", again }, 1_000_000);
+  expect(at(1_030_000)).toBe("takes no job now: full; asked again in 30 s");
+  expect(at(1_300_000)).toBe("takes no job now: full; asked again in 5 min");
+  expect(at(1_000_100)).toBe("takes no job now: full; asked again in 1 s");
+  expect(at(999_000)).toBe("takes no job now: full; asked again now");
 });

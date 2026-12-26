@@ -53,6 +53,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `running`, `queued` | number | How many jobs run and wait. |
 | `targets[]` | array | Each target: `name`, `slots` (`null` when not known), `used`, and its `running` and `queued` jobs. |
 | `targets[].room` | number or `null` | How many jobs a cloud target runs at once, when it says; `null` for your own machines. Since 0.26.0. |
+| `targets[].full` | object | Only when a cloud target refused to start a job lately, and takes none for now: `why`, and `again`, when it is asked again (in ms since 1970). Since 0.30.0. |
 | `targets[].toCome[]` | array | The jobs that runs will queue for this target first, once those they wait for end: `project`, `name`, `targets`, `commit`, `branch`, `repo`, `pr`, and `after`, the jobs they wait for (each a `name`, and `jobs`, its ids in the queue, empty before it is queued). In neither `running` nor `queued`. Since 0.26.0. |
 | `targets[].running[].machine` | string or `null` | The machine that runs it, by name, when its target is `machine`; `null` elsewhere. Since 0.18.0. |
 | `targets[].queued[].position` | number or `null` | A waiting job's place in its target's line, from 1; `null` for one of weight 0 on `local`, which is in no line (since 0.26.0). |
@@ -1072,7 +1073,7 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `agent.service` | string or `null` | The service that started this agent: `launchd`, `systemd`, or `null` when a run or you did. Since 0.18.0. |
 | `agent.slotsFrom` | string | Where the slot count came from: config.json's path, `default`, or `option`. |
 | `agent.targetsFrom` | string | Where the cloud targets' names came from: config.json's path, `default`, or `TOWERLINE_TARGETS`. Since 0.15.0. |
-| `agent.targets[]` | array | Each target: `name`, `slots` (of `local`; of `machine`, since 0.20.0, the most one of them has), `systems`, `containers` (`true` when one of `machine`'s can run a job in a container, since 0.25.0), `room` (how many it runs at once), `key` (`variable`, `set`), and `unavailable` (why it can't run jobs now) when it can't. |
+| `agent.targets[]` | array | Each target: `name`, `slots` (of `local`; of `machine`, since 0.20.0, the most one of them has), `systems`, `containers` (`true` when one of `machine`'s can run a job in a container, since 0.25.0), `room` (how many it runs at once), `key` (`variable`, `set`), `unavailable` (why it can't run jobs now) when it can't, and `full` (`why`, `again`) while it takes none, as in `ls` (since 0.30.0). |
 | `agent.listen` | object | When it listens for other machines: its `address` (several with commas, since 0.22.0), and `why` it can't now. When it can't at some of them only, `except` has each one's `address` and `why` (since 0.22.0). Since 0.18.0. |
 | `agent.router` | object | When it runs a router's jobs: its `address` and `name`, whether it is `connected`, and `why` not. `at` is where it is connected, when that is another of its addresses (since 0.22.0). Since 0.18.0. |
 | `agent.containers` | object | When it runs a router's jobs: empty when it can run one in a container, or `why` it can't. Since 0.25.0. |

@@ -568,6 +568,23 @@ export class Store {
     );
   }
 
+  /**
+   * Puts a running job back in the queue, at its place there: its target refused to start it, and nothing ran. Nothing
+   * when it isn't one: it ended, runs on another target, or is somewhere already.
+   */
+  takeBack(id: string, target: string): Job | undefined {
+    const back = this.#db
+      .query(
+        `update jobs set state = 'queued', target = null, started_at = null, log = null, wait_load = null
+         where id = $id and state = 'running' and target = $target and remote is null`,
+      )
+      .run({ id, target });
+    if (back.changes === 0) return undefined;
+    const job = this.get(id) as Job;
+    this.#heard(job);
+    return job;
+  }
+
   /** Keeps where a running job runs at its target's provider, once it started there. */
   setRemote(id: string, remote: Remote): Job {
     const job = this.get(id);

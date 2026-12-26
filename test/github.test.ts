@@ -224,10 +224,14 @@ describe("the GitHub target", () => {
       [`GET repos/acme/web/commits/${COMMIT}`]: [{ status: 422, body: "{}" }, ok({ sha: COMMIT })],
       ...STARTED,
     });
-    expect(await github.start(job({ background: true }))).toEqual({
+    const turns: string[] = [];
+    const turn = { waits: () => void turns.push("waits"), asks: () => void turns.push("asks") };
+    expect(await github.start(job({ background: true }), turn)).toEqual({
       log: null,
       remote: { id: "77", url: "https://github.com/acme/web/actions/runs/77" },
     });
+    // It says that it waits for the commit, then that it asks for the run.
+    expect(turns).toEqual(["waits", "asks"]);
     expect(asked.find((a) => a.path.endsWith("/dispatches"))?.body).toEqual({
       ref: "main",
       inputs: {
@@ -240,8 +244,9 @@ describe("the GitHub target", () => {
       },
       return_run_details: true,
     });
-    // The release is asked once; the commit until it was there.
-    await github.start(job({ id: "j2", steps: { ...steps, runsOn: ["self-hosted", "linux"] } }));
+    // The release is asked once; the commit until it was there, and one that is there isn't waited for.
+    await github.start(job({ id: "j2", steps: { ...steps, runsOn: ["self-hosted", "linux"] } }), turn);
+    expect(turns).toHaveLength(2);
     expect(asked.filter((a) => a.path.includes("releases")).length).toBe(1);
     expect(asked.filter((a) => a.path.includes("/commits/")).length).toBe(3);
     expect(asked.at(-1)?.body?.inputs).toMatchObject({ "runs-on": '["self-hosted","linux"]' });

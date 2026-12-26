@@ -1,11 +1,11 @@
-import type { AgentInfo, Ahead } from "./api.ts";
+import type { AgentInfo, Ahead, FullAt } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
 import { type Unopened, unopenedText } from "./folders.ts";
 import { ago, percent, usageOf } from "./history.ts";
 import { FILES_CAP, FILES_MAX_AGE_MS, LOG_MAX_AGE_MS, LOGS_CAP } from "./logs.ts";
 import { type Job, LocalTarget, lockList, locksByTarget, weightAway } from "./model.ts";
-import { LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
+import { fullText, LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
 import { bytes } from "./size.ts";
@@ -89,6 +89,8 @@ export interface LsExtra {
   coming?: readonly RunToCome[];
   /** The queued jobs that wait for a lock, by id, as the queue decides it: worked out from the jobs unless said. */
   waits?: Readonly<Record<string, SaidWait>>;
+  /** The queued jobs that wait for targets that refuse to start one, by id, with what those said (said with `waits`). */
+  full?: Readonly<Record<string, FullAt[]>>;
   /** The version of the Towerline that answers (the CLI). */
   towerline?: string;
   /** Whether an agent is there that doesn't answer. */
@@ -152,6 +154,8 @@ export interface LsTarget {
   used: number;
   /** How many jobs it runs at once, for a target that runs them itself and says so; nothing for the user's machines. */
   room: number | null;
+  /** Why it takes no job now, when it refused to start one, and when it is asked again (ms since 1970). */
+  full?: { why: string; again: number };
   running: LsJob[];
   queued: LsJob[];
   /** The jobs that runs are still to queue, for this target first: they hold nothing, and may still be skipped. */
@@ -233,9 +237,10 @@ export function lsView(
     }
   }
   // The cloud targets turned on, idle too: their room says why nothing waits for them.
-  for (const { name, room, unavailable } of info?.targets ?? []) {
+  for (const { name, room, unavailable, full } of info?.targets ?? []) {
     if (name === LOCAL || name === MACHINE || (unavailable !== undefined && !targets.has(name))) continue;
     target(name).room = room ?? null;
+    if (full !== undefined) target(name).full = full;
   }
   const all = [...targets.values()];
   return {
@@ -371,6 +376,7 @@ export function lsText(view: LsView, now: number): string {
     const elsewhere = theirs?.running.length ?? 0;
     const more = elsewhere === 0 ? "" : `, ${elsewhere} job${elsewhere === 1 ? "" : "s"} on your other machines`;
     lines.push(`${t.name}${slots}${more}`);
+    if (t.full !== undefined) lines.push(`  ${printable(fullText(t.full, now))}`);
     const rows = [...t.running, ...(theirs?.running ?? []), ...t.queued, ...(theirs?.queued ?? [])];
     const toCome = [...t.toCome, ...(theirs?.toCome ?? [])];
     // An idle cloud's room says it.
@@ -552,7 +558,13 @@ export const LOG_GONE = `isn't there: logs are kept ${LOG_MAX_AGE_MS / (24 * 360
 export const FILES_GONE = `has none: its steps kept none (an \`actions/upload-artifact\` step does), or they are gone: files are kept ${FILES_MAX_AGE_MS / (24 * 3600_000)} days, up to ${FILES_CAP / 1024 ** 3} GB in all, and those of jobs that failed go last`;
 
 /** `towerline status <job>`, in words. */
-export function statusText(job: Job, now: number, wait?: LockWait, estimate: StatusEstimate = {}): string {
+export function statusText(
+  job: Job,
+  now: number,
+  wait?: LockWait,
+  estimate: StatusEstimate = {},
+  full: readonly FullAt[] = [],
+): string {
   const ago = (t: number) => `${duration(now - t)} ago`;
   const { usualMs, endsAt, startsAt } = statusView(job, wait, estimate).job;
   const rows: [string, string][] = [
@@ -565,6 +577,7 @@ export function statusText(job: Job, now: number, wait?: LockWait, estimate: Sta
   if (usualMs !== null) rows.push(["usually", duration(usualMs)]);
   const waiting = waitsFor(wait);
   if (waiting !== null) rows.push(["waits", `${waitText(waiting)} (${waiting.job.id})`]);
+  else for (const one of full) rows.push(["waits", printable(`for \`${one.target}\`, which ${fullText(one, now)}`)]);
   rows.push(["command", printable(job.command.join(" "))]);
   if (job.commit !== undefined) {
     rows.push(["commit", `${printable(job.commit)}${job.dirty === true ? ", with changes to tracked files" : ""}`]);

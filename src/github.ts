@@ -5,6 +5,7 @@ import {
   type Remote,
   StartCanceled,
   type Started,
+  type StartTurn,
   type Status,
   type Target,
 } from "./model.ts";
@@ -219,13 +220,13 @@ export class GitHubTarget implements Target {
     return this.#room;
   }
 
-  async start(job: Job): Promise<Started> {
+  async start(job: Job, turn?: StartTurn): Promise<Started> {
     const slug = githubRepo(job.repo as string) as string;
     const commit = job.commit as string;
     const steps = job.steps;
     if (steps === undefined) throw new Error("it isn't a workflow job");
     await this.#isReleased();
-    await this.#pushed(slug, commit, job.background === true);
+    await this.#pushed(slug, commit, job.background === true, turn);
     const ref = await this.#defaultBranch(slug);
     const runsOn = steps.runsOn.length === 1 ? steps.runsOn[0] : steps.runsOn;
     const inputs = {
@@ -349,16 +350,20 @@ export class GitHubTarget implements Target {
    * means the push didn't happen: the job is canceled. A run in the foreground was pushed before it ran: a commit not
    * there went to another remote, and fails the job at once.
    */
-  async #pushed(slug: string, commit: string, background: boolean): Promise<void> {
+  async #pushed(slug: string, commit: string, background: boolean, turn?: StartTurn): Promise<void> {
     const until = this.#now() + (background ? this.#pushWaitMs : 0);
-    for (;;) {
+    for (let waited = false; ; waited = true) {
       const answer = await this.#api.request("GET", `repos/${slug}/commits/${commit}`);
-      if (answer.status === 200) return;
+      if (answer.status === 200) {
+        if (waited) turn?.asks();
+        return;
+      }
       if (answer.status !== 404 && answer.status !== 422) {
         throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
       }
       if (!background) throw new Error(`its commit isn't on GitHub (${slug}): pushed to another remote?`);
       if (this.#now() >= until) throw new StartCanceled(`its commit never reached GitHub: the push didn't happen`);
+      if (!waited) turn?.waits();
       await this.#sleep(this.#pushPollMs);
     }
   }

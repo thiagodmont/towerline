@@ -9,6 +9,7 @@ import { cli } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { queuesMore } from "../src/jobs.ts";
+import { StartRefused } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { DETACHED_ENV, MIN_FREE_BYTES, parseRun, RUN_EXIT, runHere } from "../src/run.ts";
 import { commitFiles } from "../src/settings.ts";
@@ -488,6 +489,45 @@ jobs:
       "`more/where` would name more than 16 locks: its own (.towerline/towerline.yml) and the run's `--lock`",
     );
     expect(agent.queue.list()).toHaveLength(2);
+  });
+
+  it("says that a job waits for a target that refused it, wherever one looks, and runs it once that has room", async () => {
+    const instabox = new FakeTarget("instabox", 2);
+    instabox.startError = new StartRefused("one box at a time");
+    const refusals = { waits: [500], most: 500, giveUp: 60_000 };
+    agent = startAgent({ dir: home, targets: [instabox], followMs: 5, refusals });
+    workflow(MORE, "more.yml");
+    // This machine has fewer slots than it needs, so it isn't what the job waits for.
+    settings("jobs:\n  more/where: { targets: [local, instabox], weight: 2 }\n");
+    const { sys } = machine();
+    const run = towerline(sys, "run", "--job", "more/where");
+    const { queue } = agent;
+    await until("it to be refused", () => queue.targets().some((t) => t.full !== undefined));
+    const [job] = queue.list();
+    const now = "takes no job now: one box at a time; asked again (in 1 s|now)";
+    const [ls, json, status, all] = await Promise.all([
+      towerline(sys, "ls"),
+      towerline(sys, "ls", "--json"),
+      towerline(sys, "status", job?.id as string),
+      towerline(sys, "agent", "status"),
+    ]);
+    expect(ls.out).toMatch(new RegExp(`\ninstabox: 0 of 2 in use\n  ${now}\n`));
+    const view = JSON.parse(json.out) as { targets: { name: string; full?: object }[] };
+    expect(view.targets.find((t) => t.name === "instabox")?.full).toEqual({
+      why: "one box at a time",
+      again: expect.any(Number),
+    });
+    expect(status.out).toMatch(new RegExp(`\nwaits      for \`instabox\`, which ${now}\n`));
+    expect(all.out).toMatch(new RegExp(`target instabox: ${now}, at most 2 at a time\n`));
+    instabox.startError = undefined;
+    const started = await until("it to run", () => instabox.started[0]);
+    instabox.end(started.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } }, "");
+    const { code, err } = await run;
+    expect(code).toBe(0);
+    expect(err.match(/waiting for room: `instabox` takes no job now: one box at a time; asked again in/g)).toHaveLength(
+      1,
+    );
+    expect((await towerline(sys, "ls")).out).not.toContain("takes no job now");
   });
 
   it("queues each job with the locks of each target it may go to, and takes this machine's with --on here", async () => {

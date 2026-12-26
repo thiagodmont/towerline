@@ -198,6 +198,14 @@ export interface Started {
   remote?: Remote;
 }
 
+/** What a target says of a start as it goes: while its provider isn't asked, that may be asked for another job. */
+export interface StartTurn {
+  /** It waits for something of the job's own (its commit, whose push is on its way). */
+  waits(): void;
+  /** That came: its provider is asked now. Throws when it may not be (it refused another meanwhile): the start ends so. */
+  asks(): void;
+}
+
 /** What a target is told of a job to say whether it has room for it. */
 export type Placed = Pick<Job, "id" | "weight" | "steps" | "repo">;
 
@@ -261,8 +269,11 @@ export interface Target {
   readonly room?: number;
   /** The variable its provider's key comes from, and whether it is set (else its CLI's own sign-in is used). */
   readonly key?: { variable: string; set: boolean };
-  /** Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). */
-  start(job: Job): Promise<Started>;
+  /**
+   * Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). One that may refuse it
+   * (`StartRefused`), and waits for something of the job's before it asks its provider, says both (`turn`).
+   */
+  start(job: Job, turn?: StartTurn): Promise<Started>;
   /** How a job it started is doing. A job it doesn't know is `lost`. */
   status(job: Job): Promise<Status>;
   /** A job's log so far, when it keeps one. */
@@ -463,6 +474,23 @@ export function whyNot(
 
 /** A start that a target ended before it began, as if canceled (its commit was never pushed): nothing ran. */
 export class StartCanceled extends Error {}
+
+/**
+ * A start that a target refused, and that surely made nothing: its job goes back in the queue, for its next target or
+ * for this one later (docs/PLAN.md › A start that is refused). Never one whose answer was lost: that may have started.
+ */
+export class StartRefused extends Error {
+  /** How long its provider says to wait before the next, in ms, when it says. */
+  readonly afterMs: number | undefined;
+  /** Whether it ends by itself (no room, too many starts), rather than once someone does something (pays). */
+  readonly ends: boolean;
+
+  constructor(why: string, { afterMs, ends = true }: { afterMs?: number | undefined; ends?: boolean } = {}) {
+    super(why);
+    this.afterMs = afterMs;
+    this.ends = ends;
+  }
+}
 
 /** Why a request can't be queued, or nothing when it can. */
 export function invalid(request: JobRequest, targets: readonly Target[]): string | undefined {

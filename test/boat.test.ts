@@ -14,7 +14,7 @@ import {
   seconds,
 } from "../src/boat.ts";
 import { type Boxes, JOB_TAG, NoBox } from "../src/boxes.ts";
-import type { Job } from "../src/model.ts";
+import { type Job, StartRefused } from "../src/model.ts";
 
 const notFound = { code: "not_found", error: "not found (404)", event: "error", status: 404 };
 
@@ -160,6 +160,29 @@ describe("the boat CLI", () => {
       "failed: exit 1",
     );
     await expect(fake({}).boxes.create("a", "j", "soon")).rejects.toThrow("not a lifetime: soon");
+  });
+
+  it("tells a refusal, which made no box, from every other failure", async () => {
+    const refusal = async (its: object) => {
+      const out = { event: "error", ...its };
+      const error = (await fake({ new: { code: 1, out } })
+        .boxes.create("a", "j", "1m")
+        .catch((e: unknown) => e)) as Error;
+      return error instanceof StartRefused ? [error.message, error.ends, error.afterMs] : error.message;
+    };
+    const why = "`boat new` failed: no";
+    expect(await refusal({ code: "rate_limited", error: "no", retryAfterSeconds: 30 })).toEqual([why, true, 30_000]);
+    expect(await refusal({ code: "IP_RATE_LIMIT_EXCEEDED", error: "no", retryAfter: 9 })).toEqual([why, true, 9000]);
+    expect(await refusal({ code: "limit_reached", error: "no" })).toEqual([why, true, undefined]);
+    // As its API has it: the code as the error, the words beside it.
+    expect(await refusal({ error: "member_limit_reached", message: "no" })).toEqual([why, true, undefined]);
+    expect(await refusal({ code: "billing_required", error: "no" })).toEqual([why, false, undefined]);
+    expect(await refusal({ code: "trial_compute_limit_reached" })).toEqual([
+      ...["`boat new` failed: trial_compute_limit_reached", false, undefined],
+    ]);
+    // Its box couldn't start: one may be there. So may one when nothing says what failed.
+    expect(await refusal({ code: "service_unavailable", error: "no", retryAfterSeconds: 120 })).toBe(why);
+    expect(await refusal({ error: "no" })).toBe(why);
   });
 
   it("finds a job's boxes by their label, each checked again", async () => {
