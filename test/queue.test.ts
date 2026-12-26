@@ -1342,6 +1342,7 @@ describe("a job whose provider has no machine for it yet", () => {
     expect(its.kinds().slice(-2)).toEqual(["started", "cancel"]);
     await until("it to end", () => its.kinds().includes("ended"));
     expect(q.get(id)?.state).toBe("canceled");
+    expect(its.events.at(-3)).toMatchObject({ event: "started", job: { remote: { waits: true } } });
     expect(cloud.canceled).toEqual([id]);
     // It holds its target up no longer.
     const next = q.submit({ ...there, name: "unit" }, run().listen);

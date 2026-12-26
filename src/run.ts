@@ -1053,7 +1053,9 @@ async function hold(
       }
       if (event.event === "started") {
         const got = asked !== undefined && event.job.target === asked ? "a machine" : turn;
-        if (since !== undefined) io.err(`towerline run: got ${got} after ${duration(Date.now() - since)}\n`);
+        // One that ends while it waits for a machine, canceled say, got none.
+        if (since !== undefined && event.job.remote?.waits !== true)
+          io.err(`towerline run: got ${got} after ${duration(Date.now() - since)}\n`);
         return { kind: "started", job: event.job, token, abort, rest: stream, remote: event.remote === true };
       }
       // Ended before it started: its target couldn't start it, and may have; or each refused to for too long.
@@ -1085,7 +1087,10 @@ async function followThere(
   // One of the user's machines by its name, as its status says it; a provider's, by its target.
   const its = machineOf(job);
   const on = its === null ? `\`${job.target}\`` : printable(its);
-  io.err(`towerline run: it runs on ${on}${its === null && job.remote?.url ? `: ${printable(job.remote.url)}` : ""}\n`);
+  if (job.remote?.waits !== true)
+    io.err(
+      `towerline run: it runs on ${on}${its === null && job.remote?.url ? `: ${printable(job.remote.url)}` : ""}\n`,
+    );
   let left: StopSignal | undefined;
   const off = sys.onSignal((signal) => {
     left = signal;

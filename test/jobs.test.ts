@@ -586,6 +586,7 @@ jobs:
       const { code, err } = await run;
       expect([how, code]).toEqual([how, how === "cancel" ? 143 : 130]);
       if (how === "cancel") expect(err).toContain("canceled (`towerline cancel`): stopping it on `instabox`\n");
+      expect(err).not.toMatch(/got a machine|it runs on/);
       await until("it to end", () => agent?.queue.get(id)?.state === "canceled");
       expect(instabox.canceled).toEqual([id]);
       await agent.stop();

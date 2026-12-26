@@ -832,9 +832,10 @@ export class Queue {
     this.#runsThere(target, started);
   }
 
-  /** Says where a job a target has runs: in its log, and to its run. */
+  /** Says where a job a target has runs: in its log, and to its run, which follows it from here. */
   #runsThere(target: Target, job: Job): void {
-    if (job.log !== null) {
+    // One that ends as it waits for a machine never ran.
+    if (job.log !== null && job.remote?.waits !== true) {
       // What `towerline logs` shows until it ends: where it runs. Its log there is added then.
       const machine = machineOf(job);
       const on = machine ?? `\`${target.name}\`${job.remote?.url === undefined ? "" : `: ${job.remote.url}`}`;
@@ -849,13 +850,14 @@ export class Queue {
 
   /**
    * A job that waited for a machine waits no more: it has one (`took`), or it ends some other way than refused. Its run
-   * hears that it started; from here it isn't put back in the queue. The job as it is then: as it was, for any other.
+   * hears that it started, and by its `remote.waits` when it has none; from here it isn't put back in the queue. The job
+   * as it is then: as it was, for any other.
    */
   #prove(target: Target, job: Job, took: boolean): Job {
     const start = this.#unproven.get(job.id);
     if (start === undefined || job.remote === undefined) return job;
     const { waits: _, ...remote } = job.remote;
-    const started = this.#store.setRemote(job.id, remote);
+    const started = took ? this.#store.setRemote(job.id, remote) : job;
     this.#unproven.delete(job.id);
     if (took) this.#refusals.took(start);
     else this.#refusals.over(start);
