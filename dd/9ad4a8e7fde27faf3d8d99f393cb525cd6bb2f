@@ -1,0 +1,41 @@
+docs/PLAN.md
+  s_4bc306d3b0ad37::t_9f23c1775394ff 1061-1064,1075
+src/boxes.ts
+  s_4bc306d3b0ad37::t_232a7eabf9edbc 17,167-168,175,180-184,187,543,548-549
+src/cli.ts
+  s_4bc306d3b0ad37::t_8ebdec0a407806 341,345
+src/github.ts
+  s_4bc306d3b0ad37::t_aba3979011c52b 8,223,229,353,355,357-360,366
+src/model.ts
+  s_4bc306d3b0ad37::t_7394db53d5cc94 201-208,272-276
+src/queue.ts
+  s_4bc306d3b0ad37::t_37fcea8238ae82 14,76-77,414,422,424-426,762-771,773,778,807,813-833,942
+src/refusals.ts
+  s_4bc306d3b0ad37::t_bd9d57b99a0498 36-37,47,49,54,57-59,62,68-69,72,77,92,100-103,110,115-116,119-134,142-143,156,186
+test/fixtures/target.ts
+  s_4bc306d3b0ad37::t_c673e977b826be 1,61
+test/github.test.ts
+  s_4bc306d3b0ad37::t_bcffe9be3a41de 227-229,233-234,247-249
+test/instabox.test.ts
+  s_4bc306d3b0ad37::t_f8b387b5f92b67 608-612,614-618
+test/queue.test.ts
+  s_4bc306d3b0ad37::t_8d19e63481389f 446-511
+test/refusals.test.ts
+  s_4bc306d3b0ad37::t_1522594e841083 9-14,20-24,55-69,106,109-112,136-142,148,162-175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dd9ad4a8e7fde27faf3d8d99f393cb525cd6bb2f",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
