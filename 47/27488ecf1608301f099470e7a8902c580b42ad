@@ -1,0 +1,21 @@
+biome.json
+  s_4bc306d3b0ad37::t_d5a2ef28d3072c 2
+site/biome.json
+  s_4bc306d3b0ad37::t_c602cf9a3a9849 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4727488ecf1608301f099470e7a8902c580b42ad",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
