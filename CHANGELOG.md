@@ -10,6 +10,9 @@ Each release's notes are its section here; the release workflow publishes them.
 - **A box can no longer stay for ever.** The 120-minute limit was kept by the box alone, where the job can take it away. The
   agent keeps its own now: a box that still runs its job 155 minutes after it began, or 5 minutes after a cancel, is
   deleted. On Boat such a box had no end, and cost money until someone deleted it.
+- **`towerline config add targets boat` turns one cloud target on, and `config remove targets boat` turns it off**, with the
+  others left as they are. `config set targets` takes the whole list still, so turning Boat on with it could turn GitHub
+  off. `towerline agent status`, and the refusal of a job whose targets are all off here, say the new command.
 - **Ctrl-C, or a stop signal, no longer ends `towerline run` before its command when it comes just as the command
   starts.** On a busy machine the run could end at once with exit code 130, with its command still running and no longer
   in the queue. It waits for the command now, as at any other time.

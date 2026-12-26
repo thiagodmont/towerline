@@ -138,6 +138,60 @@ describe("towerline config", () => {
     expect(existsSync(paths(dir).config)).toBe(false);
   });
 
+  it("turns one cloud target on or off, leaving the others: `github` too, which is on with nothing set", async () => {
+    const on = await config("add", "targets", "boat");
+    expect(on).toMatchObject({ code: EXIT.ok, err: "" });
+    expect(on.out).toContain("targets: github,boat\n");
+    expect((await config("add", "targets", "instabox")).out).toContain("targets: github,boat,instabox\n");
+    expect((await config("remove", "targets", "github")).out).toContain("targets: boat,instabox\n");
+    // Several at once, and what `set` takes back is the whole list still.
+    expect((await config("remove", "targets", "boat, instabox")).out).toContain("targets: none\n");
+    expect(file()).toEqual({ targets: [] });
+    const all = await config("add", "targets", "github,boat", "--json");
+    expect(JSON.parse(all.out).targets).toEqual({ value: ["github", "boat"], set: true, running: null });
+    expect((await config("set", "targets", "boat")).out).toContain("targets: boat\n");
+  });
+
+  it("says of a cloud target that it is on already, or off, and writes nothing", async () => {
+    const on = await config("add", "targets", "github");
+    expect(on).toMatchObject({ code: EXIT.ok, err: "towerline config: github is on already\n" });
+    expect(on.out).toContain("targets: github (the default)\n");
+    const off = await config("remove", "targets", "boat,instabox", "--json");
+    expect(off).toMatchObject({ code: EXIT.ok, err: "towerline config: boat, instabox are off already\n" });
+    expect(JSON.parse(off.out).targets).toEqual({ value: ["github"], set: false, running: null });
+    expect(existsSync(paths(dir).config)).toBe(false);
+    const both = await config("add", "targets", "github,boat");
+    expect(both.err).toBe("towerline config: github is on already\n");
+    expect(file()).toEqual({ targets: ["github", "boat"] });
+  });
+
+  it("turns on or off no target it doesn't know, unless the file names it", async () => {
+    for (const what of ["add", "remove"]) {
+      const { code, err } = await config(what, "targets", "boat,mars");
+      expect(code).toBe(EXIT.error);
+      expect(err).toBe("towerline config: no cloud target is called `mars` (github, instabox, boat)\n");
+      expect((await config(what, "targets", "none")).err).toContain("no cloud target is called `none`");
+      expect((await config(what, "targets", "local")).err).toContain("`local`, this machine, is always on");
+      expect((await config(what, "targets", "machine")).err).toContain("`machine` is on while this machine listens");
+      const slots = await config(what, "slots", "2");
+      expect(slots.code).toBe(EXIT.usage);
+      expect(slots.err).toContain(`\`${what}\` is for \`targets\``);
+      for (const args of [["targets"], ["targets", ","], ["targets", "boat", "instabox"], []]) {
+        const wrong = await config(what, ...args);
+        expect(wrong.code).toBe(EXIT.usage);
+        expect(wrong.err).toContain("config add targets <name>");
+      }
+    }
+    expect(existsSync(paths(dir).config)).toBe(false);
+    writeFileSync(paths(dir).config, '{"targets": ["github", "mars"]}');
+    // It keeps no other from being turned on or off, and isn't one to turn on.
+    expect((await config("add", "targets", "boat")).out).toContain("targets: github,mars,boat\n");
+    expect((await config("remove", "targets", "github")).out).toContain("targets: mars,boat\n");
+    expect((await config("add", "targets", "mars")).err).toContain("no cloud target is called `mars`");
+    expect((await config("remove", "targets", "mars")).out).toContain("targets: boat\n");
+    expect(file()).toEqual({ targets: ["boat"] });
+  });
+
   it("says why a file is wrong, and doesn't write over it", async () => {
     writeFileSync(paths(dir).config, '{"slot": 2}');
     for (const args of [[], ["set", "slots", "3"]]) {
@@ -230,7 +284,14 @@ describe("towerline config", () => {
     const fewer = await config("set", "targets", "boat");
     expect(fewer.out).toContain("targets: boat; the agent runs with github,boat\n");
     expect(fewer.err).toContain("`towerline agent restart`");
-    await config("set", "targets", "github,boat");
+    // Back to what it runs with: nothing to restart for.
+    expect((await config("add", "targets", "github")).err).toBe("");
+    // On already, but only in the file: it is still said what is left to do.
+    await config("add", "targets", "instabox");
+    const again = await config("add", "targets", "instabox");
+    expect(again.err).toContain("instabox is on already\n");
+    expect(again.err).toContain("`towerline agent restart`");
+    await config("remove", "targets", "instabox");
     const key = await config("set", "keys.boat", "MY_BOAT_KEY");
     expect(key.out).toContain("keys.boat: MY_BOAT_KEY; the agent runs with CI_BOAT_KEY\n");
     expect(key.err).toContain("`towerline agent restart`");
@@ -241,6 +302,11 @@ describe("towerline config", () => {
     const { out, err } = await config("set", "targets", "github");
     expect(out).toContain("targets: github; the agent runs with boat, as TOWERLINE_TARGETS said where it started\n");
     expect(err).toBe("");
+    const added = await config("add", "targets", "boat");
+    expect(added.out).toContain(
+      "targets: github,boat; the agent runs with boat, as TOWERLINE_TARGETS said where it started\n",
+    );
+    expect(added.err).toBe("");
     let status = "";
     const sys = { ...realSystem(), env: { TOWERLINE_HOME: dir } };
     await cli(["agent", "status"], { out: (text) => (status += text), err: () => {} }, sys);

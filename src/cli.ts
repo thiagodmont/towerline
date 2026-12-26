@@ -95,6 +95,8 @@ Usage:
   towerline config set slots 2                          change one: slots (taken at once), targets (a list:
                                                         github,boat; none) or keys.<provider> (a variable's
                                                         name); targets and keys need an agent restart
+  towerline config add targets boat                     turn a cloud target on, leaving the others as they are
+                                                        (\`remove\`: off)
   towerline config set listen [192.168.1.10]            let other machines of yours connect here, to run this
                                                         one's jobs: at its address on this network and on
                                                         Tailscale, or at those you give, with commas
@@ -335,7 +337,7 @@ function targetsText(info: AgentInfo, env: System["env"]): string {
     const how =
       info.targetsFrom === "TOWERLINE_TARGETS"
         ? "the agent was started with TOWERLINE_TARGETS, which names those that are"
-        : "`towerline config set targets` takes the whole list of those to turn on, then restart the agent";
+        : `\`towerline config add targets ${off.length === 1 ? off[0] : "<name>"}\` turns ${off.length === 1 ? "it" : "one"} on, then restart the agent`;
     lines.push(`not turned on: ${off.join(", ")} (${how})\n`);
   }
   return lines.join("");

@@ -84,6 +84,10 @@ why: whether anything ran there is unknown, so it is never asked again.
   the agent starts, so a change to them, or to the file by hand, needs `towerline agent restart`, which is said. The
   agent leaves its providers' keys out of the environment of the runs it starts, by the names it started with: the file
   may name others by then.
+- **One cloud target on or off** (TOW-66): `towerline config add targets boat` and `config remove targets boat` leave the
+  others as the file has them (`github`, when it says none). The CLI works out the new list and sends it whole, as `set
+  targets` does, so an agent from before takes it too; one that is on already, or off, writes nothing. Two changes of the
+  targets in the same instant can lose one, as two `set targets` can: what each command prints is the list it left.
 - **Leaving.** An agent leaves only once nothing runs or waits: it decides that and stops taking jobs in one step, so
   no job comes in that its stop would lose. A run that comes after is refused (503), and waits for the next agent.
   Asked to leave (`POST /v1/agent/stop`: `towerline agent restart`, `install`, `uninstall`), it drains: it takes no

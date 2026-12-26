@@ -29,14 +29,12 @@ On a machine with no browser, put an API key in `CI_INSTABOX_KEY` instead (make 
 
 ### Turn it on for this machine
 
-Add it to `"targets"` in this machine's [config.json](/docs/reference/config-json), keeping `github` if you use it, then restart the agent:
-
 ```sh
-towerline config set targets github,instabox
+towerline config add targets instabox
 towerline agent restart
 ```
 
-That writes `config.json`:
+It leaves the targets you have as they are. Before 0.30.0, name them all: `towerline config set targets github,instabox`. That writes this machine's [config.json](/docs/reference/config-json):
 
 ```json title="config.json"
 { "targets": ["github", "instabox"] }
