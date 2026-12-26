@@ -252,16 +252,28 @@ async function leaseNow({ checkouts, project, repo, commit }: LeaseOf, git: Git)
  */
 export async function remoteAddress(remote: string, cwd: string, git: Git): Promise<string> {
   if (!isRelativePath(remote)) return repoUrl(remote);
-  const { code, out } = await git(["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"], cwd);
-  const [top, own, common] = out.split("\n");
-  if (code !== 0 || top === undefined || own === undefined || common === undefined) return remote;
+  const [folders, tree] = await Promise.all([
+    git(["rev-parse", "--git-dir", "--git-common-dir"], cwd),
+    // None in a bare repository's own folder.
+    git(["rev-parse", "--show-toplevel"], cwd),
+  ]);
+  const [own, common] = folders.out.split("\n");
+  if (folders.code !== 0 || own === undefined || common === undefined) return remote;
   const shared = resolve(cwd, common);
   const from = (folder: string) => resolve(realpathSync(folder), remote);
-  // As git finds it: with its `.git` or not.
-  if (resolve(cwd, own) === shared || [from(top), `${from(top)}.git`].some((path) => existsSync(path)))
-    return from(top);
+  if (tree.code === 0 && (resolve(cwd, own) === shared || (await isRepository(from(tree.out), git)))) {
+    return from(tree.out);
+  }
   const main = await mainFolder(shared, git);
   return main === undefined || !existsSync(main) ? remote : from(main);
+}
+
+/** Whether git finds a repository at a path, as it looks for a remote's: with its `.git` or not, bare or not. */
+async function isRepository(path: string, git: Git): Promise<boolean> {
+  for (const at of [join(path, ".git"), path, join(`${path}.git`, ".git"), `${path}.git`]) {
+    if (existsSync(at) && (await git(["rev-parse", "--resolve-git-dir", at], "/")).code === 0) return true;
+  }
+  return false;
 }
 
 /**

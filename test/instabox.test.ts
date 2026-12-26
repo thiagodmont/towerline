@@ -304,6 +304,12 @@ describe("the commits sent to a box", () => {
     await run(deep, "worktree", "add", "-q", further);
     await run(further, "ls-remote", "origin");
     expect(await madeIn(further)).toBe(join(real, "x", "origin.git"));
+    // A folder that is no repository isn't: git asks nothing of it.
+    for (const remote of ["../../..", "../plain"]) {
+      await run(deep, "remote", "set-url", "origin", remote);
+      mkdirSync(join(dir, "x", "a", "b", "plain"), { recursive: true });
+      expect(await madeIn(further)).toBe(join(real, "a", "b", "web", remote));
+    }
     // A submodule's git folder is elsewhere, and says where its main working tree is.
     const outer = join(dir, "outer");
     await run(dir, "clone", "-q", origin, outer);
@@ -325,6 +331,7 @@ describe("the commits sent to a box", () => {
       [module, join(real, "outer/in/web.git")],
       [join(dir, "of-module"), join(real, "outer/in/web.git")],
       [join(dir, "of-bare"), join(real, "bare/up.git")],
+      [bare, join(real, "bare/up.git")],
       [apart, join(real, "up.git")],
       [join(dir, "of-apart"), "../up.git"],
     ] as const) {

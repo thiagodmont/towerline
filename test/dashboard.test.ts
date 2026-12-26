@@ -355,6 +355,14 @@ describe("the dashboard's server", () => {
       expect(calls).toHaveLength(4);
     });
 
+    it("offer no repository by the path from its folder that its old jobs have", async () => {
+      const machines = sample.map((m) => (m.name === "phone" ? { ...m, projects: ["../web.git", "/src/web.git"] } : m));
+      const served = await serve(ask("/api/machines?limit=phone"), { ...of(), machines: () => machines }, ACCESS, PORT);
+      const page = await served.text();
+      expect(page).toContain('value="/src/web.git" checked>');
+      expect(page).not.toContain('value="../web.git"');
+    });
+
     it("show what one may run in its row, chosen from the repositories jobs ran of here", async () => {
       const page = async (query: string, machines = sample) =>
         (await serve(ask(`/api/machines?${query}`), { ...of(), machines: () => machines }, ACCESS, PORT)).text();
