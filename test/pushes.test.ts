@@ -554,7 +554,7 @@ describe("a push from a runner", () => {
     expect(await laptop("files", id)).toMatchObject({ code: 1, err: expect.stringContaining("its files stay there") });
     // The router's own list says nothing of whose it is.
     expect((await towerline("mac", root, "ls", "--json")).out).not.toContain("pushed");
-  }, 30_000);
+  });
 
   it("is heard by a router that runs no job itself, from its watched branches, on any code host", async () => {
     const made = project();
@@ -586,7 +586,7 @@ describe("a push from a runner", () => {
     // Run again, it may go to the laptop too, though no branch here says that the remote has its commit.
     expect(await towerline("mac", root, "rerun", (job as Job).id)).toMatchObject({ code: 0 });
     await until("the laptop to have run it again", () => jobs(laptop).length === 3);
-  }, 30_000);
+  });
 
   it("is stopped by the machine that pushed it", async () => {
     const made = project(hold());
@@ -614,7 +614,7 @@ describe("a push from a runner", () => {
       ...{ code: 2, out: "" },
       err: "towerline: `j` starts a job's id here, and one's pushed from here to the router: give more of it\n",
     });
-  }, 30_000);
+  });
 
   it("is waited for on the machine that pushed it, with the result of its jobs on the router", async () => {
     const made = project(hold());
@@ -676,7 +676,7 @@ describe("a push from a runner", () => {
     const said = wait(made.repo, "--json");
     expect(await said.code).toBe(3);
     expect(JSON.parse(said.said.out)).toMatchObject({ result: "unknown", router: "mac" });
-  }, 30_000);
+  });
 
   it("is no other machine's to ask about, nor one's that may not push, was removed, or may not run its project", async () => {
     const made = project();
@@ -730,7 +730,7 @@ describe("a push from a runner", () => {
     await expect(ask("laptop", `/${id}`)).rejects.toThrow("it doesn't know this machine any more");
     await join("notebook", "--may-push");
     for (const path of asks) expect(await ask("notebook", path)).toEqual(NONE);
-  }, 30_000);
+  });
 
   it("isn't known while its router is away, which is said, and the machine's own jobs are shown at once", async () => {
     const { mac, laptop } = await two("--may-push");
@@ -749,7 +749,7 @@ describe("a push from a runner", () => {
     agents = [machine("laptop")];
     const { out } = await towerline("laptop", root, "ls");
     expect(out).toStartWith("local: 0 of 1 slot in use\n  nothing runs or waits\npushed from here: the router ");
-  }, 30_000);
+  });
 
   it("is said not to be known when its router is from before this, or answers something else", async () => {
     const { mac } = await two("--may-push");
@@ -824,5 +824,5 @@ describe("a push from a runner", () => {
       globalThis.fetch = real;
     }
     expect(mac.queue.history(0)).toEqual([]);
-  }, 30_000);
+  });
 });
