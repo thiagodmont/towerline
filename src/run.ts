@@ -14,7 +14,7 @@ import {
 import { constants as os } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
-import { gitWith, lease, remoteAddress, withoutGitEnv } from "./checkout.ts";
+import { gitWith, lease, remoteAddress, type Source, sourceOf, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events, Unanswering } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
@@ -318,16 +318,27 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
     }
     return projectJob(options) ? runJobs(options, given, sys, dir) : runHere(options, given, sys, dir);
   }
-  const background = new Background(ready, dir);
+  // Where it is from, while that is there: its jobs may run once it is gone.
+  const named = typeof options === "string" ? undefined : options.project;
+  const from = await sourceOf(sys.cwd, gitWith(sys.env), named);
+  const background = new Background(ready, dir, from);
   try {
     if (typeof options === "string") {
       background.io.err(`towerline run: ${options}\n`);
       background.ended(2);
       return 2;
     }
+    try {
+      // A program doesn't always start from a folder that is gone: an agent this run may have to start, say.
+      sys.enter(dir);
+    } catch {
+      // Towerline's folder couldn't be made: said once something needs it.
+    }
+    // What the folder says of it too: its project's name, and that it has no branch checked out.
+    const its = { ...options, project: options.project ?? projectOf(sys.cwd), branch: options.branch ?? "HEAD" };
     const result = projectJob(options)
-      ? await runJobs(options, background.io, sys, dir, background)
-      : await runHere(options, background.io, sys, dir, background);
+      ? await runJobs(its, background.io, sys, dir, background)
+      : await runHere(its, background.io, { ...sys, cwd: from?.at ?? sys.cwd }, dir, background);
     background.ended(result);
     // No one watches its terminal: a job that didn't pass is said on the desktop.
     await background.notify(result, sys, dir, askedFor(options));
@@ -355,14 +366,17 @@ export class Background {
   readonly #fd: number | undefined;
   #told = false;
   #lastSaid = "it ended";
+  /** Where it is from (`sourceOf`); nothing when that is no repository. */
+  readonly from: Source | undefined;
   /** Its job, once queued: a command's run. */
   readonly #own: BackgroundJob;
   /** A run of the project's jobs: the one that failed (its job, when it was queued), and with what code. */
   #failed: { job: Job | undefined; code: number } | undefined;
   readonly io: Io;
 
-  constructor(ready: string, dir: string) {
+  constructor(ready: string, dir: string, from?: Source) {
     this.#ready = ready;
+    this.from = from;
     this.#own = this.job();
     const p = paths(dir);
     try {
@@ -385,10 +399,14 @@ export class Background {
     this.#own.queued(job);
   }
 
-  /** One of the jobs it queues, several of them at once: each one's queueing is its own. */
+  /**
+   * One of the project's jobs it queues, several of them at once: each one's queueing is its own. It runs from the top of
+   * the repository, whichever folder of it the run was started in.
+   */
   job(): BackgroundJob {
     let last: Job | undefined;
     return {
+      from: this.from === undefined ? undefined : { ...this.from, prefix: "" },
       get queuedAs() {
         return last;
       },
@@ -456,6 +474,8 @@ export interface BackgroundJob {
   queued(job: Job): void;
   /** The job it was queued as, last. */
   readonly queuedAs: Job | undefined;
+  /** Where its run is from. */
+  readonly from: Source | undefined;
 }
 
 /**
@@ -657,7 +677,7 @@ export async function runHere(
   io: Io,
   sys: System,
   dir: string,
-  background?: Pick<BackgroundJob, "queued">,
+  background?: Pick<BackgroundJob, "queued" | "from">,
 ): Promise<number> {
   const { command } = options;
   const program = command[0] as string;
@@ -735,7 +755,9 @@ export async function runHere(
       : // A command in a terminal has its folder and environment there: they aren't kept.
         background === undefined
         ? {}
-        : { again: { folder: await folderIn(sys), ...(options.on === undefined ? {} : { on: options.on }) } }),
+        : {
+            again: { folder: background.from?.prefix ?? "", ...(options.on === undefined ? {} : { on: options.on }) },
+          }),
   };
   if (options.replace !== undefined && (request.branch === undefined || request.repo === undefined)) {
     io.err(
@@ -812,32 +834,27 @@ export async function runHere(
           stopped: options.stopped,
           files: options.steps?.files,
         },
-        background === undefined ? undefined : (job) => checkoutFor(job, sys, dir),
+        background === undefined ? undefined : (job) => checkoutFor(job, background.from, sys, dir),
       );
   }
-}
-
-/** The folder of its repository a run was started from, as git says it: "" for the top one. */
-async function folderIn(sys: System): Promise<string> {
-  return (await gitWith(sys.env)(["rev-parse", "--show-prefix"], sys.cwd)).out;
 }
 
 /**
  * The checkout a background run's command runs in, at its job's commit (`lease`), and the environment it runs with:
  * this one, but git's variables for one repository, and the background run's own.
  */
-async function checkoutFor(job: Job, sys: System, dir: string): Promise<Where> {
-  const git = gitWith(sys.env);
-  const top = await git(["rev-parse", "--show-toplevel"], sys.cwd);
-  if (top.code !== 0 || job.commit === undefined) {
-    throw new Error(`\`${sys.cwd}\` isn't in a git repository any more: ${top.err || "no commit"}`);
+async function checkoutFor(job: Job, from: Source | undefined, sys: System, dir: string): Promise<Where> {
+  if (from === undefined || job.commit === undefined) throw new Error(`\`${sys.cwd}\` isn't in a git repository`);
+  const { project, repo, at, prefix } = from;
+  // The worktree it was started in may be gone: not the repository.
+  if (!existsSync(at)) {
+    throw new Error(`its repository is gone (\`${at}\`): run it again from a folder that has its commit`);
   }
-  // Run from a folder of the repository, it runs from that folder of the checkout.
-  const prefix = await folderIn(sys);
   const held = await lease(
-    { checkouts: paths(dir).checkouts, project: job.project, repo: top.out, commit: job.commit },
-    git,
+    { checkouts: paths(dir).checkouts, project, repo, commit: job.commit, at },
+    gitWith(sys.env),
   );
+  // Run from a folder of the repository, it runs from that folder of the checkout.
   const cwd = join(held.path, prefix);
   if (!existsSync(cwd)) {
     held.release();

@@ -11,6 +11,12 @@ Each release's notes are its section here; the release workflow publishes them.
   refused for 2 hours, or at once when waiting doesn't help (an account with no credit left) and it has no other target. A
   start that failed in any other way still fails the job: it may have started there.
 - **A commit's status says `running` once the job runs on its cloud target**, not while that is still asked to start it.
+- **Deleting the worktree you pushed from no longer fails the jobs still to run.** A background run made each job's checkout
+  from the folder it was started in, so `git worktree remove` after a merge failed the rest of its set. It needs the
+  repository only now, and says so when that one is gone.
+- **The worktrees of a repository share its checkouts**, by the name of the repository's folder: a push from a new worktree
+  finds the dependencies already installed, and no longer leaves checkouts of its own on the disk. Watched branches are
+  those that the main working tree's settings name.
 - **`towerline rerun <job>` runs a job again for the same commit**, in the background and from any folder, with the same
   branch, repository and status on the commit. `towerline rerun --failed` runs again the jobs of `HEAD`'s commit that
   didn't pass, and those that never ran for it: a project's jobs as one run, and each background command as its own. The
