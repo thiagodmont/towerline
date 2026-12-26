@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Agent, AlreadyRunning, KEEP_MS, programVersion, startAgent } from "../src/agent.ts";
+import { type Agent, AlreadyRunning, KEEP_MS, type Left, programVersion, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
 import type { CodeHost, CommitStatus } from "../src/codehost.ts";
@@ -780,6 +780,36 @@ describe("the agent", () => {
     expect(existsSync(paths(dir).socket)).toBe(false);
     // The folder is let go: another agent can take it.
     agent = startAgent({ dir });
+  });
+
+  it("leaves once its folder was deleted or moved, and not while it is there", async () => {
+    const mac = join(dir, "mac");
+    agent = startAgent({ dir: mac, folderMs: 10 });
+    let left: Left | undefined;
+    void agent.left.then((how) => (left = how));
+    await Bun.sleep(100);
+    expect(left).toBeUndefined();
+    agent.queue.submit({ ...job, weight: 1, targets: ["local"] }, () => {});
+    renameSync(mac, join(dir, "moved"));
+    await until(() => left !== undefined);
+    expect(left).toEqual({ restart: false, gone: true });
+    await agent.stop();
+    agent = undefined;
+    expect(existsSync(mac)).toBe(false);
+  });
+
+  it("leaves a folder that another agent has by then as it is", async () => {
+    const mac = join(dir, "mac");
+    const first = startAgent({ dir: mac, folderMs: 10 });
+    rmSync(mac, { recursive: true });
+    agent = startAgent({ dir: mac });
+    expect(await first.left).toEqual({ restart: false, gone: true });
+    const files = () => [readFileSync(paths(mac).mark, "utf8"), readFileSync(paths(mac).pid, "utf8")];
+    const its = files();
+    await first.stop();
+    expect(files()).toEqual(its);
+    // It is found there still.
+    expect(await new AgentClient(paths(mac).socket).info()).toMatchObject({ running: 0, queued: 0 });
   });
 
   it("doesn't take a lock file that isn't one for an agent that runs", () => {

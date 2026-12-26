@@ -113,6 +113,9 @@ export function paths(dir: string): Paths {
   };
 }
 
+/** A file's or folder's number on its disk: a crash or a move keeps it, and a copy has another. */
+export const inodeOf = (path: string): string => String(statSync(path, { bigint: true }).ino);
+
 /** Why a socket can't be at `path`, or nothing when it can. */
 export function socketTooLong(path: string): string | undefined {
   const bytes = Buffer.byteLength(path);

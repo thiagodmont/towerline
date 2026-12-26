@@ -104,6 +104,8 @@ Each release's notes are its section here; the release workflow publishes them.
   and canceled their runs on GitHub, while the first agent still followed them. On the same machine it removed their
   containers too. It ends them in its own history only now, and its log says so. The first start of this version can't
   tell a copy yet.
+- **An agent whose folder was deleted or moved stops within a minute.** Nothing could reach it any more, to use it or to
+  stop it, and it ran until the next restart of the machine.
 
 ## 0.29.0
 

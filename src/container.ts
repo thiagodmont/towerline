@@ -23,7 +23,7 @@ import type { Io } from "./cli.ts";
 import { morePath, repoUrl } from "./codehost.ts";
 import { type Engine, type EngineSystem, engineHere, type Image } from "./engines.ts";
 import { copyPack, removeTree } from "./files.ts";
-import { folder, paths } from "./paths.ts";
+import { folder, inodeOf, paths } from "./paths.ts";
 import { linuxProgram } from "./program.ts";
 import { isStepsResult, type StepsResult } from "./remote.ts";
 import { CONTAINER_VAR, type Container, isContainer, LOCAL, TARGET_VAR } from "./routing.ts";
@@ -390,8 +390,6 @@ interface Left {
   why: string;
   aside?: true;
 }
-
-const inodeOf = (path: string): string => String(statSync(path, { bigint: true }).ino);
 
 function keptIn(at: string): Kept | undefined {
   try {

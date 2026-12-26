@@ -301,7 +301,7 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
     io.err("towerline agent: stopped, to be started again\n");
     return EXIT.restart;
   }
-  io.err(`towerline agent: stopped${left === undefined ? "" : ", as asked"}\n`);
+  io.err(`towerline agent: stopped${left === undefined || left.gone ? "" : ", as asked"}\n`);
   return EXIT.ok;
 }
 
