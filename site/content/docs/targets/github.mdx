@@ -153,7 +153,7 @@ Once the agent starts the job, these end it, with the message (`failed`, or `can
 
 | Message                                                                                                           | What to do                                                                                     |
 | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `owner/repo has no .github/workflows/towerline.yml on main, or this login can't start it: copy Towerline's dispatcher there (docs/PLAN.md › Cloud targets)` | Merge the dispatcher into the default branch, or give the login Actions write access          |
+| `owner/repo has no .github/workflows/towerline.yml on main, or this login can't start it: copy Towerline's dispatcher there (docs/plan/github.md › GitHub's machines)` | Merge the dispatcher into the default branch, or give the login Actions write access          |
 | `GitHub refused its inputs (…): owner/repo's .github/workflows/towerline.yml may be older than this Towerline's`  | Copy the dispatcher again: your copy is from an older Towerline                                |
 | `GitHub refused the login (401)` or `(403)`                                                                       | Log `gh` in again, or replace the token. The target is unavailable until the next check passes |
 | `Towerline <version> isn't released: GitHub's machines install a released Towerline, the agent's version`             | Run a released Towerline on this machine                                                       |
