@@ -156,10 +156,10 @@ export class Network {
   readonly #push: (name: string, by: string, push: Push) => boolean;
   /** What its runners may ask of the jobs they pushed. */
   readonly #pushed: PushedJobs;
-  /** What it said last, however long ago (`pushedLately`). */
-  #lately: PushedThere | undefined;
+  /** What it said last, however long ago (`pushedLately`): of which question, and over which link. */
+  #lately: { nth: number; link: unknown; answer: PushedThere | undefined } | undefined;
   /** What its own router said last of what was pushed from here, for as long as `PUSHED_KEPT_MS`: many may ask at once. */
-  #asked: { at: number; answer: Promise<PushedThere | undefined> } | undefined;
+  #asked: { at: number; nth: number; link: unknown; answer: Promise<PushedThere | undefined> } | undefined;
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
@@ -377,19 +377,25 @@ export class Network {
 
   /** What was pushed from here, as its router says it now or did a moment ago; or why it can't. */
   async pushedThere(now = Date.now()): Promise<PushedThere | undefined> {
-    if (this.#asked === undefined || now - this.#asked.at > PUSHED_KEPT_MS) {
-      this.#asked = { at: now, answer: this.#pushedNow() };
+    const link = this.#link;
+    if (this.#asked === undefined || this.#asked.link !== link || now - this.#asked.at > PUSHED_KEPT_MS) {
+      this.#asked = { at: now, nth: (this.#asked?.nth ?? 0) + 1, link, answer: this.#pushedNow() };
     }
     return this.#asked.answer;
   }
 
   /** The same for a page that is drawn every few seconds: what the router said last, when it takes its time now. */
   async pushedLately(ms = 500): Promise<PushedThere | undefined> {
-    const now = this.pushedThere().then((answer) => {
-      this.#lately = answer;
+    const answered = this.pushedThere();
+    const { nth, link } = this.#asked ?? { nth: 0, link: undefined };
+    const now = answered.then((answer) => {
+      // Not over what a later question was answered meanwhile.
+      if (nth >= (this.#lately?.nth ?? 0)) this.#lately = { nth, link, answer };
       return answer;
     });
-    return Promise.race([now, Bun.sleep(ms).then(() => this.#lately)]);
+    // What another router said before is nothing of this one's.
+    const before = () => (this.#lately?.link === this.#link ? this.#lately?.answer : undefined);
+    return Promise.race([now, Bun.sleep(ms).then(before)]);
   }
 
   /** What was pushed from here of a commit, as its router says it now; or why it can't. */

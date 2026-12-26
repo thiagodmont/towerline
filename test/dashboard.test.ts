@@ -766,6 +766,30 @@ describe("a job run again from its page", () => {
       '<p tabindex="-1">It is to run again, after build.</p>',
     );
     expect(await said(toCome([]))).toContain('<p tabindex="-1">It is to run again.</p>');
+    // The newest of all, though it ran again before and failed then too.
+    const twice = { ...toCome([]), queue: dashboard([failed, { ...newer, state: "failed", exitCode: 1 }]).its.queue };
+    expect(await said(twice)).toContain('<p tabindex="-1">It is to run again.</p>');
+  });
+
+  it("says that an entry of a matrix is to come, which its run says by the job's name, when it is one of its", async () => {
+    const entry = { ...failed, id: "jentry", name: "e2e (2)" };
+    const { its } = dashboard([entry]);
+    const run = { project: "web", commit: failed.commit as string };
+    const jobs = [{ name: "e2e", targets: ["local"], after: [{ name: "build", jobs: [] }] }];
+    const said = async (left: string[] | undefined, going = true) => {
+      const runs = [{ ...run, id: "r", planned: left ?? [], left: left ?? [], allowed: [], beganAt: historyAt, going }];
+      const of: DashboardSource = {
+        ...its,
+        ls: (now) => lsView(info, [], { coming: [{ ...run, jobs }] }, now),
+        ...(left === undefined ? {} : { commit: () => ({ runs }) }),
+      };
+      return (await serve(ask("/api/runs/jentry"), of, ACCESS, PORT)).text();
+    };
+    for (const left of [["e2e"], ["build", "e2e (2)"]]) expect(await said(left)).toContain("It is to run again, after");
+    // Another entry alone, a run that is over, or no word of the runs.
+    expect(await said(["e2e (1)"])).toContain("data-again");
+    expect(await said(["e2e (2)"], false)).toContain("data-again");
+    expect(await said(undefined)).toContain("data-again");
   });
 
   it("isn't without the key, nor from another site's page, nor by one that says no origin", async () => {

@@ -123,7 +123,7 @@ The dashboard follows your system's light or dark mode, and works on a narrow wi
 
 ### Run a job again
 
-Since 0.31.0, the page of a job that failed, was canceled or was lost has a button, **Run again on Local** for instance, and so has the job's menu in the menu bar. It does what [`towerline rerun`](/docs/reference/cli#rerun) does: the same job for the same commit, in the background, where its project's settings send it. The jobs it needs that passed aren't run again. The page then says how the new run goes, with a link to it.
+Since 0.31.0, the page of a job that failed, was canceled or was lost has a button, **Run again on Local** for instance, and so has the job's menu in the menu bar. It does what [`towerline rerun`](/docs/reference/cli#rerun) does: the same job for the same commit, in the background, on the targets it had: those its project's settings had for that commit, or the `--on` it was run with. The jobs it needs that passed aren't run again. The page then says how the new run goes, with a link to it.
 
 A command you gave `towerline run --detach` yourself needs your terminal's environment, which neither has: the page shows the command to type instead.
 

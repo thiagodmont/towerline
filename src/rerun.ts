@@ -15,7 +15,7 @@ import { folder, paths } from "./paths.ts";
 import { MACHINE } from "./routing.ts";
 import { printable, run } from "./run.ts";
 import type { System } from "./system.ts";
-import { commitNow, commitOf, fine, plans } from "./wait.ts";
+import { commitNow, commitOf, fine, isToCome, plans } from "./wait.ts";
 import { repoRoot } from "./workflows.ts";
 
 /*
@@ -119,12 +119,6 @@ function once(all: readonly Partial<Again>[], asked?: string): { words: string[]
   ];
   return { words, apart };
 }
-
-/** Whether a run that goes on is still to queue a job of this name: one that came since it began isn't to come. */
-const isToCome = ({ runs }: CommitHere, job: Job) =>
-  runs.some(
-    (run) => run.going && run.project === job.project && plans(run.left, job.name) && job.createdAt < run.beganAt,
-  );
 
 /** `towerline rerun`: runs a job again, or the failed ones of a commit, for the same commit, in the background. */
 export async function rerun(args: readonly string[], io: Io, sys: System): Promise<number> {

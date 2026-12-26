@@ -3,6 +3,7 @@ import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs"
 import { resolve, sep } from "node:path";
 import { byClick } from "./again.ts";
 import type { Limited } from "./agent.ts";
+import type { CommitHere } from "./api.ts";
 import { changeStatus } from "./config.ts";
 import type { ConfigView } from "./configure.ts";
 import { asks, choicesOf, type Made, pushOf, withPulls } from "./filter.ts";
@@ -20,6 +21,7 @@ import {
   USUAL_MS,
   usualTimes,
 } from "./history.ts";
+import { keyOf } from "./jobs.ts";
 import { placeJobs, waitingSteps } from "./lanes.ts";
 import type { MachinesView } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
@@ -47,6 +49,7 @@ import type { Queue } from "./queue.ts";
 import { type KnownTarget, LOCAL } from "./routing.ts";
 import { signalsView } from "./signals.ts";
 import { LOG_GONE, type LsView, NO_LOG, pushedShown, statusView } from "./views.ts";
+import { isToCome } from "./wait.ts";
 import app from "./web/app.js" with { type: "text" };
 import archivo from "./web/fonts/archivo.woff2" with { type: "file" };
 import fontsLicence from "./web/fonts/OFL.txt" with { type: "text" };
@@ -80,6 +83,8 @@ export interface DashboardSource {
   pushed?(): Promise<PushedThere | undefined>;
   /** One of those jobs, as its router tells it, or a part of its log: never another job of the router's (`ofPushed`). */
   ofPushed?(id: string, what: "log" | undefined, from: string): Promise<Response>;
+  /** What there is of a commit here, as `rerun` asks it: which of its jobs its runs are still to queue. */
+  commit?(commit: string): Pick<CommitHere, "runs">;
   /** Runs a job again, by its id, or throws why it can't (`towerline rerun`). */
   again?(id: string): Promise<void>;
   /** Changes `config.json` (`changeConfig`), or throws why it can't be. */
@@ -702,9 +707,12 @@ async function runAgain(id: string, source: DashboardSource): Promise<Response> 
 /** What a job's page says of running it again: what a click does, or how it goes since it was. */
 function againOf(job: Job, ls: LsView, source: DashboardSource): Again | undefined {
   if (source.again === undefined) return undefined;
-  const same = (one: { project: string; name: string; commit?: string | null; repo?: string | null }) =>
+  const same = (
+    one: { project: string; name: string; commit?: string | null; repo?: string | null },
+    name = job.name,
+  ) =>
     one.project === job.project &&
-    one.name === job.name &&
+    one.name === name &&
     one.commit === job.commit &&
     (one.repo ?? undefined) === job.repo;
   const click = byClick(job);
@@ -717,12 +725,15 @@ function againOf(job: Job, ls: LsView, source: DashboardSource): Again | undefin
     (a, b) => (a === undefined || b.createdAt > a.createdAt ? b : a),
     undefined,
   );
-  if (latest !== undefined) {
-    const going = ls.targets.flatMap((t) => [...t.running, ...t.queued]).find((one) => one.id === latest.id);
-    return { ...(going === undefined ? {} : { going }), latest };
-  }
-  const toCome = ls.targets.flatMap((t) => t.toCome).find(same);
-  return toCome === undefined ? click : { toCome };
+  const going = ls.targets.flatMap((t) => [...t.running, ...t.queued]).find((one) => one.id === latest?.id);
+  if (latest !== undefined && going !== undefined) return { latest, going };
+  // One that is to come is newer than any that ended. An entry of a matrix comes by the job's name, for all those its run
+  // is to queue: whether it is one of them, the run says.
+  const all = ls.targets.flatMap((t) => t.toCome);
+  const its = () => source.commit !== undefined && isToCome(source.commit(job.commit as string), job);
+  const toCome = all.find((one) => same(one)) ?? (its() ? all.find((one) => same(one, keyOf(job.name))) : undefined);
+  if (toCome !== undefined) return { toCome };
+  return latest === undefined ? click : { latest };
 }
 
 function runOf(kept: Job, source: DashboardSource, now: number): string {

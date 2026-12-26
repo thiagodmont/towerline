@@ -668,6 +668,7 @@ export function startAgent({
           },
           pushed: () => network.pushedLately(),
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
+          commit: (commit) => commitHere(commit, false),
           again: runsAgain({ self, dir, env: withoutKeys(dir, env) }),
           settings: () => ({ config: configView(p, info()), targets: queue.targets(), network: network.status() }),
           machines: () => network.view(),

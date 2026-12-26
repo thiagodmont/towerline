@@ -65,6 +65,15 @@ export interface CommitNow {
 export const plans = (planned: readonly string[], name: string) =>
   planned.some((job) => name === job || name.startsWith(`${job} (`));
 
+/** Whether a run that goes on is still to queue a job of this name: one that came since it began isn't to come. */
+export const isToCome = (
+  { runs }: Pick<CommitHere, "runs">,
+  job: Pick<Job, "project" | "name" | "createdAt">,
+): boolean =>
+  runs.some(
+    (run) => run.going && run.project === job.project && plans(run.left, job.name) && job.createdAt < run.beganAt,
+  );
+
 /** What there is of a commit, from what the agent has of it, and its router. */
 export function commitNow({ jobs, runs, fetching }: Pick<CommitHere, "jobs" | "runs" | "fetching">): CommitNow {
   const last = new Map<string, Job>();
