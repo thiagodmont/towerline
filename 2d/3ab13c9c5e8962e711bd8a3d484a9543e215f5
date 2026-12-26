@@ -1,0 +1,121 @@
+test/selfupgrade.test.ts
+  s_4bc306d3b0ad37::t_2b17284cc4b958 1-314
+CHANGELOG.md
+  s_4bc306d3b0ad37::t_a0ad35f108cd6c 88-93
+src/run.ts
+  s_e3e3edcd6b45d4::t_401615c0d319e2 1631-1634,1636
+site/content/docs/targets/machine.mdx
+  s_41ec7ef0ede7ac::t_9487ef6180f422 238
+  s_4bc306d3b0ad37::t_982f2e052185b2 132,149-150,214-237
+src/machines.ts
+  s_4bc306d3b0ad37::t_4bf24863933f66 29-36,64-65,140,162,166-172,539,544,562,581-585
+test/machine.test.ts
+  s_4bc306d3b0ad37::t_804429578f0351 1260-1303
+src/config.ts
+  s_4bc306d3b0ad37::t_5ae3154dee4f74 29-30,35-37,70,90-94,99,159
+test/paths.test.ts
+  s_4bc306d3b0ad37::t_e4383a269e4a3f 46
+src/paths.ts
+  s_4bc306d3b0ad37::t_6fbaab88ec4181 71-72,106
+src/network.ts
+  s_4bc306d3b0ad37::t_4789f16c6ff93d 321-326
+src/selfupgrade.ts
+  s_4bc306d3b0ad37::t_9e4493721ae56e 1-328
+docs/PLAN.md
+  s_4bc306d3b0ad37::t_831eee2a11606d 95-96
+docs/samples/config.json
+  s_4bc306d3b0ad37::t_bab262cfd13196 13
+src/configure.ts
+  s_4bc306d3b0ad37::t_9bfb1677ab0915 16,25,53-54,105,125-126,137-138,145-152,166-171,238-241,243,296-306,380-386,396
+test/network.test.ts
+  s_4bc306d3b0ad37::t_d55efad5ae395f 198-202,372-388
+test/agent.test.ts
+  s_e3e3edcd6b45d4::t_a3d3b35a9ce7a8 18
+  s_4bc306d3b0ad37::t_6eab5962bb0e00 25
+docs/plan/machines.md
+  s_4bc306d3b0ad37::t_bd29fb56dc1f64 56-57,162-186
+site/content/docs/faq.mdx
+  s_4bc306d3b0ad37::t_1a6ae13b511d0b 111-112
+src/agent.ts
+  s_d3901b6d5c4af3::t_2eeddfe1c199c1 2
+  s_4bc306d3b0ad37::t_c685d714b98066 42,44,129-130,243,351,363,694-719,756-757
+  s_4bc306d3b0ad37::t_80300dec317a1b 34
+site/content/docs/reference/cli.mdx
+  s_4bc306d3b0ad37::t_ec0b8fdacbcf4d 366
+  s_d93809c6176f5c::t_1cdf7152019e6e 379
+src/program.ts
+  s_41ec7ef0ede7ac::t_21236a96451f1d 37
+  s_4bc306d3b0ad37::t_d95ebbb9eb5464 36,38-42,72
+  s_4bc306d3b0ad37::t_7a9edc2a4c6c7b 7,10,27-35
+test/configure.test.ts
+  s_4bc306d3b0ad37::t_d77b231552f40c 75-110,116,138,165
+site/content/docs/reference/json-output.mdx
+  s_4bc306d3b0ad37::t_fb99a03cbc807c 988,1012,1032-1033,1049-1050,1066-1067
+  s_4bc306d3b0ad37::t_ddb596ebd83b07 971
+site/content/docs/reference/config-json.mdx
+  s_ff839e79d920dc::t_f4cfdfec68722f 79
+  s_4bc306d3b0ad37::t_5a80ba870c4071 51-54,105,132,152
+  s_41ec7ef0ede7ac::t_ba18ca4d8717fb 99,104
+docs/samples/machines.json
+  s_4bc306d3b0ad37::t_5cad37ab628fe4 18-19,35-36,52-53
+docs/plan/agent.md
+  s_4bc306d3b0ad37::t_1860f08084a8f6 51-52
+test/pages.test.ts
+  s_4bc306d3b0ad37::t_e9e2c41224cd40 648
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2d3ab13c9c5e8962e711bd8a3d484a9543e215f5",
+  "prompts": {},
+  "sessions": {
+    "s_41ec7ef0ede7ac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "445cac98-4202-4a7c-add9-27211b894336",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_d93809c6176f5c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "99356965-452a-4eb6-ac59-4f27b46c1420",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_e3e3edcd6b45d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fd6d3f5-309b-402f-a407-4bd22ddd83de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_ff839e79d920dc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d306ad8-a387-4b7d-9869-80fb719e74e1",
+        "model": "unknown"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
