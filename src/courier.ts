@@ -43,9 +43,10 @@ const PLAIN = { redirect: "error", decompress: false, timeout: false } as const;
 /**
  * The server, in Python, which stands in for a program of its own: it answers whoever has the token whose hash it was
  * given. It takes files into its folder, or gives the one it was told to (`only`), and says a file it hasn't with 410:
- * the way there has a 404 of its own. It prints its process id once it listens.
+ * the way there has a 404 of its own. It prints its process id once it listens. It isn't Python's own `HTTPServer`, which
+ * looks up the machine's name as it starts: that may take a minute where no one answers.
  */
-const SERVER = `import hashlib, hmac, http.server, os, re, shutil, sys, threading
+const SERVER = `import hashlib, hmac, http.server, os, re, shutil, socketserver, sys, threading
 folder, port, want, life, only = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5]
 class Courier(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -102,7 +103,10 @@ class Courier(http.server.BaseHTTPRequestHandler):
                 left -= len(some)
         os.replace(part, os.path.join(folder, name))
         self.answer(201, sha.hexdigest())
-server = http.server.ThreadingHTTPServer(("0.0.0.0", port), Courier)
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+server = Server(("0.0.0.0", port), Courier)
 child = os.fork()
 if child:
     print(child, flush=True)
