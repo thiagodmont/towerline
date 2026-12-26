@@ -4,7 +4,9 @@ import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { title } from "./history.ts";
 import { FINAL, type Job } from "./model.ts";
+import type { CommitThere } from "./network.ts";
 import { folder, paths } from "./paths.ts";
+import { asJob, type PushedCommit } from "./pushed.ts";
 import { duration, printable } from "./run.ts";
 import { starter } from "./service.ts";
 import type { System } from "./system.ts";
@@ -43,6 +45,8 @@ export interface WaitView {
   })[];
   /** Jobs that should have run and never came to the queue: their run was over first. */
   neverRan: { project: string; name: string }[];
+  /** The router that has them, when they were pushed there from this machine; null when this one has. */
+  router: string | null;
 }
 
 /** A commit's jobs that count, and whether more may come. */
@@ -61,8 +65,8 @@ export interface CommitNow {
 export const plans = (planned: readonly string[], name: string) =>
   planned.some((job) => name === job || name.startsWith(`${job} (`));
 
-/** What there is of a commit, from what the agent has of it. */
-export function commitNow({ jobs, runs, fetching }: CommitHere): CommitNow {
+/** What there is of a commit, from what the agent has of it, and its router. */
+export function commitNow({ jobs, runs, fetching }: Pick<CommitHere, "jobs" | "runs" | "fetching">): CommitNow {
   const last = new Map<string, Job>();
   for (const job of jobs) {
     // Where the last one is in the order, not the first of its name.
@@ -95,14 +99,14 @@ export function commitNow({ jobs, runs, fetching }: CommitHere): CommitNow {
 export const fine = (job: Job, allowed: ReadonlySet<string>) =>
   job.state === "passed" || (job.state === "failed" && allowed.has(job.id));
 
-/** A job that ended, in words: how, where, and for one that didn't pass what shows its log. */
-export function endedLine(job: Job, allowed: ReadonlySet<string>): string {
+/** A job that ended, in words: how, and for one that didn't pass what shows its log. `there`: those its router keeps. */
+export function endedLine(job: Job, allowed: ReadonlySet<string>, there: ReadonlySet<string> = new Set()): string {
   const ran = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
   const code = job.exitCode === null || job.state !== "failed" ? "" : ` (exit ${job.exitCode})`;
   const line = `${job.state.padEnd(8)}  ${title(job)}  ${job.id}${ran}${code}`;
   if (job.state === "passed") return line;
   if (job.replacedBy !== undefined) return `${line}: replaced by a newer run, ${job.replacedBy}`;
-  const log = job.log === null ? "it kept no log" : `towerline logs ${job.id}`;
+  const log = job.log === null && !there.has(job.id) ? "it kept no log" : `towerline logs ${job.id}`;
   return `${line}${allowed.has(job.id) ? ", which its run allows" : ""}: ${log}`;
 }
 
@@ -125,7 +129,12 @@ function sumLine(commit: string, { jobs, allowed, neverRan }: CommitNow): string
 }
 
 /** What `--json` prints of a commit's jobs: how they ended, or why that isn't known. */
-export function waitView(commit: string, { jobs, allowed, neverRan }: CommitNow, why?: string): WaitView {
+export function waitView(
+  commit: string,
+  { jobs, allowed, neverRan }: CommitNow,
+  why?: string,
+  router: string | null = null,
+): WaitView {
   const failed = neverRan.length > 0 || jobs.some((job) => !fine(job, allowed));
   return {
     schema: 1,
@@ -134,7 +143,41 @@ export function waitView(commit: string, { jobs, allowed, neverRan }: CommitNow,
     why: why ?? null,
     jobs: jobs.map((job) => ({ ...statusView(job).job, allowed: allowed.has(job.id) })),
     neverRan,
+    router,
   };
+}
+
+/** How far apart two clocks are that say the same: an answer takes a moment to come. */
+const SAME_CLOCK_MS = 5_000;
+
+/**
+ * The jobs and runs of a commit that this machine pushed to its router, beside its own, as one agent has them. The
+ * router's times are made this machine's: which job of a name is the last is told by them.
+ */
+export function together(
+  here: Pick<CommitHere, "jobs" | "runs" | "fetching">,
+  there: PushedCommit,
+  now = Date.now(),
+): Pick<CommitHere, "jobs" | "runs" | "fetching"> {
+  const by = Math.abs(now - there.now) < SAME_CLOCK_MS ? 0 : now - there.now;
+  const at = <T extends number | null>(time: T) => (time === null ? time : time + by) as T;
+  const jobs = there.jobs.map(asJob).map((job) => ({
+    ...job,
+    ...{ createdAt: at(job.createdAt), startedAt: at(job.startedAt), endedAt: at(job.endedAt) },
+  }));
+  const runs = there.runs.map((run) => ({ ...run, beganAt: at(run.beganAt) }));
+  return {
+    jobs: [...here.jobs, ...jobs].sort((a, b) => a.createdAt - b.createdAt),
+    runs: [...here.runs, ...runs].sort((a, b) => a.beganAt - b.beganAt),
+    fetching: here.fetching || there.fetching,
+  };
+}
+
+/** What its router has of a commit pushed from here, or why it can't say; nothing when it may not be asked. */
+async function askRouter(client: AgentClient, commit: string): Promise<CommitThere | undefined> {
+  const res = await client.request("GET", `/v1/pushed?commit=${commit}`, undefined, AbortSignal.timeout(6000));
+  if (!res.ok) throw new Error(`the agent answered ${res.status}`);
+  return ((await res.json()) as { pushed: CommitThere | null }).pushed ?? undefined;
 }
 
 interface Options {
@@ -205,9 +248,15 @@ export async function wait(
   const { commit } = found;
   const began = Date.now();
   let now: CommitNow = { jobs: [], allowed: new Set(), neverRan: [], over: false, came: false };
+  /** The router that took the commit's push from here, once it said how it goes, and the jobs whose logs it keeps. */
+  let router: string | null = null;
+  let logsThere = new Set<string>();
+  /** The jobs it has, and whether one of the commit's never ran there. */
+  let idsThere = new Set<string>();
+  let neverThere = false;
   /** Ends it: with the jobs' result, or with why it can't be said. */
   const end = (why?: string): number => {
-    const view = waitView(commit, now, why);
+    const view = waitView(commit, now, why, router);
     if (why !== undefined) say(why);
     if (options.json) io.out(`${JSON.stringify(view)}\n`);
     else if (why === undefined) {
@@ -216,7 +265,15 @@ export async function wait(
       io.out(`${sumLine(commit, now)}\n`);
       if (view.result === "failed") {
         const its = options.commit === undefined ? "" : ` --commit ${commit}`;
-        say(`\`towerline rerun --failed${its}\` runs those that didn't pass again`);
+        const own = now.jobs.filter((job) => !fine(job, now.allowed) && !idsThere.has(job.id));
+        if (router === null) say(`\`towerline rerun --failed${its}\` runs those that didn't pass again`);
+        else {
+          for (const job of own) say(`\`towerline rerun ${job.id}\` runs ${title(job)} again, which ran here`);
+          if (view.jobs.some((job) => idsThere.has(job.id) && job.state !== "passed" && !job.allowed) || neverThere) {
+            const on = `on ${printable(router)}, in the repository`;
+            say(`\`towerline rerun --failed --commit ${commit}\` ${on}, runs those that didn't pass again`);
+          }
+        }
       }
     }
     return { passed: EXIT.ok, failed: EXIT.error, unknown: EXIT.unknown }[view.result];
@@ -233,10 +290,12 @@ export async function wait(
   const seen = new Set<string>();
   let waiting = "";
   let startedAt: number | undefined;
-  /** Since when no agent answers. */
+  /** Since when no agent answers, and since when the router can't be asked. */
   let away: number | undefined;
+  let routerAway: number | undefined;
   for (;;) {
     let here: CommitHere | undefined;
+    let there: CommitThere | undefined;
     try {
       const res = await client.request("GET", `/v1/commits/${commit}`, undefined, AbortSignal.timeout(5000));
       if (res.status === 404) {
@@ -246,7 +305,9 @@ export async function wait(
         );
       }
       if (!res.ok) throw new Error(`the agent answered ${res.status}`);
-      here = (await res.json()) as CommitHere;
+      const its = (await res.json()) as CommitHere;
+      if (its.pushed === true) there = await askRouter(client, commit);
+      here = its;
     } catch (error) {
       if (away === undefined) say(`the agent went away (${(error as Error).message}): waiting for it to be back`);
       away ??= Date.now();
@@ -256,7 +317,41 @@ export async function wait(
       if (startedAt !== undefined && startedAt !== here.startedAt) say("the agent started again: going on");
       startedAt = here.startedAt;
       away = undefined;
-      now = commitNow(here);
+      if (here.router !== null && there === undefined) {
+        now = commitNow(here);
+        const its = printable(here.router);
+        return end(`its jobs are on this machine's router: run \`towerline wait --commit ${commit}\` on ${its}`);
+      }
+    }
+    if (there !== undefined && "why" in there) {
+      router = there.router;
+      const at = `the router ${printable(router)}`;
+      if (routerAway === undefined) say(`${at} can't be asked (${printable(there.why)}): waiting for it`);
+      routerAway ??= Date.now();
+      if (Date.now() - routerAway >= agentMs) return end(`${at} can't be asked: how the jobs ended isn't known`);
+      // What this machine has of the commit isn't all of it.
+      here = undefined;
+    }
+    if (here !== undefined) {
+      let nothingThere = false;
+      if (there !== undefined && "jobs" in there) {
+        routerAway = undefined;
+        router = there.router;
+        nothingThere = there.jobs.length + there.runs.length === 0;
+        // This machine has another router since (or that one another name), and this one knows nothing of the push.
+        if (nothingThere && !there.fetching && here.router !== router) {
+          now = commitNow(here);
+          router = here.router;
+          const its = printable(`${router}`);
+          return end(
+            `its jobs are on the router it was pushed to: run \`towerline wait --commit ${commit}\` on ${its}`,
+          );
+        }
+        idsThere = new Set(there.jobs.map((job) => job.id));
+        neverThere = commitNow({ ...there, jobs: there.jobs.map(asJob) }).neverRan.length > 0;
+        logsThere = new Set(there.jobs.filter((job) => job.log === true).map((job) => job.id));
+        now = commitNow(together(here, there));
+      } else now = commitNow(here);
       if (!options.json) {
         for (const job of now.jobs.filter((job) => FINAL.has(job.state) && !said.has(job.id))) {
           // Its run says a moment later whether it allows that: one that failed is said at the next look.
@@ -265,16 +360,18 @@ export async function wait(
             continue;
           }
           said.add(job.id);
-          io.out(`${endedLine(job, now.allowed)}\n`);
+          io.out(`${endedLine(job, now.allowed, logsThere)}\n`);
         }
       }
-      if (here.router !== null) {
-        const its = printable(here.router);
-        return end(`its jobs are on this machine's router: run \`towerline wait --commit ${commit}\` on ${its}`);
-      }
       const none = now.jobs.length + now.neverRan.length === 0;
-      if (now.over && now.came) return end();
+      // What this machine ran of the commit says nothing of a push that its router ran nothing of.
+      if (now.over && now.came && !nothingThere) return end();
       if (now.over && Date.now() - began >= firstMs) {
+        if (nothingThere) {
+          return end(
+            `the router ${printable(`${router}`)} took the push of ${short} and ran no job: its agent's log says why`,
+          );
+        }
         return end(
           `no job of ${short} came within ${duration(firstMs)}: is it pushed, and does a hook or \`watch:\` run its jobs?`,
         );

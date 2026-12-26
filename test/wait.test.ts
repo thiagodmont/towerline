@@ -9,10 +9,11 @@ import { cli } from "../src/cli.ts";
 import { Telling } from "../src/coming.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
+import type { PushedJob } from "../src/pushed.ts";
 import { DETACHED_ENV, MIN_FREE_BYTES } from "../src/run.ts";
 import { Store } from "../src/store.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
-import { commitNow, endedLine, type WaitTimes, type WaitView, wait, waitView } from "../src/wait.ts";
+import { commitNow, endedLine, together, type WaitTimes, type WaitView, wait, waitView } from "../src/wait.ts";
 import { FakeTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
 
@@ -66,6 +67,26 @@ describe("a commit's jobs", () => {
   it("are the last of each name, by project, as they came", () => {
     const [first, other, again] = [job("a", { state: "failed" }), job("a", { project: "api" }), job("a")];
     expect(commitNow(here({ jobs: [first, other, again] })).jobs).toEqual([other, again]);
+  });
+
+  it("are the last of each name among those of the router they were pushed to, whatever its clock says", () => {
+    const minute = 60_000;
+    const [local, there] = [job("a", { state: "failed", createdAt: 100 * minute }), job("a", { id: "r" })];
+    const pushed = (now: number, createdAt: number) => ({
+      ...{ now, runs: [run({ beganAt: createdAt })], fetching: false },
+      jobs: [{ ...there, createdAt, startedAt: createdAt, endedAt: null } as unknown as PushedJob],
+    });
+    const last = (...args: [now: number, createdAt: number]) =>
+      commitNow(together(here({ jobs: [local] }), pushed(...args), 102 * minute)).jobs.map((one) => one.id);
+    // It came a minute after the one here: by a clock that is right, one ten minutes behind, and one ten ahead.
+    expect(last(102 * minute, 101 * minute)).toEqual(["r"]);
+    expect(last(92 * minute, 91 * minute)).toEqual(["r"]);
+    expect(last(112 * minute, 111 * minute)).toEqual(["r"]);
+    // And a minute before it.
+    expect(last(112 * minute, 109 * minute)).toEqual([local.id]);
+    const both = together(here(), pushed(92 * minute, 91 * minute), 102 * minute);
+    expect(both.jobs[0]).toMatchObject({ createdAt: 101 * minute, startedAt: 101 * minute, endedAt: null });
+    expect(both.runs[0]?.beganAt).toBe(101 * minute);
   });
 
   it("never ran when their run ended first, unless a later one has them, or they came all the same", () => {
@@ -374,7 +395,15 @@ describe("towerline wait", () => {
     const none = await waiting({ firstMs: 20 }, "--json").done;
     expect(none.code).toBe(3);
     const why = `no job of ${sha.slice(0, 12)} came within 0 s: is it pushed, and does a hook or \`watch:\` run its jobs?`;
-    expect(JSON.parse(none.out)).toEqual({ schema: 1, commit: sha, result: "unknown", why, jobs: [], neverRan: [] });
+    expect(JSON.parse(none.out)).toEqual({
+      schema: 1,
+      commit: sha,
+      result: "unknown",
+      why,
+      jobs: [],
+      neverRan: [],
+      router: null,
+    });
     expect(none.err).toContain(`towerline wait: ${why}\n`);
     const background = queued(sha, "--job", "ci/a");
     await until(() => target.started.length === 1);
@@ -407,6 +436,21 @@ describe("towerline wait", () => {
       expect(routed.err).toContain(
         `its jobs are on this machine's router: run \`towerline wait --commit ${sha}\` on mac`,
       );
+      // A router that took the push and ran nothing: what this machine ran of the commit doesn't say that it passed.
+      const none = { router: "mac", now: Date.now(), jobs: [], runs: [], fetching: false };
+      const own = here({ router: "mac", pushed: true, jobs: [job("ci/a")] });
+      let there: object | null = none;
+      answer = (path) => Response.json(path === "/v1/pushed" ? { pushed: there } : own);
+      const nothing = await waiting({ firstMs: 20 }).done;
+      expect(nothing.code).toBe(3);
+      expect(nothing.err).toEndWith(
+        `the router mac took the push of ${sha.slice(0, 12)} and ran no job: its agent's log says why\n`,
+      );
+      // Another router than the one it was pushed to; and one that may not be asked any more.
+      there = { ...none, router: "nas" };
+      expect((await waiting().done).err).toEndWith(`run \`towerline wait --commit ${sha}\` on mac\n`);
+      there = null;
+      expect((await waiting().done).err).toEndWith(`run \`towerline wait --commit ${sha}\` on mac\n`);
       answer = () => Response.json({ error: "no" }, { status: 500 });
       const away = await waiting({ agentMs: 20 }).done;
       expect(away.code).toBe(3);

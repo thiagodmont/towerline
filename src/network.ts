@@ -31,7 +31,7 @@ import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
 import type { Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
-import { type PushedJobs, type PushedList, readPushedList } from "./pushed.ts";
+import { type PushedCommit, type PushedJobs, type PushedList, readPushedCommit, readPushedList } from "./pushed.ts";
 import type { Push } from "./pushes.ts";
 import { shownRepository } from "./repositories.ts";
 import { roleOf } from "./role.ts";
@@ -81,6 +81,14 @@ const PUSHED_KEPT_MS = 1_500;
 
 /** What a router says was pushed from this machine; or why it can't be asked. */
 export type PushedThere = { router: string } & (PushedList | { why: string });
+
+/** What a router says of a commit that was pushed from this machine; or why it can't be asked. */
+export type CommitThere = { router: string } & (PushedCommit | { why: string });
+
+/** How long a router has to say how a commit's jobs go: `towerline wait` asks again. */
+const COMMIT_WAIT_MS = 4_000;
+
+const OLD_ROUTER = "its Towerline is from before this: upgrade it";
 
 /** What came of a push: the router that took it, or why none did (nothing when it was never to go to one). */
 export type Pushed = { router: string } | { why?: string };
@@ -373,12 +381,22 @@ export class Network {
     return this.#asked.answer;
   }
 
+  /** What was pushed from here of a commit, as its router says it now; or why it can't. */
+  async commitThere(commit: string): Promise<CommitThere | undefined> {
+    const asked = await this.askPushed("", { commit }, COMMIT_WAIT_MS);
+    if (asked === undefined || "why" in asked) return asked;
+    const { router, res } = asked;
+    if (res.status === 404) return { router, why: OLD_ROUTER };
+    const its = readPushedCommit(await saidIn(res));
+    return { router, ...(its ?? { why: `it answered ${res.status}` }) };
+  }
+
   async #pushedNow(): Promise<PushedThere | undefined> {
     const asked = await this.askPushed("");
     if (asked === undefined || "why" in asked) return asked;
     const { router, res } = asked;
     // It may ask, so the path is one it doesn't have.
-    if (res.status === 404) return { router, why: "its Towerline is from before this: upgrade it" };
+    if (res.status === 404) return { router, why: OLD_ROUTER };
     const list = readPushedList(await saidIn(res));
     if (list === undefined) return { router, why: `it answered ${res.status}` };
     return { router, ...list };

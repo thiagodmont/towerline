@@ -1,3 +1,4 @@
+import type { CommitHere, RunHere } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
 import { logPart } from "./dashboard.ts";
@@ -57,6 +58,17 @@ export interface PushedList {
   toCome: { project: string; name: string; commit: string | null; after: string[] }[];
 }
 
+/** What a machine pushed of one commit, as its router has it (`CommitHere`): for `towerline wait`. */
+export interface PushedCommit {
+  /** What the router's clock says, as its times are by that one. */
+  now: number;
+  /** Its jobs, in the order they came. */
+  jobs: PushedJob[];
+  runs: Omit<RunHere, "results" | "pushedBy" | "repo">[];
+  /** Whether its push is on its way from the remote still: its run comes. */
+  fetching: boolean;
+}
+
 /** Which jobs are a machine's to ask about: those it pushed (`by`), of the repositories it may run now. */
 export interface Pusher {
   by: string;
@@ -76,6 +88,8 @@ export interface PushedOptions {
   waiting: (who: Pusher) => PushWaiting[];
   /** The usual time of each of these jobs that has one, by id. */
   usual: (jobs: readonly Job[]) => Readonly<Record<string, number>>;
+  /** What there is of a commit, whoever's it is. */
+  commit: (commit: string) => Pick<CommitHere, "jobs" | "runs">;
 }
 
 /** The router's side. A job that isn't the asker's is one there isn't, as far as it is told. */
@@ -102,6 +116,21 @@ export class PushedJobs {
         .flatMap(({ project, commit = null, jobs }) =>
           jobs.map(({ name, after }) => ({ project, name, commit, after: after.map((one) => one.name) })),
         ),
+    };
+  }
+
+  /** What there is of a commit that the asker pushed: its own jobs and runs alone, as in `list`. */
+  commit(who: Pusher, commit: string): PushedCommit {
+    const { jobs, runs } = this.#o.commit(commit);
+    return {
+      now: Date.now(),
+      jobs: jobs.filter((job) => isTheirs(job, who)).map((job) => this.#told(who, job)),
+      runs: runs
+        .filter((run) => isTheirs(run, who))
+        .map(({ id, project, planned, left, allowed, beganAt, going }) => ({
+          ...{ id, project, planned, left, allowed, beganAt, going },
+        })),
+      fetching: this.#o.waiting(who).some((push) => push.commit === commit),
     };
   }
 
@@ -233,6 +262,32 @@ export function readPushedList(value: unknown): PushedList | undefined {
     waiting: waiting.map(({ project, what, commit, branch, at }) => ({ project, what, commit, branch, at })),
     jobs: read,
     toCome: toCome.map(({ project, name, commit, after }) => ({ project, name, commit, after })),
+  };
+}
+
+/** What a router says of a commit pushed from here, or nothing when it isn't said as this Towerline knows it. */
+export function readPushedCommit(value: unknown): PushedCommit | undefined {
+  const { now, jobs, runs, fetching } = Object(value) as PushedCommit;
+  if (!isTime(now) || !Array.isArray(jobs) || !Array.isArray(runs) || typeof fetching !== "boolean") return undefined;
+  const read = jobs.map(readPushed).filter((job) => job !== undefined);
+  const areTexts = (list: unknown) => Array.isArray(list) && list.every(isText);
+  const right =
+    read.length === jobs.length &&
+    runs.every(
+      (run) =>
+        [run?.id, run?.project].every(isText) &&
+        [run.planned, run.left, run.allowed].every(areTexts) &&
+        isTime(run.beganAt) &&
+        typeof run.going === "boolean",
+    );
+  if (!right) return undefined;
+  return {
+    now,
+    jobs: read,
+    runs: runs.map(({ id, project, planned, left, allowed, beganAt, going }) => ({
+      ...{ id, project, planned, left, allowed, beganAt, going },
+    })),
+    fetching,
   };
 }
 

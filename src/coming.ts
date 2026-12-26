@@ -139,9 +139,20 @@ const areGiven = (value: unknown): value is Record<string, Given> =>
       Object.values(one.outputs).every((output) => typeof output === "string"),
   );
 
+/** What is kept of a run as it begins. */
+export interface RunBegan {
+  id: string;
+  project: string;
+  commit: string;
+  planned: string[];
+  repo?: string;
+  /** The machine that pushed it (`JobRequest.pushedBy`). */
+  pushedBy?: string;
+}
+
 /** Where the runs of commits are kept (`Store`): what they had left, once they are over or the agent started again. */
 export interface RunsKept {
-  runBegan(run: { id: string; project: string; commit: string; planned: string[] } & RunKept): void;
+  runBegan(run: RunBegan & RunKept): void;
   runNow(id: string, now: RunKept): void;
   runEnded(id: string): void;
 }
@@ -170,7 +181,9 @@ export class Coming {
     // Only a commit's: jobs that ran changes of the working tree say nothing of the commit.
     const kept = commit !== undefined && dirty !== true && planned !== undefined && left !== undefined;
     // Kept first: were it to fail after, no connection would let go of the run.
-    if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed, results });
+    const { repo, pushedBy } = run;
+    const whose = { ...(repo === undefined ? {} : { repo }), ...(pushedBy === undefined ? {} : { pushedBy }) };
+    if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed, results, ...whose });
     this.#runs.set(id, { run, held });
     const remove = () => {
       // It connected again since: the end of an older connection isn't the run's.

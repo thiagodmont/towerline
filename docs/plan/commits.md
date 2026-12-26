@@ -51,8 +51,17 @@ keeps a watched branch's set from running on that commit.
 - The agent went away. That is said, and it is waited for, 60 seconds at most: an agent that starts again has the jobs and
   the runs in its database.
 - The agent is from before this.
-- The commit's jobs are on this machine's router, which took its push (› A push from a runner; the table `pushed`) or gave
-  this machine one of them (`jobs.given`, the router's name): it says to ask there, at once. How the ones it was given ended says nothing of the others.
+- The router gave this machine one of the commit's jobs (`jobs.given`, the router's name): it says to ask there, at once.
+  How the ones it was given ended says nothing of the others.
+- The router took this machine's push (› A push from a runner; the table `pushed`) and can't be asked for 60 seconds, or
+  ran no job of it.
+
+**A commit pushed to the router** is waited for from here (TOW-96): the agent asks the router for what this machine pushed of
+it (`GET /v1/pushed?commit=`), which are its jobs and its runs, and whether the push is on its way still. They are judged
+as above, with what this machine ran of the commit itself; the answer has the router's clock, so that the last job of a name is
+the last by one clock. A router that has nothing of the push is never a pass, whatever ran here. A run says whose push it is of, as a job does (`pushed_by`).
+What the router's own user runs again isn't among them, so it can still fail here: the last line says to run what didn't
+pass again on the router.
 
 **What it prints**: a line for each job as it ends, to stdout, with the command that shows the log of one that failed, then
 the sum. What it waits for goes to stderr. `--json` prints one object at the end, however it ended. It asks the agent each

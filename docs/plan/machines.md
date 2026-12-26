@@ -225,7 +225,7 @@ about the jobs it pushed, and about no other: `towerline ls`, `status`, `logs` a
   pushed before isn't its own any more. A job run again on the router (`towerline rerun`) is the router's, and so is one
   started there that replaces it. One that its own later push replaces it with is that machine's.
 - **What it may ask**: a list of what it pushed (waiting for its commit, waiting, running, to come, and the last 5 that
-  ended), one job, its log, and to cancel it. Any other job is answered as one that isn't there, however it is named. So is
+  ended), its jobs and runs of one commit (for `towerline wait`), one job, its log, and to cancel it. Any other job is answered as one that isn't there, however it is named. So is
   one of a repository that the machine's limit leaves out now. All of it needs the permission to push, looked at again once
   the request is read: taken away, the paths are ones that aren't there.
 - **What it hears** is a closed list of fields (`PushedJob` in `src/pushed.ts`): no command, no lock, no path of the router's,

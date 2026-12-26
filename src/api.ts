@@ -81,6 +81,9 @@ export interface RunHere {
   results?: Record<string, Given>;
   beganAt: number;
   going: boolean;
+  /** The machine that pushed it (`JobRequest.pushedBy`), and its repository. */
+  pushedBy?: string;
+  repo?: string;
 }
 
 /** What an agent has of a commit (`GET /v1/commits/{sha}`), for `towerline wait`. */
@@ -95,6 +98,8 @@ export interface CommitHere {
   fetching: boolean;
   /** The router its jobs are at: one that took its push from here, or gave this machine one of them. */
   router: string | null;
+  /** Whether that router took its push from here: it may be asked about its jobs (`GET /v1/pushed?commit=`). */
+  pushed?: boolean;
 }
 
 /**

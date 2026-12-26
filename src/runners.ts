@@ -158,9 +158,13 @@ export function serveRunners(options: {
     who: Pusher,
     ref: string | undefined,
     what: string | undefined,
-    { from = 0 }: Record<string, unknown>,
+    { from = 0, commit }: Record<string, unknown>,
   ): Promise<Response> => {
-    if (ref === undefined) return says(200, pushed.list(who));
+    if (ref === undefined) {
+      if (commit === undefined) return says(200, pushed.list(who));
+      if (typeof commit !== "string") return says(400, { error: "`commit` is a commit's full id" });
+      return says(200, pushed.commit(who, commit));
+    }
     const none = () => says(404, { error: "no such job" });
     if (what === "log") {
       if (!Number.isSafeInteger(from) || (from as number) < 0) return says(400, { error: "`from` is a byte, from 0" });
