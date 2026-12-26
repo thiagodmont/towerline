@@ -492,12 +492,13 @@ jobs:
   });
 
   it("says that a job waits for a target that refused it, wherever one looks, and runs it once that has room", async () => {
-    const instabox = new FakeTarget("instabox", 1);
+    const instabox = new FakeTarget("instabox", 2);
     instabox.startError = new StartRefused("one box at a time");
     const refusals = { waits: [500], most: 500, giveUp: 60_000 };
     agent = startAgent({ dir: home, targets: [instabox], followMs: 5, refusals });
     workflow(MORE, "more.yml");
-    settings("jobs:\n  more/where: { targets: [instabox] }\n");
+    // This machine has fewer slots than it needs, so it isn't what the job waits for.
+    settings("jobs:\n  more/where: { targets: [local, instabox], weight: 2 }\n");
     const { sys } = machine();
     const run = towerline(sys, "run", "--job", "more/where");
     const { queue } = agent;
@@ -510,14 +511,14 @@ jobs:
       towerline(sys, "status", job?.id as string),
       towerline(sys, "agent", "status"),
     ]);
-    expect(ls.out).toContain(`\ninstabox: 0 of 1 in use\n  ${now}\n`);
+    expect(ls.out).toContain(`\ninstabox: 0 of 2 in use\n  ${now}\n`);
     const view = JSON.parse(json.out) as { targets: { name: string; full?: object }[] };
     expect(view.targets.find((t) => t.name === "instabox")?.full).toEqual({
       why: "one box at a time",
       again: expect.any(Number),
     });
     expect(status.out).toContain(`\nwaits      for \`instabox\`, which ${now}\n`);
-    expect(all.out).toContain(`target instabox: ${now}, at most 1 at a time\n`);
+    expect(all.out).toContain(`target instabox: ${now}, at most 2 at a time\n`);
     instabox.startError = undefined;
     const started = await until("it to run", () => instabox.started[0]);
     instabox.end(started.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } }, "");

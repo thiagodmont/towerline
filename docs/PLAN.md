@@ -163,7 +163,8 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `GET /v1/jobs`               | every job, in the order they came; `?state=queued,running` for those in some states only        |
 |                              | (`usual=1`: each job's usual time, by id; `recent=N`: the last N jobs that ended, newest first) |
 |                              | (`coming=1`: the jobs that runs connected now are still to queue)                               |
-|                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target)     |
+|                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target;     |
+|                              | `full`: those whose targets refuse to start one, with what each said)                           |
 | `POST /v1/coming`            | say a run, and the jobs it is still to queue, held by its connection (› Jobs to come)           |
 | `POST /v1/coming/{id}`       | these are its jobs to come now                                                                  |
 | `GET /v1/commits/{sha}`      | a commit's jobs and runs: whether each goes on, and what it has left (› Waiting for a commit)   |
@@ -1061,9 +1062,10 @@ targets had room: with `targets: [instabox, boat]`, a box made by hand on the In
   others once that one is taken: ten jobs that wait are one start a try, not ten. While that one waits for its own push,
   which can take minutes, the next in line is asked for in its place. The time is counted on a clock that no one sets.
 - **Refusals are in a row while the target is asked again as soon as it may be.** With no job to ask for it for a minute
-  past that, the next refusal is a first one: what it would have said meanwhile isn't known.
+  past that, the next refusal is a first one: what it would have said meanwhile isn't known. Those of one push, asked for
+  as it arrived, are one refusal.
 - **A job gives up after 2 hours** when each of the targets that could take it refuses, counted from the target's first
-  refusal in a row, or from when the job came if that is later. So those behind it in line don't each wait 2 hours in turn.
+  refusal in a row (the time the machine sleeps left out), or from when the job came if that is later. So those behind it in line don't each wait 2 hours in turn.
   When nothing says that it ends by itself (no credit), or the provider says to come back in over 2 hours, a job that has
   no other target fails at once, and the target is tried again with a job that comes 15 minutes later. It fails as a start
   that failed does, saying what each target said.

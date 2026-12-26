@@ -99,6 +99,10 @@ describe("the targets that refuse a start", () => {
     // Asked before the others were refused, it took the last place.
     refusals.took(starts[2] as (typeof starts)[0]);
     expect(refusals.shut("box")).toBe(true);
+    // Nor is one whose push came while the target took none a second refusal in a row.
+    at(5 * S);
+    refuse();
+    expect(refusals.full("box")?.again).toBe(T0 + 20 * S);
   });
 
   it("are asked at once when a job of theirs ends, unless their provider said when", () => {
@@ -117,6 +121,13 @@ describe("the targets that refuse a start", () => {
     refusals.left("unpaid");
     expect(refusals.shut("unpaid")).toBe(true);
     refusals.left("other");
+    // Once it may be asked again, a job's end changes nothing: the next refusal, much later, is a first one.
+    at(3 * MIN);
+    refuse("late");
+    at(90 * MIN);
+    refusals.left("late");
+    refuse("late");
+    expect(refusals.full("late")?.again).toBe(T0 + 90 * MIN + 15 * S);
   });
 
   it("leave a job no hope once each refused for 2 hours, or for what doesn't end by itself", () => {
@@ -146,6 +157,14 @@ describe("the targets that refuse a start", () => {
     expect(refusals.hopeless(T0, ["box"])).toBe("it couldn't start on `box`: full (it waited 120 min 0 s)");
     // One that came later has its own 2 hours.
     expect(refusals.hopeless(T0 + 6 * MIN, ["box"])).toBeUndefined();
+  });
+
+  it("aren't said to have refused for the time the machine slept", () => {
+    refuse();
+    clock = 15 * S;
+    setSystemTime(new Date(T0 + 3 * 60 * MIN));
+    refuse();
+    expect(refusals.hopeless(T0, ["box"])).toBeUndefined();
   });
 });
 

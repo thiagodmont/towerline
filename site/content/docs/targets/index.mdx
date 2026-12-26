@@ -143,7 +143,7 @@ warning: `boat` is passed over: it can't run jobs now: it isn't signed in: set `
 towerline run: waiting for room: `instabox` takes no job now: `instabox create` failed: your plan runs 1 machine; asked again in 15 s
 ```
 
-The target is asked again after 15 seconds, then less and less often, up to every 5 minutes, or when its provider says. `towerline ls`, `towerline status` and `towerline agent status` say why and when. A job that no target took for 2 hours fails, saying why. When waiting doesn't help, as with an account that has no credit left, a job with no other target fails at once.
+The target is asked again after 15 seconds, then less and less often, up to every 5 minutes, or when its provider says. `towerline ls`, `towerline status` and `towerline agent status` say why and when. A job fails, saying why, once each target that could take it refused for 2 hours: counted for each from its first refusal, or from when the job came if that is later. While one of them only has other jobs before it (this machine, say), the job waits on. When waiting doesn't help, as with an account that has no credit left, a job with no other target fails at once.
 
 **The start fails.** Once a cloud target has the job, the job is `running` (it holds its room and locks) while the provider is asked. Any other start that fails ends the job `failed`, saying why: no dispatcher in the repository, the agent's Towerline version not released, an answer that never came. It is never started again and never moved to its next target, since it may have started there.
 

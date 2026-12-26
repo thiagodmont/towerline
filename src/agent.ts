@@ -7,6 +7,7 @@ import {
   API,
   type CommitHere,
   type Event,
+  type FullAt,
   type Leaving,
   parseEnd,
   parseRequest,
@@ -1037,9 +1038,13 @@ async function route(req: Request, ctx: Context): Promise<Response> {
         recent?: Job[];
         coming?: RunToCome[];
         waits?: Record<string, SaidWait>;
+        full?: Record<string, FullAt[]>;
       } = {};
-      // `waits=1`: the queued jobs that wait for a lock, and which.
-      if (url.searchParams.get("waits") === "1") extra.waits = sayWaits(ctx.queue.lockWaits());
+      // `waits=1`: the queued jobs that wait for a lock, and which; and those whose targets refuse to start them.
+      if (url.searchParams.get("waits") === "1") {
+        extra.waits = sayWaits(ctx.queue.lockWaits());
+        extra.full = Object.fromEntries(ctx.queue.refused());
+      }
       // `coming=1`: the jobs the runs connected now are still to queue.
       if (url.searchParams.get("coming") === "1") {
         extra.coming = ctx.coming.list(ctx.queue.targets().map((t) => t.name));

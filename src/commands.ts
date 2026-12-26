@@ -303,15 +303,14 @@ async function nowOf(client: AgentClient, job: Job): Promise<StatusEstimate & { 
     jobs,
     usual = {},
     waits,
+    full = {},
   } = await answer<{ jobs: Job[] } & LsExtra>(client, "GET", "/v1/jobs?state=queued,running&usual=1&waits=1");
   const times = new Map(Object.entries(usual));
   const usualMs = times.get(job.id);
   const startsAt = estimates(info, jobs, times, Date.now()).get(job.id);
   const wait = waitsAmong(info, jobs, waits).get(job.id);
-  const its = info?.targets?.filter((t) => job.targets.includes(t.name) && t.unavailable === undefined) ?? [];
-  const full = its.flatMap((t) => (t.full === undefined ? [] : [{ target: t.name, ...t.full }]));
   return {
-    full: job.state === "queued" && full.length === its.length ? full : [],
+    full: full[job.id] ?? [],
     ...(usualMs === undefined ? {} : { usualMs }),
     ...(startsAt === undefined ? {} : { startsAt }),
     ...(wait === undefined ? {} : { wait }),

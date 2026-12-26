@@ -39,7 +39,7 @@ export interface Starting {
 
 interface Refusing {
   why: string;
-  /** When it first refused, since it last took a job. */
+  /** When it first refused, since it last took a job, on the clock it waits by. */
   since: number;
   /** Its last refusal's place among the starts and refusals: a start from before it says nothing of what came after. */
   nth: number;
@@ -102,14 +102,15 @@ export class Refusals {
     // No one asked for a while, though they could have: whether it had room meanwhile isn't known.
     const before = last !== undefined && start.at - last.until <= IN_A_ROW_MS ? last : undefined;
     const { waits, most, giveUp } = this.#times;
-    // One of several asked at once is no second refusal in a row.
-    const times = before === undefined ? 1 : start.nth < before.nth ? before.times : before.times + 1;
+    // One of several asked at once is no second refusal in a row, nor one asked while the target took none (its push came).
+    const again = before !== undefined && start.nth > before.nth && start.at >= before.until;
+    const times = (before?.times ?? 1) + (again ? 1 : 0);
     const step = waits[Math.min(times, waits.length) - 1] as number;
     const wait = ends ? Math.min(Math.max(afterMs ?? 0, step), most) : most;
     const now = Date.now();
     const its: Refusing = {
       why: message,
-      since: before?.since ?? now,
+      since: before?.since ?? this.#clock(),
       nth: ++this.#nth,
       times,
       until: this.#clock() + wait,
@@ -137,7 +138,7 @@ export class Refusals {
   /** A job that ran on a target ended: the room it leaves may be what was missing. */
   left(target: string): void {
     const its = this.#refusing.get(target);
-    if (its === undefined || its.asked || !its.ends) return;
+    if (its === undefined || its.asked || !its.ends || !this.#waits(its)) return;
     clearTimeout(its.timer);
     its.until = this.#clock();
     its.again = Date.now();
@@ -161,12 +162,13 @@ export class Refusals {
    * long as a job waits, or for a reason that doesn't end by itself. Nothing while one of them may still take it.
    */
   hopeless(createdAt: number, able: readonly string[]): string | undefined {
-    const now = Date.now();
+    // Each on its own clock, so the shorter of the two: the time a machine sleeps counts for no refusal.
+    const age = Date.now() - createdAt;
     const said: string[] = [];
     for (const target of able) {
       const its = this.#refusing.get(target);
       if (its === undefined || !this.#waits(its)) return undefined;
-      const long = now - Math.max(its.since, createdAt) >= this.#times.giveUp;
+      const long = Math.min(this.#clock() - its.since, age) >= this.#times.giveUp;
       if (its.ends && !long) return undefined;
       said.push(`on \`${target}\`: ${its.why}${its.ends ? ` (it waited ${duration(this.#times.giveUp)})` : ""}`);
     }

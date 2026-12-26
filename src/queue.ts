@@ -981,22 +981,38 @@ export class Queue {
   #tellWaiting(): void {
     const jobs = this.#store.list("queued", "running");
     const waits = this.lockWaits(jobs);
-    const able = this.#refusals.any ? ableAmong(this.#on()) : () => [];
+    const refused = this.refused(jobs);
     for (const job of jobs) {
       const listen = this.#listeners.get(job.id);
       if (job.state !== "queued" || listen === undefined) continue;
       const ahead = this.#ahead(job, jobs);
       const lock = lockAhead(waits.get(job.id));
-      const names = able(job);
-      const said = names.flatMap((target) => ({ target, ...this.#refusals.full(target) }));
-      const full = said.filter((one): one is FullAt => one.why !== undefined);
-      // While one of them may take it, that is what it waits for.
-      const refused = full.length > 0 && full.length === names.length ? { full } : {};
-      const now = key(ahead, lock, refused.full);
+      const full = refused.get(job.id);
+      const now = key(ahead, lock, full);
       if (this.#told.get(job.id) === now) continue;
       this.#told.set(job.id, now);
-      listen({ event: "waiting", ahead, ...(lock === undefined ? {} : { lock }), ...refused });
+      listen({
+        event: "waiting",
+        ahead,
+        ...(lock === undefined ? {} : { lock }),
+        ...(full === undefined ? {} : { full }),
+      });
     }
+  }
+
+  /** Of these jobs, those that wait for targets that refuse to start one: each that could ever take it, by its id. */
+  refused(jobs: readonly Job[] = this.#store.list("queued")): Map<string, FullAt[]> {
+    if (!this.#refusals.any) return new Map();
+    const able = ableAmong(this.#on());
+    return new Map(
+      jobs.flatMap((job) => {
+        const names = job.state === "queued" ? able(job) : [];
+        const said = names.map((target) => ({ target, ...this.#refusals.full(target) }));
+        const full = said.filter((one): one is FullAt => one.why !== undefined);
+        // While one of them may take it, that is what it waits for.
+        return full.length > 0 && full.length === names.length ? [[job.id, full] as const] : [];
+      }),
+    );
   }
 
   /**

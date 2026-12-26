@@ -89,6 +89,8 @@ export interface LsExtra {
   coming?: readonly RunToCome[];
   /** The queued jobs that wait for a lock, by id, as the queue decides it: worked out from the jobs unless said. */
   waits?: Readonly<Record<string, SaidWait>>;
+  /** The queued jobs that wait for targets that refuse to start one, by id, with what those said (said with `waits`). */
+  full?: Readonly<Record<string, FullAt[]>>;
   /** The version of the Towerline that answers (the CLI). */
   towerline?: string;
   /** Whether an agent is there that doesn't answer. */

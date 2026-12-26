@@ -7,9 +7,9 @@ Each release's notes are its section here; the release workflow publishes them.
 - **A job no longer fails when Instabox or Boat has no room for it.** A box made by hand on the account, or too many starts
   in an hour, was enough, though nothing had run and another of the job's targets had room. The job goes back to its place
   in the queue now: its next target takes it, or it waits, and the target is asked again after 15 seconds, then less often.
-  The run, `towerline ls`, `status` and `agent status` say why and when. It fails after 2 hours, or at once when waiting
-  doesn't help (an account with no credit left) and it has no other target. A start that failed in any other way still
-  fails the job: it may have started there.
+  The run, `towerline ls`, `status` and `agent status` say why and when. It fails once each target that could take it
+  refused for 2 hours, or at once when waiting doesn't help (an account with no credit left) and it has no other target. A
+  start that failed in any other way still fails the job: it may have started there.
 - **A commit's status says `running` once the job runs on its cloud target**, not while that is still asked to start it.
 - **`towerline rerun <job>` runs a job again for the same commit**, in the background and from any folder, with the same
   branch, repository and status on the commit. `towerline rerun --failed` runs again the jobs of `HEAD`'s commit that
