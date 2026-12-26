@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isBasicExpression, isMapping, isSequence } from "@actions/workflow-parser";
@@ -9,8 +9,10 @@ import {
   actionName,
   askedVersion,
   unrunnableAction,
-  versionIn,
+  VERSION_ARGS,
   versionMatches,
+  versionSaid,
+  withRef,
 } from "./actions.ts";
 import type { Io } from "./cli.ts";
 import {
@@ -30,6 +32,7 @@ import { Pack } from "./files.ts";
 import { CONTAINER_VAR, type JobRouting, jobRouting, LOCAL, skipped, TARGET_VAR } from "./routing.ts";
 import { NO_SETTINGS, readSettings } from "./settings.ts";
 import type { System } from "./system.ts";
+import { type Installed, Installer, TOOLS_VAR } from "./tools.ts";
 import { BadUpload, upload } from "./uploads.ts";
 import { type Entry, field, literal, readWorkflow, secretsIn, type WorkflowJob } from "./workflows.ts";
 
@@ -111,6 +114,8 @@ export async function steps(args: readonly string[], io: Io, sys: System): Promi
     sys,
     // The target it runs on, as whoever started it says (GitHub's dispatcher, a slot here): its settings there.
     jobRouting(settings.routing, job.key, sys.env[TARGET_VAR] || LOCAL),
+    // Never in a container of the user's machines, whatever its image's variables say.
+    sys.env[TOOLS_VAR] && sys.env[CONTAINER_VAR] === undefined ? new Installer(sys.env[TOOLS_VAR], sys) : undefined,
   );
   return say(spec, ended, io);
 }
@@ -169,6 +174,7 @@ export async function runSteps(
   io: Io,
   sys: System,
   routing: JobRouting = jobRouting(NO_SETTINGS.routing, job.key),
+  installer?: Pick<Installer, "has" | "lacks" | "install">,
 ): Promise<Ended> {
   const say = (line: string) => io.err(`towerline: ${line}\n`);
   const workspace = sys.cwd;
@@ -318,7 +324,19 @@ export async function runSteps(
           const limits = timeLeft().map((ms) => AbortSignal.timeout(Math.max(0, ms)));
           const signal = AbortSignal.any([stopping.signal, ...limits]);
           const tell = (line: string) => say(`${where}: ${line}`);
-          code = await useAction(uses, inputs, actions, workspace, tell, sys, packed, signal);
+          code = await useAction(uses, inputs, actions, {
+            workspace,
+            say: tell,
+            sys,
+            env: { ...sys.env, ...env, ...added, ...routing.env, PATH: pathOf(paths, sys) },
+            packed,
+            signal,
+            installer,
+            installed: ({ paths: more, env: its }) => {
+              paths.unshift(...more);
+              Object.assign(added, its);
+            },
+          });
         } else {
           const script = textOf(run, scope);
           const contained = sys.env[CONTAINER_VAR] !== undefined;
@@ -349,7 +367,9 @@ export async function runSteps(
             ...githubEnv(spec.github, runner, workspace, job.id),
             TOWERLINE: "1",
             [TARGET_VAR]: routing.target,
-            PATH: [...paths, sys.env.PATH ?? ""].filter(Boolean).join(":"),
+            // This runner's own: a run that a step starts installs nothing.
+            [TOOLS_VAR]: undefined,
+            PATH: pathOf(paths, sys),
           };
           code = await spawnStep(
             command,
@@ -426,6 +446,9 @@ export async function runSteps(
     rmSync(temp, { recursive: true, force: true });
   }
 }
+
+/** The `PATH` of a step: the folders the ones before it added (`GITHUB_PATH`, a tool installed), then this machine's. */
+const pathOf = (added: readonly string[], sys: System) => [...added, sys.env.PATH ?? ""].filter(Boolean).join(":");
 
 /** A step that can't run here: said by name, and the job stops as failed (125). */
 class CantRun extends Error {}
@@ -577,19 +600,30 @@ export function keyValues(content: string): Record<string, string> {
   return out;
 }
 
+/** What a `uses:` step is given. */
+interface Using {
+  workspace: string;
+  say: (line: string) => void;
+  sys: System;
+  /** The environment of the steps after it, its `PATH` too: a variable may choose a tool's version (`GOTOOLCHAIN`). */
+  env: Record<string, string | undefined>;
+  packed: () => Promise<Pack | string>;
+  signal: AbortSignal;
+  /** What installs a tool, on a machine made for this job: without it, only what is there is used. */
+  installer: Pick<Installer, "has" | "lacks" | "install"> | undefined;
+  /** Hears what a tool it installed changes for the steps after it. */
+  installed: (its: Installed) => void;
+}
+
 /**
- * A `uses:` step: skipped, its files packed, or its tool checked as installed (its version said when it isn't the one
- * asked for).
+ * A `uses:` step: skipped, its files packed, or its tool looked for as the next steps will find it. One that isn't the
+ * version asked for is installed when it can be here, else only said.
  */
 async function useAction(
   uses: string,
-  inputs: Record<string, string>,
+  given: Record<string, string>,
   actions: Readonly<Record<string, ActionUse>>,
-  workspace: string,
-  say: (line: string) => void,
-  sys: System,
-  packed: () => Promise<Pack | string>,
-  signal: AbortSignal,
+  { workspace, say, sys, env, packed, signal, installer, installed }: Using,
 ): Promise<number> {
   const why = unrunnableAction(uses);
   if (why !== undefined) throw new CantRun(why);
@@ -604,15 +638,78 @@ async function useAction(
     return 0;
   }
   if (use.kind === "keep") {
-    return upload(inputs, { cwd: workspace, home: sys.env.HOME || homedir() }, await packed(), say, signal);
+    return upload(given, { cwd: workspace, home: sys.env.HOME || homedir() }, await packed(), say, signal);
   }
-  const found = Bun.which(use.tool, sys.env.PATH === undefined ? {} : { PATH: sys.env.PATH });
-  if (found === null) throw new CantRun(`it sets up \`${use.tool}\`, which isn't installed here`);
+  /**
+   * The one that a step with this environment finds: what it says of its version (no words when it doesn't run), or
+   * nothing when there is none.
+   */
+  const look = async (its: Record<string, string | undefined>) => {
+    const found = Bun.which(use.tool, its.PATH ? { PATH: its.PATH } : {});
+    if (found === null) return undefined;
+    try {
+      const command = [found, ...(VERSION_ARGS[use.tool] ?? ["--version"])];
+      const { code, out, err } = await sys.exec(command, { env: its, signal });
+      // Java says before it which options it takes from its variables: they may have numbers.
+      return code === 0 ? `${out}\n${err}`.replace(/^(?:NOTE: )?Picked up .*$/gm, "") : "";
+    } catch {
+      // It can't start (built for another machine, its interpreter gone), or it was stopped.
+      return "";
+    }
+  };
+  const stopped = () => {
+    say("stopped: its timeout-minutes passed, or its job was stopped");
+    return 1;
+  };
+  const inputs = withRef(use, uses, given);
   const asked = askedVersion(use, inputs, workspace);
-  const { out, err } = await sys.exec([found, ...(use.versionArgs ?? ["--version"])]);
-  const installed = versionIn(`${out}\n${err}`);
-  if (asked !== undefined && installed !== undefined && !versionMatches(asked, installed)) {
-    say(`uses the installed ${use.tool} ${installed}, not ${asked} as asked`);
-  } else say(`uses the installed ${use.tool}${installed === undefined ? "" : ` ${installed}`}`);
+  const file = use.versionFile === undefined ? undefined : inputs[use.versionFile];
+  if (asked === undefined && file) {
+    const there = existsSync(join(workspace, file));
+    say(`\`${file}\` ${there ? `says no version of ${use.tool} that Towerline can read` : "isn't here"}: any will do`);
+  }
+  const said = await look(env);
+  if (signal.aborted) return stopped();
+  const version = said === undefined ? undefined : versionSaid(said);
+  // Whether it is the one asked for: nothing when it can't be told, which one that installs makes sure of.
+  const right =
+    said === undefined ? false : version === undefined ? undefined : asked === undefined || versionMatches(asked, said);
+  const lacks = right === true ? installer?.lacks(use.tool, asked, inputs, said as string) : undefined;
+  if (installer?.has(use.tool) && (right !== true || lacks !== undefined)) {
+    // Without the checksum that pnpm's may have.
+    const which =
+      (asked ?? "")
+        .trim()
+        .replace(/\+sha\d+\.\S+/g, "")
+        .replace(/\s*\n\s*/g, ", ") || "(any version)";
+    const here =
+      said === undefined
+        ? "there is none here"
+        : version === undefined
+          ? "the one here doesn't say its version"
+          : `${version} is here${lacks === undefined ? "" : `, ${lacks}`}`;
+    say(`installs ${use.tool} ${which}: ${here}`);
+    const began = Date.now();
+    let its: Installed;
+    try {
+      its = await installer.install(use.tool, asked, inputs, signal);
+    } catch (error) {
+      if (signal.aborted) return stopped();
+      say(`couldn't install ${use.tool} ${which}: ${(error as Error).message}`);
+      return 1;
+    }
+    installed(its);
+    const PATH = [...its.paths, env.PATH].filter(Boolean).join(":");
+    const now = versionSaid((await look({ ...env, ...its.env, PATH })) ?? "");
+    if (signal.aborted) return stopped();
+    say(`installed ${use.tool}${now === undefined ? "" : ` ${now}`}, in ${Math.round((Date.now() - began) / 1000)} s`);
+    return 0;
+  }
+  if (said === undefined) throw new CantRun(`it sets up \`${use.tool}\`, which isn't installed here`);
+  if (right === false) say(`uses the installed ${use.tool} ${version}, not ${asked} as asked`);
+  else {
+    const unsure = right === undefined && asked ? ` (${asked.replace(/\s*\n\s*/g, ", ")} is asked for)` : "";
+    say(`uses the installed ${use.tool}${version === undefined ? "" : ` ${version}`}${unsure}`);
+  }
   return 0;
 }

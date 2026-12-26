@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTIONS } from "../src/actions.ts";
+import { ACTIONS, type ActionUse } from "../src/actions.ts";
 import { keyValues, runSteps, type StepsSpec, shellCommand, steps } from "../src/steps.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
+import type { Installer } from "../src/tools.ts";
 import { readWorkflows, WORKFLOWS_DIR } from "../src/workflows.ts";
 import { until } from "./until.ts";
 
@@ -43,12 +44,19 @@ function spec(job: string, more: Partial<StepsSpec> = {}): StepsSpec {
   };
 }
 
-async function runJob(yaml: string, job: string, more: Partial<StepsSpec> = {}, system = sys()) {
+async function runJob(
+  yaml: string,
+  job: string,
+  more: Partial<StepsSpec> = {},
+  system = sys(),
+  installer?: Pick<Installer, "has" | "lacks" | "install">,
+  own: Readonly<Record<string, ActionUse>> = {},
+) {
   writeFileSync(join(dir, WORKFLOWS_DIR, "w.yml"), yaml);
   const found = readWorkflows(dir)[0]?.jobs.find((j) => j.id === job);
   if (found === undefined) throw new Error(`no job ${job}: ${readWorkflows(dir)[0]?.errors}`);
   const { out, io } = said();
-  const ended = await runSteps(found, spec(job, more), ACTIONS, io, system);
+  const ended = await runSteps(found, spec(job, more), { ...ACTIONS, ...own }, io, system, undefined, installer);
   return { ...ended, ...out };
 }
 
@@ -248,6 +256,246 @@ jobs:
     expect((await runJob(yaml("18"), "j", {}, system)).err).toContain(
       "uses the installed node 20.11.0, not 18 as asked",
     );
+  });
+
+  it("find a tool that an earlier step put in GITHUB_PATH, as the next steps do", async () => {
+    const [old, own] = [join(dir, "old"), join(dir, "own")];
+    for (const [bin, version] of [
+      [old, "22.1.0"],
+      [own, "24.2.0"],
+    ] as const) {
+      mkdirSync(bin);
+      // Its version is said by another program of the same folder, as pnpm's is by node.
+      writeFileSync(join(bin, "node"), "#!/bin/sh\nexec its-version\n", { mode: 0o755 });
+      writeFileSync(join(bin, "its-version"), `#!/bin/sh\necho v${version}\n`, { mode: 0o755 });
+    }
+    const system = sys({ env: { ...process.env, PATH: `${old}:${process.env.PATH}` } });
+    const setup = "      - uses: actions/setup-node@v4\n        with: { node-version: 24 }\n";
+    const yaml = `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n${setup}      - run: echo "${own}" >> "$GITHUB_PATH"\n${setup}      - run: node > version\n`;
+    const { err } = await runJob(yaml, "j", {}, system);
+    expect(err).toContain("step 1 of 4, actions/setup-node@v4: uses the installed node 22.1.0, not 24 as asked\n");
+    expect(err).toContain("step 3 of 4, actions/setup-node@v4: uses the installed node 24.2.0\n");
+    expect(readFileSync(join(dir, "version"), "utf8")).toBe("v24.2.0\n");
+  });
+
+  it("look at a tool with the variables the next steps have: one may choose its version", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "go"), '#!/bin/sh\necho "go version go${GOTOOLCHAIN:-1.25.0}"\n', { mode: 0o755 });
+    const system = sys({ env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    const setup = (more = "") => `      - uses: actions/setup-go@v7\n        with: { go-version: "1.25" }\n${more}`;
+    const yaml = `on: push\njobs:\n  j:\n    runs-on: x\n    env: { GOTOOLCHAIN: 1.24.0 }\n    steps:\n${setup()}      - run: echo GOTOOLCHAIN=1.25.3 >> "$GITHUB_ENV"\n${setup("        env: { GOTOOLCHAIN: 1.20.0 }\n")}`;
+    const { err } = await runJob(yaml, "j", {}, system);
+    expect(err).toContain("step 1 of 3, actions/setup-go@v7: uses the installed go 1.24.0, not 1.25 as asked\n");
+    expect(err).toContain("step 3 of 3, actions/setup-go@v7: uses the installed go 1.25.3\n");
+  });
+
+  it("look at what a tool says of its version alone, and only when it runs", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const program = (name: string, script: string) =>
+      writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    program(
+      "java",
+      '[ "$1" = -version ] || exit 1\necho "Picked up JAVA_TOOL_OPTIONS: $JAVA_TOOL_OPTIONS" >&2; echo "openjdk version \\"21.0.5\\"" >&2',
+    );
+    program("cargo", 'echo "error: rustup 1.28 could not choose a version of cargo to run" >&2; exit 1');
+    program("rustc", "echo rustc 1.92.0-nightly");
+    // One that can't even start.
+    writeFileSync(join(bin, "uv"), "#!/nowhere/python\n", { mode: 0o755 });
+    const yaml = `on: push
+jobs:
+  j:
+    runs-on: x
+    env: { JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 }
+    steps:
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - uses: dtolnay/rust-toolchain@1.28
+      - uses: astral-sh/setup-uv@v7
+      - uses: acme/java@v1
+      - uses: acme/rustc@v1
+`;
+    const system = sys({ env: { PATH: `${bin}:/usr/bin:/bin` } });
+    const own = { "acme/java": { kind: "tool", tool: "java" }, "acme/rustc": { kind: "tool", tool: "rustc" } } as const;
+    const { err } = await runJob(yaml, "j", {}, system, undefined, own);
+    expect(err).toContain("actions/setup-java@v5: uses the installed java 21.0.5\n");
+    expect(err).toContain("dtolnay/rust-toolchain@1.28: uses the installed cargo (1.28 is asked for)\n");
+    expect(err).toContain("astral-sh/setup-uv@v7: uses the installed uv\n");
+    // Whichever action sets it up, it is asked its version its own way.
+    expect(err).toContain("acme/java@v1: uses the installed java 21.0.5\n");
+    expect(err).toContain("acme/rustc@v1: uses the installed rustc 1.92.0-nightly\n");
+    const { its, asked } = fakeInstaller();
+    const { err: installs } = await runJob(yaml, "j", {}, system, its, own);
+    expect(asked.map(([tool]) => tool)).toEqual(["cargo", "uv"]);
+    expect(installs).toContain("installs cargo 1.28: the one here doesn't say its version\n");
+  });
+
+  it("say when the file that a step names has no version", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "node"), "#!/bin/sh\necho v22.1.0\n", { mode: 0o755 });
+    writeFileSync(join(dir, "package.json"), "{}");
+    const setup = (file: string) =>
+      `      - uses: actions/setup-node@v4\n        with: { node-version-file: ${file} }\n`;
+    const { err } = await runJob(
+      `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n${setup(".nvmrc")}${setup("package.json")}`,
+      "j",
+      {},
+      sys({ env: { PATH: `${bin}:/usr/bin:/bin` } }),
+    );
+    expect(err).toContain("step 1 of 2, actions/setup-node@v4: `.nvmrc` isn't here: any will do\n");
+    expect(err).toContain("`package.json` says no version of node that Towerline can read: any will do\n");
+    expect(err).toContain("uses the installed node 22.1.0\n");
+  });
+
+  it("stop a tool that is asked its version for longer than its step has", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "node"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+    const began = performance.now();
+    const ended = await runJob(
+      "on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: actions/setup-node@v4\n        timeout-minutes: 0.005\n",
+      "j",
+      {},
+      sys({ env: { PATH: `${bin}:/usr/bin:/bin` } }),
+    );
+    expect(ended).toMatchObject({ result: "failure", code: 1 });
+    expect(ended.err).toContain("actions/setup-node@v4: stopped: its timeout-minutes passed");
+    expect(performance.now() - began).toBeLessThan(25_000);
+  });
+
+  it("install tools where the machine's script says, and never in a container", async () => {
+    writeFileSync(
+      join(dir, WORKFLOWS_DIR, "w.yml"),
+      "on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: actions/setup-node@v4\n",
+    );
+    const file = join(dir, "spec.json");
+    writeFileSync(file, JSON.stringify(spec("j")));
+    const run = async (env: Record<string, string>) => {
+      const { out, io } = said();
+      const PATH = "/nowhere";
+      const fetched = spyOn(globalThis, "fetch").mockResolvedValue(new Response("not mise"));
+      try {
+        const code = await steps([file], io, sys({ cwd: dir, env: { PATH, ...env } }));
+        return { code, err: out.err, fetched: fetched.mock.calls.map(([url]) => String(url)) };
+      } finally {
+        fetched.mockRestore();
+      }
+    };
+    const box = await run({ TOWERLINE_TOOLS: join(dir, "tools") });
+    expect(box.err).toContain("installs node (any version): there is none here\n");
+    expect(box.err).toMatch(/couldn't install node \(any version\): mise \S+ isn't the one Towerline knows/);
+    expect(box.fetched).toEqual([expect.stringContaining("github.com/jdx/mise/releases/download/")]);
+    expect(box.code).toBe(1);
+    for (const env of [{}, { TOWERLINE_TOOLS: "" }, { TOWERLINE_TOOLS: "/tools", TOWERLINE_CONTAINER: "1" }]) {
+      const none = await run(env);
+      expect(none).toMatchObject({ code: 125, fetched: [] });
+      expect(none.err).toContain("it sets up `node`, which isn't installed here");
+    }
+  });
+
+  /** An installer that puts a tool saying the version asked for in a folder of its own, or can't. */
+  function fakeInstaller(fails?: (signal: AbortSignal) => Promise<never>) {
+    const asked: [string, string | undefined, Record<string, string>][] = [];
+    const its: Pick<Installer, "has" | "lacks" | "install"> = {
+      has: (tool) => tool !== "acme",
+      lacks: (_tool, _asked, inputs) => (inputs.targets === undefined ? undefined : "maybe without its targets"),
+      async install(tool, version, inputs, signal) {
+        asked.push([tool, version, { ...inputs }]);
+        if (fails !== undefined) return fails(signal);
+        const bin = join(dir, `${tool}-${version}`);
+        mkdirSync(bin);
+        writeFileSync(join(bin, tool), `#!/bin/sh\necho ${version}.0.0\n`, { mode: 0o755 });
+        return { paths: [bin], env: { ITS_HOME: bin } };
+      },
+    };
+    return { its, asked };
+  }
+
+  it("install, on a machine that is theirs, a tool that isn't the version asked for, and only then", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "node"), "#!/bin/sh\necho v22.1.0\n", { mode: 0o755 });
+    const system = sys({ env: { PATH: `${bin}:/usr/bin:/bin`, TOWERLINE_TOOLS: "/tools" } });
+    const { its, asked } = fakeInstaller();
+    const { err, code } = await runJob(
+      `on: push
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - if: false
+        uses: actions/setup-node@v4
+        with: { node-version: 18 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: dtolnay/rust-toolchain@1.90
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: echo "$(node) $(cargo) $ITS_HOME \${{ env.ITS_HOME }} \${TOWERLINE_TOOLS:-none}" > said
+`,
+      "j",
+      {},
+      system,
+      its,
+    );
+    expect(code).toBe(0);
+    expect(asked).toEqual([
+      ["node", "24", { "node-version": "24" }],
+      ["cargo", "1.90", { toolchain: "1.90" }],
+    ]);
+    expect(err).toContain("step 1 of 6, actions/setup-node@v4: uses the installed node 22.1.0\n");
+    expect(err).toContain("step 3 of 6, actions/setup-node@v4: installs node 24: 22.1.0 is here\n");
+    expect(err).toMatch(/step 3 of 6, actions\/setup-node@v4: installed node 24\.0\.0, in \d+ s\n/);
+    expect(err).toContain("step 4 of 6, dtolnay/rust-toolchain@1.90: installs cargo 1.90: there is none here\n");
+    expect(err).toContain("step 5 of 6, actions/setup-node@v4: uses the installed node 24.0.0\n");
+    // What only looks like it can't be told, or has more to add, is installed.
+    writeFileSync(join(bin, "cargo"), "#!/bin/sh\necho cargo 1.90.0\n", { mode: 0o755 });
+    const more = `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: actions/setup-node@v4\n        with: { node-version: lts/iron }\n      - uses: dtolnay/rust-toolchain@1.90\n      - uses: dtolnay/rust-toolchain@1.90\n        with: { targets: wasm32-unknown-unknown }\n`;
+    const other = fakeInstaller();
+    rmSync(join(dir, "cargo-1.90"), { recursive: true });
+    expect((await runJob(more.replace("lts/iron", "iron"), "j", {}, system, other.its)).code).toBe(0);
+    expect(other.asked.map(([tool, version]) => [tool, version])).toEqual([
+      ["node", "iron"],
+      ["cargo", "1.90"],
+    ]);
+    // Where nothing is installed, it is only said.
+    expect((await runJob(more, "j", {}, system)).err).toContain(
+      "uses the installed node 22.1.0 (lts/iron is asked for)\n",
+    );
+    const home = join(dir, "cargo-1.90");
+    expect(readFileSync(join(dir, "said"), "utf8")).toBe(`24.0.0 1.90.0.0 ${home} ${home} none\n`);
+  });
+
+  it("fail when a tool can't be installed, saying which and why", async () => {
+    const system = sys({ env: { PATH: "/usr/bin:/bin" } });
+    const yaml = (more = "") =>
+      `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: oven-sh/setup-bun@v2\n${more}      - run: echo > after\n`;
+    const none = fakeInstaller(() => Promise.reject(new Error("404 (Not Found)")));
+    const failed = await runJob(yaml(), "j", {}, system, none.its);
+    expect(failed).toMatchObject({ result: "failure", code: 1 });
+    expect(failed.err).toContain("couldn't install bun (any version): 404 (Not Found)\n");
+    expect(existsSync(join(dir, "after"))).toBe(false);
+    // pnpm's version is said without its checksum.
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ packageManager: "pnpm@11.2.0+sha512.abc" }));
+    const pnpm = await runJob(
+      yaml().replace("oven-sh/setup-bun@v2", "pnpm/action-setup@v4"),
+      "j",
+      {},
+      system,
+      none.its,
+    );
+    expect(pnpm.err).toContain("couldn't install pnpm 11.2.0: 404 (Not Found)\n");
+    const slow = fakeInstaller(async (signal) => {
+      await until(() => signal.aborted);
+      throw new Error("killed");
+    });
+    const late = await runJob(yaml("        timeout-minutes: 0.002\n"), "j", {}, system, slow.its);
+    expect(late).toMatchObject({ result: "failure", code: 1 });
+    expect(late.err).toContain("oven-sh/setup-bun@v2: stopped: its timeout-minutes passed");
   });
 
   it("say an if or an expression that can't be read, and skip what its if leaves out", async () => {

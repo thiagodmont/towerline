@@ -358,6 +358,9 @@ jobs:
     });
     expect(toolsOf(job, table, scope({ matrix: {} })).node).toEqual({ version: "20" });
     expect(toolsOf(job, table, scope({ matrix: {} })).bun).toEqual({ version: "1.1" });
+    // A version that is the action's own ref.
+    write("ref.yml", "on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: dtolnay/rust-toolchain@1.90\n");
+    expect(toolsOf(jobOf("ref/j"), ACTIONS, scope())).toEqual({ cargo: { toolchain: "1.90" } });
     write("none.yml", "on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: echo\n");
     expect(toolsOf(jobOf("none/j"), ACTIONS, scope())).toEqual({});
   });

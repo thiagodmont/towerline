@@ -651,23 +651,11 @@ describe("the Instabox target", () => {
     expect(bundled).toEqual([`${request.repo} ${COMMIT} job/j1`]);
     expect(asked).toEqual(["create tl-j1 j1", `push m_1 ${BOX_DIR}`, `start m_1 bash ${BOX_DIR}/job.sh`]);
     const files = (boxes.get("m_1") as { files: Record<string, string> }).files;
-    expect(Object.keys(files).sort()).toEqual([
-      "commit",
-      "job.bundle",
-      "job.sh",
-      "repo",
-      "spec.json",
-      "tools.json",
-      "version",
-    ]);
+    expect(Object.keys(files).sort()).toEqual(["commit", "job.bundle", "job.sh", "repo", "spec.json", "version"]);
     expect(files["job.sh"]).toBe(JOB_SCRIPT);
     expect(JSON.parse(files["spec.json"] as string)).toEqual({ ...steps.spec, result: `${BOX_DIR}/result.json` });
-    expect(JSON.parse(files["tools.json"] as string)).toEqual({ node: { version: "24" } });
     expect([files.version, files.commit, files.repo]).toEqual(["1.2.3", COMMIT, request.repo as string]);
-    // A job's tools when it says none.
     const other = target();
-    await other.instabox.start(job());
-    expect((other.boxes.get("m_1") as { files: Record<string, string> }).files["tools.json"]).toBe("{}");
     const { steps: ___, ...command } = job();
     await expect(other.instabox.start(command)).rejects.toThrow("isn't a workflow job");
   });
@@ -1310,7 +1298,7 @@ describe("the script a box runs", () => {
     writeFileSync(
       join(dir, "pkg", "towerline"),
       `#!/bin/bash
-echo "steps of $(jq -r .job "$2") in $(git rev-parse HEAD) on $TOWERLINE_TARGET"
+echo "steps of $(jq -r .job "$2") in $(git rev-parse HEAD) on $TOWERLINE_TARGET; its tools go to $TOWERLINE_TOOLS"
 git rev-parse --verify -q refs/remotes/origin/main >/dev/null && echo "origin/main is there"
 [ -n "\${STEPS_WAIT:-}" ] && { trap 'echo "{\\"result\\":\\"cancelled\\",\\"outputs\\":{}}" > "$(jq -r .result "$2")"; exit 143' TERM; echo "waiting to be stopped"; sleep 30 & wait; }
 end=\${STEPS_END:-}
@@ -1354,7 +1342,7 @@ echo $(( $(/bin/date +%s) + $(cat "${join(dir, "later")}" 2>/dev/null || echo 0)
     await run(work, "push", "-q", "origin", "HEAD:main");
     const commit = await run(work, "rev-parse", "HEAD");
     expect(await mirrorCommits(join(dir, "mirrors"), git).bundle(origin, commit, "job/j1", base)).toBe(true);
-    const files = { version: "1.2.3", commit, repo: origin, "tools.json": JSON.stringify({ node: { version: "99" } }) };
+    const files = { version: "1.2.3", commit, repo: origin };
     for (const [name, text] of Object.entries(files)) writeFileSync(join(base, name), text);
     writeFileSync(join(base, "spec.json"), JSON.stringify({ job: "check", result: join(base, "result.json") }));
     writeFileSync(join(base, "job.sh"), here(JOB_SCRIPT));
@@ -1377,7 +1365,7 @@ echo $(( $(/bin/date +%s) + $(cat "${join(dir, "later")}" 2>/dev/null || echo 0)
     await start().exited;
     expect(sh(here(STATUS_SCRIPT))).toBe("done");
     const said = log();
-    expect(said).toContain("towerline: node 99 asked for; the box has");
+    expect(said).toContain(`its tools go to ${join(base, "tools")}`);
     expect(said).toContain(`steps of check in ${readFileSync(join(base, "commit"), "utf8")} on instabox`);
     expect(said).toContain("origin/main is there");
     expect(said.trimEnd().split("\n").at(-1)).toBe(
