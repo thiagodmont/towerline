@@ -10,7 +10,7 @@ import {
 } from "@actions/workflow-parser";
 import type { MappingToken } from "@actions/workflow-parser/templates/tokens/mapping-token";
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
-import { ACTIONS, type ActionUse, actionName, unrunnableAction } from "./actions.ts";
+import { ACTIONS, type ActionUse, actionName, unrunnableAction, withRef } from "./actions.ts";
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
 import { systemsOf } from "./model.ts";
 import { type JobRouting, jobRouting, skipped } from "./routing.ts";
@@ -366,8 +366,12 @@ export function toolsOf(
     const inputs = read(field(step, "with"), stepEnv);
     const given =
       inputs !== undefined && inputs !== null && typeof inputs === "object" && !Array.isArray(inputs) ? inputs : {};
-    const said = (key: string | undefined) => (key === undefined || !given[key] ? undefined : text(given[key]));
-    const version = (use.version ?? []).map(said).find((v) => v !== undefined);
+    const words = Object.fromEntries(Object.entries(given).map(([key, value]) => [key, text(value)]));
+    const asked = withRef(use, uses as string, words);
+    const said = (key: string | undefined) => (key === undefined ? undefined : asked[key] || undefined);
+    // One passed along by its own name says it already.
+    const named = (use.version ?? []).filter((key) => !use.carry?.includes(key));
+    const version = named.map(said).find((v) => v !== undefined);
     const file = said(use.versionFile);
     const carried = (use.carry ?? []).flatMap((key) => {
       const value = said(key);

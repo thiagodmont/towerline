@@ -6,6 +6,13 @@ import { ownAddresses } from "./address.ts";
 import { selfCommand } from "./client.ts";
 import { type Proc, readProcs } from "./usage.ts";
 
+/** How `exec` runs a program, when not as this process runs. */
+export interface ExecOptions {
+  env?: Readonly<Record<string, string | undefined>>;
+  cwd?: string;
+  signal?: AbortSignal;
+}
+
 /** What a command needs from the machine it runs on: real by default, made up in tests. */
 export interface System {
   env: Readonly<Record<string, string | undefined>>;
@@ -14,8 +21,8 @@ export interface System {
   uid: number;
   /** How to start this program again (`selfCommand`). */
   self: readonly string[];
-  /** Runs a program to its end and says how it went. */
-  exec(command: readonly string[]): Promise<{ code: number; out: string; err: string }>;
+  /** Runs a program to its end and says how it went: with another environment or folder, until `signal` stops it. */
+  exec(command: readonly string[], options?: ExecOptions): Promise<{ code: number; out: string; err: string }>;
   /** Resolves when this process is asked to stop (SIGINT, SIGTERM). */
   stopped(): Promise<void>;
   /** The folder this process runs in. */
@@ -188,8 +195,14 @@ export function realSystem(): System {
     home: homedir(),
     uid: userInfo().uid,
     self: selfCommand(),
-    async exec(command) {
-      const proc = Bun.spawn([...command], { stdout: "pipe", stderr: "pipe" });
+    async exec(command, { env, cwd, signal } = {}) {
+      const proc = Bun.spawn([...command], {
+        stdout: "pipe",
+        stderr: "pipe",
+        ...(env && { env: { ...env } }),
+        ...(cwd !== undefined && { cwd }),
+        ...(signal && { signal }),
+      });
       const [out, err, code] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),

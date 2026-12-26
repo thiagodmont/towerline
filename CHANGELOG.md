@@ -17,6 +17,16 @@ Each release's notes are its section here; the release workflow publishes them.
 - **`towerline run` says when a job waits for one of GitHub's machines**, with its page there, and says that it runs once
   it has one. Its commit's status does too.
 - **A commit's status says `running` once the job runs on its cloud target**, not while that is still asked to start it.
+- **A job gets the tool versions it asks for on Instabox and Boat**, as on GitHub. `setup-node`, `setup-python`, `setup-go`
+  and the other setup actions Towerline knows used whatever the box had: Node 22 on an Instabox box, for a job that asks
+  for Node 24. They install the version asked for now, when the box's own isn't it, and the step says so. One that can't
+  be installed fails its step: a job that passed with the box's version may fail now. Nothing is installed on your own
+  machines, ever.
+- **A setup step finds a tool that an earlier step put in `GITHUB_PATH`**, as the steps after it do: it said that another
+  version was used, or that there was none.
+- **A setup step says when the installed version isn't in the range asked for** (`>=18`), or isn't the channel (`nightly`).
+  It reads `.tool-versions`, `pyproject.toml` and `.ruby-version` as their actions do, `packageManager` with a checksum, and
+  the version that `dtolnay/rust-toolchain@1.90` has as its ref, on GitHub's machines too.
 - **Deleting the worktree you pushed from no longer fails the jobs still to run.** A background run made each job's checkout
   from the folder it was started in, so `git worktree remove` after a merge failed the rest of its set. It needs the
   repository only now, and says so when that one is gone.

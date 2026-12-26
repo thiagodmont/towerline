@@ -82,8 +82,8 @@ A box gets your code at one commit and nothing else of yours.
 
 - **The box is made without your credentials**: `instabox create --no-vault --secrets none`. None of your Instabox vault or stored secrets go to it.
 - **The commit goes as a git bundle.** The agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's own git access, and sends the commit with its history and the remote's branches (`refs/remotes/origin/*`), as a checkout here has them. The box never fetches from your remote, so a private repository needs nothing more.
-- **Beside the bundle**, a few files: the script that runs the job, the job's recipe (`spec.json`: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs), the tools its setup steps ask for, the Towerline version, the commit's id, and the remote's address (with any password taken out, and over HTTPS the user name too; an SSH address keeps its `git@`). That is all that leaves this machine: none of its environment variables, files or credentials. The values go as files, never in a command line, since Instabox keeps a history of commands.
-- **The box downloads Towerline** at the agent's version from Towerline's GitHub releases, and checks it against the release's checksums.
+- **Beside the bundle**, a few files: the script that runs the job, the job's recipe (`spec.json`: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs), the Towerline version, the commit's id, and the remote's address (with any password taken out, and over HTTPS the user name too; an SSH address keeps its `git@`). That is all that leaves this machine: none of its environment variables, files or credentials. The values go as files, never in a command line, since Instabox keeps a history of commands.
+- **The box downloads Towerline** at the agent's version from Towerline's GitHub releases, and checks it against the release's checksums. It downloads the [tools](#tools) your setup steps ask for too.
 - **No key.** The Instabox key stays with the agent, which gives it only to the `instabox` CLI on this machine.
 
 ## How a job runs there
@@ -93,6 +93,22 @@ A box gets your code at one commit and nothing else of yours.
 3. The agent asks every 10 seconds whether it is done. When it is, the agent reads the log (`towerline logs`), brings the [files the job keeps](/docs/guides/workflow-jobs#keep-a-jobs-files) (`towerline files`, since 0.28.0) and deletes the box.
 
 Canceling the job stops the script, which says how it ended. A box that is gone, or a script that stopped without saying so, ends the job `lost`.
+
+## Tools
+
+Since 0.30.0, a setup step (`actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv`, `dtolnay/rust-toolchain`) installs the version it asks for when the box doesn't have it, as on GitHub:
+
+```text
+towerline: step 2 of 5, actions/setup-node@v7: installs node 24: 22.23.5 is here
+towerline: step 2 of 5, actions/setup-node@v7: installed node 24.24.0, in 6 s
+```
+
+- **`lts/*`, `latest`, `stable`, or no version at all** takes the box's own when it has one, and the newest otherwise.
+- **A version that can't be installed fails the step**, which says why. One with no build ready for Linux on x86-64 does too: nothing is built from its source.
+- **[mise](https://mise.jdx.dev) installs them**, at a version Towerline fixes and checks. Your project's own `mise.toml` or `.tool-versions` isn't read for it. [docs/PLAN.md › The tools of a box](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#the-tools-of-a-box-tow-72) says where each tool comes from and how it is checked.
+- **To keep the box's own**, leave the step out there: `on: { instabox: { skip: [<the step's id or name>] } }` in [towerline.yml](/docs/reference/towerline-yml).
+
+Before 0.30.0, a setup step used what the box had, and its log said when that wasn't the version asked for.
 
 ## Boxes are always cleaned up
 
@@ -108,7 +124,6 @@ Canceling the job stops the script, which says how it ended. A box that is gone,
 - **A log is 50 MB at most** (since 0.30.0). A longer one keeps its end, which says how the job ended, and its first line says so. A box that sends more all the same, or takes over 5 minutes to send it, is stopped: the job fails, and its log says why.
 - **As many boxes at once as your plan runs**: `maxMachines` in `instabox usage`, read as the target is checked. Instabox's Free plan runs one. Until the plan is known, one. A project's `max_jobs` can lower this, never raise it.
 - **A box you made by hand takes one of them.** When Instabox [has no room](/docs/targets#when-a-target-cant-take-a-job) for a job, or too many boxes started lately, the job goes to its next target, or waits until there is room (since 0.30.0; before, it failed).
-- **Tools are the box's own.** The box isn't given the versions your setup steps ask for: its log says which each step asked for and which the box has. Installing them is to come.
 - **Linux only** (Debian on x86-64). A job whose `runs-on` names macOS never goes there.
 - **Only a pushed commit runs there**: no commit, a dirty working tree, or no repository is refused. A run in the foreground needs its commit pushed already; a `--detach` run waits up to 10 minutes for it.
 

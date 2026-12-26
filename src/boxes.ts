@@ -20,6 +20,7 @@ import {
 } from "./model.ts";
 import { endOf, resultIn } from "./remote.ts";
 import { onGitHub } from "./repositories.ts";
+import { TOOLS_VAR } from "./tools.ts";
 
 /*
  * What every target that runs a job on a box of its own shares (docs/PLAN.md › Cloud targets): the box's client
@@ -257,15 +258,6 @@ git init -q job &&
   git -C job -c advice.detachedHead=false checkout -q --detach "$commit" ||
   { echo "towerline: couldn't check out its commit"; exit 1; }
 rm -f job.bundle
-# The tools its setup steps ask for are the box's own: ${provider} installs none (yet).
-jq -r 'to_entries[] | "\\(.key) \\(.value.version // .value.file // "")"' tools.json | while read -r tool asked; do
-  case "$tool" in
-    go) have=$(go version 2>/dev/null) ;;
-    java) have=$(java -version 2>&1 | head -n 1) ;;
-    *) have=$("$tool" --version 2>/dev/null | head -n 1) ;;
-  esac
-  echo "towerline: $tool \${asked:-(any)} asked for; the box has \${have:-none}"
-done
 case "$(uname -m)" in
   x86_64) arch=x64 ;;
   aarch64 | arm64) arch=arm64 ;;
@@ -280,7 +272,8 @@ curl -fsSL --retry 3 -o "$archive" "$url/$archive" &&
   { echo "towerline: couldn't install Towerline $version"; exit 1; }
 [ -f cancel ] && { echo "towerline: canceled before its steps"; exit 143; }
 cd job
-TOWERLINE_TARGET=${target} "$base/bin/towerline" steps "$base/spec.json"
+# The box is this job's alone: its setup steps install there the versions they ask for (src/tools.ts).
+TOWERLINE_TARGET=${target} ${TOOLS_VAR}="$base/tools" "$base/bin/towerline" steps "$base/spec.json"
 code=$?
 # Their exit code only when they ran (wrote how they ended): otherwise the line says null.
 [ -f "$base/result.json" ] && echo "$code" > "$base/exit"
@@ -555,7 +548,6 @@ export class BoxTarget implements Target {
       const files: Record<string, string> = {
         "job.sh": jobScript(this.#dir, this.name, this.#provider),
         "spec.json": JSON.stringify(spec),
-        "tools.json": JSON.stringify(steps.tools ?? {}),
         version: this.#version,
         commit: job.commit as string,
         repo: job.repo as string,

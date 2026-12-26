@@ -74,9 +74,13 @@ export async function linuxProgram(
   copy(kept);
 }
 
-/** What an address answers with. */
-export async function get(url: string, signal: AbortSignal): Promise<Uint8Array> {
+/** What an address answers with: `what`, as its error says it. */
+export async function get(
+  url: string,
+  signal: AbortSignal,
+  what = "Towerline's program for Linux",
+): Promise<Uint8Array> {
   const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`couldn't download Towerline's program for Linux: ${url} answered ${res.status}`);
+  if (!res.ok) throw new Error(`couldn't download ${what}: ${url} answered ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }

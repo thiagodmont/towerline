@@ -20,6 +20,8 @@ export type ActionUse =
       versionArgs?: string[];
       /** Other inputs a target that installs it needs, passed along by their names (setup-java's `distribution`). */
       carry?: string[];
+      /** The input the action's own ref is, when it says a version (`dtolnay/rust-toolchain@1.90`). */
+      ref?: string;
     };
 
 const SKIP_CHECKOUT = "the job runs in this folder, at this commit";
@@ -62,13 +64,30 @@ export const ACTIONS: Readonly<Record<string, ActionUse>> = {
   "denoland/setup-deno": { kind: "tool", tool: "deno", version: ["deno-version"] },
   "ruby/setup-ruby": { kind: "tool", tool: "ruby", version: ["ruby-version"] },
   "astral-sh/setup-uv": { kind: "tool", tool: "uv", version: ["version"] },
-  "dtolnay/rust-toolchain": { kind: "tool", tool: "cargo", carry: ["toolchain"] },
-  "actions-rust-lang/setup-rust-toolchain": { kind: "tool", tool: "cargo", carry: ["toolchain"] },
+  "dtolnay/rust-toolchain": {
+    kind: "tool",
+    tool: "cargo",
+    version: ["toolchain"],
+    carry: ["toolchain"],
+    ref: "toolchain",
+  },
+  "actions-rust-lang/setup-rust-toolchain": {
+    kind: "tool",
+    tool: "cargo",
+    version: ["toolchain"],
+    carry: ["toolchain"],
+  },
 };
 
 /** An action's name in the table: `owner/repo[/path]`, lower case, without its ref. */
 export function actionName(uses: string): string {
   return uses.replace(/@.*$/, "").toLowerCase();
+}
+
+/** A step's inputs, with the one its action's ref is (`ActionUse.ref`): none for `master` or a commit's id. */
+export function withRef(use: ActionUse, uses: string, inputs: Record<string, string>): Record<string, string> {
+  const ref = /@(stable|beta|nightly(?:-[\d-]+)?|\d+(?:\.\d+)+)$/.exec(uses)?.[1];
+  return use.kind !== "tool" || use.ref === undefined || ref === undefined ? inputs : { [use.ref]: ref, ...inputs };
 }
 
 /** Why a step's `uses` can't run anywhere here, whatever the table: a Docker action, or one in the repository. */
@@ -102,22 +121,61 @@ export function versionIn(said: string): string | undefined {
 }
 
 /**
- * Whether the version installed is the one asked for: its numbers start with those asked (`20` is `20.11.0`). One
- * asked for without numbers (`lts/*`, `latest`, `stable`) or as a range (`>=18`) is anything. Java's `1.8.0` is `8`.
+ * A version asked for, as each kind of it: its numbers (`20`, `3.4.1`), a range of them (`>=18`), `any` for a word that
+ * names none in particular (`lts/*`, `latest`, `stable`), or another word: a channel (`nightly`), or one build (`1.4.0-rc.1`).
  */
-export function versionMatches(asked: string, installed: string): boolean {
-  const wanted = asked.trim().replace(/^v/, "");
-  if (!/^\d+(\.\d+)*(\.x)?$/.test(wanted)) return true;
-  const parts = wanted.replace(/\.x$/, "").split(".");
+export type Wanted = { kind: "numbers" | "range" | "word"; text: string } | { kind: "any" };
+
+export function wantedVersion(asked: string): Wanted {
+  // As the files that say it write it (`v20.1.0`, `ruby-3.4.1`), and pnpm's with its checksum (`11.2.0+sha512.…`).
+  const text = asked
+    .trim()
+    .replace(/^(?:v|go|ruby-)(?=\d)/, "")
+    .replace(/^(\d[\w.-]*)\+\S+$/, "$1")
+    .replace(/^(\d+(?:\.\d+)*)(?:\.[xX*])+$/, "$1");
+  if (/^(?:|latest|current|node|stable|default|[xX*]|lts|lts\/(?:\*|-\d+))$/.test(text)) return { kind: "any" };
+  if (/^\d+(?:\.\d+)*$/.test(text)) return { kind: "numbers", text };
+  return { kind: /[<>=~^|\s]|\.[xX*]/.test(text) ? "range" : "word", text };
+}
+
+/** Whether a range has a version, by its numbers alone (`1.21` is `1.21.0`). */
+export function inRange(range: string, version: string): boolean {
+  const [major = "0", minor = "0", patch = "0"] = version.split(".");
+  try {
+    return Bun.semver.satisfies(`${major}.${minor}.${patch}`, range);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether what a program says of its version is the one asked for (`wantedVersion`): its numbers start with those asked
+ * (`20` is `20.11.0`), are in the range asked for, or it names the word. Java's `1.8.0` is `8`.
+ */
+export function versionMatches(asked: string, said: string): boolean {
+  const wanted = wantedVersion(asked);
+  if (wanted.kind === "any") return true;
+  const installed = versionIn(said) ?? "";
+  if (wanted.kind === "word") return said.includes(wanted.text);
+  if (wanted.kind === "range") return inRange(wanted.text, installed);
+  const parts = wanted.text.split(".");
   // Java before 9 says `1.8.0_292` for 8: a `1.` asked for as a later major is left out.
   const legacy = Number(parts[0]) > 1 && /^1\.\d/.test(installed);
   const have = (legacy ? installed.slice(2) : installed).split(".");
   return parts.every((part, i) => part === have[i]);
 }
 
+/** The names a tool goes by in a `.tool-versions` file, when it isn't its program's. */
+const TOOL_VERSIONS: Readonly<Record<string, string>> = {
+  node: "(?:nodejs|node)",
+  python3: "python",
+  go: "(?:golang|go)",
+};
+
 /**
- * The version a file says for `tool`: `package.json`'s `volta`, `engines` or `packageManager`, `go.mod`'s `go`, else
- * the file's first line. Nothing when there is none.
+ * The version a file says for `tool`: `package.json`'s `packageManager`, `volta` or `engines`, `go.mod`'s `go`,
+ * `pyproject.toml`'s `requires-python`, its line of `.tool-versions`, else the file's first line. Nothing when there is
+ * none.
  */
 export function versionFromFile(path: string, tool: string): string | undefined {
   if (!existsSync(path)) return undefined;
@@ -132,12 +190,18 @@ export function versionFromFile(path: string, tool: string): string | undefined 
       const manager = pkg.packageManager?.startsWith(`${tool}@`)
         ? pkg.packageManager.slice(tool.length + 1)
         : undefined;
-      return pkg.volta?.[tool] ?? pkg.engines?.[tool] ?? manager;
+      // The one version it names, before what works.
+      return manager ?? pkg.volta?.[tool] ?? pkg.engines?.[tool];
     } catch {
       return undefined;
     }
   }
-  if (basename(path) === "go.mod") return /^go\s+(\S+)/m.exec(content)?.[1];
+  const name = basename(path);
+  if (name === "go.mod" || name === "go.work") return /^go\s+(\S+)/m.exec(content)?.[1];
+  if (name === ".tool-versions") {
+    return new RegExp(`^${TOOL_VERSIONS[tool] ?? tool}\\s+(\\S+)`, "m").exec(content)?.[1];
+  }
+  if (name.endsWith(".toml")) return /^requires-python\s*=\s*["']([^"']+)["']/m.exec(content)?.[1];
   return content
     .split("\n")
     .map((line) => line.trim())
@@ -153,7 +217,8 @@ export function askedVersion(
   for (const key of use.version ?? []) if (inputs[key]) return inputs[key];
   const file = use.versionFile === undefined ? undefined : inputs[use.versionFile];
   if (file) return versionFromFile(join(workspace, file), use.tool);
-  // pnpm/action-setup reads `packageManager` when no version is given.
+  // Read when no version is given: `packageManager` by pnpm/action-setup, `.ruby-version` by setup-ruby.
   if (use.tool === "pnpm") return versionFromFile(join(workspace, "package.json"), "pnpm");
+  if (use.tool === "ruby") return versionFromFile(join(workspace, ".ruby-version"), "ruby");
   return undefined;
 }

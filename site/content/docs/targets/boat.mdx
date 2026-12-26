@@ -77,9 +77,9 @@ The target is ready when `boat limits` answers and doesn't say that your account
 
 - **The box is made without your stored secrets and snapshots**: `boat new --no-env --no-snapshots`. No repository, credential or environment of your Boat account goes to it, and stopping it erases it.
 - **The commit goes as a git bundle**, from the agent's mirror of the repository (`mirrors/` in Towerline's folder, fetched with this machine's git access), with its history and the remote's branches. The box never fetches from your remote, so a private repository needs nothing more.
-- **Beside the bundle**: the script that runs the job, the job's recipe (`spec.json`: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs), the tools its setup steps ask for, the Towerline version, the commit's id, and the remote's address (with any password taken out, and over HTTPS the user name too; an SSH address keeps its `git@`). That is all that leaves this machine: none of its environment variables, files or credentials.
+- **Beside the bundle**: the script that runs the job, the job's recipe (`spec.json`: the workflow and job, its matrix entry, its contexts, and the outputs of the jobs it needs), the Towerline version, the commit's id, and the remote's address (with any password taken out, and over HTTPS the user name too; an SSH address keeps its `git@`). That is all that leaves this machine: none of its environment variables, files or credentials.
 - **Files go through Boat's API** (`boat files put`), not `boat push`, which uses SSH with a key it makes on this machine.
-- **The box downloads Towerline** at the agent's version from Towerline's GitHub releases, and checks it against the release's checksums.
+- **The box downloads Towerline** at the agent's version from Towerline's GitHub releases, and checks it against the release's checksums. It downloads the [tools](#tools) your setup steps ask for too.
 - **No key.** The Boat key stays with the agent, which gives it only to the `boat` CLI on this machine.
 
 ## A box lives only while it is kept
@@ -100,13 +100,28 @@ The agent that serves deletes every other one of these homes: those of agents go
 
 Without a key, the agent uses your own `boat login`.
 
+## Tools
+
+Since 0.30.0, a setup step (`actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv`, `dtolnay/rust-toolchain`) installs the version it asks for when the box doesn't have it, as on GitHub:
+
+```text
+towerline: step 2 of 5, actions/setup-node@v7: installs node 24: 22.23.5 is here
+towerline: step 2 of 5, actions/setup-node@v7: installed node 24.24.0, in 6 s
+```
+
+- **`lts/*`, `latest`, `stable`, or no version at all** takes the box's own when it has one, and the newest otherwise.
+- **A version that can't be installed fails the step**, which says why. One with no build ready for Linux on x86-64 does too: nothing is built from its source.
+- **[mise](https://mise.jdx.dev) installs them**, at a version Towerline fixes and checks. Your project's own `mise.toml` or `.tool-versions` isn't read for it. [docs/PLAN.md › The tools of a box](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#the-tools-of-a-box-tow-72) says where each tool comes from and how it is checked.
+- **To keep the box's own**, leave the step out there: `on: { boat: { skip: [<the step's id or name>] } }` in [towerline.yml](/docs/reference/towerline-yml).
+
+Before 0.30.0, a setup step used what the box had, and its log said when that wasn't the version asked for.
+
 ## Limits
 
 - **A run lasts at most 120 minutes**, stopped by the script's watchdog, and it fails.
 - **A log is 50 MB at most** (since 0.30.0). A longer one keeps its end, which says how the job ended, and its first line says so. A box that sends more all the same, or takes over 5 minutes to send it, is stopped: the job fails, and its log says why.
 - **As many boxes at once as your plan runs**: `currentLimits.activeSandboxes` in `boat limits`, read as the target is checked. The trial runs two. A project's `max_jobs` can lower this, never raise it.
 - **Boat limits how many boxes start a minute, an hour and a day.** A job past one goes to its next target, or [waits until there is room](/docs/targets#when-a-target-cant-take-a-job) (since 0.30.0; before, it failed).
-- **Tools are the box's own.** The box isn't given the versions your setup steps ask for: its log says which each step asked for and which the box has.
 - **Linux only** (Ubuntu on x86-64). A job whose `runs-on` names macOS never goes there.
 - **Only a pushed commit runs there**, as on Instabox: a run in the foreground needs its commit pushed already; a `--detach` run waits up to 10 minutes for it.
 
