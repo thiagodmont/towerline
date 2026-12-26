@@ -759,7 +759,7 @@ jobs:
     expect(out.split("\n").map((line) => line.replace(/ +/g, " "))).toEqual([
       `w/there runs elsewhere · on local, boat · not here (${both})`,
       `w/here runs here · on local, boat · not on \`boat\` (${both})`,
-      `w/none can't run here: the action \`acme/deploy@v1\` · on local, boat`,
+      `w/none can't run here: the action \`acme/deploy@v1\` · on local, boat · nor on \`boat\` (${key})`,
       `w/same can't run here: ${key} · on local, boat`,
       `w/only can't run here: it can't run on \`boat\` (${both}) · on boat`,
       "",
@@ -805,6 +805,15 @@ jobs:
     // In the slot of another job it runs here, wherever it may go: refused.
     const nested = await run("--name", "outer", "--", ...sys.self, "run", "--job", "w/there");
     expect(nested.code).toBe(125);
+    // Not in that of one that ended.
+    const leftover = towerline({ ...sys, env: { ...sys.env, TOWERLINE_JOB: "gone" } }, "run", "--job", "w/there");
+    await until(() => boat.started.length === 2);
+    boat.end(boat.started[1]?.id as string, {
+      state: "passed",
+      exitCode: 0,
+      result: { result: "success", outputs: {} },
+    });
+    expect((await leftover).code).toBe(0);
     // A target there isn't is a typo, not one that can't run it.
     settings("jobs:\n  w/here: { targets: [local, baot], on: { local: { skip: [sign, act] } } }\n");
     expect((await run("--job", "w/here")).err).toContain("w/here: no target is called `baot`");

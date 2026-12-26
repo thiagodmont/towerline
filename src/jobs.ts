@@ -1777,6 +1777,14 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
     if (open.length === 0) {
       // None of them can run it: this machine's own reasons are its blockers already.
       if (job.blockers.length === 0) job.blockers.push(`it can't run ${barredSaid(barred)}`);
+      else {
+        // A target there is that has reasons of its own.
+        const own = Object.entries(barred).filter(
+          ([name, reasons]) =>
+            known.some((k) => k.name === name) && reasons.join("; ") !== (barred[LOCAL] ?? []).join("; "),
+        );
+        if (own.length > 0) job.notes.push(`nor ${barredSaid(Object.fromEntries(own))}`);
+      }
       continue;
     }
     const able =

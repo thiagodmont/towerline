@@ -317,7 +317,9 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
       given.err("towerline run: `--reuse` is for a run of a commit: give it `--detach` too\n");
       return 2;
     }
-    return projectJob(options) ? runJobs(options, given, sys, dir) : runHere(options, given, sys, dir);
+    return projectJob(options)
+      ? runJobs(options, given, await inSlot(sys, dir), dir)
+      : runHere(options, given, sys, dir);
   }
   // Where it is from, while that is there: its jobs may run once it is gone.
   const named = typeof options === "string" ? undefined : options.project;
@@ -1415,6 +1417,12 @@ async function jobState(dir: string, id: string): Promise<Job | "ended" | "unkno
   } catch {
     return "unknown";
   }
+}
+
+/** `sys` without a leftover TOWERLINE_JOB: what it runs isn't in the slot of a job that ended. */
+async function inSlot(sys: System, dir: string): Promise<System> {
+  const { TOWERLINE_JOB: job, ...env } = sys.env;
+  return job && (await jobState(dir, job)) === "ended" ? { ...sys, env } : sys;
 }
 
 /** The version of the agent that answers, in words: "an older one" when it doesn't say. */
