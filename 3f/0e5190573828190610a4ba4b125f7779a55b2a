@@ -1,0 +1,14 @@
+site/content/docs/targets/github.mdx
+  h_5539fd3470b479 125-134,137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3f0e5190573828190610a4ba4b125f7779a55b2a",
+  "prompts": {},
+  "humans": {
+    "h_5539fd3470b479": {
+      "author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
