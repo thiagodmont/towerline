@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.31.0
+
+Celesto as a cloud for your jobs, a failed job run again by a click, and the jobs to come in the menu bar and the dashboard.
 
 - **A failed job runs again with a click**: Run again, in its menu in the menu bar and on its page of the dashboard, does what
   `towerline rerun` does. The page then says how the new run goes.
