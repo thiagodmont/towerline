@@ -2,6 +2,14 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **Ctrl-C, or a stop signal, no longer ends `towerline run` before its command when it comes just as the command
+  starts.** On a busy machine the run could end at once with exit code 130, with its command still running and no longer
+  in the queue. It waits for the command now, as at any other time.
+- **A run no longer fails because the agent takes more than 5 seconds to start.** An agent just started has 15 seconds to
+  answer now, which a very busy machine may need. Ctrl-C ends that wait at once.
+
 ## 0.29.0
 
 macOS's question about your Documents folder no longer stops the queue, and comes once instead of after every upgrade.

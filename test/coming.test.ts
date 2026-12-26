@@ -96,11 +96,17 @@ describe("a run telling the agent of them", () => {
 
   it("loses a change said while no agent runs, and says the next to the one there then", async () => {
     agent = startAgent({ dir: home });
-    const telling = new Telling(paths(home).socket, async () => ({ project: "web" }));
+    let tries = 0;
+    const telling = new Telling(paths(home).socket, async () => {
+      tries++;
+      return { project: "web" };
+    });
     telling.say([job("b"), job("c")]);
     await keeps([["b", "c"]]);
     await agent.stop();
     telling.say([job("c")]);
+    // Tried while none is there.
+    await until(() => tries === 2);
     await Bun.sleep(20);
     agent = startAgent({ dir: home });
     expect(await kept()).toEqual([]);
@@ -112,9 +118,8 @@ describe("a run telling the agent of them", () => {
 
   it("does nothing without an agent, nor with one from before it", async () => {
     let asked = 0;
-    const alone = new Telling(paths(home).socket, async () => ({ project: "web" }));
+    const alone = new Telling(join(home, "none.sock"), async () => ({ project: "web" }));
     alone.say([job("b")]);
-    await Bun.sleep(10);
     const old = Bun.serve({
       unix: paths(home).socket,
       fetch: () => {
