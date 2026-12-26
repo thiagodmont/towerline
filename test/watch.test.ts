@@ -647,6 +647,7 @@ describe("the agent", () => {
     // Without the provider's key the agent started with.
     expect(readFileSync(join(paths(home).checkouts, ranIn[0] as string, "1", "checked"), "utf8")).toBe("checked\n");
     expect(repositories(paths(home).checkouts)).toContainEqual({ project: "web", root: realpathSync(root) });
-    expect(readFileSync(paths(home).watched, "utf8")).toContain(merged);
+    // Kept once the run that queued its jobs is over, which may be after they are.
+    await until(() => readSeen(paths(home).watched)[`${root}\nmain`] === merged);
   });
 });
