@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_4bc306d3b0ad37::t_1ac7afcf443fa1 33-35
+docs/PLAN.md
+  s_4bc306d3b0ad37::t_596ce9587358fc 1468-1470
+src/checkout.ts
+  s_5c6aa038539c88::t_c210b6200ebf9e 13-14,247-265
+src/rerun.ts
+  s_4bc306d3b0ad37::t_6e418111e154da 4,98-99
+src/run.ts
+  s_4bc306d3b0ad37::t_169d70a4aa3502 17,1518
+src/watch.ts
+  s_4bc306d3b0ad37::t_994c4df5b0d59d 2,129
+test/instabox.test.ts
+  s_4bc306d3b0ad37::t_c3f8cee060165f 8,36-37,277-304
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dd257a1c5f8bc70d0e00f1a8aab2c699d8c33900",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    },
+    "s_5c6aa038539c88": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e4e68f3b-3cf9-4f53-b5b1-44b988411ab3",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
