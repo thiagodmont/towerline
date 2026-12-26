@@ -1,0 +1,29 @@
+CHANGELOG.md
+  s_4bc306d3b0ad37::t_de5bf9b521d756 84-87
+docs/plan/routing.md
+  s_4bc306d3b0ad37::t_d8be13f6600ee8 57-61
+site/content/docs/targets/index.mdx
+  s_4bc306d3b0ad37::t_2eb41f5b221c67 48-53
+src/jobs.ts
+  s_4bc306d3b0ad37::t_0d77c23e50dbae 75,136-139,266-268,277,282-330,425-426,458,461,600-604,851,855,866,971,977,1312-1319,1439,1728-1738,1767-1773,1775-1777,1787-1790,1891-1898,1910-1914
+src/workflows.ts
+  s_4bc306d3b0ad37::t_398d677d23f72c 267-273
+test/jobs.test.ts
+  s_4bc306d3b0ad37::t_b8f85ded6f0a7c 11,741-814
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c4eb48bfdc840fdb036181b7c00fcf970222296e",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
