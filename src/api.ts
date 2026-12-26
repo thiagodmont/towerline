@@ -214,6 +214,7 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.steps !== undefined && !isSteps(b.steps)) {
     return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
   }
+  if (b.pushedBy !== undefined && !isText(b.pushedBy)) return "`pushedBy` is a machine's id";
   if (b.again !== undefined && !isAgain(b.again)) {
     return "`again` is `{job, entry?}` or `{folder}`, with `on`, `container`, `weight` and `locks` when they were given: strings, a whole number, and a list of strings";
   }
@@ -243,6 +244,7 @@ export function parseRequest(body: unknown): JobRequest | string {
       : { locksOn: locksByTarget(b.locksOn) }),
     ...(b.maxJobs === undefined || Object.keys(b.maxJobs).length === 0 ? {} : { maxJobs: { ...b.maxJobs } }),
     ...(b.steps === undefined ? {} : { steps: b.steps }),
+    ...(b.pushedBy === undefined ? {} : { pushedBy: b.pushedBy }),
     ...(b.again === undefined ? {} : { again: b.again }),
   };
 }

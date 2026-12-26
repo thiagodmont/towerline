@@ -29,6 +29,8 @@ export interface RouterFile {
   /** The router's certificate (PEM): the only one trusted. */
   cert: string;
   key: string;
+  /** Whether the router runs what this machine pushes, as it said last: known while it is away too. */
+  mayPush?: boolean;
   /** What the router said of itself as this machine joined it; nothing when Towerline 0.18.0 did. */
   router?: { name: string; version: string };
 }
@@ -193,6 +195,19 @@ export async function pushTo(router: RouterFile, push: Push, signal: AbortSignal
   if (res.status === 202) return;
   const { error } = await saidIn(res);
   throw new Error(printable(String(error ?? `it answered ${res.status}`).slice(0, 200)));
+}
+
+/** How long the router has to say how the jobs pushed from here go: a list waits for it. */
+export const PUSHED_WAIT_MS = 2_000;
+
+/** Asks the router about the jobs pushed from here (`PushedJobs`). Throws, saying why, when it can't be asked. */
+export async function askPushed(router: RouterFile, path: string, body: unknown, ms: number): Promise<Response> {
+  const signal = AbortSignal.timeout(ms);
+  const res = await ask(router, `/pushed${path}`, body, signal, bearer(router)).catch((error: Error) => {
+    throw new Error(signal.aborted ? "it doesn't answer" : reason(error));
+  });
+  if (res.status === 401) throw new Error("it doesn't know this machine any more (removed there?): join it again");
+  return res;
 }
 
 /**
@@ -432,7 +447,9 @@ export class Link {
         this.#say(`the router calls this machine ${its} now`);
         this.#router.name = its;
       }
-      if (this.#told(told) || renamed) this.#kept?.(this.#router);
+      const allowed = this.#router.mayPush !== (mayPush === true);
+      this.#router.mayPush = mayPush === true;
+      if (this.#told(told) || renamed || allowed) this.#kept?.(this.#router);
       if (job !== undefined) this.#work.take(job);
       return undefined;
     } catch (error) {

@@ -2,9 +2,11 @@ import { type ByName, NONCE } from "./byname.ts";
 import { type Certificate, TLS_1_3 } from "./certificate.ts";
 import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
 import { type About, type Machines, parseAbout } from "./machines.ts";
+import type { PushedJobs, Pusher } from "./pushed.ts";
 import { type Push, parsePush } from "./pushes.ts";
 import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
+import { MoveRefused } from "./store.ts";
 import { JOIN_MS, type Strangers, smallBody, sourceOf } from "./strangers.ts";
 
 /*
@@ -24,6 +26,9 @@ const MOST_BYTES = 4 * 1024 * 1024;
 
 /** What a runner asks of a job it was given. */
 const JOB = new RegExp(`^${RUNNER_API}/jobs/([A-Za-z0-9-]{1,64})/(report|bundle)$`);
+
+/** What a machine that may push asks of what it pushed: all of it, a job by its id or the start of it, its log, or its end. */
+const PUSHED = new RegExp(`^${RUNNER_API}/pushed(?:/([A-Za-z0-9-]{1,64})(?:/(log|cancel))?)?$`);
 
 /** What a machine with no code asks: to join by the router's name, then how that is. */
 const ASK = new RegExp(`^${RUNNER_API}/ask(?:/([0-9a-f]{32}))?$`);
@@ -47,9 +52,10 @@ export function serveRunners(options: {
   machines: Machines;
   /** The jobs it gives them. */
   work: RunnersWork;
-  /** Takes a push of a machine that may: whether it did. */
-  push: (name: string, push: Push) => boolean;
-  /** The router itself. */
+  /** Takes a push of a machine that may, by its id (`Pusher`): whether it did. */
+  push: (name: string, by: string, push: Push) => boolean;
+  /** What a machine may ask of the jobs it pushed. */
+  pushed: PushedJobs;
   /** This router's name now: no machine that joins gets it. */
   own: () => string;
   /** What this router says of itself to a machine: of its jobs, only those that one may run. */
@@ -74,6 +80,7 @@ export function serveRunners(options: {
     machines,
     work,
     push,
+    pushed,
     router,
     say,
     strangers,
@@ -145,6 +152,36 @@ export function serveRunners(options: {
     );
     return state === undefined ? no(410, over) : says(200, { state });
   };
+  /** What a machine asks of what it pushed. A job that isn't its own is one there isn't, as far as it is told. */
+  const ofPushed = async (
+    name: string,
+    who: Pusher,
+    ref: string | undefined,
+    what: string | undefined,
+    { from = 0 }: Record<string, unknown>,
+  ): Promise<Response> => {
+    if (ref === undefined) return says(200, pushed.list(who));
+    const none = () => says(404, { error: "no such job" });
+    if (what === "log") {
+      if (!Number.isSafeInteger(from) || (from as number) < 0) return says(400, { error: "`from` is a byte, from 0" });
+      return pushed.log(who, ref, from as number) ?? none();
+    }
+    if (what === "cancel") {
+      try {
+        const job = await pushed.cancel(who, ref);
+        if (job === undefined) return none();
+        say(`${name} canceled ${printable(`${job.project} ${job.name}`)} (${job.id}), which it pushed`);
+        return says(200, { job });
+      } catch (error) {
+        // It ended already.
+        if (error instanceof MoveRefused) return says(409, { error: error.message });
+        throw error;
+      }
+    }
+    const job = pushed.find(who, ref);
+    if (job === "several") return says(409, { error: "several jobs' ids start so" });
+    return job === "none" ? none() : says(200, { job });
+  };
   const server = Bun.serve({
     hostname,
     port,
@@ -156,9 +193,11 @@ export function serveRunners(options: {
       const { pathname } = new URL(req.url);
       const [join, next, pushes] = ["join", "next", "push"].map((path) => pathname === `${RUNNER_API}/${path}`);
       const [, id, what] = JOB.exec(pathname) ?? [];
+      const its = PUSHED.exec(pathname);
       // While it waits for none, there is no such path.
       const byNameAsk = byName.waiting ? ASK.exec(pathname) : null;
-      if (!join && !next && !pushes && id === undefined && byNameAsk === null) return refused(404, "no such path");
+      if (!join && !next && !pushes && its === null && id === undefined && byNameAsk === null)
+        return refused(404, "no such path");
       if (req.method !== "POST") return refused(405, "use POST");
       const address = server.requestIP(req)?.address ?? "an unknown address";
       if (join) return joining(req, address);
@@ -174,7 +213,7 @@ export function serveRunners(options: {
         return refused(401, "no machine has this key");
       }
       // One that may not push is told of no such path.
-      if (pushes && !machines.mayPush(name)) return says(404, { error: "no such path" });
+      if ((pushes || its !== null) && !machines.mayPush(name)) return says(404, { error: "no such path" });
       // A job that isn't this machine's is one there isn't, as far as it is told.
       if (what === "bundle") {
         const file = work.bundle(name, id as string);
@@ -194,13 +233,17 @@ export function serveRunners(options: {
         if (typeof report === "string") return says(400, { error: report });
         return says(200, work.report(name, id as string, report));
       }
+      // What it may do now, as its body came: nothing, for one that joined again without it.
+      const pusher = pushes || its !== null ? machines.pusher(name) : undefined;
+      if ((pushes || its !== null) && pusher === undefined) return says(404, { error: "no such path" });
+      if (its !== null) return ofPushed(name, pusher as Pusher, its[1], its[2], body);
       if (pushes) {
         const asked = parsePush(body);
         if (typeof asked === "string") return says(400, { error: asked });
         if (!machines.mayRun(name, asked.repo)) {
           return says(403, { error: "it runs only some projects for this machine, and not this one" });
         }
-        return push(name, asked) ? says(202, {}) : says(503, { error: "its agent is stopping" });
+        return push(name, (pusher as Pusher).by, asked) ? says(202, {}) : says(503, { error: "its agent is stopping" });
       }
       const about = parseAbout(body.about);
       if (typeof about === "string") return says(400, { error: about });

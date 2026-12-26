@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job } from "../src/model.ts";
+import type { PushedThere } from "../src/network.ts";
+import type { PushedJob } from "../src/pushed.ts";
 import { lsText, lsView, statusText, statusView } from "../src/views.ts";
 import { cloudInfo, coming, info, jobs, lsAt, lsExtra, passed, running } from "./fixtures/jobs.ts";
 
@@ -24,6 +26,53 @@ describe("ls", () => {
     expect(lsView(undefined, jobs, lsExtra, lsAt).targets[0]?.queued[0]?.startsAt).toBeNull();
     // A recent job that never ended isn't one.
     expect(lsView(info, [], { recent: [{ ...running }] }, lsAt).recent).toEqual([]);
+  });
+
+  it("shows what was pushed from here apart, and what ended there for an hour", () => {
+    const one: PushedJob = {
+      ...{ id: "j1", project: "web", name: "ci/check", commit: "a".repeat(40), branch: "main", repo: null, pr: null },
+      ...{ weight: 1, targets: ["local"], state: "running", target: "local", machine: null },
+      ...{ createdAt: lsAt - 60_000, startedAt: lsAt - 41_000, endedAt: null, exitCode: null, why: null },
+      ...{ replacedBy: null, log: true, usualMs: 100_000 },
+    };
+    const ended = (id: string, ago: number): PushedJob => ({ ...one, id, state: "failed", endedAt: lsAt - ago });
+    const view = (pushed: PushedThere) => lsView(info, [], { ...lsExtra, pushed }, lsAt);
+    const list = {
+      waiting: [],
+      jobs: [
+        one,
+        { ...one, id: "j2", target: "machine", machine: "phone", usualMs: null },
+        { ...one, id: "j3", target: null, state: "queued" as const, startedAt: null, branch: null },
+        ended("j4", 59 * 60_000),
+        ended("j5", 61 * 60_000),
+      ],
+      toCome: [{ project: "web", name: "ci/e2e", commit: null, after: ["ci/check", "ci/lint"] }],
+    };
+    const own = lsText(lsView(info, [], lsExtra, lsAt), lsAt);
+    const text = lsText(view({ router: "mac", ...list }), lsAt);
+    expect(text).toStartWith(own);
+    expect(text.slice(own.length)).toBe(
+      [
+        "pushed from here, on the router mac",
+        "  running  web › ci/check  j1  for 41 s on mac, about 59 s left  main",
+        "  running  web › ci/check  j2  for 41 s on phone  main",
+        "  waiting  web › ci/check  j3  for 1 min 0 s",
+        "  failed  web › ci/check  j4  59 min 0 s ago on mac  main",
+        "  to come  web › ci/e2e    after ci/check, ci/lint",
+        "",
+      ].join("\n"),
+    );
+    // Its slots and counts are this machine's own.
+    expect(view({ router: "mac", ...list })).toMatchObject({ running: 0, queued: 0, pushed: { why: null, ...list } });
+    // Nothing there is nothing to say, and why it isn't known is.
+    expect(lsText(view({ router: "mac", waiting: [], jobs: [ended("j5", 61 * 60_000)], toCome: [] }), lsAt)).toBe(own);
+    expect(lsText(view({ router: "mac", why: "no\u001b[2J" }), lsAt)).toStartWith(
+      `${own}pushed from here: the router mac can't be asked how it goes: no`,
+    );
+    expect(view({ router: "mac", why: "it is away" }).pushed).toEqual({
+      ...{ router: "mac", why: "it is away" },
+      ...{ waiting: [], jobs: [], toCome: [] },
+    });
   });
 
   it("is what docs/samples shows: the menu bar and scripts read these", () => {

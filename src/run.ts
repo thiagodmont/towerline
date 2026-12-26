@@ -99,6 +99,7 @@ const VALUED = {
   "--set": "set",
   "--container": "container",
   "--entry": "entry",
+  "--pushed-by": "pushedBy",
 } as const;
 
 /** How a job of the project's says it was stopped (`Options.stopped`), and hears that its run was. */
@@ -138,6 +139,8 @@ export interface Options {
   others?: string[];
   /** The matrix entries to run of the jobs named, by the name each has in the queue; a job with none named runs all. */
   entries?: string[];
+  /** The machine that pushed what it runs, as the agent starts it for one (`Pushes`): not for its user to say. */
+  pushedBy?: string;
   /** The jobs it needs that passed for the commit aren't run again: what they gave is used (`--reuse`). */
   reuse?: boolean;
   /** A set of the project's jobs to run, by its name in towerline.yml (`sets:`): `towerline run --set`. */
@@ -533,7 +536,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     const pushed = await handOver(options, made, dir, sys);
     if ("router" in pushed) {
       io.err(
-        `towerline run: pushed to the router ${pushed.router}, which runs ${askedFor(options)} at ${made.commit.slice(0, 12)} once that commit is on its remote (\`towerline ls\` there shows it)\n`,
+        `towerline run: pushed to the router ${pushed.router}, which runs ${askedFor(options)} at ${made.commit.slice(0, 12)} once that commit is on its remote (\`towerline ls\` shows how it goes)\n`,
       );
       return 0;
     }
@@ -753,6 +756,7 @@ export async function runHere(
     ...(options.locks === undefined ? {} : { locks: options.locks }),
     ...(Object.keys(locksOn).length === 0 ? {} : { locksOn }),
     ...(options.maxJobs === undefined ? {} : { maxJobs: options.maxJobs }),
+    ...(options.pushedBy === undefined ? {} : { pushedBy: options.pushedBy }),
     // Only for a target that may run it itself: on this machine, its run runs it.
     ...(options.steps === undefined || targetsAsked(options).every((t) => t === LOCAL)
       ? {}

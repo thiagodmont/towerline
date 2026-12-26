@@ -18,8 +18,9 @@ import {
 } from "./history.ts";
 import { atOnce, type MachinesView, machinesText, olderOf } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
-import { type Adding, type Joining, namesToJoin } from "./network.ts";
+import { type Adding, type Joining, namesToJoin, type PushedThere } from "./network.ts";
 import { folder, paths } from "./paths.ts";
+import { asJob, type PushedJob } from "./pushed.ts";
 import { repositoryNames, shownRepository } from "./repositories.ts";
 import { GITHUB, machineOf } from "./routing.ts";
 import { madeFor, printable } from "./run.ts";
@@ -86,8 +87,18 @@ export async function command(
   const call: Call = { args, io, client: new AgentClient(paths(folder(sys.env, sys.platform, sys.home)).socket) };
   try {
     if (name === "ls") return await ls(call);
-    const job = await findJob(call, words[0] as string);
+    const job = await findJob(call, words[0] as string, (ref) => findPushed(call.client, ref));
     if (typeof job === "number") return job;
+    // Pushed from here: its router has it.
+    if ("router" in job) {
+      if (name === "status") return statusThere(call, job);
+      if (name === "logs") return await logsThere(call, job);
+      if (name === "cancel") return await cancel(call, job.job, cancelWaitMs, `/v1/pushed/${job.job.id}`);
+      io.err(
+        `towerline files: job \`${job.job.id}\` runs on the router ${printable(job.router)}: its files stay there\n`,
+      );
+      return EXIT.error;
+    }
     if (name === "status") return await status(call, job);
     if (name === "logs") return await logs(call, job);
     if (name === "files") return await files(call, job, paths(folder(sys.env, sys.platform, sys.home)).files);
@@ -103,16 +114,24 @@ async function ls({ args, io, client }: Call): Promise<number> {
   const probe = await client.probe();
   const info = typeof probe === "object" ? probe : undefined;
   // With each job's usual time and the last jobs that ended: an agent from before them says neither.
-  const answered =
+  const [answered, pushed] =
     info === undefined
-      ? { jobs: [] }
-      : await answer<{ jobs: Job[] } & LsExtra>(
-          client,
-          "GET",
-          "/v1/jobs?state=queued,running&usual=1&recent=5&coming=1&waits=1",
-        );
+      ? [{ jobs: [] }]
+      : await Promise.all([
+          answer<{ jobs: Job[] } & LsExtra>(
+            client,
+            "GET",
+            "/v1/jobs?state=queued,running&usual=1&recent=5&coming=1&waits=1",
+          ),
+          pushedThere(client),
+        ]);
   // With this Towerline's version: the menu bar's icon, asking, sees an upgrade.
-  const said = { ...answered, towerline: VERSION, unanswered: probe === "unknown" };
+  const said = {
+    ...answered,
+    towerline: VERSION,
+    unanswered: probe === "unknown",
+    ...(pushed === undefined ? {} : { pushed }),
+  };
   const view = lsView(info, answered.jobs, said, Date.now());
   io.out(args.includes("--json") ? `${JSON.stringify(view)}\n` : lsText(view, Date.now()));
   return EXIT.ok;
@@ -227,10 +246,15 @@ function copy(path: string, from: number, io: Io, decoder: TextDecoder): number 
  * command), and this waits, `waitMs` at most in all, to say how it ended: `canceled`, or `lost` when its run went away
  * without saying it stopped the command (exit 1 then, and when it is still stopping).
  */
-async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<number> {
+async function cancel(
+  { io, client }: Call,
+  job: Pick<Job, "id">,
+  waitMs: number,
+  /** Where the agent says it: among the jobs here, or those its router has. */
+  path = `/v1/jobs/${encodeURIComponent(job.id)}`,
+): Promise<number> {
   const until = Date.now() + waitMs;
   const left = () => Math.max(1, until - Date.now());
-  const path = `/v1/jobs/${encodeURIComponent(job.id)}`;
   let res: Response;
   try {
     res = await client.request("POST", `${path}/cancel`, undefined, AbortSignal.timeout(Math.min(5000, left())));
@@ -238,7 +262,7 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
     if (Date.now() < until) throw error;
     throw new Error(`the agent didn't answer in time: job \`${job.id}\` may be stopping or not`);
   }
-  const body = (await res.json()) as { job?: Job; error?: string };
+  const body = (await res.json()) as { job?: Pick<Job, "id" | "state">; error?: string };
   if (res.status === 404 && body.error?.startsWith("no such endpoint")) {
     throw new Error("this agent can't cancel a job: it is from an older Towerline (restart it)");
   }
@@ -246,7 +270,7 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
     io.err(`towerline cancel: ${body.error}\n`);
     return EXIT.error;
   }
-  let current = body.job as Job;
+  let current = body.job as Pick<Job, "id" | "state">;
   if (current.state === "canceled") {
     io.out(`canceled ${job.id} (it was waiting)\n`);
     return EXIT.ok;
@@ -269,11 +293,97 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
   return current.state === "canceled" ? EXIT.ok : EXIT.error;
 }
 
+/** A job pushed from here, as its router tells it. */
+interface There {
+  router: string;
+  job: PushedJob;
+}
+
+/** What was pushed from this machine to its router. An agent from before that, or one too busy to say, says nothing. */
+async function pushedThere(client: AgentClient): Promise<PushedThere | undefined> {
+  try {
+    const { pushed } = await answer<{ pushed: PushedThere | null }>(client, "GET", "/v1/pushed");
+    return pushed ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The job of the router's that this names, when it was pushed from here; or why that can't be known. */
+async function findPushed(
+  client: AgentClient,
+  ref: string,
+): Promise<There | { why: string; code: number } | undefined> {
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(ref)) return undefined;
+  const res = await client.request("GET", `/v1/pushed/${ref}`, undefined, AbortSignal.timeout(12_000));
+  const { router, job, error } = (await res.json()) as Partial<There> & { error?: string };
+  if (router === undefined || res.status === 404) return undefined;
+  if (res.ok && job !== undefined) return { router, job };
+  const at = `the router ${printable(router)}`;
+  return res.status === 409
+    ? { why: `, and ${at} has several pushed from here that start so: give more of it`, code: EXIT.usage }
+    : { why: `, and ${at} can't be asked: ${printable(`${error}`)}`, code: EXIT.error };
+}
+
+function statusThere({ args, io }: Call, { router, job }: There): number {
+  const its = asJob(job);
+  const estimate = job.usualMs === null ? {} : { usualMs: job.usualMs };
+  io.out(
+    args.includes("--json")
+      ? `${JSON.stringify({ ...statusView(its, undefined, estimate), router })}\n`
+      : statusText(its, Date.now(), undefined, estimate, [], { router, keepsLog: job.log === true }),
+  );
+  return EXIT.ok;
+}
+
+/** `towerline logs` of a job its router has: its log there, part by part, followed until it ends with `--follow`. */
+async function logsThere({ args, io, client }: Call, { router, job }: There): Promise<number> {
+  const follow = args.includes("--follow") || args.includes("-f");
+  const at = `the router ${printable(router)}`;
+  if (typeof job.log === "string") {
+    io.out(`${printable(job.log)}\n`);
+    return EXIT.ok;
+  }
+  if (!follow && job.state === "queued") {
+    io.err(`towerline logs: job \`${job.id}\` waits on ${at}: it has no log yet\n`);
+    return EXIT.error;
+  }
+  const decoder = new TextDecoder();
+  for (let from = 0; ; ) {
+    const path = `/v1/pushed/${job.id}/log?from=${from}`;
+    const res = await client.request("GET", path, undefined, AbortSignal.timeout(12_000));
+    if (!res.ok) {
+      const { error } = (await res.json()) as { error?: string };
+      const why = res.status === 404 ? "keeps no log of it (any more)" : `can't be asked: ${printable(`${error}`)}`;
+      io.err(`towerline logs: ${at} ${why}\n`);
+      return EXIT.error;
+    }
+    const text = decoder.decode(await res.arrayBuffer(), { stream: true });
+    if (text !== "") io.out(text);
+    const next = Number(res.headers.get("x-log-next"));
+    const more = next > from;
+    from = next;
+    if (res.headers.get("x-log-done") === "1" || (!more && !follow)) {
+      const rest = decoder.decode();
+      if (rest !== "") io.out(rest);
+      return EXIT.ok;
+    }
+    if (!more) await Bun.sleep(FOLLOW_THERE_MS);
+  }
+}
+
+/** How often the router is asked for more of a log that is followed. */
+const FOLLOW_THERE_MS = 1_000;
+
 /**
- * The job `ref` names: its id, or the start of one id (the agent's jobs are asked). Or the exit code, said: an error
- * when there is none (or no agent), a usage mistake when the start names several.
+ * The job `ref` names: its id, or the start of one id (the agent's jobs are asked, then `elsewhere`). Or the exit code,
+ * said: an error when there is none (or no agent), a usage mistake when the start names several.
  */
-export async function findJob({ io, client }: Pick<Call, "io" | "client">, ref: string): Promise<Job | number> {
+export async function findJob<T extends object = never>(
+  { io, client }: Pick<Call, "io" | "client">,
+  ref: string,
+  elsewhere?: (ref: string) => Promise<T | { why: string; code: number } | undefined>,
+): Promise<Job | T | number> {
   const probe = await client.probe();
   if (typeof probe === "string") {
     const why = probe === "absent" ? "no agent runs, so there is no job" : "the agent doesn't answer: can't look for";
@@ -286,8 +396,10 @@ export async function findJob({ io, client }: Pick<Call, "io" | "client">, ref: 
   const matching = jobs.filter((j) => j.id.startsWith(ref));
   if (matching.length === 1) return matching[0] as Job;
   if (matching.length === 0) {
-    io.err(`towerline: no job \`${ref}\`\n`);
-    return EXIT.error;
+    const there = await elsewhere?.(ref);
+    if (there !== undefined && !("why" in there)) return there;
+    io.err(`towerline: no job \`${ref}\`${there === undefined ? "" : ` here${there.why}`}\n`);
+    return there?.code ?? EXIT.error;
   }
   io.err(`towerline: \`${ref}\` starts ${matching.length} jobs' ids: give more of it\n`);
   return EXIT.usage;

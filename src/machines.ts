@@ -4,6 +4,7 @@ import { hostname, release, userInfo } from "node:os";
 import { writeSecret } from "./certificate.ts";
 import { ago, title } from "./history.ts";
 import { systemsOf } from "./model.ts";
+import type { Pusher } from "./pushed.ts";
 import { isLimit, mayRun, repositoryNames } from "./repositories.ts";
 import type { Role } from "./role.ts";
 import { MACHINE_NAME } from "./routing.ts";
@@ -175,6 +176,8 @@ interface Kept {
   name: string;
   /** The SHA-256 of its key, in hex. */
   key: string;
+  /** What the jobs it pushes say it is: made as it joins, so that it goes with it, while its name may be another's. */
+  id?: string;
   seenAt: number | null;
   about: Known | null;
   /** Whether it may have the router run what it pushes: not, unless it says so. */
@@ -301,6 +304,7 @@ export class Machines {
     this.#kept.push({
       name,
       key: hash(key),
+      id: crypto.randomUUID(),
       seenAt: null,
       about: null,
       mayPush: found.mayPush,
@@ -333,6 +337,18 @@ export class Machines {
   /** Whether a machine's pushes run here. */
   mayPush(name: string): boolean {
     return this.#find(name)?.mayPush === true;
+  }
+
+  /** What a machine that may push may ask about (`PushedJobs`): nothing for one that may not. */
+  pusher(name: string): Pusher | undefined {
+    const found = this.#find(name);
+    if (found?.mayPush !== true) return undefined;
+    // One that joined an older Towerline has no id yet.
+    if (found.id === undefined) {
+      found.id = crypto.randomUUID();
+      this.#write();
+    }
+    return { by: found.id, may: (repo) => this.mayRun(name, repo) };
   }
 
   /** Whether a machine may be given a job of `repo`, or told of one: none, for a machine that isn't there. */

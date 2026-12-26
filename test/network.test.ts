@@ -903,6 +903,7 @@ describe("a runner that leaves its router", () => {
       },
       free: () => 1,
       push: () => false,
+      pushed: undefined as never,
       worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: () => told.promise }),
     });
     await network.follow({ router: address });
@@ -982,6 +983,7 @@ describe("a router whose address changed", () => {
         },
         free: () => 1,
         push: () => false,
+        pushed: undefined as never,
         worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} }),
         addresses: async () => addresses,
         gateway: async () => gateway,

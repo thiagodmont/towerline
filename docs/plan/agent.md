@@ -127,6 +127,8 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
 | `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                         |
 | `GET /v1/jobs/{id}/log`      | its log's end, or from byte `?from=N`; headers `x-log-from`, `x-log-next`, `x-log-done`         |
+| `GET /v1/pushed`             | what was pushed from here to its router, or why that can't be asked; `null` if it may not push  |
+| `GET /v1/pushed/{id}`        | one of those jobs, asked of the router; `/log?from=N` and `POST …/cancel` as for a job here     |
 | `POST /v1/config`            | change this machine's settings: `{"slots": 3, "keys": {"boat": null}}`, null for the default    |
 | `POST /v1/dashboard`         | start the dashboard (once); its address with its key (`url`), and with a new ticket (`open`)    |
 

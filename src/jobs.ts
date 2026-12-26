@@ -956,6 +956,7 @@ export async function runList(
           return {
             project: options.project ?? projectOf(root),
             ...found,
+            ...(options.pushedBy === undefined ? {} : { pushedBy: options.pushedBy }),
             ...(dirty ? { dirty } : {}),
             planned: [...planned.keys()].flatMap(namesOf),
           };

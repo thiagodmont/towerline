@@ -15,11 +15,23 @@ import { codeText, MOST_ADDRESSES } from "./code.ts";
 import { DEFAULT_PORT } from "./config.ts";
 import { answerFinds, answerRunners } from "./find.ts";
 import { gatewayOf, readHome, systemAsks, writeHome } from "./home.ts";
-import { Link, PUSH_WAIT_MS, pushTo, type RouterFile, readRouter, routerSide, routerText } from "./link.ts";
+import {
+  askPushed,
+  Link,
+  PUSH_WAIT_MS,
+  PUSHED_WAIT_MS,
+  pushTo,
+  type RouterFile,
+  readRouter,
+  routerSide,
+  routerText,
+  saidIn,
+} from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
 import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
 import type { Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
+import { type PushedJobs, type PushedList, readPushedList } from "./pushed.ts";
 import type { Push } from "./pushes.ts";
 import { shownRepository } from "./repositories.ts";
 import { roleOf } from "./role.ts";
@@ -63,6 +75,12 @@ export function namesToJoin({
     { where: "over Tailscale, from anywhere", name: overTailscale },
   ].filter((one): one is { where: string; name: string } => one.name !== undefined);
 }
+
+/** How long an answer about the jobs pushed from here is used again: the menu bar asks every few seconds. */
+const PUSHED_KEPT_MS = 1_500;
+
+/** What a router says was pushed from this machine; or why it can't be asked. */
+export type PushedThere = { router: string } & (PushedList | { why: string });
 
 /** What came of a push: the router that took it, or why none did (nothing when it was never to go to one). */
 export type Pushed = { router: string } | { why?: string };
@@ -126,8 +144,12 @@ export class Network {
   readonly #work: RunnersWork & MachinesHeard;
   /** This machine's slots that no job uses or waits for, its router's included (`Ask.free`). */
   readonly #free: (worker: RunnerWork) => number;
-  /** Takes a push of one of its runners: whether it did. */
-  readonly #push: (name: string, push: Push) => boolean;
+  /** Takes a push of one of its runners, by its id: whether it did. */
+  readonly #push: (name: string, by: string, push: Push) => boolean;
+  /** What its runners may ask of the jobs they pushed. */
+  readonly #pushed: PushedJobs;
+  /** What its own router said last of what was pushed from here, for as long as `PUSHED_KEPT_MS`: many may ask at once. */
+  #asked: { at: number; answer: Promise<PushedThere | undefined> } | undefined;
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
@@ -172,7 +194,8 @@ export class Network {
     say: (line: string) => void;
     work: RunnersWork & MachinesHeard;
     free: (worker: RunnerWork) => number;
-    push: (name: string, push: Push) => boolean;
+    push: (name: string, by: string, push: Push) => boolean;
+    pushed: PushedJobs;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
     /** Where others may reach this machine (`ownAddresses`). */
     addresses?: () => Promise<string[]>;
@@ -196,6 +219,7 @@ export class Network {
       work,
       free,
       push,
+      pushed,
       worker,
       addresses,
       onTailscale,
@@ -212,6 +236,7 @@ export class Network {
     this.#work = work;
     this.#free = free;
     this.#push = push;
+    this.#pushed = pushed;
     this.#worker = worker;
     this.#addresses = addresses ?? ownAddresses;
     this.#onTailscale = onTailscale ?? ((address) => tailscaleName(address));
@@ -259,13 +284,18 @@ export class Network {
       about: () => this.#about(),
       say: this.#say,
       work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
-      kept: ({ name, addresses }) => {
+      kept: ({ name, addresses, mayPush }) => {
         try {
           const kept = readRouter(this.#p.router);
           if (kept?.key === router.key)
             writeSecret(
               this.#p.router,
-              routerText({ ...kept, name, ...(addresses === undefined ? {} : { addresses }) }),
+              routerText({
+                ...kept,
+                name,
+                ...(addresses === undefined ? {} : { addresses }),
+                ...(mayPush === undefined ? {} : { mayPush }),
+              }),
             );
         } catch (error) {
           this.#say(`couldn't keep what the router said: ${(error as Error).message}`);
@@ -311,6 +341,47 @@ export class Network {
       return { why: `the router ${name} didn't take it: ${(error as Error).message}` };
     }
     return { router: name };
+  }
+
+  /**
+   * Asks its router about the jobs pushed from here: its name, with its answer or why it can't be asked. Nothing on a
+   * machine that has none, or that may not push.
+   */
+  async askPushed(
+    path: string,
+    body: unknown = {},
+    ms = PUSHED_WAIT_MS,
+  ): Promise<({ router: string } & ({ res: Response } | { why: string })) | undefined> {
+    const joined = this.#link;
+    const { connected, why, mayPush = joined?.router.mayPush } = joined?.link.state ?? { connected: false };
+    if (joined === undefined || mayPush !== true) return undefined;
+    const router = this.routerName() as string;
+    // One that isn't there isn't waited for.
+    if (!connected) return { router, why: `not connected: ${why}` };
+    try {
+      return { router, res: await askPushed(joined.router, path, body, ms) };
+    } catch (error) {
+      return { router, why: (error as Error).message };
+    }
+  }
+
+  /** What was pushed from here, as its router says it now or did a moment ago; or why it can't. */
+  async pushedThere(now = Date.now()): Promise<PushedThere | undefined> {
+    if (this.#asked === undefined || now - this.#asked.at > PUSHED_KEPT_MS) {
+      this.#asked = { at: now, answer: this.#pushedNow() };
+    }
+    return this.#asked.answer;
+  }
+
+  async #pushedNow(): Promise<PushedThere | undefined> {
+    const asked = await this.askPushed("");
+    if (asked === undefined || "why" in asked) return asked;
+    const { router, res } = asked;
+    // It may ask, so the path is one it doesn't have.
+    if (res.status === 404) return { router, why: "its Towerline is from before this: upgrade it" };
+    const list = readPushedList(await saidIn(res));
+    if (list === undefined) return { router, why: `it answered ${res.status}` };
+    return { router, ...list };
   }
 
   /** Its router's name, or its address until it said it; nothing on a machine that has none. */
@@ -369,6 +440,7 @@ export class Network {
         machines,
         work: this.#work,
         push: this.#push,
+        pushed: this.#pushed,
         own: () => this.name,
         // Of what runs here, a machine hears the jobs it might have run: the names of others are none of its business.
         router: (to) => ({ name: this.name, about: this.#about((repo) => machines.mayRun(to, repo)) }),

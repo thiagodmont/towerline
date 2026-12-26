@@ -5,11 +5,14 @@ import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
 import { gitWith } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
-import { pushTo, readRouter } from "../src/link.ts";
+import { askPushed, pushTo, readRouter } from "../src/link.ts";
 import type { MachinesView } from "../src/machines.ts";
+import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
+import type { PushedJob } from "../src/pushed.ts";
 import { isRemote, type Push, Pushes, type PushesOptions, parsePush } from "../src/pushes.ts";
 import { realSystem } from "../src/system.ts";
+import type { LsPushed, LsView } from "../src/views.ts";
 import { until } from "./until.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "main.ts");
@@ -28,13 +31,13 @@ function git(cwd: string, ...args: string[]): string {
   if (exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${stderr}`);
   return stdout.toString().trim();
 }
-/** A project with a set of two jobs, one after the other, its commit not on its remote yet. */
-function project(): { repo: string; remote: string; commit: string } {
+/** A project with a set of two jobs, one after the other, its commit not on its remote yet. `one`: the first's step. */
+function project(one = "git log --format=%s -1"): { repo: string; remote: string; commit: string } {
   const [repo, remote] = [join(root, "web"), join(root, "remote.git")];
   mkdirSync(join(repo, ".towerline", "workflows"), { recursive: true });
   writeFileSync(
     join(repo, ".towerline", "workflows", "ci.yml"),
-    "on: push\njobs:\n  one: { runs-on: self-hosted, steps: [{ run: git log --format=%s -1 }] }\n  two: { needs: one, runs-on: self-hosted, steps: [{ run: 'true' }] }\n",
+    `on: push\njobs:\n  one: { runs-on: self-hosted, steps: [{ run: ${JSON.stringify(one)} }] }\n  two: { needs: one, runs-on: self-hosted, steps: [{ run: 'true' }] }\n`,
   );
   writeFileSync(join(repo, ".towerline", "towerline.yml"), "sets: { all: [ci/one, ci/two] }\n");
   git(root, "init", "-q", "--bare", "-b", "main", remote);
@@ -132,9 +135,9 @@ describe("a push the router took", () => {
   it("is run once its commit is on its remote, in a clone with no file, as a run of the router's own", async () => {
     const made = project();
     const router = pushes();
-    router.take("laptop", of(made));
+    router.take("laptop", "m1", of(made));
     const { set: _, ...one } = of(made, { job: "ci/one", report: false, replace: "running" });
-    router.take("laptop", one);
+    router.take("laptop", "m1", one);
     await Bun.sleep(100);
     expect([started.length, router.busy]).toEqual([0, true]);
     // `towerline wait` counts it as a run to come.
@@ -145,7 +148,7 @@ describe("a push the router took", () => {
     const [clone] = readdirSync(join(root, "pushed"));
     const cwd = join(root, "pushed", clone as string);
     expect(readdirSync(cwd)).toEqual([".git"]);
-    const rest = ["--commit", made.commit, "--branch", "main", "--repo", made.remote];
+    const rest = ["--commit", made.commit, "--branch", "main", "--repo", made.remote, "--pushed-by", "m1"];
     expect(started.map((s) => s.command.join(" ")).sort()).toEqual(
       [
         ["towerline run --detach --replace=running --project web --job ci/one", ...rest].join(" "),
@@ -165,7 +168,7 @@ describe("a push the router took", () => {
       git: async (args, cwd) =>
         args[0] === "fetch" && ++fetches <= 2 ? { code: 128, out: "", err: "fatal: no network" } : own(args, cwd),
     });
-    router.take("laptop", of(made));
+    router.take("laptop", "m1", of(made));
     await until("it to be over", () => !router.busy);
     const what = `web all at ${made.commit.slice(0, 12)}, pushed from laptop`;
     expect(said).toEqual([
@@ -177,10 +180,10 @@ describe("a push the router took", () => {
   it("isn't run when its commit never comes, its remote can't be read, or the agent stops", async () => {
     const made = project();
     const late = pushes({ arrivesMs: 50 });
-    late.take("laptop", of(made));
+    late.take("laptop", "m1", of(made));
     await until("it to give up", () => !late.busy);
     expect(said.pop()).toEndWith("not run: its commit never reached its remote: the push didn't happen");
-    late.take("laptop", of(made, { repo: join(root, "nowhere") }));
+    late.take("laptop", "m1", of(made, { repo: join(root, "nowhere") }));
     await until("it to give up", () => !late.busy);
     expect(said.pop()).toContain("not run: `git fetch` failed: ");
     let looks = 0;
@@ -193,7 +196,7 @@ describe("a push the router took", () => {
         return ran;
       },
     });
-    stopped.take("laptop", of(made));
+    stopped.take("laptop", "m1", of(made));
     // It looked, by its branches and by its id, and waits a minute for the next look.
     await until("it to wait", () => looks === 2);
     await Bun.sleep(20);
@@ -204,7 +207,7 @@ describe("a push the router took", () => {
     expect(said.pop()).toEndWith("not run: the agent stopped before its jobs were queued");
     arrive(made);
     const refused = pushes({ start: async () => ({ code: 2, out: "", err: "towerline run: no set `all`\n" }) });
-    refused.take("laptop", of(made));
+    refused.take("laptop", "m1", of(made));
     await until("it to be refused", () => !refused.busy);
     expect(said.pop()).toEndWith("not run: towerline run: no set `all`");
     expect(started).toEqual([]);
@@ -250,7 +253,7 @@ describe("a push the router took, when a stopped agent was looking for its commi
       if (args[0] === "cat-file") stopping ??= router.stop();
       return ran;
     });
-    router.take("laptop", of(made));
+    router.take("laptop", "m1", of(made));
     await until("it to be over", () => !router.busy);
     await stopping;
     expect(started).toEqual([]);
@@ -268,8 +271,8 @@ describe("a push the router took, when a stopped agent was looking for its commi
       if (args[0] === "fetch" && ++fetches === 1) await gate.promise;
       return own(args, cwd);
     });
-    router.take("laptop", of(made));
-    router.take("laptop", of(made, "other"));
+    router.take("laptop", "m1", of(made));
+    router.take("laptop", "m1", of(made, "other"));
     await until("the first to look", () => fetches === 1);
     const stopping = router.stop();
     gate.resolve();
@@ -290,7 +293,7 @@ describe("a push the router took, when a stopped agent was looking for its commi
       { mode: 0o755 },
     );
     const router = pushes(gitWith({ ...process.env, PATH: `${bin}:${process.env.PATH}` }));
-    router.take("laptop", of(made));
+    router.take("laptop", "m1", of(made));
     await until("git to hang", () => existsSync(pid));
     await router.stop();
     await until("it to be left", () => !router.busy);
@@ -368,7 +371,7 @@ describe("a push from a runner", () => {
     expect(pushed).toEqual({
       code: 0,
       out: "",
-      err: `towerline run: pushed to the router mac, which runs all at ${made.commit.slice(0, 12)} once that commit is on its remote (\`towerline ls\` there shows it)\n`,
+      err: `towerline run: pushed to the router mac, which runs all at ${made.commit.slice(0, 12)} once that commit is on its remote (\`towerline ls\` shows how it goes)\n`,
     });
     expect(jobs(mac)).toEqual([]);
     arrive(made);
@@ -453,4 +456,214 @@ describe("a push from a runner", () => {
     expect(away.err).toContain("towerline run: queued here, not on the router: not connected to the router mac: ");
     await until("all three to run here", () => jobs(laptop).filter((job) => job.endsWith("passed")).length === 6);
   });
+
+  /** What a laptop asks its router with its own key, whatever its CLI would. */
+  const ask = async (name: string, path: string, body: unknown = {}) => {
+    const router = readRouter(paths(home(name)).router) as NonNullable<ReturnType<typeof readRouter>>;
+    const res = await askPushed(router, path, body, 5000);
+    return [res.status, await res.text()] as const;
+  };
+  const NONE = [404, '{"error":"no such job"}'] as const;
+  const hold = () => `echo started; until [ -e "${root}/go" ]; do sleep 0.02; done; echo done`;
+  /** A job of the router's own, of the same project and repository, that runs and takes no slot. */
+  const own = (mac: Agent) =>
+    mac.queue.submit(
+      { project: "web", name: "own", command: ["true"], weight: 0, targets: ["local"], repo: URL_HERE },
+      () => {},
+    );
+
+  it("shows its machine how it goes there, with its log, and nothing of the router's other jobs", async () => {
+    const made = project(hold());
+    const { mac } = await two("--may-push");
+    const laptop = (...args: string[]) => towerline("laptop", root, ...args);
+    const lists = async (text: RegExp) =>
+      until(`ls to say ${text}`, async () => {
+        const { out } = await laptop("ls");
+        return text.test(out) && out;
+      });
+    expect((await laptop("ls")).out).toBe("local: 0 of 1 slot in use\n  nothing runs or waits\n");
+    await towerline("laptop", made.repo, "run", "--detach", "--set", "all");
+    const sha = made.commit.slice(0, 12);
+    await lists(
+      new RegExp(
+        `\npushed from here, on the router mac\n  waiting  web › all at ${sha}, until its remote has that commit, for `,
+      ),
+    );
+    arrive(made);
+    const other = own(mac).id;
+    const out = await lists(
+      /\n {2}running {2}web › ci\/one {2}\S+ {2}for .* on mac {2}main\n {2}to come {2}web › ci\/two {2}after ci\/one\n$/,
+    );
+    expect(out).not.toContain("own");
+    const text = (await laptop("ls", "--json")).out;
+    expect(text).not.toContain(home("mac"));
+    const { running, pushed } = JSON.parse(text) as LsView;
+    expect(running).toBe(0);
+    expect(pushed).toMatchObject({
+      router: "mac",
+      why: null,
+      waiting: [],
+      toCome: [{ name: "ci/two", after: ["ci/one"] }],
+    });
+    const [job, ...more] = (pushed as LsPushed).jobs;
+    expect(more).toEqual([]);
+    // These fields alone: where its log is, its command and its locks are the router's.
+    expect(Object.keys(job as PushedJob).sort()).toEqual(
+      "branch commit createdAt endedAt exitCode id log machine name pr project replacedBy repo startedAt state target targets usualMs weight why".split(
+        " ",
+      ),
+    );
+    expect(job).toMatchObject({ commit: made.commit, branch: "main", log: true, state: "running", target: "local" });
+    const id = (job as PushedJob).id;
+    // The start of an id is looked for among its own alone: the router has two jobs that start so.
+    expect(other[0]).toBe("j");
+    const status = await laptop("status", "j");
+    expect(status.out).toMatch(
+      new RegExp(`^${id}  web › ci/one\nstate +running, for .*\nrouter +mac, which runs what is pushed from here\n`),
+    );
+    expect(status.out).toContain(`on the router: \`towerline logs ${id}\` shows it\n`);
+    const said = JSON.parse((await laptop("status", id, "--json")).out);
+    expect(said).toMatchObject({ router: "mac", job: { id, state: "running", command: [], log: null } });
+    for (const command of ["status", "logs", "cancel", "files"]) {
+      expect(await laptop(command, other)).toEqual({ code: 1, out: "", err: `towerline: no job \`${other}\`\n` });
+    }
+    const followed = laptop("logs", id, "--follow");
+    await until("its log to have begun", async () => (await laptop("logs", id)).out.includes("started\n"));
+    writeFileSync(join(root, "go"), "");
+    const log = await followed;
+    expect(log.code).toBe(0);
+    expect(log.out).toMatch(/started\n[^]*done\n/);
+    await lists(/\n {2}passed {2}web › ci\/two /);
+    expect((await laptop("logs", id)).out).toBe(log.out);
+    expect((await laptop("status", "j")).err).toContain("the router mac has several pushed from here that start so");
+    expect(await laptop("files", id)).toMatchObject({ code: 1, err: expect.stringContaining("its files stay there") });
+    // The router's own list says nothing of whose it is.
+    expect((await towerline("mac", root, "ls", "--json")).out).not.toContain("pushed");
+  }, 30_000);
+
+  it("is stopped by the machine that pushed it", async () => {
+    const made = project(hold());
+    arrive(made);
+    const { mac } = await two("--may-push");
+    await towerline("laptop", made.repo, "run", "--detach", "--job", "ci/one");
+    await until("it to run", () => jobs(mac).includes("web ci/one running"));
+    const { id } = mac.queue.list("running")[0] as Job;
+    // The router gives the next one to the laptop itself, which is its runner too, and the last one waits for a slot.
+    await towerline("laptop", made.repo, "run", "--detach", "--job", "ci/one");
+    await until("the laptop to run one", () => mac.queue.list("running").length === 2);
+    await towerline("laptop", made.repo, "run", "--detach", "--job", "ci/one");
+    const waits = await until("the other to wait", () => mac.queue.list("queued")[0]);
+    const laptop = (...args: string[]) => towerline("laptop", root, ...args);
+    expect(await laptop("logs", waits.id)).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("it has no log yet"),
+    });
+    expect(await laptop("cancel", waits.id)).toMatchObject({ code: 0, out: `canceled ${waits.id} (it was waiting)\n` });
+    expect(await laptop("cancel", id)).toMatchObject({ code: 0, out: `canceled ${id}\n` });
+    expect(mac.queue.get(id)?.state).toBe("canceled");
+    expect(await laptop("cancel", id)).toMatchObject({ code: 1, err: expect.stringContaining("towerline cancel: ") });
+  }, 30_000);
+
+  it("is no other machine's to ask about, nor one's that may not push, was removed, or may not run its project", async () => {
+    const made = project();
+    arrive(made);
+    const { mac } = await two("--may-push");
+    await towerline("laptop", made.repo, "run", "--detach", "--job", "ci/one");
+    await until("it to have run", () => jobs(mac).includes("web ci/one passed"));
+    const { id } = mac.queue.history(0)[0] as Job;
+    expect((await ask("laptop", `/${id}`))[0]).toBe(200);
+    const asks = ["", "/log", "/cancel"].map((what) => `/${id}${what}`);
+    /** Joins the router as another machine. */
+    const join = async (name: string, ...may: string[]) => {
+      const added = await towerline("mac", root, "machines", "add", name, ...may);
+      machine(name);
+      await towerline(name, root, "join", (/ (tl_\S+)/.exec(added.out) as RegExpExecArray)[1] as string);
+    };
+    await join("tablet", "--may-push");
+    await join("phone");
+    for (const path of asks) {
+      // As of a job there isn't: nothing tells it that there is one.
+      expect(await ask("tablet", path)).toEqual(NONE);
+      expect(await ask("tablet", path.replace(id, "j0"))).toEqual(NONE);
+      expect(await ask("phone", path)).toEqual([404, '{"error":"no such path"}']);
+    }
+    expect(JSON.parse((await ask("tablet", ""))[1])).toEqual({ waiting: [], jobs: [], toCome: [] });
+    expect((await ask("phone", ""))[0]).toBe(404);
+    expect(await ask("tablet", `/${id.slice(0, 3)}`)).toEqual(NONE);
+    expect((await ask("laptop", `/${id}/log`, { from: -1 }))[0]).toBe(400);
+    expect((await ask("laptop", `/${id}/end`))[0]).toBe(404);
+    // One that may not push says nothing of it in its list.
+    expect((await towerline("phone", root, "ls", "--json")).out).not.toContain("pushed");
+    // Its name may change: it is the same machine.
+    await towerline("mac", root, "machines", "rename", "laptop", "notebook");
+    expect((await ask("laptop", `/${id}`))[0]).toBe(200);
+    // Limited to another project, it hears nothing of this one any more.
+    await towerline("mac", root, "machines", "limit", "notebook", "https://git.example/acme/other.git");
+    for (const path of asks) expect(await ask("laptop", path)).toEqual(NONE);
+    await towerline("mac", root, "machines", "limit", "notebook", "--off");
+    expect((await ask("laptop", `/${id}`))[0]).toBe(200);
+    // Removed, its key opens nothing; and another machine of its name isn't it.
+    await towerline("mac", root, "machines", "remove", "notebook");
+    await expect(ask("laptop", `/${id}`)).rejects.toThrow("it doesn't know this machine any more");
+    await join("notebook", "--may-push");
+    for (const path of asks) expect(await ask("notebook", path)).toEqual(NONE);
+  }, 30_000);
+
+  it("isn't known while its router is away, which is said, and the machine's own jobs are shown at once", async () => {
+    const { mac, laptop } = await two("--may-push");
+    await mac.stop();
+    agents = [laptop];
+    await until("the runner to notice", async () => (await list("laptop")).machines[0]?.connected === false);
+    const why = /^pushed from here: the router mac can't be asked how it goes: not connected: .+$/m;
+    expect((await towerline("laptop", root, "ls")).out).toMatch(why);
+    const gone = await towerline("laptop", root, "status", "j1");
+    expect(gone).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("no job `j1` here, and the router mac can't be asked: not connected"),
+    });
+    // An agent that never reached it knows that it may, from before.
+    await laptop.stop();
+    agents = [machine("laptop")];
+    const { out } = await towerline("laptop", root, "ls");
+    expect(out).toStartWith("local: 0 of 1 slot in use\n  nothing runs or waits\npushed from here: the router ");
+  }, 30_000);
+
+  it("is said not to be known when its router is from before this, or answers something else", async () => {
+    const { mac } = await two("--may-push");
+    const real = globalThis.fetch;
+    let there: () => Promise<Response> | Response = () => new Response();
+    globalThis.fetch = ((url: string, init?: RequestInit) =>
+      String(url).includes("/runner/v1/pushed") ? Promise.resolve().then(there) : real(url, init)) as typeof fetch;
+    try {
+      const ls = async (answer: typeof there) => {
+        there = answer;
+        // An answer is used again for a moment.
+        await Bun.sleep(1_600);
+        return (await towerline("laptop", root, "ls")).out.split("\n").at(-2);
+      };
+      const cant = "pushed from here: the router mac can't be asked how it goes: ";
+      expect(await ls(() => Response.json({ error: "no such path" }, { status: 404 }))).toBe(
+        `${cant}its Towerline is from before this: upgrade it`,
+      );
+      expect(await ls(() => Response.json({ jobs: [{ id: "j1" }] }))).toBe(`${cant}it answered 200`);
+      expect(await ls(() => new Response("busy", { status: 503 }))).toBe(`${cant}it answered 503`);
+      expect(await ls(() => Promise.reject(new Error("the line broke")))).toStartWith(cant);
+      const status = (answer: typeof there) => {
+        there = answer;
+        return towerline("laptop", root, "status", "j1");
+      };
+      expect((await status(() => Response.json({ job: { id: "j1" } }))).err).toBe(
+        "towerline: no job `j1` here, and the router mac can't be asked: it answered 200\n",
+      );
+      expect((await status(() => Response.json({ error: "no\u001b[2J" }, { status: 500 }))).err).toMatch(
+        /^towerline: no job `j1` here, and the router mac can't be asked: no\S*\n$/,
+      );
+      expect((await status(() => Response.json({ error: "no such path" }, { status: 404 }))).err).toBe(
+        "towerline: no job `j1`\n",
+      );
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(mac.queue.history(0)).toEqual([]);
+  }, 30_000);
 });

@@ -1,0 +1,225 @@
+import type { PullRequest } from "./codehost.ts";
+import type { RunToCome } from "./coming.ts";
+import { logPart } from "./dashboard.ts";
+import { type Job, type JobState, STATES } from "./model.ts";
+import type { Queue } from "./queue.ts";
+import { MACHINE, machineOf } from "./routing.ts";
+
+/*
+ * What a machine may ask its router about the jobs it pushed (docs/plan/machines.md › The jobs pushed from a runner):
+ * which they are and how they go, their logs, and to cancel one. Nothing of any other job, nor whether there is one.
+ */
+
+/** A job that a machine pushed, as its router tells it: these fields alone. No path, command or lock of the router's. */
+export interface PushedJob {
+  id: string;
+  project: string;
+  name: string;
+  commit: string | null;
+  branch: string | null;
+  repo: string | null;
+  pr: PullRequest | null;
+  weight: number;
+  targets: string[];
+  state: JobState;
+  target: string | null;
+  /** The machine that runs it, by its name at the router, when its target is `machine`. */
+  machine: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  exitCode: number | null;
+  why: string | null;
+  replacedBy: string | null;
+  /** Its log: where it is, when a provider has it; `true` when the router keeps it. */
+  log: string | boolean;
+  usualMs: number | null;
+}
+
+/** A push whose jobs aren't queued yet: its commit isn't on its remote, or was found there a moment ago. */
+export interface PushWaiting {
+  project: string;
+  /** The set, or the job, it runs. */
+  what: string;
+  commit: string;
+  branch: string | null;
+  at: number;
+}
+
+/** What a machine pushed: what goes on, and the last that ended. */
+export interface PushedList {
+  waiting: PushWaiting[];
+  /** Those that run and wait, in the order they came, then the last that ended, newest first. */
+  jobs: PushedJob[];
+  /** Those its runs are still to queue, with the jobs each waits for, by name. */
+  toCome: { project: string; name: string; commit: string | null; after: string[] }[];
+}
+
+/** Which jobs are a machine's to ask about: those it pushed (`by`), of the repositories it may run now. */
+export interface Pusher {
+  by: string;
+  may: (repo: string | undefined) => boolean;
+}
+
+/** How many jobs that ended a list has, and how far back they are looked for. */
+const ENDED = 5;
+const LOOKED_AT = 100;
+
+export interface PushedOptions {
+  queue: Pick<Queue, "list" | "recent" | "get" | "cancel" | "history">;
+  /** The folder of the logs: nothing else is read (`logPart`). */
+  logs: string;
+  /** The runs connected now, with the jobs they are still to queue. */
+  runs: () => readonly RunToCome[];
+  waiting: (who: Pusher) => PushWaiting[];
+  /** The usual time of each of these jobs that has one, by id. */
+  usual: (jobs: readonly Job[]) => Readonly<Record<string, number>>;
+}
+
+/** The router's side. A job that isn't the asker's is one there isn't, as far as it is told. */
+export class PushedJobs {
+  readonly #o: PushedOptions;
+
+  constructor(options: PushedOptions) {
+    this.#o = options;
+  }
+
+  list(who: Pusher): PushedList {
+    const { queue, usual, runs, waiting } = this.#o;
+    const going = queue.list("running", "queued").filter((job) => isTheirs(job, who));
+    const ended = queue
+      .recent(LOOKED_AT)
+      .filter((job) => isTheirs(job, who))
+      .slice(0, ENDED);
+    const times = usual(going);
+    return {
+      waiting: waiting(who),
+      jobs: [...going, ...ended].map((job) => told(job, times[job.id])),
+      toCome: runs()
+        .filter((run) => isTheirs(run, who))
+        .flatMap(({ project, commit = null, jobs }) =>
+          jobs.map(({ name, after }) => ({ project, name, commit, after: after.map((one) => one.name) })),
+        ),
+    };
+  }
+
+  /** The job this names, by its id or the start of it, among the asker's own: none, or several. */
+  find(who: Pusher, ref: string): PushedJob | "none" | "several" {
+    const exact = this.#theirs(who, ref);
+    const found =
+      exact === undefined
+        ? this.#o.queue.list().filter((job) => job.id.startsWith(ref) && isTheirs(job, who))
+        : [exact];
+    if (found.length > 1) return "several";
+    return found[0] === undefined ? "none" : told(found[0], this.#o.usual(found)[found[0].id]);
+  }
+
+  /** A part of a job's log, from this byte (`logPart`); nothing when it isn't theirs, or the router keeps none. */
+  log(who: Pusher, id: string, from: number): Response | undefined {
+    const { queue, logs } = this.#o;
+    if (this.#theirs(who, id) === undefined) return undefined;
+    const part = logPart({ queue, logs }, id, String(from));
+    // Why there is none may name a folder of the router's.
+    return part.ok ? part : undefined;
+  }
+
+  async cancel(who: Pusher, id: string): Promise<PushedJob | undefined> {
+    if (this.#theirs(who, id) === undefined) return undefined;
+    return told(await this.#o.queue.cancel(id));
+  }
+
+  #theirs(who: Pusher, id: string): Job | undefined {
+    const job = this.#o.queue.get(id);
+    return job !== undefined && isTheirs(job, who) ? job : undefined;
+  }
+}
+
+const isTheirs = ({ pushedBy, repo }: Pick<Job, "pushedBy" | "repo">, { by, may }: Pusher): boolean =>
+  pushedBy !== undefined && pushedBy === by && may(repo);
+
+function told(job: Job, usualMs?: number): PushedJob {
+  return {
+    id: job.id,
+    project: job.project,
+    name: job.name,
+    commit: job.commit ?? null,
+    branch: job.branch ?? null,
+    repo: job.repo ?? null,
+    pr: job.pr ?? null,
+    weight: job.weight,
+    targets: [...job.targets],
+    state: job.state,
+    target: job.target,
+    machine: machineOf(job),
+    createdAt: job.createdAt,
+    startedAt: job.startedAt,
+    endedAt: job.endedAt,
+    exitCode: job.exitCode,
+    why: job.why ?? null,
+    replacedBy: job.replacedBy ?? null,
+    log: job.log === null ? false : /^https?:\/\//.test(job.log) ? job.log : true,
+    usualMs: usualMs ?? null,
+  };
+}
+
+const isText = (value: unknown): value is string => typeof value === "string" && value.length <= 4096;
+/** An id is part of a path, and a commit is shown as it is. */
+const isId = (value: unknown): boolean => isText(value) && /^[A-Za-z0-9-]{1,64}$/.test(value);
+const isCommit = (value: unknown): boolean => isText(value) && /^[0-9a-f]{40,64}$/.test(value);
+const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const orNull = (value: unknown, is: (value: unknown) => boolean): boolean => value === null || is(value);
+
+/** A job as a router told it, or nothing when that isn't one. */
+export function readPushed(value: unknown): PushedJob | undefined {
+  const job = Object(value) as PushedJob;
+  const right =
+    isId(job.id) &&
+    orNull(job.commit, isCommit) &&
+    [job.project, job.name].every(isText) &&
+    [job.branch, job.repo, job.target, job.machine, job.why, job.replacedBy].every((it) => orNull(it, isText)) &&
+    orNull(job.pr, (pr) => isTime(Object(pr).number) && orNull(Object(pr).url, isText)) &&
+    [job.weight, job.createdAt].every(isTime) &&
+    [job.startedAt, job.endedAt, job.exitCode, job.usualMs].every((it) => orNull(it, isTime)) &&
+    Array.isArray(job.targets) &&
+    job.targets.every(isText) &&
+    (STATES as readonly unknown[]).includes(job.state) &&
+    (typeof job.log === "boolean" || isText(job.log));
+  return right ? job : undefined;
+}
+
+/** What a router says was pushed from here, or nothing when it isn't said as this Towerline knows it. */
+export function readPushedList(value: unknown): PushedList | undefined {
+  const { waiting, jobs, toCome } = Object(value) as PushedList;
+  if (![waiting, jobs, toCome].every(Array.isArray)) return undefined;
+  const right =
+    waiting.every(
+      (one) =>
+        [one?.project, one?.what].every(isText) && isCommit(one.commit) && orNull(one.branch, isText) && isTime(one.at),
+    ) &&
+    jobs.every((job) => readPushed(job) !== undefined) &&
+    toCome.every(
+      (one) =>
+        [one?.project, one?.name].every(isText) &&
+        orNull(one.commit, isCommit) &&
+        Array.isArray(one.after) &&
+        one.after.every(isText),
+    );
+  return right ? { waiting, jobs, toCome } : undefined;
+}
+
+/** A job pushed to the router, as the text and JSON of one here have it: with no command, which its router keeps. */
+export function asJob({ machine, log, why, ...job }: PushedJob): Job {
+  const { commit, branch, repo, pr, replacedBy, usualMs: _, ...rest } = job;
+  return {
+    ...rest,
+    command: [],
+    ...(commit === null ? {} : { commit }),
+    ...(branch === null ? {} : { branch }),
+    ...(repo === null ? {} : { repo }),
+    ...(pr === null ? {} : { pr }),
+    ...(replacedBy === null ? {} : { replacedBy }),
+    ...(why === null ? {} : { why }),
+    ...(machine === null || job.target !== MACHINE ? {} : { remote: { id: machine } }),
+    log: typeof log === "string" ? log : null,
+  };
+}

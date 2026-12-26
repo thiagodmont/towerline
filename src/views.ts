@@ -5,6 +5,8 @@ import { type Unopened, unopenedText } from "./folders.ts";
 import { ago, percent, usageOf } from "./history.ts";
 import { FILES_CAP, FILES_MAX_AGE_MS, LOG_MAX_AGE_MS, LOGS_CAP } from "./logs.ts";
 import { type Job, LocalTarget, lockList, locksByTarget, weightAway } from "./model.ts";
+import type { PushedThere } from "./network.ts";
+import type { PushedList } from "./pushed.ts";
 import { fullText, LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
@@ -95,6 +97,8 @@ export interface LsExtra {
   towerline?: string;
   /** Whether an agent is there that doesn't answer. */
   unanswered?: boolean;
+  /** What was pushed from this machine to its router, as that one says it. */
+  pushed?: PushedThere;
 }
 
 /** A lock wait as the agent says it (`GET /v1/jobs?waits=1`): the lock, the id of the job that has it, and on which target. */
@@ -181,6 +185,16 @@ export interface LsView {
   unanswered?: true;
   /** The folders the agent can't open, whose projects' watched branches wait: when there are some. */
   folders?: Unopened[];
+  /** The jobs pushed from this machine, which its router runs: only on one that may push to it. */
+  pushed?: LsPushed;
+}
+
+/** What was pushed from this machine to its router: apart from its own jobs, whose slots and line it isn't in. */
+export interface LsPushed extends PushedList {
+  /** The router, by its name. */
+  router: string;
+  /** Why it can't be asked now: what goes on there isn't known then, and the lists are empty. */
+  why: string | null;
 }
 
 /**
@@ -269,6 +283,9 @@ export function lsView(
     ...(extra.towerline === undefined ? {} : { towerline: { version: extra.towerline } }),
     ...(extra.unanswered === true ? { unanswered: true } : {}),
     ...(info?.folders === undefined ? {} : { folders: info.folders }),
+    ...(extra.pushed === undefined
+      ? {}
+      : { pushed: { why: null, waiting: [], jobs: [], toCome: [], ...extra.pushed } }),
   };
 }
 
@@ -403,10 +420,43 @@ export function lsText(view: LsView, now: number): string {
       );
     }
   }
+  if (view.pushed !== undefined) lines.push(...pushedLines(view.pushed, now));
   for (const folder of view.folders ?? []) {
     lines.push(`${unopenedText(folder)} (the watched branches of ${folder.projects.map(printable).join(", ")} wait)`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** How long a pushed job that ended is still in `ls`: its id is what `logs` and `status` take. */
+const PUSHED_SHOWN_MS = 60 * 60_000;
+
+/** What was pushed from here, in words: nothing when nothing goes on there, nor ended lately. */
+function pushedLines({ router, why, waiting, jobs, toCome }: LsPushed, now: number): string[] {
+  const at = `the router ${printable(router)}`;
+  if (why !== null) return [`pushed from here: ${at} can't be asked how it goes: ${printable(why)}`];
+  const shown = jobs.filter(({ endedAt }) => endedAt === null || now - endedAt < PUSHED_SHOWN_MS);
+  const wide = Math.max(0, ...[...shown, ...toCome].map((job) => title(job).length));
+  const rows = [
+    ...waiting.map(
+      ({ project, what, commit, at }) =>
+        `  waiting  ${title({ project, name: what })} at ${commit.slice(0, 12)}, until its remote has that commit, for ${duration(now - at)}`,
+    ),
+    ...shown.map((job) => {
+      const { id, state, target, machine, createdAt, startedAt, endedAt, usualMs } = job;
+      const on = target === null ? "" : ` on ${printable(machine ?? (target === LOCAL ? router : target))}`;
+      const since = startedAt ?? createdAt;
+      const endsAt = state === "running" && usualMs !== null ? since + usualMs : null;
+      const how =
+        endedAt !== null
+          ? `${duration(now - endedAt)} ago${on}`
+          : `for ${duration(now - (state === "running" ? since : createdAt))}${on}` +
+            (state === "running" ? estimateText({ state, usualMs, endsAt, startsAt: null }, now) : "");
+      const what = madeFor(job);
+      return `  ${state === "queued" ? "waiting" : state}  ${title(job).padEnd(wide)}  ${id}  ${how}${what === "" ? "" : `  ${what}`}`;
+    }),
+    ...toCome.map((job) => `  to come  ${title(job).padEnd(wide)}  after ${job.after.map(printable).join(", ")}`),
+  ];
+  return rows.length === 0 ? [] : [`pushed from here, on ${at}`, ...rows];
 }
 
 /** A job that one to come waits for, and how it is: "ci/changes (running)", "ci/changes (3rd in line here)". */
@@ -568,6 +618,8 @@ export function statusText(
   wait?: LockWait,
   estimate: StatusEstimate = {},
   full: readonly FullAt[] = [],
+  /** The router that has it, when it was pushed there from here, and whether that keeps its log. */
+  there?: { router: string; keepsLog: boolean },
 ): string {
   const ago = (t: number) => `${duration(now - t)} ago`;
   const { usualMs, endsAt, startsAt } = statusView(job, wait, estimate).job;
@@ -584,7 +636,8 @@ export function statusText(
   else if (job.state === "running" && job.remote?.waits === true)
     rows.push(["waits", `for a machine on \`${job.target}\``]);
   else for (const one of full) rows.push(["waits", printable(`for \`${one.target}\`, which ${fullText(one, now)}`)]);
-  rows.push(["command", printable(job.command.join(" "))]);
+  if (there === undefined) rows.push(["command", printable(job.command.join(" "))]);
+  else rows.push(["router", `${printable(there.router)}, which runs what is pushed from here`]);
   if (job.commit !== undefined) {
     rows.push(["commit", `${printable(job.commit)}${job.dirty === true ? ", with changes to tracked files" : ""}`]);
   }
@@ -599,7 +652,7 @@ export function statusText(
   if (locks !== "") rows.push(["locks", printable(locks)]);
   rows.push(["queued", ago(job.createdAt)]);
   const machine = machineOf(job);
-  const on = machine === null ? job.target : printable(machine);
+  const on = printable(machine ?? (there !== undefined && job.target === LOCAL ? there.router : `${job.target}`));
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${on}`]);
   if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
   if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);
@@ -612,7 +665,8 @@ export function statusText(
   if (job.peakRss !== undefined) rows.push(["memory", `peak ${bytes(job.peakRss)}`]);
   if (job.waitLoad !== undefined) rows.push(["machine", `${percent(job.waitLoad)} busy while it waited`]);
   if (job.replacedBy !== undefined) rows.push(["replaced", `by a newer run of this job, ${job.replacedBy}`]);
-  rows.push(["log", job.log ?? `none: ${NO_LOG}`]);
+  if (there?.keepsLog === true) rows.push(["log", `on the router: \`towerline logs ${job.id}\` shows it`]);
+  else rows.push(["log", job.log === null ? `none: ${NO_LOG}` : printable(job.log)]);
   return `${job.id}  ${title(job)}\n${rows.map(([k, v]) => `${k.padEnd(9)}  ${v}`).join("\n")}\n`;
 }
 

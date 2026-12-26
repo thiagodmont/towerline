@@ -123,6 +123,7 @@ its runners, so one must never join a router that isn't its owner's.
 | Another machine at the router's address     | On another network that address may be anyone's: no certificate, no word sent                              |
 | A runner that says what isn't so            | All it says is checked, and shown as text; its slots count up to 1000; and its free slots to those         |
 | A runner that wants another project's code  | Its limit, when it has one, asked again where the commit leaves it (› Limiting a machine to some projects) |
+| One that may push, after others' jobs       | Each job says which machine pushed it; any other is answered as one that isn't there                       |
 
 - **The secret is in a header, checked before the body**: a join whose secret isn't good is refused unread, so no stranger's
   takes the place of a real one. With a good one, the body is 16 KB at most and has 5 seconds, and doesn't use the code
@@ -145,7 +146,8 @@ its runners, so one must never join a router that isn't its owner's.
   `config.json`. `towerline machines remove phone` ends that one alone: its next request is refused, and what it ran is
   `lost`.
 - **A key does little**: it asks for a job, reads the commit of a job it was given, and reports on that job. It can't queue
-  or cancel a job, nor read the history, other jobs, other logs or the other machines. These few paths are a server of their
+  or cancel a job, nor read the history, other jobs, other logs or the other machines. One that may push can queue jobs, and
+  see and cancel those it queued, and no other (machines.md › The jobs pushed from a runner). These few paths are a server of their
   own on that address: the agent's API stays on its socket, and the dashboard on 127.0.0.1.
 - **A router decides what runs on its runners**, as their user. Join only a router you trust, and give a runner a user
   account of its own. Pull requests from forks never go there (GitHub's machines only).

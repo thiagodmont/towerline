@@ -63,6 +63,11 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `…endsAt`, `…startsAt` | number or `null` | About when a running job ends, or a waiting one starts, from usual times. |
 | `…log` | string or `null` | A log file's path or a URL, once it runs and keeps one. |
 | `recent[]` | array | The last jobs that ended, newest first, 5 at most. |
+| `pushed` | object | The jobs [pushed from this machine](/docs/targets/machine#push-from-another-machine), which its router runs; in no count or list above. Absent on a machine that may not push. Since 0.30.0. |
+| `pushed.router`, `pushed.why` | string, string or `null` | The router's name, and why it can't be asked now: the lists are empty then. |
+| `pushed.waiting[]` | array | Pushes whose commit isn't on its remote yet: `project`, `what` (the set or the job), `commit`, `branch`, `at` (when the router took it). |
+| `pushed.jobs[]` | array | Those that run and wait, then the last 5 that ended, newest first: `id`, `project`, `name`, `state`, `target`, `machine`, `targets`, `weight`, `commit`, `branch`, `repo`, `pr`, `createdAt`, `startedAt`, `endedAt`, `exitCode`, `why`, `replacedBy`, `usualMs`, and `log` (`true` when the router keeps one, or its URL, or `false`). |
+| `pushed.toCome[]` | array | Those still to be queued: `project`, `name`, `commit`, and `after`, the names of the jobs they wait for. |
 | `towerline.version` | string | The version of the CLI that answered (not the agent's). |
 
 ```json title="docs/samples/ls.json"
@@ -284,6 +289,7 @@ One job, under `job`.
 | `job.exitCode` | number or `null` | Its exit code, once it ended. |
 | `job.cpuP95`, `cpuAvg`, `peakRss`, `waitLoad` | number or `null` | What its run measured. |
 | `job.log` | string or `null` | Its log's path or URL. |
+| `router` | string | The router that has the job, when it was pushed there from this machine; absent otherwise. `command` is empty then, and `log` is `null` when the router keeps it (`towerline logs` shows it). Since 0.30.0. |
 
 ```json title="docs/samples/status.json"
 {
