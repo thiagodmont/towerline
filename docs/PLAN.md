@@ -645,8 +645,9 @@ towerline rerun --failed             # the jobs of HEAD's commit that didn't pas
 - **The failed jobs of a project are one run**, so that what several of them need runs once, and first. A run has one
   `--on`, `--container` and `--weight`: jobs that were run with different ones go as the settings say, and it says so. It
   has every lock any of them had. A background command is a run of its own.
-- **One that can't be run again keeps no other from it.** It is said, and the exit code is 1 only when none could be, or a
-  run couldn't start: `rerun --failed && towerline wait` then waits, and says that this one didn't pass.
+- **One that can't be run again keeps no other from it.** It is said, and the exit code is 1 only when none could be:
+  `rerun --failed && towerline wait` then waits, and says that this one didn't pass. When a run couldn't start, its code
+  is the one `run --detach` gave.
 - **Where it runs from**: a repository that has the commit and the job's remote. First those the project's background runs
   have checkouts of (a push from a runner has its clone on the router), then the folder it is asked in. It works from any
   folder.

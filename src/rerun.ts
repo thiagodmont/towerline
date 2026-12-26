@@ -213,9 +213,13 @@ async function rerunFailed({ commit: asked, on }: Options, client: AgentClient, 
   }
   const goesOn = (job: Job) => !FINAL.has(job.state) || isToCome(here, job);
   const failed = jobs.filter((job) => !goesOn(job) && !fine(job, allowed));
-  const left = jobs.filter(goesOn).length;
+  // One that a run left may be another's, which goes on.
+  const missing = neverRan.filter(
+    ({ project, name }) => !here.runs.some((run) => run.going && run.project === project && plans(run.left, name)),
+  );
+  const left = jobs.filter(goesOn).length + neverRan.length - missing.length;
   if (left > 0) say(`${left} of its jobs run, wait or are to come still: those aren't run again`);
-  if (failed.length + neverRan.length === 0) {
+  if (failed.length + missing.length === 0) {
     say(`no job of ${short} failed`);
     return EXIT.ok;
   }
@@ -227,12 +231,15 @@ async function rerunFailed({ commit: asked, on }: Options, client: AgentClient, 
     else say(`can't run ${title(job)} (${job.id}) again: ${why}`);
   }
   // The others go on without it: what waits for the commit then says that this one didn't pass.
-  if (able.length + neverRan.length === 0) return EXIT.error;
-  for (const project of new Set([...able, ...neverRan].map((job) => job.project))) {
+  if (able.length + missing.length === 0) return EXIT.error;
+  for (const project of new Set([...able, ...missing].map((job) => job.project))) {
     const its = able.filter((job) => job.project === project);
-    // What the ones that never ran were for is what the project's others of this commit were.
-    const like = its.at(-1) ?? jobs.findLast((job) => job.project === project) ?? { project, commit };
-    const names = neverRan.filter((job) => job.project === project).map((job) => job.name);
+    // What the ones that never ran were for, and how, is as the project's others of this commit were.
+    const others = jobs.filter((job) => job.project === project);
+    const like = its.at(-1) ??
+      others.findLast((job) => job.again !== undefined && "job" in job.again) ??
+      others.at(-1) ?? { project, commit };
+    const names = missing.filter((job) => job.project === project).map((job) => job.name);
     // A command of a background run is a run of its own; the project's jobs are one run, so that what several of them
     // need runs once, before them.
     const own = its.filter((job) => "folder" in (job.again as Again));
@@ -251,7 +258,7 @@ async function start(
   sys: System,
   dir: string,
   on: string | undefined,
-  like: Pick<Job, "project" | "commit" | "branch" | "repo" | "pr" | "report"> = jobs[0] as Job,
+  like: Pick<Job, "project" | "commit" | "branch" | "repo" | "pr" | "report" | "again"> = jobs[0] as Job,
 ): Promise<number> {
   const say = (line: string) => io.err(`towerline rerun: ${line}\n`);
   const root = await folderOf({ ...like, commit: like.commit as string }, sys, dir);
@@ -263,7 +270,7 @@ async function start(
   }
   const again: Partial<Again> = jobs[0]?.again ?? {};
   const { words: said, apart } = once(
-    jobs.map((job) => job.again as Again),
+    (jobs.length > 0 ? jobs : [like]).map((job) => job.again ?? {}),
     on,
   );
   if (apart.length > 0) {

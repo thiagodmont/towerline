@@ -1275,13 +1275,18 @@ async function runWorkflowJob(
     const own = runsJobsHere(run.known ?? []) || theirs.length === 0 ? here : theirs;
     // One asked for by name is never left out: with no target that runs it, it fails, saying so.
     const asks = (entry: Entry) => named.includes(nameOf(entry));
-    let mine = all.filter(
-      (entry) =>
-        asks(entry) || ((!local || own.includes(entry)) && (only === undefined || only.includes(entryKey(entry)))),
-    );
     // What passed already isn't run again, but for what was asked for: the entries named, or the job.
     const had = (entry: Entry) =>
       asks(entry) || (named.length === 0 && run.asked(job.key)) ? undefined : run.given.get(nameOf(entry));
+    // Where one that passed already could run is of no matter: what it gave counts.
+    let mine = all.filter(
+      (entry) =>
+        asks(entry) ||
+        had(entry) !== undefined ||
+        ((!local || own.includes(entry)) && (only === undefined || only.includes(entryKey(entry)))),
+    );
+    // Those for other systems are left out here as ever, and yet are the job's.
+    some = named.length > 0 && all.some((entry) => !mine.includes(entry));
     const others = named.length === 0 ? [] : mine.filter((entry) => !asks(entry) && had(entry) === undefined);
     if (others.length > 0 && run.needed(job.key)) {
       // Those that need it would get what some of its entries gave as if it were all.

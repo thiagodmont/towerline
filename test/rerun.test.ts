@@ -263,8 +263,8 @@ jobs:
       expect(seen(cloud.started[3])).toEqual({ result: "success", outputs: { one: "1", two: "2" } });
     });
 
-    it("runs none of its entries for a job that needs it, once each passed", async () => {
-      const commit = await oneFails("1");
+    it("runs none of its entries for a job that needs it, once each passed; and what never ran as its run was", async () => {
+      const commit = await oneFails("1", "--lock", "db", "--on", "cloud");
       const [, second] = jobs();
       expect((await towerline(["rerun", second?.id as string])).code).toBe(0);
       await ends("ci/m (2)", 1, gave({ one: "", two: "2" }));
@@ -274,6 +274,7 @@ jobs:
       await settled(commit, 4);
       expect(names()).toEqual(["ci/m (1)", "ci/m (2)", "ci/m (2)", "ci/after"]);
       expect(seen(cloud.started[3])).toEqual({ result: "success", outputs: { one: "1", two: "2" } });
+      expect(cloud.started[3]).toMatchObject({ locks: ["db"], again: { job: "ci/after", on: "cloud" } });
       expect((await towerline(["wait"])).code).toBe(0);
     });
 
@@ -332,6 +333,61 @@ jobs:
       expect(last).toMatchObject({ locks: ["db"], again: { job: "ci/after", locks: ["db"] } });
       await settled(commit, 7);
     });
+  });
+
+  it("doesn't run one that a run left when another that goes on is to queue it", async () => {
+    const step = 'runs-on: ubuntu-latest, steps: [{ run: "true" }]';
+    const yml = `on: push\njobs:\n  a: { ${step} }\n  b: { needs: a, ${step} }\n`;
+    const settings = "defaults: { targets: [cloud] }\n";
+    const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": settings });
+    const run = ["run", "--detach", "--project", "web", "--job", "ci/b"];
+    expect((await towerline(run)).code).toBe(0);
+    expect((await towerline(run)).code).toBe(0);
+    await until("both to run", () => cloud.started.length === 2);
+    cloud.end(cloud.started[1]?.id as string, failed);
+    await until("the second run to be over", async () => {
+      const res = await new AgentClient(paths(home).socket).request("GET", `/v1/commits/${commit}`);
+      return ((await res.json()) as CommitHere).runs.some((one) => !one.going);
+    });
+    const { code, err } = await towerline(["rerun", "--failed"]);
+    expect([code, err]).toEqual([0, expect.stringContaining("1 of its jobs run, wait or are to come still")]);
+    await until("the failed one to run again", () => cloud.started.length === 3);
+    for (const job of [cloud.started[0], cloud.started[2]]) cloud.end(job?.id as string, passed);
+    await until("what needs it", () => cloud.started.length === 4);
+    cloud.end(cloud.started[3]?.id as string, passed);
+    await settled(commit, 4);
+    expect(jobs().map((job) => job.name)).toEqual(["ci/a", "ci/a", "ci/a", "ci/b"]);
+  });
+
+  it("gives what an entry for another system gave, wherever the others run again", async () => {
+    const [other, mine] =
+      process.platform === "darwin" ? ["ubuntu-latest", "macos-latest"] : ["macos-latest", "ubuntu-latest"];
+    const yml = `on: push
+jobs:
+  m:
+    runs-on: "\${{ matrix.os }}"
+    strategy: { fail-fast: false, matrix: { os: [${other}, ${mine}] } }
+    outputs: { word: "\${{ steps.s.outputs.word }}" }
+    steps: [{ run: "true" }]
+  b: { needs: m, runs-on: ${mine}, steps: [{ run: 'echo "word: \${{ needs.m.outputs.word }}"' }] }
+`;
+    const settings = "defaults: { targets: [cloud] }\n";
+    const commit = committed({ ".towerline/workflows/ci.yml": yml, ".towerline/towerline.yml": settings });
+    expect((await towerline(["run", "--detach", "--project", "web", "--job", "ci/b"])).code).toBe(0);
+    await until("both to run", () => cloud.started.length === 2);
+    const [first, second] = cloud.started;
+    cloud.end(first?.id as string, { ...passed, result: { result: "success", outputs: { word: "there" } } });
+    cloud.end(second?.id as string, failed);
+    await settled(commit, 2);
+    expect((await towerline(["rerun", "--failed", "--on", "local"])).code).toBe(0);
+    await settled(commit, 4);
+    expect(jobs().map((job) => [job.name, job.target])).toEqual([
+      [`ci/m (${other})`, "cloud"],
+      [`ci/m (${mine})`, "cloud"],
+      [`ci/m (${mine})`, "local"],
+      ["ci/b", "local"],
+    ]);
+    expect(readFileSync(jobs()[3]?.log as string, "utf8")).toContain("word: there\n");
   });
 
   it("runs an entry for another system where it is sent, or says that it can't: never that it was skipped", async () => {
