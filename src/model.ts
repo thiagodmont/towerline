@@ -97,6 +97,8 @@ export interface JobRequest {
    * router's to say.
    */
   given?: string;
+  /** The machine that pushed it here, by the id this router has for it (`Machines.pusher`): it may ask about it. */
+  pushedBy?: string;
 }
 
 /**

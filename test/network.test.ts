@@ -340,6 +340,47 @@ describe("the machines a router knows", () => {
     expect(() => machines.limit("pixel", null)).toThrow();
     expect(may(machines, "pixel")).toEqual([true, false, false]);
   });
+
+  it("gives each machine that may push an id of its own, kept before it is used", () => {
+    const file = join(root, "machines.json");
+    const kept = (...machines: object[]) =>
+      writeFileSync(
+        file,
+        JSON.stringify({
+          machines: machines.map((m, i) => ({
+            key: `${i}`.repeat(64),
+            seenAt: null,
+            about: null,
+            mayPush: true,
+            ...m,
+          })),
+        }),
+      );
+    // They joined a Towerline that gave none.
+    kept({ name: "a" }, { name: "b" }, { name: "c", mayPush: false });
+    const machines = new Machines(file);
+    const [a, b] = ["a", "b"].map((name) => machines.pusher(name)?.by);
+    expect(a).toMatch(/^[0-9a-f-]{36}$/);
+    expect(b).not.toBe(a);
+    expect(machines.pusher("c")).toBeUndefined();
+    expect(machines.pusher("d")).toBeUndefined();
+    expect(new Machines(file).pusher("a")?.by).toBe(a);
+    // Two of one id would see each other's.
+    for (const ids of [
+      ["x", "x"],
+      ["", "x"],
+      [1, "x"],
+    ]) {
+      kept({ name: "a", id: ids[0] }, { name: "b", id: ids[1] });
+      expect(() => new Machines(file)).toThrow("isn't the list of machines it was");
+    }
+    // One that can't be kept isn't given: it would be another after a restart.
+    kept({ name: "a" });
+    const again = new Machines(file);
+    rmSync(root, { recursive: true });
+    expect(() => again.pusher("a")).toThrow();
+    expect(() => again.pusher("a")).toThrow();
+  });
 });
 
 describe("the list of machines", () => {
@@ -903,6 +944,7 @@ describe("a runner that leaves its router", () => {
       },
       free: () => 1,
       push: () => false,
+      pushed: undefined as never,
       worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: () => told.promise }),
     });
     await network.follow({ router: address });
@@ -982,6 +1024,7 @@ describe("a router whose address changed", () => {
         },
         free: () => 1,
         push: () => false,
+        pushed: undefined as never,
         worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} }),
         addresses: async () => addresses,
         gateway: async () => gateway,

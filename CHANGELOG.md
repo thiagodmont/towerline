@@ -91,6 +91,10 @@ Each release's notes are its section here; the release workflow publishes them.
   It is off by default, it never goes to an older version, and it is refused where Homebrew or npm installed Towerline.
   `towerline machines` says `upgrading itself`, or why it couldn't: the old program is still there then. A runner older than
   this version is upgraded by hand once more.
+- **You see how your push goes on the machine you pushed from.** With `--may-push`, a laptop's push runs on its router, and
+  only the router could show it. `towerline ls` on the laptop lists what was pushed from there now, with the router's name,
+  and `towerline status`, `logs`, `logs --follow` and `cancel` take those jobs' ids. It shows nothing of the router's other
+  jobs. The router needs this version, and only jobs pushed after its upgrade are shown.
 
 ## 0.29.0
 

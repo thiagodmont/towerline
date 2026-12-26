@@ -246,6 +246,19 @@ towerline machines add laptop --may-push
 
 The laptop's pre-push hook stays as it is (`towerline run --detach --set …`). It asks the router to run the set, and the push goes on at once. The router waits for the commit to reach the remote, fetches it into a clone of its own, and runs the set as if you had pushed from there: same targets, locks and statuses on the commit. The jobs are in the router's `towerline ls`, history and logs.
 
+Since 0.30.0, the laptop shows them too:
+
+```text
+$ towerline ls
+local: 0 of 2 slots in use
+  nothing runs or waits
+pushed from here, on the router mac
+  running  web › ci/check  jmy4ah3jucd3cbdf9  for 41 s on phone, about 1 min left  fix/login
+  to come  web › ci/e2e    after ci/check
+```
+
+`towerline status`, `logs`, `logs --follow` and `cancel` take the ids of these jobs, on the laptop. It sees only what was pushed from it, never the router's other jobs. Of the jobs that ended, it lists the last 5 at most, each for an hour. When the router can't be reached, `towerline ls` shows the laptop's own jobs and says why the others are missing. Both machines need 0.30.0, and only jobs pushed after the router's upgrade are shown. A job's [files](/docs/guides/workflow-jobs#keep-a-jobs-files) stay on the router.
+
 - **It is a permission, off by default.** That machine's user can then run any commit of any repository the router can fetch, on the router, its runners and its clouds. A [limit](#limit-a-machine-to-some-projects) doesn't hold it back: what it pushes runs as your user. Give it only to a machine of yours you trust that much. Without it, a push runs on the machine you push from, as before.
 - **The router needs access to the repository**: its own git must be able to fetch it over `https` or `ssh`, and its own `gh` posts the statuses.
 - **When the router can't be reached** within 5 seconds, or says no, the set is queued on the machine you push from, and the push says why.

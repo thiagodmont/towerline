@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Git } from "./checkout.ts";
 import { repoUrl } from "./codehost.ts";
+import type { Pusher, PushWaiting } from "./pushed.ts";
 import { SET_NAME } from "./routing.ts";
 import { lastLine, type Ran, startCommand } from "./watch.ts";
 
@@ -89,7 +90,7 @@ export interface PushesOptions {
 /** The router's side: the pushes it took, each until its run is started. */
 export class Pushes {
   readonly #o: Required<PushesOptions>;
-  readonly #taken = new Map<Promise<void>, Push>();
+  readonly #taken = new Map<Promise<void>, { push: Push; by: string; at: number }>();
   readonly #left = new AbortController();
   /** What each clone is doing: one thing at a time. */
   readonly #busy = new Map<string, Promise<unknown>>();
@@ -108,21 +109,32 @@ export class Pushes {
     return this.#taken.size > 0;
   }
 
-  /** Takes a push from a machine: its jobs are run once its commit is on its remote. What fails is said. */
-  take(from: string, push: Push): void {
+  /**
+   * Takes a push from a machine, which its jobs say by its id (`by`): they are run once its commit is on its remote. What
+   * fails is said.
+   */
+  take(from: string, by: string, push: Push): void {
     const what = `${push.project} ${push.set ?? push.job} at ${push.commit.slice(0, 12)}, pushed from ${from}`;
-    const taken = this.#run(push, (line) => this.#o.say(`${what}: ${line}`))
+    const taken = this.#run(push, by, (line) => this.#o.say(`${what}: ${line}`))
       .then(
         (done) => this.#o.say(`${what}: ${done}`),
         (error: Error) => this.#o.say(`${what}: not run: ${error.message}`),
       )
       .finally(() => this.#taken.delete(taken));
-    this.#taken.set(taken, push);
+    this.#taken.set(taken, { push, by, at: Date.now() });
   }
 
   /** Whether one of this commit waits for it still, or is being started. */
   has(commit: string): boolean {
-    return [...this.#taken.values()].some((push) => push.commit === commit);
+    return [...this.#taken.values()].some(({ push }) => push.commit === commit);
+  }
+
+  /** Those of a machine whose jobs aren't queued yet, of the repositories it may run now. */
+  of({ by, may }: Pusher): PushWaiting[] {
+    return [...this.#taken.values()].flatMap(({ push, by: its, at }) => {
+      const { project, set, job, commit, branch = null, repo } = push;
+      return its === by && may(repo) ? [{ project, what: (set ?? job) as string, commit, branch, at }] : [];
+    });
   }
 
   /** Leaves those that wait or are looked for: they aren't run. One being started isn't waited for longer than a moment. */
@@ -131,7 +143,7 @@ export class Pushes {
     await Promise.race([Promise.all(this.#taken.keys()), Bun.sleep(1000)]);
   }
 
-  async #run(push: Push, say: (line: string) => void): Promise<string> {
+  async #run(push: Push, by: string, say: (line: string) => void): Promise<string> {
     const { folder, self, start, arrivesMs, lookMs } = this.#o;
     const { signal } = this.#left;
     const clone = join(folder, createHash("sha256").update(push.repo).digest("hex").slice(0, 16));
@@ -187,6 +199,8 @@ export class Pushes {
         ...(push.branch === undefined ? [] : ["--branch", push.branch]),
         "--repo",
         push.repo,
+        "--pushed-by",
+        by,
       ],
       clone,
     );

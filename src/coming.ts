@@ -28,6 +28,8 @@ export interface RunToCome {
   repo?: string;
   pr?: PullRequest;
   jobs: JobToCome[];
+  /** The machine that pushed it (`JobRequest.pushedBy`). */
+  pushedBy?: string;
   /** Its id, the same for every agent it says itself to; none from a Towerline before `wait`. */
   id?: string;
   /** Whether its working tree has changes: its jobs aren't its commit's. */
@@ -82,9 +84,9 @@ export function parseJobsToCome(jobs: unknown): JobToCome[] | string {
 /** What a run says as it connects, checked: or what is wrong with it. */
 export function parseRunToCome(body: unknown): RunToCome | string {
   if (!isObject(body)) return "a run is a JSON object";
-  const { project, commit, branch, repo, pr, id, dirty, planned } = body;
+  const { project, commit, branch, repo, pr, id, dirty, planned, pushedBy } = body;
   if (!isText(project)) return "`project` is a string";
-  for (const [name, value] of Object.entries({ commit, branch, repo, id })) {
+  for (const [name, value] of Object.entries({ commit, branch, repo, id, pushedBy })) {
     if (value !== undefined && !isText(value)) return `\`${name}\` is a string, not a blank one`;
   }
   if (pr !== undefined && !(isObject(pr) && Number.isSafeInteger(pr.number) && (pr.url === null || isText(pr.url)))) {
@@ -102,6 +104,7 @@ export function parseRunToCome(body: unknown): RunToCome | string {
     ...(isText(repo) ? { repo: repoUrl(repo) } : {}),
     ...(isObject(pr) ? { pr: { number: pr.number as number, url: pr.url as string | null } } : {}),
     ...(isText(id) ? { id } : {}),
+    ...(isText(pushedBy) ? { pushedBy } : {}),
     ...(dirty === true ? { dirty } : {}),
     ...(areTexts(planned) ? { planned } : {}),
     ...now,

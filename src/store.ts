@@ -140,6 +140,8 @@ const MIGRATIONS: readonly string[] = [
    alter table runs add column results text not null default '{}';`,
   // Why a job never ran, when its target couldn't start it.
   `alter table jobs add column why text;`,
+  // The machine that pushed it here, by the id its router has for it.
+  `alter table jobs add column pushed_by text;`,
 ];
 
 interface Row {
@@ -161,6 +163,7 @@ interface Row {
   remote: string | null;
   max_jobs: string | null;
   given: string | null;
+  pushed_by: string | null;
   again: string | null;
   command: string;
   weight: number;
@@ -180,7 +183,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, given, again, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, given, pushed_by, again, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -205,6 +208,7 @@ function toJob(row: Row): Job {
     ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
     ...(row.max_jobs === null ? {} : { maxJobs: JSON.parse(row.max_jobs) as Record<string, number> }),
     ...(row.given === null ? {} : { given: row.given }),
+    ...(row.pushed_by === null ? {} : { pushedBy: row.pushed_by }),
     ...(row.again === null ? {} : { again: JSON.parse(row.again) as Again }),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
@@ -294,10 +298,10 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, locks_on, steps, max_jobs, given, again, command, weight, targets, state,
+                           locks, locks_on, steps, max_jobs, given, pushed_by, again, command, weight, targets, state,
                            created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $locks_on, $steps, $max_jobs, $given, $again, $command, $weight, $targets, 'queued', $now)`,
+                 $locks, $locks_on, $steps, $max_jobs, $given, $pushed_by, $again, $command, $weight, $targets, 'queued', $now)`,
       )
       .run({
         id,
@@ -320,6 +324,7 @@ export class Store {
             ? null
             : JSON.stringify(request.maxJobs),
         given: request.given ?? null,
+        pushed_by: request.pushedBy ?? null,
         again: request.again === undefined ? null : JSON.stringify(request.again),
         command: JSON.stringify(request.command),
         weight: request.weight,
@@ -420,7 +425,13 @@ export class Store {
    * The usual time of each of these projects' jobs (by name): the nearest-rank median of its runs that passed and ended
    * at or after `since`, once it has `least`. In one query, by `JSON.stringify([project, name])`.
    */
-  usualTimes(names: readonly Pick<Job, "project" | "name">[], since: number, least: number): Map<string, number> {
+  usualTimes(
+    names: readonly Pick<Job, "project" | "name">[],
+    since: number,
+    least: number,
+    /** Of the runs for this repository only: a name says nothing of whose it is. */
+    repo: string | null = null,
+  ): Map<string, number> {
     if (names.length === 0) return new Map();
     const rows = this.#db
       .query(
@@ -432,10 +443,11 @@ export class Store {
                   count(*) over (partition by j.project, j.name) as runs
              from jobs j join asked a on a.project = j.project and a.name = j.name
             where j.state = 'passed' and j.ended_at >= $since and j.started_at is not null
+              and ($repo is null or j.repo = $repo)
          )
          select project, name, ran from runs where runs >= $least and rank = (runs + 1) / 2`,
       )
-      .all({ names: JSON.stringify(names.map((n) => [n.project, n.name])), since, least }) as {
+      .all({ names: JSON.stringify(names.map((n) => [n.project, n.name])), since, least, repo }) as {
       project: string;
       name: string;
       ran: number;
@@ -448,6 +460,16 @@ export class Store {
     const rows = this.#db
       .query(`select ${COLUMNS} from jobs where ended_at is not null order by ended_at desc, seq desc limit $n`)
       .all({ n }) as Row[];
+    return rows.map(toJob);
+  }
+
+  /** The last `n` jobs that ended of those a machine pushed (`JobRequest.pushedBy`), newest first. */
+  recentOf(pushedBy: string, n: number): Job[] {
+    const rows = this.#db
+      .query(
+        `select ${COLUMNS} from jobs where pushed_by = $by and ended_at is not null order by ended_at desc, seq desc limit $n`,
+      )
+      .all({ by: pushedBy, n }) as Row[];
     return rows.map(toJob);
   }
 

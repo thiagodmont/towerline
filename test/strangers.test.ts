@@ -73,6 +73,7 @@ describe("the runners' server", () => {
         report: () => ({}),
         bundle: () => undefined,
       } as never,
+      pushed: undefined as never,
       push: () => true,
       own: () => "mac",
       router: () => ({ name: "mac", about }),

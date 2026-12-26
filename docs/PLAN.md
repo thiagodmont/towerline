@@ -93,7 +93,7 @@ here, in the code or on a card, is the section of that name: this list says whic
   push from one.
   › Your machines · › A job there · › While it runs · › The machines, in one list · › Limiting a machine to some
   projects · › Their names · › Running without anyone there · › A runner that upgrades itself · › A push from a runner ·
-  › In what order
+  › The jobs pushed from a runner · › In what order
 - [joining](plan/joining.md): before you change how a machine joins its router and finds it again, or anything that a
   machine without a key can reach.
   › Connecting them · › Finding the router again · › Joining by name · › What protects it

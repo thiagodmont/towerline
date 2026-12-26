@@ -25,6 +25,7 @@ import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
+import { saidIn } from "./link.ts";
 import { ownKept, pruneLogs } from "./logs.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachinesView, machineName } from "./machines.ts";
@@ -32,6 +33,7 @@ import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
 import { ownFolder, paths, socketTooLong } from "./paths.ts";
 import { identity } from "./program.ts";
+import { PushedJobs, readPushed } from "./pushed.ts";
 import { type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import type { RefusalTimes } from "./refusals.ts";
@@ -374,11 +376,18 @@ export function startAgent({
           .filter((job) => (job.target === null ? job.targets.includes(LOCAL) : job.target === LOCAL));
         return queue.local.slots - here.reduce((sum, job) => sum + job.weight, 0) - weightOver;
       },
-      push: (name, push) => {
+      push: (name, by, push) => {
         if (stopping || leaving?.why === "asked") return false;
-        pushes.take(name, push);
+        pushes.take(name, by, push);
         return true;
       },
+      pushed: new PushedJobs({
+        queue,
+        logs: p.logs,
+        runs: () => coming.list(queue.targets().map((t) => t.name)),
+        waiting: (who) => pushes.of(who),
+        usual: (jobs) => usualOfRepos(queue, jobs, Date.now()),
+      }),
       worker: (router, name) =>
         new Worker({
           runs: p.runs,
@@ -879,7 +888,10 @@ interface Context {
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
   configure: (change: unknown) => Promise<ConfigView>;
   /** The machines that share this queue (`/v1/machines`). */
-  network: { view(): MachinesView } & Pick<Network, "joining" | "typed" | "remove" | "removeAll" | "push">;
+  network: { view(): MachinesView } & Pick<
+    Network,
+    "joining" | "typed" | "remove" | "removeAll" | "push" | "askPushed" | "pushedThere"
+  >;
   /** A code for another machine to join this one with (`POST /v1/machines`): `listening` says where, if only from now. */
   addMachine: (
     name: string | undefined,
@@ -923,6 +935,7 @@ const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
 const COMING = /^\/v1\/coming\/([^/]+)$/;
 const COMMIT = /^\/v1\/commits\/([0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOG = /^\/v1\/jobs\/([^/]+)\/log$/;
+const PUSHED = /^\/v1\/pushed(?:\/([A-Za-z0-9-]{1,64})(?:\/(log|cancel))?)?$/;
 
 const areWords = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((word) => typeof word === "string");
@@ -1132,19 +1145,63 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       throw error;
     }
   }
+  const pushed = PUSHED.exec(path);
+  if (pushed !== null) {
+    const [, ref, what] = pushed;
+    const wanted = what === "cancel" ? "POST" : "GET";
+    if (method !== wanted) return notAllowed(wanted);
+    if (ref === undefined) return json(200, { pushed: (await ctx.network.pushedThere()) ?? null });
+    return ofPushed(ctx.network, ref, what, url.searchParams.get("from") ?? "0");
+  }
   return json(404, { error: `no such endpoint: ${method} ${path} (this agent serves API v${API})` });
 }
 
+/** How long a router has to answer about one job: its log's part comes with it. */
+const PUSHED_JOB_MS = 10_000;
+
+/** A job pushed from here, by its id or the start of it: what its router says of it, a part of its log, or its end. */
+async function ofPushed(
+  network: Pick<Network, "askPushed">,
+  ref: string,
+  what: string | undefined,
+  from: string,
+): Promise<Response> {
+  if (!/^[0-9]+$/.test(from)) return json(400, { error: "`from` is a byte, from 0" });
+  const path = `/${ref}${what === undefined ? "" : `/${what}`}`;
+  const asked = await network.askPushed(path, what === "log" ? { from: Number(from) } : {}, PUSHED_JOB_MS);
+  if (asked === undefined) return json(404, { error: "no such job" });
+  const { router } = asked;
+  if ("why" in asked) return json(502, { router, error: asked.why });
+  const { res } = asked;
+  if (what === "log" && res.ok) {
+    const headers = ["x-log-from", "x-log-next", "x-log-done"].flatMap((name) => {
+      const value = res.headers.get(name);
+      return value === null ? [] : [[name, value] as [string, string]];
+    });
+    return new Response(res.body, { headers: [["content-type", "application/octet-stream"], ...headers] });
+  }
+  const { job: its, error } = await saidIn(res);
+  const job = readPushed(its);
+  if (res.ok && job !== undefined) return json(200, { router, job });
+  return json(res.ok ? 502 : res.status, { router, error: String(error ?? `it answered ${res.status}`).slice(0, 200) });
+}
+
 /** The usual time of each of `jobs` that has one, by id: the median of its project and name's passed runs lately. */
-function usualOf(queue: Queue, jobs: readonly Job[], now: number): Record<string, number> {
+function usualOf(queue: Queue, jobs: readonly Job[], now: number, repo?: string): Record<string, number> {
   const names = new Map(jobs.map((job) => [JSON.stringify([job.project, job.name]), job]));
-  const byName = queue.usualTimes([...names.values()], now - USUAL_MS, MIN_USUAL);
+  const byName = queue.usualTimes([...names.values()], now - USUAL_MS, MIN_USUAL, repo);
   const usual: Record<string, number> = {};
   for (const job of jobs) {
     const ms = byName.get(JSON.stringify([job.project, job.name]));
     if (ms !== undefined) usual[job.id] = ms;
   }
   return usual;
+}
+
+/** The same of runs for each job's own repository alone: whoever pushed it named its project as they liked. */
+function usualOfRepos(queue: Queue, jobs: readonly Job[], now: number): Record<string, number> {
+  const byRepo = Map.groupBy(jobs, (job) => job.repo ?? "");
+  return Object.assign({}, ...[...byRepo].map(([repo, its]) => usualOf(queue, its, now, repo)));
 }
 
 /** `POST /v1/jobs`: queues the job and streams its events while the connection holds it (`Event`). */
