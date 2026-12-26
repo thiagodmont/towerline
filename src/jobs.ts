@@ -286,6 +286,8 @@ export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): 
 function barredFrom(job: WorkflowJob, settings: Settings, places: readonly string[], here = LOCAL) {
   const barred: Record<string, string[]> = {};
   for (const name of places) {
+    // Towerline has no such target: a typo, which `placementProblem` says.
+    if (!TARGET_NAMES.includes(name)) continue;
     const why = blockersOn(job, settings, name === LOCAL ? here : name);
     if (why.length > 0) barred[name] = why;
   }
@@ -1345,7 +1347,7 @@ async function runWorkflowJob(
     // Each entry's runs-on is read here: one that can't be fails the job before any entry is queued. This machine
     // runs the entries `entriesHere` picks (runs-on a notice there, as ever); another target, those whose runs-on
     // names a system it runs. A job only for the user's machines runs this one's entries only (those its others run,
-    // when this one runs no jobs): which run never depends on what is connected.
+    // when this one runs no jobs, or can't run this one): which run never depends on what is connected.
     const here = entriesHere(all, runsOnFor, container === undefined ? run.sys.platform : "linux");
     const suited = (entry: Entry) => container === undefined || containerSuits(runsOnFor(entry));
     const local = onlyOwn(asked);
@@ -1362,7 +1364,8 @@ async function runWorkflowJob(
     const known = knownTo(container, run.known);
     const systemsOf = (name: string) => known?.find((k) => k.name === name)?.systems;
     const theirs = all.filter((entry) => runsOnSystems(runsOnFor(entry), systemsOf(MACHINE)));
-    const own = runsJobsHere(run.known ?? []) || theirs.length === 0 ? here : theirs;
+    const runsHere = runsJobsHere(run.known ?? []) && able.barred[LOCAL] === undefined;
+    const own = runsHere || theirs.length === 0 ? here : theirs;
     // One asked for by name is never left out: with no target that runs it, it fails, saying so.
     const asks = (entry: Entry) => named.includes(nameOf(entry));
     // What passed already isn't run again, but for what was asked for: the entries named, or the job.
@@ -1731,9 +1734,14 @@ function placesOf(
   options: Options,
   sys: Pick<System, "env">,
 ): string[] {
-  const places = queueTargets(targetsOf(options, jobRouting(settings.routing, key)));
-  const able = job === undefined ? { places } : runnable(job, settings, places, options, sys);
-  return typeof able === "string" ? places : able.places;
+  const listed = targetsOf(options, jobRouting(settings.routing, key));
+  const places = queueTargets(listed);
+  if (job === undefined) return places;
+  const able = runnable(job, settings, places, options, sys);
+  if (typeof able !== "string") return able.places;
+  // `local` is the user's other machines too: one of them may take what this one can't.
+  const theirs = runnable(job, settings, queueTargets(listed, true), options, sys);
+  return typeof theirs === "string" ? places : theirs.places;
 }
 
 /**

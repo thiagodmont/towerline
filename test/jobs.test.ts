@@ -805,6 +805,11 @@ jobs:
     // In the slot of another job it runs here, wherever it may go: refused.
     const nested = await run("--name", "outer", "--", ...sys.self, "run", "--job", "w/there");
     expect(nested.code).toBe(125);
+    // A target there isn't is a typo, not one that can't run it.
+    settings("jobs:\n  w/here: { targets: [local, baot], on: { local: { skip: [sign, act] } } }\n");
+    expect((await run("--job", "w/here")).err).toContain("w/here: no target is called `baot`");
+    expect((await towerline(sys, "jobs")).out).toMatch(/w\/here +can't run here: no target is called `baot`/);
+    settings("jobs:\n  w/there: { targets: [local, boat], on: { boat: { skip: [sign, act] } } }\n");
     // Its one able target not turned on: it says both.
     await agent.stop();
     agent = startAgent({ dir: home });
