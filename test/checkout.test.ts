@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkoutsOf, gitWith, lease, repositories, type Source, sourceOf, withoutGitEnv } from "../src/checkout.ts";
@@ -211,6 +211,26 @@ describe("a project's checkouts", () => {
     expect(readFileSync(join(again.path, "a"), "utf8")).toBe("1");
     expect(await inRepo("worktree", "list")).toContain(again.path);
     again.release();
+  });
+
+  it("make one again in a copy of the folder: git would move the one it was copied from", async () => {
+    const [one, two] = [await commit("a", "1"), await commit("b", "2")];
+    const theirs = await lease({ checkouts, project: "web", repo, commit: one }, git);
+    const copy = join(dir, "copy");
+    cpSync(checkouts, copy, { recursive: true });
+    const { path, release } = await lease({ checkouts: copy, project: "web", repo, commit: two }, git);
+    expect(path).toBe(theirs.path.replace(checkouts, copy));
+    expect([await run(path, "rev-parse", "HEAD"), await run(path, "status", "--porcelain")]).toEqual([two, ""]);
+    expect(await run(theirs.path, "rev-parse", "HEAD")).toBe(one);
+    expect(await run(theirs.path, "status", "--porcelain")).toBe("");
+    release();
+    theirs.release();
+    // Its own from then on.
+    const ignored = join(path, "deps", "kept");
+    mkdirSync(dirname(ignored));
+    writeFileSync(ignored, "");
+    (await lease({ checkouts: copy, project: "web", repo, commit: one }, git)).release();
+    expect(existsSync(ignored)).toBe(true);
   });
 
   it("refuse a lock file that isn't one", async () => {

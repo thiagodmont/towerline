@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -571,6 +572,29 @@ describe("what killed runs left", () => {
     expect([...engine.has.containers]).toEqual(["towerline-00000000000000bb"]);
     expect(engine.has.images.size).toBe(0);
     running?.close();
+  });
+
+  it("in a copy of Towerline's folder is its folder alone: the container and the image are of the first", async () => {
+    const engine = new FakeEngine(
+      (box) => `until [ -e ${quoted(join(top, "go"))} ]; do sleep 0.01; done; ${passes(box)}`,
+    );
+    const run = start(engine);
+    await until(() => engine.boxes.length === 1);
+    try {
+      const copy = join(top, "copy");
+      cpSync(home, copy, { recursive: true });
+      expect(hasContainers(copy)).toBe(true);
+      const has = [[...engine.has.containers], [...engine.has.images]];
+      expect(has.map((all) => all.length)).toEqual([1, 1]);
+      await sweep(copy, engine);
+      expect(hasContainers(copy)).toBe(false);
+      expect([[...engine.has.containers], [...engine.has.images]]).toEqual(has);
+    } finally {
+      writeFileSync(join(top, "go"), "");
+      await run.ended;
+    }
+    expect((await run.ended).code).toBe(0);
+    expect(left()).toEqual([]);
   });
 
   it("isn't its image when it was killed as that came: the user may have downloaded it since", async () => {
