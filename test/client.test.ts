@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -134,11 +134,16 @@ describe("the client", () => {
   });
 
   it("gives an agent it starts its time from then, however long that took", async () => {
-    const start = async (d: string) => {
-      await Bun.sleep(300);
+    const start = (d: string) => {
+      // As if starting it had taken all the time it had to answer.
+      setSystemTime(Date.now() + 10_000);
       setTimeout(() => agents.push(startAgent({ dir: d })), 50);
     };
-    expect((await ensureAgent(dir, { start, waitMs: 250 })).pid).toBe(process.pid);
+    try {
+      expect((await ensureAgent(dir, { start, waitMs: 10_000 })).pid).toBe(process.pid);
+    } finally {
+      setSystemTime();
+    }
   });
 
   it("ends its wait when it is told to: for one that starts, and for one that doesn't answer", async () => {
