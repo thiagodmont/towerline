@@ -10,6 +10,7 @@
   },
   "listen": { "value": "192.168.1.10:7433", "set": true, "running": "192.168.1.10:7433" },
   "router": { "value": null, "set": false, "running": null },
+  "upgrade": { "value": null, "set": false, "running": null },
   "targetsOver": null,
   "restart": true
 }

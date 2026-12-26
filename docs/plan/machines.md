@@ -53,7 +53,8 @@ when it has room, and the question waits there until there is one.
   settings and no access to the code host. It needs Towerline, git, and the tools the job uses (its log says which were asked
   for, and which it has).
 - **The same Towerline on both.** A runner of another version stays connected and is given no job: both machines say so, and
-  which one to upgrade. The recipe is one version's, read by the same version.
+  which one to upgrade, unless it upgrades itself (› A runner that upgrades itself). The recipe is one version's, read by
+  the same version.
 - **A new folder for each job**, deleted when it ends, however it ended, and after a crash when the agent starts again. Every
   process the job started is stopped with it: they are one process group, so one that left it (a daemon) isn't found. After
   a crash, a group is killed only while its first process is still that job's. `sudo` is refused unless the settings allow it, as on `local`: the machine is
@@ -157,6 +158,31 @@ A runner's agent starts by itself and comes back after a crash or an upgrade. `t
 (launchd, at sign-in: a Mac runner signs in by itself and doesn't sleep) and on Linux (a systemd user service, with
 lingering, so it runs with nobody signed in). Under another service manager, `towerline agent` runs in the
 foreground and stops on SIGTERM. Android works inside a Debian in Termux, and isn't officially supported.
+
+### A runner that upgrades itself
+
+After a release, a runner gets no job until it has its router's version. `towerline config set upgrade router`, on the
+runner, has it go there by itself (`src/selfupgrade.ts`, TOW-83). It is off by default, and only its own user turns it on:
+what it downloads then runs as them.
+
+- **The router says a version, nothing more**: no address, no file. The runner takes three numbers with dots, after its
+  own version, and gets that release from Towerline's own Releases on GitHub. It never goes back: a router that says an older
+  one changes nothing, so it can't bring back a hole that a release closed.
+- **From GitHub itself**: its certificate is checked whatever `NODE_TLS_REJECT_UNAUTHORIZED` says, as for the router's.
+- **Checked before it is used**: the archive's SHA-256 is that of the release's `checksums.txt`, it has a size limit, the
+  program says that very version, and it reads this machine's settings. The checksums come from the same place as the
+  archive: they catch a broken download, not a release that someone else published in Towerline's name. Releases have no
+  signature yet.
+- **Put in place once nothing runs or waits**: written whole beside the program, then renamed over it. A download that
+  breaks, a full disk or a program that doesn't start there leaves the old one as it was. The agent then restarts as after
+  any upgrade (The local agent › Upgrades). The program it replaced stays in `upgrades/` in Towerline's folder. One that its
+  user put there since the agent started is left: it may be newer.
+- **Not a program that an installer owns.** Homebrew and npm would no longer know what they have: the setting is refused
+  there, with the command to run. It is refused as well for another user's program, and for a folder this user can't write.
+- **`towerline machines` says it**, on both: `upgrading itself`, or `needs upgrade` with why it couldn't. It tries again
+  after 10 minutes, then after twice as long each time, 6 hours at most.
+- **Something must start the agent again**, as after any upgrade: the service, or what starts that machine's programs.
+- **It works from the first release that has it**: a runner older than that is upgraded by hand once more.
 
 ### A push from a runner
 

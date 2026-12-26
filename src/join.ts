@@ -4,7 +4,7 @@ import { RIGHT, spaced } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
 import { PREFIX, parseCode } from "./code.ts";
-import { changeConfig } from "./config.ts";
+import { changeConfig, TO_ROUTER } from "./config.ts";
 import { aboutNow, apply, upgradeText } from "./configure.ts";
 import { findRouters } from "./find.ts";
 import { type RouterFile, readRouter } from "./link.ts";
@@ -46,12 +46,12 @@ export async function joinRouter(
       io.err("The machine this code is of decides what runs here, as your user: join only one of yours.\n");
     }
     await ensureAgent(dir, { self: sys.self, start: starter(sys) });
-    const { slots } = await apply(p, new AgentClient(p.socket), { router });
+    const { slots, upgrade: itself } = await apply(p, new AgentClient(p.socket), { router });
     const its = readRouter(p.router) as RouterFile;
     const { host } = hostPort(its.address.slice("https://".length));
     const over = inTailscale(host) ? "Tailscale" : "your network";
     io.out(`✓ Joined ${its.router?.name ?? its.address} as ${its.name}, over ${over}\n`);
-    const upgrade = upgradeText(its);
+    const upgrade = upgradeText(its, itself?.value === TO_ROUTER);
     if (upgrade !== undefined) io.err(`${upgrade}\n`);
     await keepRunning(dir, io, sys, person);
     io.err(`It takes ${atOnce(slots.value)}. For more: \`towerline config set slots 2\`\n`);

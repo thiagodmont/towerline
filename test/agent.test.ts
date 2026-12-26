@@ -15,13 +15,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Agent, AlreadyRunning, identity, KEEP_MS, programVersion, startAgent } from "../src/agent.ts";
+import { type Agent, AlreadyRunning, KEEP_MS, programVersion, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
 import type { CodeHost } from "../src/codehost.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { FILES_CAP, LOGS_CAP, logOf } from "../src/logs.ts";
 import { paths } from "../src/paths.ts";
+import { identity } from "../src/program.ts";
 import { Store } from "../src/store.ts";
 import { VERSION } from "../src/version.ts";
 import { until } from "./until.ts";

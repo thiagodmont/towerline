@@ -13,14 +13,16 @@ import {
   checkCloudName,
   DEFAULT_PORT,
   readConfig,
+  TO_ROUTER,
 } from "./config.ts";
 import { join, type RouterFile, readRouter, routerText } from "./link.ts";
-import { type About, atOnce, type MachinesView, olderOf, ownName, runningJobs } from "./machines.ts";
+import { type About, atOnce, isBefore, type MachinesView, olderOf, ownName, runningJobs } from "./machines.ts";
 import { systemsOf } from "./model.ts";
 import { working } from "./network.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
 import { type Role, roleOf, roleText } from "./role.ts";
 import { CLOUD_NAMES, cloudTargetNames, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
+import { notReplaceable } from "./selfupgrade.ts";
 import { installed } from "./service.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
@@ -48,6 +50,8 @@ export interface ConfigView {
   listen: Setting<string | null>;
   /** The router it runs jobs for; null: none. */
   router: Setting<string | null>;
+  /** `router`: it upgrades itself to its router's version; null: by hand. The agent goes by the file as it is. */
+  upgrade: Setting<string | null>;
   /** The variable that says the agent's targets over the file, when one does (`TOWERLINE_TARGETS`). */
   targetsOver: string | null;
   /** Whether the agent runs with other settings than these, and takes these once restarted. */
@@ -98,6 +102,7 @@ export function configView(p: Paths, info?: AgentInfo): ConfigView {
     keys,
     listen,
     router,
+    upgrade: { value: config.upgrade ?? null, set: config.upgrade !== undefined, running: null },
     targetsOver,
     restart,
   };
@@ -117,8 +122,8 @@ export function configText(view: ConfigView): string {
     const now = running !== null && say(running) !== say(value) ? `; the agent runs with ${say(running)}` : "";
     return `${name}: ${say(value)}${set ? "" : " (the default)"}${now}${over ? ", as TOWERLINE_TARGETS said where it started" : ""}\n`;
   };
-  const none = (name: string, { value, set }: Setting<string | null>) =>
-    `${name}: ${value ?? "none"}${set ? "" : " (the default)"}\n`;
+  const none = (name: string, { value, set }: Setting<string | null>, other = "none") =>
+    `${name}: ${value ?? other}${set ? "" : " (the default)"}\n`;
   const names = (list: string[]) => (list.length === 0 ? "none" : list.join(","));
   return (
     `role: ${roleText(view.role)}\n` +
@@ -129,13 +134,22 @@ export function configText(view: ConfigView): string {
       .join("") +
     none("listen", view.listen) +
     none("router", view.router) +
+    // An agent from before it doesn't say it.
+    (view.upgrade === undefined ? "" : none("upgrade", view.upgrade, "by hand")) +
     `file: ${view.file}\n`
   );
 }
 
 const USAGE =
   "usage: towerline config [--json] | config set <setting> <value> | config set listen [address] | config unset <setting> | config add targets <name> | config remove targets <name>";
-const SETTINGS = ["slots", "targets", ...Object.keys(KEY_VARS).map((name) => `keys.${name}`), "listen", "router"];
+const SETTINGS = [
+  "slots",
+  "targets",
+  ...Object.keys(KEY_VARS).map((name) => `keys.${name}`),
+  "listen",
+  "router",
+  "upgrade",
+];
 
 /** The change `set <setting> <value>` or `unset <setting>` asks for (`value` undefined), or what is wrong with it. */
 function changeOf(setting: string, value: string | undefined): ConfigChange | string {
@@ -148,6 +162,12 @@ function changeOf(setting: string, value: string | undefined): ConfigChange | st
     if (value === undefined) return { targets: null };
     const names = value.split(",").map((name) => name.trim());
     return { targets: value.trim() === "none" ? [] : names };
+  }
+  if (setting === "upgrade") {
+    if (value === undefined) return { upgrade: null };
+    return value.trim() === TO_ROUTER
+      ? { upgrade: TO_ROUTER }
+      : `\`upgrade\` is \`${TO_ROUTER}\`: this machine then goes to its router's version by itself (\`config unset upgrade\`: by hand)`;
   }
   if (setting === "listen" || setting === "router") return { [setting]: value?.trim() ?? null };
   return { keys: { [setting.slice("keys.".length)]: value ?? null } };
@@ -215,7 +235,12 @@ export async function configure(args: readonly string[], io: Io, sys: System): P
     const before = set && setting === "listen" ? readConfig(p).listen : undefined;
     const change = changeOf(setting as string, find ? await found(sys, before) : value);
     if (typeof change === "string") return usage(change);
+    if (change.upgrade === TO_ROUTER) {
+      const why = sys.self.length > 1 ? "it runs from its source here" : notReplaceable(sys.self[0] as string);
+      if (why !== undefined) throw new Error(`Towerline can't upgrade itself on this machine: ${why}`);
+    }
     const view = await apply(p, client, change);
+    if (change.upgrade === TO_ROUTER) io.err(upgradeNotes(view, installed(sys) !== undefined));
     // These two are the start of something: what came of it and what is next, in place of every setting.
     if (!json && set && setting === "listen") io.out(await listenText(view, client, { found: find, before }));
     else if (!json && set && setting === "router") io.out(joinedText(view, p, sys));
@@ -268,9 +293,22 @@ async function listenText(
   );
 }
 
-/** Which to upgrade, when a router just joined has another version than this machine; else nothing. */
-export function upgradeText({ router }: RouterFile): string | undefined {
+/** What a machine that upgrades itself from now needs, when it lacks it. */
+function upgradeNotes({ router }: ConfigView, service: boolean): string {
+  const lines = [
+    ...(router.value === null ? ["it has no router yet: it upgrades itself once it joined one"] : []),
+    ...(service
+      ? []
+      : ["its agent stops to start again upgraded: that takes a service (`towerline agent install`, or your own)"]),
+  ];
+  return lines.map((line) => `towerline config: ${line}\n`).join("");
+}
+
+/** Which to upgrade, when a router just joined has another version than this machine; else nothing. `itself`: it does so. */
+export function upgradeText({ router }: RouterFile, itself: boolean): string | undefined {
   if (router === undefined || router.version === VERSION) return undefined;
+  if (itself && isBefore(VERSION, router.version))
+    return `This machine has Towerline ${VERSION}: it upgrades itself to the router's, ${router.version}, and gets no job until then`;
   return `This machine has Towerline ${VERSION}, the router ${router.version}: it gets no job until you upgrade ${olderOf(VERSION, router.version, "this one")}`;
 }
 
@@ -278,7 +316,7 @@ export function upgradeText({ router }: RouterFile): string | undefined {
 export function joinedText(view: ConfigView, p: Paths, sys: System): string {
   const its = readRouter(p.router) as RouterFile;
   const lines = [`joined ${its.router?.name ?? its.address} as ${its.name}: it takes ${atOnce(view.slots.value)}`];
-  const upgrade = upgradeText(its);
+  const upgrade = upgradeText(its, view.upgrade?.value === TO_ROUTER);
   if (upgrade !== undefined) lines.push(upgrade);
   const next = [
     // An agent runs here, perhaps, but it ends with this machine's session unless it is a service.
@@ -341,7 +379,13 @@ export async function joining(
 }
 
 /** What this machine says of itself to another. */
-export function aboutNow({ slots, used = 0, running = [], containers }: Pick<About, "slots"> & Partial<About>): About {
+export function aboutNow({
+  slots,
+  used = 0,
+  running = [],
+  containers,
+  upgrade,
+}: Pick<About, "slots"> & Partial<About>): About {
   const system = systemsOf(process.platform)[0] ?? process.platform;
   return {
     version: VERSION,
@@ -351,5 +395,6 @@ export function aboutNow({ slots, used = 0, running = [], containers }: Pick<Abo
     used,
     running: runningJobs(running),
     ...(containers === true ? { containers } : {}),
+    ...(upgrade === undefined ? {} : { upgrade }),
   };
 }

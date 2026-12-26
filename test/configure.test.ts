@@ -72,12 +72,48 @@ async function hold(body: Record<string, unknown>, until: Event["event"]) {
 }
 
 describe("towerline config", () => {
+  it("has it upgrade itself to its router's version, where its program is its own to replace", async () => {
+    const program = join(dir, "towerline");
+    writeFileSync(program, "");
+    const as = async (self: string[], ...args: string[]) => {
+      const said = { out: "", err: "" };
+      const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+      const code = await cli(["config", ...args], io, {
+        ...realSystem(),
+        env: { TOWERLINE_HOME: dir },
+        home: dir,
+        self,
+      });
+      return { code, ...said };
+    };
+    expect(await as(["bun", "main.ts"], "set", "upgrade", "router")).toMatchObject({
+      code: EXIT.error,
+      err: "towerline config: Towerline can't upgrade itself on this machine: it runs from its source here\n",
+    });
+    expect((await as([join(dir, "gone")], "set", "upgrade", "router")).err).toContain("can't be read");
+    expect(existsSync(paths(dir).config)).toBe(false);
+    const on = await as([program], "set", "upgrade", "router");
+    expect(on.code).toBe(EXIT.ok);
+    expect(on.out).toContain("\nupgrade: router\n");
+    expect(on.err).toContain("it has no router yet: it upgrades itself once it joined one\n");
+    expect(on.err).toContain("that takes a service (`towerline agent install`, or your own)\n");
+    expect(file()).toEqual({ upgrade: "router" });
+    expect(await config("set", "upgrade", "latest")).toMatchObject({
+      code: EXIT.usage,
+      err: expect.stringContaining("`upgrade` is `router`"),
+    });
+    expect((await config("unset", "upgrade")).out).toContain("\nupgrade: by hand (the default)\n");
+    expect(file()).toEqual({});
+    writeFileSync(paths(dir).config, '{"upgrade": "latest"}');
+    expect((await config()).err).toContain("`upgrade` is `router` (to its router's version, by itself), or not there");
+  });
+
   it("says each setting, its default when the file doesn't say it, and starts no agent", async () => {
     const { code, out, err } = await config();
     expect(code).toBe(EXIT.ok);
     expect(out).toBe(
       "role: router and runner: it decides where jobs go, and runs some itself\nslots: 1 (the default)\ntargets: github (the default)\nkeys.instabox: CI_INSTABOX_KEY (the default)\n" +
-        `keys.boat: CI_BOAT_KEY (the default)\nlisten: none (the default)\nrouter: none (the default)\nfile: ${paths(dir).config}\n`,
+        `keys.boat: CI_BOAT_KEY (the default)\nlisten: none (the default)\nrouter: none (the default)\nupgrade: by hand (the default)\nfile: ${paths(dir).config}\n`,
     );
     expect(err).toBe("");
     expect(existsSync(paths(dir).socket)).toBe(false);
@@ -99,6 +135,7 @@ describe("towerline config", () => {
       },
       listen: { value: null, set: false, running: null },
       router: { value: null, set: false, running: null },
+      upgrade: { value: null, set: false, running: null },
       targetsOver: null,
       restart: true,
     });
@@ -125,7 +162,7 @@ describe("towerline config", () => {
       expect(err).toContain("usage: towerline config");
     }
     expect((await config("set", "slot", "2")).err).toContain(
-      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, listen, router)",
+      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, listen, router, upgrade)",
     );
     expect((await config("set", "slots", "two")).code).toBe(EXIT.usage);
     const { code, err } = await config("set", "targets", "mars");

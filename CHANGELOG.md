@@ -85,6 +85,12 @@ Each release's notes are its section here; the release workflow publishes them.
   be left out on one target (`on: { github: { skip: [sign] } }`), but only the settings for this machine were looked at: such
   a job was refused though GitHub's machines would have run it, and one whose step was left out here only went there and
   failed. A target that can't run a job is passed over now, and the run and `towerline jobs` say why.
+- **A runner can upgrade itself to its router's version.** After a release, each of your other machines got no job until
+  someone upgraded it. Run `towerline config set upgrade router` on one, once: it then downloads its router's version from
+  Towerline's releases, checks it against their checksums, puts it in place once nothing runs there, and restarts into it.
+  It is off by default, it never goes to an older version, and it is refused where Homebrew or npm installed Towerline.
+  `towerline machines` says `upgrading itself`, or why it couldn't: the old program is still there then. A runner older than
+  this version is upgraded by hand once more.
 
 ## 0.29.0
 

@@ -26,9 +26,14 @@ export interface Config {
   listen?: string;
   /** The router this machine runs jobs for (`https://192.168.1.10:7433`); none when the file doesn't say. */
   router?: string;
+  /** Whether it upgrades itself: to its router's version (`router`), or never, when the file doesn't say. */
+  upgrade?: typeof TO_ROUTER;
   /** This machine's name among the user's others; when the file doesn't say, one made from its host's (`machineName`). */
   name?: string;
 }
+
+/** What `upgrade` may be. */
+export const TO_ROUTER = "router";
 
 const DEFAULTS: Config = { slots: 1, slotsFrom: "default" };
 
@@ -62,7 +67,7 @@ function checked(value: unknown, p: Paths): Config {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`\`${p.config}\` is a JSON object, such as {"slots": 2}`);
   }
-  const { slots, targets, keys, listen, router, name, ...rest } = value as Record<string, unknown>;
+  const { slots, targets, keys, listen, router, name, upgrade, ...rest } = value as Record<string, unknown>;
   const unknown = Object.keys(rest)[0];
   if (unknown !== undefined) throw new Error(`\`${p.config}\` has a setting Towerline doesn't know: \`${unknown}\``);
   if (
@@ -82,10 +87,16 @@ function checked(value: unknown, p: Paths): Config {
   if (name !== undefined && (typeof name !== "string" || !MACHINE_NAME.test(name))) {
     throw new Error(`\`${p.config}\`: \`name\` is 1 to 32 letters, digits and \`-\``);
   }
+  if (upgrade !== undefined && upgrade !== TO_ROUTER) {
+    throw new Error(
+      `\`${p.config}\`: \`upgrade\` is \`${TO_ROUTER}\` (to its router's version, by itself), or not there`,
+    );
+  }
   const named = {
     ...(name === undefined ? {} : { name }),
     ...(listen === undefined ? {} : { listen: listen as string }),
     ...(router === undefined ? {} : { router: router as string }),
+    ...(upgrade === undefined ? {} : { upgrade: TO_ROUTER as typeof TO_ROUTER }),
     ...(targets === undefined ? {} : { targets: [...(targets as string[])] }),
     ...(keys === undefined ? {} : { keys: { ...(keys as Record<string, string>) } }),
   };
@@ -145,6 +156,7 @@ export interface ConfigChange {
   listen?: string | null;
   /** The code `towerline machines add` makes on the router (`joining`). */
   router?: string | null;
+  upgrade?: string | null;
   /** This machine's name (`machines rename`, which says first when another has it). */
   name?: string;
 }

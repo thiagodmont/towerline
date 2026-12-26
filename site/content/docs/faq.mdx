@@ -108,6 +108,8 @@ On a Mac with the agent as a service installed before 0.29.0, run `towerline age
 
 The agent notices the new version and restarts into it once nothing runs or waits. The menu bar gives way to the new version on its own. `towerline agent status` says when the agent is another version than the CLI. An agent that is never idle never gets that pause: `towerline agent restart` restarts it once its jobs end.
 
+With several machines, upgrade each one: they need the same version. Since 0.30.0, a runner can [upgrade itself](/docs/targets/machine#let-a-runner-upgrade-itself) to its router's.
+
 </Accordion>
 
 <Accordion title="macOS asks whether Towerline may use my Documents folder">

@@ -195,6 +195,11 @@ describe("the machines a router knows", () => {
 
   it("say what they are in words a terminal can show", () => {
     expect(parseAbout(about)).toEqual(about);
+    const heardOf = (upgrade: unknown) => (parseAbout({ ...about, upgrade }) as About).upgrade;
+    expect(heardOf({ to: "0.31.0" })).toEqual({ to: "0.31.0" });
+    expect(heardOf({ to: "0.31.0", why: `no\u001b[2J${"x".repeat(300)}` })?.why).toHaveLength(200);
+    expect(heardOf({ to: "0.31.0", why: "no\u001b[2J" })?.why).not.toContain("\u001b");
+    for (const wrong of ["0.31.0", { to: "a b" }, { why: "no" }, null]) expect(heardOf(wrong)).toBeUndefined();
     const wrong: unknown[] = [
       null,
       [],
@@ -364,6 +369,23 @@ describe("the list of machines", () => {
     );
     expect(others).toContain("web › e2e and 1 more\n");
     expect(others).toMatch(/phone +needs upgrade +0 of 1 +web +the router to 0\.18\.1-rc\n/);
+    // One that upgrades itself: under way, or why it couldn't yet; an answer to another version of the router's is over.
+    const upgrading = (upgrade: MachinesView["machines"][0]["upgrade"]) =>
+      machinesText(
+        {
+          schema: 1,
+          machines: [
+            { ...mac, version: "0.18.0" },
+            { ...phone, upgrade },
+          ],
+        },
+        now,
+      );
+    expect(upgrading({ to: "0.18.0", why: null })).toMatch(/phone +upgrading itself +0 of 1 +web +to 0\.18\.0\n/);
+    expect(upgrading({ to: "0.18.0", why: "no release" })).toMatch(
+      /phone +needs upgrade +0 of 1 +web +to 0\.18\.0 \(it couldn't by itself: no release\)\n/,
+    );
+    expect(upgrading({ to: "0.17.5", why: null })).toMatch(/phone +needs upgrade +0 of 1 +web +to 0\.18\.0\n/);
     expect(others).toMatch(/new +never connected +- +web +-\n/);
     // As its runner sees it.
     const its = [
@@ -1677,6 +1699,13 @@ describe("towerline machines", () => {
     expect(text).toContain(
       `This machine has Towerline ${VERSION}, the router 999.0.0: it gets no job until you upgrade this one to 999.0.0\n`,
     );
+    // One that upgrades itself has nothing for its user to do, but for a router that is the older one.
+    const itself = { ...view, upgrade: { value: "router", set: true, running: null } };
+    expect(joinedText(itself, p, system("other"))).toContain(
+      `This machine has Towerline ${VERSION}: it upgrades itself to the router's, 999.0.0, and gets no job until then\n`,
+    );
+    writeFileSync(p.router, JSON.stringify({ ...kept, router: { name: "mac", version: "0.1.0" } }));
+    expect(joinedText(itself, p, system("other"))).toContain("it gets no job until you upgrade the router to ");
     expect(olderOf("0.19.0", "0.18.0")).toBe("the router to 0.19.0");
   });
 });
