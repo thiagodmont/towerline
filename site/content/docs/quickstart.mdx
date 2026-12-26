@@ -11,13 +11,23 @@ This page gets Towerline installed and a first command through its queue. It tak
 
 ### Install it
 
-<Tabs items={["Homebrew", "Release binary"]}>
+<Tabs items={["Homebrew", "npm", "Release binary"]}>
 
 <Tab value="Homebrew">
 
 ```sh
 brew install thiagodmont/tap/towerline
 ```
+
+</Tab>
+
+<Tab value="npm">
+
+```sh
+npm install -g towerline
+```
+
+It installs the binary for your system, macOS or Linux on arm64 or x64, from a package of its own (`@towerline/darwin-arm64`, for example). Installing with `--omit=optional` leaves that one out, and `towerline` then says so.
 
 </Tab>
 

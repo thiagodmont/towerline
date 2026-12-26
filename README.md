@@ -31,6 +31,7 @@ job, wherever it runs. It is not a hosted CI service: a small agent on your mach
 
 ```sh
 brew install thiagodmont/tap/towerline
+npm install -g towerline                 # or with npm: macOS and Linux, on arm64 and x64
 ```
 
 Or download a binary for macOS or Linux (arm64, x64) from [Releases](https://github.com/thiagodmont/towerline/releases):
