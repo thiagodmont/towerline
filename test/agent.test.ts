@@ -673,6 +673,62 @@ describe("the agent", () => {
       await until(() => posted.length === 3 && target.canceled.length === 1);
       expect(posted.toSorted()).toEqual(itsOwn);
     });
+
+    it("takes a backup of the state put back over it for a copy, though the file is the same one", async () => {
+      const mac = join(dir, "mac");
+      const { state, mark } = paths(mac);
+      const backup = readFileSync(state);
+      startOn(mac);
+      await until(() => posted.length === 3 && target.canceled.length === 1);
+      await stop();
+      const { ino } = statSync(state);
+      writeFileSync(state, backup);
+      expect(statSync(state).ino).toBe(ino);
+      startOn(mac);
+      expect(said).toEqual([expect.stringContaining("is a copy: the jobs that hadn't ended in it (2)")]);
+      await stop();
+      expect([posted, target.canceled]).toEqual([[], []]);
+      // Nor is what was beside it there, when the state alone was taken elsewhere.
+      rmSync(mark);
+      startOn(mac);
+      expect(said).toEqual([expect.stringContaining("is a copy: the jobs that hadn't ended in it (0)")]);
+    });
+
+    it("starts when it can't keep which file it is in, and goes by what it could", async () => {
+      const mac = join(dir, "mac");
+      const { mark } = paths(mac);
+      const keepIn = Store.prototype.keepIn;
+      Store.prototype.keepIn = () => {
+        throw new Error("disk full");
+      };
+      try {
+        startOn(mac);
+      } finally {
+        Store.prototype.keepIn = keepIn;
+      }
+      expect(said).toEqual(["towerline agent: couldn't keep which file the queue's state is in: disk full"]);
+      await stop();
+      // Neither was written: they agree still.
+      startOn(mac);
+      expect(said).toEqual([]);
+      await stop();
+      // What is beside it can't be written: its inode alone tells from then on.
+      Store.prototype.keepIn = function (this: Store, kept) {
+        rmSync(mark, { recursive: true, force: true });
+        mkdirSync(mark);
+        keepIn.call(this, kept);
+      };
+      try {
+        startOn(mac);
+      } finally {
+        Store.prototype.keepIn = keepIn;
+        rmSync(mark, { recursive: true, force: true });
+      }
+      expect(said).toEqual([expect.stringContaining("couldn't keep which file the queue's state is in: EISDIR")]);
+      await stop();
+      startOn(mac);
+      expect(said).toEqual([]);
+    });
   });
 
   it("ends the jobs and streams of the runs still connected when it stops", async () => {
