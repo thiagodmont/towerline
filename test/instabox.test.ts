@@ -950,7 +950,14 @@ describe("the Instabox target", () => {
       const never = await running();
       never.box.state = "done";
       never.fail.pull = new Error("`instabox pull` failed: cut");
+      // This machine slept until long after the job's limit: its log is asked for again all the same, for 5 minutes.
       never.later(155 * 60_000);
+      for (const minutes of [0, 4]) {
+        never.later(minutes * 60_000);
+        await expect(never.instabox.status(never.started)).rejects.toThrow("`instabox pull` failed: cut");
+      }
+      expect(never.boxes.size).toBe(1);
+      never.later(60_000);
       expect(await never.instabox.status(never.started)).toEqual({ state: "failed", exitCode: null });
       expect(await never.instabox.logs(never.started)).toContain("couldn't be brought from its box: `instabox pull`");
       expect(never.boxes.size).toBe(0);

@@ -1011,7 +1011,8 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
     cuts it once the job ended, and only that comes. The copy is watched here all the same, as the job's files are
     (`src/boxfiles.ts`): over twice that, or 5 minutes, it is stopped, and the job fails, saying so (what was its result
     isn't known). There is one copy at a time for a job, and nothing is left of it. A copy that fails, as when the
-    network does, is begun again at the next ask.
+    network does, is begun again at the next ask, until the job's time below is over, and for 5 minutes at least: this
+    machine may have slept until long after the job ended, and have no network yet.
   - **Its time**: a box that still says "running" 155 minutes after the queue gave the job its place is deleted, and the
     job fails, whatever its log says: 120 minutes for its run, and 35 for its push (waited for up to 10), its box, its
     commit's way there and Towerline's install. It counts from the job's start in the database. An agent that starts

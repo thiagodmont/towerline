@@ -446,6 +446,8 @@ export class BoxTarget implements Target {
   readonly #followed = new Set<string>();
   /** The jobs asked to stop, and when first: their files aren't brought, though their steps had ended by then. */
   readonly #canceled = new Map<string, number>();
+  /** When the box of each job first said that it ended, while its log isn't here: that is tried again for a while. */
+  readonly #done = new Map<string, number>();
   /** When each running job's box was last kept. */
   readonly #kept = new Map<string, number>();
 
@@ -591,6 +593,7 @@ export class BoxTarget implements Target {
         // It took so long that the job was asked after again, and has ended since: nothing of it is begun anew.
         if (!this.#followed.has(job.id)) return LOST;
         if (!this.#ended.has(job.id) && !this.#ending.has(job.id)) {
+          if (past === undefined && !this.#done.has(job.id)) this.#done.set(job.id, this.#now());
           if (word === "stopped") this.#ended.set(job.id, { log: null, how: LOST });
           else this.#ending.set(job.id, { copy: this.#copyLog(box, past !== undefined), word, past });
         }
@@ -661,7 +664,9 @@ export class BoxTarget implements Target {
 
   /**
    * Whether the log of a job that ends is here (`#ended` has it then), after a moment's wait for it. One that didn't
-   * come as the provider's CLI failed is asked for again, while the job is waited for; one stopped at a limit isn't.
+   * come as the provider's CLI failed is asked for again, while the job is waited for, and for a few minutes at least
+   * when it ended by itself: this machine may have slept until long after, and have no network yet. One stopped at a
+   * limit isn't.
    */
   async #logHere(job: Job): Promise<boolean> {
     const ending = this.#ending.get(job.id);
@@ -673,8 +678,9 @@ export class BoxTarget implements Target {
     if (this.#ending.get(job.id) !== ending) return this.#ended.has(job.id);
     this.#ending.delete(job.id);
     const came = copy.take();
-    const past = ending.past ?? this.#past(job);
-    if ("why" in came && came.how === "failed" && past === undefined) throw new Error(came.why);
+    const tried = this.#now() - (this.#done.get(job.id) ?? this.#now());
+    const again = ending.past === undefined && (this.#past(job) === undefined || tried < this.#cancelMs);
+    if ("why" in came && came.how === "failed" && again) throw new Error(came.why);
     const text = "text" in came ? came.text : null;
     const how = ending.past?.how ?? (word === "gone" ? LOST : endOf(text === null ? undefined : resultIn(text)));
     const notes = [
@@ -714,6 +720,7 @@ export class BoxTarget implements Target {
     this.#copies.get(job.id)?.remove();
     this.#copies.delete(job.id);
     this.#canceled.delete(job.id);
+    this.#done.delete(job.id);
     this.#followed.delete(job.id);
   }
 
