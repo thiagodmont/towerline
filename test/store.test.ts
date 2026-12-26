@@ -157,7 +157,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 17 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 18 });
     db.close();
   });
 
@@ -215,6 +215,7 @@ describe("the store", () => {
       insert into jobs select * from now; drop table now;
       create index jobs_by_state on jobs (state, seq); create index jobs_by_end on jobs (ended_at);
       alter table jobs drop column locks_on; drop table runs; drop table pushed;
+      drop table kept_in;
       pragma user_version = 10;`);
     old.close();
     const after = new Store(path);

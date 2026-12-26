@@ -17,6 +17,12 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
   so an agent left there never heard an upgrade's version (TOW-48).
 - On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
   connected to the agent before it). When it stops, it does the same for the runs still connected to it.
+- **On a copy of the folder, it ends them there alone** (TOW-97). The agent it is from may run still: a trial on a copy of
+  the real history posted `lost` on a commit whose jobs were running, and canceled its run on GitHub (2026-12-26). So
+  what hadn't ended there is never posted from the copy, nor stopped on the target that runs it, and the log says so
+  once. `state.db` keeps its own inode, which tells: a crash, a restart and a move within a disk keep it, and a copy, a
+  backup put back or another machine's folder has another. A move to another disk counts as a copy, which costs those
+  jobs' last statuses. A whole disk or virtual machine put back as it was isn't seen, nor is a copy made before 0.30.0.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
   process ends. A second agent finds it held and leaves, without failing (so its service doesn't restart it).
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.

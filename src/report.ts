@@ -42,7 +42,10 @@ export function statusOf(job: Job): CommitStatus {
   return { state, context, description: description.slice(0, 140), ...(url === undefined ? {} : { url }) };
 }
 
-/** Kept as a job's `reported` once its status won't be posted: its commit never reached the code host. */
+/**
+ * Kept as a job's `reported` once its status won't be posted: its commit never reached the code host, or another agent
+ * says it (`Reporter.leave`).
+ */
 export const GAVE_UP = "gave up";
 
 /** The longest wait before a post is tried again. */
@@ -145,6 +148,19 @@ export class Reporter {
     for (const job of this.#store.list()) {
       const reported = this.#store.reported(job.id);
       if (job.report === true && reported !== SUPERSEDED && reported !== key(statusOf(job))) this.changed(job);
+    }
+  }
+
+  /**
+   * Leaves the statuses of the jobs there are to the agent this queue was copied from: those that hadn't ended, and those
+   * it hadn't posted yet. Before they are ended here: what is posted of them would be false there.
+   */
+  leave(): void {
+    for (const job of this.#store.list()) {
+      if (job.report !== true) continue;
+      const reported = this.#store.reported(job.id);
+      if (reported === SUPERSEDED || (FINAL.has(job.state) && reported === key(statusOf(job)))) continue;
+      this.#store.setReported(job.id, GAVE_UP);
     }
   }
 

@@ -145,6 +145,8 @@ const MIGRATIONS: readonly string[] = [
   // Whose a run is, the same way, and the repository it is for.
   `alter table runs add column pushed_by text;
    alter table runs add column repo text;`,
+  // The file its agent kept it in last, by its number on the disk (`Store.keptIn`).
+  `create table kept_in (inode text not null);`,
 ];
 
 interface Row {
@@ -377,6 +379,22 @@ export class Store {
   /** Forgets the last status posted on a job's commit: it is posted again. */
   clearReported(id: string): void {
     this.#db.query("update jobs set reported = null where id = $id").run({ id });
+  }
+
+  /**
+   * The file it was kept in when its agent started last, by its number on the disk, or nothing for one from before that
+   * was kept. Another number than its own: this is a copy.
+   */
+  keptIn(): string | undefined {
+    return (this.#db.query("select inode from kept_in").get() as { inode: string } | null)?.inode;
+  }
+
+  /** Keeps which file it is in. */
+  keepIn(inode: string): void {
+    this.#db.transaction(() => {
+      this.#db.run("delete from kept_in");
+      this.#db.query("insert into kept_in (inode) values ($inode)").run({ inode });
+    })();
   }
 
   /** Keeps the last status posted on a job's commit. */

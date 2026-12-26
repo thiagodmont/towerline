@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { NO_ADDRESS, ownAddresses } from "./address.ts";
 import {
@@ -410,7 +410,18 @@ export function startAgent({
       ...networkTimes,
     });
     clearRuns(p.runs, say);
-    const abandoned = queue.recover();
+    // A copy (another folder's, another machine's, a backup put back) has a number of its own on the disk; the same file
+    // keeps its own through a crash, a restart and a move. The agent it is from may run still, and follow its jobs.
+    const inode = String(statSync(p.state, { bigint: true }).ino);
+    const copy = ![undefined, inode].includes(store.keptIn());
+    if (copy) reporter.leave();
+    const abandoned = queue.recover({ copy });
+    if (copy) {
+      say(
+        `\`${p.state}\` is a copy: the jobs that hadn't ended in it (${abandoned.length}) are ended here only. Their statuses on their commits, and what runs them on other machines, are left to the agent it is from`,
+      );
+    }
+    store.keepIn(inode);
     reporter.sweep();
     // The jobs that ended too long ago, now and once a day: a service's agent runs for weeks.
     const prune = () => {
