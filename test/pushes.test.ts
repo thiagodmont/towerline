@@ -395,6 +395,10 @@ describe("a push from a runner", () => {
     expect((await list("mac")).machines.map((m) => m.mayPush)).toEqual([null, true]);
     expect((await list("laptop")).machines.map((m) => m.mayPush)).toEqual([null, true]);
     expect((await towerline("mac", root, "machines")).out).toMatch(/\nlaptop +connected, may push /);
+    // So does what the runner's own agent heard of on a watched branch.
+    const watched = await towerline("laptop", made.repo, "run", "--detach", "--on-remote", "--set", "all");
+    expect(watched.err).toStartWith("towerline run: pushed to the router mac, which runs all at ");
+    await until("the router to run them too", () => jobs(mac).filter((job) => job.endsWith("passed")).length === 4);
     // A mistake is said here, before anything is sent.
     const no = await towerline("laptop", made.repo, "run", "--detach", "--set", "none");
     expect(no.code).not.toBe(0);
@@ -579,6 +583,9 @@ describe("a push from a runner", () => {
     expect(job).toMatchObject({ project: "web", name: "ci/one", branch: "main", repo: URL_HERE, target: "machine" });
     expect(job).not.toHaveProperty("report");
     await until("the laptop to have run both", () => jobs(laptop).length === 2);
+    // Run again, it may go to the laptop too, though no branch here says that the remote has its commit.
+    expect(await towerline("mac", root, "rerun", (job as Job).id)).toMatchObject({ code: 0 });
+    await until("the laptop to have run it again", () => jobs(laptop).length === 3);
   }, 30_000);
 
   it("is stopped by the machine that pushed it", async () => {
