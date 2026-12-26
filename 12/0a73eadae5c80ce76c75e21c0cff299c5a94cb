@@ -1,0 +1,31 @@
+docs/PLAN.md
+  s_4bc306d3b0ad37::t_3feeef29686aa3 1273-1274
+site/content/docs/targets/boat.mdx
+  s_4bc306d3b0ad37::t_591fd5b9be05fa 113
+site/content/docs/targets/instabox.mdx
+  s_4bc306d3b0ad37::t_166ac99415c362 107
+src/actions.ts
+  s_4bc306d3b0ad37::t_d59c727cbe0c4e 194,223-227,242-246
+src/steps.ts
+  s_4bc306d3b0ad37::t_517f7c6a135593 644-645,655-657
+test/actions.test.ts
+  s_4bc306d3b0ad37::t_70e0c63332dbe8 152-158
+test/steps.test.ts
+  s_4bc306d3b0ad37::t_cbbd8cb4e9c7cd 304-305,315,324,330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "120a73eadae5c80ce76c75e21c0cff299c5a94cb",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
