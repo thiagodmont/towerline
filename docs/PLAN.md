@@ -1100,6 +1100,18 @@ line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives 
   GitHub (`gh auth status`, or the token on `rate_limit`). While it can't, the target says why (`towerline jobs`, a
   run's refusal, `GET /v1/agent`), and a job whose targets all can't run is refused saying so; one with another
   target goes there. A login GitHub refuses on a start makes it unavailable until the next check passes.
+- **A job GitHub gives no machine is one it refused** (TOW-71). When an account's minutes or payments run out, GitHub takes
+  the dispatch, then ends the run with nothing run: its job is a `failure` with no runner (`runner_id` 0) and no step. It
+  is told apart by that, at once: its log never comes. A run that was canceled, or whose job had a runner or a step, isn't
+  one. The reason is the first annotation of its check run, which a personal fine-grained token can't read in a private
+  repository (Checks is for apps); then the run's page is named instead. No reason seen ends by itself, so the target takes
+  no job for 15 minutes and a job with no other fails at once (› A start that is refused). That is kept apart from
+  `unavailable`: the check every 5 minutes asks for the login only, and doesn't end it.
+- **Until it has a machine, a job is only asked for** (`Remote.waits`): its run is told where it waits (`asked` in its
+  `waiting` event), not that it started, and its commit's status says so. So a refusal takes it back as one of the start
+  itself does, with nothing for its run to undo: one that heard `started` waits for that target's end, and couldn't run the
+  job here. The first job after a refusal is the only one sent until it has a machine. Refused after its run was told that
+  it started (GitHub would have to say `in_progress`, then that no runner had it), it fails, and isn't put back.
 - **Only a commit on GitHub runs there**: a job with no commit, from a dirty tree, or of a repository not on
   github.com is refused. A run in the background of a push (`--detach`) is queued as the push goes: its start waits
   up to 10 minutes for the commit to reach GitHub and is canceled if it never does. A run in the foreground needs

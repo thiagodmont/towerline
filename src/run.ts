@@ -989,6 +989,7 @@ async function hold(
     let told = "";
     // One that takes no slot waits for others like it only.
     const turn = request.weight === 0 ? "its turn" : "a slot";
+    let got: string = turn;
     for (let next = await stream.next(); !next.done; next = await stream.next()) {
       const event = next.value;
       if (event.event === "queued") {
@@ -1014,7 +1015,15 @@ async function hold(
         }
         queued(event.job);
       }
-      if (event.event === "queued" || event.event === "waiting") {
+      if (event.event === "waiting" && event.asked !== undefined) {
+        const { target, url } = event.asked;
+        since ??= Date.now();
+        got = "a machine";
+        told = "";
+        io.err(
+          `towerline run: waiting for a machine on ${printable(`\`${target}\`${url === undefined ? "" : `: ${url}`}`)}\n`,
+        );
+      } else if (event.event === "queued" || event.event === "waiting") {
         // Waiting for a lock, it says that: the slots don't matter until it has it. Behind its run's own jobs, nothing:
         // they were all queued together.
         const others = event.ahead.filter((ahead) => !siblings.has(ahead.id));
@@ -1026,6 +1035,7 @@ async function hold(
               : `the lock \`${printable(event.lock.name)}\`${event.lock.on === undefined ? "" : ` on ${printable(event.lock.on)}`}, behind ${describe([event.lock.by])}`;
         // Its targets refused to start one: who is before it is of no matter until one of them takes jobs again.
         const full = event.event === "waiting" && event.lock === undefined ? (event.full ?? []) : [];
+        got = turn;
         const news = full.length === 0 ? behind : full.map(({ target, why }) => `${target}: ${why}`).join("\n");
         if (news !== "" && news !== told) {
           since ??= Date.now();
@@ -1042,7 +1052,7 @@ async function hold(
           : { kind: "canceled", replacedBy: event.job.replacedBy };
       }
       if (event.event === "started") {
-        if (since !== undefined) io.err(`towerline run: got ${turn} after ${duration(Date.now() - since)}\n`);
+        if (since !== undefined) io.err(`towerline run: got ${got} after ${duration(Date.now() - since)}\n`);
         return { kind: "started", job: event.job, token, abort, rest: stream, remote: event.remote === true };
       }
       // Ended before it started: its target couldn't start it, and may have; or each refused to for too long.

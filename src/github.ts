@@ -5,6 +5,7 @@ import {
   type Remote,
   StartCanceled,
   type Started,
+  StartRefused,
   type StartTurn,
   type Status,
   type Target,
@@ -135,6 +136,21 @@ export interface GitHubOptions {
 /** The systems GitHub's hosted runners run Towerline on: Linux and macOS (Towerline has no Windows build). */
 export const GITHUB_SYSTEMS: readonly string[] = Object.freeze(["linux", "macos"]);
 
+/** A run that GitHub took and hasn't given a machine yet, as its `status` says it. */
+const NO_MACHINE_YET: readonly unknown[] = ["queued", "requested", "waiting", "pending"];
+
+/** A run's job, as GitHub says it. */
+interface RunJob {
+  id: number;
+  conclusion?: unknown;
+  runner_id?: unknown;
+  steps?: unknown;
+}
+
+/** Whether GitHub ended a job without giving it a machine: none of its steps began. Never one that was canceled. */
+const neverStarted = ({ conclusion, runner_id, steps }: RunJob) =>
+  conclusion === "failure" && (runner_id === 0 || runner_id === null) && Array.isArray(steps) && steps.length === 0;
+
 /** Towerline's own repository: where its releases are, which GitHub's machines install. */
 const RELEASES = "thiagodmont/towerline";
 
@@ -250,7 +266,7 @@ export class GitHubTarget implements Target {
     if (answer.status === 200) {
       const run = json(answer.body) as { workflow_run_id?: unknown; html_url?: unknown };
       if (typeof run.workflow_run_id !== "number") throw new Error("GitHub didn't say which run it started");
-      const remote: Remote = { id: String(run.workflow_run_id) };
+      const remote: Remote = { id: String(run.workflow_run_id), waits: true };
       if (typeof run.html_url === "string") remote.url = run.html_url;
       return { log: null, remote };
     }
@@ -279,9 +295,15 @@ export class GitHubTarget implements Target {
     if (answer.status === 404) return { state: "lost", exitCode: null };
     if (answer.status !== 200) throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
     const run = json(answer.body) as { status?: unknown; conclusion?: unknown };
+    if (NO_MACHINE_YET.includes(run.status)) return { state: "running", waits: true };
     if (run.status !== "completed") return { state: "running" };
+    const its = this.#logs.has(job.id) ? undefined : await this.#jobOf(slug, id);
+    if (run.conclusion === "failure" && its !== undefined && neverStarted(its)) {
+      this.#ended.delete(job.id);
+      return { state: "refused", why: await this.#whyNot(slug, its.id, (job.remote as Remote).url) };
+    }
     // Its end is said with its log, which says how its steps ended: a log not there yet is waited for a while.
-    const log = await this.#log(slug, id, job.id);
+    const log = await this.#log(slug, its, job.id);
     if (log === undefined) {
       const since = this.#ended.get(job.id) ?? this.#now();
       this.#ended.set(job.id, since);
@@ -298,7 +320,8 @@ export class GitHubTarget implements Target {
 
   async logs(job: Job): Promise<string | null> {
     const slug = githubRepo(job.repo as string) as string;
-    const log = this.#logs.get(job.id) ?? (await this.#log(slug, (job.remote as Remote).id, job.id));
+    const log =
+      this.#logs.get(job.id) ?? (await this.#log(slug, await this.#jobOf(slug, (job.remote as Remote).id), job.id));
     this.#logs.delete(job.id);
     return log === undefined ? null : readable(log);
   }
@@ -312,15 +335,48 @@ export class GitHubTarget implements Target {
     }
   }
 
-  /** The run's log (its one job's), kept once read; nothing while GitHub has none yet. */
-  async #log(slug: string, runId: string, jobId: string): Promise<string | undefined> {
-    const kept = this.#logs.get(jobId);
-    if (kept !== undefined) return kept;
+  /** The one job of a run, when GitHub says it. */
+  async #jobOf(slug: string, runId: string): Promise<RunJob | undefined> {
     const jobs = await this.#api.request("GET", `repos/${slug}/actions/runs/${runId}/jobs`);
     if (jobs.status !== 200) throw new Error(`GitHub answered ${jobs.status}: ${message(jobs)}`);
-    const first = (json(jobs.body) as { jobs?: { id?: unknown }[] }).jobs?.[0]?.id;
-    if (typeof first !== "number") return undefined;
-    const log = await this.#api.request("GET", `repos/${slug}/actions/jobs/${first}/logs`);
+    const first = (json(jobs.body) as { jobs?: { id?: unknown }[] }).jobs?.[0];
+    return typeof first?.id === "number" ? (first as RunJob) : undefined;
+  }
+
+  /**
+   * Why GitHub gave a job no machine, in its words when this login may read them (a fine-grained personal token may not,
+   * in a private repository). It never fails: what it can't read, the run's page says. None of the reasons it gives is
+   * known to end by itself (payments that failed, a spending limit reached).
+   */
+  async #whyNot(slug: string, id: number, page: string | undefined): Promise<StartRefused> {
+    let said: string | undefined;
+    try {
+      const answer = await this.#api.request("GET", `repos/${slug}/check-runs/${id}/annotations`);
+      const notes = answer.status === 200 ? json(answer.body) : undefined;
+      if (Array.isArray(notes)) {
+        said = (notes as { message?: unknown }[])
+          .map((n) => n?.message)
+          .find((m): m is string => typeof m === "string");
+      }
+    } catch {
+      // GitHub couldn't be asked: said without its words.
+    }
+    const words = said
+      ?.replace(/\s+/g, " ")
+      .replace(/^The job was not started because /, "")
+      .trim()
+      .slice(0, 300);
+    return new StartRefused(words || `GitHub gave it no machine: ${page ?? "its run's page"} says why`, {
+      ends: false,
+    });
+  }
+
+  /** The log of a run's job, kept once read; nothing while GitHub has none yet. */
+  async #log(slug: string, its: RunJob | undefined, jobId: string): Promise<string | undefined> {
+    const kept = this.#logs.get(jobId);
+    if (kept !== undefined) return kept;
+    if (its === undefined) return undefined;
+    const log = await this.#api.request("GET", `repos/${slug}/actions/jobs/${its.id}/logs`);
     // Not there yet (404): waited for. Anything else is GitHub failing to say, asked again later.
     if (log.status === 404) return undefined;
     if (log.status !== 200) throw new Error(`GitHub answered ${log.status}: ${message(log)}`);

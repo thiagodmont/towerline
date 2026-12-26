@@ -464,6 +464,7 @@ export type StatusJob = Omit<
   | "cpuAvg"
   | "peakRss"
   | "waitLoad"
+  | "why"
 > & {
   /** Its command's CPU as a share of the machine (0 to 1), and its peak memory in bytes, once its run measured them. */
   cpuP95: number | null;
@@ -485,6 +486,8 @@ export type StatusJob = Omit<
   startsAt: number | null;
   /** The newer job that replaced it (`run --replace`); nothing when none did. */
   replacedBy: string | null;
+  /** Why it never ran, when its target couldn't start it. */
+  why: string | null;
   /** Whether its status is posted on its commit at the code host (`run --report`). */
   report: boolean;
   commit: string | null;
@@ -523,6 +526,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       pr: job.pr ?? null,
       report: job.report === true,
       replacedBy: job.replacedBy ?? null,
+      why: job.why ?? null,
       locks: [...(job.locks ?? [])],
       locksOn: locksByTarget(job.locksOn ?? {}),
       waitsFor: waitsFor(wait),
@@ -577,6 +581,8 @@ export function statusText(
   if (usualMs !== null) rows.push(["usually", duration(usualMs)]);
   const waiting = waitsFor(wait);
   if (waiting !== null) rows.push(["waits", `${waitText(waiting)} (${waiting.job.id})`]);
+  else if (job.state === "running" && job.remote?.waits === true)
+    rows.push(["waits", `for a machine on \`${job.target}\``]);
   else for (const one of full) rows.push(["waits", printable(`for \`${one.target}\`, which ${fullText(one, now)}`)]);
   rows.push(["command", printable(job.command.join(" "))]);
   if (job.commit !== undefined) {
@@ -597,6 +603,7 @@ export function statusText(
   if (job.startedAt !== null) rows.push(["started", `${ago(job.startedAt)}, on ${on}`]);
   if (job.endedAt !== null) rows.push(["ended", ago(job.endedAt)]);
   if (job.exitCode !== null) rows.push(["exit code", String(job.exitCode)]);
+  if (job.why !== undefined) rows.push(["why", printable(job.why)]);
   const cpu = [
     ...(job.cpuP95 === undefined ? [] : [`p95 ${percent(job.cpuP95)}`]),
     ...(job.cpuAvg === undefined ? [] : [`average ${percent(job.cpuAvg)}`]),

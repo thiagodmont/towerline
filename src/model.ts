@@ -139,6 +139,8 @@ export interface Steps {
 export interface Remote {
   id: string;
   url?: string;
+  /** Its provider hasn't given it a machine yet: it may still say that it gives none (`Status`'s `refused`). */
+  waits?: true;
 }
 
 /** A job, as the queue keeps it. */
@@ -158,6 +160,8 @@ export interface Job extends JobRequest {
   remote?: Remote;
   /** The newer job that replaced it (`replace`), when one did: it ended `canceled`. */
   replacedBy?: string;
+  /** Why it never ran, when its target couldn't start it. */
+  why?: string;
   /**
    * How heavy it was, when its run could tell (docs/PLAN.md › CPU and memory). CPU is a share of the machine (0 to 1).
    * `cpuP95`: the 95th percentile of its 2 s readings, none with fewer than 3 readings.
@@ -183,9 +187,17 @@ export interface Usage {
 
 /**
  * How a started job is doing, as its target sees it. An end may say what the job produced (`result`): for a workflow
- * job, what its step runner wrote (`{ result, outputs }`).
+ * job, what its step runner wrote (`{ result, outputs }`). One whose provider took it may wait for a machine there
+ * (`waits`), and be `refused` one: nothing of it ran, as when a start is refused.
  */
-export type Status = { state: "running" } | { state: EndState; exitCode: number | null; result?: unknown };
+export type Status = { state: "running"; waits?: true } | { state: "refused"; why: StartRefused } | Ended;
+
+/** How a job ended, as its target says it. */
+export interface Ended {
+  state: EndState;
+  exitCode: number | null;
+  result?: unknown;
+}
 
 /** The pack of the files a job kept (`src/files.ts`), on this machine; or why it couldn't be brought here. */
 export type Packed = { pack: string } | { why: string };

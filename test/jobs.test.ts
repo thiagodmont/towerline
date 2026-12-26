@@ -530,6 +530,53 @@ jobs:
     expect((await towerline(sys, "ls")).out).not.toContain("takes no job now");
   });
 
+  it("says that a job waits for a machine there, and where, until its provider gives it one", async () => {
+    const instabox = new FakeTarget("instabox", 1);
+    instabox.waits = true;
+    agent = startAgent({ dir: home, targets: [instabox], followMs: 5 });
+    workflow(MORE, "more.yml");
+    settings("jobs:\n  more/where: { targets: [instabox] }\n");
+    const { sys } = machine();
+    const run = towerline(sys, "run", "--job", "more/where");
+    const { id } = await until("it to start", () => instabox.started[0]);
+    await until("it to wait", () => agent?.queue.get(id)?.remote !== undefined);
+    expect((await towerline(sys, "status", id)).out).toContain("\nwaits      for a machine on `instabox`\n");
+    instabox.machine(id);
+    await until("it to run", () => agent?.queue.get(id)?.remote?.waits === undefined);
+    instabox.end(id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } }, "");
+    const { code, err } = await run;
+    expect(code).toBe(0);
+    const url = `https://cloud.example/runs/${id}`;
+    expect(err).toMatch(
+      new RegExp(
+        `towerline run: waiting for a machine on \`instabox\`: ${url}\ntowerline run: got a machine after .*\ntowerline run: it runs on \`instabox\`: ${url}\n`,
+      ),
+    );
+  });
+
+  it("stops a job that waits for a machine there, by a cancel or its run's own stop signal", async () => {
+    for (const how of ["cancel", "signal"] as const) {
+      const instabox = new FakeTarget("instabox", 1);
+      instabox.waits = true;
+      agent = startAgent({ dir: home, targets: [instabox], followMs: 5 });
+      workflow(MORE, "more.yml");
+      settings("jobs:\n  more/where: { targets: [instabox] }\n");
+      const { sys, signal } = machine();
+      const run = towerline(sys, "run", "--job", "more/where");
+      const { id } = await until("it to start", () => instabox.started[0]);
+      await until("it to wait", () => agent?.queue.get(id)?.remote !== undefined);
+      if (how === "cancel") expect((await towerline(sys, "cancel", id)).code).toBe(0);
+      else signal("SIGINT");
+      const { code, err } = await run;
+      expect([how, code]).toEqual([how, how === "cancel" ? 143 : 130]);
+      if (how === "cancel") expect(err).toContain("canceled (`towerline cancel`): stopping it on `instabox`\n");
+      await until("it to end", () => agent?.queue.get(id)?.state === "canceled");
+      expect(instabox.canceled).toEqual([id]);
+      await agent.stop();
+      agent = undefined;
+    }
+  });
+
   it("queues each job with the locks of each target it may go to, and takes this machine's with --on here", async () => {
     const instabox = new FakeTarget("instabox", 1);
     agent = startAgent({ dir: home, slots: 2, targets: [instabox], followMs: 5 });

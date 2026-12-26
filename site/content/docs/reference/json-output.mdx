@@ -279,6 +279,7 @@ One job, under `job`.
 | `job.dirty` | boolean | Its working tree had changes to tracked files: it ran them, not the commit alone. |
 | `job.report` | boolean | Its status is posted on its commit (`--report`). |
 | `job.replacedBy` | string or `null` | The newer job that replaced it (`--replace`). |
+| `job.why` | string or `null` | Why it never ran, when its target couldn't start it. Since 0.30.0. |
 | `job.locks`, `waitsFor` | | Its locks, and the lock it waits for. |
 | `job.exitCode` | number or `null` | Its exit code, once it ended. |
 | `job.cpuP95`, `cpuAvg`, `peakRss`, `waitLoad` | number or `null` | What its run measured. |
@@ -301,6 +302,7 @@ One job, under `job`.
     },
     "report": false,
     "replacedBy": null,
+    "why": null,
     "locks": ["port:8787"],
     "locksOn": {},
     "waitsFor": null,

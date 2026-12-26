@@ -124,6 +124,12 @@ export interface FullAt {
   again: number;
 }
 
+/** A target that has a job whose provider hasn't given it a machine yet, and its page there when it has one. */
+export interface AskedAt {
+  target: string;
+  url?: string;
+}
+
 /** A job that one waits behind: running on a target it wants, or queued before it for one. */
 export interface Ahead {
   id: string;
@@ -152,9 +158,10 @@ export type Event =
   | { event: "queued"; job: Job; ahead: Ahead[]; lock?: LockAhead; token: string }
   /**
    * Who it waits behind changed, or the lock it waits for (`lock`: nothing once it waits for none), or the targets that
-   * refuse to start it (`full`: while each that could take it does).
+   * refuse to start it (`full`: while each that could take it does); or a target has it, whose provider is still to give
+   * it a machine (`asked`).
    */
-  | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead; full?: FullAt[] }
+  | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead; full?: FullAt[]; asked?: AskedAt }
   /**
    * It has its slot: run the command now. With `remote`, its target runs it (its job's `remote` says where): don't run
    * anything, wait for its end.

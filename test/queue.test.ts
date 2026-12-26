@@ -1162,3 +1162,190 @@ describe("the queue", () => {
     expect(() => q.submit(request, run().listen)).toThrow("the agent is stopping");
   });
 });
+
+describe("a job whose provider has no machine for it yet", () => {
+  const times = { waits: [40], most: 60_000, giveUp: 60_000 };
+  const there = {
+    ...request,
+    targets: ["cloud"],
+    commit: "a".repeat(40),
+    steps: { spec: {}, runsOn: ["ubuntu-latest"] },
+  };
+  const unpaid = () => new StartRefused("payments have failed", { ends: false });
+  const unproven = (more: ConstructorParameters<typeof Queue>[1] = {}, targets: Target[] = []) => {
+    const cloud = new FakeTarget("cloud", 4);
+    cloud.waits = true;
+    const store = new Store(":memory:");
+    const q = new Queue(store, { slots: 1, followMs: 5, targets: [cloud, ...targets], refusals: times, ...more });
+    const its = run();
+    return { cloud, store, q, its };
+  };
+  /** Queues one, and waits until its run is told that it waits for a machine. */
+  const waiting = async ({ q, its }: ReturnType<typeof unproven>, request: JobRequest = there) => {
+    const job = q.submit(request, its.listen);
+    await until("it to wait for a machine", () => its.kinds().includes("waiting"));
+    return job;
+  };
+
+  it("waits on, told where, and starts once it has one", async () => {
+    const all = unproven();
+    const { cloud, q, its } = all;
+    const { id } = await waiting(all);
+    const url = `https://cloud.example/runs/${id}`;
+    expect(its.events.at(-1)).toEqual({ event: "waiting", ahead: [], asked: { target: "cloud", url } });
+    expect(q.get(id)).toMatchObject({ state: "running", remote: { url, waits: true } });
+    // Asked after again and again, nothing is said anew.
+    await Bun.sleep(30);
+    expect(its.kinds()).toEqual(["queued", "waiting"]);
+    cloud.machine(id);
+    await until("it to start", () => its.kinds().includes("started"));
+    expect(its.events.at(-1)).toMatchObject({ event: "started", remote: true, job: { id, remote: { url } } });
+    expect(q.get(id)?.remote).toEqual({ id: `run-${id}`, url });
+    cloud.end(id, { state: "passed", exitCode: 0 });
+    await until("it to end", () => its.kinds().includes("ended"));
+    expect(its.kinds()).toEqual(["queued", "waiting", "started", "ended"]);
+    await q.close();
+  });
+
+  it("starts, then ends, when it had one and ended between two looks", async () => {
+    const all = unproven();
+    const { id } = await waiting(all);
+    all.cloud.end(id, { state: "failed", exitCode: 1 });
+    await until("it to end", () => all.its.kinds().includes("ended"));
+    expect(all.its.kinds()).toEqual(["queued", "waiting", "started", "ended"]);
+    expect(all.q.get(id)).toMatchObject({ state: "failed", exitCode: 1 });
+    expect(all.q.get(id)).not.toHaveProperty("why");
+    await all.q.close();
+  });
+
+  it("goes to its next target when its provider gives it none, and its run never hears that it ran", async () => {
+    const boat = new FakeTarget("boat");
+    const all = unproven({}, [boat]);
+    const { cloud, q, its } = all;
+    const { id } = await waiting(all, { ...there, targets: ["cloud", "boat"] });
+    cloud.refuse(id, unpaid());
+    await until("it to run on the next", () => its.kinds().includes("started"));
+    expect(its.kinds()).toEqual(["queued", "waiting", "started"]);
+    expect(q.get(id)).toMatchObject({ state: "running", target: "boat", remote: { id: `run-${id}` } });
+    // The target takes none for a while, whatever a check of its login says: the next job goes elsewhere at once.
+    expect(q.targets().find((t) => t.name === "cloud")?.full?.why).toBe("payments have failed");
+    const next = q.submit({ ...there, targets: ["cloud", "boat"] }, run().listen);
+    await until("the next to start there", () => boat.started.length === 2);
+    expect(boat.started[1]?.id).toBe(next.id);
+    expect(cloud.started).toHaveLength(1);
+    await q.close();
+  });
+
+  it("fails, saying why, when it has no other target", async () => {
+    const all = unproven({ logs: mkdtempSync(join(tmpdir(), "tl-logs-")) });
+    const { cloud, q, its } = all;
+    const { id } = await waiting(all);
+    cloud.refuse(id, unpaid());
+    await until("it to end", () => its.kinds().includes("ended"));
+    const why = "it couldn't start on `cloud`: payments have failed";
+    expect(its.events.at(-1)).toMatchObject({ event: "ended", why, job: { state: "failed", why, exitCode: null } });
+    // Its log says that alone: not that it runs there.
+    expect(readFileSync(q.get(id)?.log as string, "utf8")).toBe(`towerline: ${why}\n`);
+    await q.close();
+  });
+
+  it("is the one its target is asked for alone after a refusal, until it has a machine", async () => {
+    const all = unproven({ refusals: { waits: [40], most: 40, giveUp: 60_000 } });
+    const { cloud, q } = all;
+    const { id } = await waiting(all);
+    cloud.refuse(id, new StartRefused("no machine left"));
+    await until("it to be refused", () => q.get(id)?.state === "queued");
+    const second = q.submit({ ...there, name: "unit" }, run().listen);
+    await until("it to be asked for again", () => cloud.started.length === 2);
+    await Bun.sleep(80);
+    expect(cloud.started.map((job) => job.id)).toEqual([id, id]);
+    cloud.machine(id);
+    await until("the second to be asked for", () => cloud.started.length === 3);
+    expect(cloud.started[2]?.id).toBe(second.id);
+    expect(q.targets().find((t) => t.name === "cloud")).not.toHaveProperty("full");
+    await q.close();
+  });
+
+  it("fails when it is refused one after its run was told that it started: it isn't started twice", async () => {
+    const boat = new FakeTarget("boat");
+    const all = unproven({}, [boat]);
+    const { cloud, q, its } = all;
+    const { id } = await waiting(all, { ...there, targets: ["cloud", "boat"] });
+    cloud.machine(id);
+    await until("it to start", () => its.kinds().includes("started"));
+    cloud.refuse(id, unpaid());
+    await until("it to end", () => its.kinds().includes("ended"));
+    expect(q.get(id)).toMatchObject({ state: "failed", why: "it couldn't start on `cloud`: payments have failed" });
+    expect(boat.started).toEqual([]);
+    expect(q.targets().find((t) => t.name === "cloud")?.full?.why).toBe("payments have failed");
+    await q.close();
+  });
+
+  it("is canceled as one that runs: its run hears of it, and its target is asked for others", async () => {
+    const all = unproven({ refusals: { waits: [40], most: 40, giveUp: 60_000 } });
+    const { cloud, q, its } = all;
+    const { id } = await waiting(all);
+    cloud.refuse(id, new StartRefused("no machine left"));
+    await until("it to be asked for again", () => cloud.started.length === 2);
+    await until("it to wait there", () => q.get(id)?.remote !== undefined);
+    await q.cancel(id);
+    expect(its.kinds().slice(-2)).toEqual(["started", "cancel"]);
+    await until("it to end", () => its.kinds().includes("ended"));
+    expect(q.get(id)?.state).toBe("canceled");
+    expect(cloud.canceled).toEqual([id]);
+    // It holds its target up no longer.
+    const next = q.submit({ ...there, name: "unit" }, run().listen);
+    await until("the next to be asked for", () => cloud.started.at(-1)?.id === next.id);
+    await q.close();
+  });
+
+  it("ends canceled when its run left, or when its provider lost it lost: its target is asked for others", async () => {
+    for (const how of ["left", "lost", "stopped"] as const) {
+      const all = unproven({ refusals: { waits: [40], most: 40, giveUp: 60_000 } });
+      const { cloud, q } = all;
+      const { id } = await waiting(all);
+      cloud.refuse(id, new StartRefused("no machine left"));
+      await until("it to be asked for again", () => cloud.started.length === 2);
+      await until("it to wait there", () => q.get(id)?.remote !== undefined);
+      if (how === "left") q.leave(id);
+      else if (how === "lost") cloud.forget(id);
+      else cloud.end(id, { state: "canceled", exitCode: null });
+      await until("it to end", () => q.get(id)?.endedAt !== null);
+      expect([how, q.get(id)?.state]).toEqual([how, how === "lost" ? "lost" : "canceled"]);
+      const next = q.submit({ ...there, name: "unit" }, run().listen);
+      await until("the next to be asked for", () => cloud.started.at(-1)?.id === next.id);
+      await q.close();
+    }
+  });
+
+  it("is replaced, not put back, when a newer one came meanwhile", async () => {
+    const all = unproven();
+    const { cloud, q, its } = all;
+    const line = { ...there, branch: "fix", repo: "https://example.com/acme/web.git" };
+    const { id } = await waiting(all, line);
+    const newer = run();
+    cloud.waits = false;
+    const next = q.submit({ ...line, replace: "queued" }, newer.listen);
+    cloud.refuse(id, new StartRefused("no machine left"));
+    await until("the older to be replaced", () => its.kinds().includes("canceled"));
+    expect(q.get(id)).toMatchObject({ state: "canceled", replacedBy: next.id });
+    await q.close();
+  });
+
+  it("canceled while its target was asked, is stopped there, its run told that it started", async () => {
+    const all = unproven();
+    const { cloud, q, its } = all;
+    let let_ = () => {};
+    cloud.hold = new Promise((resolve) => {
+      let_ = resolve;
+    });
+    const { id } = q.submit(there, its.listen);
+    await until("it to be asked for", () => q.get(id)?.state === "running");
+    await q.cancel(id);
+    let_();
+    await until("it to end", () => its.kinds().includes("ended"));
+    expect(its.kinds()).toEqual(["queued", "cancel", "started", "ended"]);
+    expect([q.get(id)?.state, cloud.canceled]).toEqual(["canceled", [id]]);
+    await q.close();
+  });
+});

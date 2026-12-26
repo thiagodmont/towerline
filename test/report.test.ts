@@ -98,6 +98,18 @@ describe("a job's status", () => {
     // Its target is still asked to start it, and may refuse to: said as it was, the status never goes back.
     const asked = { targets: ["github"], target: "github", startedAt: 1 };
     expect(statusOf(job({ state: "running", ...asked }))).toEqual(statusOf(job({ targets: ["github"] })));
+    // One its provider has no machine for yet, with its page there; and one it gave none, with why.
+    const page_ = "https://github.com/acme/web/actions/runs/7";
+    const waits = { target: "github", remote: { id: "7", url: page_, waits: true as const } };
+    expect(statusOf(job({ state: "running", ...waits, startedAt: 1 }))).toEqual({
+      state: "pending",
+      context: "towerline/check",
+      description: "waiting for a machine on github",
+      url: page_,
+    });
+    const why = `it couldn't start on \`github\`: recent account payments have failed ${"or ".repeat(60)}`;
+    const refused = statusOf(job({ state: "failed", target: "github", startedAt: 1, endedAt: 2, why }));
+    expect(refused).toMatchObject({ state: "failure", description: `failed: ${why}`.slice(0, 140) });
     expect(statusOf(job({ state: "running", target: "local", startedAt: 1 })).description).toBe("running on local");
     // One of the user's machines by its name, once one has it; with no link: it has no page.
     const there = { target: "machine", remote: { id: "phone" } };
