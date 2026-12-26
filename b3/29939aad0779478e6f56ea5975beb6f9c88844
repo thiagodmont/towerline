@@ -1,0 +1,19 @@
+test/watch.test.ts
+  s_d3901b6d5c4af3::t_90f8f10580f4d9 650-651
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b329939aad0779478e6f56ea5975beb6f9c88844",
+  "prompts": {},
+  "sessions": {
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
