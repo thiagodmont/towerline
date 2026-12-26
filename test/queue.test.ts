@@ -385,7 +385,7 @@ describe("a target that refuses a start", () => {
     expect(q.get(job.id)).toMatchObject({ state: "running", target: "boat", remote: { id: `run-${job.id}` } });
     boat.end(job.id, { state: "passed", exitCode: 0 });
     await until("it to end", () => its.kinds().includes("ended"));
-    expect(q.targets().find((t) => t.name === "box")?.full).toMatchObject({ why: "no room" });
+    expect(q.targets().find((t) => t.name === "box")?.full).toMatchObject([{ why: "no room" }]);
     await q.close();
   });
 
@@ -1228,7 +1228,7 @@ describe("a job whose provider has no machine for it yet", () => {
     expect(its.kinds()).toEqual(["queued", "waiting", "started"]);
     expect(q.get(id)).toMatchObject({ state: "running", target: "boat", remote: { id: `run-${id}` } });
     // The target takes none for a while, whatever a check of its login says: the next job goes elsewhere at once.
-    expect(q.targets().find((t) => t.name === "cloud")?.full?.why).toBe("payments have failed");
+    expect(q.targets().find((t) => t.name === "cloud")?.full?.[0]?.why).toBe("payments have failed");
     const next = q.submit({ ...there, targets: ["cloud", "boat"] }, run().listen);
     await until("the next to start there", () => boat.started.length === 2);
     expect(boat.started[1]?.id).toBe(next.id);
@@ -1266,6 +1266,56 @@ describe("a job whose provider has no machine for it yet", () => {
     await q.close();
   });
 
+  it("stands for the others for a minute at most: GitHub has room, and none of the kind it asks for", async () => {
+    const all = unproven({ refusals: { waits: [40], most: 40, giveUp: 60_000, accepts: 100 } });
+    const { cloud, q } = all;
+    const { id } = await waiting(all);
+    cloud.refuse(id, new StartRefused("no machine left"));
+    await until("it to be asked for again", () => cloud.started.length === 2);
+    const second = q.submit({ ...there, name: "unit" }, run().listen);
+    await until("the second to be asked for", () => cloud.started.length === 3);
+    expect(cloud.started[2]?.id).toBe(second.id);
+    // It waits on, and may be refused still.
+    expect(q.get(id)?.remote?.waits).toBe(true);
+    cloud.refuse(id, new StartRefused("no machine left"));
+    await until("it to be back", () => q.get(id)?.state === "queued");
+    await q.close();
+  });
+
+  it("holds up only the jobs of its repository, when a refusal is of that one's", async () => {
+    const all = unproven();
+    const { cloud, q, its } = all;
+    Object.assign(cloud, { scope: ({ repo }: JobRequest) => repo });
+    const line = { ...there, repo: "acme/private" };
+    const { id } = await waiting(all, line);
+    cloud.refuse(id, unpaid());
+    await until("it to fail", () => its.kinds().includes("ended"));
+    const again = run();
+    q.submit(line, again.listen);
+    await until("the next of it to fail at once", () => again.kinds().includes("ended"));
+    expect(cloud.started).toHaveLength(1);
+    expect(q.targets().find((t) => t.name === "cloud")?.full).toMatchObject([
+      { why: "payments have failed", repo: "acme/private" },
+    ]);
+    const other = q.submit({ ...there, repo: "acme/open" }, run().listen);
+    await until("the other's to be asked for", () => cloud.started.at(-1)?.id === other.id);
+    await q.close();
+  });
+
+  it("leaves its place to the jobs of other repositories while its own is refused", async () => {
+    const all = unproven({ refusals: { waits: [60_000], most: 60_000, giveUp: 120_000 } });
+    const { cloud, q } = all;
+    Object.assign(cloud, { scope: ({ repo }: JobRequest) => repo });
+    const { id } = await waiting(all, { ...there, repo: "acme/private" });
+    cloud.refuse(id, new StartRefused("no machine left"));
+    await until("it to be back", () => q.get(id)?.state === "queued");
+    // Behind it in the queue, and not held up by it.
+    const other = q.submit({ ...there, repo: "acme/open" }, run().listen);
+    await until("the other's to be asked for", () => cloud.started.at(-1)?.id === other.id);
+    expect(q.get(id)?.state).toBe("queued");
+    await q.close();
+  });
+
   it("fails when it is refused one after its run was told that it started: it isn't started twice", async () => {
     const boat = new FakeTarget("boat");
     const all = unproven({}, [boat]);
@@ -1277,7 +1327,7 @@ describe("a job whose provider has no machine for it yet", () => {
     await until("it to end", () => its.kinds().includes("ended"));
     expect(q.get(id)).toMatchObject({ state: "failed", why: "it couldn't start on `cloud`: payments have failed" });
     expect(boat.started).toEqual([]);
-    expect(q.targets().find((t) => t.name === "cloud")?.full?.why).toBe("payments have failed");
+    expect(q.targets().find((t) => t.name === "cloud")?.full?.[0]?.why).toBe("payments have failed");
     await q.close();
   });
 

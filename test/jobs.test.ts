@@ -513,10 +513,9 @@ jobs:
     ]);
     expect(ls.out).toMatch(new RegExp(`\ninstabox: 0 of 2 in use\n  ${now}\n`));
     const view = JSON.parse(json.out) as { targets: { name: string; full?: object }[] };
-    expect(view.targets.find((t) => t.name === "instabox")?.full).toEqual({
-      why: "one box at a time",
-      again: expect.any(Number),
-    });
+    expect(view.targets.find((t) => t.name === "instabox")?.full).toEqual([
+      { why: "one box at a time", again: expect.any(Number) },
+    ]);
     expect(status.out).toMatch(new RegExp(`\nwaits      for \`instabox\`, which ${now}\n`));
     expect(all.out).toMatch(new RegExp(`target instabox: ${now}, at most 2 at a time\n`));
     instabox.startError = undefined;
@@ -552,6 +551,23 @@ jobs:
         `towerline run: waiting for a machine on \`instabox\`: ${url}\ntowerline run: got a machine after .*\ntowerline run: it runs on \`instabox\`: ${url}\n`,
       ),
     );
+  });
+
+  it("runs a job here that its first target took and gave no machine, and says that it got a slot", async () => {
+    const instabox = new FakeTarget("instabox", 1);
+    instabox.waits = true;
+    agent = startAgent({ dir: home, targets: [instabox], followMs: 5 });
+    workflow(MORE, "more.yml");
+    settings("jobs:\n  more/where: { targets: [instabox, local] }\n");
+    const run = towerline(machine().sys, "run", "--job", "more/where");
+    const { id } = await until("it to start", () => instabox.started[0]);
+    await until("it to wait", () => agent?.queue.get(id)?.remote !== undefined);
+    instabox.refuse(id, new StartRefused("payments have failed", { ends: false }));
+    const { code, err } = await run;
+    expect(code).toBe(0);
+    expect(agent.queue.get(id)).toMatchObject({ state: "passed", target: "local" });
+    expect(err).toContain("towerline run: waiting for a machine on `instabox`: ");
+    expect(err).toMatch(/towerline run: got a slot after /);
   });
 
   it("stops a job that waits for a machine there, by a cancel or its run's own stop signal", async () => {

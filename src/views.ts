@@ -154,8 +154,8 @@ export interface LsTarget {
   used: number;
   /** How many jobs it runs at once, for a target that runs them itself and says so; nothing for the user's machines. */
   room: number | null;
-  /** Why it takes no job now, when it refused to start one, and when it is asked again (ms since 1970). */
-  full?: { why: string; again: number };
+  /** Why it takes no job now (of `repo`), when it refused to start one, and when it is asked again (ms since 1970). */
+  full?: { why: string; again: number; repo?: string }[];
   running: LsJob[];
   queued: LsJob[];
   /** The jobs that runs are still to queue, for this target first: they hold nothing, and may still be skipped. */
@@ -376,7 +376,7 @@ export function lsText(view: LsView, now: number): string {
     const elsewhere = theirs?.running.length ?? 0;
     const more = elsewhere === 0 ? "" : `, ${elsewhere} job${elsewhere === 1 ? "" : "s"} on your other machines`;
     lines.push(`${t.name}${slots}${more}`);
-    if (t.full !== undefined) lines.push(`  ${printable(fullText(t.full, now))}`);
+    for (const full of t.full ?? []) lines.push(`  ${printable(fullText(full, now))}`);
     const rows = [...t.running, ...(theirs?.running ?? []), ...t.queued, ...(theirs?.queued ?? [])];
     const toCome = [...t.toCome, ...(theirs?.toCome ?? [])];
     // An idle cloud's room says it.

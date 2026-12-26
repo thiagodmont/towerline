@@ -309,6 +309,33 @@ describe("towerline agent", () => {
     }
   });
 
+  it("says which repositories' jobs a target takes none of, beside that it is ready for the others", async () => {
+    const { sys } = machine();
+    const again = Date.now() - 1;
+    const refusal = { why: "payments have failed", again };
+    const github = (full: object[]) => [{ name: "github", room: 20, full }];
+    let targets: object[] = [];
+    const fake = Bun.serve({
+      unix: paths(dir).socket,
+      fetch: () =>
+        Response.json({ api: 1, version: VERSION, pid: 7, startedAt: 0, slots: 1, running: 0, queued: 0, targets }),
+    });
+    const now = (of: string) => `takes no job${of} now: payments have failed; asked again now`;
+    try {
+      targets = github([
+        { ...refusal, repo: "acme/web" },
+        { ...refusal, repo: "acme/api" },
+      ]);
+      expect((await agentCall(sys, "status")).out).toContain(
+        `target github: ready, at most 20 at a time; ${now(" of acme/web")}; ${now(" of acme/api")}\n`,
+      );
+      targets = github([refusal]);
+      expect((await agentCall(sys, "status")).out).toContain(`target github: ${now("")}, at most 20 at a time\n`);
+    } finally {
+      fake.stop(true);
+    }
+  });
+
   it("says how much disk the checkouts of background jobs take, once there are some", async () => {
     const { sys } = machine();
     running = startAgent({ dir });

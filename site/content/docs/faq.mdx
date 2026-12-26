@@ -43,7 +43,7 @@ Towerline is open source, under the MIT license. A job on a cloud target uses th
 
 <Accordion title="What happens when my GitHub Actions minutes run out?">
 
-GitHub takes the job, then ends it without running anything. Since 0.30.0, Towerline sends the job to its next target, or fails it at once with GitHub's own words when it has none, and sends nothing to `github` for 15 minutes. To go on without GitHub, give your jobs another target: `targets: [github, local]`. See [When GitHub gives a job no machine](/docs/targets/github#when-github-gives-a-job-no-machine).
+GitHub takes the job, then ends it without running anything. Since 0.30.0, Towerline sends the job to its next target, or fails it at once with GitHub's own words when it has none, and sends none of that repository's jobs to `github` for 15 minutes. To go on without GitHub, give your jobs another target: `targets: [github, local]`. See [When GitHub gives a job no machine](/docs/targets/github#when-github-gives-a-job-no-machine).
 
 </Accordion>
 

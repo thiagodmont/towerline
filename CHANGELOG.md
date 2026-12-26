@@ -13,7 +13,7 @@ Each release's notes are its section here; the release workflow publishes them.
 - **A job that GitHub gives no machine no longer looks like a test that failed.** When an account's Actions minutes or
   payments run out, GitHub takes a job, then ends it without running anything: it failed two minutes later, with no log and
   no reason. It goes to its next target now, or fails at once, its log and its commit's status saying why in GitHub's
-  words, and `github` takes no job for 15 minutes. `towerline status --json` has `job.why`.
+  words, and `github` takes no job of that repository for 15 minutes. `towerline status --json` has `job.why`.
 - **`towerline run` says when a job waits for one of GitHub's machines**, with its page there, and says that it runs once
   it has one. Its commit's status does too.
 - **A commit's status says `running` once the job runs on its cloud target**, not while that is still asked to start it.

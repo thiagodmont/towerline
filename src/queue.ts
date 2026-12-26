@@ -10,6 +10,7 @@ import {
   type JobRequest,
   type JobState,
   LocalTarget,
+  type Placed,
   StartCanceled,
   StartRefused,
   type StartTurn,
@@ -18,7 +19,7 @@ import {
   takes,
   type Usage,
 } from "./model.ts";
-import { Refusals, type RefusalTimes, type Starting } from "./refusals.ts";
+import { placeOf, Refusals, type RefusalTimes, type Starting } from "./refusals.ts";
 import { type KnownTarget, machineOf, noTargetHere, targetsHere } from "./routing.ts";
 import { ableAmong, type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
@@ -36,6 +37,9 @@ export class NotYours extends Error {
 
 /** Something a job's run is told. */
 export type Listener = (event: Event) => void;
+
+/** Where a refusal of a job by a target holds (`Target.scope`). */
+const placeIn = (target: Target, job: Placed): string => placeOf(target.name, target.scope?.(job));
 
 /** A job whose commit came while its target took no job, as it refused another: it wasn't asked for, and waits. */
 class NotNow extends Error {}
@@ -290,14 +294,14 @@ export class Queue {
       const { systems, mostSlots, containers } = its ?? t;
       const unavailable = its === undefined ? t.unavailable?.() : its.unavailable;
       const slots = t instanceof LocalTarget ? t.slots : mostSlots;
-      const full = this.#refusals.full(t.name);
+      const full = this.#refusals.allFull(t.name);
       return {
         name: t.name,
         ...(slots === undefined ? {} : { slots }),
         ...(systems === undefined ? {} : { systems: [...systems] }),
         ...(containers === true ? { containers } : {}),
         ...(unavailable === undefined ? {} : { unavailable }),
-        ...(full === undefined ? {} : { full }),
+        ...(full.length === 0 ? {} : { full }),
         ...(t.room === undefined ? {} : { room: t.room }),
         ...(t.key === undefined ? {} : { key: t.key }),
       };
@@ -669,14 +673,14 @@ export class Queue {
   /** Starts the jobs the scheduler gives a target now. Says whether one couldn't start, leaving room. */
   async #startDue(): Promise<boolean> {
     let freed = this.#refusals.any && this.#giveUp();
-    const shut = (name: string) => this.#refusals.shut(name);
+    const shut = (target: Target, job: Job) => this.#refusals.shut(placeIn(target, job));
     for (const start of schedule(this.#store.list("queued", "running"), this.#on(), shut)) {
       const job = this.#store.get(start.job);
       const target = this.#targets.find((t) => t.name === start.target);
       if (job?.state !== "queued" || target === undefined) continue;
       if (target.runsJobs === true) {
         // It refused one: another is asked for first, alone. The rest are looked at again, for their next target.
-        if (shut(target.name)) freed = true;
+        if (shut(target, job)) freed = true;
         else this.#startThere(target, job);
         continue;
       }
@@ -718,8 +722,10 @@ export class Queue {
     let some = false;
     for (const job of jobs) {
       const names = able(job);
-      const why = this.#refusals.hopeless(job.createdAt, names);
-      const target = on.find((t) => t.name === names[0]);
+      const its = names.flatMap((name) => on.find((t) => t.name === name) ?? []);
+      const places = its.map((target) => placeIn(target, job));
+      const why = this.#refusals.hopeless(job.createdAt, places);
+      const target = its[0];
       if (why === undefined || target === undefined) continue;
       some = true;
       const failed = this.#toStart(target, job);
@@ -770,15 +776,16 @@ export class Queue {
    */
   async #dispatch(target: Target, job: Job): Promise<void> {
     let remote: Job["remote"];
-    let start = this.#refusals.starts(target.name);
+    const place = placeIn(target, job);
+    let start = this.#refusals.starts(place);
     const turn: StartTurn = {
       waits: () => {
         this.#refusals.over(start);
         if (this.#refusals.any) this.#schedule();
       },
       asks: () => {
-        if (this.#refusals.shut(target.name)) throw new NotNow(this.#refusals.full(target.name)?.why);
-        start = this.#refusals.starts(target.name);
+        if (this.#refusals.shut(place)) throw new NotNow(this.#refusals.full(place)?.why);
+        start = this.#refusals.starts(place);
       },
     };
     try {
@@ -863,7 +870,7 @@ export class Queue {
   async #turnedDown(target: Target, job: Job, refused: StartRefused): Promise<void> {
     const start = this.#unproven.get(job.id);
     this.#unproven.delete(job.id);
-    this.#refusals.refused(start ?? this.#refusals.starts(target.name), refused);
+    this.#refusals.refused(start ?? this.#refusals.starts(placeIn(target, job)), refused);
     if (start !== undefined && this.#takeBack(target, job)) return;
     const why = `it couldn't start on \`${target.name}\`: ${message(refused)}`;
     this.#unstarted.set(job.id, { state: "failed", why });
@@ -954,9 +961,14 @@ export class Queue {
     this.#unanswered.delete(job.id);
     if (status.state === "refused") await this.#turnedDown(target, job, status.why);
     else if (status.state !== "running") {
-      const ran = status.state === "passed" || status.state === "failed";
+      // One that failed with no code of its own may never have had a machine: that isn't known.
+      const ran = status.state === "passed" || (status.state === "failed" && status.exitCode !== null);
       await this.#finish(target, this.#prove(target, job, ran), status);
     } else if (status.waits !== true) this.#prove(target, job, true);
+    else {
+      const start = this.#unproven.get(job.id);
+      if (start !== undefined) this.#refusals.waiting(start);
+    }
   }
 
   /**
@@ -1006,7 +1018,7 @@ export class Queue {
       this.#unstarted.delete(job.id);
       this.#told.delete(job.id);
       this.#overtaken.delete(job.id);
-      if (job.remote !== undefined) this.#refusals.left(target.name);
+      if (job.remote !== undefined) this.#refusals.left(placeIn(target, job));
       target.kept?.(job);
       this.#listeners.get(job.id)?.({
         event: "ended",
@@ -1069,11 +1081,13 @@ export class Queue {
   /** Of these jobs, those that wait for targets that refuse to start one: each that could ever take it, by its id. */
   refused(jobs: readonly Job[] = this.#store.list("queued")): Map<string, FullAt[]> {
     if (!this.#refusals.any) return new Map();
-    const able = ableAmong(this.#on());
+    const on = this.#on();
+    const able = ableAmong(on);
     return new Map(
       jobs.flatMap((job) => {
         const names = job.state === "queued" ? able(job) : [];
-        const said = names.map((target) => ({ target, ...this.#refusals.full(target) }));
+        const its = names.flatMap((name) => on.find((t) => t.name === name) ?? []);
+        const said = its.map((t) => ({ target: t.name, ...this.#refusals.full(placeIn(t, job)) }));
         const full = said.filter((one): one is FullAt => one.why !== undefined);
         // While one of them may take it, that is what it waits for.
         return full.length > 0 && full.length === names.length ? [[job.id, full] as const] : [];

@@ -1105,12 +1105,15 @@ line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives 
   is told apart by that, at once: its log never comes. A run that was canceled, or whose job had a runner or a step, isn't
   one. The reason is the first annotation of its check run, which a personal fine-grained token can't read in a private
   repository (Checks is for apps); then the run's page is named instead. No reason seen ends by itself, so the target takes
-  no job for 15 minutes and a job with no other fails at once (› A start that is refused). That is kept apart from
+  no job of that repository for 15 minutes and one with no other target fails at once (› A start that is refused). Of
+  that repository only (`Target.scope`): its owner's account pays, and a public one's jobs are free, so another's may
+  run; the jobs of others behind it in line don't wait for it. An owner's private repositories each find out. That is kept apart from
   `unavailable`: the check every 5 minutes asks for the login only, and doesn't end it.
 - **Until it has a machine, a job is only asked for** (`Remote.waits`): its run is told where it waits (`asked` in its
   `waiting` event), not that it started, and its commit's status says so. So a refusal takes it back as one of the start
   itself does, with nothing for its run to undo: one that heard `started` waits for that target's end, and couldn't run the
-  job here. The first job after a refusal is the only one sent until it has a machine. Refused after its run was told that
+  job here. The first job after a refusal is the only one sent until it has a machine, or for a minute: a refusal comes
+  within seconds, and one that waits longer waits for a kind of machine there are few of. Refused after its run was told that
   it started (GitHub would have to say `in_progress`, then that no runner had it), it fails, and isn't put back.
 - **Only a commit on GitHub runs there**: a job with no commit, from a dirty tree, or of a repository not on
   github.com is refused. A run in the background of a push (`--detach`) is queued as the push goes: its start waits

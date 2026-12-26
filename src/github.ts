@@ -136,9 +136,6 @@ export interface GitHubOptions {
 /** The systems GitHub's hosted runners run Towerline on: Linux and macOS (Towerline has no Windows build). */
 export const GITHUB_SYSTEMS: readonly string[] = Object.freeze(["linux", "macos"]);
 
-/** A run that GitHub took and hasn't given a machine yet, as its `status` says it. */
-const NO_MACHINE_YET: readonly unknown[] = ["queued", "requested", "waiting", "pending"];
-
 /** A run's job, as GitHub says it. */
 interface RunJob {
   id: number;
@@ -146,6 +143,9 @@ interface RunJob {
   runner_id?: unknown;
   steps?: unknown;
 }
+
+/** Whether GitHub gave a job a machine: it says none by null while the job waits, and by 0 once it ended without. */
+const hasMachine = ({ runner_id }: RunJob) => typeof runner_id === "number" && runner_id !== 0;
 
 /** Whether GitHub ended a job without giving it a machine: none of its steps began. Never one that was canceled. */
 const neverStarted = ({ conclusion, runner_id, steps }: RunJob) =>
@@ -236,6 +236,11 @@ export class GitHubTarget implements Target {
     return this.#room;
   }
 
+  /** Each repository's own account pays, and a public one's jobs are free: what GitHub refuses one says nothing of others. */
+  scope(job: Pick<Job, "repo">): string | undefined {
+    return job.repo === undefined ? undefined : githubRepo(job.repo)?.toLowerCase();
+  }
+
   async start(job: Job, turn?: StartTurn): Promise<Started> {
     const slug = githubRepo(job.repo as string) as string;
     const commit = job.commit as string;
@@ -295,19 +300,29 @@ export class GitHubTarget implements Target {
     if (answer.status === 404) return { state: "lost", exitCode: null };
     if (answer.status !== 200) throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
     const run = json(answer.body) as { status?: unknown; conclusion?: unknown };
-    if (NO_MACHINE_YET.includes(run.status)) return { state: "running", waits: true };
-    if (run.status !== "completed") return { state: "running" };
+    if (run.status !== "completed") {
+      if ((job.remote as Remote).waits !== true) return { state: "running" };
+      // By its job, not by the run: that has others, skipped, which may count as begun.
+      const its = await this.#jobOf(slug, id);
+      return its !== undefined && hasMachine(its) ? { state: "running" } : { state: "running", waits: true };
+    }
+    const { url: page, waits } = job.remote as Remote;
     const its = this.#logs.has(job.id) ? undefined : await this.#jobOf(slug, id);
     if (run.conclusion === "failure" && its !== undefined && neverStarted(its)) {
       this.#ended.delete(job.id);
-      return { state: "refused", why: await this.#whyNot(slug, its.id, (job.remote as Remote).url) };
+      return { state: "refused", why: await this.#whyNot(slug, its.id, page) };
     }
     // Its end is said with its log, which says how its steps ended: a log not there yet is waited for a while.
     const log = await this.#log(slug, its, job.id);
     if (log === undefined) {
       const since = this.#ended.get(job.id) ?? this.#now();
       this.#ended.set(job.id, since);
-      if (this.#now() - since < this.#logWaitMs) return { state: "running" };
+      if (this.#now() - since < this.#logWaitMs) {
+        // Its job may still be to end, refused: it isn't said to have had a machine unless it had one.
+        return waits === true && !(its !== undefined && hasMachine(its))
+          ? { state: "running", waits: true }
+          : { state: "running" };
+      }
     }
     this.#ended.delete(job.id);
     const end = log === undefined ? undefined : resultIn(log);
@@ -335,12 +350,12 @@ export class GitHubTarget implements Target {
     }
   }
 
-  /** The one job of a run, when GitHub says it. */
+  /** The job a run was dispatched for, when GitHub says it: the dispatcher's others, for pull requests, are skipped. */
   async #jobOf(slug: string, runId: string): Promise<RunJob | undefined> {
     const jobs = await this.#api.request("GET", `repos/${slug}/actions/runs/${runId}/jobs`);
     if (jobs.status !== 200) throw new Error(`GitHub answered ${jobs.status}: ${message(jobs)}`);
-    const first = (json(jobs.body) as { jobs?: { id?: unknown }[] }).jobs?.[0];
-    return typeof first?.id === "number" ? (first as RunJob) : undefined;
+    const its = (json(jobs.body) as { jobs?: RunJob[] }).jobs?.find((one) => one.conclusion !== "skipped");
+    return typeof its?.id === "number" ? its : undefined;
   }
 
   /**

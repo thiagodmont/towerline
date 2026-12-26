@@ -341,7 +341,7 @@ describe("the GitHub target", () => {
     const { github, wait } = target(
       {
         "GET repos/acme/web/actions/runs/77": [run("queued"), run("in_progress"), run("completed", "success")],
-        "GET repos/acme/web/actions/runs/77/jobs": ok({ jobs: [{ id: 9 }] }),
+        "GET repos/acme/web/actions/runs/77/jobs": ok({ jobs: [{ id: 8, conclusion: "skipped" }, { id: 9 }] }),
         "GET repos/acme/web/actions/jobs/9/logs": log(
           'towerline-result: {"v":1,"exitCode":0,"result":"success","outputs":{"a":"1"}}',
         ),
@@ -349,8 +349,7 @@ describe("the GitHub target", () => {
       { logWaitMs: 1000 },
     );
     const started = job({ remote: { id: "77" } });
-    // GitHub has no machine for it yet, then it has.
-    expect(await github.status(started)).toEqual({ state: "running", waits: true });
+    expect(await github.status(started)).toEqual({ state: "running" });
     expect(await github.status(started)).toEqual({ state: "running" });
     expect(await github.status(started)).toEqual({
       state: "passed",
@@ -362,6 +361,27 @@ describe("the GitHub target", () => {
       '##[group]Run x\ntowerline-result: {"v":1,"exitCode":0,"result":"success","outputs":{"a":"1"}}\n',
     );
     wait(0);
+  });
+
+  it("says that a job waits until GitHub gave it a machine, by the job: its run has others, skipped", async () => {
+    const skipped = { id: 8, status: "completed", conclusion: "skipped", runner_id: null, steps: [] };
+    const jobs = (...its: object[]) => ok({ jobs: [skipped, ...its] });
+    const { github, asked } = target({
+      "GET repos/acme/web/actions/runs/77": ok({ status: "in_progress", conclusion: null }),
+      "GET repos/acme/web/actions/runs/77/jobs": [
+        jobs(),
+        jobs({ id: 9, status: "queued", conclusion: null, runner_id: null, steps: [] }),
+        jobs({ id: 9, status: "in_progress", conclusion: null, runner_id: 1021, steps: [{ name: "Set up job" }] }),
+      ],
+    });
+    const waits = job({ remote: { id: "77", waits: true } });
+    expect(await github.status(waits)).toEqual({ state: "running", waits: true });
+    expect(await github.status(waits)).toEqual({ state: "running", waits: true });
+    expect(await github.status(waits)).toEqual({ state: "running" });
+    // Known to have one, its job isn't asked after until it ended.
+    const before = asked.length;
+    expect(await github.status(job({ remote: { id: "77" } }))).toEqual({ state: "running" });
+    expect(asked).toHaveLength(before + 1);
   });
 
   describe("a run that GitHub ended without giving it a machine", () => {
@@ -420,12 +440,14 @@ describe("the GitHub target", () => {
         { id: 9 },
       ]) {
         const { github, wait } = ended(its);
-        expect(await github.status(started)).toEqual({ state: "running" });
+        const had = "runner_id" in its && its.runner_id === 1021;
+        expect(await github.status(started)).toEqual({ state: "running", ...(had ? {} : { waits: true }) });
         wait(1000);
         expect(await github.status(started)).toEqual({ state: "failed", exitCode: null });
       }
+      // It never had a machine, and isn't said to have had one while its log is waited for.
       const canceled = ended({ ...ITS, conclusion: "cancelled" }, undefined, "cancelled");
-      expect(await canceled.github.status(started)).toEqual({ state: "running" });
+      expect(await canceled.github.status(started)).toEqual({ state: "running", waits: true });
       canceled.wait(1000);
       expect(await canceled.github.status(started)).toEqual({ state: "canceled", exitCode: null });
     });
@@ -548,9 +570,14 @@ describe("the GitHub target", () => {
     }
     // The second wasn't sent there.
     expect(asked.filter((a) => a.path.endsWith("/dispatches"))).toHaveLength(1);
-    const full = q.targets().find((t) => t.name === "github")?.full;
-    expect(full?.why).toBe("recent account payments have failed");
+    const [full, ...more] = q.targets().find((t) => t.name === "github")?.full ?? [];
+    expect(full).toMatchObject({ why: "recent account payments have failed", repo: "acme/web" });
     expect((full?.again as number) - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect(more).toEqual([]);
+    // Another repository's account is another matter: its job is sent there.
+    const events: Event[] = [];
+    q.submit({ ...request, repo: "git@github.com:acme/open.git" }, (e) => events.push(e));
+    await until(() => asked.some((a) => a.path.startsWith("repos/acme/open/")));
     await q.close();
   });
 

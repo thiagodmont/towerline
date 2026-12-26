@@ -282,6 +282,11 @@ export interface Target {
   /** The variable its provider's key comes from, and whether it is set (else its CLI's own sign-in is used). */
   readonly key?: { variable: string; set: boolean };
   /**
+   * Whose jobs a refusal of its provider holds for, when not for all of them: a repository's, where the account that owns
+   * it pays for its jobs.
+   */
+  scope?(job: Placed): string | undefined;
+  /**
    * Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). One that may refuse it
    * (`StartRefused`), and waits for something of the job's before it asks its provider, says both (`turn`).
    */
