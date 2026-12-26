@@ -16,9 +16,10 @@
 - A push of a branch queues `pnpm check` (typecheck, lint, tests with coverage) and, on a Mac, `menubar/build.sh
   --check` and `launcher/build.sh --check` through Towerline (the set `pre-push` of `.towerline/towerline.yml`; `.githooks/pre-push` says how): they
   run after the push and post `towerline/checks/check` and `towerline/checks/menubar` on the commit, with the website's
-  typecheck, lint and build (`site/`) as `towerline/site/check`. The same set has CI on Linux
+  typecheck, lint and build (`site/`) as `towerline/site/check`, and the dashboard's own code (`src/web/app.js`) tested in
+  Chrome (`pnpm check:dashboard`, which `pnpm check` leaves out) as `towerline/checks/dashboard`. The same set has CI on Linux
   (`.towerline/workflows/ci.yml`), which the agent starts on GitHub's machines, posting `towerline/ci/check`. A pull
-  request from a branch here is ready when all four pass; one from a fork or a bot, which no hook sees, gets
+  request from a branch here is ready when all five pass; one from a fork or a bot, which no hook sees, gets
   only the dispatcher's `pull request (…)` checks on GitHub's machines. Without Towerline 0.20.0 or later, or when it
   can't queue the set, the hook runs `pnpm check` (and on a Mac the menu bar's check) before the push, and posts
   nothing: the pull request isn't ready until a later push is queued. A tag or a deleted branch has nothing to check.

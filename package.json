@@ -18,6 +18,7 @@
     "format": "biome check --write .",
     "test": "bun test --timeout 60000",
     "test:coverage": "bun test --coverage --parallel --timeout 60000",
+    "check:dashboard": "bun test --timeout 60000 ./test/browser/dashboard.ts",
     "check": "pnpm -s typecheck && pnpm -s lint && pnpm -s test:coverage",
     "build:release": "bun scripts/build.ts"
   },

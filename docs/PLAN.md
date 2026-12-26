@@ -1863,6 +1863,13 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   in its colour, square boxes, round stations only. Yellow is the user's machines, and what is chosen. Red is only what failed
   or was lost. A project's colour is none of the targets'. Light and dark, as the system is; on a phone nothing scrolls
   sideways but a table of numbers. The policy allows no inline style, so a share is an SVG's, and a colour a class.
+- **Tested in a browser** (TOW-84): its script is run by no other test, and one of its pages lets a machine in. A check of its
+  own (`pnpm check:dashboard`, `checks/dashboard`) uses it as a person does, against agents of its own: once with the
+  pointer and once with the keyboard alone. It is apart from `pnpm check`, which runs on machines without a browser, and
+  one without Chrome fails it, saying that it didn't run. The browser is driven by Bun itself (`Bun.WebView`), so no
+  package is added, as Playwright or Puppeteer would be. It is the Chrome that is installed, always one started for the tests, with
+  a profile that goes with it. WebKit, which a Mac has without installing anything, runs all of it but the keyboard: Tab
+  moves no focus there (looked at with Bun 1.5.0).
 - **Runs**: what runs and waits, as a line: those that wait are its stations, in their order, with what each waits for
   and about when it starts; each target in use is a branch, its jobs with how far they are of their usual time. The
   user's machines are one (`Local`), with the slots of each, and a job on another says which (TOW-51). Then

@@ -22,6 +22,7 @@ git clone https://github.com/thiagodmont/towerline && cd towerline
 pnpm install          # also points git at .githooks
 pnpm start ls         # run the CLI from source (bun src/main.ts)
 pnpm check            # typecheck, lint, and the tests with coverage
+pnpm check:dashboard  # with Chrome installed: the dashboard's own code (src/web/app.js), in a browser
 menubar/build.sh --check  # macOS: build the menu bar helper and check it draws the samples
 ```
 
@@ -38,6 +39,8 @@ fixes most of it), and tests with at least 95% coverage of each file (`pnpm test
 - A test waits for what it needs, an event or a state, with `until` (`test/until.ts`), never for a time by which it should
   be there: the tests run on busy and slow machines too. One time limit, in `package.json`, ends a test that hangs. A test
   that needs longer says why, and one that checks that something _isn't_ waited for makes it last far longer than the test.
+- A change to `src/web/app.js` has a test in a real browser (`test/browser/dashboard.ts`): no other runs it. What a person
+  does there, a test does with the pointer and with the keyboard alone.
 - A user-visible change gets a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
 
 ## The website and docs
@@ -59,8 +62,8 @@ Work on a branch and open a pull request against `main`. Keep it to one change, 
 
 Your pushes are checked by Towerline itself: with Towerline 0.20.0 or later installed, the pre-push hook queues the
 set `pre-push` of [.towerline/towerline.yml](.towerline/towerline.yml) and the push goes at once. Its checks run on
-your machine and on GitHub's, and post `towerline/checks/check`, `towerline/checks/menubar`, `towerline/site/check` and
-`towerline/ci/check` on the commit. Without Towerline, the hook runs `pnpm check` before the push instead. A pull request from a fork gets
+your machine and on GitHub's, and post `towerline/checks/check`, `towerline/checks/menubar`, `towerline/checks/dashboard`
+(it needs Chrome), `towerline/site/check` and `towerline/ci/check` on the commit. Without Towerline, the hook runs `pnpm check` before the push instead. A pull request from a fork gets
 its checks from GitHub's machines.
 
 ## License
