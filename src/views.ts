@@ -634,7 +634,7 @@ export function statusText(
   const waiting = waitsFor(wait);
   if (waiting !== null) rows.push(["waits", `${waitText(waiting)} (${waiting.job.id})`]);
   else if (job.state === "running" && job.remote?.waits === true)
-    rows.push(["waits", `for a machine on \`${job.target}\``]);
+    rows.push(["waits", `for a machine on \`${printable(`${job.target}`)}\``]);
   else for (const one of full) rows.push(["waits", printable(`for \`${one.target}\`, which ${fullText(one, now)}`)]);
   if (there === undefined) rows.push(["command", printable(job.command.join(" "))]);
   else rows.push(["router", `${printable(there.router)}, which runs what is pushed from here`]);
@@ -664,7 +664,7 @@ export function statusText(
   if (cpu.length > 0) rows.push(["cpu", `${cpu.join(", ")} of the machine`]);
   if (job.peakRss !== undefined) rows.push(["memory", `peak ${bytes(job.peakRss)}`]);
   if (job.waitLoad !== undefined) rows.push(["machine", `${percent(job.waitLoad)} busy while it waited`]);
-  if (job.replacedBy !== undefined) rows.push(["replaced", `by a newer run of this job, ${job.replacedBy}`]);
+  if (job.replacedBy !== undefined) rows.push(["replaced", `by a newer run of this job, ${printable(job.replacedBy)}`]);
   if (there?.keepsLog === true) rows.push(["log", `on the router: \`towerline logs ${job.id}\` shows it`]);
   else rows.push(["log", job.log === null ? `none: ${NO_LOG}` : printable(job.log)]);
   return `${job.id}  ${title(job)}\n${rows.map(([k, v]) => `${k.padEnd(9)}  ${v}`).join("\n")}\n`;

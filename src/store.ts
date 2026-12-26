@@ -425,7 +425,13 @@ export class Store {
    * The usual time of each of these projects' jobs (by name): the nearest-rank median of its runs that passed and ended
    * at or after `since`, once it has `least`. In one query, by `JSON.stringify([project, name])`.
    */
-  usualTimes(names: readonly Pick<Job, "project" | "name">[], since: number, least: number): Map<string, number> {
+  usualTimes(
+    names: readonly Pick<Job, "project" | "name">[],
+    since: number,
+    least: number,
+    /** Of the runs for this repository only: a name says nothing of whose it is. */
+    repo: string | null = null,
+  ): Map<string, number> {
     if (names.length === 0) return new Map();
     const rows = this.#db
       .query(
@@ -437,10 +443,11 @@ export class Store {
                   count(*) over (partition by j.project, j.name) as runs
              from jobs j join asked a on a.project = j.project and a.name = j.name
             where j.state = 'passed' and j.ended_at >= $since and j.started_at is not null
+              and ($repo is null or j.repo = $repo)
          )
          select project, name, ran from runs where runs >= $least and rank = (runs + 1) / 2`,
       )
-      .all({ names: JSON.stringify(names.map((n) => [n.project, n.name])), since, least }) as {
+      .all({ names: JSON.stringify(names.map((n) => [n.project, n.name])), since, least, repo }) as {
       project: string;
       name: string;
       ran: number;
@@ -453,6 +460,16 @@ export class Store {
     const rows = this.#db
       .query(`select ${COLUMNS} from jobs where ended_at is not null order by ended_at desc, seq desc limit $n`)
       .all({ n }) as Row[];
+    return rows.map(toJob);
+  }
+
+  /** The last `n` jobs that ended of those a machine pushed (`JobRequest.pushedBy`), newest first. */
+  recentOf(pushedBy: string, n: number): Job[] {
+    const rows = this.#db
+      .query(
+        `select ${COLUMNS} from jobs where pushed_by = $by and ended_at is not null order by ended_at desc, seq desc limit $n`,
+      )
+      .all({ by: pushedBy, n }) as Row[];
     return rows.map(toJob);
   }
 

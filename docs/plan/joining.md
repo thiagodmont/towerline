@@ -147,7 +147,8 @@ its runners, so one must never join a router that isn't its owner's.
   `lost`.
 - **A key does little**: it asks for a job, reads the commit of a job it was given, and reports on that job. It can't queue
   or cancel a job, nor read the history, other jobs, other logs or the other machines. One that may push can queue jobs, and
-  see and cancel those it queued, and no other (machines.md › The jobs pushed from a runner). These few paths are a server of their
+  see and cancel those it queued, and no other (machines.md › The jobs pushed from a runner); one that replaces (`--replace`)
+  cancels its branch's older jobs there, whoever queued them, as a push on the router does. These few paths are a server of their
   own on that address: the agent's API stays on its socket, and the dashboard on 127.0.0.1.
 - **A router decides what runs on its runners**, as their user. Join only a router you trust, and give a runner a user
   account of its own. Pull requests from forks never go there (GitHub's machines only).

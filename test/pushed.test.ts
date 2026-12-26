@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { asJob, type PushedJob, readPushed, readPushedList } from "../src/pushed.ts";
+import type { Job } from "../src/model.ts";
+import { asJob, type PushedJob, PushedJobs, readPushed, readPushedList, withoutPaths } from "../src/pushed.ts";
+import type { Queue } from "../src/queue.ts";
+import { Store } from "../src/store.ts";
 
 const COMMIT = "a".repeat(40);
 const job: PushedJob = {
@@ -11,6 +14,7 @@ const job: PushedJob = {
   repo: "https://git.example/acme/web.git",
   pr: { number: 7, url: "https://git.example/acme/web/pull/7" },
   weight: 1,
+  report: true,
   targets: ["local", "machine"],
   state: "running",
   target: "machine",
@@ -28,6 +32,8 @@ const job: PushedJob = {
 describe("what a router says of the jobs pushed to it", () => {
   it("is taken when it is as this Towerline knows it", () => {
     expect(readPushed(job)).toEqual(job);
+    // What it doesn't know is left out: it would be taken for a field of a job of this machine's.
+    expect(readPushed({ ...job, locks: 5, remote: { waits: true }, pr: { ...job.pr, title: 1 } })).toEqual(job);
     const ended: PushedJob = {
       ...job,
       ...{ commit: null, branch: null, repo: null, pr: null, target: null, machine: null, startedAt: null },
@@ -61,6 +67,8 @@ describe("what a router says of the jobs pushed to it", () => {
       { exitCode: "0" },
       { usualMs: Number.NaN },
       { log: null },
+      { report: 1 },
+      { replacedBy: "\u001b[2J" },
     ]) {
       expect(readPushed({ ...job, ...wrong })).toBeUndefined();
       expect(readPushedList({ waiting: [], jobs: [{ ...job, ...wrong }], toCome: [] })).toBeUndefined();
@@ -76,6 +84,24 @@ describe("what a router says of the jobs pushed to it", () => {
     const next = { project: "web", name: "ci/two", commit: null, after: [] };
     for (const wrong of [null, { ...next, commit: "x" }, { ...next, after: null }, { ...next, after: [1] }]) {
       expect(readPushedList({ waiting: [], jobs: [], toCome: [wrong] })).toBeUndefined();
+    }
+  });
+
+  it("names no folder of the router's in what a target said", () => {
+    for (const [why, said] of [
+      [
+        "it couldn't start on boat: ENOSPC: no space left on device, mkdtemp '/var/folders/a b/tl-x'",
+        "it couldn't start on boat: ENOSPC: no space left on device, mkdtemp '…'",
+      ],
+      ["spawn /opt/homebrew/bin/gh ENOENT", "spawn … ENOENT"],
+      ["can't read ~/.config/towerline: denied (/etc/x)", "can't read …: denied (…)"],
+      [
+        "see https://github.com/acme/web/actions/runs/1 for why",
+        "see https://github.com/acme/web/actions/runs/1 for why",
+      ],
+      ["acme/web has no minutes left, 1/2 done", "acme/web has no minutes left, 1/2 done"],
+    ] as const) {
+      expect(withoutPaths(why)).toBe(said);
     }
   });
 
@@ -96,5 +122,34 @@ describe("what a router says of the jobs pushed to it", () => {
     });
     expect(bare).toMatchObject({ log: "https://ci/1", why: "stopped", replacedBy: "j2" });
     for (const field of ["commit", "branch", "repo", "pr", "remote"]) expect(bare).not.toHaveProperty(field);
+  });
+});
+
+describe("the jobs a machine pushed", () => {
+  it("say which newer one replaced them only when that is its own", () => {
+    const base = {
+      ...{ project: "web", name: "e2e", command: ["true"], weight: 1, targets: ["local"] },
+      pushedBy: "m1",
+    };
+    const store = new Store(":memory:", { now: () => 1, id: () => crypto.randomUUID() });
+    const [mine, others, first, second] = [base, { ...base, pushedBy: "m2" }, base, base].map((request) =>
+      store.add(request),
+    ) as [Job, Job, Job, Job];
+    const replaced = new Map([
+      [first.id, mine.id],
+      [second.id, others.id],
+    ]);
+    const get = (id: string) => {
+      const job = store.get(id);
+      const by = replaced.get(id);
+      return job === undefined || by === undefined ? job : { ...job, replacedBy: by };
+    };
+    const jobs = new PushedJobs({
+      queue: { get } as unknown as Queue,
+      ...{ logs: "/nowhere", runs: () => [], waiting: () => [], usual: () => ({}) },
+    });
+    const who = { by: "m1", may: () => true };
+    expect(jobs.find(who, first.id)).toMatchObject({ id: first.id, replacedBy: mine.id });
+    expect(jobs.find(who, second.id)).toMatchObject({ id: second.id, replacedBy: null });
   });
 });

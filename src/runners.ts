@@ -213,7 +213,7 @@ export function serveRunners(options: {
         return refused(401, "no machine has this key");
       }
       // One that may not push is told of no such path.
-      if ((pushes || its !== null) && !machines.mayPush(name)) return says(404, { error: "no such path" });
+      if ((pushes || its !== null) && !machines.mayPush(name)) return refused(404, "no such path");
       // A job that isn't this machine's is one there isn't, as far as it is told.
       if (what === "bundle") {
         const file = work.bundle(name, id as string);
@@ -235,7 +235,7 @@ export function serveRunners(options: {
       }
       // What it may do now, as its body came: nothing, for one that joined again without it.
       const pusher = pushes || its !== null ? machines.pusher(name) : undefined;
-      if ((pushes || its !== null) && pusher === undefined) return says(404, { error: "no such path" });
+      if ((pushes || its !== null) && pusher === undefined) return refused(404, "no such path");
       if (its !== null) return ofPushed(name, pusher as Pusher, its[1], its[2], body);
       if (pushes) {
         const asked = parsePush(body);

@@ -20,6 +20,8 @@ export interface PushedJob {
   repo: string | null;
   pr: PullRequest | null;
   weight: number;
+  /** Its status is posted on its commit, by the router. */
+  report: boolean;
   targets: string[];
   state: JobState;
   target: string | null;
@@ -61,12 +63,12 @@ export interface Pusher {
   may: (repo: string | undefined) => boolean;
 }
 
-/** How many jobs that ended a list has, and how far back they are looked for. */
+/** How many jobs that ended a list has, and among how many of the asker's they are looked for (its limit may leave some out). */
 const ENDED = 5;
-const LOOKED_AT = 100;
+const LOOKED_AT = 50;
 
 export interface PushedOptions {
-  queue: Pick<Queue, "list" | "recent" | "get" | "cancel" | "history">;
+  queue: Pick<Queue, "list" | "recentOf" | "get" | "cancel" | "history">;
   /** The folder of the logs: nothing else is read (`logPart`). */
   logs: string;
   /** The runs connected now, with the jobs they are still to queue. */
@@ -88,13 +90,13 @@ export class PushedJobs {
     const { queue, usual, runs, waiting } = this.#o;
     const going = queue.list("running", "queued").filter((job) => isTheirs(job, who));
     const ended = queue
-      .recent(LOOKED_AT)
+      .recentOf(who.by, LOOKED_AT)
       .filter((job) => isTheirs(job, who))
       .slice(0, ENDED);
     const times = usual(going);
     return {
       waiting: waiting(who),
-      jobs: [...going, ...ended].map((job) => told(job, times[job.id])),
+      jobs: [...going, ...ended].map((job) => this.#told(who, job, times[job.id])),
       toCome: runs()
         .filter((run) => isTheirs(run, who))
         .flatMap(({ project, commit = null, jobs }) =>
@@ -111,7 +113,7 @@ export class PushedJobs {
         ? this.#o.queue.list().filter((job) => job.id.startsWith(ref) && isTheirs(job, who))
         : [exact];
     if (found.length > 1) return "several";
-    return found[0] === undefined ? "none" : told(found[0], this.#o.usual(found)[found[0].id]);
+    return found[0] === undefined ? "none" : this.#told(who, found[0], this.#o.usual(found)[found[0].id]);
   }
 
   /** A part of a job's log, from this byte (`logPart`); nothing when it isn't theirs, or the router keeps none. */
@@ -125,7 +127,14 @@ export class PushedJobs {
 
   async cancel(who: Pusher, id: string): Promise<PushedJob | undefined> {
     if (this.#theirs(who, id) === undefined) return undefined;
-    return told(await this.#o.queue.cancel(id));
+    return this.#told(who, await this.#o.queue.cancel(id));
+  }
+
+  #told(who: Pusher, job: Job, usualMs?: number): PushedJob {
+    const { replacedBy } = job;
+    // Another's job replaced it: its id isn't the asker's to know.
+    const its = replacedBy !== undefined && this.#theirs(who, replacedBy) !== undefined;
+    return { ...told(job, usualMs), replacedBy: its ? replacedBy : null };
   }
 
   #theirs(who: Pusher, id: string): Job | undefined {
@@ -137,7 +146,11 @@ export class PushedJobs {
 const isTheirs = ({ pushedBy, repo }: Pick<Job, "pushedBy" | "repo">, { by, may }: Pusher): boolean =>
   pushedBy !== undefined && pushedBy === by && may(repo);
 
-function told(job: Job, usualMs?: number): PushedJob {
+/** What a target said, without the router's folders: a file system's error names them. A URL stays. */
+export const withoutPaths = (why: string): string =>
+  why.replace(/(['"`])\/(?!\/).*?\1/g, "$1…$1").replace(/(?<![\w:/.~-])~?\/(?!\/)[^\s'"`,;:)]+/g, "…");
+
+function told(job: Job, usualMs?: number): Omit<PushedJob, "replacedBy"> {
   return {
     id: job.id,
     project: job.project,
@@ -147,6 +160,7 @@ function told(job: Job, usualMs?: number): PushedJob {
     repo: job.repo ?? null,
     pr: job.pr ?? null,
     weight: job.weight,
+    report: job.report === true,
     targets: [...job.targets],
     state: job.state,
     target: job.target,
@@ -155,8 +169,7 @@ function told(job: Job, usualMs?: number): PushedJob {
     startedAt: job.startedAt,
     endedAt: job.endedAt,
     exitCode: job.exitCode,
-    why: job.why ?? null,
-    replacedBy: job.replacedBy ?? null,
+    why: job.why === undefined ? null : withoutPaths(job.why),
     log: job.log === null ? false : /^https?:\/\//.test(job.log) ? job.log : true,
     usualMs: usualMs ?? null,
   };
@@ -169,34 +182,45 @@ const isCommit = (value: unknown): boolean => isText(value) && /^[0-9a-f]{40,64}
 const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const orNull = (value: unknown, is: (value: unknown) => boolean): boolean => value === null || is(value);
 
-/** A job as a router told it, or nothing when that isn't one. */
+/** A job as a router told it, with these fields alone, or nothing when that isn't one. */
 export function readPushed(value: unknown): PushedJob | undefined {
   const job = Object(value) as PushedJob;
   const right =
     isId(job.id) &&
+    orNull(job.replacedBy, isId) &&
     orNull(job.commit, isCommit) &&
     [job.project, job.name].every(isText) &&
-    [job.branch, job.repo, job.target, job.machine, job.why, job.replacedBy].every((it) => orNull(it, isText)) &&
+    [job.branch, job.repo, job.target, job.machine, job.why].every((it) => orNull(it, isText)) &&
     orNull(job.pr, (pr) => isTime(Object(pr).number) && orNull(Object(pr).url, isText)) &&
     [job.weight, job.createdAt].every(isTime) &&
     [job.startedAt, job.endedAt, job.exitCode, job.usualMs].every((it) => orNull(it, isTime)) &&
     Array.isArray(job.targets) &&
     job.targets.every(isText) &&
     (STATES as readonly unknown[]).includes(job.state) &&
+    typeof job.report === "boolean" &&
     (typeof job.log === "boolean" || isText(job.log));
-  return right ? job : undefined;
+  if (!right) return undefined;
+  const { id, project, name, commit, branch, repo, weight, report, targets, state, target, machine, log, usualMs } =
+    job;
+  const { createdAt, startedAt, endedAt, exitCode, why, replacedBy } = job;
+  return {
+    ...{ id, project, name, commit, branch, repo, weight, report, targets, state, target, machine, log, usualMs },
+    ...{ createdAt, startedAt, endedAt, exitCode, why, replacedBy },
+    pr: job.pr === null ? null : { number: job.pr.number, url: job.pr.url },
+  };
 }
 
 /** What a router says was pushed from here, or nothing when it isn't said as this Towerline knows it. */
 export function readPushedList(value: unknown): PushedList | undefined {
   const { waiting, jobs, toCome } = Object(value) as PushedList;
   if (![waiting, jobs, toCome].every(Array.isArray)) return undefined;
+  const read = jobs.map(readPushed).filter((job) => job !== undefined);
   const right =
+    read.length === jobs.length &&
     waiting.every(
       (one) =>
         [one?.project, one?.what].every(isText) && isCommit(one.commit) && orNull(one.branch, isText) && isTime(one.at),
     ) &&
-    jobs.every((job) => readPushed(job) !== undefined) &&
     toCome.every(
       (one) =>
         [one?.project, one?.name].every(isText) &&
@@ -204,7 +228,12 @@ export function readPushedList(value: unknown): PushedList | undefined {
         Array.isArray(one.after) &&
         one.after.every(isText),
     );
-  return right ? { waiting, jobs, toCome } : undefined;
+  if (!right) return undefined;
+  return {
+    waiting: waiting.map(({ project, what, commit, branch, at }) => ({ project, what, commit, branch, at })),
+    jobs: read,
+    toCome: toCome.map(({ project, name, commit, after }) => ({ project, name, commit, after })),
+  };
 }
 
 /** A job pushed to the router, as the text and JSON of one here have it: with no command, which its router keeps. */

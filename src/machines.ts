@@ -343,12 +343,10 @@ export class Machines {
   pusher(name: string): Pusher | undefined {
     const found = this.#find(name);
     if (found?.mayPush !== true) return undefined;
-    // One that joined an older Towerline has no id yet.
-    if (found.id === undefined) {
-      found.id = crypto.randomUUID();
-      this.#write();
-    }
-    return { by: found.id, may: (repo) => this.mayRun(name, repo) };
+    const { id = crypto.randomUUID() } = found;
+    // One that joined an older Towerline has none yet: kept before it is used.
+    if (found.id === undefined) this.#keep(this.#kept.map((m) => (m === found ? { ...m, id } : m)));
+    return { by: id, may: (repo) => this.mayRun(name, repo) };
   }
 
   /** Whether a machine may be given a job of `repo`, or told of one: none, for a machine that isn't there. */
@@ -519,6 +517,9 @@ function readKept(file: string): Kept[] {
     if (!machines.every(isKept)) throw new Error();
     // Each is found by its name: of two with one, a key could have the other's limit.
     if (new Set(machines.map(({ name }) => name.toLowerCase())).size < machines.length) throw new Error();
+    // And of two with one id, each could see what the other pushed.
+    const ids = machines.flatMap(({ id }) => (id === undefined ? [] : [id]));
+    if (new Set(ids).size < ids.length || !ids.every((id) => typeof id === "string" && id !== "")) throw new Error();
     return machines;
   } catch {
     throw new Error(

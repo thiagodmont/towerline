@@ -5,6 +5,7 @@ import type { FullAt } from "./api.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent, unansweringText } from "./client.ts";
+import { LOG_CHUNK } from "./dashboard.ts";
 import { filesOf, keptOf, listFiles } from "./files.ts";
 import {
   HISTORY_STATES,
@@ -267,7 +268,7 @@ async function cancel(
     throw new Error("this agent can't cancel a job: it is from an older Towerline (restart it)");
   }
   if (!res.ok) {
-    io.err(`towerline cancel: ${body.error}\n`);
+    io.err(`towerline cancel: ${printable(`${body.error}`)}\n`);
     return EXIT.error;
   }
   let current = body.job as Pick<Job, "id" | "state">;
@@ -349,6 +350,7 @@ async function logsThere({ args, io, client }: Call, { router, job }: There): Pr
     return EXIT.error;
   }
   const decoder = new TextDecoder();
+  let said = false;
   for (let from = 0; ; ) {
     const path = `/v1/pushed/${job.id}/log?from=${from}`;
     const res = await client.request("GET", path, undefined, AbortSignal.timeout(12_000));
@@ -358,12 +360,21 @@ async function logsThere({ args, io, client }: Call, { router, job }: There): Pr
       io.err(`towerline logs: ${at} ${why}\n`);
       return EXIT.error;
     }
-    const text = decoder.decode(await res.arrayBuffer(), { stream: true });
+    const part = await res.arrayBuffer();
+    const text = decoder.decode(part, { stream: true });
     if (text !== "") io.out(text);
+    said ||= text !== "";
     const next = Number(res.headers.get("x-log-next"));
-    const more = next > from;
-    from = next;
-    if (res.headers.get("x-log-done") === "1" || (!more && !follow)) {
+    const more = next > from && part.byteLength > 0;
+    if (more) from = next;
+    const done = res.headers.get("x-log-done") === "1";
+    // All there was when it was asked: one that prints on isn't run after.
+    if (done || (!follow && part.byteLength < LOG_CHUNK)) {
+      // Of a cloud's job, the router has it only once the job ended.
+      if (!done && !said) {
+        io.err(`towerline logs: ${at} has nothing of its log yet (\`--follow\` waits for it)\n`);
+        return EXIT.error;
+      }
       const rest = decoder.decode();
       if (rest !== "") io.out(rest);
       return EXIT.ok;
@@ -394,9 +405,14 @@ export async function findJob<T extends object = never>(
   const exact = jobs.find((j) => j.id === ref);
   if (exact !== undefined) return exact;
   const matching = jobs.filter((j) => j.id.startsWith(ref));
-  if (matching.length === 1) return matching[0] as Job;
+  const there = matching.length > 1 ? undefined : await elsewhere?.(ref);
+  if (matching.length === 1) {
+    // One it starts there too: neither is meant for sure. Not known, when the router can't be asked.
+    if (there === undefined || ("why" in there && there.code !== EXIT.usage)) return matching[0] as Job;
+    io.err(`towerline: \`${ref}\` starts a job's id here, and one's pushed from here to the router: give more of it\n`);
+    return EXIT.usage;
+  }
   if (matching.length === 0) {
-    const there = await elsewhere?.(ref);
     if (there !== undefined && !("why" in there)) return there;
     io.err(`towerline: no job \`${ref}\`${there === undefined ? "" : ` here${there.why}`}\n`);
     return there?.code ?? EXIT.error;

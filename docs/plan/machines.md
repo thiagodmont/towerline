@@ -222,19 +222,23 @@ about the jobs it pushed, and about no other: `towerline ls`, `status`, `logs` a
 
 - **Whose a job is** is written on it (`pushed_by`), as the id the router made for that machine as it joined. Not its name,
   which another machine may get later, nor anything of its key. A machine removed and added again has a new id: what it
-  pushed before isn't its own any more. A `towerline rerun` on the router, or the run that replaces it, is the router's.
+  pushed before isn't its own any more. A job run again on the router (`towerline rerun`) is the router's, and so is one
+  started there that replaces it. One that its own later push replaces it with is that machine's.
 - **What it may ask**: a list of what it pushed (waiting for its commit, waiting, running, to come, and the last 5 that
   ended), one job, its log, and to cancel it. Any other job is answered as one that isn't there, however it is named. So is
   one of a repository that the machine's limit leaves out now. All of it needs the permission to push, looked at again once
   the request is read: taken away, the paths are ones that aren't there.
 - **What it hears** is a closed list of fields (`PushedJob` in `src/pushed.ts`): no command, no lock, no path of the router's,
-  nor how many jobs are ahead, which are others'. The log is what the job printed: whoever chose the commit chose that.
+  nor how many jobs are ahead, which are others', nor another's job that replaced its own. The usual time is that of runs for
+  the same repository, since the push named the project. A path in what a target said (`why`) is left out. The log is what the job printed: whoever chose the commit chose that.
 - **Shown apart**: `towerline ls` has them under the router's name, after the machine's own targets, whose slots and line they
-  aren't in (`pushed` in `ls --json`, absent on a machine that may not push). A job that ended is shown for an hour.
+  aren't in (`pushed` in `ls --json`, absent on a machine that may not push). Of those that ended, the last 5 are shown, for an
+  hour.
 - **The agent asks**, with its key, and keeps the answer for 1.5 seconds. `ls` waits 2 seconds at most, and shows its own jobs
   with why the router can't be asked. One that isn't connected isn't asked. That it may push is kept (`router.json`), so
   this is said too while the router is away from the start.
-- **By a job's id**, the machine's own jobs are looked at first, then the router's. `files` stay on the router.
+- **By a job's id**, the machine's own jobs are looked at, then the router's. The start of an id that both have names
+  neither: `cancel` must not end another job than the one meant. `files` stay on the router.
 
 **Not decided**: whether a machine may see all of its router's queue. It would show it other projects, so it needs a yes of its
 own on the router. The menu bar and the dashboard don't show the pushed jobs yet.

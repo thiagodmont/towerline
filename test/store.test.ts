@@ -250,6 +250,23 @@ describe("the store", () => {
     expect(store.history(0).map((j) => j.id)).toEqual([recent.id, waiting.id]);
   });
 
+  it("gives the last jobs that ended of those a machine pushed", () => {
+    const clock = fixedClock();
+    const store = new Store(":memory:", clock);
+    const ended = [undefined, "m1", "m2", "m1", "m1"].map((pushedBy) => {
+      clock.at += 1000;
+      const job = store.add({ ...request, repo: "https://git.example/a.git", ...(pushedBy && { pushedBy }) });
+      store.start(job.id, "local");
+      return store.end(job.id, "passed", 0).id;
+    });
+    store.add({ ...request, pushedBy: "m1" });
+    expect(store.recentOf("m1", 2).map((job) => job.id)).toEqual([ended[4], ended[3]] as string[]);
+    expect(store.recentOf("m1", 9)).toHaveLength(3);
+    expect(store.recentOf("m3", 9)).toEqual([]);
+    expect(store.usualTimes([request], 0, 5, "https://git.example/a.git").size).toBe(1);
+    expect(store.usualTimes([request], 0, 1, "https://git.example/b.git").size).toBe(0);
+  });
+
   it("gives each job's usual time since a time in one query, and the last jobs that ended, newest first", () => {
     const clock = fixedClock();
     const store = new Store(":memory:", clock);
@@ -281,6 +298,8 @@ describe("the store", () => {
     // Since 2000: 700 and 900, the 1st of 2 by nearest rank.
     expect(store.usualTimes(names, 2000, 2)).toEqual(new Map([[JSON.stringify(["web", "e2e"]), 700]]));
     expect(store.usualTimes([], 0, 1)).toEqual(new Map());
+    // Of one repository alone, when asked: the name says nothing of whose it is.
+    expect(store.usualTimes(names, 0, 1, "https://git.example/acme/web.git")).toEqual(new Map());
     // A name asked twice counts its runs once: web › unit's one run is still too few for 2.
     expect(store.usualTimes([names[1], names[1]] as typeof names, 0, 2)).toEqual(new Map());
     expect(store.recent(3).map((j) => j.id)).toEqual([e.id, d.id, c.id]);

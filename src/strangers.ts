@@ -60,14 +60,23 @@ export class Strangers {
   }
 }
 
-/**
- * A request's body, when it is `most` bytes at most and comes whole within `ms`; else nothing, and the rest isn't read:
- * one that hung up halfway too.
- */
+/** A request's body as text, when it is a small one that comes in time (`smallBytes`). */
 export async function smallBody(req: Request, ms = JOIN_MS, most = JOIN_BYTES): Promise<string | undefined> {
-  if (Number(req.headers.get("content-length") ?? 0) > most) return undefined;
-  const reader = req.body?.getReader();
-  if (reader === undefined) return "";
+  return (await smallBytes(req, ms, most))?.toString("utf8");
+}
+
+/**
+ * The body of a request or an answer, when it is `most` bytes at most and comes whole within `ms`; else nothing, and the
+ * rest isn't read: one that hung up halfway too.
+ */
+export async function smallBytes(
+  from: Pick<Request | Response, "headers" | "body">,
+  ms: number,
+  most: number,
+): Promise<Buffer | undefined> {
+  if (Number(from.headers.get("content-length") ?? 0) > most) return undefined;
+  const reader = from.body?.getReader();
+  if (reader === undefined) return Buffer.alloc(0);
   const late = Promise.withResolvers<undefined>();
   const timer = setTimeout(() => late.resolve(undefined), ms);
   const parts: Uint8Array[] = [];
@@ -75,7 +84,7 @@ export async function smallBody(req: Request, ms = JOIN_MS, most = JOIN_BYTES): 
   try {
     for (;;) {
       const part = await Promise.race([reader.read().catch(() => undefined), late.promise]);
-      if (part?.done) return Buffer.concat(parts).toString("utf8");
+      if (part?.done) return Buffer.concat(parts);
       size += part?.value.length ?? 0;
       if (part === undefined || size > most) break;
       parts.push(part.value);

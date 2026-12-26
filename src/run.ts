@@ -1640,8 +1640,8 @@ export function printable(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "?");
 }
 
-/** A wait, in words: "45 s", "2 min 13 s". */
+/** A wait, in words: "45 s", "2 min 13 s". Never less than none: another machine's clock may be ahead of this one's. */
 export function duration(ms: number): string {
-  const s = Math.round(ms / 1000);
+  const s = Math.max(0, Math.round(ms / 1000));
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }

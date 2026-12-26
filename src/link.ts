@@ -11,6 +11,7 @@ import type { Push } from "./pushes.ts";
 import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
 import { HOLD_MS, type RouterSays, RUNNER_API } from "./runners.ts";
+import { smallBytes } from "./strangers.ts";
 import type { RouterSide } from "./worker.ts";
 
 /*
@@ -200,6 +201,9 @@ export async function pushTo(router: RouterFile, push: Push, signal: AbortSignal
 /** How long the router has to say how the jobs pushed from here go: a list waits for it. */
 export const PUSHED_WAIT_MS = 2_000;
 
+/** The most of an answer about them that is read: a part of a log is a quarter of it. */
+const PUSHED_BYTES = 1024 * 1024;
+
 /** Asks the router about the jobs pushed from here (`PushedJobs`). Throws, saying why, when it can't be asked. */
 export async function askPushed(router: RouterFile, path: string, body: unknown, ms: number): Promise<Response> {
   const signal = AbortSignal.timeout(ms);
@@ -207,7 +211,10 @@ export async function askPushed(router: RouterFile, path: string, body: unknown,
     throw new Error(signal.aborted ? "it doesn't answer" : reason(error));
   });
   if (res.status === 401) throw new Error("it doesn't know this machine any more (removed there?): join it again");
-  return res;
+  const bytes = await smallBytes(res, ms, PUSHED_BYTES);
+  if (bytes === undefined) throw new Error("its answer is too long, or didn't come whole in time");
+  const headers = [...res.headers].filter(([name]) => name.startsWith("x-log-"));
+  return new Response(new Uint8Array(bytes), { status: res.status, headers });
 }
 
 /**

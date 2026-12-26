@@ -386,7 +386,7 @@ export function startAgent({
         logs: p.logs,
         runs: () => coming.list(queue.targets().map((t) => t.name)),
         waiting: (who) => pushes.of(who),
-        usual: (jobs) => usualOf(queue, jobs, Date.now()),
+        usual: (jobs) => usualOfRepos(queue, jobs, Date.now()),
       }),
       worker: (router, name) =>
         new Worker({
@@ -1187,15 +1187,21 @@ async function ofPushed(
 }
 
 /** The usual time of each of `jobs` that has one, by id: the median of its project and name's passed runs lately. */
-function usualOf(queue: Queue, jobs: readonly Job[], now: number): Record<string, number> {
+function usualOf(queue: Queue, jobs: readonly Job[], now: number, repo?: string): Record<string, number> {
   const names = new Map(jobs.map((job) => [JSON.stringify([job.project, job.name]), job]));
-  const byName = queue.usualTimes([...names.values()], now - USUAL_MS, MIN_USUAL);
+  const byName = queue.usualTimes([...names.values()], now - USUAL_MS, MIN_USUAL, repo);
   const usual: Record<string, number> = {};
   for (const job of jobs) {
     const ms = byName.get(JSON.stringify([job.project, job.name]));
     if (ms !== undefined) usual[job.id] = ms;
   }
   return usual;
+}
+
+/** The same of runs for each job's own repository alone: whoever pushed it named its project as they liked. */
+function usualOfRepos(queue: Queue, jobs: readonly Job[], now: number): Record<string, number> {
+  const byRepo = Map.groupBy(jobs, (job) => job.repo ?? "");
+  return Object.assign({}, ...[...byRepo].map(([repo, its]) => usualOf(queue, its, now, repo)));
 }
 
 /** `POST /v1/jobs`: queues the job and streams its events while the connection holds it (`Event`). */
