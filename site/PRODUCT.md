@@ -61,7 +61,7 @@ or provider is built in.
 - Slots (machine's), weights (job's), locks (port, database), sets, `--replace`, watched branches (`watch:`), history,
   stats, signals (time lost to waiting, flaky runs, reruns), CPU and memory per run.
 - Pull requests from forks get checks from GitHub's machines through the dispatcher's `pull_request` trigger.
-- Status: early (0.28.0). Words used throughout: job, target, slot, queue, lock, set, agent.
+- Status: early (0.29.0). Words used throughout: job, target, slot, queue, lock, set, agent.
 - Undecided: logo and wordmark (none exists), real usage numbers (the maintainer wants to run it longer first).
 
 ## Brand Commitments
