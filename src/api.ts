@@ -117,6 +117,13 @@ export function parseStop(body: unknown): { restart: boolean } | string {
   return { restart: restart === true };
 }
 
+/** A target that takes no job now, as it refused one (`Refusals`): why, and when it is asked again (ms since 1970). */
+export interface FullAt {
+  target: string;
+  why: string;
+  again: number;
+}
+
 /** A job that one waits behind: running on a target it wants, or queued before it for one. */
 export interface Ahead {
   id: string;
@@ -143,8 +150,11 @@ export type Event =
    * can end the job.
    */
   | { event: "queued"; job: Job; ahead: Ahead[]; lock?: LockAhead; token: string }
-  /** Who it waits behind changed, or the lock it waits for (`lock`: nothing once it waits for none). */
-  | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead }
+  /**
+   * Who it waits behind changed, or the lock it waits for (`lock`: nothing once it waits for none), or the targets that
+   * refuse to start it (`full`: while each that could take it does).
+   */
+  | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead; full?: FullAt[] }
   /**
    * It has its slot: run the command now. With `remote`, its target runs it (its job's `remote` says where): don't run
    * anything, wait for its end.

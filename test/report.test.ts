@@ -90,13 +90,17 @@ describe("a job's status", () => {
     });
     // Where it waits to run is said only when one target may run it: the first with room takes it.
     expect(statusOf(job({ targets: ["local", "github"] }))).toMatchObject({ description: "waiting for a slot" });
-    expect(statusOf(job({ state: "running", target: "github", startedAt: 1 }))).toMatchObject({
+    const page = { id: "7", url: "https://github.com/acme/web/actions/runs/7" };
+    expect(statusOf(job({ state: "running", target: "github", remote: page, startedAt: 1 }))).toMatchObject({
       state: "pending",
       description: "running on github",
     });
+    // Its target is still asked to start it, and may refuse to: said as it was, the status never goes back.
+    const asked = { targets: ["github"], target: "github", startedAt: 1 };
+    expect(statusOf(job({ state: "running", ...asked }))).toEqual(statusOf(job({ targets: ["github"] })));
+    expect(statusOf(job({ state: "running", target: "local", startedAt: 1 })).description).toBe("running on local");
     // One of the user's machines by its name, once one has it; with no link: it has no page.
     const there = { target: "machine", remote: { id: "phone" } };
-    expect(statusOf(job({ state: "running", target: "machine", startedAt: 1 })).description).toBe("running on machine");
     expect(statusOf(job({ state: "running", ...there, startedAt: 1 })).description).toBe("running on phone");
     expect(statusOf(job({ state: "passed", ...there, ...ran })).description).toStartWith("passed on phone in ");
     expect(statusOf(job({ state: "passed", ...there, ...ran }))).not.toHaveProperty("url");
@@ -159,8 +163,13 @@ describe("the reporter", () => {
     };
     const { store } = reporting(linking);
     const job = store.add({ ...request, targets: ["github"] });
+    await until(() => posted.length >= 1 && store.reported(job.id) === "pending: waiting for a slot on github");
     store.start(job.id, "github");
-    await until(() => posted.length >= 1 && store.reported(job.id) === "pending: running on github");
+    // Refused there, and taken there later: nothing is posted until it runs.
+    store.takeBack(job.id, "github");
+    store.start(job.id, "github");
+    await Bun.sleep(20);
+    expect(posted).toHaveLength(1);
     store.setRemote(job.id, { id: "7", url: "https://github.com/acme/web/actions/runs/7" });
     await until(
       () => store.reported(job.id) === "pending: running on github https://github.com/acme/web/actions/runs/7",

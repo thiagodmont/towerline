@@ -1,4 +1,4 @@
-import type { Job, Started, Status, Target } from "../../src/model.ts";
+import type { Job, Started, StartTurn, Status, Target } from "../../src/model.ts";
 
 /**
  * A target that runs its jobs itself, as a cloud provider's would, held by the test: it says each job runs until the
@@ -58,7 +58,7 @@ export class FakeTarget implements Target {
     return running.reduce((used, j) => used + j.weight, 0) + job.weight <= this.room;
   }
 
-  async start(job: Job): Promise<Started> {
+  async start(job: Job, _turn?: StartTurn): Promise<Started> {
     await this.hold;
     if (this.startError !== undefined) throw this.startError;
     // As a provider would: no more than its room at once.

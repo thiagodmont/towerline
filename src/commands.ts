@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { inWords } from "./address.ts";
 import type { Limited } from "./agent.ts";
+import type { FullAt } from "./api.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent, unansweringText } from "./client.ts";
@@ -118,11 +119,12 @@ async function ls({ args, io, client }: Call): Promise<number> {
 }
 
 async function status({ args, io, client }: Call, job: Job): Promise<number> {
-  const { wait, ...estimate } = job.state === "queued" || job.state === "running" ? await nowOf(client, job) : {};
+  const { wait, full, ...estimate } =
+    job.state === "queued" || job.state === "running" ? await nowOf(client, job) : { full: [] };
   io.out(
     args.includes("--json")
       ? `${JSON.stringify(statusView(job, wait, estimate))}\n`
-      : statusText(job, Date.now(), wait, estimate),
+      : statusText(job, Date.now(), wait, estimate, full),
   );
   return EXIT.ok;
 }
@@ -292,21 +294,23 @@ export async function findJob({ io, client }: Pick<Call, "io" | "client">, ref: 
 }
 
 /**
- * What the agent says of a running or queued job now: its usual time, when a queued one starts, about, and the lock
- * it waits for, if it does, and behind whom.
+ * What the agent says of a running or queued job now: its usual time, when a queued one starts, about, the lock it
+ * waits for, if it does, and behind whom, and the targets that refuse to start it, when each that could take it does.
  */
-async function nowOf(client: AgentClient, job: Job): Promise<StatusEstimate & { wait?: LockWait }> {
+async function nowOf(client: AgentClient, job: Job): Promise<StatusEstimate & { wait?: LockWait; full: FullAt[] }> {
   const info = await client.info();
   const {
     jobs,
     usual = {},
     waits,
+    full = {},
   } = await answer<{ jobs: Job[] } & LsExtra>(client, "GET", "/v1/jobs?state=queued,running&usual=1&waits=1");
   const times = new Map(Object.entries(usual));
   const usualMs = times.get(job.id);
   const startsAt = estimates(info, jobs, times, Date.now()).get(job.id);
   const wait = waitsAmong(info, jobs, waits).get(job.id);
   return {
+    full: full[job.id] ?? [],
     ...(usualMs === undefined ? {} : { usualMs }),
     ...(startsAt === undefined ? {} : { startsAt }),
     ...(wait === undefined ? {} : { wait }),

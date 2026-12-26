@@ -51,7 +51,7 @@ import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import type { Push } from "./pushes.ts";
 import { isStepsResult } from "./remote.ts";
-import { HERE_VAR, isImage, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
+import { fullText, HERE_VAR, isImage, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
 import { starter } from "./service.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Sampler } from "./usage.ts";
@@ -1024,11 +1024,17 @@ async function hold(
             : siblings.has(event.lock.by.id)
               ? ""
               : `the lock \`${printable(event.lock.name)}\`${event.lock.on === undefined ? "" : ` on ${printable(event.lock.on)}`}, behind ${describe([event.lock.by])}`;
-        if (behind !== "" && behind !== told) {
+        // Its targets refused to start one: who is before it is of no matter until one of them takes jobs again.
+        const full = event.event === "waiting" && event.lock === undefined ? (event.full ?? []) : [];
+        const news = full.length === 0 ? behind : full.map(({ target, why }) => `${target}: ${why}`).join("\n");
+        if (news !== "" && news !== told) {
           since ??= Date.now();
-          io.err(`towerline run: waiting for ${event.lock === undefined ? `${turn}, behind ${behind}` : behind}\n`);
+          const what = full.map((one) => printable(`\`${one.target}\` ${fullText(one, Date.now())}`)).join("; ");
+          io.err(
+            `towerline run: waiting for ${full.length > 0 ? `room: ${what}` : event.lock === undefined ? `${turn}, behind ${behind}` : behind}\n`,
+          );
         }
-        told = behind;
+        told = news;
       }
       if (event.event === "canceled") {
         return event.job.replacedBy === undefined
@@ -1039,7 +1045,7 @@ async function hold(
         if (since !== undefined) io.err(`towerline run: got ${turn} after ${duration(Date.now() - since)}\n`);
         return { kind: "started", job: event.job, token, abort, rest: stream, remote: event.remote === true };
       }
-      // Ended before it started: its target couldn't start it. Never asked again: it may have started there.
+      // Ended before it started: its target couldn't start it, and may have; or each refused to for too long.
       if (event.event === "ended") {
         abort.abort();
         return { kind: "unstarted", why: event.why ?? `it ended ${event.job.state} before it started` };
