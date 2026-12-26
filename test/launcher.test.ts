@@ -132,7 +132,8 @@ describe.skipIf(process.platform !== "darwin")("the launcher", () => {
       detached: true,
     });
     started.push(proc);
-    const lines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+    // Whole lines alone: a file just made is empty, and the pid 0 would be this test's own group.
+    const lines = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(0, -1) : []);
     const wrote = async (count: number) => {
       await until(() => lines().length >= count);
       expect(lines().length).toBeGreaterThanOrEqual(count);
