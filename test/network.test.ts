@@ -1699,6 +1699,13 @@ describe("towerline machines", () => {
     expect(text).toContain(
       `This machine has Towerline ${VERSION}, the router 999.0.0: it gets no job until you upgrade this one to 999.0.0\n`,
     );
+    // One that upgrades itself has nothing for its user to do, but for a router that is the older one.
+    const itself = { ...view, upgrade: { value: "router", set: true, running: null } };
+    expect(joinedText(itself, p, system("other"))).toContain(
+      `This machine has Towerline ${VERSION}: it upgrades itself to the router's, 999.0.0, and gets no job until then\n`,
+    );
+    writeFileSync(p.router, JSON.stringify({ ...kept, router: { name: "mac", version: "0.1.0" } }));
+    expect(joinedText(itself, p, system("other"))).toContain("it gets no job until you upgrade the router to ");
     expect(olderOf("0.19.0", "0.18.0")).toBe("the router to 0.19.0");
   });
 });

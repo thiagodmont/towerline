@@ -29,6 +29,7 @@ import {
   isPushed,
   MIN_FREE_BYTES,
   parseRun,
+  printable,
   projectOf,
   RUN_EXIT,
   refusedText,
@@ -116,6 +117,14 @@ async function holdSlot(locks?: string[]) {
     hangUp: () => abort.abort(),
   };
 }
+
+describe("another's words", () => {
+  it("are shown without what a terminal acts on, or what turns the text around them", () => {
+    expect(printable("a\u001b[31mb\nc")).toBe("a?[31mb?c");
+    expect(printable("a\u202eb\u2066c\u200fd\u061ce")).toBe("a?b?c?d?e");
+    expect(printable("é 日本 👩‍💻")).toBe("é 日本 👩‍💻");
+  });
+});
 
 describe("towerline run's arguments", () => {
   it("take the command after `--`, word for word, and the options before", () => {

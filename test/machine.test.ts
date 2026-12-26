@@ -1301,6 +1301,25 @@ jobs:
     expect(readFileSync(join(paths(home("phone")).upgrades, "towerline-0.0.1"), "utf8")).toBe("old");
   });
 
+  it("have the runner go to its router's version, or stay, as soon as its settings say so", async () => {
+    const mac = await router();
+    const program = join(root, "towerline");
+    writeFileSync(program, "old", { mode: 0o755 });
+    // A look every 10 minutes: only the change of the settings has it look here. The download never ends by itself.
+    const fetch = (_: string, { signal }: { signal: AbortSignal }) =>
+      new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    const phone = await runner({
+      watch: { program, everyMs: 600_000, version: async () => "9.9.9" },
+      upgrades: { own: "0.0.1", kind: "linux-x64", everyMs: 600_000, fetch },
+    });
+    await connected(mac);
+    await until("the runner to know its router", async () => (await its(phone, "mac")).connected);
+    await post("phone", "/v1/config", { upgrade: "router" });
+    await until("its router to hear so", async () => (await its(mac, "phone")).upgrade?.to === VERSION);
+    await post("phone", "/v1/config", { upgrade: null });
+    await until("its router to hear so", async () => (await its(mac, "phone")).upgrade === null);
+  });
+
   it("give a job its turn behind the runner's own, and cancel it there while it waits", async () => {
     const of = repository("true");
     const mac = await router();

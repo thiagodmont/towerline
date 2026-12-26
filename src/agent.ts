@@ -349,6 +349,7 @@ export function startAgent({
       if (could !== (why === undefined)) network.changed();
     };
     let upgrader: Upgrader | undefined;
+    let lookAtRouter = () => {};
     // The other machines: those that run its jobs, or the router it runs jobs for.
     const network: Network = new Network({
       paths: p,
@@ -531,6 +532,8 @@ export function startAgent({
         network.changed();
       }
       await network.follow(next, (change as { router?: unknown }).router !== undefined);
+      // Turned off, an upgrade under way ends here.
+      if ((change as { upgrade?: unknown }).upgrade !== undefined) lookAtRouter();
       return configView(p, info());
     };
     // A job's pull request is looked for after it is queued, never holding it up; no answer leaves it without one.
@@ -705,7 +708,7 @@ export function startAgent({
         ...how,
       });
     }
-    const lookAtRouter = () => {
+    lookAtRouter = () => {
       if (stopping || leaving !== undefined) return;
       let on = false;
       try {
@@ -715,7 +718,7 @@ export function startAgent({
       }
       upgrader?.look(on ? network.routerVersion() : undefined);
     };
-    const looksAtRouter = setInterval(lookAtRouter, everyLook);
+    const looksAtRouter = setInterval(() => lookAtRouter(), everyLook);
     looksAtRouter.unref?.();
     // The watched branches: looked at now, which keeps their heads (a first look runs nothing), then on a timer. Not
     // while the agent leaves: the runs a look starts would be refused.

@@ -171,6 +171,9 @@ export class Upgrader {
       this.#began = Date.now();
       if (this.#failed === undefined) say(`its router has Towerline ${to}: downloading it`);
       this.#ready = { version: to, dir: await this.#release(to) };
+      // Whatever kept it from it before is over: it waits for what runs here, at most.
+      this.#failed = undefined;
+      if (this.#wanted === to) this.#set({ to });
     }
     if (!idle()) return;
     const real = realpathSync(program);

@@ -272,6 +272,21 @@ describe("a runner that upgrades itself", () => {
     expect(said.filter((line) => line.startsWith("couldn't"))).toHaveLength(1);
   });
 
+  it("no longer says why it couldn't once it has the release, which waits for what runs", async () => {
+    idle = false;
+    const its = make({ retryMs: 5 });
+    its.look("0.31.0");
+    await why(its);
+    release("0.31.0");
+    await until("it to say no reason", () => {
+      its.look("0.31.0");
+      return its.state !== undefined && its.state.why === undefined;
+    });
+    its.look("0.31.0");
+    expect(its.state).toEqual({ to: "0.31.0" });
+    expect(readFileSync(program, "utf8")).toBe("the old one");
+  });
+
   it("leaves an installer's program to it, and one that isn't this user's", async () => {
     const at = (path: string) => {
       const its = join(root, path);

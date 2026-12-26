@@ -16,7 +16,7 @@ import {
   TO_ROUTER,
 } from "./config.ts";
 import { join, type RouterFile, readRouter, routerText } from "./link.ts";
-import { type About, atOnce, type MachinesView, olderOf, ownName, runningJobs } from "./machines.ts";
+import { type About, atOnce, isBefore, type MachinesView, olderOf, ownName, runningJobs } from "./machines.ts";
 import { systemsOf } from "./model.ts";
 import { working } from "./network.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
@@ -304,9 +304,11 @@ function upgradeNotes({ router }: ConfigView, service: boolean): string {
   return lines.map((line) => `towerline config: ${line}\n`).join("");
 }
 
-/** Which to upgrade, when a router just joined has another version than this machine; else nothing. */
-export function upgradeText({ router }: RouterFile): string | undefined {
+/** Which to upgrade, when a router just joined has another version than this machine; else nothing. `itself`: it does so. */
+export function upgradeText({ router }: RouterFile, itself: boolean): string | undefined {
   if (router === undefined || router.version === VERSION) return undefined;
+  if (itself && isBefore(VERSION, router.version))
+    return `This machine has Towerline ${VERSION}: it upgrades itself to the router's, ${router.version}, and gets no job until then`;
   return `This machine has Towerline ${VERSION}, the router ${router.version}: it gets no job until you upgrade ${olderOf(VERSION, router.version, "this one")}`;
 }
 
@@ -314,7 +316,7 @@ export function upgradeText({ router }: RouterFile): string | undefined {
 export function joinedText(view: ConfigView, p: Paths, sys: System): string {
   const its = readRouter(p.router) as RouterFile;
   const lines = [`joined ${its.router?.name ?? its.address} as ${its.name}: it takes ${atOnce(view.slots.value)}`];
-  const upgrade = upgradeText(its);
+  const upgrade = upgradeText(its, view.upgrade?.value === TO_ROUTER);
   if (upgrade !== undefined) lines.push(upgrade);
   const next = [
     // An agent runs here, perhaps, but it ends with this machine's session unless it is a service.
