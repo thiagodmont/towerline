@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { type Boxes, BoxTarget, type BoxTargetOptions, JOB_TAG, mirrorCommits, NoBox } from "./boxes.ts";
+import { type Boxes, BoxTarget, type BoxTargetOptions, CLI_MOST, JOB_TAG, mirrorCommits, NoBox } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { type Exec, execWith } from "./codehost.ts";
 import { type ProviderKey, providerKey, signedOut, unsaid } from "./keys.ts";
@@ -280,7 +280,7 @@ export function boatTarget({
 }): BoatTarget {
   if (key.value !== undefined) mkdirSync(home, { recursive: true, mode: 0o700 });
   const own = key.value === undefined ? {} : { HOME: home, XDG_CONFIG_HOME: join(home, ".config") };
-  const exec = execWith(boatPath(env), CLI_MS, { BOAT_NO_UPDATE: "1", ...own });
+  const exec = execWith(boatPath(env), CLI_MS, { BOAT_NO_UPDATE: "1", ...own }, CLI_MOST);
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
   const [boxes, commits] = [boatCli(exec, key), mirrorCommits(mirrors, git)];
   return new BoatTarget({ boxes, commits, version, files, key });

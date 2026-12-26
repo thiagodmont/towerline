@@ -1014,7 +1014,11 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
     again doesn't wait for it: it deletes the boxes of the jobs from before.
   - **A cancel**: a box that still says "running" 5 minutes after it (what GitHub gives a job to stop) is deleted, and
     the job is canceled.
-  - The log of a job given up so is brought first, with a last line that says why. Once a job ended, its files have their
+  - A box that its provider says runs, and that says nothing or something else of its job, is given up at the same times.
+    While the provider can't be asked (no network), nothing is decided.
+  - **What the provider's CLI says** is read up to 8 MB, and a CLI that says more is stopped: some of its answers have what
+    the box printed.
+  - The log of a job given up is brought first, with a last line that says why. Once a job ended, its files have their
     own limits, and no box is kept past them.
 - **Tools are the box's own** for now: its log says which a job's setup steps asked for and which version the box
   has (Node 22, Bun, Python 3, Go and more); installing those asked for is to come.

@@ -27,6 +27,9 @@ import { onGitHub } from "./repositories.ts";
 /** The metadata every box of a job carries: the job's id. Only a box with it, for that job, is ever deleted. */
 export const JOB_TAG = "towerline-job";
 
+/** The most a provider's CLI may say, in bytes: its answers are short, and what a box prints is in some of them. */
+export const CLI_MOST = 8 * 1024 ** 2;
+
 /** The states of a box that runs nothing: its job's script can't be asked. */
 const STOPPED = ["stopped", "stopping", "suspended", "paused"];
 
@@ -577,18 +580,19 @@ export class BoxTarget implements Target {
     const box = (job.remote as Remote).id;
     if (!this.#ended.has(job.id)) {
       if (!this.#ending.has(job.id)) {
-        const word = await this.#ask(box);
+        const over = this.#past(job);
+        const word = await this.#ask(box, over !== undefined);
         if (word === "none") return LOST;
-        const past = word === "running" ? this.#past(job) : undefined;
+        const past = word === "running" || word === "silent" ? over : undefined;
         if (word === "running" && past === undefined) {
           await this.#keep(box, job.id);
           return { state: "running" };
         }
         // It took so long that the job was asked after again, and has ended since: nothing of it is begun anew.
         if (!this.#followed.has(job.id)) return LOST;
-        if (word === "stopped") this.#ended.set(job.id, { log: null, how: LOST });
-        else if (!this.#ending.has(job.id)) {
-          this.#ending.set(job.id, { copy: this.#copyLog(box, past !== undefined), word, past });
+        if (!this.#ended.has(job.id) && !this.#ending.has(job.id)) {
+          if (word === "stopped") this.#ended.set(job.id, { log: null, how: LOST });
+          else this.#ending.set(job.id, { copy: this.#copyLog(box, past !== undefined), word, past });
         }
       }
       if (!(await this.#logHere(job))) {
@@ -609,9 +613,10 @@ export class BoxTarget implements Target {
 
   /**
    * What a box says of its job (`statusScript`): `stopped` for a box that runs nothing (its watchdog powered it off while
-   * no agent asked), and `none` for one that isn't there.
+   * no agent asked), and `none` for one that isn't there. One that runs, and says nothing of it, is asked again: `silent`
+   * when its job isn't waited for any more (`over`). A provider that can't be asked (no network) says neither.
    */
-  async #ask(box: string): Promise<string> {
+  async #ask(box: string, over: boolean): Promise<string> {
     let said: { code: number; out: string };
     try {
       said = await this.#boxes.run(box, statusScript(this.#dir, this.#logMost));
@@ -619,11 +624,13 @@ export class BoxTarget implements Target {
       if (error instanceof NoBox) return "none";
       const info = await this.#boxes.info(box).catch(() => undefined);
       if (info === null) return "none";
-      if (info === undefined || !STOPPED.includes(info.state)) throw error;
-      return "stopped";
+      if (info !== undefined && STOPPED.includes(info.state)) return "stopped";
+      if (info !== undefined && over) return "silent";
+      throw error;
     }
     const word = said.out.trim();
     if (["running", "done", "done files", "gone"].includes(word)) return word;
+    if (over) return "silent";
     throw new Error(`its box didn't say how it is (exit ${said.code}): ${word.slice(0, 200)}`);
   }
 

@@ -216,6 +216,15 @@ describe("running a code host's program", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(90);
   });
 
+  it("stops one that says more than it may, and keeps all that another says", async () => {
+    const talks = join(dir, "talks");
+    writeFileSync(talks, "#!/bin/sh\nif [ $# = 1 ]; then printf %1000s; exit 3; fi\nwhile :; do printf %1000s; done\n");
+    chmodSync(talks, 0o755);
+    const most = execWith(dir, 600_000, {}, 100_000);
+    expect(await most(["talks", "little"])).toEqual({ code: 3, out: " ".repeat(1_000) });
+    await expect(most(["talks"])).rejects.toThrow("`talks` said more than 0 MB: it was stopped");
+  });
+
   it("stops one when it is told to", async () => {
     const slow = join(dir, "slow");
     writeFileSync(slow, "#!/bin/sh\nexec /bin/sleep 300\n");

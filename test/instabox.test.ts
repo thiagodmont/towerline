@@ -995,6 +995,57 @@ describe("the Instabox target", () => {
     });
   });
 
+  it("gives up a job whose box runs and says nothing of it, but not while its provider can't be asked", async () => {
+    const { instabox, boxes, fail, later } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    await instabox.cancel(started);
+    // No network: neither the box nor its state can be asked.
+    later(6 * 60_000);
+    fail.run = new Error("host unavailable");
+    fail.info = new Error("no network");
+    await expect(instabox.status(started)).rejects.toThrow("host unavailable");
+    delete fail.info;
+    expect(await instabox.status(started)).toEqual({ state: "canceled", exitCode: null });
+    expect(boxes.size).toBe(0);
+    expect(await instabox.logs(started)).toContain("5 minutes after it was canceled: its box is deleted");
+    // Nor one that answers something else, past its limit; before it, it is asked again.
+    const odd = target();
+    await odd.instabox.start(started);
+    (odd.boxes.get("m_1") as { state: string }).state = "something else";
+    odd.later(154 * 60_000);
+    await expect(odd.instabox.status(started)).rejects.toThrow("its box didn't say how it is");
+    odd.later(60_000);
+    expect(await odd.instabox.status(started)).toEqual({ state: "failed", exitCode: null });
+    expect(odd.boxes.size).toBe(0);
+  });
+
+  it("keeps the end and the log it has when an earlier ask answers late", async () => {
+    const { instabox, api, boxes, asked, fail } = target();
+    const started = job({ remote: { id: "m_1" } });
+    await instabox.start(started);
+    const box = boxes.get("m_1") as { state: string; log?: string };
+    box.state = "done";
+    box.log = line({ exitCode: 0, result: "success", outputs: {} });
+    const late = Promise.withResolvers<void>();
+    const run = api.run;
+    let asks = 0;
+    api.run = async (id, script) => {
+      const said = await run(id, script);
+      if (++asks === 1) await late.promise;
+      return said;
+    };
+    const first = instabox.status(started);
+    // The other ask has the end, and its box can't be deleted yet.
+    fail.remove = new Error("try later");
+    await expect(instabox.status(started)).rejects.toThrow("try later");
+    delete fail.remove;
+    late.resolve();
+    expect(await first).toMatchObject({ state: "passed" });
+    expect(await instabox.logs(started)).toBe(box.log);
+    expect(asked.filter((a) => a.startsWith("pull"))).toHaveLength(1);
+  });
+
   it("cancels a job by stopping its script, which then says how it ended", async () => {
     const { instabox, boxes, asked, fail } = target();
     const started = job({ remote: { id: "m_1" } });

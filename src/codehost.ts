@@ -61,12 +61,15 @@ const READ_MS = 1000;
 /**
  * Runs programs with `path` and the usual folders as `PATH`, never asking anything (no terminal), and stops one that
  * takes longer than `timeoutMs`, or once its `signal` says so, with `more` in its environment and `input`, when given, on
- * its stdin (a key, never an argument that `ps` shows). A program that isn't there ends with 127, as a shell says.
+ * its stdin (a key, never an argument that `ps` shows). A program that isn't there ends with 127, as a shell says. One
+ * that writes over `most` bytes is stopped, and throws: what a box says goes through its provider's program, and is kept
+ * in memory.
  */
 export function execWith(
   path: string | undefined = process.env.PATH,
   timeoutMs = EXEC_MS,
   more: Readonly<Record<string, string>> = {},
+  most?: number,
 ): Exec {
   const PATH = morePath(path);
   return async (command, input, signal) => {
@@ -78,6 +81,7 @@ export function execWith(
       stdout: "pipe",
       stderr: "ignore",
       timeout: timeoutMs,
+      ...(most === undefined ? {} : { maxBuffer: most }),
     });
     let killing: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
@@ -92,6 +96,9 @@ export function execWith(
     signal?.removeEventListener("abort", stop);
     clearTimeout(killing);
     const out = await Promise.race([new Response(proc.stdout).text(), Bun.sleep(READ_MS).then(() => "")]);
+    if (most !== undefined && Buffer.byteLength(out) >= most) {
+      throw new Error(`\`${command[0]}\` said more than ${Math.round(most / 1024 ** 2)} MB: it was stopped`);
+    }
     return { code, out };
   };
 }
