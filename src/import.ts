@@ -1,7 +1,7 @@
 import { constants, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import type { Io } from "./cli.ts";
-import { listJobs, placeJobs, projectJob, runsJobsHere, settingsProblems } from "./jobs.ts";
+import { listJobs, placeJobs, projectJob, runsJobsHere, sayOutside, settingsProblems } from "./jobs.ts";
 import { NO_SETTINGS, readSettings, treeFiles } from "./settings.ts";
 import type { System } from "./system.ts";
 import { readWorkflow, readWorkflows, repoRoot, WORKFLOWS_DIR } from "./workflows.ts";
@@ -73,6 +73,7 @@ export async function importWorkflow(args: readonly string[], io: Io, sys: Syste
   const using = typeof settings === "string" ? NO_SETTINGS : settings;
   const copied = readWorkflow(root, shown, using);
   const found = copied.jobs.map((job) => projectJob(job, using));
+  sayOutside(found, root);
   // As `towerline jobs` says them: where each can go, and what the settings say wrong of the workflows there are.
   const known = await placeJobs(found, sys);
   listJobs(found, io, runsJobsHere(known));

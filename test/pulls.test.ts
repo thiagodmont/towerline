@@ -166,7 +166,7 @@ describe("a pull request's plan", () => {
     expect(plan.entries.linux?.["ci/win"]).toEqual(['[["os","ubuntu-latest"]]']);
     expect(plan.notRun).toEqual([
       { job: "ci/local-only", why: "its targets (local) don't have `github`, and it doesn't say `outside: true`" },
-      { job: "ci/after-local", why: "it needs ci/local-only, which doesn't run here" },
+      { job: "ci/after-local", why: "it needs ci/local-only, which isn't run" },
       { job: "ci/win (its Windows entries)", why: "Towerline has no Windows build" },
       { job: "ci/windows-only (its Windows entries)", why: "Towerline has no Windows build" },
       { job: "ci/db", why: expect.stringContaining("services") },
@@ -302,7 +302,7 @@ jobs:
     expect(outside.jobs).toEqual({ linux: ["ci/a"] });
     expect(outside.notRun).toEqual([
       { job: "ci/b", why: "its settings leave outside pull requests out (`outside: false`)" },
-      { job: "ci/c", why: "it needs ci/b, which doesn't run here" },
+      { job: "ci/c", why: "it needs ci/b, which isn't run" },
       { job: "ci/d", why: "its settings leave outside pull requests out (`outside: false`)" },
       { job: "checks/lint", why: "a one-command job runs only where its run is" },
     ]);
@@ -415,6 +415,36 @@ jobs:
     expect((await towerline(machine(), "run", "--job", "ci/test")).code).toBe(0);
     expect(readFileSync(join(repo, "ran-test"), "utf8")).toBe("local unset yes \n");
     expect([...new Set(agent.queue.list().flatMap((j) => j.targets))]).toEqual(["local"]);
+  });
+
+  it("goes by the steps that run there: one left out on the user's machines keeps a job from it, or the other way", async () => {
+    const job = (id: string) => `  ${id}:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran > ran-${id}
+      - name: upload
+        run: echo "\${{ secrets.KEY }}" > upload-${id}
+`;
+    project(
+      `defaults: { targets: [local], outside: true }
+jobs:
+  ci/here: { on: { local: { skip: [upload] } } }
+  ci/there: { on: { github: { skip: [upload] } } }
+`,
+      `on: push\njobs:\n${job("here")}${job("there")}`,
+    );
+    const plan = await planPull(repo, machine(), fork);
+    if (typeof plan === "string") throw new Error(plan);
+    expect(plan.jobs).toEqual({ linux: ["ci/there"] });
+    expect(plan.notRun).toEqual([{ job: "ci/here", why: "the secret `KEY`" }]);
+    agent = startAgent({ dir: home });
+    const sys = machine({ platform: "linux" }, { GITHUB_EVENT_PATH: event(fork) });
+    expect((await towerline(sys, "pull-request", "run")).code).toBe(0);
+    expect(["ran-there", "upload-there", "ran-here"].map((file) => existsSync(join(repo, file)))).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 
   it("runs nothing for the repository's own pull request, or on a system none of its jobs is for", async () => {

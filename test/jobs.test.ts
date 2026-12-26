@@ -232,6 +232,17 @@ describe("towerline jobs", () => {
     expect(some.text).toContain("ci/b         runs here · outside pull requests: not run\n");
     expect(some.text).toContain("checks/lint  runs here · runs `true`\n");
     expect(some.json).toEqual([true, false, false]);
+    // Its settings say yes, and something else no: said with why, by its steps on GitHub's machines.
+    workflow(
+      "on: push\njobs:\n  a: { runs-on: x, services: { pg: { image: postgres } }, steps: [{ run: echo }] }\n  b: { runs-on: x, needs: a, steps: [{ run: echo }] }\n",
+    );
+    const none = await said("defaults: { outside: true }\n");
+    expect(none.text).toContain("outside pull requests: not run (services (pg): Towerline starts none)\n");
+    expect(none.text).toContain("outside pull requests: not run (it needs ci/a, which isn't run)\n");
+    expect(none.json).toEqual([false, false]);
+    workflow(
+      "on: push\njobs:\n  a: { runs-on: x, steps: [{ run: echo }] }\n  b: { runs-on: x, steps: [{ run: echo }] }\n",
+    );
     // By its targets alone: in the JSON only, as the targets are said already.
     const targets = await said("jobs:\n  ci/a: { targets: [local, github] }\n");
     expect(targets.text).not.toContain("outside pull requests");

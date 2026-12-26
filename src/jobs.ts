@@ -36,6 +36,7 @@ import {
   keysHere,
   LOCAL,
   MACHINE,
+  OUTSIDE,
   onlyOwn,
   othersRun,
   placementProblem,
@@ -96,7 +97,8 @@ import {
  * first; one-command jobs from its settings next. Each source lists its jobs, with what keeps each from running here.
  */
 export interface JobSource {
-  read(root: string): { jobs: ProjectJob[]; problems: string[] };
+  /** The jobs, with what keeps each from running on `target` (this machine, unless said). */
+  read(root: string, target?: string): { jobs: ProjectJob[]; problems: string[] };
 }
 
 /** A job a project has, as `towerline jobs` lists it. */
@@ -121,6 +123,8 @@ export interface ProjectJob {
   outside: boolean;
   /** Its settings say so themselves (`outside:`), rather than its targets: not in `--json`. */
   outsideSaid?: true;
+  /** Why they don't, though its settings let them: not in `--json` either. */
+  outsideWhy?: string;
   /** A one-command job's command, and what it may run on, when it says. */
   run?: string;
   runsOn?: string[];
@@ -134,10 +138,10 @@ export interface ProjectJob {
 
 /** The first source: the workflows in `.towerline/workflows`, read with GitHub's own parser. */
 export const workflowSource: JobSource = {
-  read(root) {
+  read(root, target) {
     const settings = readSettings(root);
     if (typeof settings === "string") return { jobs: [], problems: [settings] };
-    const workflows = readWorkflows(root, settings);
+    const workflows = readWorkflows(root, settings, undefined, target);
     return {
       jobs: workflows.flatMap((w) => w.jobs.map((job) => projectJob(job, settings))),
       problems: [
@@ -252,6 +256,51 @@ function commandSystems({ runsOn, container }: { runsOn?: string[]; container?: 
   return runsOn ?? (container === undefined ? undefined : ["linux"]);
 }
 
+/**
+ * Why GitHub's machines don't run each of a project's jobs for a pull request, by its key; nothing for one they run.
+ * `jobs` are as read for those machines (`read(root, GITHUB)`). For an outside pull request, what `outside` says goes
+ * over a job's targets. For the repository's own (`pull_requests: all`), its targets alone say: its pushes run its jobs
+ * where those say too. A job that needs one that doesn't run there doesn't either.
+ */
+export function notForPulls(jobs: readonly ProjectJob[], outside: boolean): (key: string) => string | undefined {
+  const byKey = new Map(jobs.map((job) => [job.key, job]));
+  const settingsWhy = (job: ProjectJob): string | undefined => {
+    if (job.run !== undefined) return "a one-command job runs only where its run is";
+    if (outside ? job.outside : job.targets.includes(GITHUB)) return undefined;
+    if (outside && job.outsideSaid) return `its settings leave outside pull requests out (\`${OUTSIDE}: false\`)`;
+    const listed = `its targets (${job.targets.join(", ")}) don't have \`github\``;
+    return outside ? `${listed}, and it doesn't say \`${OUTSIDE}: true\`` : listed;
+  };
+  const known = new Map<string, string | undefined>();
+  const whyNot = (key: string, seen: ReadonlySet<string> = new Set()): string | undefined => {
+    if (known.has(key)) return known.get(key);
+    const job = byKey.get(key) as ProjectJob;
+    let why = settingsWhy(job) ?? job.blockers[0];
+    if (why === undefined) {
+      const group = key.slice(0, key.indexOf("/"));
+      const needed = job.needs
+        .map((id) => `${group}/${id}`)
+        .find((id) => !seen.has(id) && byKey.has(id) && whyNot(id, new Set([...seen, key])) !== undefined);
+      if (needed !== undefined) why = `it needs ${needed}, which isn't run`;
+    }
+    known.set(key, why);
+    return why;
+  };
+  return (key) => whyNot(key);
+}
+
+/** Of jobs whose settings let GitHub's machines run them for outside pull requests, says those that can't run there. */
+export function sayOutside(found: readonly ProjectJob[], root: string): void {
+  if (!found.some((job) => job.outside)) return;
+  const why = notForPulls(workflowSource.read(root, GITHUB).jobs, true);
+  for (const job of found) {
+    const not = job.outside ? why(job.key) : undefined;
+    if (not === undefined) continue;
+    job.outside = false;
+    job.outsideWhy = not;
+  }
+}
+
 export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): ProjectJob {
   const placed = placement(jobRouting(settings.routing, job.key));
   return {
@@ -351,6 +400,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   }
   const sources = [workflowSource, settingsSource].map((source) => source.read(root));
   const found = sources.flatMap((s) => s.jobs);
+  sayOutside(found, root);
   const known = await placeJobs(found, sys);
   const problems = sources.flatMap((s) => s.problems);
   const settings = readSettings(root);
@@ -359,7 +409,7 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   const maxJobs = typeof settings === "string" ? {} : (settings.routing.maxJobs ?? {});
   if (json) {
     const listed = found.map((job) => {
-      const { uncontained: _, job: _job, outsideSaid: _said, ...said } = job;
+      const { uncontained: _, job: _job, outsideSaid: _said, outsideWhy: _why, ...said } = job;
       return { ...said, runsHere: runsHereNow(job, runsJobsHere(known)) };
     });
     io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
@@ -412,7 +462,9 @@ export function listJobs(found: readonly ProjectJob[], io: Io, here = true): voi
       ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
       ...(job.outsideSaid === undefined
         ? []
-        : [`outside pull requests: ${job.outside ? "on GitHub's machines" : "not run"}`]),
+        : [
+            `outside pull requests: ${job.outside ? "on GitHub's machines" : `not run${job.outsideWhy === undefined ? "" : ` (${job.outsideWhy})`}`}`,
+          ]),
       ...job.notes,
     ];
     io.out(`${job.key.padEnd(width)}  ${said.join(" · ")}\n`);
@@ -510,7 +562,8 @@ export async function jobPlan(
   const settings = readSettings(root, files);
   if (typeof settings === "string") return { why: settings, code: 2 };
   const key = options.job as string;
-  const workflows = readWorkflows(root, settings, files);
+  // On GitHub's machine (`towerline pull-request run`), as its settings are there.
+  const workflows = readWorkflows(root, settings, files, sys.env[HERE_VAR] || LOCAL);
   const problems = settingsProblems(settings, workflows);
   if (problems.length > 0) return { why: problems[0] as string, code: 2 };
   // Where a command (`run:`) goes: `--on` this once, else its targets. Its run runs it, on this machine; a workflow

@@ -74,6 +74,8 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` it may (below: whi
     requests run with `pull_requests: all`, which go by the targets alone.
   - A one-command job (`run:`) can't say it, and `defaults:` doesn't give it to one: it names no tools to set up, so
     GitHub's machine wouldn't have them.
+  - What keeps a job from running is read as its settings are on GitHub's machines (a step left out by `on: github`, or here
+    only by `on: local`), and `towerline jobs` says the same as the plan: whether outside pull requests run it, and why not.
   - It is no lock: GitHub gives the run the pull request's own towerline.yml, which its author may have changed. What
     keeps the project safe is that machine, thrown away after, and a token that can only read.
 - **A job that isn't run there is said as not run**, never as passed: in the run's summary and as a warning on the pull

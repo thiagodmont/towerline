@@ -118,7 +118,7 @@ jobs:
 - What differs on GitHub's machines goes under `on.github`, as for any job there.
 - A job it `needs` must run there too. If it doesn't, neither does this one, and the pull request says so.
 - It isn't a protection: GitHub reads the pull request's own `towerline.yml`, which its author can change. Such a run has no secret of yours, and a token that can only read.
-- `towerline jobs` says what each job's settings say.
+- `towerline jobs` says whether each job runs there, and why not.
 
 An older Towerline refuses a file that has it. Set it once every machine that reads the file has 0.30.0, with GitHub's: the repository's variable `TOWERLINE_VERSION`, else the latest release.
 
