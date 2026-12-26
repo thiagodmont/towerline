@@ -1,6 +1,7 @@
 import type { AgentInfo, Ahead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
+import { type Unopened, unopenedText } from "./folders.ts";
 import { ago, percent, usageOf } from "./history.ts";
 import { FILES_CAP, FILES_MAX_AGE_MS, LOG_MAX_AGE_MS, LOGS_CAP } from "./logs.ts";
 import { type Job, LocalTarget, lockList, locksByTarget, weightAway } from "./model.ts";
@@ -90,6 +91,8 @@ export interface LsExtra {
   waits?: Readonly<Record<string, SaidWait>>;
   /** The version of the Towerline that answers (the CLI). */
   towerline?: string;
+  /** Whether an agent is there that doesn't answer. */
+  unanswered?: boolean;
 }
 
 /** A lock wait as the agent says it (`GET /v1/jobs?waits=1`): the lock, the id of the job that has it, and on which target. */
@@ -170,6 +173,10 @@ export interface LsView {
    * own. None from a Towerline before 0.7.1.
    */
   towerline?: { version: string };
+  /** True when an agent is there but doesn't answer: `agent` is null, and what runs and waits isn't known. */
+  unanswered?: true;
+  /** The folders the agent can't open, whose projects' watched branches wait: when there are some. */
+  folders?: Unopened[];
 }
 
 /**
@@ -255,6 +262,8 @@ export function lsView(
           ],
     ),
     ...(extra.towerline === undefined ? {} : { towerline: { version: extra.towerline } }),
+    ...(extra.unanswered === true ? { unanswered: true } : {}),
+    ...(info?.folders === undefined ? {} : { folders: info.folders }),
   };
 }
 
@@ -340,6 +349,9 @@ export function estimateText(job: Pick<LsJob, "state" | "usualMs" | "endsAt" | "
 
 /** `towerline ls`, in words: each target, with its running jobs, then those waiting, in line. */
 export function lsText(view: LsView, now: number): string {
+  if (view.unanswered) {
+    return "the agent is there but doesn't answer, so what runs and waits isn't known (`towerline agent status`)\n";
+  }
   if (view.agent === null) return "no agent runs: nothing runs or waits\n";
   const lines: string[] = [];
   // The user's machines are one target, `local`, as the project's settings have it: this one's slots, then its jobs and
@@ -384,6 +396,9 @@ export function lsText(view: LsView, now: number): string {
         `  to come  ${title(j).padEnd(width)}  after ${j.after.map((one) => afterText(one, view)).join(", ")}${what === "" ? "" : `  ${what}`}`,
       );
     }
+  }
+  for (const folder of view.folders ?? []) {
+    lines.push(`${unopenedText(folder)} (the watched branches of ${folder.projects.map(printable).join(", ")} wait)`);
   }
   return `${lines.join("\n")}\n`;
 }

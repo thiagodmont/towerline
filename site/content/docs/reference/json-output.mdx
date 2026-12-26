@@ -46,7 +46,9 @@ What runs and waits, by target. A waiting job is listed under the first target i
 
 | Field | Type | What it is |
 | ----- | ---- | ---------- |
-| `agent` | object or `null` | The agent that answered (`pid`, `version`, `api`); `null` when none runs. |
+| `agent` | object or `null` | The agent that answered (`pid`, `version`, `api`); `null` when none did. |
+| `unanswered` | boolean | `true` when an agent is there but doesn't answer, so what runs and waits isn't known; absent otherwise. Since 0.29.0. |
+| `folders[]` | array | The folders the agent can't open now, as in `agent status --json`; absent with none. Since 0.29.0. |
 | `running`, `queued` | number | How many jobs run and wait. |
 | `targets[]` | array | Each target: `name`, `slots` (`null` when not known), `used`, and its `running` and `queued` jobs. |
 | `targets[].room` | number or `null` | How many jobs a cloud target runs at once, when it says; `null` for your own machines. Since 0.26.0. |
@@ -956,15 +958,16 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
 </Accordion>
 <Accordion title="agent status --json">
 
-Whether an agent answers, and what it says of itself. It has no `schema` field, and exits 1 when no agent runs.
+Whether an agent answers, and what it says of itself. It has no `schema` field, and exits 1 when none answers.
 
 | Field | Type | What it is |
 | ----- | ---- | ---------- |
 | `running` | boolean | Whether an agent answered. |
+| `present` | boolean | Whether an agent is there. `true` with `running` `false` is one that doesn't answer. Since 0.29.0. |
 | `socket` | string | The agent's socket path. |
 | `launchd` | boolean | Whether the launchd service is installed (macOS). |
 | `service` | string or `null` | The service that is installed: `launchd`, `systemd`, or `null` with none. Since 0.18.0. |
-| `agent` | object or `null` | The agent: `api`, `version`, `pid`, `startedAt`, `role`, `slots`, `slotsFrom`, `targetsFrom`, `targets`, `running`, `queued`, `launchd`, `service`, `leaving`, `listen`, `router`, `containers`, `checkouts`. |
+| `agent` | object or `null` | The agent: `api`, `version`, `pid`, `startedAt`, `role`, `slots`, `slotsFrom`, `targetsFrom`, `targets`, `running`, `queued`, `launchd`, `service`, `leaving`, `listen`, `router`, `containers`, `checkouts`, `folders`. |
 | `agent.role` | object | What the machine is: `router` and `runner`, as in `config --json`. Since 0.17.0. |
 | `agent.service` | string or `null` | The service that started this agent: `launchd`, `systemd`, or `null` when a run or you did. Since 0.18.0. |
 | `agent.slotsFrom` | string | Where the slot count came from: config.json's path, `default`, or `option`. |
@@ -974,6 +977,7 @@ Whether an agent answers, and what it says of itself. It has no `schema` field, 
 | `agent.router` | object | When it runs a router's jobs: its `address` and `name`, whether it is `connected`, and `why` not. `at` is where it is connected, when that is another of its addresses (since 0.22.0). Since 0.18.0. |
 | `agent.containers` | object | When it runs a router's jobs: empty when it can run one in a container, or `why` it can't. Since 0.25.0. |
 | `agent.checkouts` | object | The [checkouts](/docs/guides/push-first) it keeps for background jobs, when it has some: their `count` and, once measured, their size on disk in `bytes`, as last measured (about once a day). Since 0.27.0. |
+| `agent.folders[]` | array | The folders it can't open now, when there are some: each `folder`, the `projects` in it whose watched branches wait, `since` when (ms since the epoch), and `refused`, the system's reason, once it gave one. Without it the system hasn't answered: on a Mac, it may be asking you. Since 0.29.0. |
 | `agent.leaving` | object or `null` | When it is leaving: `why` (`upgrade` or `asked`) and, for an upgrade, `version`. |
 
 </Accordion>

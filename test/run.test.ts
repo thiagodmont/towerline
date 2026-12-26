@@ -30,6 +30,7 @@ import {
   parseRun,
   projectOf,
   RUN_EXIT,
+  refusedText,
   runHere,
 } from "../src/run.ts";
 import { shellWord } from "../src/signals.ts";
@@ -704,6 +705,58 @@ describe("towerline run", () => {
     },
     { timeout: 15_000 },
   );
+
+  it(
+    "waits for an agent that is there but doesn't answer once it had its place, and gives up on it before",
+    async () => {
+      const mute = (at: string) => Bun.serve({ unix: paths(at).socket, fetch: () => new Promise<Response>(() => {}) });
+      const start = (at: string) => {
+        const said = { out: "", err: "" };
+        const { sys } = machine();
+        const env = { ...sys.env, TOWERLINE_HOME: at };
+        const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+        return { said, running: cli(["run", "--", "true"], io, { ...sys, env }) };
+      };
+      // One that comes while it doesn't answer: a hook would be held.
+      const other = join(dir, "other");
+      mkdirSync(other, { mode: 0o700 });
+      const never = mute(other);
+      const fresh = start(other);
+
+      agent = startAgent({ dir });
+      await holdSlot();
+      const had = start(dir);
+      await until(() => had.said.err.includes("waiting"));
+      await agent.stop();
+      agent = undefined;
+      const silent = mute(dir);
+      await until(() => had.said.err.includes("is there but doesn't answer"), 10_000);
+      expect(had.said.err).toContain(`see \`${paths(dir).log}\`: waiting for it`);
+      expect(await fresh.running).toBe(RUN_EXIT.failed);
+      expect(fresh.said.err).toContain("no slot: the agent went away (the agent is there but doesn't answer");
+      expect(fresh.said.err).not.toContain("waiting for it");
+      never.stop(true);
+      // Longer than the two tries it had before: still waiting. Then an agent answers, and it runs there.
+      expect(had.said.err).not.toContain("no slot");
+      silent.stop(true);
+      rmSync(paths(dir).socket, { force: true });
+      agent = startAgent({ dir });
+      expect(await had.running).toBe(0);
+      expect(agent.queue.list().map((job) => [job.name, job.state])).toContainEqual(["true", "passed"]);
+    },
+    { timeout: 30_000 },
+  );
+
+  it("says why macOS refuses a job its project's folder once an upgrade deleted the version it was started with", () => {
+    const said = "fatal: Unable to read current working directory: Operation not permitted";
+    expect(refusedText(said, "darwin", () => true)).toContain(
+      `${said} (Towerline was upgraded while this job waited, and macOS no longer lets`,
+    );
+    // Its program is there, another error, another system: only what was said.
+    expect(refusedText(said, "darwin")).toBe(said);
+    expect(refusedText("fatal: bad object", "darwin", () => true)).toBe("fatal: bad object");
+    expect(refusedText(said, "linux", () => true)).toBe(said);
+  });
 
   it(
     "waits for the next agent while the one there is leaving, then runs there",

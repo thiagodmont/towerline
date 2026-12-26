@@ -1,11 +1,12 @@
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { forgetSignIns, signInHome } from "./boat.ts";
-import { AgentClient, ensureAgent, jobsText, stopAgent } from "./client.ts";
+import { AgentClient, ensureAgent, jobsText, stopAgent, unansweringText } from "./client.ts";
 import { command, dashboard, machines, report } from "./commands.ts";
 import { readConfig } from "./config.ts";
 import { configure } from "./configure.ts";
 import { contain, noContainers } from "./container.ts";
+import { type Unopened, unopenedText } from "./folders.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { joinRouter } from "./join.ts";
@@ -17,7 +18,7 @@ import { folder, ownFolder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
 import { roleOf, roleText } from "./role.ts";
 import { CLOUD_NAMES, cloudTargetNames, keysHere, LOCAL } from "./routing.ts";
-import { run } from "./run.ts";
+import { printable, run } from "./run.ts";
 import {
   install,
   installed,
@@ -369,6 +370,13 @@ function serviceText(sys: System, dir: string, info: AgentInfo | undefined): str
   return `${servingText(sys, info)}${update}`;
 }
 
+/** A folder the agent can't open, what to do, and what waits for it. */
+function foldersText(folder: Unopened): string {
+  const { projects } = folder;
+  const whose = projects.map(printable).join(", ");
+  return `folder: ${unopenedText(folder)}. The watched branches of ${whose} wait for it`;
+}
+
 /** The checkouts kept for background jobs, and what they take. Nothing from an agent with none, or from before 0.27.0. */
 function checkoutsText({ checkouts }: AgentInfo, dir: string): string {
   if (checkouts === undefined) return "";
@@ -389,14 +397,24 @@ function servingText(sys: System, info: AgentInfo | undefined): string {
 /** `towerline agent status`: whether an agent answers, and what it says. Exit code 1 when none does. */
 async function status(dir: string, json: boolean, io: Io, sys: System): Promise<number> {
   const socket = paths(dir).socket;
-  const info = await new AgentClient(socket).info();
+  const probe = await new AgentClient(socket).probe();
+  const info = typeof probe === "object" ? probe : undefined;
   const service = installed(sys) ?? null;
   if (json) {
     io.out(
-      `${JSON.stringify({ running: info !== undefined, socket, launchd: service === "launchd", service, agent: info ?? null })}\n`,
+      `${JSON.stringify({
+        running: info !== undefined,
+        present: probe !== "absent",
+        socket,
+        launchd: service === "launchd",
+        service,
+        agent: info ?? null,
+      })}\n`,
     );
   } else if (info === undefined) {
-    io.out(`not running (${socket})\n`);
+    io.out(
+      probe === "absent" ? `not running (${socket})\n` : `${unansweringText(dir)} (${socket}, ${paths(dir).log})\n`,
+    );
   } else {
     io.out(
       `running: pid ${info.pid}, Towerline ${info.version} (API v${info.api}), ${info.running} running, ` +
@@ -410,6 +428,7 @@ async function status(dir: string, json: boolean, io: Io, sys: System): Promise<
         // A runner's agent says what it told its router: its `PATH` isn't this shell's.
         `containers: ${(info.containers === undefined ? await noContainers(sys) : info.containers.why) ?? "yes, for the jobs that ask for one"}\n` +
         checkoutsText(info, dir) +
+        (info.folders ?? []).map((folder) => `${foldersText(folder)}\n`).join("") +
         `socket: ${socket}\n`,
     );
     const version = versionText(info);

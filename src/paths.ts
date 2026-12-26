@@ -30,6 +30,8 @@ export interface Paths {
   state: string;
   /** Held by the one agent that runs. */
   lock: string;
+  /** The process id of the agent that runs, for when it doesn't answer. */
+  pid: string;
   /** What the agent says, when it was started on demand or by launchd. */
   log: string;
   /** This machine's settings (`config.json`). */
@@ -78,6 +80,7 @@ export function paths(dir: string): Paths {
     socket: join(dir, "agent.sock"),
     state: join(dir, "state.db"),
     lock: join(dir, "agent.lock"),
+    pid: join(dir, "agent.pid"),
     log: join(dir, "agent.log"),
     config: join(dir, "config.json"),
     logs: join(dir, "logs"),
@@ -125,7 +128,7 @@ export function ownFolder(p: Paths): void {
     );
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
-  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.log, p.config, p.watched]);
+  ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.pid, p.log, p.config, p.watched]);
   ownFiles([p.certificate, p.machines, p.router]);
 }
 

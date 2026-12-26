@@ -12,6 +12,8 @@ import {
   lasting,
   selfCommand,
   stopAgent,
+  Unanswering,
+  unansweringText,
 } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 
@@ -136,12 +138,25 @@ describe("the client", () => {
     );
   });
 
-  it("doesn't wait past its time on an agent that is there but doesn't answer", async () => {
+  it("doesn't wait past its time on an agent that is there but doesn't answer, nor starts another", async () => {
     const mute = Bun.serve({ unix: paths(dir).socket, fetch: () => new Promise<Response>(() => {}) });
+    let started = 0;
+    const ask = () => ensureAgent(dir, { start: () => void started++, waitMs: 300 });
     try {
       const began = Date.now();
-      await expect(ensureAgent(dir, { start: () => {}, waitMs: 300 })).rejects.toThrow("didn't start within 0.3 s");
+      await expect(ask()).rejects.toThrow(Unanswering);
       expect(Date.now() - began).toBeLessThan(2000);
+      // With its pid, when that is a process that runs.
+      expect(unansweringText(dir)).toBe("the agent is there but doesn't answer");
+      writeFileSync(paths(dir).pid, `${process.pid}\n`);
+      await expect(ask()).rejects.toThrow(
+        `the agent (pid ${process.pid}) is there but doesn't answer: see \`${paths(dir).log}\``,
+      );
+      for (const not of ["", "0", "-1", "x", "999999999"]) {
+        writeFileSync(paths(dir).pid, not);
+        expect(unansweringText(dir)).toBe("the agent is there but doesn't answer");
+      }
+      expect(started).toBe(0);
     } finally {
       mute.stop(true);
     }
@@ -270,7 +285,7 @@ describe("asking the agent to leave", () => {
     try {
       expect(await client.probe(50)).toBe("unknown");
       await expect(stopAgent(client, { restart: false })).rejects.toThrow(
-        `the agent on \`${socket}\` doesn't answer: try again`,
+        `the agent is there but doesn't answer: try again, or see \`${paths(dir).log}\``,
       );
     } finally {
       silent.stop(true);

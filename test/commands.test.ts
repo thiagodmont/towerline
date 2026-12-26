@@ -92,6 +92,24 @@ const info = { api: 1, version: "0.0.1", pid: 1, startedAt: 0, slots: 1, running
 describe("towerline ls", () => {
   it("says nothing runs when no agent does, without starting one", async () => {
     expect(await towerline("ls")).toEqual({ code: 0, out: "no agent runs: nothing runs or waits\n", err: "" });
+    // One that doesn't answer may have jobs.
+    const mute = Bun.serve({ unix: paths(dir).socket, fetch: () => new Promise<Response>(() => {}) });
+    try {
+      const [words, json, job, dashboard] = await Promise.all([
+        towerline("ls"),
+        towerline("ls", "--json"),
+        towerline("status", "x"),
+        towerline("dashboard", "--no-start"),
+      ]);
+      expect(dashboard.code).toBe(1);
+      expect(dashboard.err).toBe("towerline dashboard: the agent is there but doesn't answer\n");
+      expect(words.out).toContain("the agent is there but doesn't answer, so what runs and waits isn't known");
+      expect(JSON.parse(json.out)).toMatchObject({ agent: null, unanswered: true });
+      expect(job).toEqual({ code: 1, out: "", err: "towerline: the agent doesn't answer: can't look for `x`\n" });
+    } finally {
+      mute.stop(true);
+      rmSync(paths(dir).socket, { force: true });
+    }
     const json = await towerline("ls", "--json");
     // With its own version, for the menu bar's icon to see an upgrade, even with no agent.
     expect(JSON.parse(json.out)).toMatchObject({

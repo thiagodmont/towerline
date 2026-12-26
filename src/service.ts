@@ -108,7 +108,7 @@ function serviceEnv(sys: System, dir: string, name: ServiceName): Record<string,
 
 /**
  * How the CLI starts the agent of `dir` (`ensureAgent`): through its service when that is installed, so the agent
- * serving is the service's; else here. Here too when its manager doesn't start it, or its agent doesn't answer within
+ * serving is the service's; else here. Here too when its manager doesn't start it, or its agent isn't there within
  * `serviceMs`.
  */
 export function starter(sys: System, serviceMs = 2000): (dir: string, self: readonly string[]) => Promise<void> {
@@ -116,7 +116,7 @@ export function starter(sys: System, serviceMs = 2000): (dir: string, self: read
     if (serves(sys, dir)) {
       // It may be held back a while (a service started again too soon): not past `serviceMs`.
       const started = await Promise.race([managerOf(sys)?.start(), Bun.sleep(serviceMs).then(() => undefined)]);
-      if (started?.code === 0 && (await answers(new AgentClient(paths(dir).socket), serviceMs)) === undefined) return;
+      if (started?.code === 0 && (await comes(new AgentClient(paths(dir).socket), serviceMs))) return;
     }
     await spawnAgent(dir, self);
   };
@@ -257,14 +257,14 @@ async function waitForIt(
   }
 }
 
-/** Waits for an agent to answer: nothing once one does, else why not. */
-async function answers(client: AgentClient, waitMs: number): Promise<string | undefined> {
+/** Whether an agent is there within `waitMs`: one that doesn't answer yet is. */
+async function comes(client: AgentClient, waitMs: number): Promise<boolean> {
   const until = Date.now() + waitMs;
-  while ((await client.info()) === undefined) {
-    if (Date.now() >= until) return `its agent didn't answer within ${waitMs / 1000} s`;
+  while ((await client.probe()) === "absent") {
+    if (Date.now() >= until) return false;
     await Bun.sleep(100);
   }
-  return undefined;
+  return true;
 }
 
 /**

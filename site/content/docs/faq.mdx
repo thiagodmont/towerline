@@ -89,6 +89,20 @@ The agent notices the new version and restarts into it once nothing runs or wait
 
 </Accordion>
 
+<Accordion title="macOS asks whether Towerline may use my Documents folder">
+
+Click Allow. The agent reads the settings of the projects whose [branches it watches](/docs/guides/watched-branches), and runs their jobs from there. macOS asks before a program may use Documents, Desktop, Downloads, iCloud Drive or another disk, and asks again after an upgrade, as it takes the new version for another program.
+
+Until you answer, the agent goes on without that folder (since 0.29.0; an older one answers nothing meanwhile): the branches of the projects in it aren't watched, and everything else runs. `towerline agent status` says which folder:
+
+```sh
+towerline agent status   # folder: `/Users/you/Documents` doesn't open yet: …
+```
+
+If you clicked Don't Allow, turn it on in System Settings › Privacy & Security › Files and Folders. Projects kept elsewhere, such as in `~/code`, are never asked about.
+
+</Accordion>
+
 <Accordion title="How do I uninstall it?">
 
 1. Stop the menu bar: `towerline menu --stop`.

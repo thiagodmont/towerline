@@ -96,6 +96,18 @@ why: whether anything ran there is unknown, so it is never asked again.
   installed, or that macOS checks on its first start, runs a moment later), then left until it changes again (half
   copied, or not for this machine); the agent's log then says to run `towerline agent restart` once it runs.
   `towerline agent status` says when the agent is leaving, and when it is another version than the CLI.
+- **A folder that doesn't open** (TOW-87). macOS asks the user before a program may read what is in Documents, Desktop or
+  Downloads, on another disk or in iCloud, and a program that opens a file there stops until they answer. On 2026-12-25 an
+  upgraded agent, which macOS takes for a new program, answered nobody for 13 minutes: it had opened a watched
+  project's settings itself. So the agent opens nothing in a project's folder: a process does (`cat`, `src/folders.ts`),
+  one at a time for all that is in a folder macOS asks about, left waiting for its answer. The agent goes on: jobs run,
+  and the other projects' branches are watched. `agent status`, `ls`, their `--json` and the agent's log say which
+  folder, and what to click. Bun's own reads off the main thread wouldn't do: they share a few threads, and one stuck
+  read for each would leave none (tried: with 40, nothing else was read).
+- **An agent that doesn't answer isn't one that isn't there.** Whether a socket has a listener says it, so `agent status`,
+  `agent restart` and `ls` tell the two apart, with its pid (`agent.pid`), and nothing starts a second one beside it. A run
+  that had its place in the queue, or waits for the next agent, waits for that one as it would for a slot; a new run
+  gives up on it after a few seconds, so a git hook isn't held.
 - **The service's agent serves.** `towerline agent install` hands over first (the agent serving leaves once its jobs end;
   the service's file is out of the way meanwhile, so a run that comes starts an agent of its own, not the service's,
   which unloading it would stop), loads the service, and checks that the agent serving is the service's (`AgentInfo.service`): one a run started in
