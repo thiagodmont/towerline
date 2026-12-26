@@ -628,15 +628,16 @@ export function startAgent({
           limitMachine,
           renameMachine,
           logs,
-          commit: (commit) => {
+          commit: (commit, results) => {
             const kept = opened.runsOf(commit);
             // A run says itself again to an agent that started since: until it had the time to, it may go on.
             const early = Date.now() - startedAt < runsMs;
             return {
               startedAt,
               jobs: opened.jobsOf(commit),
-              runs: kept.map(({ endedAt, ...run }) => ({
+              runs: kept.map(({ endedAt, results: given, ...run }) => ({
                 ...run,
+                ...(results ? { results: given } : {}),
                 going: coming.has(run.id) || (endedAt === null && early),
               })),
               fetching: pushes.has(commit),
@@ -819,8 +820,8 @@ interface Context {
   heartbeatMs: number;
   /** The jobs the runs connected now are still to queue. */
   coming: Coming;
-  /** What there is of a commit here (`GET /v1/commits/{sha}`). */
-  commit: (commit: string) => CommitHere;
+  /** What there is of a commit here (`GET /v1/commits/{sha}`), with what its jobs gave when `results`. */
+  commit: (commit: string, results: boolean) => CommitHere;
   /** How to end each open stream, for `stop`. */
   streams: Set<() => void>;
   /** Whether it takes no new job: it is stopping, or was asked to leave (it drains). */
@@ -995,7 +996,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   const commit = COMMIT.exec(path);
   if (commit !== null) {
     if (method !== "GET") return notAllowed("GET");
-    return json(200, ctx.commit(commit[1] as string));
+    return json(200, ctx.commit(commit[1] as string, url.searchParams.get("results") === "1"));
   }
   if (path === "/v1/coming") return method === "POST" ? come(req, ctx) : notAllowed("POST");
   const coming = COMING.exec(path);

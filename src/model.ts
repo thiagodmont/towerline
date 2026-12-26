@@ -90,7 +90,16 @@ export interface JobRequest {
    * (`towerline steps`), the system it asks for, and the tools to set up first. Nothing for a command.
    */
   steps?: Steps;
+  /** What `towerline rerun` needs to run it again: nothing when it can't, or its run is from before that. */
+  again?: Again;
 }
+
+/**
+ * How a job is run again (docs/PLAN.md › Running a job again): as the job of its project it is (`job`), with its matrix
+ * entry's name when it has one; or as the command of a background run, in the `folder` of its repository it was run from
+ * ("" for the top one). With what its run said of it once, over the settings.
+ */
+export type Again = ({ job: string; entry?: string } | { folder: string }) & { on?: string; container?: string };
 
 /** A workflow job as a target other than this machine runs it (`JobRequest.steps`). */
 export interface Steps {

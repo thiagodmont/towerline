@@ -1,6 +1,7 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
+import type { Given } from "./coming.ts";
 import type { Unopened } from "./folders.ts";
-import { type Job, type JobRequest, type JobState, lockList, locksByTarget, type Steps, type Usage } from "./model.ts";
+import { type Again, type Job, type JobRequest, type JobState, lockList, locksByTarget, type Steps, type Usage } from "./model.ts";
 import type { NetworkStatus } from "./network.ts";
 import type { Role } from "./role.ts";
 import { isContainer, type KnownTarget } from "./routing.ts";
@@ -67,6 +68,8 @@ export interface RunHere {
   left: string[];
   /** The ids of its jobs whose failure doesn't fail it. */
   allowed: string[];
+  /** What those of its jobs that passed, or were skipped by their `if:`, gave (`?results=1`). */
+  results?: Record<string, Given>;
   beganAt: number;
   going: boolean;
 }
@@ -185,6 +188,9 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.steps !== undefined && !isSteps(b.steps)) {
     return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
   }
+  if (b.again !== undefined && !isAgain(b.again)) {
+    return "`again` is `{job, entry?}` or `{folder}`, with `on` and `container` when they were given: strings";
+  }
   if (b.report === true && (!isText(b.commit) || b.repo === undefined)) {
     return "a job that reports its status needs a `commit` and a `repo`";
   }
@@ -211,6 +217,7 @@ export function parseRequest(body: unknown): JobRequest | string {
       : { locksOn: locksByTarget(b.locksOn) }),
     ...(b.maxJobs === undefined || Object.keys(b.maxJobs).length === 0 ? {} : { maxJobs: { ...b.maxJobs } }),
     ...(b.steps === undefined ? {} : { steps: b.steps }),
+    ...(b.again === undefined ? {} : { again: b.again }),
   };
 }
 
@@ -219,6 +226,14 @@ function isLocksOn(value: unknown): value is Record<string, string[]> {
   return (
     isObject(value) && Object.entries(value).every(([name, locks]) => /^[a-z0-9-]+$/.test(name) && isStrings(locks))
   );
+}
+
+/** Whether a value says how a job is run again. */
+function isAgain(value: unknown): value is Again {
+  if (!isObject(value)) return false;
+  const { job, entry, folder, on, container } = value;
+  if ([entry, on, container].some((text) => text !== undefined && !isText(text))) return false;
+  return job === undefined ? typeof folder === "string" && entry === undefined : isText(job) && folder === undefined;
 }
 
 /** Whether a value is a job's most at once by target: target names (as a target is named) to whole numbers from 1. */

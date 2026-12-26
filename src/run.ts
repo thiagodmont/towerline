@@ -78,6 +78,7 @@ const VALUED = {
   "--on": "on",
   "--set": "set",
   "--container": "container",
+  "--entry": "entry",
 } as const;
 
 /** How a job of the project's says it was stopped (`Options.stopped`), and hears that its run was. */
@@ -113,6 +114,12 @@ export interface Options {
   locksOn?: Record<string, string[]>;
   /** A job of the project's workflows to run, `<workflow>/<job>` (then no command): `towerline run --job`. */
   job?: string;
+  /** The jobs to run with it, each once, when `--job` is given more than once. */
+  others?: string[];
+  /** The matrix entries to run of the jobs named, by the name each has in the queue; a job with none named runs all. */
+  entries?: string[];
+  /** The jobs it needs that passed for the commit aren't run again: what they gave is used (`--reuse`). */
+  reuse?: boolean;
   /** A set of the project's jobs to run, by its name in towerline.yml (`sets:`): `towerline run --set`. */
   set?: string;
   /** The target it runs on this once, over what the project's settings say (`--on`). */
@@ -139,6 +146,8 @@ export interface Options {
    * when one did (what its step runner writes here); and the one its step runner here packs the files it keeps in.
    */
   steps?: { request: Steps; result: string; files?: string };
+  /** What `towerline rerun` needs to run it again: a job of the project's (a background command's is found here). */
+  again?: Again;
   /**
    * A pull request's run on GitHub's machine (`towerline pull-request run`): the event its jobs see (`github.event_name`
    * and `github.event`), and the matrix entries of each job this machine runs (by `entryKey`; a job not named runs
@@ -164,8 +173,8 @@ export function parseRun(args: readonly string[]): Options | string {
       i -= 1;
       continue;
     }
-    if (flag === "--log" || flag === "--detach" || flag === "--report") {
-      options[flag === "--log" ? "log" : flag === "--detach" ? "detach" : "report"] = true;
+    if (flag === "--log" || flag === "--detach" || flag === "--report" || flag === "--reuse") {
+      options[flag.slice(2) as "log" | "detach" | "report" | "reuse"] = true;
       i -= 1;
       continue;
     }
@@ -198,11 +207,15 @@ export function parseRun(args: readonly string[]): Options | string {
       if (options.locks.length > MAX_LOCKS) return `a run names at most ${MAX_LOCKS} locks`;
     } else if (option === "job") {
       if (!/^[^/\s]+\/[^/\s]+$/.test(value)) return "`--job` is `<workflow>/<job>` (`towerline jobs` lists them)";
-      options.job = value;
+      if (options.job === undefined) options.job = value;
+      else if (![options.job, ...(options.others ?? [])].includes(value))
+        options.others = [...(options.others ?? []), value];
     } else if (option === "set") {
       if (!SET_NAME.test(value))
         return "`--set` is a set's name in .towerline/towerline.yml (`towerline jobs` lists them)";
       options.set = value;
+    } else if (option === "entry") {
+      options.entries = [...(options.entries ?? []), value];
     } else if (option === "container") {
       if (!isImage(value)) return "`--container` is an image (`node:24-bookworm`)";
       options.container = value;
@@ -210,6 +223,12 @@ export function parseRun(args: readonly string[]): Options | string {
   }
   if (options.container !== undefined && options.job === undefined && options.set === undefined)
     return "`--container` is for a job of the project's (`--job`, `--set`), not a command";
+  for (const entry of options.entries ?? []) {
+    const its = [options.job, ...(options.others ?? [])].some((job) => job !== undefined && entry.startsWith(`${job} (`));
+    if (!its) return "`--entry` is one of a `--job`'s matrix, by its name in `towerline ls`: `ci/test (1)`";
+  }
+  if (options.reuse && options.job === undefined && options.set === undefined)
+    return "`--reuse` is for a job of the project's (`--job`, `--set`), not a command";
   if (options.set !== undefined) {
     if (options.job !== undefined) return "`--set` runs the jobs of a set: give it no `--job`";
     if (split >= 0) return "`--set` runs the jobs of a set: give it no command";
@@ -270,6 +289,11 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
       return 2;
     }
     if (options.detach) return detach(args, options, given, sys, dir);
+    if (options.reuse) {
+      // The working tree isn't the commit whose jobs passed.
+      given.err("towerline run: `--reuse` is for a run of a commit: give it `--detach` too\n");
+      return 2;
+    }
     return projectJob(options) ? runJobs(options, given, sys, dir) : runHere(options, given, sys, dir);
   }
   const background = new Background(ready, dir);
@@ -284,12 +308,16 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
       : await runHere(options, background.io, sys, dir, background);
     background.ended(result);
     // No one watches its terminal: a job that didn't pass is said on the desktop.
-    await background.notify(result, sys, dir, options.job ?? options.set);
+    await background.notify(result, sys, dir, askedFor(options));
     return result;
   } finally {
     background.close();
   }
 }
+
+/** What a run of the project's jobs was asked for, in words: its set, or its jobs. */
+const askedFor = ({ set, job, others = [] }: Options): string | undefined =>
+  set ?? (job === undefined ? undefined : [job, ...others].join(", "));
 
 /** Whether a run is of the project's jobs (`--job`, `--set`), not of a command. */
 function projectJob(options: Options): boolean {
@@ -375,7 +403,8 @@ export class Background {
     // Canceled (by its user, or replaced by a newer run) is no failure: how it ended is the agent's to say. A command
     // that a SIGTERM no one sent through Towerline stopped failed, and is said.
     if ((await endOf(dir, job.id)) === "canceled") return;
-    await sys.notify("Towerline", `${title(job)} failed (exit ${code}): towerline logs ${job.id}`);
+    const again = job.again === undefined ? "" : `; towerline rerun ${job.id} runs it again`;
+    await sys.notify("Towerline", `${title(job)} failed (exit ${code}): towerline logs ${job.id}${again}`);
   }
 
   /** It ended, with `code`: when its job was never queued, why, to the run that started it. */
@@ -422,7 +451,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     return 2;
   }
   // A workflow's job is named after itself: its status is too.
-  const unreported = options.report ? unreportable(made, options.name ?? options.job ?? options.set) : undefined;
+  const unreported = options.report ? unreportable(made, options.name ?? askedFor(options)) : undefined;
   if (unreported !== undefined) {
     io.err(`towerline run: ${unreported}\n`);
     return 2;
@@ -459,12 +488,13 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     const pushed = await handOver(options, made, dir, sys);
     if ("router" in pushed) {
       io.err(
-        `towerline run: pushed to the router ${pushed.router}, which runs ${options.set ?? options.job} at ${made.commit.slice(0, 12)} once that commit is on its remote (\`towerline ls\` there shows it)\n`,
+        `towerline run: pushed to the router ${pushed.router}, which runs ${askedFor(options)} at ${made.commit.slice(0, 12)} once that commit is on its remote (\`towerline ls\` there shows it)\n`,
       );
       return 0;
     }
     if (pushed.why !== undefined) io.err(`towerline run: queued here, not on the router: ${pushed.why}\n`);
     const noted = new Set<string>();
+    const given = await reusedOf(options, dir, sys, made.commit);
     for (const found of plans) {
       // Said once, whatever number of its jobs it is true of.
       const misplaced = await misplacement(found, options, dir, sys, true, (text) => {
@@ -475,13 +505,16 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
         io.err(`towerline run: ${misplaced}\n`);
         return 2;
       }
-      const first = found.jobs[0];
+      const left = stillRun(keys, found.jobs, given);
+      const first = left[0];
       // The commit, branch and repository already found: asked of git once. A one-command job is one entry.
       more ||=
         keys.length > 1 ||
+        left.length > 1 ||
         (first !== undefined &&
+          options.entries === undefined &&
           queuesMore(
-            found.jobs,
+            left,
             platformOf(first.key, found.settings, options, sys),
             await githubContext(first.workflow, { ...options, ...made }, sys),
           ));
@@ -550,7 +583,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
   }
   io.out(`${answer.id}\n`);
   io.err(
-    `towerline run: queued ${answer.title} at ${made.commit.slice(0, 12)}: it runs in the background (\`towerline status ${answer.id}\`, \`towerline logs ${answer.id}\`)${more ? `; the rest of ${options.job ?? options.set} is queued with it, each job once those it needs ended` : ""}\n`,
+    `towerline run: queued ${answer.title} at ${made.commit.slice(0, 12)}: it runs in the background (\`towerline status ${answer.id}\`, \`towerline logs ${answer.id}\`)${more ? `; the rest of ${askedFor(options)} is queued with it, each job once those it needs ended` : ""}\n`,
   );
   return 0;
 }
@@ -566,6 +599,7 @@ async function handOver(
   sys: System,
 ): Promise<Pushed> {
   const { set, job, project, report, replace, detach: _, command: __, ...more } = options;
+  // More than one job, one entry of a matrix, or what passed already: this machine's own to run, as its queue knows them.
   const own = Object.keys(more).some((name) => !["commit", "branch", "repo"].includes(name));
   if (own || made.repo === undefined) return {};
   try {
@@ -674,6 +708,12 @@ export async function runHere(
     ...(options.steps === undefined || targetsAsked(options).every((t) => t === LOCAL)
       ? {}
       : { steps: options.steps.request }),
+    ...(options.again !== undefined
+      ? { again: options.again }
+      : // A command in a terminal has its folder and environment there: they aren't kept.
+        background === undefined
+        ? {}
+        : { again: { folder: await folderIn(sys), ...(options.on === undefined ? {} : { on: options.on }) } }),
   };
   if (options.replace !== undefined && (request.branch === undefined || request.repo === undefined)) {
     io.err(
@@ -755,6 +795,11 @@ export async function runHere(
   }
 }
 
+/** The folder of its repository a run was started from, as git says it: "" for the top one. */
+async function folderIn(sys: System): Promise<string> {
+  return (await gitWith(sys.env)(["rev-parse", "--show-prefix"], sys.cwd)).out;
+}
+
 /**
  * The checkout a background run's command runs in, at its job's commit (`lease`), and the environment it runs with:
  * this one, but git's variables for one repository, and the background run's own.
@@ -766,7 +811,7 @@ async function checkoutFor(job: Job, sys: System, dir: string): Promise<Where> {
     throw new Error(`\`${sys.cwd}\` isn't in a git repository any more: ${top.err || "no commit"}`);
   }
   // Run from a folder of the repository, it runs from that folder of the checkout.
-  const prefix = (await git(["rev-parse", "--show-prefix"], sys.cwd)).out;
+  const prefix = await folderIn(sys);
   const held = await lease(
     { checkouts: paths(dir).checkouts, project: job.project, repo: top.out, commit: job.commit },
     git,

@@ -527,7 +527,7 @@ export async function jobsOf(
   sys: System,
   commit?: string,
 ): Promise<string[] | { why: string; code: number }> {
-  if (options.set === undefined) return [options.job as string];
+  if (options.set === undefined) return [options.job as string, ...(options.others ?? [])];
   const root = repoRoot(sys.cwd);
   if (root === undefined)
     return { why: "`--set` runs a set of the project's jobs: run it in a git repository", code: 2 };
@@ -542,6 +542,63 @@ export async function jobsOf(
     why: `no set \`${options.set}\` in ${SETTINGS_FILE} (${names.length === 0 ? "it has no `sets:`" : `its sets: ${names.join(", ")}`})`,
     code: 2,
   };
+}
+
+/** What a job may give another run at most, as JSON: one with larger outputs is run again. */
+const GIVEN_MOST = 64 * 1024;
+
+/**
+ * What the jobs that passed for a run's commit gave, by key, for one that reuses it (`--reuse`): the last run of each
+ * says so. One that failed since, or that a run has still, has nothing to give; nor has any with no agent to ask.
+ */
+export async function reusedOf(
+  options: Options,
+  dir: string,
+  sys: System,
+  commit = options.commit,
+): Promise<ReadonlyMap<string, Given>> {
+  const given = new Map<string, Given>();
+  if (!options.reuse || commit === undefined) return given;
+  const full = (await gitWith(sys.env)(["rev-parse", "--verify", "--quiet", `${commit}^{commit}`], sys.cwd)).out;
+  const project = options.project ?? projectOf(sys.cwd);
+  try {
+    const path = `/v1/commits/${full}?results=1`;
+    const res = await new AgentClient(paths(dir).socket).request("GET", path, undefined, AbortSignal.timeout(5000));
+    if (!res.ok) return given;
+    for (const run of ((await res.json()) as CommitHere).runs) {
+      if (run.project !== project) continue;
+      for (const key of run.planned) {
+        const its = run.results?.[key];
+        if (its === undefined) given.delete(key);
+        else given.set(key, its);
+      }
+    }
+  } catch {
+    // They are run again.
+  }
+  return given;
+}
+
+/** Of these jobs, those to run for `keys`: they, and what they need but for what is `given` already. */
+export function stillRun<Of extends { key: string; needs: string[]; workflow?: { name: string } }>(
+  keys: readonly string[],
+  jobs: readonly Of[],
+  given: ReadonlyMap<string, Given>,
+): Of[] {
+  const byKey = new Map(jobs.map((job) => [job.key, job]));
+  const run = new Set<string>();
+  const add = (key: string) => {
+    const job = byKey.get(key);
+    if (job === undefined || run.has(key)) return;
+    run.add(key);
+    // A workflow's job names those it needs by their id; a run's, by their key.
+    for (const id of job.needs) {
+      const need = job.workflow === undefined ? id : `${job.workflow.name}/${id}`;
+      if (!given.has(need)) add(need);
+    }
+  };
+  for (const key of keys) add(key);
+  return jobs.filter((job) => run.has(job.key));
 }
 
 /** `towerline run --job J` or `--set S`: those jobs, and the ones they need, as `runList` runs them. */
@@ -700,6 +757,10 @@ export async function runList(
     for (const job of its) if (!planned.has(job.key)) planned.set(job.key, job);
     asked.push(its.map((job) => job.key));
   }
+  // What passed for this commit isn't run again, nor what only that needed.
+  const given = await reusedOf(options, dir, { ...sys, cwd: root });
+  const run = new Set(stillRun(keys, [...planned.values()], given).map((job) => job.key));
+  for (const key of [...planned.keys()]) if (!run.has(key)) planned.delete(key);
   for (const text of notes) say(text);
   for (const { key, job } of planned.values()) for (const note of job?.notes ?? []) say(`${key}: note: ${note}`);
 
@@ -718,7 +779,7 @@ export async function runList(
   const at = { ...sys, cwd: root };
   const contexts = new Map<string, Promise<WorkflowContext>>();
   const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
-  const ended = new Map<string, JobEnded>();
+  const ended = new Map<string, JobEnded>([...given].filter(([key]) => !run.has(key)).map(([key, its]) => [key, { ...its, code: 0 }]));
   let replaced = false;
   let broken: { error: unknown } | undefined;
   const left = new Set(planned.values());
@@ -727,13 +788,26 @@ export async function runList(
   /** Those it hasn't settled: that didn't end, or should have run and never were in the queue. */
   const unsettled = new Set(planned.keys());
   const allowed: string[] = [];
-  const settle = ({ key, needs }: Planned, { result, partial }: JobEnded) => {
+  /** What its jobs gave, for a run that reuses it. */
+  const results: Record<string, Given> = {};
+  /** Whether it runs all of a job, not only some entries of its matrix: how these end says nothing of the others. */
+  const whole = (key: string) => !options.entries?.some((name) => name.startsWith(`${key} (`));
+  const settle = ({ key, needs }: Planned, { result, outputs, partial }: JobEnded) => {
     // Skipped by its own `if:`, there is nothing to run; as one it needs didn't pass, there is.
     const held = needs.some(
       (name) => unsettled.has(name) || !["success", "skipped"].includes(ended.get(name)?.result ?? ""),
     );
-    if (result === "skipped" ? !held : queuedAs.has(key) && partial === undefined) unsettled.delete(key);
+    if (result === "skipped" ? held : !queuedAs.has(key) || partial !== undefined) return;
+    unsettled.delete(key);
+    if (result !== "success" && result !== "skipped") return;
+    if (JSON.stringify(outputs).length <= GIVEN_MOST) results[key] = { result, outputs };
   };
+  /** How it is, but for its jobs to come: those it runs whole. */
+  const now = () => ({
+    left: [...unsettled].filter(whole),
+    allowed: [...allowed],
+    results: Object.fromEntries(Object.entries(results).filter(([key]) => whole(key))),
+  });
   // In the slot of the job that started them, its jobs are none of the queue's.
   const telling =
     sys.env.TOWERLINE_JOB && background === undefined
@@ -747,7 +821,7 @@ export async function runList(
             project: options.project ?? projectOf(root),
             ...made,
             ...(dirty ? { dirty } : {}),
-            planned: [...planned.keys()],
+            planned: [...planned.keys()].filter(whole),
           };
         });
   /** Says the jobs it is still to queue, and what each waits for: those it needs, or its turn here. */
@@ -764,12 +838,11 @@ export async function runList(
           after: after.map((name) => ({ name, jobs: queuedAs.get(name) ?? [] })),
         };
       }),
-      left: [...unsettled],
-      allowed: [...allowed],
+      ...now(),
     });
   };
   try {
-    const run: Run = {
+    const shared: Run = {
       queued(key, job) {
         queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
         void tellToCome();
@@ -786,7 +859,7 @@ export async function runList(
       io: (name) => ({
         out: (text) => {
           const log = () => {
-            if (run.several && name !== undefined && background === undefined) say(`${name}: its log:`);
+            if (shared.several && name !== undefined && background === undefined) say(`${name}: its log:`);
             io.out(text);
           };
           if (here === undefined) log();
@@ -794,7 +867,7 @@ export async function runList(
         },
         err: (text) =>
           io.err(
-            run.several && name !== undefined ? text.replace(/^towerline run: /, `towerline run: ${name}: `) : text,
+            shared.several && name !== undefined ? text.replace(/^towerline run: /, `towerline run: ${name}: `) : text,
           ),
       }),
       say,
@@ -823,7 +896,7 @@ export async function runList(
         if (!job.needs.every((key) => ended.has(key)) || (job.inTurn && here !== undefined)) continue;
         left.delete(job);
         if (job.inTurn) here = job;
-        const going = runPlanned(job, ended, run)
+        const going = runPlanned(job, ended, shared)
           .then(({ replaced: newer, ...how }) => {
             ended.set(job.key, how);
             settle(job, how);
@@ -845,7 +918,7 @@ export async function runList(
       await Promise.race(live);
     }
   } finally {
-    await telling?.end({ left: [...unsettled], allowed });
+    await telling?.end(now());
     off();
     rmSync(temp, { recursive: true, force: true });
   }
@@ -968,6 +1041,7 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
     key,
     {
       name: key,
+      again: { job: key, ...once(run.options) },
       ...(container === undefined
         ? { command: ["sh", "-c", routing.run as string] }
         : contained(container, { command: key }, routing, file, run)),
@@ -1113,13 +1187,20 @@ async function runWorkflowJob(
     const here = entriesHere(all, runsOnFor, container === undefined ? run.sys.platform : "linux");
     const suited = (entry: Entry) => container === undefined || containerSuits(runsOnFor(entry));
     const local = onlyOwn(asked);
-    // A pull request's machine runs the entries its plan gave it, of the jobs it named.
+    // A pull request's machine runs the entries its plan gave it, of the jobs it named; `--entry`, those it names.
     const only = options.pull?.entries[job.key];
+    const named = options.entries?.filter((name) => name.startsWith(`${job.key} (`)) ?? [];
+    const none = named.find((name) => !all.some((entry) => `${job.key}${entryName(entry)}` === name));
+    if (none !== undefined) throw new MatrixFailure(`its matrix has no \`${none}\``);
     const known = knownTo(container, run.known);
     const systemsOf = (name: string) => known?.find((k) => k.name === name)?.systems;
     const theirs = all.filter((entry) => runsOnSystems(runsOnFor(entry), systemsOf(MACHINE)));
     const own = runsJobsHere(run.known ?? []) || theirs.length === 0 ? here : theirs;
-    const mine = (local ? own : all).filter((entry) => only === undefined || only.includes(entryKey(entry)));
+    const mine = (local ? own : all).filter(
+      (entry) =>
+        (only === undefined || only.includes(entryKey(entry))) &&
+        (named.length === 0 || named.includes(`${job.key}${entryName(entry)}`)),
+    );
     entries = mine.map((entry) => {
       const could = wanted.filter((t) =>
         t === LOCAL ? here.includes(entry) && suited(entry) : runsOnSystems(runsOnFor(entry), systemsOf(t)),
@@ -1384,6 +1465,11 @@ async function runEntry(
     job.key,
     {
       name: `${job.key}${entryName(entry)}`,
+      again: {
+        job: job.key,
+        ...(entryName(entry) === "" ? {} : { entry: `${job.key}${entryName(entry)}` }),
+        ...once(run.options),
+      },
       ...(container === undefined
         ? { command: [...run.sys.self, "steps", specFile] }
         : contained(container, request.spec, routing, file, run)),
@@ -1409,6 +1495,11 @@ async function runEntry(
     unrun: true,
     ...its,
   };
+}
+
+/** What a run says of its jobs this once, over their settings: kept, for when one is run again. */
+function once({ on, container }: Options): Pick<Again, "on" | "container"> {
+  return { ...(on === undefined ? {} : { on }), ...(container === undefined ? {} : { container }) };
 }
 
 /** Where a job may go: `--on` this once, else its settings' targets. */
