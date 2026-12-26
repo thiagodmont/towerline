@@ -68,9 +68,11 @@ targets had room: with `targets: [instabox, boat]`, a box made by hand on the In
   | Instabox | `no_capacity`, `rate_limited`, `concurrency_limit`, `quota_exceeded` (a plan's boxes, all there)      | `credit_exhausted`, `spend_limit_reached`, `no_capacity` not `retryable`     |
   | Boat     | `rate_limited`, `limit_reached`, `member_limit_reached`, `IP_RATE_LIMIT_EXCEEDED`, `no_ready_machine` | `billing_required`, `trial_compute_limit_reached`, `team_member_cap_reached` |
 
-  They are the providers' documented ones: neither account was filled to see them. Boat's `service_unavailable` ("your box
-  could not start") doesn't say that there is no box, so it fails the job. And a refusal counts only once the boxes tagged
-  with the job were listed and none is left.
+  They are the providers' documented ones. Instabox's `rate_limited` was seen for real on 2026-12-26, on Pro: of 36
+  boxes asked for at once 6 were refused (exit 5, HTTP 429, `retryAfterSeconds: 60`), and a job queued then waited as
+  announced and ran once. The others were not seen. Boat's `service_unavailable` ("your box could not start") doesn't
+  say that there is no box, so it fails the job. And a refusal counts only once the boxes tagged with the job were
+  listed and none is left.
 - **The target takes no job for a while**, whoever asks: 15 seconds, 30, 1 minute, 2, then 5 after each refusal in a row,
   or as long as the provider says (`retryAfterSeconds`) when that is longer, 15 minutes at most. A job of its own that ends
   there has it asked at once, unless the provider said when. Then one job alone is given to it, the first in line, and the
