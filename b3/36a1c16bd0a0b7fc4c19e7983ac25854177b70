@@ -1,0 +1,25 @@
+site/content/docs/targets/github.mdx
+  s_4bc306d3b0ad37::t_3d48b922015d5f 151
+src/commands.ts
+  s_4bc306d3b0ad37::t_77004bbd4fb1ed 346
+src/github.ts
+  s_4bc306d3b0ad37::t_9915b7417d5f6b 158,285
+test/github.test.ts
+  s_4bc306d3b0ad37::t_13e3a80c31328b 299
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b336a1c16bd0a0b7fc4c19e7983ac25854177b70",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
