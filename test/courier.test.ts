@@ -77,6 +77,29 @@ describe("files to and from a box that has no way of its own", () => {
     for (const port of ports) expect(await fetch(`http://127.0.0.1:${port}/`).catch(() => "gone")).toBe("gone");
   });
 
+  it("go without a look for the box's name, which may take a minute where no one answers", async () => {
+    writeFileSync(join(from, "job.sh"), "x");
+    // The box's Python ends as soon as it asks for a name.
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const asks = "import socket, sys; socket.getfqdn = socket.gethostbyaddr = lambda *_: sys.exit('asked for a name')";
+    writeFileSync(join(bin, "python3"), `#!/bin/sh\n{ echo "${asks}"; cat; } | "${Bun.which("python3")}" "$@"\n`, {
+      mode: 0o755,
+    });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const { box, options } = here({
+      async run(script) {
+        const its = Bun.spawn(["sh", "-c", script], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+        return {
+          out: (await new Response(its.stdout).text()) + (await new Response(its.stderr).text()),
+          code: await its.exited,
+        };
+      },
+    });
+    await sendFiles(box, from, there, options);
+    expect(readdirSync(there)).toEqual(["job.sh"]);
+  });
+
   it("are given to no one else, and nothing else is given", async () => {
     writeFileSync(join(there, "log"), "said");
     writeFileSync(join(there, "secret"), "s");
