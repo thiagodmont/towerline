@@ -378,7 +378,11 @@ describe("Celesto's computers", () => {
     const states = () => [...its.computers.values()].map((c) => `${c.id} ${c.status}`);
     expect(states()).toEqual(["cmp_1 deleting", "cmp_2 running", "cmp_3 running", "cmp_4 deleting", "cmp_5 deleting"]);
     its.later();
-    await expect(tidy()).rejects.toThrow("job j2's");
+    // Every one that stays is said.
+    writeFileSync(join(its.folder, `towerline-${crypto.randomUUID()}.json`), "");
+    await expect(tidy()).rejects.toThrow(/^a computer may .* can't be read: .*; job j2's computer may /);
+    for (const name of readdirSync(its.folder))
+      if (statSync(join(its.folder, name)).size === 0) rmSync(join(its.folder, name));
     expect(
       its
         .left()
@@ -398,6 +402,20 @@ describe("Celesto's computers", () => {
     }
   });
 
+  it("are deleted at once, as one that is still being made keeps the others waiting for up to a minute", async () => {
+    let asks = 0;
+    const its = celesto({ "DELETE /computers/cmp_1": () => (++asks < 30 ? no(409, "creating") : no(204)) });
+    for (const job of ["j1", "j2", "j3"]) await its.boxes.create("a", job, "1m");
+    const before = its.whats().length;
+    await its.boxes.tidy?.(() => false);
+    const deleted = its
+      .whats()
+      .slice(before)
+      .filter((what) => what.startsWith("DELETE"));
+    expect(deleted.slice(0, 3).sort()).toEqual([1, 2, 3].map((n) => `DELETE /computers/cmp_${n}`));
+    expect(asks).toBe(30);
+  });
+
   it("made with another key are never taken for gone, nor asked for again", async () => {
     // The other account knows neither of them.
     const its = celesto();
@@ -408,8 +426,10 @@ describe("Celesto's computers", () => {
     its.as("another");
     const before = its.asked.length;
     const why = "it was made with another API key than the one used now: look for it in that key's account";
-    await expect(its.boxes.info(box)).rejects.toThrow(why);
-    await expect(its.boxes.run(box, "true")).rejects.toThrow(why);
+    // Its job is lost, and doesn't run on for ever; the computer isn't.
+    expect(await its.boxes.info(box)).toBeNull();
+    await expect(its.boxes.run(box, "true")).rejects.toBeInstanceOf(NoBox);
+    await expect(its.boxes.remove(box)).rejects.toThrow(why);
     await expect(its.boxes.tidy?.(() => false) as Promise<void>).rejects.toThrow(why);
     await expect(its.boxes.tagged("j2")).rejects.toThrow(why);
     expect(its.whats().slice(before)).not.toContain("POST /computers");
@@ -559,6 +579,21 @@ describe("the Celesto target", () => {
     // The agent stops: no one is left to follow it.
     await target.tidy(true);
     expect([...its.computers.values()].map((c) => c.status)).not.toContain("running");
+  });
+
+  it("makes none for a job that was starting as the agent stopped", async () => {
+    const its = celesto();
+    let bundled = () => {};
+    const bundle = () =>
+      new Promise<boolean>((resolve) => {
+        bundled = () => resolve(true);
+      });
+    const target = new CelestoTarget({ boxes: its.boxes, commits: { bundle }, version: "1", dir: CELESTO_DIR });
+    const starting = target.start(job);
+    await target.tidy(true);
+    bundled();
+    await expect(starting).rejects.toThrow("the agent is stopping");
+    expect(its.asked).toEqual([]);
   });
 
   it("is made for an agent, in Towerline's folder", () => {

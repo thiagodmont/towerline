@@ -209,7 +209,10 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
       .update(signIn()?.value ?? "")
       .digest("hex")
       .slice(0, 12);
-  /** One made with another key is another account's, perhaps: what this one's says of it, or of its key, says nothing. */
+  /**
+   * One made with another key is another account's, perhaps: that this one's doesn't know it says nothing. Its job is lost
+   * then, as with any computer that can't be found, but the computer isn't forgotten.
+   */
   const notOurs = (asked: Asked | undefined) => asked?.by !== undefined && asked.by !== by();
   const recorded = (box: string) => made.all().find((asked) => asked.box === box);
   const elsewhere = () =>
@@ -222,14 +225,12 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
   /** A computer's state, as Celesto says it; nothing when there is none. */
   const look = async (box: string): Promise<string | undefined> => {
     const answer = await api("GET", at(box));
-    if (answer.status === 404 && notOurs(recorded(box))) throw elsewhere();
     if (answer.status === 404) return undefined;
     if (answer.status !== 200) throw failure("say how its computer is", answer);
     return stateOf(answer);
   };
   const run = async (box: string, script: string) => {
     const answer = await api("POST", at(box, "/exec"), { body: { command: script, timeout: SCRIPT_S } });
-    if (answer.status === 404 && notOurs(recorded(box))) throw elsewhere();
     if (answer.status === 404) throw new NoBox(`no computer ${box}`);
     const { exit_code: code, stdout } = Object(answer.body) as { exit_code?: unknown; stdout?: unknown };
     if (answer.status !== 200 || typeof code !== "number") throw failure("run a script on its computer", answer);
@@ -343,19 +344,21 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
     },
     remove,
     async tidy(followed) {
-      let failed: Error | undefined;
+      const failed: string[] = [];
       const unread = (file: string, why: string) => {
-        failed ??= new Error(`a computer may still run on Celesto: \`${file}\`, which says it, can't be read: ${why}`);
+        failed.push(`a computer may still run on Celesto: \`${file}\`, which says it, can't be read: ${why}`);
       };
-      for (const asked of made.all(unread)) {
-        if (followed(asked.job)) continue;
-        await which(asked)
-          .then(remove)
-          .catch((error: Error) => {
-            failed ??= new Error(`job ${asked.job}'s computer may still run on Celesto: ${error.message}`);
-          });
-      }
-      if (failed !== undefined) throw failed;
+      const left = made.all(unread).filter((asked) => !followed(asked.job));
+      // At once: one that is still being made, and can't be deleted yet, keeps none of the others waiting.
+      const deleting = left.map(async (asked) => {
+        try {
+          await remove(await which(asked));
+        } catch (error) {
+          failed.push(`job ${asked.job}'s computer may still run on Celesto: ${(error as Error).message}`);
+        }
+      });
+      await Promise.all(deleting);
+      if (failed.length > 0) throw new Error(failed.sort().join("; "));
     },
   };
 }

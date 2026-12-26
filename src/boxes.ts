@@ -464,6 +464,8 @@ export class BoxTarget implements Target {
   /** The jobs started here whose end isn't kept yet; and those that start. */
   readonly #followed = new Set<string>();
   readonly #starting = new Set<string>();
+  /** The agent stops: no one would follow a box made from here on (`tidy`). */
+  #stopped = false;
   /** The jobs asked to stop, and when first: their files aren't brought, though their steps had ended by then. */
   readonly #canceled = new Map<string, number>();
   /** When the box of each job first said that it ended, while its log isn't here: that is tried again for a while. */
@@ -534,6 +536,7 @@ export class BoxTarget implements Target {
   }
 
   async tidy(all = false): Promise<void> {
+    this.#stopped ||= all;
     await this.#boxes.tidy?.((job) => !all && (this.#followed.has(job) || this.#starting.has(job)));
   }
 
@@ -576,6 +579,7 @@ export class BoxTarget implements Target {
       };
       for (const [name, text] of Object.entries(files)) writeFileSync(join(staged, name), text, { mode: 0o600 });
       let box: string;
+      if (this.#stopped) throw new Error("the agent is stopping");
       try {
         box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter);
       } catch (error) {

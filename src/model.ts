@@ -277,7 +277,7 @@ export interface Target {
   /**
    * Deletes what it made for jobs that no one follows (its agent crashed as it was made, its provider couldn't be asked):
    * only the agent that serves asks, as it starts, after each check, and as it stops: then for `all` jobs, as one that
-   * was starting has no one left to follow it.
+   * was starting has no one left to follow it, and it makes no more. Says every one that it couldn't delete.
    */
   tidy?(all?: boolean): Promise<void>;
   /**
