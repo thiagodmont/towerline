@@ -49,7 +49,7 @@ async function runJob(
   job: string,
   more: Partial<StepsSpec> = {},
   system = sys(),
-  installer?: Pick<Installer, "has" | "install">,
+  installer?: Pick<Installer, "has" | "adds" | "install">,
 ) {
   writeFileSync(join(dir, WORKFLOWS_DIR, "w.yml"), yaml);
   const found = readWorkflows(dir)[0]?.jobs.find((j) => j.id === job);
@@ -277,11 +277,24 @@ jobs:
     expect(readFileSync(join(dir, "version"), "utf8")).toBe("v24.2.0\n");
   });
 
+  it("look at a tool with the variables the next steps have: one may choose its version", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "go"), '#!/bin/sh\necho "go version go${GOTOOLCHAIN:-1.25.0}"\n', { mode: 0o755 });
+    const system = sys({ env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    const setup = (more = "") => `      - uses: actions/setup-go@v7\n        with: { go-version: "1.25" }\n${more}`;
+    const yaml = `on: push\njobs:\n  j:\n    runs-on: x\n    env: { GOTOOLCHAIN: 1.24.0 }\n    steps:\n${setup()}      - run: echo GOTOOLCHAIN=1.25.3 >> "$GITHUB_ENV"\n${setup("        env: { GOTOOLCHAIN: 1.20.0 }\n")}`;
+    const { err } = await runJob(yaml, "j", {}, system);
+    expect(err).toContain("step 1 of 3, actions/setup-go@v7: uses the installed go 1.24.0, not 1.25 as asked\n");
+    expect(err).toContain("step 3 of 3, actions/setup-go@v7: uses the installed go 1.25.3\n");
+  });
+
   /** An installer that puts a tool saying the version asked for in a folder of its own, or can't. */
   function fakeInstaller(fails?: (signal: AbortSignal) => Promise<never>) {
     const asked: [string, string | undefined, Record<string, string>][] = [];
-    const its: Pick<Installer, "has" | "install"> = {
+    const its: Pick<Installer, "has" | "adds" | "install"> = {
       has: (tool) => tool !== "acme",
+      adds: (_, inputs) => inputs.targets !== undefined,
       async install(tool, version, inputs, signal) {
         asked.push([tool, version, { ...inputs }]);
         if (fails !== undefined) return fails(signal);
@@ -333,6 +346,20 @@ jobs:
     expect(err).toMatch(/step 3 of 6, actions\/setup-node@v4: installed node 24\.0\.0, in \d+ s\n/);
     expect(err).toContain("step 4 of 6, dtolnay/rust-toolchain@1.90: installs cargo 1.90: there is none here\n");
     expect(err).toContain("step 5 of 6, actions/setup-node@v4: uses the installed node 24.0.0\n");
+    // What only looks like it can't be told, or has more to add, is installed.
+    writeFileSync(join(bin, "cargo"), "#!/bin/sh\necho cargo 1.90.0\n", { mode: 0o755 });
+    const more = `on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: actions/setup-node@v4\n        with: { node-version: lts/iron }\n      - uses: dtolnay/rust-toolchain@1.90\n      - uses: dtolnay/rust-toolchain@1.90\n        with: { targets: wasm32-unknown-unknown }\n`;
+    const other = fakeInstaller();
+    rmSync(join(dir, "cargo-1.90"), { recursive: true });
+    expect((await runJob(more.replace("lts/iron", "iron"), "j", {}, system, other.its)).code).toBe(0);
+    expect(other.asked.map(([tool, version]) => [tool, version])).toEqual([
+      ["node", "iron"],
+      ["cargo", "1.90"],
+    ]);
+    // Where nothing is installed, it is only said.
+    expect((await runJob(more, "j", {}, system)).err).toContain(
+      "uses the installed node 22.1.0 (lts/iron is asked for)\n",
+    );
     const home = join(dir, "cargo-1.90");
     expect(readFileSync(join(dir, "said"), "utf8")).toBe(`24.0.0 1.90.0.0 ${home} ${home} none\n`);
   });

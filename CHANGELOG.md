@@ -25,7 +25,7 @@ Each release's notes are its section here; the release workflow publishes them.
 - **A setup step finds a tool that an earlier step put in `GITHUB_PATH`**, as the steps after it do: it said that another
   version was used, or that there was none.
 - **A setup step says when the installed version isn't in the range asked for** (`>=18`), or isn't the channel (`nightly`).
-  It reads `.tool-versions`, `pyproject.toml` and `.ruby-version` as their actions do, `packageManager` with a checksum, and
+  It reads `.tool-versions`, `pyproject.toml`, `.ruby-version` and `.python-version` as their actions do, `packageManager` with a checksum, and
   the version that `dtolnay/rust-toolchain@1.90` has as its ref, on GitHub's machines too.
 - **Deleting the worktree you pushed from no longer fails the jobs still to run.** A background run made each job's checkout
   from the folder it was started in, so `git worktree remove` after a merge failed the rest of its set. It needs the

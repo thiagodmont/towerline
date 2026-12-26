@@ -47,6 +47,12 @@ const JAVA: Readonly<Record<string, string>> = {
   graalvm: "oracle-graalvm",
 };
 
+/** What Rust's actions add to a toolchain, by the inputs that name it, and rustup's command for it. */
+const RUST_PARTS = [
+  { inputs: ["targets", "target"], command: "target" },
+  { inputs: ["components"], command: "component" },
+];
+
 /** What a tool changes for the steps after it: the folders put first in their `PATH`, and their variables. */
 export interface Installed {
   paths: string[];
@@ -69,6 +75,8 @@ export class Installer {
   readonly #download: (url: string, signal: AbortSignal) => Promise<Uint8Array>;
   readonly #sleep: (ms: number) => Promise<void>;
   #mise: string | undefined;
+  /** What each tool it installed changes, by what was asked: the same asked again is there already. */
+  readonly #done = new Map<string, Installed>();
 
   constructor(
     dir: string,
@@ -93,10 +101,15 @@ export class Installer {
     return Object.hasOwn(NAMES, tool);
   }
 
+  /** Whether a step asks for more of `tool` than a version, which the one that is there may not have. */
+  adds(tool: string, inputs: Readonly<Record<string, string>>): boolean {
+    return tool === "cargo" && RUST_PARTS.some(({ inputs: names }) => names.some((name) => inputs[name]));
+  }
+
   /**
    * Installs the version of `tool` a step asks for (the newest, when it asks for none in particular), as its setup action
-   * would. `asked` may be several, one a line, as setup-python takes them: the last is the one `PATH` finds first. Throws
-   * why it can't.
+   * would. `asked` may be several: one a line, as setup-python takes them, the last the one `PATH` finds first; or, for
+   * Rust, between commas, the first the default. Throws why it can't.
    */
   async install(
     tool: string,
@@ -104,8 +117,14 @@ export class Installer {
     inputs: Readonly<Record<string, string>>,
     signal: AbortSignal,
   ): Promise<Installed> {
-    const versions = (asked ?? "").split("\n").map((line) => line.trim());
+    const key = JSON.stringify([tool, asked, inputs]);
+    const before = this.#done.get(key);
+    if (before !== undefined) return before;
+    const rust = tool === "cargo";
+    const versions = (asked ?? "").split(rust ? /[\s,]+/ : "\n").map((line) => line.trim());
     const wanted = versions.some(Boolean) ? versions.filter(Boolean) : [""];
+    // The last one is what the next steps find.
+    if (rust) wanted.reverse();
     const mise = await this.#installer(signal);
     const all: Installed = { paths: [], env: {} };
     for (const version of wanted) {
@@ -115,11 +134,19 @@ export class Installer {
       // The toolchain is made rustup's default, not the only one: a project's `rust-toolchain.toml` goes before it.
       const { RUSTUP_TOOLCHAIN: toolchain, ...rest } = env;
       if (toolchain !== undefined) {
-        await this.#run([join(paths[0] ?? "", "rustup"), "default", toolchain], signal, rest);
+        const rustup = (...args: string[]) => this.#run([join(paths[0] ?? "", "rustup"), ...args], signal, rest);
+        await rustup("default", toolchain);
+        for (const { inputs: names, command } of RUST_PARTS) {
+          const parts = names.flatMap((name) => (inputs[name] ?? "").split(/[\s,]+/).filter(Boolean));
+          const odd = parts.find((part) => !/^\w[\w.-]*$/.test(part));
+          if (odd !== undefined) throw new Error(`\`${odd}\` isn't a name rustup knows`);
+          if (parts.length > 0) await rustup(command, "add", "--toolchain", toolchain, ...parts);
+        }
       }
       all.paths.unshift(...paths);
       Object.assign(all.env, rest);
     }
+    this.#done.set(key, all);
     return all;
   }
 
@@ -132,33 +159,61 @@ export class Installer {
     signal: AbortSignal,
   ): Promise<string> {
     const wanted = wantedVersion(asked);
-    const given = (inputs.distribution ?? "").toLowerCase();
-    const vendor = tool === "java" && given !== "" ? `${JAVA[given] ?? given}-` : "";
+    const given = (inputs.distribution || "temurin").toLowerCase();
+    const vendor = tool === "java" ? `${JAVA[given] ?? given}-` : "";
+    const newest = (range?: string) => this.#newest(mise, tool, vendor, range, signal);
     let version: string;
-    if (wanted.kind === "any") version = asked.startsWith("lts") ? "lts" : "latest";
-    else if (wanted.kind !== "range") {
+    if (wanted.kind === "range") version = await newest(wanted.text);
+    else if (wanted.kind === "any") {
+      // mise's `latest` is a tool's, and no vendor's.
+      version = asked.startsWith("lts") ? "lts" : tool === "java" ? await newest() : "latest";
+    } else {
       version = wanted.text;
+      const older = tool === "node" ? /^lts\/-(\d+)$/.exec(version)?.[1] : undefined;
+      if (older !== undefined) {
+        // The lines of Node with long-term support are the even ones.
+        const { out } = await this.#run([mise, "--no-config", "latest", "node@lts"], signal);
+        version = String(Number(out.trim().split(".")[0]) - 2 * Number(older));
+      } else if (tool === "go" && version === "oldstable") {
+        const [major, minor] = (await newest()).split(".");
+        version = `${major}.${Number(minor) - 1}`;
+      }
       // Java 8 is `1.8` too; PyPy is `pypy-3.10` or `pypy3.10`.
       if (tool === "java") version = version.replace(/^1\.(?=\d)/, "");
       if (tool === "python3") version = version.replace(/^pypy-/, "pypy");
-    } else version = await this.#newest(mise, tool, wanted.text, signal);
+    }
     // Never one of mise's own ways to say where a tool is from (`path:…`, `ref:…`), nor an option.
     if (!/^\w[\w.+/-]*$/.test(vendor + version)) throw new Error(`\`${asked}\` isn't a version Towerline can install`);
     return vendor + version;
   }
 
-  /** The newest version in a range (`>=18`), as the setup actions choose: never one before its release. */
-  async #newest(mise: string, tool: string, range: string, signal: AbortSignal): Promise<string> {
+  /**
+   * The newest version of a tool, of those in a range (`>=18`) when one is asked for, as the setup actions choose: never
+   * one before its release. A vendor's are those with its name before them, without the build after (`21.0.5+11.0.LTS`).
+   */
+  async #newest(
+    mise: string,
+    tool: string,
+    vendor: string,
+    range: string | undefined,
+    signal: AbortSignal,
+  ): Promise<string> {
     const { out } = await this.#run([mise, "--no-config", "ls-remote", NAMES[tool] as string], signal);
     const found = out
       .split("\n")
       .map((line) => line.trim())
-      .filter((version) => /^\d+(\.\d+)*$/.test(version) && inRange(range, version))
+      .filter((line) => line.startsWith(vendor))
+      .map((line) => line.slice(vendor.length).replace(vendor === "" ? /$/ : /\+.*$/, ""))
+      .filter((version) => /^\d+(\.\d+)*$/.test(version) && (range === undefined || inRange(range, version)))
       .reduce<string | undefined>(
         (most, version) => (most === undefined || after(version, most) ? version : most),
         undefined,
       );
-    if (found === undefined) throw new Error(`no version of it is in the range \`${range}\``);
+    if (found === undefined) {
+      throw new Error(
+        range === undefined ? "none of its versions is known" : `no version of it is in the range \`${range}\``,
+      );
+    }
     return found;
   }
 

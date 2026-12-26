@@ -76,7 +76,19 @@ describe("a tool's version", () => {
     // A channel, or one build: said by its name.
     expect(versionMatches("nightly", "cargo 1.92.0-nightly (abc 2025-10-01)")).toBe(true);
     expect(versionMatches("nightly", "cargo 1.90.0 (abc 2025-10-01)")).toBe(false);
-    expect(versionMatches("1.4.0-rc.1", "1.4.0")).toBe(false);
+    // What a program never says of itself can't be told.
+    for (const word of [
+      "1.4.0-rc.1",
+      "lts/iron",
+      "lts/-1",
+      "oldstable",
+      "nightly-2026-12-01",
+      "stable, nightly",
+      "3.12\n3.13",
+    ]) {
+      expect([word, versionMatches(word, "1.4.0")]).toEqual([word, undefined]);
+    }
+    expect(versionMatches(">=3.9,<3.14", "3.13.1")).toBe(true);
     // Java 8 says 1.8.0; a 1.x asked for is still compared as written.
     expect(versionMatches("8", "1.8.0")).toBe(true);
     expect(versionMatches("11", "1.8.0")).toBe(false);
@@ -102,11 +114,14 @@ describe("a tool's version", () => {
     const both = { engines: { pnpm: ">=9" }, packageManager: "pnpm@11.2.0+sha512.abc" };
     writeFileSync(join(dir, "both", "package.json"), JSON.stringify(both));
     expect(versionFromFile(join(dir, "both", "package.json"), "pnpm")).toBe("11.2.0+sha512.abc");
-    writeFileSync(join(dir, ".tool-versions"), "ruby 3.4.1\nnodejs 24.1.0\npython 3.13\ngolang 1.25\n");
-    const listed = ["node", "python3", "go", "ruby", "java"].map((name) =>
+    writeFileSync(
+      join(dir, ".tool-versions"),
+      "ruby 3.4.1\nnodejs 24.1.0\npython 3.13\ngolang 1.25\njava temurin-21.0.5+11.0.LTS\n",
+    );
+    const listed = ["node", "python3", "go", "ruby", "java", "bun"].map((name) =>
       versionFromFile(join(dir, ".tool-versions"), name),
     );
-    expect(listed).toEqual(["24.1.0", "3.13", "1.25", "3.4.1", undefined]);
+    expect(listed).toEqual(["24.1.0", "3.13", "1.25", "3.4.1", "21.0.5+11.0.LTS", undefined]);
     writeFileSync(join(dir, "pyproject.toml"), '[project]\nname = "x"\nrequires-python = ">=3.11"\n');
     expect(versionFromFile(join(dir, "pyproject.toml"), "python3")).toBe(">=3.11");
     expect(versionFromFile(join(dir, "missing"), "node")).toBeUndefined();
@@ -123,8 +138,15 @@ describe("a tool's version", () => {
     expect(askedVersion(node, {}, dir)).toBeUndefined();
     expect(askedVersion(tool("pnpm/action-setup"), {}, dir)).toBe("11.2.0");
     expect(askedVersion(tool("ruby/setup-ruby"), {}, dir)).toBeUndefined();
+    writeFileSync(join(dir, ".tool-versions"), "ruby 3.3.0\n");
+    const ruby = (version?: string) =>
+      askedVersion(tool("ruby/setup-ruby"), version === undefined ? {} : { "ruby-version": version }, dir);
+    expect([ruby(), ruby("default"), ruby(".tool-versions"), ruby("3.2")]).toEqual(["3.3.0", "3.3.0", "3.3.0", "3.2"]);
     writeFileSync(join(dir, ".ruby-version"), "ruby-3.4.1\n");
-    expect(askedVersion(tool("ruby/setup-ruby"), {}, dir)).toBe("ruby-3.4.1");
+    expect([ruby(), ruby("default"), ruby(".ruby-version")]).toEqual(["ruby-3.4.1", "ruby-3.4.1", "ruby-3.4.1"]);
+    expect(askedVersion(tool("actions/setup-python"), {}, dir)).toBeUndefined();
+    writeFileSync(join(dir, ".python-version"), "3.12\n");
+    expect(askedVersion(tool("actions/setup-python"), {}, dir)).toBe("3.12");
   });
 
   it("is an action's own ref, when that says one", () => {

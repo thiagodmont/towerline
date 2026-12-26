@@ -1254,7 +1254,8 @@ user's own machines are theirs, and nothing is ever installed there.
   steps, from the list the run sends (`toolsOf`), as GitHub's dispatcher does: it can't know any of these.
 - **Only when the box's own isn't the version asked for** (`versionMatches`): its numbers, a range of them (`>=18`), or a
   channel (`nightly`). A word that names no version in particular (`lts/*`, `latest`, `stable`), or none at all, takes the
-  box's own when it has one. The tool is looked for in the `PATH` the next steps get, so one that an earlier step put in
+  box's own when it has one. What the box's program can't tell (it never says `lts/iron`, `oldstable`, or which targets a
+  Rust toolchain has) is installed to be sure, once. The tool is looked for in the `PATH` the next steps get, so one that an earlier step put in
   `GITHUB_PATH` counts, on every target.
 - **One installer, [mise](https://mise.jdx.dev)**, for the ten tools of the action table (node, pnpm, python, go, java, bun,
   deno, ruby, uv, rust). A program it doesn't know (a project's own `tool <program>`) is the box's own, or fails its step

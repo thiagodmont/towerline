@@ -102,7 +102,7 @@ Without a key, the agent uses your own `boat login`.
 
 ## Tools
 
-Since 0.30.0, a setup step (`actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv`, `dtolnay/rust-toolchain`) installs the version it asks for when the box doesn't have it, as on GitHub:
+Since 0.30.0, a setup step (`actions/setup-node`, `pnpm/action-setup`, `actions/setup-python`, `actions/setup-go`, `actions/setup-java`, `oven-sh/setup-bun`, `denoland/setup-deno`, `ruby/setup-ruby`, `astral-sh/setup-uv`, `dtolnay/rust-toolchain`, `actions-rust-lang/setup-rust-toolchain`) installs the version it asks for when the box doesn't have it, as on GitHub:
 
 ```text
 towerline: step 2 of 5, actions/setup-node@v7: installs node 24: 22.23.5 is here
@@ -111,7 +111,7 @@ towerline: step 2 of 5, actions/setup-node@v7: installed node 24.24.0, in 6 s
 
 - **`lts/*`, `latest`, `stable`, or no version at all** takes the box's own when it has one, and the newest otherwise.
 - **A version that can't be installed fails the step**, which says why. One with no build ready for Linux on x86-64 does too: nothing is built from its source.
-- **[mise](https://mise.jdx.dev) installs them**, at a version Towerline fixes and checks. Your project's own `mise.toml` or `.tool-versions` isn't read for it. [docs/PLAN.md › The tools of a box](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#the-tools-of-a-box-tow-72) says where each tool comes from and how it is checked.
+- **[mise](https://mise.jdx.dev) installs them**, at a version Towerline fixes and checks. Your project's own `mise.toml` isn't read, and its `.tool-versions` only for a step that names it (`node-version-file: .tool-versions`). [docs/PLAN.md › The tools of a box](https://github.com/thiagodmont/towerline/blob/main/docs/PLAN.md#the-tools-of-a-box-tow-72) says where each tool comes from and how it is checked.
 - **To keep the box's own**, leave the step out there: `on: { boat: { skip: [<the step's id or name>] } }` in [towerline.yml](/docs/reference/towerline-yml).
 
 Before 0.30.0, a setup step used what the box had, and its log said when that wasn't the version asked for.

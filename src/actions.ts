@@ -122,7 +122,8 @@ export function versionIn(said: string): string | undefined {
 
 /**
  * A version asked for, as each kind of it: its numbers (`20`, `3.4.1`), a range of them (`>=18`), `any` for a word that
- * names none in particular (`lts/*`, `latest`, `stable`), or another word: a channel (`nightly`), or one build (`1.4.0-rc.1`).
+ * names none in particular (`lts/*`, `latest`, `stable`), or other words: a channel (`nightly`), one build (`1.4.0-rc.1`),
+ * a line of versions by its name (`lts/iron`, `oldstable`), or several (`stable,nightly`).
  */
 export type Wanted = { kind: "numbers" | "range" | "word"; text: string } | { kind: "any" };
 
@@ -133,8 +134,10 @@ export function wantedVersion(asked: string): Wanted {
     .replace(/^(?:v|go|ruby-)(?=\d)/, "")
     .replace(/^(\d[\w.-]*)\+\S+$/, "$1")
     .replace(/^(\d+(?:\.\d+)*)(?:\.[xX*])+$/, "$1");
-  if (/^(?:|latest|current|node|stable|default|[xX*]|lts|lts\/(?:\*|-\d+))$/.test(text)) return { kind: "any" };
+  if (/^(?:|latest|current|node|stable|default|[xX*]|lts|lts\/\*)$/.test(text)) return { kind: "any" };
   if (/^\d+(?:\.\d+)*$/.test(text)) return { kind: "numbers", text };
+  // Several, one a line or between commas: a range may have a comma too (`>=3.9,<3.14`).
+  if (/[\n,]/.test(text) && !/[<>=~^]/.test(text)) return { kind: "word", text };
   return { kind: /[<>=~^|\s]|\.[xX*]/.test(text) ? "range" : "word", text };
 }
 
@@ -148,15 +151,19 @@ export function inRange(range: string, version: string): boolean {
   }
 }
 
+/** The channels a program names in its version when it is of one: `cargo 1.92.0-nightly`. */
+const CHANNEL = /^(?:nightly|beta|canary)$/;
+
 /**
  * Whether what a program says of its version is the one asked for (`wantedVersion`): its numbers start with those asked
- * (`20` is `20.11.0`), are in the range asked for, or it names the word. Java's `1.8.0` is `8`.
+ * (`20` is `20.11.0`), are in the range asked for, or it names the word. Java's `1.8.0` is `8`. Nothing when what it says
+ * can't tell: Node never says that it is `lts/iron`.
  */
-export function versionMatches(asked: string, said: string): boolean {
+export function versionMatches(asked: string, said: string): boolean | undefined {
   const wanted = wantedVersion(asked);
   if (wanted.kind === "any") return true;
   const installed = versionIn(said) ?? "";
-  if (wanted.kind === "word") return said.includes(wanted.text);
+  if (wanted.kind === "word") return said.includes(wanted.text) || (CHANNEL.test(wanted.text) ? false : undefined);
   if (wanted.kind === "range") return inRange(wanted.text, installed);
   const parts = wanted.text.split(".");
   // Java before 9 says `1.8.0_292` for 8: a `1.` asked for as a later major is left out.
@@ -180,6 +187,8 @@ const TOOL_VERSIONS: Readonly<Record<string, string>> = {
 export function versionFromFile(path: string, tool: string): string | undefined {
   if (!existsSync(path)) return undefined;
   const content = readFileSync(path, "utf8");
+  // Java's may have its vendor before it (`temurin-21.0.5+11`): setup-java takes the numbers alone.
+  const only = (said: string | undefined) => (tool === "java" ? /(?:^|[\s-])(\d\S*)/.exec(said ?? "")?.[1] : said);
   if (basename(path) === "package.json") {
     try {
       const pkg = JSON.parse(content) as {
@@ -199,13 +208,11 @@ export function versionFromFile(path: string, tool: string): string | undefined 
   const name = basename(path);
   if (name === "go.mod" || name === "go.work") return /^go\s+(\S+)/m.exec(content)?.[1];
   if (name === ".tool-versions") {
-    return new RegExp(`^${TOOL_VERSIONS[tool] ?? tool}\\s+(\\S+)`, "m").exec(content)?.[1];
+    return only(new RegExp(`^${TOOL_VERSIONS[tool] ?? tool}\\s+(\\S+)`, "m").exec(content)?.[1]);
   }
   if (name.endsWith(".toml")) return /^requires-python\s*=\s*["']([^"']+)["']/m.exec(content)?.[1];
-  return content
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line !== "" && !line.startsWith("#"));
+  const lines = content.split("\n").map((line) => line.trim());
+  return only(lines.find((line) => line !== "" && !line.startsWith("#")));
 }
 
 /** The version a tool step asks for: from its `with` inputs, a file they name, or the workspace's `package.json`. */
@@ -214,11 +221,16 @@ export function askedVersion(
   inputs: Record<string, string>,
   workspace: string,
 ) {
+  const its = (name: string) => versionFromFile(join(workspace, name), use.tool);
+  // setup-ruby takes a file's name as its version, and `default` for those it looks in by itself.
+  const ruby = use.tool === "ruby" ? inputs["ruby-version"] || "default" : undefined;
+  if (ruby === "default") return its(".ruby-version") ?? its(".tool-versions");
+  if (ruby === ".ruby-version" || ruby === ".tool-versions") return its(ruby);
   for (const key of use.version ?? []) if (inputs[key]) return inputs[key];
   const file = use.versionFile === undefined ? undefined : inputs[use.versionFile];
   if (file) return versionFromFile(join(workspace, file), use.tool);
-  // Read when no version is given: `packageManager` by pnpm/action-setup, `.ruby-version` by setup-ruby.
-  if (use.tool === "pnpm") return versionFromFile(join(workspace, "package.json"), "pnpm");
-  if (use.tool === "ruby") return versionFromFile(join(workspace, ".ruby-version"), "ruby");
+  // Read when no version is given: `packageManager` by pnpm/action-setup, `.python-version` by setup-python.
+  if (use.tool === "pnpm") return its("package.json");
+  if (use.tool === "python3") return its(".python-version");
   return undefined;
 }

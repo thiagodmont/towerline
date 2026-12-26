@@ -172,7 +172,7 @@ export async function runSteps(
   io: Io,
   sys: System,
   routing: JobRouting = jobRouting(NO_SETTINGS.routing, job.key),
-  installer?: Pick<Installer, "has" | "install">,
+  installer?: Pick<Installer, "has" | "adds" | "install">,
 ): Promise<Ended> {
   const say = (line: string) => io.err(`towerline: ${line}\n`);
   const workspace = sys.cwd;
@@ -326,7 +326,7 @@ export async function runSteps(
             workspace,
             say: tell,
             sys,
-            path: pathOf(paths, sys),
+            env: { ...sys.env, ...env, ...added, ...routing.env, PATH: pathOf(paths, sys) },
             packed,
             signal,
             installer,
@@ -603,12 +603,12 @@ interface Using {
   workspace: string;
   say: (line: string) => void;
   sys: System;
-  /** The `PATH` of the steps after it. */
-  path: string;
+  /** The environment of the steps after it, its `PATH` too: a variable may choose a tool's version (`GOTOOLCHAIN`). */
+  env: Record<string, string | undefined>;
   packed: () => Promise<Pack | string>;
   signal: AbortSignal;
   /** What installs a tool, on a machine made for this job: without it, only what is there is used. */
-  installer: Pick<Installer, "has" | "install"> | undefined;
+  installer: Pick<Installer, "has" | "adds" | "install"> | undefined;
   /** Hears what a tool it installed changes for the steps after it. */
   installed: (its: Installed) => void;
 }
@@ -621,7 +621,7 @@ async function useAction(
   uses: string,
   given: Record<string, string>,
   actions: Readonly<Record<string, ActionUse>>,
-  { workspace, say, sys, path, packed, signal, installer, installed }: Using,
+  { workspace, say, sys, env, packed, signal, installer, installed }: Using,
 ): Promise<number> {
   const why = unrunnableAction(uses);
   if (why !== undefined) throw new CantRun(why);
@@ -638,20 +638,21 @@ async function useAction(
   if (use.kind === "keep") {
     return upload(given, { cwd: workspace, home: sys.env.HOME || homedir() }, await packed(), say, signal);
   }
-  /** The one a `PATH` finds: what it says of its version, or nothing when there is none. */
-  const look = async (its: string) => {
-    const found = Bun.which(use.tool, its === "" ? {} : { PATH: its });
+  /** The one that a step with this environment finds: what it says of its version, or nothing when there is none. */
+  const look = async (its: Record<string, string | undefined>) => {
+    const found = Bun.which(use.tool, its.PATH ? { PATH: its.PATH } : {});
     if (found === null) return undefined;
-    const env = its === "" ? sys.env : { ...sys.env, PATH: its };
-    const { out, err } = await sys.exec([found, ...(use.versionArgs ?? ["--version"])], { env });
+    const { out, err } = await sys.exec([found, ...(use.versionArgs ?? ["--version"])], { env: its });
     return `${out}\n${err}`;
   };
   const inputs = withRef(use, uses, given);
   const asked = askedVersion(use, inputs, workspace);
-  const said = await look(path);
+  const said = await look(env);
   const version = said === undefined ? undefined : versionIn(said);
-  const right = said !== undefined && (asked === undefined || version === undefined || versionMatches(asked, said));
-  if (!right && installer?.has(use.tool)) {
+  // Whether it is the one asked for: nothing when it can't be told, which one that installs makes sure of.
+  const right =
+    said === undefined ? false : asked === undefined || version === undefined || versionMatches(asked, said);
+  if (installer?.has(use.tool) && (right !== true || installer.adds(use.tool, inputs))) {
     // Without the checksum that pnpm's may have.
     const which =
       (asked ?? "")
@@ -672,12 +673,16 @@ async function useAction(
       return 1;
     }
     installed(its);
-    const now = versionIn((await look([...its.paths, path].filter(Boolean).join(":"))) ?? "");
+    const PATH = [...its.paths, env.PATH].filter(Boolean).join(":");
+    const now = versionIn((await look({ ...env, ...its.env, PATH })) ?? "");
     say(`installed ${use.tool}${now === undefined ? "" : ` ${now}`}, in ${Math.round((Date.now() - began) / 1000)} s`);
     return 0;
   }
   if (said === undefined) throw new CantRun(`it sets up \`${use.tool}\`, which isn't installed here`);
-  if (!right) say(`uses the installed ${use.tool} ${version}, not ${asked} as asked`);
-  else say(`uses the installed ${use.tool}${version === undefined ? "" : ` ${version}`}`);
+  if (right === false) say(`uses the installed ${use.tool} ${version}, not ${asked} as asked`);
+  else {
+    const unsure = right === undefined ? ` (${asked?.replace(/\s*\n\s*/g, ", ")} is asked for)` : "";
+    say(`uses the installed ${use.tool}${version === undefined ? "" : ` ${version}`}${unsure}`);
+  }
   return 0;
 }

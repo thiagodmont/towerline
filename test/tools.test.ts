@@ -21,14 +21,21 @@ env | grep -E '^(MISE_|GITHUB_|GH_|KEPT)' | sort > "$MISE_DATA_DIR.env"
 pwd > "$MISE_DATA_DIR.cwd"
 name=\${!#}
 case "$1" in
-  ls-remote) printf '%s\\n' 18.20.1 20.9.0 20.19.4 22.3 24.0.0-rc.1 pypy3.10-7.3.19 27.0.0-alpha.1 9.1.0 ;;
+  latest) echo 26.15.1 ;;
+  ls-remote)
+    case "$name" in
+      go) printf '%s\\n' 1.25.9 1.26.6 1.27rc1 1.27.5 ;;
+      java) printf '%s\\n' 27.0.1 temurin-17.0.9+9 temurin-21.0.5+11.0.LTS temurin-27.0.0-ea corretto-17.0.17.10.1 temurin-jre-22.0.1+8 ;;
+      ruby) ;;
+      *) printf '%s\\n' 18.20.1 20.9.0 20.19.4 22.3 24.0.0-rc.1 pypy3.10-7.3.19 27.0.0-alpha.1 9.1.0 ;;
+    esac ;;
   install)
     [ "\${name#*@}" = 99 ] && { printf 'mise WARN  a warning\\nmise ERROR Failed to install %s: 404\\nmise ERROR Version: 1\\n' "$name" >&2; exit 1; }
     [ "\${name#*@}" = 98 ] && { echo "Killed" >&2; exit 137; }
     [ "\${name#*@}" = 97 ] && exit 3
     [ "\${name#*@}" = 96 ] && exec sleep 30
     mkdir -p "$MISE_DATA_DIR/$name"
-    printf '#!/bin/bash\\necho "$RUSTUP_HOME: $*" >> "$RUSTUP_HOME.asked"\\n' > "$MISE_DATA_DIR/$name/rustup"
+    printf '#!/bin/bash\\necho "$*" >> "$RUSTUP_HOME.asked"\\n' > "$MISE_DATA_DIR/$name/rustup"
     chmod +x "$MISE_DATA_DIR/$name/rustup" ;;
   env)
     more=
@@ -132,6 +139,9 @@ describe("the tools of a box", () => {
       ["node", "24.x", "node@24"],
       ["node", "lts/*", "node@lts"],
       ["node", "lts/iron", "node@lts/iron"],
+      // The lines of long-term support before the newest one, which is 26 here.
+      ["node", "lts/-1", "node@24"],
+      ["node", "lts/-2", "node@22"],
       ["node", "latest", "node@latest"],
       ["node", undefined, "node@latest"],
       // The newest in the range, never one before its release.
@@ -142,10 +152,15 @@ describe("the tools of a box", () => {
       ["python3", "3.13", "python@3.13"],
       ["python3", "pypy-3.10", "python@pypy3.10"],
       ["go", "stable", "go@latest"],
+      ["go", "oldstable", "go@1.26"],
       ["ruby", "ruby-3.4.1", "ruby@3.4.1"],
       ["cargo", "nightly", "rust@nightly"],
       ["cargo", "1.90", "rust@1.90"],
-      ["java", "1.8", "java@8"],
+      ["java", "1.8", "java@temurin-8"],
+      ["java", "21.0.5+11.0.LTS", "java@temurin-21.0.5"],
+      // A vendor's own versions, not OpenJDK's.
+      ["java", undefined, "java@temurin-21.0.5"],
+      ["java", ">=17 <20", "java@temurin-17.0.9"],
       ["uv", "0.9.x", "uv@0.9"],
     ];
     for (const [tool, version, name] of table) expect(await asked(tool, version)).toEqual([name]);
@@ -158,6 +173,7 @@ describe("the tools of a box", () => {
     ] as const) {
       expect(await asked("java", "21", { distribution })).toEqual([`java@${vendor}-21`]);
     }
+    expect(await asked("java", ">=17", { distribution: "corretto" })).toEqual(["java@corretto-17.0.17.10.1"]);
     // Several, one a line: the last is found first.
     expect(await asked("python3", "3.12\n\n3.13\n")).toEqual(["python@3.12", "python@3.13"]);
     const both = await its.install("python3", "3.12\n3.13", {}, never);
@@ -165,11 +181,40 @@ describe("the tools of a box", () => {
     expect(["node", "cargo", "acme", "toString"].map((tool) => its.has(tool))).toEqual([true, true, false, false]);
   });
 
-  it("make Rust's toolchain rustup's default, which a project's own goes before", async () => {
+  it("make Rust's toolchain rustup's default, which a project's own goes before, with what the step adds to it", async () => {
     const { its } = installer();
     const { env } = await its.install("cargo", "1.90", {}, never);
     expect(env).toEqual({ RUSTUP_HOME: `${data()}.rustup` });
-    expect(lines("rustup.asked")).toEqual([`${data()}.rustup: default 1.90.0`]);
+    expect(lines("rustup.asked")).toEqual(["default 1.90.0"]);
+    // Of several, the first is the default: made so last.
+    rmSync(`${data()}.asked`);
+    const inputs = { targets: "wasm32-unknown-unknown, x86_64-unknown-linux-musl", components: "rust-src clippy" };
+    await its.install("cargo", "1.90, nightly", inputs, never);
+    expect(lines("asked").filter((line) => line.startsWith("install"))).toEqual([
+      "install rust@nightly",
+      "install rust@1.90",
+    ]);
+    expect(lines("rustup.asked").slice(-3)).toEqual([
+      "default 1.90.0",
+      "target add --toolchain 1.90.0 wasm32-unknown-unknown x86_64-unknown-linux-musl",
+      "component add --toolchain 1.90.0 rust-src clippy",
+    ]);
+    await expect(its.install("cargo", "1.90", { targets: "--force" }, never)).rejects.toThrow("isn't a name rustup");
+    const adds = (tool: string, more: Record<string, string>) => its.adds(tool, more);
+    expect([adds("cargo", inputs), adds("cargo", { target: "x" }), adds("cargo", {}), adds("node", inputs)]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it("are installed once for the same thing asked again", async () => {
+    const { its } = installer();
+    const first = await its.install("node", "lts/iron", {}, never);
+    const said = lines("asked").length;
+    expect(await its.install("node", "lts/iron", {}, never)).toEqual(first);
+    expect(lines("asked")).toHaveLength(said);
   });
 
   it("say why one can't be installed", async () => {
@@ -179,6 +224,10 @@ describe("the tools of a box", () => {
     await fails("98").toThrow(/^Killed$/);
     await fails("97").toThrow(/mise-program` exited with 3$/);
     await fails(">=90").toThrow("no version of it is in the range `>=90`");
+    await expect(its.install("ruby", ">=3", {}, never)).rejects.toThrow("in the range");
+    await expect(its.install("java", undefined, { distribution: "none" }, never)).rejects.toThrow(
+      "none of its versions",
+    );
     // Never one of mise's own ways to say where a tool is from.
     for (const version of ["path:/tmp/x", "ref:main", "-v"]) await fails(version).toThrow("isn't a version");
     await expect(its.install("java", "21", { distribution: "ref:x" }, never)).rejects.toThrow("isn't a version");
