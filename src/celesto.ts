@@ -39,6 +39,15 @@ const ALONE_S = 15 * 60;
 /** It has no `poweroff`: the kernel is asked. Celesto says `error` of it then, and it runs no more. */
 const POWER_OFF = "echo o > /proc/sysrq-trigger";
 
+/**
+ * What every Linux has and its computers don't: without them `cat <(…)` fails, and `> /dev/stdout` makes a file of that
+ * name, which swallows what is written.
+ */
+const DEVICES = `for its in fd: stdin:/0 stdout:/1 stderr:/2; do
+  at="/dev/\${its%%:*}"
+  [ -e "$at" ] || [ -L "$at" ] || ln -s "/proc/self/fd\${its#*:}" "$at"
+done`;
+
 const guard = (dir: string) => `began=$(date +%s)
 while sleep 60; do
   seen=$(cat ${dir}/seen 2>/dev/null || echo 0)
@@ -212,8 +221,8 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
     if (answer.status !== 200 || typeof code !== "number") throw failure("run a script on its computer", answer);
     return { code, out: typeof stdout === "string" ? stdout : "" };
   };
-  const start = async (box: string, command: string) => {
-    const { code } = await run(box, `setsid nohup ${command} >/dev/null 2>&1 </dev/null &`);
+  const start = async (box: string, command: string, before = "") => {
+    const { code } = await run(box, `${before}setsid nohup ${command} >/dev/null 2>&1 </dev/null &`);
     if (code !== 0) throw new Error(`Celesto couldn't start a command on its computer: exit ${code}`);
   };
   /** Has one deleted, which takes it some seconds. It is forgotten once Celesto says that it is: asked again by `tidy`. */
@@ -285,7 +294,7 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
         if (state === undefined || STATES[state] !== "starting") throw new Error(`Celesto's computer is \`${state}\``);
         if (now() >= end) throw new Error("Celesto's computer took over 3 minutes to start");
       }
-      await start(box, `sh -c '${guard(dir)}'`);
+      await start(box, `sh -c '${guard(dir)}'`, `${DEVICES}\n`);
       return box;
     },
     async tagged(job) {
@@ -306,7 +315,7 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
       await sendFiles(courier(box), folder, into, more);
     },
     run,
-    start,
+    start: (box, command) => start(box, command),
     async pull(box, file, to, signal = new AbortController().signal) {
       try {
         return await bringFile(courier(box), file, to, signal, more);

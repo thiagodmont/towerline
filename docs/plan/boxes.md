@@ -129,6 +129,8 @@ Celesto has less than the two others: no word of ours with a computer, no greate
   setting; there is none yet.
 - **As many at once as the account may run**: `running_limit` of `/billing/usage-overview`, which its docs don't have, so
   10 when it doesn't say. 10 in the trial, which keeps no more, stopped ones too.
+- **Its computers lack `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr`**: `cat <(…)` failed there, and what was
+  written to `/dev/stdout` was lost. The agent makes the four links as a computer is made, before anything runs there.
 - **Its shell is `dash`**: the scripts that the agent has a provider run are written for any `sh`.
 
 Drilled on real computers on 2026-12-26: the agent killed before Celesto answered, and just after; a cancel while the

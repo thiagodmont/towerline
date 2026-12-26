@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NoBox } from "../src/boxes.ts";
@@ -213,7 +222,15 @@ describe("Celesto's computers", () => {
     expect(exec.what).toBe("POST /computers/cmp_1/exec");
     const { command, timeout } = exec.body as { command: string; timeout: number };
     expect(timeout).toBe(60);
-    expect(command).toStartWith("setsid nohup sh -c '");
+    expect(command).toContain("\nsetsid nohup sh -c '");
+    // It gives them the devices that they lack, once.
+    const dev = mkdtempSync(join(dir, "dev-"));
+    writeFileSync(join(dev, "stdin"), "");
+    const devices = command.slice(0, command.indexOf("setsid")).replaceAll("/dev/", `${dev}/`);
+    for (const _ of [1, 2]) expect(Bun.spawnSync(["sh", "-c", devices]).exitCode).toBe(0);
+    const links = ["fd", "stdout", "stderr"].map((name) => readlinkSync(join(dev, name)));
+    expect(links).toEqual(["/proc/self/fd", "/proc/self/fd/1", "/proc/self/fd/2"]);
+    expect(readFileSync(join(dev, "stdin"), "utf8")).toBe("");
     expect(command).toContain(`cat ${CELESTO_DIR}/seen`);
     expect(command).toContain("echo o > /proc/sysrq-trigger");
     // What is written is its user's alone to read.
