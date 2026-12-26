@@ -1,0 +1,135 @@
+# What the cloud targets share
+
+Part of [the plan](../PLAN.md). Read it before you change what every target shares, a start that is refused, or the providers' keys.
+
+## Cloud targets
+
+A cloud target runs the job itself: the agent (or, for jobs started elsewhere, a small service) starts it on the
+provider, follows it, keeps its log, and reports the result as a check on the pull request's commit. The job, its
+states and the queue are the same as for local jobs, so `towerline ls` and the menu bar show both.
+
+A GitHub Actions job runs **on its own** (decided 2026-12-13): Towerline reads the workflow file itself and runs its
+`run:` steps on whichever target the queue gives it (never JavaScript or Docker actions, unlike `act`). Towerline
+doesn't depend on GitHub Actions being available: GitHub is one provider among others, a job still runs when GitHub's
+minutes are spent, and the pre-push run uses the same file. Being a runner for GitHub (`runs-on:`), where GitHub
+orchestrates and Towerline only provides the machine, was set aside for that reason.
+
+The workflow is the job's recipe, wherever it runs (› Workflow jobs).
+
+The cloud targets Towerline has are one table, by name (`src/targets.ts`): the agent makes those
+`TOWERLINE_TARGETS` names from it, and `towerline jobs` reads their systems there, so a new provider is one more row
+(and its class). Only `github` is named elsewhere: it is the default, and pull requests run on its machines.
+
+How the agent runs a job on such a target (any one, behind the `Target` interface; tested with a fake one):
+
+- **Its run sends the recipe**: with a workflow job whose targets aren't only `local`, `towerline run` sends `steps`:
+  what `towerline steps` runs there (the job, its matrix entry, its contexts, without this machine's folder, user or
+  result path), its `runs-on` as labels, and the tools its steps set up by name (`toolsOf`: the action table's tool,
+  `{ version }` or `{ file }` as far as its inputs read before it runs: `{"node": {"version": "24"}, "pnpm": {}}`),
+  which GitHub's dispatcher installs first, with GitHub's actions (a box's steps install theirs themselves: › The tools
+  of a box). A target that says it passed
+  without how its steps ended (`{ result, outputs }`) fails it: its outputs are unknown.
+- **How it ended is one line**, the last of its log that reads: `towerline-result: ` and a JSON object, `v` (its
+  contract's version, 1) first, then the steps' `exitCode` (null when they never ran) and their `result` and
+  `outputs` when they did (`resultIn`, for every target).
+- **The agent starts it, and no pass waits for that**: the job is `running` (holding its room and locks) while the
+  provider is asked; this machine's jobs start meanwhile. Its run is then told where it runs (`started`, `remote`).
+  A start that fails fails the job, saying why; it is never asked again (it may have started there), but for one that
+  its target refused (› A start that is refused). A target has a
+  minute to say how a job is doing; one that doesn't is asked again later.
+- **The agent follows it**: it asks the target how its jobs are doing every 10 seconds while there are some, and
+  when one ended keeps its log (`towerline logs`), then its end, and tells its run, which shows the log and hands its
+  outputs on to the jobs that need it. A target that can't answer is said once, and asked again.
+- **Canceling it stops it there** (`towerline cancel`, `--replace`), and it ends `canceled` once the target says it
+  stopped. **A run that leaves** (Ctrl-C) does the same: the job holds its room and locks until the target says so.
+- **An agent that stops** while such jobs run stops them there and ends them `lost`: no run is left to hear how they
+  end. Stopped (SIGTERM), it does so as it goes, asking again for up to 10 seconds; after a crash, when it starts
+  again. One it couldn't stop is said, and ends at its target's own limit (a run's timeout, a box's delete time). A
+  target that holds something for a job (a box) lets go of it then (`abandon`), since no one asks after the job again.
+- **Each matrix entry goes where its system is run**: a target says the systems it runs (`systems` in `GET
+  /v1/agent`'s targets: `linux`, `macos`; none said, any), and an entry goes to those of its job's targets that run
+  the system its `runs-on` names (labels that name none: any). This machine takes the entries it always did (those for
+  its system when `runs-on` changes with the matrix, else all, `runs-on` a notice). An entry none of its targets runs
+  fails, saying so: never passed for not running.
+
+## A start that is refused (TOW-70)
+
+A provider with no room, or with too many starts behind it, failed the job, though nothing had run and another of its
+targets had room: with `targets: [instabox, boat]`, a box made by hand on the Instabox account was enough.
+
+- **A target may say that a start surely made nothing** (`StartRefused`). Only then does the job go back in the queue, at
+  its old place: its next target with room takes it, or it waits. Any other failure ends the job as before, an answer that
+  was lost first of all: it may have started there, and would run twice.
+- **By what the provider says, never by an exit code.** `instabox create` exits 75 for `no_capacity`, and for a server
+  that failed halfway too. The codes that count:
+
+  | Provider | Ends by itself                                                                                        | Doesn't                                                                      |
+  | -------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+  | Instabox | `no_capacity`, `rate_limited`, `concurrency_limit`, `quota_exceeded` (a plan's boxes, all there)      | `credit_exhausted`, `spend_limit_reached`, `no_capacity` not `retryable`     |
+  | Boat     | `rate_limited`, `limit_reached`, `member_limit_reached`, `IP_RATE_LIMIT_EXCEEDED`, `no_ready_machine` | `billing_required`, `trial_compute_limit_reached`, `team_member_cap_reached` |
+
+  They are the providers' documented ones: neither account was filled to see them. Boat's `service_unavailable` ("your box
+  could not start") doesn't say that there is no box, so it fails the job. And a refusal counts only once the boxes tagged
+  with the job were listed and none is left.
+- **The target takes no job for a while**, whoever asks: 15 seconds, 30, 1 minute, 2, then 5 after each refusal in a row,
+  or as long as the provider says (`retryAfterSeconds`) when that is longer, 15 minutes at most. A job of its own that ends
+  there has it asked at once, unless the provider said when. Then one job alone is given to it, the first in line, and the
+  others once that one is taken: ten jobs that wait are one start a try, not ten. While that one waits for its own push,
+  which can take minutes, the next in line is asked for in its place. Its push come while the target takes none, it
+  goes back in the queue too, and waits with the others. The time is counted on a clock that no one sets.
+- **Refusals are in a row while the target is asked again as soon as it may be.** With no job to ask for it for a minute
+  past that, the next refusal is a first one: what it would have said meanwhile isn't known. Those of one push, asked for
+  as it arrived, are one refusal.
+- **A job gives up after 2 hours** when each of the targets that could take it refuses, counted from the target's first
+  refusal in a row (the time the machine sleeps left out), or from when the job came if that is later. So those behind it in line don't each wait 2 hours in turn.
+  When nothing says that it ends by itself (no credit), or the provider says to come back in over 2 hours, a job that has
+  no other target fails at once, and the target is tried again with a job that comes 15 minutes later. It fails as a start
+  that failed does, saying what each target said.
+- **It is said where one looks**: the run says once what it waits for (`full` in its `waiting` event), `towerline ls`,
+  `towerline status` and `towerline agent status` why and when it is asked again (`targets[].full` in `--json`). The
+  dashboard and the menu bar don't show it yet.
+- **A commit's status doesn't go back and forth.** One that its target is still asked to start is `waiting`, as it was:
+  `running` is posted once it runs there.
+- **A job that a newer run replaces (`--replace`) is canceled when its start is refused**, not put back: both would run.
+- **Nothing is kept of it**: a job that waits doesn't outlive its agent, so neither does what its targets said.
+
+Not chosen: to leave the target out for that job alone (each job behind it would find out by itself), and to do the same
+for a machine of the user's that was given a job and never said it has it (› A job there): it may run it.
+
+## Providers' keys, and what a machine says of its targets (TOW-40)
+
+A machine with no browser (a server, a CI runner) can't sign a provider's CLI in: it has an API key instead.
+
+| Target     | Its key, by default        | Else             | Make one                                                                               |
+| ---------- | -------------------------- | ---------------- | -------------------------------------------------------------------------------------- |
+| `github`   | `GH_TOKEN`, `GITHUB_TOKEN` | `gh auth login`  | › GitHub's machines says what it needs                                                 |
+| `instabox` | `CI_INSTABOX_KEY`          | `instabox login` | Instabox's dashboard › API keys                                                        |
+| `boat`     | `CI_BOAT_KEY`              | `boat login`     | `boat api-key create NAME` (sandboxes: make, run, files, extend, delete, list, limits) |
+
+- **A key that is set comes first**; with none, the CLI's own sign-in is used, as on one's own computer. A blank one
+  isn't set. `config.json` names another variable: `{"keys": {"boat": "MY_BOAT_KEY"}}`. Its value is a variable's
+  name (capitals, digits and `_`), never the key itself, which a config file would keep in the open: one that looks
+  like a key is refused, without repeating it.
+- **The key is the agent's**: it reads it as it starts. An agent under a service manager of the user's own has the
+  variables that one gives it. One the CLI starts on demand is given only a short list of
+  its caller's variables (not the secrets a hook was given), and the keys' variables by name; one its service starts has
+  none, so a Mac signs the CLIs in instead, and on Linux the user may give the service a file of them. A key set in a shell after the agent started reaches it with `towerline
+  agent restart`; the CLI says so when it sees a key the agent lacks.
+- **Instabox's** goes to its CLI in its own variable (`INSTABOX_API_KEY`). **Boat's** goes over stdin to `boat login
+  --key-stdin` (boat reads none from the environment), run in a home of the agent process's own (`boat/<pid>` in
+  Towerline's folder, the user's alone), so the user's own sign-in, the agent's, and that of an agent starting beside
+  it (which leaves, finding it) never mix. The agent that serves deletes every other one (of agents gone, of a key no
+  longer given, of `boat` no longer turned on); its own goes when it stops.
+- **A key is never anyone else's**: no job is given one (a job's environment loses every key's variable, the
+  defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name.
+
+What a user is told, so that a target that can't run jobs is never a surprise:
+
+- **`towerline agent status`** lists each cloud target: `ready`, with its key or its CLI's own sign-in and how many it
+  runs at once, or `can't run jobs now` and why, with what to do. Then those this machine didn't turn on.
+- **A run** whose job lists a target that can't run jobs now, while another takes it, says a warning once (`` `boat`
+  is passed over: … ``), and so does `towerline jobs` beside the job. A job only that target can take is refused,
+  saying why.
+- **Why**, in the same words everywhere: its CLI isn't installed (and where to get it); it isn't signed in (the
+  variable to set, or the command to run); the provider refused the key in its variable (mistyped, revoked or
+  expired); or what the CLI said when it couldn't be asked.
