@@ -1,0 +1,31 @@
+.towerline/towerline.yml
+  s_4bc306d3b0ad37::t_fd41e11713a078 21-22,33,36
+AGENTS.md
+  s_4bc306d3b0ad37::t_2241f1273c0186 19-20,22
+CONTRIBUTING.md
+  s_4bc306d3b0ad37::t_29a3bfa26c83d2 25,42-43,65-66
+docs/PLAN.md
+  s_4bc306d3b0ad37::t_58f2a1d778b23e 1803-1809
+package.json
+  s_4bc306d3b0ad37::t_64160b337360ac 21
+test/browser/dashboard.ts
+  s_4bc306d3b0ad37::t_eb5bc8ac43d706 1-377
+test/browser/page.ts
+  s_4bc306d3b0ad37::t_10994c3dbe970c 1-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4056a7a3786f602ef4d74bacd0fd189e3990a28f",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
