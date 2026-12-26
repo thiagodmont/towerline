@@ -206,15 +206,22 @@ while :; do sleep 0.05; done`);
     const { proc, wrote, lines, agent } = start('echo "$0" >> "$LOG"; sleep 0.2; exit 1');
     await wrote(1);
     rmSync(agent);
-    await Bun.sleep(1500);
+    let said = "";
+    const reading = proc.stderr.pipeTo(
+      new WritableStream({ write: (chunk) => void (said += new TextDecoder().decode(chunk)) }),
+    );
+    // It looks for it again and again meanwhile.
+    const gone = `towerline launcher: ${agent}: No such file or directory`;
+    await until(() => said.includes(gone));
     expect(proc.exitCode).toBeNull();
     writeFileSync(agent, '#!/bin/sh\necho back >> "$LOG"\nexit 1\n', { mode: 0o755 });
     await until(() => lines().includes("back"));
     expect(lines()).toContain("back");
     rmSync(agent);
-    await Bun.sleep(300);
+    said = "";
+    await until(() => said.includes(gone));
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(0);
-    expect(await new Response(proc.stderr).text()).toContain(`towerline launcher: ${agent}: No such file or directory`);
+    await reading;
   });
 });
