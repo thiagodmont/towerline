@@ -1,0 +1,93 @@
+package.json
+  s_d3901b6d5c4af3::t_7cd6f623bc7b6a 19
+src/client.ts
+  s_d3901b6d5c4af3::t_17f40e77a78672 84,86-87,89-90,237-240,244,248,251-252,257-258,263,266,275,279-280
+src/run.ts
+  s_d3901b6d5c4af3::t_57a47b0ec572d5 839
+test/agent.test.ts
+  s_d3901b6d5c4af3::t_53fe91e5fd10c4 27,405-417,637,753,784,789,816,820,837,942,945,948,965,967,1010,1013,1041,1045
+test/boxfiles.test.ts
+  s_d3901b6d5c4af3::t_3e290606a03518 17,94
+test/byname.test.ts
+  s_d3901b6d5c4af3::t_c1d66f8190001f 21,225-226,297,338,363,586
+test/cli.test.ts
+  s_d3901b6d5c4af3::t_3a505a1ee6eb44 14,107,120,226,245,268,273,322,332
+test/client.test.ts
+  s_d3901b6d5c4af3::t_cf6985a9c2dcf5 19,47,136-160,205-212,214-224,234-240,242-246,249-257,292,326
+test/codehost.test.ts
+  s_d3901b6d5c4af3::t_c8eab68c83c687 2,201,204-205,211,221,223
+test/coming.test.ts
+  s_d3901b6d5c4af3::t_00d8e3000e15ec 9,70-71,78,80,82,84,89,91,101,108,110,127
+test/commands.test.ts
+  s_d3901b6d5c4af3::t_e4f9dd501de057 465,472,477
+test/configure.test.ts
+  s_d3901b6d5c4af3::t_2fa8dfe5537a2b 13,201,216
+test/contained.test.ts
+  s_d3901b6d5c4af3::t_15429042a756ed 15,195,197,242
+test/container.test.ts
+  s_d3901b6d5c4af3::t_d461c99b3cf9f9 35
+test/findagain.test.ts
+  s_d3901b6d5c4af3::t_afb6db225ee250 4,48-49,101,130
+test/folders.test.ts
+  s_d3901b6d5c4af3::t_6714d1166c962c 8,65-66,92,153,162,164,166,168
+test/github.test.ts
+  s_d3901b6d5c4af3::t_ba9b278b2ed441 21,433,475
+test/instabox.test.ts
+  s_d3901b6d5c4af3::t_de08d227022dcc 2-11,26,970-978,1009-1010,1053-1058,1063,1090,1092-1094,1096-1098,1101,1107-1113,1116
+test/jobs.test.ts
+  s_d3901b6d5c4af3::t_f141a4d7975cd0 18,380,852,956,973,996,1069,1124-1125,1154-1157,1479,1505,1523,1601,1628,1639,1646,1661,1695,1703,1752,1799,1954
+test/launchd.test.ts
+  s_d3901b6d5c4af3::t_a09a16d38b7064 24,210,288,324,356,431-432,491,499
+test/launcher.test.ts
+  s_d3901b6d5c4af3::t_937c8db44d4630 18,136-137,140,169,174,177,183,186,189,199-200,206-207,212,219
+test/machine.test.ts
+  s_d3901b6d5c4af3::t_4b8652f31eea41 43,808-812,869,901,953,973,1116,1134,1138-1139,1154-1156,1162,1164,1180,1186,1204,1228,1250,1260,1282,1372,1390,1411
+test/menu.test.ts
+  s_d3901b6d5c4af3::t_deca4a44dbd047 9,281
+test/network.test.ts
+  s_d3901b6d5c4af3::t_4811f2cfcb1469 37,649-651,657,660-661,1051,1054,1057-1059
+test/pipe.test.ts
+  s_d3901b6d5c4af3::t_7a092ed3bc1559 2,50-55,62
+test/pushes.test.ts
+  s_d3901b6d5c4af3::t_a0f49f00f8ea2b 13,297,385,409,435,452
+test/queue.test.ts
+  s_d3901b6d5c4af3::t_66a98d3cb0bcdb 22,129,423,744,746,766
+test/release.test.ts
+  s_d3901b6d5c4af3::t_cc782b1f7eec92 83
+test/remote.test.ts
+  s_d3901b6d5c4af3::t_bec15910709134 11,246
+test/report.test.ts
+  s_d3901b6d5c4af3::t_13edac4f6ed43c 6,237,266,376
+test/run.test.ts
+  s_d3901b6d5c4af3::t_197ca94ad6c0cd 38,705-723,725-756,769-789,843-853,942,953,957,1109,1397-1439
+test/steps.test.ts
+  s_d3901b6d5c4af3::t_4e1a3948c5e33d 9,297
+test/system.test.ts
+  s_d3901b6d5c4af3::t_53e1f6d146dfd4 18,176-179,185
+test/systemd.test.ts
+  s_d3901b6d5c4af3::t_589340546f6acc 22,239
+test/tailnames.test.ts
+  s_d3901b6d5c4af3::t_923db69b760e70 52
+test/until.ts
+  s_d3901b6d5c4af3::t_762191739ae922 1-25
+test/usage.test.ts
+  s_d3901b6d5c4af3::t_3643a28387bec8 18,83,235,309
+test/watch.test.ts
+  s_d3901b6d5c4af3::t_d9834aabe448f2 25,597,627,631,640,651
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9d034f04a3deb1ebbbc05b1ca9b0c7e0c293467a",
+  "prompts": {},
+  "sessions": {
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
