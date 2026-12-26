@@ -54,6 +54,11 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on the cloud targets
   (each gives a job a fresh machine, thrown away after it) and refused by default here and on the user's other machines. `targets` and `weight` say where
   a job is queued, before its target is known: they stay at the top level. `locks` may go under `on:` too (› Locks).
+- **A job goes to those of its targets that can run it** (TOW-93). What keeps a workflow's job from running (a secret, an
+  action Towerline doesn't know, services) is read with its settings for each of its targets, since `on:` may leave the
+  step out on some only. A target that can't run it is passed over, and the run says why; with none that can, the run
+  is refused before anything is queued. In the slot of the job that started its run a job runs here, so only this
+  machine's reasons count.
 - **One-command jobs**: a name that is no workflow's job, with `run:`, is a job of its own (`sh -c` the command, in
   the repository's root, with its `env` and `TOWERLINE=1`): a check that has no workflow job. Named
   `<group>/<name>` as workflow jobs are, it can't take a workflow job's name.

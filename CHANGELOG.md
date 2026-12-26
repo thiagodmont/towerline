@@ -81,6 +81,10 @@ Each release's notes are its section here; the release workflow publishes them.
   in the queue. It waits for the command now, as at any other time.
 - **A run no longer fails because the agent takes more than 5 seconds to start.** An agent just started has 15 seconds to
   answer now, which a very busy machine may need. Ctrl-C ends that wait at once.
+- **A job goes to those of its targets that can run it.** A step that needs a secret or an action Towerline doesn't know can
+  be left out on one target (`on: { github: { skip: [sign] } }`), but only the settings for this machine were looked at: such
+  a job was refused though GitHub's machines would have run it, and one whose step was left out here only went there and
+  failed. A target that can't run a job is passed over now, and the run and `towerline jobs` say why.
 
 ## 0.29.0
 
