@@ -374,7 +374,15 @@ describe("towerline wait", () => {
     const none = await waiting({ firstMs: 20 }, "--json").done;
     expect(none.code).toBe(3);
     const why = `no job of ${sha.slice(0, 12)} came within 0 s: is it pushed, and does a hook or \`watch:\` run its jobs?`;
-    expect(JSON.parse(none.out)).toEqual({ schema: 1, commit: sha, result: "unknown", why, jobs: [], neverRan: [] });
+    expect(JSON.parse(none.out)).toEqual({
+      schema: 1,
+      commit: sha,
+      result: "unknown",
+      why,
+      jobs: [],
+      neverRan: [],
+      router: null,
+    });
     expect(none.err).toContain(`towerline wait: ${why}\n`);
     const background = queued(sha, "--job", "ci/a");
     await until(() => target.started.length === 1);

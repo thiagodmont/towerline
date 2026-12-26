@@ -1,6 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import type { Job } from "../src/model.ts";
-import { asJob, type PushedJob, PushedJobs, readPushed, readPushedList, withoutPaths } from "../src/pushed.ts";
+import {
+  asJob,
+  type PushedJob,
+  PushedJobs,
+  readPushed,
+  readPushedCommit,
+  readPushedList,
+  withoutPaths,
+} from "../src/pushed.ts";
 import type { Queue } from "../src/queue.ts";
 import { Store } from "../src/store.ts";
 
@@ -81,6 +89,21 @@ describe("what a router says of the jobs pushed to it", () => {
     for (const wrong of [null, { ...push, commit: "main" }, { ...push, at: null }, { ...push, branch: 1 }]) {
       expect(readPushedList({ waiting: [wrong], jobs: [], toCome: [] })).toBeUndefined();
     }
+    const run = { id: "r1", project: "web", planned: ["a"], left: [], allowed: ["j1"], beganAt: 1, going: true };
+    const commit = { jobs: [job], runs: [run], fetching: false };
+    expect(readPushedCommit({ ...commit, runs: [{ ...run, results: {} }], router: "x" })).toEqual(commit);
+    for (const wrong of [
+      undefined,
+      { ...commit, jobs: undefined },
+      { ...commit, jobs: [{ ...job, id: "" }] },
+      { ...commit, fetching: 1 },
+      { ...commit, runs: [null] },
+      { ...commit, runs: [{ ...run, left: [1] }] },
+      { ...commit, runs: [{ ...run, planned: "a" }] },
+      { ...commit, runs: [{ ...run, going: null }] },
+    ]) {
+      expect(readPushedCommit(wrong)).toBeUndefined();
+    }
     const next = { project: "web", name: "ci/two", commit: null, after: [] };
     for (const wrong of [null, { ...next, commit: "x" }, { ...next, after: null }, { ...next, after: [1] }]) {
       expect(readPushedList({ waiting: [], jobs: [], toCome: [wrong] })).toBeUndefined();
@@ -147,6 +170,7 @@ describe("the jobs a machine pushed", () => {
     const jobs = new PushedJobs({
       queue: { get } as unknown as Queue,
       ...{ logs: "/nowhere", runs: () => [], waiting: () => [], usual: () => ({}) },
+      commit: () => ({ jobs: [], runs: [] }),
     });
     const who = { by: "m1", may: () => true };
     expect(jobs.find(who, first.id)).toMatchObject({ id: first.id, replacedBy: mine.id });

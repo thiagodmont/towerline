@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { PullRequest } from "./codehost.ts";
-import type { Given, RunKept } from "./coming.ts";
+import type { Given, RunBegan, RunKept } from "./coming.ts";
 import {
   type Again,
   type EndState,
@@ -142,6 +142,9 @@ const MIGRATIONS: readonly string[] = [
   `alter table jobs add column why text;`,
   // The machine that pushed it here, by the id its router has for it.
   `alter table jobs add column pushed_by text;`,
+  // Whose a run is, the same way, and the repository it is for.
+  `alter table runs add column pushed_by text;
+   alter table runs add column repo text;`,
 ];
 
 interface Row {
@@ -247,6 +250,9 @@ export interface KeptRun {
   results: Record<string, Given>;
   beganAt: number;
   endedAt: number | null;
+  /** The machine that pushed it (`JobRequest.pushedBy`), and its repository. */
+  pushedBy?: string;
+  repo?: string;
 }
 
 /** How the store tells the time and makes ids: real ones by default, fixed ones in tests. */
@@ -501,7 +507,7 @@ export class Store {
   runsOf(commit: string): KeptRun[] {
     const rows = this.#db
       .query(
-        "select id, project, planned, unsettled, allowed, results, began_at, ended_at from runs where commit_sha = $commit order by seq",
+        "select id, project, planned, unsettled, allowed, results, began_at, ended_at, pushed_by, repo from runs where commit_sha = $commit order by seq",
       )
       .all({ commit }) as {
       id: string;
@@ -512,6 +518,8 @@ export class Store {
       results: string;
       began_at: number;
       ended_at: number | null;
+      pushed_by: string | null;
+      repo: string | null;
     }[];
     return rows.map((row) => ({
       id: row.id,
@@ -522,15 +530,17 @@ export class Store {
       results: JSON.parse(row.results) as Record<string, Given>,
       beganAt: row.began_at,
       endedAt: row.ended_at,
+      ...(row.pushed_by === null ? {} : { pushedBy: row.pushed_by }),
+      ...(row.repo === null ? {} : { repo: row.repo }),
     }));
   }
 
   /** Keeps a run that began, or one that is there again after an agent before this one: it keeps its place. */
-  runBegan(run: { id: string; project: string; commit: string; planned: string[] } & RunKept): void {
+  runBegan(run: RunBegan & RunKept): void {
     this.#db
       .query(
-        `insert into runs (id, project, commit_sha, planned, unsettled, allowed, results, began_at)
-         values ($id, $project, $commit, $planned, $left, $allowed, $results, $now)
+        `insert into runs (id, project, commit_sha, planned, unsettled, allowed, results, began_at, pushed_by, repo)
+         values ($id, $project, $commit, $planned, $left, $allowed, $results, $now, $by, $repo)
          on conflict (id) do update set unsettled = excluded.unsettled, allowed = excluded.allowed,
                                         results = excluded.results, ended_at = null`,
       )
@@ -542,6 +552,8 @@ export class Store {
         left: JSON.stringify(run.left),
         allowed: JSON.stringify(run.allowed),
         results: JSON.stringify(run.results),
+        by: run.pushedBy ?? null,
+        repo: run.repo ?? null,
         now: this.#clock.now(),
       });
   }

@@ -372,6 +372,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
 | `jobs[]` | array | The last job of each name, with the fields of `status --json`. When `result` is `unknown`, some may still wait or run: `waitsFor`, `usualMs`, `endsAt` and `startsAt` are always `null` here, and `status --json` has them. |
 | `jobs[].allowed` | boolean | `true` for a job that failed and whose failure its run allows (`continue-on-error`): it doesn't count. `false` for any other, also one with `continue-on-error` that passed or hasn't ended. |
 | `neverRan[]` | array | The jobs that should have run and never did, each a `project` and a `name`. |
+| `router` | string or `null` | The router that has the jobs, when they were [pushed there from this machine](/docs/targets/machine#push-from-another-machine); `null` when this one has them. |
 
 ```json title="docs/samples/wait.json"
 {
@@ -456,7 +457,8 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
       "project": "web",
       "name": "ci/e2e"
     }
-  ]
+  ],
+  "router": null
 }
 ```
 

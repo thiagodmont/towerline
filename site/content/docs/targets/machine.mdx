@@ -257,7 +257,7 @@ pushed from here, on the router mac
   to come  web › ci/e2e    after ci/check
 ```
 
-`towerline status`, `logs`, `logs --follow` and `cancel` take the ids of these jobs, on the laptop. It sees only what was pushed from it, never the router's other jobs. Of the jobs that ended, it lists the last 5 at most, each for an hour. When the router can't be reached, `towerline ls` shows the laptop's own jobs and says why the others are missing. Both machines need 0.30.0, and only jobs pushed after the router's upgrade are shown. A job's [files](/docs/guides/workflow-jobs#keep-a-jobs-files) stay on the router.
+`towerline status`, `logs`, `logs --follow` and `cancel` take the ids of these jobs, on the laptop, and `git push && towerline wait` waits for them. It sees only what was pushed from it, never the router's other jobs. Of the jobs that ended, it lists the last 5 at most, each for an hour. When the router can't be reached, `towerline ls` shows the laptop's own jobs and says why the others are missing. Both machines need 0.30.0, and only jobs pushed after the router's upgrade are shown. A job's [files](/docs/guides/workflow-jobs#keep-a-jobs-files) stay on the router.
 
 - **It is a permission, off by default.** That machine's user can then run any commit of any repository the router can fetch, on the router, its runners and its clouds. A [limit](#limit-a-machine-to-some-projects) doesn't hold it back: what it pushes runs as your user. Give it only to a machine of yours you trust that much. Without it, a push runs on the machine you push from, as before.
 - **The router needs access to the repository**: its own git must be able to fetch it over `https` or `ssh`, and its own `gh` posts the statuses.

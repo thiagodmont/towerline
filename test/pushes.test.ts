@@ -22,6 +22,7 @@ import type { PushedJob } from "../src/pushed.ts";
 import { isRemote, type Push, Pushes, type PushesOptions, parsePush } from "../src/pushes.ts";
 import { realSystem } from "../src/system.ts";
 import type { LsPushed, LsView } from "../src/views.ts";
+import { wait as waitFor } from "../src/wait.ts";
 import { until } from "./until.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "main.ts");
@@ -608,6 +609,58 @@ describe("a push from a runner", () => {
     });
   }, 30_000);
 
+  it("is waited for on the machine that pushed it, with the result of its jobs on the router", async () => {
+    const made = project(hold());
+    const { mac } = await two("--may-push");
+    const wait = (cwd: string, ...args: string[]) => {
+      const said = { out: "", err: "" };
+      const sys = { ...realSystem(), env: { ...env, TOWERLINE_HOME: home("laptop") }, cwd, terminal: () => false };
+      const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+      return { said, code: waitFor(args, io, { ...sys, self: [process.execPath, MAIN] }, { askMs: 10, agentMs: 500 }) };
+    };
+    await towerline("laptop", made.repo, "run", "--detach", "--set", "all");
+    // Its commit isn't on its remote yet: its jobs come.
+    const first = wait(made.repo);
+    await until("it to wait", () => first.said.err.includes("waiting for its first job"));
+    arrive(made);
+    await until("it to wait for the job", () => first.said.err.includes("waiting for ci/one"));
+    writeFileSync(join(root, "go"), "");
+    expect(await first.code).toBe(0);
+    const at = made.commit.slice(0, 12);
+    expect(first.said.out).toMatch(
+      new RegExp(
+        `^passed {4}web › ci/one {2}\\S+ in .+\npassed {4}web › ci/two {2}\\S+ in .+\n${at} passed: 2 jobs\n$`,
+      ),
+    );
+    // One that fails, and one that never ran for it: from anywhere, by the commit's full id, as JSON too.
+    const workflow = join(made.repo, ".towerline", "workflows", "ci.yml");
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replace(/run: ".*"/, 'run: "exit 3"'));
+    git(made.repo, "commit", "-q", "-a", "-m", "broken");
+    const broken = git(made.repo, "rev-parse", "HEAD");
+    arrive(made);
+    await towerline("laptop", made.repo, "run", "--detach", "--set", "all");
+    const second = wait(made.repo);
+    expect(await second.code).toBe(1);
+    const { id } = mac.queue.history(0).find((job) => job.commit === broken) as Job;
+    expect(second.said.out).toContain(`(exit 3): towerline logs ${id}\nnever ran web › ci/two  `);
+    expect(second.said.err).toEndWith(
+      `\`towerline rerun --failed --commit ${broken}\` on mac, in the repository, runs those that didn't pass again\n`,
+    );
+    const json = wait(root, "--json", "--commit", broken);
+    expect(await json.code).toBe(1);
+    expect(JSON.parse(json.said.out)).toMatchObject({
+      ...{ result: "failed", why: null, router: "mac", neverRan: [{ project: "web", name: "ci/two" }] },
+      jobs: [{ id, name: "ci/one", state: "failed", exitCode: 3 }],
+    });
+    // The router goes away: that isn't a result.
+    await mac.stop();
+    agents = agents.filter((agent) => agent !== mac);
+    const away = wait(made.repo);
+    expect(await away.code).toBe(3);
+    expect(away.said.err).toMatch(/^towerline wait: the router mac can't be asked \(.+\): waiting for it\n/);
+    expect(away.said.err).toEndWith("the router mac can't be asked: how the jobs ended isn't known\n");
+  }, 30_000);
+
   it("is no other machine's to ask about, nor one's that may not push, was removed, or may not run its project", async () => {
     const made = project();
     arrive(made);
@@ -632,6 +685,14 @@ describe("a push from a runner", () => {
       expect(await ask("phone", path)).toEqual([404, '{"error":"no such path"}']);
     }
     expect(JSON.parse((await ask("tablet", ""))[1])).toEqual({ waiting: [], jobs: [], toCome: [] });
+    // By the commit, too: its jobs and its run are the laptop's to hear of.
+    const { commit } = made;
+    const nothing = { jobs: [], runs: [], fetching: false };
+    const ofCommit = async (name: string) => JSON.parse((await ask(name, "", { commit }))[1]);
+    expect(await ofCommit("laptop")).toMatchObject({ jobs: [{ id }], runs: [{ planned: ["ci/one"], left: [] }] });
+    expect(await ofCommit("tablet")).toEqual(nothing);
+    expect((await ask("phone", "", { commit }))[0]).toBe(404);
+    expect((await ask("laptop", "", { commit: 1 }))[0]).toBe(400);
     expect((await ask("phone", ""))[0]).toBe(404);
     expect(await ask("tablet", `/${id.slice(0, 3)}`)).toEqual(NONE);
     expect((await ask("laptop", `/${id}/log`, { from: -1 }))[0]).toBe(400);
@@ -644,6 +705,7 @@ describe("a push from a runner", () => {
     // Limited to another project, it hears nothing of this one any more.
     await towerline("mac", root, "machines", "limit", "notebook", "https://git.example/acme/other.git");
     for (const path of asks) expect(await ask("laptop", path)).toEqual(NONE);
+    expect(await ofCommit("laptop")).toEqual(nothing);
     await towerline("mac", root, "machines", "limit", "notebook", "--off");
     expect((await ask("laptop", `/${id}`))[0]).toBe(200);
     // Removed, its key opens nothing; and another machine of its name isn't it.

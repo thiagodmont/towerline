@@ -387,6 +387,7 @@ export function startAgent({
         runs: () => coming.list(queue.targets().map((t) => t.name)),
         waiting: (who) => pushes.of(who),
         usual: (jobs) => usualOfRepos(queue, jobs, Date.now()),
+        commit: (commit) => commitHere(commit, false),
       }),
       worker: (router, name) =>
         new Worker({
@@ -432,6 +433,28 @@ export function startAgent({
     }
     queue.pruneFiles(abandoned.map((job) => job.id));
     const startedAt = Date.now();
+    /** What there is of a commit here (`Context.commit`). */
+    const commitHere = (commit: string, results: boolean): CommitHere => {
+      const its = store as Store;
+      // A run says itself again to an agent that started since: until it had the time to, it may go on.
+      const early = Date.now() - startedAt < runsMs;
+      const jobs = its.jobsOf(commit);
+      // A router that gave it one of them knows more: the rest of the commit's jobs, and how these end there.
+      const given = jobs.findLast((job) => job.given !== undefined)?.given;
+      const took = its.routerOf(commit);
+      return {
+        startedAt,
+        jobs: jobs.filter((job) => job.given === undefined),
+        runs: its.runsOf(commit).map(({ endedAt, results: gave, ...run }) => ({
+          ...run,
+          ...(results ? { results: gave } : {}),
+          going: coming.has(run.id) || (endedAt === null && early),
+        })),
+        fetching: pushes.has(commit),
+        router: took ?? given ?? null,
+        pushed: took !== undefined,
+      };
+    };
     let { slotsFrom } = config;
     const streams = new Set<() => void>();
     const coming = new Coming(store);
@@ -647,25 +670,7 @@ export function startAgent({
           renameMachine,
           logs,
           pushed: (push, router) => opened.pushed(push, router),
-          commit: (commit, results) => {
-            const kept = opened.runsOf(commit);
-            // A run says itself again to an agent that started since: until it had the time to, it may go on.
-            const early = Date.now() - startedAt < runsMs;
-            const jobs = opened.jobsOf(commit);
-            // A router that gave it one of them knows more: the rest of the commit's jobs, and how these end there.
-            const given = jobs.findLast((job) => job.given !== undefined)?.given;
-            return {
-              startedAt,
-              jobs: jobs.filter((job) => job.given === undefined),
-              runs: kept.map(({ endedAt, results: its, ...run }) => ({
-                ...run,
-                ...(results ? { results: its } : {}),
-                going: coming.has(run.id) || (endedAt === null && early),
-              })),
-              fetching: pushes.has(commit),
-              router: opened.routerOf(commit) ?? given ?? null,
-            };
-          },
+          commit: commitHere,
         }),
       error: (error) => json(500, { error: error.message }),
     });
@@ -890,7 +895,7 @@ interface Context {
   /** The machines that share this queue (`/v1/machines`). */
   network: { view(): MachinesView } & Pick<
     Network,
-    "joining" | "typed" | "remove" | "removeAll" | "push" | "askPushed" | "pushedThere"
+    "joining" | "typed" | "remove" | "removeAll" | "push" | "askPushed" | "pushedThere" | "commitThere"
   >;
   /** A code for another machine to join this one with (`POST /v1/machines`): `listening` says where, if only from now. */
   addMachine: (
@@ -935,6 +940,8 @@ const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
 const COMING = /^\/v1\/coming\/([^/]+)$/;
 const COMMIT = /^\/v1\/commits\/([0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOG = /^\/v1\/jobs\/([^/]+)\/log$/;
+/** A commit's full id. */
+const FULL_ID = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const PUSHED = /^\/v1\/pushed(?:\/([A-Za-z0-9-]{1,64})(?:\/(log|cancel))?)?$/;
 
 const areWords = (value: unknown): value is string[] =>
@@ -1150,6 +1157,11 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     const [, ref, what] = pushed;
     const wanted = what === "cancel" ? "POST" : "GET";
     if (method !== wanted) return notAllowed(wanted);
+    const asked = url.searchParams.get("commit");
+    if (ref === undefined && asked !== null) {
+      if (!FULL_ID.test(asked)) return json(400, { error: "`commit` is a commit's full id" });
+      return json(200, { pushed: (await ctx.network.commitThere(asked)) ?? null });
+    }
     if (ref === undefined) return json(200, { pushed: (await ctx.network.pushedThere()) ?? null });
     return ofPushed(ctx.network, ref, what, url.searchParams.get("from") ?? "0");
   }

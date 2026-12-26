@@ -80,5 +80,6 @@
       "project": "web",
       "name": "ci/e2e"
     }
-  ]
+  ],
+  "router": null
 }
