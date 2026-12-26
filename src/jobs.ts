@@ -46,6 +46,7 @@ import {
 import {
   type Background,
   type BackgroundJob,
+  hasChanges,
   isPushed,
   madeFor,
   type Options,
@@ -578,6 +579,8 @@ interface JobEnded {
   code: number;
   /** The entry its code is of, in a background run. */
   as?: BackgroundJob;
+  /** Whether an entry of it never was in the queue, though it should have run. */
+  partial?: true;
 }
 
 /** A place in the order a run queues its jobs: `ready` once those before it are queued, `done` once this one is. */
@@ -592,6 +595,8 @@ interface Turn {
 interface Run {
   /** Told each job of the queue that its job `key` is, as it is queued. */
   queued(key: string, job: Job): void;
+  /** Told a job of the queue whose failure doesn't fail its own (`continue-on-error`). */
+  allowed(id: string): void;
   options: Options;
   /** With the repository's root as its folder. */
   sys: System;
@@ -719,19 +724,37 @@ export async function runList(
   const left = new Set(planned.values());
   /** The jobs of the queue each of its jobs is. */
   const queuedAs = new Map<string, string[]>();
+  /** Those it hasn't settled: that didn't end, or should have run and never were in the queue. */
+  const unsettled = new Set(planned.keys());
+  const allowed: string[] = [];
+  const settle = ({ key, needs }: Planned, { result, partial }: JobEnded) => {
+    // Skipped by its own `if:`, there is nothing to run; as one it needs didn't pass, there is.
+    const held = needs.some(
+      (name) => unsettled.has(name) || !["success", "skipped"].includes(ended.get(name)?.result ?? ""),
+    );
+    if (result === "skipped" ? !held : queuedAs.has(key) && partial === undefined) unsettled.delete(key);
+  };
   // In the slot of the job that started them, its jobs are none of the queue's.
   const telling =
     sys.env.TOWERLINE_JOB && background === undefined
       ? undefined
-      : new Telling(paths(dir).socket, async () => ({
-          project: options.project ?? projectOf(root),
-          ...(await madeFor(options, at)),
-        }));
+      : new Telling(paths(dir).socket, async () => {
+          const [made, dirty] = await Promise.all([
+            madeFor(options, at),
+            background === undefined ? hasChanges(at) : false,
+          ]);
+          return {
+            project: options.project ?? projectOf(root),
+            ...made,
+            ...(dirty ? { dirty } : {}),
+            planned: [...planned.keys()],
+          };
+        });
   /** Says the jobs it is still to queue, and what each waits for: those it needs, or its turn here. */
   const tellToCome = () => {
     const over = signal !== undefined || replaced || broken !== undefined;
-    telling?.say(
-      [...(over ? [] : left)].flatMap(({ key, needs, settings, inTurn }) => {
+    return telling?.say({
+      jobs: [...(over ? [] : left)].flatMap(({ key, needs, settings, inTurn }) => {
         const needed = needs.filter((name) => !ended.has(name));
         const after = needed.length > 0 ? needed : inTurn && here !== undefined ? [here.key] : [];
         if (after.length === 0) return [];
@@ -741,14 +764,17 @@ export async function runList(
           after: after.map((name) => ({ name, jobs: queuedAs.get(name) ?? [] })),
         };
       }),
-    );
+      left: [...unsettled],
+      allowed: [...allowed],
+    });
   };
   try {
     const run: Run = {
       queued(key, job) {
         queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
-        tellToCome();
+        void tellToCome();
       },
+      allowed: (id) => void allowed.push(id),
       options,
       sys: at,
       dir,
@@ -784,6 +810,9 @@ export async function runList(
         return context;
       },
     };
+    // The agent knows of the run before it queues its first job: between two of them it isn't over.
+    const stopped = new Promise((resolve) => stopping.signal.addEventListener("abort", resolve, { once: true }));
+    if (signal === undefined) await Promise.race([tellToCome(), stopped]);
     const live = new Set<Promise<void>>();
     for (;;) {
       for (const job of left) {
@@ -794,6 +823,7 @@ export async function runList(
         const going = runPlanned(job, ended, run)
           .then(({ replaced: newer, ...how }) => {
             ended.set(job.key, how);
+            settle(job, how);
             replaced ||= newer;
           })
           .catch((error) => {
@@ -807,12 +837,12 @@ export async function runList(
           });
         live.add(going);
       }
-      tellToCome();
+      void tellToCome();
       if (live.size === 0) break;
       await Promise.race(live);
     }
   } finally {
-    telling?.close();
+    await telling?.end({ left: [...unsettled], allowed });
     off();
     rmSync(temp, { recursive: true, force: true });
   }
@@ -1168,6 +1198,8 @@ async function runEntries(
 ): Promise<JobEnded> {
   const left = new Set(entries);
   const ended = new Map<EntryToRun, EntryEnded>();
+  /** Those that came to the queue. */
+  const came = new Set<EntryToRun>();
   /** Those that run or wait, and how fail-fast cancels each. */
   const live = new Map<EntryToRun, { going: Promise<void>; cut(): void }>();
   let failedFirst: EntryToRun | undefined;
@@ -1197,6 +1229,7 @@ async function runEntries(
       };
       const queued = (job: Job) => {
         id = job.id;
+        came.add(entry);
         turn.done();
         cancel();
       };
@@ -1213,6 +1246,7 @@ async function runEntries(
           // The job's failure, not Towerline's: an entry that never ran fails the job all the same.
           if (how.unrun === undefined && entry.lenient()) {
             run.say(`${entry.name} failed; the job goes on (continue-on-error)`);
+            if (id !== undefined) run.allowed(id);
             ended.set(entry, { ...how, result: "success", code: 0 });
             return;
           }
@@ -1248,8 +1282,10 @@ async function runEntries(
   // One that failed says how the job ended, before one canceled.
   const bad = all.filter((how) => how.result !== "success" || how.code !== 0);
   const worst = bad.find((how) => how.result !== "cancelled") ?? bad[0];
+  const partial = came.size < entries.length ? { partial: true as const } : {};
   if (worst !== undefined) {
     return {
+      ...partial,
       result: worst.result === "cancelled" ? "cancelled" : "failure",
       outputs,
       code: worst.code === 0 ? 1 : worst.code,
@@ -1257,8 +1293,10 @@ async function runEntries(
     };
   }
   // Stopped before every entry ran: it didn't pass.
-  if (left.size > 0) return { result: "cancelled", outputs, code: 128 + constants.signals[run.signal ?? "SIGTERM"] };
-  return { result: "success", outputs, code: 0 };
+  if (left.size > 0) {
+    return { ...partial, result: "cancelled", outputs, code: 128 + constants.signals[run.signal ?? "SIGTERM"] };
+  }
+  return { ...partial, result: "success", outputs, code: 0 };
 }
 
 /** Asks the agent to cancel a job of the run's: one that ended meanwhile, or an agent that went away, has none to. */

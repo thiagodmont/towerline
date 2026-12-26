@@ -89,7 +89,7 @@ export interface PushesOptions {
 /** The router's side: the pushes it took, each until its run is started. */
 export class Pushes {
   readonly #o: Required<PushesOptions>;
-  readonly #taken = new Set<Promise<void>>();
+  readonly #taken = new Map<Promise<void>, Push>();
   readonly #left = new AbortController();
   /** What each clone is doing: one thing at a time. */
   readonly #busy = new Map<string, Promise<unknown>>();
@@ -117,13 +117,18 @@ export class Pushes {
         (error: Error) => this.#o.say(`${what}: not run: ${error.message}`),
       )
       .finally(() => this.#taken.delete(taken));
-    this.#taken.add(taken);
+    this.#taken.set(taken, push);
+  }
+
+  /** Whether one of this commit waits for it still, or is being started. */
+  has(commit: string): boolean {
+    return [...this.#taken.values()].some((push) => push.commit === commit);
   }
 
   /** Leaves those that wait or are looked for: they aren't run. One being started isn't waited for longer than a moment. */
   async stop(): Promise<void> {
     this.#left.abort();
-    await Promise.race([Promise.all(this.#taken), Bun.sleep(1000)]);
+    await Promise.race([Promise.all(this.#taken.keys()), Bun.sleep(1000)]);
   }
 
   async #run(push: Push, say: (line: string) => void): Promise<string> {

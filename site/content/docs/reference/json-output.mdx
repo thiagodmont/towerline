@@ -12,6 +12,7 @@ Several commands print JSON with `--json`, for scripts, the menu bar and coding 
 | `towerline ls --json` | What runs and waits, by target, and the last jobs that ended. |
 | `towerline status <job> --json` | One job. |
 | `towerline files <job> --json` | The files a job kept, and where they are. Since 0.28.0. |
+| `towerline wait --json` | How a commit's jobs ended, once they all did. Since 0.30.0. |
 | `towerline history --json` | The jobs that ended in a stretch, newest first. |
 | `towerline stats --json` | Each project's job: runs, share passed, percentiles, trend. |
 | `towerline signals --json` | The patterns that cost time, with the runs of each. |
@@ -346,6 +347,105 @@ The files a job's `actions/upload-artifact` steps kept. With none, it prints not
     { "path": "playwright-report/test-results/login/trace.zip", "size": 1258291 }
   ],
   "left": 0
+}
+```
+
+</Accordion>
+<Accordion title="wait --json">
+
+How the jobs of a commit ended: one object, once they all did, or once `towerline wait` gave up. Since 0.30.0.
+
+| Field | Type | What it is |
+| ----- | ---- | ---------- |
+| `commit` | string | The commit's full id. |
+| `result` | string | `passed`, `failed`, or `unknown` when it can't be said how they ended. |
+| `why` | string or `null` | Why it is `unknown`; `null` when it isn't. |
+| `jobs[]` | array | The last job of each name, with the fields of `status --json`. When `result` is `unknown`, some may still wait or run. |
+| `jobs[].allowed` | boolean | Whether the job allows its failure (`continue-on-error`), which then doesn't count. |
+| `neverRan[]` | array | The jobs that should have run and never did, each a `project` and a `name`. |
+
+```json title="docs/samples/wait.json"
+{
+  "schema": 1,
+  "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+  "result": "failed",
+  "why": null,
+  "jobs": [
+    {
+      "id": "jmxm8fcg7613925b0",
+      "project": "web",
+      "name": "ci/lint",
+      "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+      "dirty": false,
+      "branch": "fix/login",
+      "repo": "https://github.com/acme/web.git",
+      "pr": null,
+      "report": true,
+      "replacedBy": null,
+      "locks": [],
+      "locksOn": {},
+      "waitsFor": null,
+      "usualMs": null,
+      "endsAt": null,
+      "startsAt": null,
+      "command": ["pnpm", "lint"],
+      "weight": 1,
+      "targets": ["local"],
+      "state": "passed",
+      "target": "local",
+      "machine": null,
+      "createdAt": 1800000060000,
+      "startedAt": 1800000061000,
+      "endedAt": 1800000072000,
+      "exitCode": 0,
+      "cpuP95": null,
+      "cpuAvg": null,
+      "peakRss": null,
+      "waitLoad": null,
+      "log": null,
+      "allowed": false
+    },
+    {
+      "id": "jmxm8fcg9a2b18e44",
+      "project": "web",
+      "name": "ci/test",
+      "commit": "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+      "dirty": false,
+      "branch": "fix/login",
+      "repo": "https://github.com/acme/web.git",
+      "pr": null,
+      "report": true,
+      "replacedBy": null,
+      "locks": [],
+      "locksOn": {},
+      "waitsFor": null,
+      "usualMs": null,
+      "endsAt": null,
+      "startsAt": null,
+      "command": ["pnpm", "test"],
+      "weight": 1,
+      "targets": ["local"],
+      "state": "failed",
+      "target": "local",
+      "machine": null,
+      "createdAt": 1800000060000,
+      "startedAt": 1800000061000,
+      "endedAt": 1800000240000,
+      "exitCode": 1,
+      "cpuP95": null,
+      "cpuAvg": null,
+      "peakRss": null,
+      "waitLoad": null,
+      "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg9a2b18e44.log",
+      "allowed": false
+    }
+  ],
+  "neverRan": [
+    {
+      "project": "web",
+      "name": "ci/e2e"
+    }
+  ]
 }
 ```
 

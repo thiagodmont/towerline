@@ -6,6 +6,9 @@ import { targetsHere } from "./routing.ts";
  * The jobs a run still has to queue (docs/PLAN.md › Jobs to come): a job is queued once those it needs ended, and until
  * then only its run knows of it. The run says them to the agent (`Telling`), which keeps them while it is connected
  * (`Coming`). They hold nothing: no place, slot or lock.
+ *
+ * That it goes on is said the same way, from before its first job to its end, with what it hasn't settled (› Waiting for
+ * a commit): `towerline wait` can't tell from the queue, which has nothing of a run between two of its jobs.
  */
 
 /** A job a run is still to queue, and the run's jobs it waits for. */
@@ -25,6 +28,23 @@ export interface RunToCome {
   repo?: string;
   pr?: PullRequest;
   jobs: JobToCome[];
+  /** Its id, the same for every agent it says itself to; none from a Towerline before `wait`. */
+  id?: string;
+  /** Whether its working tree has changes: its jobs aren't its commit's. */
+  dirty?: boolean;
+  /** Its jobs, by name. */
+  planned?: string[];
+  /** Those of them it hasn't settled: that didn't end, or should have run and never were in the queue. */
+  left?: string[];
+  /** The jobs of the queue whose failure doesn't fail it (`continue-on-error`), by id. */
+  allowed?: string[];
+}
+
+/** What of a run changes as it goes. */
+export interface RunNow {
+  jobs: JobToCome[];
+  left?: string[];
+  allowed?: string[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -53,16 +73,18 @@ export function parseJobsToCome(jobs: unknown): JobToCome[] | string {
 /** What a run says as it connects, checked: or what is wrong with it. */
 export function parseRunToCome(body: unknown): RunToCome | string {
   if (!isObject(body)) return "a run is a JSON object";
-  const { project, commit, branch, repo, pr } = body;
+  const { project, commit, branch, repo, pr, id, dirty, planned } = body;
   if (!isText(project)) return "`project` is a string";
-  for (const [name, value] of Object.entries({ commit, branch, repo })) {
+  for (const [name, value] of Object.entries({ commit, branch, repo, id })) {
     if (value !== undefined && !isText(value)) return `\`${name}\` is a string, not a blank one`;
   }
   if (pr !== undefined && !(isObject(pr) && Number.isSafeInteger(pr.number) && (pr.url === null || isText(pr.url)))) {
     return "`pr` is `{number, url}`: a whole number, and a string or null";
   }
-  const jobs = parseJobsToCome(body.jobs);
-  if (typeof jobs === "string") return jobs;
+  if (dirty !== undefined && typeof dirty !== "boolean") return "`dirty` is true or false";
+  if (planned !== undefined && !areTexts(planned)) return "`planned` is a list of jobs' names";
+  const now = parseRunNow(body);
+  if (typeof now === "string") return now;
   return {
     project,
     ...(isText(commit) ? { commit } : {}),
@@ -70,112 +92,208 @@ export function parseRunToCome(body: unknown): RunToCome | string {
     // Shown: without the credentials a URL may carry, as a job's.
     ...(isText(repo) ? { repo: repoUrl(repo) } : {}),
     ...(isObject(pr) ? { pr: { number: pr.number as number, url: pr.url as string | null } } : {}),
-    jobs,
+    ...(isText(id) ? { id } : {}),
+    ...(dirty === true ? { dirty } : {}),
+    ...(areTexts(planned) ? { planned } : {}),
+    ...now,
   };
 }
 
-/** The jobs to come of the runs connected now, as the agent keeps them: in memory, for as long as each is connected. */
-export class Coming {
-  readonly #runs = new Map<string, RunToCome>();
+/** What of a run is so now, as it says it, checked: or what is wrong with it. */
+export function parseRunNow(body: unknown): RunNow | string {
+  const { jobs: given, left, allowed } = Object(body) as Record<string, unknown>;
+  const jobs = parseJobsToCome(given);
+  if (typeof jobs === "string") return jobs;
+  if (left !== undefined && !areTexts(left)) return "`left` is a list of jobs' names";
+  if (allowed !== undefined && !areTexts(allowed)) return "`allowed` is a list of jobs' ids";
+  return { jobs, ...(left === undefined ? {} : { left }), ...(allowed === undefined ? {} : { allowed }) };
+}
 
-  /** A run connected: the id it changes its jobs by. */
-  add(run: RunToCome): string {
-    const id = crypto.randomUUID();
-    this.#runs.set(id, run);
-    return id;
+/** Where the runs of commits are kept (`Store`): what they had left, once they are over or the agent started again. */
+export interface RunsKept {
+  runBegan(run: { id: string; project: string; commit: string; planned: string[] } & RunKept): void;
+  runNow(id: string, now: RunKept): void;
+  runEnded(id: string): void;
+}
+
+/** What is kept of a run as it goes. */
+export interface RunKept {
+  left: string[];
+  allowed: string[];
+}
+
+/** The runs connected now, as the agent keeps them: in memory, for as long as each is connected. */
+export class Coming {
+  /** Each with the connection it is held by: the last it made. */
+  readonly #runs = new Map<string, { run: RunToCome; held: symbol }>();
+  readonly #kept: RunsKept | undefined;
+
+  constructor(kept?: RunsKept) {
+    this.#kept = kept;
   }
 
-  /** A run's jobs to come are these now. Whether it is connected. */
-  set(id: string, jobs: JobToCome[]): boolean {
-    const run = this.#runs.get(id);
-    if (run === undefined) return false;
-    this.#runs.set(id, { ...run, jobs });
+  /** A run connected: the id it says its changes by, and what lets go of it once its connection closes. */
+  add(run: RunToCome): { id: string; remove: () => void } {
+    const { id = crypto.randomUUID(), project, commit, dirty, planned, left, allowed = [] } = run;
+    const held = Symbol(id);
+    this.#runs.set(id, { run, held });
+    // Only a commit's: jobs that ran changes of the working tree say nothing of the commit.
+    const kept = commit !== undefined && dirty !== true && planned !== undefined && left !== undefined;
+    if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed });
+    const remove = () => {
+      // It connected again since: the end of an older connection isn't the run's.
+      if (this.#runs.get(id)?.held !== held) return;
+      this.#runs.delete(id);
+      if (kept) this.#kept?.runEnded(id);
+    };
+    return { id, remove };
+  }
+
+  /** A run is this now. Whether it is connected. */
+  set(id: string, now: RunNow): boolean {
+    const its = this.#runs.get(id);
+    if (its === undefined) return false;
+    const before = its.run;
+    its.run = { ...before, ...now };
+    const { left, allowed = [] } = its.run;
+    const same = Bun.deepEquals([left, allowed], [before.left, before.allowed ?? []]);
+    if (left !== undefined && !same) this.#kept?.runNow(id, { left, allowed });
     return true;
   }
 
-  remove(id: string): void {
-    this.#runs.delete(id);
+  /** Whether a run is connected. */
+  has(id: string): boolean {
+    return this.#runs.has(id);
   }
 
-  /** Every run's, in the order they connected, on the targets there are `here`: a job goes to none of the others. */
+  /**
+   * The jobs to come of every run that has some, in the order they connected, on the targets there are `here`: a job goes
+   * to none of the others.
+   */
   list(here: readonly string[]): RunToCome[] {
-    return [...this.#runs.values()].map((run) => ({
-      ...run,
-      jobs: run.jobs.map((job) => {
+    return [...this.#runs.values()].flatMap(({ run }) => {
+      if (run.jobs.length === 0) return [];
+      const { id: _i, dirty: _d, planned: _p, left: _l, allowed: _a, ...shown } = run;
+      const jobs = run.jobs.map((job) => {
         const { targets } = targetsHere(job.targets, here);
         return targets.length === 0 ? job : { ...job, targets };
-      }),
-    }));
+      });
+      return { ...shown, jobs };
+    });
   }
 }
 
 /** How long the agent has to take a change. */
 const TELL_MS = 5000;
 
+/** How long after its agent went away a run looks for another. */
+const AGAIN_MS = 250;
+
+/** How long a run that ends looks for one, to say its end. */
+const END_MS = 2000;
+
+/** What a run says of itself that doesn't change. */
+export type RunSaid = Omit<RunToCome, keyof RunNow | "id">;
+
 /**
- * Says a run's jobs to come to the agent, over a connection held while there are some. It never fails the run nor holds
- * it up: what can't be said isn't shown. After an agent that went away, the next change is said to the one there then.
+ * Says a run to the agent, over a connection held from before its first job is queued to its end: that it goes on, and
+ * how it is (`RunNow`). It never fails the run. When the agent goes away, it is all said again to the next, by the same id:
+ * an agent leaves once its queue is empty, which it is between two jobs of a run.
  */
 export class Telling {
   readonly #client: AgentClient;
-  readonly #run: () => Promise<Omit<RunToCome, "jobs">>;
-  #jobs: readonly JobToCome[] = [];
-  /** What was said last, or tried. */
-  #said = "[]";
-  /** Whether a change is being said: it goes on until the last is. */
-  #saying = false;
+  readonly #run: () => Promise<RunSaid>;
+  readonly #againMs: number;
+  readonly #endMs: number;
+  readonly #id = crypto.randomUUID();
+  /** What it says now, and what was said last, or tried. */
+  #now: RunNow = { jobs: [] };
+  #said = "";
+  /** The changes being said: they go on until the last is. */
+  #saying: Promise<void> | undefined;
   #held: { id: string; abort: AbortController } | undefined;
   /** The connection being made. */
   #opening: AbortController | undefined;
+  #again: ReturnType<typeof setTimeout> | undefined;
+  /** Whether an agent had it. */
+  #known = false;
   #over = false;
 
-  constructor(socket: string, run: () => Promise<Omit<RunToCome, "jobs">>) {
+  constructor(socket: string, run: () => Promise<RunSaid>, { againMs = AGAIN_MS, endMs = END_MS } = {}) {
     this.#client = new AgentClient(socket);
     this.#run = run;
+    this.#againMs = againMs;
+    this.#endMs = endMs;
   }
 
-  /** Its jobs to come are these now: the last said is what counts. */
-  say(jobs: readonly JobToCome[]): void {
-    this.#jobs = jobs;
-    if (!this.#saying) void this.#catchUp();
+  /**
+   * The run is so now: the last said is what counts. Done once the agent has it, or can't: a run waits for it before it
+   * queues its first job, so that no agent takes a pause of the run for its end.
+   */
+  say(now: RunNow): Promise<void> {
+    this.#now = now;
+    if (this.#saying === undefined) {
+      if (this.#over || JSON.stringify(now) === this.#said) return Promise.resolve();
+      this.#saying = this.#catchUp();
+    }
+    return this.#saying;
   }
 
-  /** The run is over: it has none to come. */
+  /**
+   * The run is over, with these left: jobs that should have run, and never will. An agent that just left is given a moment
+   * to be there again: it leaves as the queue empties, which a run's last job may do.
+   */
+  async end(now: Omit<RunNow, "jobs">): Promise<void> {
+    // One no agent knew has no end to say.
+    const until = Date.now() + (this.#known ? this.#endMs : 0);
+    while (!this.#over && Date.now() < until) {
+      await Promise.race([this.say({ ...now, jobs: [] }), Bun.sleep(until - Date.now())]);
+      if (this.#held !== undefined) break;
+      await Bun.sleep(Math.min(this.#againMs, until - Date.now()));
+    }
+    this.close();
+  }
+
+  /** Lets go of the agent. */
   close(): void {
     this.#over = true;
+    clearTimeout(this.#again);
     this.#opening?.abort();
     this.#held?.abort.abort();
   }
 
   async #catchUp(): Promise<void> {
-    this.#saying = true;
     for (;;) {
-      const text = JSON.stringify(this.#jobs);
+      const text = JSON.stringify(this.#now);
       if (this.#over || text === this.#said) break;
       this.#said = text;
       try {
-        await this.#tell(this.#jobs);
+        await this.#tell(this.#now);
       } catch {
-        // No agent, or one that is going: said again with the next change.
-        this.#held?.abort.abort();
-        this.#held = undefined;
+        // No agent, or one that is going.
+        this.#lost();
+        break;
       }
     }
     // With nothing awaited since the last look: a change said from here on starts another.
-    this.#saying = false;
+    this.#saying = undefined;
   }
 
-  async #tell(jobs: readonly JobToCome[]): Promise<void> {
-    if (jobs.length === 0) {
-      this.#held?.abort.abort();
-      this.#held = undefined;
-      return;
-    }
+  /** The agent went away: it is all said again in a moment, to the one there then. */
+  #lost(): void {
+    this.#held?.abort.abort();
+    this.#held = undefined;
+    this.#said = "";
+    clearTimeout(this.#again);
+    if (this.#over) return;
+    this.#again = setTimeout(() => void this.say(this.#now), this.#againMs);
+    this.#again.unref?.();
+  }
+
+  async #tell(now: RunNow): Promise<void> {
     if (this.#held !== undefined) {
-      const path = `/v1/coming/${this.#held.id}`;
-      const kept = await this.#client
-        .request("POST", path, { jobs }, AbortSignal.timeout(TELL_MS))
-        .catch(() => undefined);
+      const path = `/v1/coming/${encodeURIComponent(this.#held.id)}`;
+      const kept = await this.#client.request("POST", path, now, AbortSignal.timeout(TELL_MS)).catch(() => undefined);
       if (kept?.ok) return;
       // Another agent, which doesn't know this run.
       this.#held?.abort.abort();
@@ -185,21 +303,29 @@ export class Telling {
     if (this.#over) return;
     const abort = new AbortController();
     this.#opening = abort;
+    const late = setTimeout(() => abort.abort(), TELL_MS);
     try {
-      const res = await this.#client.request("POST", "/v1/coming", { ...run, jobs }, abort.signal);
+      const res = await this.#client.request("POST", "/v1/coming", { ...run, id: this.#id, ...now }, abort.signal);
       if (!res.ok) {
-        // An agent from before them: nothing to say to it, now or later.
-        this.#over = res.status === 404;
+        if (res.status >= 500) throw new Error(`the agent answered ${res.status}`);
+        // An agent from before this: nothing to say to it, now or later.
+        this.#over = true;
         return;
       }
       const stream = events(res) as AsyncGenerator<unknown>;
+      // Its id as the agent says it: one from before runs had their own gives another.
       const first = (await stream.next()).value as { id: string };
-      this.#held = { id: first.id, abort };
+      const held = { id: first.id, abort };
+      this.#held = held;
+      this.#known = true;
       // Read on, so its heartbeats don't pile up: it ends when the agent goes, or the run is over.
       void (async () => {
         for await (const _ of stream);
-      })().catch(() => {});
+      })()
+        .catch(() => {})
+        .then(() => this.#held === held && this.#lost());
     } finally {
+      clearTimeout(late);
       this.#opening = undefined;
     }
   }

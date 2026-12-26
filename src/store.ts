@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { PullRequest } from "./codehost.ts";
+import type { RunKept } from "./coming.ts";
 import {
   type EndState,
   type Job,
@@ -109,6 +110,20 @@ const MIGRATIONS: readonly string[] = [
    create index jobs_by_end on jobs (ended_at);`,
   // What a job needs alone on one target only (JSON: lists of names, by target), or nothing.
   `alter table jobs add column locks_on text;`,
+  // The runs of a commit's jobs (docs/PLAN.md › Waiting for a commit): the jobs each has, and those it hasn't settled.
+  `create table runs (
+     seq        integer primary key autoincrement, -- the order they began in
+     id         text    not null unique,
+     project    text    not null,
+     commit_sha text    not null,
+     planned    text    not null, -- JSON: its jobs' names
+     unsettled  text    not null, -- JSON: those it had left when it said so last
+     allowed    text    not null, -- JSON: the ids of its jobs whose failure doesn't fail it
+     began_at   integer not null,
+     ended_at   integer
+   );
+   create index runs_by_commit on runs (commit_sha);
+   create index jobs_by_commit on jobs (commit_sha);`,
 ];
 
 interface Row {
@@ -195,6 +210,17 @@ function keptLocksOn(given: Readonly<Record<string, readonly string[]>>): string
 
 /** A move a job can't make (its state changed, or the move isn't allowed). */
 export class MoveRefused extends Error {}
+
+/** A run of a commit's jobs, as it is kept: over (`endedAt`), or not when the agent last heard of it. */
+export interface KeptRun {
+  id: string;
+  project: string;
+  planned: string[];
+  left: string[];
+  allowed: string[];
+  beganAt: number;
+  endedAt: number | null;
+}
 
 /** How the store tells the time and makes ids: real ones by default, fixed ones in tests. */
 export interface Clock {
@@ -331,7 +357,9 @@ export class Store {
   /** Whether a job of this repository ran (or runs, or waits) for this commit: a canceled one doesn't count. */
   hasCommit(commit: string, repo: string): boolean {
     const row = this.#db
-      .query("select 1 from jobs where commit_sha = $commit and repo = $repo and state != 'canceled' limit 1")
+      .query(
+        "select 1 from jobs where commit_sha = $commit and repo = $repo and state != 'canceled' and dirty = 0 limit 1",
+      )
       .get({ commit, repo });
     return row !== null;
   }
@@ -407,7 +435,74 @@ export class Store {
 
   /** Deletes the jobs that ended before `before` (ms since the epoch). Says how many. */
   prune(before: number): number {
+    this.#db.query("delete from runs where coalesce(ended_at, began_at) < $before").run({ before });
     return this.#db.query("delete from jobs where ended_at < $before").run({ before }).changes;
+  }
+
+  /** The jobs of a commit, in the order they came: not those that ran changes of a working tree with it. */
+  jobsOf(commit: string): Job[] {
+    return (
+      this.#db
+        .query(`select ${COLUMNS} from jobs where commit_sha = $commit and dirty = 0 order by seq`)
+        .all({ commit }) as Row[]
+    ).map(toJob);
+  }
+
+  /** The runs of a commit's jobs, in the order they began. */
+  runsOf(commit: string): KeptRun[] {
+    const rows = this.#db
+      .query(
+        "select id, project, planned, unsettled, allowed, began_at, ended_at from runs where commit_sha = $commit order by seq",
+      )
+      .all({ commit }) as {
+      id: string;
+      project: string;
+      planned: string;
+      unsettled: string;
+      allowed: string;
+      began_at: number;
+      ended_at: number | null;
+    }[];
+    return rows.map((row) => ({
+      id: row.id,
+      project: row.project,
+      planned: JSON.parse(row.planned) as string[],
+      left: JSON.parse(row.unsettled) as string[],
+      allowed: JSON.parse(row.allowed) as string[],
+      beganAt: row.began_at,
+      endedAt: row.ended_at,
+    }));
+  }
+
+  /** Keeps a run that began, or one that is there again after an agent before this one: it keeps its place. */
+  runBegan(run: { id: string; project: string; commit: string; planned: string[] } & RunKept): void {
+    this.#db
+      .query(
+        `insert into runs (id, project, commit_sha, planned, unsettled, allowed, began_at)
+         values ($id, $project, $commit, $planned, $left, $allowed, $now)
+         on conflict (id) do update set unsettled = excluded.unsettled, allowed = excluded.allowed, ended_at = null`,
+      )
+      .run({
+        id: run.id,
+        project: run.project,
+        commit: run.commit,
+        planned: JSON.stringify(run.planned),
+        left: JSON.stringify(run.left),
+        allowed: JSON.stringify(run.allowed),
+        now: this.#clock.now(),
+      });
+  }
+
+  /** Keeps how a run is now. */
+  runNow(id: string, { left, allowed }: RunKept): void {
+    this.#db
+      .query("update runs set unsettled = $left, allowed = $allowed where id = $id")
+      .run({ id, left: JSON.stringify(left), allowed: JSON.stringify(allowed) });
+  }
+
+  /** A run is over: what it has left never ran. */
+  runEnded(id: string): void {
+    this.#db.query("update runs set ended_at = $now where id = $id").run({ id, now: this.#clock.now() });
   }
 
   /** Says the pull request a job was run for, once found: only a job that has none yet. Whether it took it. */
