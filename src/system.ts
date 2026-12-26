@@ -196,6 +196,7 @@ export function realSystem(): System {
     uid: userInfo().uid,
     self: selfCommand(),
     async exec(command, { env, cwd, signal } = {}) {
+      signal?.throwIfAborted();
       const proc = Bun.spawn([...command], {
         stdout: "pipe",
         stderr: "pipe",
@@ -203,12 +204,17 @@ export function realSystem(): System {
         ...(cwd !== undefined && { cwd }),
         ...(signal && { signal }),
       });
-      const [out, err, code] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
-      return { code, out, err };
+      const ended = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      // One that is stopped may leave another, which it started, with its pipes open: that one isn't waited for.
+      const stopped = Promise.withResolvers<never>();
+      const stop = () => stopped.reject(signal?.reason);
+      signal?.addEventListener("abort", stop);
+      try {
+        const [out, err, code] = await Promise.race([ended, stopped.promise]);
+        return { code, out, err };
+      } finally {
+        signal?.removeEventListener("abort", stop);
+      }
     },
     cwd: process.cwd(),
     enter: (dir) => process.chdir(dir),

@@ -30,7 +30,8 @@ case "$1" in
       *) printf '%s\\n' 18.20.1 20.9.0 20.19.4 22.3 24.0.0-rc.1 pypy3.10-7.3.19 27.0.0-alpha.1 9.1.0 ;;
     esac ;;
   install)
-    [ "\${name#*@}" = 99 ] && { printf 'mise WARN  a warning\\nmise ERROR Failed to install %s: 404\\nmise ERROR Version: 1\\n' "$name" >&2; exit 1; }
+    [ "\${name#*@}" = 99 ] && { printf 'mise WARN  a warning\\nmise ERROR bin/x failed\\nmise ERROR Failed to install %s: 404\\nmise ERROR Version: 1\\n' "$name" >&2; exit 1; }
+    [ "\${name#*@}" = 95 ] && { printf 'error: no such target\\nnote: what to do\\n' >&2; exit 1; }
     [ "\${name#*@}" = 98 ] && { echo "Killed" >&2; exit 137; }
     [ "\${name#*@}" = 97 ] && exit 3
     [ "\${name#*@}" = 96 ] && exec sleep 30
@@ -189,32 +190,48 @@ describe("the tools of a box", () => {
     // Of several, the first is the default: made so last.
     rmSync(`${data()}.asked`);
     const inputs = { targets: "wasm32-unknown-unknown, x86_64-unknown-linux-musl", components: "rust-src clippy" };
+    rmSync(`${data()}.rustup.asked`);
     await its.install("cargo", "1.90, nightly", inputs, never);
     expect(lines("asked").filter((line) => line.startsWith("install"))).toEqual([
       "install rust@nightly",
       "install rust@1.90",
     ]);
-    expect(lines("rustup.asked").slice(-3)).toEqual([
-      "default 1.90.0",
+    // And only once each has what the step adds: one that fails leaves the default as it was.
+    const added = [
       "target add --toolchain 1.90.0 wasm32-unknown-unknown x86_64-unknown-linux-musl",
       "component add --toolchain 1.90.0 rust-src clippy",
-    ]);
+    ];
+    expect(lines("rustup.asked")).toEqual([...added, ...added, "default 1.90.0"]);
     await expect(its.install("cargo", "1.90", { targets: "--force" }, never)).rejects.toThrow("isn't a name rustup");
-    const adds = (tool: string, more: Record<string, string>) => its.adds(tool, more);
-    expect([adds("cargo", inputs), adds("cargo", { target: "x" }), adds("cargo", {}), adds("node", inputs)]).toEqual([
-      true,
-      true,
-      false,
-      false,
-    ]);
+    expect(lines("rustup.asked")).toHaveLength(5);
+    // Asked again, it is made the default again: another may have been since.
+    await its.install("cargo", "1.90, nightly", inputs, never);
+    expect(lines("rustup.asked")).toHaveLength(10);
   });
 
-  it("are installed once for the same thing asked again", async () => {
+  it("do for a step when their version does, but for what it asks more, or one that another step asked for", async () => {
     const { its } = installer();
-    const first = await its.install("node", "lts/iron", {}, never);
-    const said = lines("asked").length;
-    expect(await its.install("node", "lts/iron", {}, never)).toEqual(first);
-    expect(lines("asked")).toHaveLength(said);
+    const lacks = (tool: string, asked?: string, inputs: Record<string, string> = {}, said = "1.0") =>
+      its.lacks(tool, asked, inputs, said);
+    expect(lacks("cargo", "1.90")).toBeUndefined();
+    expect(lacks("node", "24", { targets: "x" })).toBeUndefined();
+    expect(lacks("cargo", "1.90", { target: "x" })).toBe("maybe without its targets");
+    expect(lacks("cargo", "1.90", { targets: "x", components: "y" })).toBe("maybe without its targets and components");
+    const temurin = "OpenJDK Runtime Environment Temurin-21.0.5+11 (build 21.0.5+11-LTS)";
+    expect(lacks("java", "21", { distribution: "adopt" }, temurin)).toBeUndefined();
+    expect(lacks("java", "21", { distribution: "Corretto" }, temurin)).toBe("which doesn't say it is `corretto`");
+    // A project's own action names none.
+    expect(lacks("java", undefined, {}, "openjdk 21.0.5")).toBeUndefined();
+    expect(lacks("node", "lts/*")).toBeUndefined();
+    await its.install("node", "18", {}, never);
+    expect(["lts/*", "latest", "18", ">=18", undefined].map((asked) => lacks("node", asked))).toEqual([
+      "which an earlier step asked for",
+      "which an earlier step asked for",
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(lacks("bun", "latest")).toBeUndefined();
   });
 
   it("say why one can't be installed", async () => {
@@ -222,6 +239,7 @@ describe("the tools of a box", () => {
     const fails = (version: string) => expect(its.install("node", version, {}, never)).rejects;
     await fails("99").toThrow(/^Failed to install node@99: 404$/);
     await fails("98").toThrow(/^Killed$/);
+    await fails("95").toThrow(/^error: no such target$/);
     await fails("97").toThrow(/mise-program` exited with 3$/);
     await fails(">=90").toThrow("no version of it is in the range `>=90`");
     await expect(its.install("ruby", ">=3", {}, never)).rejects.toThrow("in the range");

@@ -1250,20 +1250,22 @@ user's own machines are theirs, and nothing is ever installed there.
 
 - **A setup step installs its tool as it is reached** (`src/tools.ts`), in `towerline steps`: one that its `if:` leaves out
   installs nothing, its `timeout-minutes` holds, and a version that an earlier step says is known by then. The box's
-  script says where (`TOWERLINE_TOOLS`), which is also what turns it on. The first design installed all of them before the
+  script says where (`TOWERLINE_TOOLS`), which is also what turns it on, but in a container of the user's machines, whose
+  image could say it too. The first design installed all of them before the
   steps, from the list the run sends (`toolsOf`), as GitHub's dispatcher does: it can't know any of these.
 - **Only when the box's own isn't the version asked for** (`versionMatches`): its numbers, a range of them (`>=18`), or a
   channel (`nightly`). A word that names no version in particular (`lts/*`, `latest`, `stable`), or none at all, takes the
-  box's own when it has one. What the box's program can't tell (it never says `lts/iron`, `oldstable`, or which targets a
-  Rust toolchain has) is installed to be sure, once. The tool is looked for in the `PATH` the next steps get, so one that an earlier step put in
-  `GITHUB_PATH` counts, on every target.
+  box's own when it has one that is released; after a step that asked for another, the newest. What the box's program
+  can't tell (it never says `lts/iron`, `oldstable`, or which targets a Rust toolchain has), or doesn't say (a Java that
+  doesn't name the vendor asked for, a program that fails), is installed to be sure. The tool is looked for in the `PATH`
+  the next steps get, with their variables, so one that an earlier step put in `GITHUB_PATH` counts, on every target.
 - **One installer, [mise](https://mise.jdx.dev)**, for the ten tools of the action table (node, pnpm, python, go, java, bun,
   deno, ruby, uv, rust). A program it doesn't know (a project's own `tool <program>`) is the box's own, or fails its step
   when there is none. The installer is downloaded at the first tool to install: a job that asks for none, or for what the
   box has, pays nothing.
 - **What it changes is what mise says** (`mise env`): the folders put first in `PATH`, and variables such as `JAVA_HOME`,
-  for the steps after it. A Rust toolchain is made rustup's default instead of the only one (`RUSTUP_TOOLCHAIN`): a
-  project's `rust-toolchain.toml` goes before it, as with the action.
+  for the steps after it. A Rust toolchain is made rustup's default instead of the only one (`RUSTUP_TOOLCHAIN`), once it
+  has the targets and components asked for: a project's `rust-toolchain.toml` goes before it, as with the action.
 - **One that can't be installed fails its step**, which says which and why, as on GitHub. Nothing is built from its source
   (Ruby and Python can be): that takes many minutes, if the box can do it at all. A version with no build ready fails in
   seconds instead.

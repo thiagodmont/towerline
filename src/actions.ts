@@ -16,8 +16,6 @@ export type ActionUse =
       /** The `with` inputs that say the version asked for, and the one naming a file that says it. */
       version?: string[];
       versionFile?: string;
-      /** How the program says its version (`--version` by default). */
-      versionArgs?: string[];
       /** Other inputs a target that installs it needs, passed along by their names (setup-java's `distribution`). */
       carry?: string[];
       /** The input the action's own ref is, when it says a version (`dtolnay/rust-toolchain@1.90`). */
@@ -50,20 +48,18 @@ export const ACTIONS: Readonly<Record<string, ActionUse>> = {
     tool: "go",
     version: ["go-version"],
     versionFile: "go-version-file",
-    versionArgs: ["version"],
   },
   "actions/setup-java": {
     kind: "tool",
     tool: "java",
     version: ["java-version"],
     versionFile: "java-version-file",
-    versionArgs: ["-version"],
     carry: ["distribution"],
   },
   "oven-sh/setup-bun": { kind: "tool", tool: "bun", version: ["bun-version"], versionFile: "bun-version-file" },
   "denoland/setup-deno": { kind: "tool", tool: "deno", version: ["deno-version"] },
   "ruby/setup-ruby": { kind: "tool", tool: "ruby", version: ["ruby-version"] },
-  "astral-sh/setup-uv": { kind: "tool", tool: "uv", version: ["version"] },
+  "astral-sh/setup-uv": { kind: "tool", tool: "uv", version: ["version"], versionFile: "version-file" },
   "dtolnay/rust-toolchain": {
     kind: "tool",
     tool: "cargo",
@@ -78,6 +74,9 @@ export const ACTIONS: Readonly<Record<string, ActionUse>> = {
     carry: ["toolchain"],
   },
 };
+
+/** How a program says its version, when it isn't with `--version`: whichever action sets it up. */
+export const VERSION_ARGS: Readonly<Record<string, readonly string[]>> = { go: ["version"], java: ["-version"] };
 
 /** An action's name in the table: `owner/repo[/path]`, lower case, without its ref. */
 export function actionName(uses: string): string {
@@ -120,6 +119,11 @@ export function versionIn(said: string): string | undefined {
   return /\d+(?:\.\d+)*/.exec(said)?.[0];
 }
 
+/** The same, with the channel of one that isn't released (`1.92.0-nightly`), to say it. */
+export function versionSaid(said: string): string | undefined {
+  return /\d+(?:\.\d+)*(?:-(?:nightly|beta|canary|rc|ea|dev)\b)?/.exec(said)?.[0];
+}
+
 /**
  * A version asked for, as each kind of it: its numbers (`20`, `3.4.1`), a range of them (`>=18`), `any` for a word that
  * names none in particular (`lts/*`, `latest`, `stable`), or other words: a channel (`nightly`), one build (`1.4.0-rc.1`),
@@ -144,8 +148,11 @@ export function wantedVersion(asked: string): Wanted {
 /** Whether a range has a version, by its numbers alone (`1.21` is `1.21.0`). */
 export function inRange(range: string, version: string): boolean {
   const [major = "0", minor = "0", patch = "0"] = version.split(".");
+  const has = (its: string) => Bun.semver.satisfies(`${major}.${minor}.${patch}`, its);
+  // Python's ranges may leave versions out (`>=3.11,!=3.12.*`), which npm's have no way to say.
+  const out = /,?\s*!=\s*([^\s,]+)/g;
   try {
-    return Bun.semver.satisfies(`${major}.${minor}.${patch}`, range);
+    return has(range.replace(out, "")) && ![...range.matchAll(out)].some(([, its]) => has(its as string));
   } catch {
     return false;
   }
@@ -153,6 +160,8 @@ export function inRange(range: string, version: string): boolean {
 
 /** The channels a program names in its version when it is of one: `cargo 1.92.0-nightly`. */
 const CHANNEL = /^(?:nightly|beta|canary)$/;
+/** What a program says of a version that isn't released: it is no `1.92`, `stable` or `latest`. */
+const UNRELEASED = /\d-(?:nightly|beta|canary|rc|ea|dev)\b/;
 
 /**
  * Whether what a program says of its version is the one asked for (`wantedVersion`): its numbers start with those asked
@@ -161,6 +170,7 @@ const CHANNEL = /^(?:nightly|beta|canary)$/;
  */
 export function versionMatches(asked: string, said: string): boolean | undefined {
   const wanted = wantedVersion(asked);
+  if (wanted.kind !== "word" && UNRELEASED.test(said)) return false;
   if (wanted.kind === "any") return true;
   const installed = versionIn(said) ?? "";
   if (wanted.kind === "word") return said.includes(wanted.text) || (CHANNEL.test(wanted.text) ? false : undefined);
@@ -180,9 +190,9 @@ const TOOL_VERSIONS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The version a file says for `tool`: `package.json`'s `packageManager`, `volta` or `engines`, `go.mod`'s `go`,
- * `pyproject.toml`'s `requires-python`, its line of `.tool-versions`, else the file's first line. Nothing when there is
- * none.
+ * The version a file says for `tool`: `package.json`'s `packageManager`, `volta` or `engines`, `go.mod`'s `go`, what
+ * `pyproject.toml` or `uv.toml` requires, its line of `.tool-versions`, else the file's first line. Nothing when there
+ * is none.
  */
 export function versionFromFile(path: string, tool: string): string | undefined {
   if (!existsSync(path)) return undefined;
@@ -210,12 +220,46 @@ export function versionFromFile(path: string, tool: string): string | undefined 
   if (name === ".tool-versions") {
     return only(new RegExp(`^${TOOL_VERSIONS[tool] ?? tool}\\s+(\\S+)`, "m").exec(content)?.[1]);
   }
-  if (name.endsWith(".toml")) return /^requires-python\s*=\s*["']([^"']+)["']/m.exec(content)?.[1];
+  if (name.endsWith(".toml")) return versionFromToml(content, name, tool);
   const lines = content.split("\n").map((line) => line.trim());
   return only(lines.find((line) => line !== "" && !line.startsWith("#")));
 }
 
-/** The version a tool step asks for: from its `with` inputs, a file they name, or the workspace's `package.json`. */
+/** What a TOML file requires, as setup-python and setup-uv read it: Poetry's Python only without a `[project]`. */
+function versionFromToml(content: string, name: string, tool: string): string | undefined {
+  let its: unknown;
+  try {
+    its = Bun.TOML.parse(content);
+  } catch {
+    return undefined;
+  }
+  const at = (...keys: string[]) => keys.reduce<unknown>((on, key) => (on as Record<string, unknown>)?.[key], its);
+  let said: unknown;
+  if (tool === "uv") said = name === "uv.toml" ? at("required-version") : at("tool", "uv", "required-version");
+  if (tool === "python3") {
+    said =
+      at("project") === undefined ? at("tool", "poetry", "dependencies", "python") : at("project", "requires-python");
+  }
+  return typeof said === "string" ? said : undefined;
+}
+
+/**
+ * A Rust toolchain that is said from today (`stable minus 8 releases`, `stable 18 months ago`), by its number, as
+ * dtolnay/rust-toolchain counts it: a release every six weeks since 1.0. Any other as it is.
+ */
+export function rustToolchain(asked: string, now = new Date()): string {
+  const [, less, count, unit] =
+    /^stable (?:minus (\d+) releases?|(\d+) (year|month|week|day)s? ago)$/.exec(asked) ?? [];
+  const then = new Date(now);
+  if (less === undefined && count === undefined) return asked;
+  if (unit === "year") then.setUTCFullYear(then.getUTCFullYear() - Number(count));
+  else if (unit === "month") then.setUTCMonth(then.getUTCMonth() - Number(count));
+  else if (unit !== undefined) then.setUTCDate(then.getUTCDate() - Number(count) * (unit === "week" ? 7 : 1));
+  const days = Math.floor(then.getTime() / 86_400_000);
+  return `1.${Math.floor((days - 16_569) / 42) - Number(less ?? 0)}`;
+}
+
+/** The version a tool step asks for: from its `with` inputs, a file they name, or those its action looks in by itself. */
 export function askedVersion(
   use: Extract<ActionUse, { kind: "tool" }>,
   inputs: Record<string, string>,
@@ -226,11 +270,16 @@ export function askedVersion(
   const ruby = use.tool === "ruby" ? inputs["ruby-version"] || "default" : undefined;
   if (ruby === "default") return its(".ruby-version") ?? its(".tool-versions");
   if (ruby === ".ruby-version" || ruby === ".tool-versions") return its(ruby);
-  for (const key of use.version ?? []) if (inputs[key]) return inputs[key];
+  for (const key of use.version ?? []) {
+    const said = inputs[key];
+    if (said) return use.tool === "cargo" ? rustToolchain(said) : said;
+  }
   const file = use.versionFile === undefined ? undefined : inputs[use.versionFile];
   if (file) return versionFromFile(join(workspace, file), use.tool);
-  // Read when no version is given: `packageManager` by pnpm/action-setup, `.python-version` by setup-python.
+  // Read when no version is given: `packageManager` by pnpm/action-setup, `.python-version` by setup-python, what the
+  // project requires by setup-uv.
   if (use.tool === "pnpm") return its("package.json");
   if (use.tool === "python3") return its(".python-version");
+  if (use.tool === "uv") return its("uv.toml") ?? its("pyproject.toml");
   return undefined;
 }

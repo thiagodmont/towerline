@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isBasicExpression, isMapping, isSequence } from "@actions/workflow-parser";
@@ -9,8 +9,9 @@ import {
   actionName,
   askedVersion,
   unrunnableAction,
-  versionIn,
+  VERSION_ARGS,
   versionMatches,
+  versionSaid,
   withRef,
 } from "./actions.ts";
 import type { Io } from "./cli.ts";
@@ -113,7 +114,8 @@ export async function steps(args: readonly string[], io: Io, sys: System): Promi
     sys,
     // The target it runs on, as whoever started it says (GitHub's dispatcher, a slot here): its settings there.
     jobRouting(settings.routing, job.key, sys.env[TARGET_VAR] || LOCAL),
-    sys.env[TOOLS_VAR] ? new Installer(sys.env[TOOLS_VAR], sys) : undefined,
+    // Never in a container of the user's machines, whatever its image's variables say.
+    sys.env[TOOLS_VAR] && sys.env[CONTAINER_VAR] === undefined ? new Installer(sys.env[TOOLS_VAR], sys) : undefined,
   );
   return say(spec, ended, io);
 }
@@ -172,7 +174,7 @@ export async function runSteps(
   io: Io,
   sys: System,
   routing: JobRouting = jobRouting(NO_SETTINGS.routing, job.key),
-  installer?: Pick<Installer, "has" | "adds" | "install">,
+  installer?: Pick<Installer, "has" | "lacks" | "install">,
 ): Promise<Ended> {
   const say = (line: string) => io.err(`towerline: ${line}\n`);
   const workspace = sys.cwd;
@@ -608,7 +610,7 @@ interface Using {
   packed: () => Promise<Pack | string>;
   signal: AbortSignal;
   /** What installs a tool, on a machine made for this job: without it, only what is there is used. */
-  installer: Pick<Installer, "has" | "adds" | "install"> | undefined;
+  installer: Pick<Installer, "has" | "lacks" | "install"> | undefined;
   /** Hears what a tool it installed changes for the steps after it. */
   installed: (its: Installed) => void;
 }
@@ -638,50 +640,75 @@ async function useAction(
   if (use.kind === "keep") {
     return upload(given, { cwd: workspace, home: sys.env.HOME || homedir() }, await packed(), say, signal);
   }
-  /** The one that a step with this environment finds: what it says of its version, or nothing when there is none. */
+  /**
+   * The one that a step with this environment finds: what it says of its version (no words when it fails), or nothing
+   * when there is none.
+   */
   const look = async (its: Record<string, string | undefined>) => {
     const found = Bun.which(use.tool, its.PATH ? { PATH: its.PATH } : {});
     if (found === null) return undefined;
-    const { out, err } = await sys.exec([found, ...(use.versionArgs ?? ["--version"])], { env: its });
-    return `${out}\n${err}`;
+    try {
+      const command = [found, ...(VERSION_ARGS[use.tool] ?? ["--version"])];
+      const { code, out, err } = await sys.exec(command, { env: its, signal });
+      // Java says before it which options it takes from its variables: they may have numbers.
+      return code === 0 ? `${out}\n${err}`.replace(/^(?:NOTE: )?Picked up .*$/gm, "") : "";
+    } catch (error) {
+      if (signal.aborted) return "";
+      throw error;
+    }
+  };
+  const stopped = () => {
+    say("stopped: its timeout-minutes passed, or its job was stopped");
+    return 1;
   };
   const inputs = withRef(use, uses, given);
   const asked = askedVersion(use, inputs, workspace);
+  const file = use.versionFile === undefined ? undefined : inputs[use.versionFile];
+  if (asked === undefined && file) {
+    const there = existsSync(join(workspace, file));
+    say(`\`${file}\` ${there ? `says no version of ${use.tool} that Towerline can read` : "isn't here"}: any will do`);
+  }
   const said = await look(env);
-  const version = said === undefined ? undefined : versionIn(said);
+  if (signal.aborted) return stopped();
+  const version = said === undefined ? undefined : versionSaid(said);
   // Whether it is the one asked for: nothing when it can't be told, which one that installs makes sure of.
   const right =
-    said === undefined ? false : asked === undefined || version === undefined || versionMatches(asked, said);
-  if (installer?.has(use.tool) && (right !== true || installer.adds(use.tool, inputs))) {
+    said === undefined ? false : version === undefined ? undefined : asked === undefined || versionMatches(asked, said);
+  const lacks = right === true ? installer?.lacks(use.tool, asked, inputs, said as string) : undefined;
+  if (installer?.has(use.tool) && (right !== true || lacks !== undefined)) {
     // Without the checksum that pnpm's may have.
     const which =
       (asked ?? "")
         .trim()
         .replace(/\+sha\d+\.\S+/g, "")
         .replace(/\s*\n\s*/g, ", ") || "(any version)";
-    say(`installs ${use.tool} ${which}: ${said === undefined ? "there is none here" : `${version} is here`}`);
+    const here =
+      said === undefined
+        ? "there is none here"
+        : version === undefined
+          ? "the one here doesn't say its version"
+          : `${version} is here${lacks === undefined ? "" : `, ${lacks}`}`;
+    say(`installs ${use.tool} ${which}: ${here}`);
     const began = Date.now();
     let its: Installed;
     try {
       its = await installer.install(use.tool, asked, inputs, signal);
     } catch (error) {
-      say(
-        signal.aborted
-          ? "stopped: its timeout-minutes passed, or its job was stopped"
-          : `couldn't install ${use.tool} ${which}: ${(error as Error).message}`,
-      );
+      if (signal.aborted) return stopped();
+      say(`couldn't install ${use.tool} ${which}: ${(error as Error).message}`);
       return 1;
     }
     installed(its);
     const PATH = [...its.paths, env.PATH].filter(Boolean).join(":");
-    const now = versionIn((await look({ ...env, ...its.env, PATH })) ?? "");
+    const now = versionSaid((await look({ ...env, ...its.env, PATH })) ?? "");
+    if (signal.aborted) return stopped();
     say(`installed ${use.tool}${now === undefined ? "" : ` ${now}`}, in ${Math.round((Date.now() - began) / 1000)} s`);
     return 0;
   }
   if (said === undefined) throw new CantRun(`it sets up \`${use.tool}\`, which isn't installed here`);
   if (right === false) say(`uses the installed ${use.tool} ${version}, not ${asked} as asked`);
   else {
-    const unsure = right === undefined ? ` (${asked?.replace(/\s*\n\s*/g, ", ")} is asked for)` : "";
+    const unsure = right === undefined && asked ? ` (${asked.replace(/\s*\n\s*/g, ", ")} is asked for)` : "";
     say(`uses the installed ${use.tool}${version === undefined ? "" : ` ${version}`}${unsure}`);
   }
   return 0;

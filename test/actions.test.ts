@@ -8,6 +8,7 @@ import {
   actionName,
   askedVersion,
   parseActions,
+  rustToolchain,
   unrunnableAction,
   versionFromFile,
   versionIn,
@@ -73,6 +74,20 @@ describe("a tool's version", () => {
     expect(versionMatches("ruby-3.4.1", "ruby 3.4.1 (2025-12-25)")).toBe(true);
     expect(versionMatches("11.2.0+sha512.abc", "11.2.0")).toBe(true);
     expect(versionMatches("11.2.0+sha512.abc", "11.3.0")).toBe(false);
+    // One that isn't released is no version, range or `stable` asked for.
+    for (const asked of ["stable", "latest", "1.92", ">=1.90"]) {
+      expect([asked, versionMatches(asked, "cargo 1.92.0-nightly (abc 2026-10-01)")]).toEqual([asked, false]);
+      expect([asked, versionMatches(asked, "cargo 1.92.0 (abc 2026-10-01)")]).toEqual([asked, true]);
+    }
+    // Python's ranges may leave versions out.
+    const python = [">=3.11,<3.14,!=3.12.*", ">=3.11, != 3.12.4", "!=3.12.*"].map((range) =>
+      ["3.11.9", "3.12.1", "3.12.4", "3.13.2"].map((version) => versionMatches(range, version)),
+    );
+    expect(python).toEqual([
+      [true, false, false, true],
+      [true, true, false, true],
+      [true, false, false, true],
+    ]);
     // A channel, or one build: said by its name.
     expect(versionMatches("nightly", "cargo 1.92.0-nightly (abc 2025-10-01)")).toBe(true);
     expect(versionMatches("nightly", "cargo 1.90.0 (abc 2025-10-01)")).toBe(false);
@@ -122,8 +137,22 @@ describe("a tool's version", () => {
       versionFromFile(join(dir, ".tool-versions"), name),
     );
     expect(listed).toEqual(["24.1.0", "3.13", "1.25", "3.4.1", "21.0.5+11.0.LTS", undefined]);
-    writeFileSync(join(dir, "pyproject.toml"), '[project]\nname = "x"\nrequires-python = ">=3.11"\n');
-    expect(versionFromFile(join(dir, "pyproject.toml"), "python3")).toBe(">=3.11");
+    const toml = (name: string, content: string, tool: string) => {
+      writeFileSync(join(dir, name), content);
+      return versionFromFile(join(dir, name), tool);
+    };
+    const project = `[tool.other]\nrequires-python = "2"\n[project]\n  requires-python = '>=3.11' # why\n`;
+    const poetry = `[tool.poetry.dependencies]\npython = "~3.11"\n`;
+    expect(toml("pyproject.toml", project, "python3")).toBe(">=3.11");
+    expect(toml("pyproject.toml", poetry, "python3")).toBe("~3.11");
+    // As setup-python: Poetry's own only when the project doesn't say it the standard way.
+    expect(toml("pyproject.toml", `[project]\nname = "x"\n${poetry}`, "python3")).toBeUndefined();
+    expect(toml("pyproject.toml", `[tool.uv]\nrequired-version = "==0.8.0"\n`, "uv")).toBe("==0.8.0");
+    expect(toml("uv.toml", `required-version = "0.9.1"\n`, "uv")).toBe("0.9.1");
+    for (const odd of ["[project\n", "", "[project]\nrequires-python = 3\n"]) {
+      expect(toml("pyproject.toml", odd, "python3")).toBeUndefined();
+    }
+    expect(toml("mise.toml", `[tools]\nnode = "24"\n`, "node")).toBeUndefined();
     expect(versionFromFile(join(dir, "missing"), "node")).toBeUndefined();
     mkdirSync(join(dir, "broken"));
     writeFileSync(join(dir, "broken", "package.json"), "{");
@@ -147,6 +176,36 @@ describe("a tool's version", () => {
     expect(askedVersion(tool("actions/setup-python"), {}, dir)).toBeUndefined();
     writeFileSync(join(dir, ".python-version"), "3.12\n");
     expect(askedVersion(tool("actions/setup-python"), {}, dir)).toBe("3.12");
+    const uv = (inputs = {}) => askedVersion(tool("astral-sh/setup-uv"), inputs, dir);
+    expect(uv()).toBeUndefined();
+    writeFileSync(join(dir, "pyproject.toml"), `[tool.uv]\nrequired-version = ">=0.8"\n`);
+    expect(uv()).toBe(">=0.8");
+    writeFileSync(join(dir, "uv.toml"), `required-version = "==0.8.0"\n`);
+    expect([uv(), uv({ "version-file": "pyproject.toml" }), uv({ version: "0.9" })]).toEqual([
+      "==0.8.0",
+      ">=0.8",
+      "0.9",
+    ]);
+  });
+
+  it("is a number for a Rust toolchain said from today, as its action counts them", () => {
+    const now = new Date("2026-12-26T12:00:00Z");
+    const table = [
+      // 1.0 came out on 2015-05-15, and one every six weeks since.
+      ["stable minus 0 releases", "1.101"],
+      ["stable minus 1 release", "1.100"],
+      ["stable minus 8 releases", "1.93"],
+      ["stable 18 months ago", "1.88"],
+      ["stable 1 year ago", "1.92"],
+      ["stable 6 weeks ago", "1.100"],
+      ["stable 1 day ago", "1.101"],
+      ["stable", "stable"],
+      ["stable,nightly", "stable,nightly"],
+      ["beta 6 weeks ago", "beta 6 weeks ago"],
+    ];
+    expect(table.map(([asked]) => [asked, rustToolchain(asked as string, now)])).toEqual(table);
+    const rust = askedVersion(tool("dtolnay/rust-toolchain"), { toolchain: "stable minus 8 releases" }, dir);
+    expect(rust).toMatch(/^1\.\d+$/);
   });
 
   it("is an action's own ref, when that says one", () => {

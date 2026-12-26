@@ -75,8 +75,8 @@ export class Installer {
   readonly #download: (url: string, signal: AbortSignal) => Promise<Uint8Array>;
   readonly #sleep: (ms: number) => Promise<void>;
   #mise: string | undefined;
-  /** What each tool it installed changes, by what was asked: the same asked again is there already. */
-  readonly #done = new Map<string, Installed>();
+  /** The programs it installed: what is there of them is its own. */
+  readonly #did = new Set<string>();
 
   constructor(
     dir: string,
@@ -101,9 +101,26 @@ export class Installer {
     return Object.hasOwn(NAMES, tool);
   }
 
-  /** Whether a step asks for more of `tool` than a version, which the one that is there may not have. */
-  adds(tool: string, inputs: Readonly<Record<string, string>>): boolean {
-    return tool === "cargo" && RUST_PARTS.some(({ inputs: names }) => names.some((name) => inputs[name]));
+  /**
+   * Why the `tool` that is there may not do for a step, though its version does; nothing when it does. `said` is what it
+   * says of its version.
+   */
+  lacks(
+    tool: string,
+    asked: string | undefined,
+    inputs: Readonly<Record<string, string>>,
+    said: string,
+  ): string | undefined {
+    // `latest` or `stable` is the box's own, or the newest: never the one that another step asked for.
+    if (this.#did.has(tool) && asked !== undefined && wantedVersion(asked).kind === "any") {
+      return "which an earlier step asked for";
+    }
+    if (tool === "java" && inputs.distribution && !said.toLowerCase().includes(vendorOf(inputs))) {
+      return `which doesn't say it is \`${vendorOf(inputs)}\``;
+    }
+    const parts = tool === "cargo" ? RUST_PARTS.filter(({ inputs: names }) => names.some((name) => inputs[name])) : [];
+    if (parts.length > 0) return `maybe without its ${parts.map(({ command }) => `${command}s`).join(" and ")}`;
+    return undefined;
   }
 
   /**
@@ -117,9 +134,6 @@ export class Installer {
     inputs: Readonly<Record<string, string>>,
     signal: AbortSignal,
   ): Promise<Installed> {
-    const key = JSON.stringify([tool, asked, inputs]);
-    const before = this.#done.get(key);
-    if (before !== undefined) return before;
     const rust = tool === "cargo";
     const versions = (asked ?? "").split(rust ? /[\s,]+/ : "\n").map((line) => line.trim());
     const wanted = versions.some(Boolean) ? versions.filter(Boolean) : [""];
@@ -127,6 +141,7 @@ export class Installer {
     if (rust) wanted.reverse();
     const mise = await this.#installer(signal);
     const all: Installed = { paths: [], env: {} };
+    let makeDefault = async () => {};
     for (const version of wanted) {
       const name = `${NAMES[tool]}@${await this.#version(mise, tool, version, inputs, signal)}`;
       await this.#run([mise, "--no-config", "install", name], signal);
@@ -135,18 +150,20 @@ export class Installer {
       const { RUSTUP_TOOLCHAIN: toolchain, ...rest } = env;
       if (toolchain !== undefined) {
         const rustup = (...args: string[]) => this.#run([join(paths[0] ?? "", "rustup"), ...args], signal, rest);
-        await rustup("default", toolchain);
         for (const { inputs: names, command } of RUST_PARTS) {
           const parts = names.flatMap((name) => (inputs[name] ?? "").split(/[\s,]+/).filter(Boolean));
           const odd = parts.find((part) => !/^\w[\w.-]*$/.test(part));
           if (odd !== undefined) throw new Error(`\`${odd}\` isn't a name rustup knows`);
           if (parts.length > 0) await rustup(command, "add", "--toolchain", toolchain, ...parts);
         }
+        // Once all of it is there: a step that fails leaves the one before as it was.
+        makeDefault = async () => void (await rustup("default", toolchain));
       }
       all.paths.unshift(...paths);
       Object.assign(all.env, rest);
     }
-    this.#done.set(key, all);
+    await makeDefault();
+    this.#did.add(tool);
     return all;
   }
 
@@ -159,8 +176,7 @@ export class Installer {
     signal: AbortSignal,
   ): Promise<string> {
     const wanted = wantedVersion(asked);
-    const given = (inputs.distribution || "temurin").toLowerCase();
-    const vendor = tool === "java" ? `${JAVA[given] ?? given}-` : "";
+    const vendor = tool === "java" ? `${vendorOf(inputs)}-` : "";
     const newest = (range?: string) => this.#newest(mise, tool, vendor, range, signal);
     let version: string;
     if (wanted.kind === "range") version = await newest(wanted.text);
@@ -270,7 +286,11 @@ export class Installer {
     });
     if (code === 0) return { out };
     const lines = err.split("\n").map((line) => line.trim());
-    const why = lines.find((line) => line.startsWith("mise ERROR")) ?? lines.filter(Boolean).at(-1);
+    // mise says first that a program failed, then what it said; rustup, its error, then what to do about it.
+    const why =
+      ["mise ERROR Failed to install", "mise ERROR", "error:"]
+        .map((start) => lines.find((line) => line.startsWith(start)))
+        .find((line) => line !== undefined) ?? lines.filter(Boolean).at(-1);
     throw new Error(why?.replace(/^mise ERROR\s+/, "") ?? `\`${command[0]}\` exited with ${code}`);
   }
 
@@ -296,6 +316,12 @@ export class Installer {
       NO_COLOR: "1",
     };
   }
+}
+
+/** The vendor of the Java a step asks for, by mise's name for it. */
+function vendorOf(inputs: Readonly<Record<string, string>>): string {
+  const given = (inputs.distribution || "temurin").toLowerCase();
+  return JAVA[given] ?? given;
 }
 
 /** Whether version `a` comes after `b`: both numbers alone. */
