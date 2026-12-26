@@ -419,24 +419,24 @@ describe("a target that refuses a start", () => {
   it("is asked by one job alone, then given the others", async () => {
     const box = new FakeTarget("box", 3);
     box.startError = full();
-    let asked = 0;
+    const asked: string[] = [];
+    let let_ = () => {};
+    const hold = new Promise<void>((resolve) => {
+      let_ = resolve;
+    });
     const start = box.start.bind(box);
     box.start = (job) => {
-      asked++;
+      // The fifth doesn't answer: held as it is asked, as a busy machine may look only once it was.
+      if (asked.push(job.name) === 5) box.hold = hold;
       return start(job);
     };
     const { q } = with_([box]);
     const jobs = ["a", "b", "c"].map((name) => q.submit({ ...there, name }, run().listen));
-    await until("each to be refused once", () => asked === 3);
-    await until("the first to be asked for again", () => asked === 4);
-    let let_ = () => {};
-    box.hold = new Promise((resolve) => {
-      let_ = resolve;
-    });
-    await until("it to be asked again, and not to answer", () => asked === 5);
+    await until("the first to be asked for again, twice", () => asked.length >= 5);
     box.startError = undefined;
     await Bun.sleep(60);
-    expect(asked).toBe(5);
+    // Each refused once, then the first alone.
+    expect(asked).toEqual(["a", "b", "c", "a", "a"]);
     let_();
     await until("all to run", () => box.started.length === 3);
     expect(starts(box)).toEqual(jobs.map((job) => job.id));
@@ -1254,7 +1254,8 @@ describe("a job whose provider has no machine for it yet", () => {
     const { cloud, q } = all;
     const { id } = await waiting(all);
     cloud.refuse(id, new StartRefused("no machine left"));
-    await until("it to be refused", () => q.get(id)?.state === "queued");
+    // It is back in the queue for 40 ms only, which a busy machine may not see.
+    await until("it to be refused", () => q.get(id)?.state === "queued" || cloud.started.length === 2);
     const second = q.submit({ ...there, name: "unit" }, run().listen);
     await until("it to be asked for again", () => cloud.started.length === 2);
     await Bun.sleep(80);
@@ -1278,7 +1279,7 @@ describe("a job whose provider has no machine for it yet", () => {
     // It waits on, and may be refused still.
     expect(q.get(id)?.remote?.waits).toBe(true);
     cloud.refuse(id, new StartRefused("no machine left"));
-    await until("it to be back", () => q.get(id)?.state === "queued");
+    await until("it to be back", () => q.get(id)?.state === "queued" || cloud.started.length > 3);
     await q.close();
   });
 

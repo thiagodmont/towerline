@@ -8,10 +8,12 @@ import {
   actionName,
   askedVersion,
   parseActions,
+  rustToolchain,
   unrunnableAction,
   versionFromFile,
   versionIn,
   versionMatches,
+  withRef,
 } from "../src/actions.ts";
 import { readSettings, SETTINGS_FILE } from "../src/settings.ts";
 
@@ -56,13 +58,52 @@ describe("a tool's version", () => {
     expect(versionIn("nothing")).toBeUndefined();
   });
 
-  it("matches when its numbers start with those asked; anything for a range or a name", () => {
+  it("matches when its numbers start with those asked, or are in the range; anything for no version in particular", () => {
     expect(versionMatches("20", "20.11.0")).toBe(true);
     expect(versionMatches("v20.11", "20.11.0")).toBe(true);
     expect(versionMatches("20.x", "20.1.0")).toBe(true);
     expect(versionMatches("18", "20.11.0")).toBe(false);
     expect(versionMatches("lts/*", "20.11.0")).toBe(true);
-    expect(versionMatches(">=18", "16.0.0")).toBe(true);
+    expect(versionMatches("20.x.x", "20.1.0")).toBe(true);
+    // A range, by the version's numbers alone.
+    expect(versionMatches(">=18", "16.0.0")).toBe(false);
+    expect(versionMatches(">=18", "18.0.0")).toBe(true);
+    expect(versionMatches("^3.9 || 3.13.x", "3.13")).toBe(true);
+    expect(versionMatches("~1.40", "nothing")).toBe(false);
+    // As the files that say it write it.
+    expect(versionMatches("ruby-3.4.1", "ruby 3.4.1 (2025-12-25)")).toBe(true);
+    expect(versionMatches("11.2.0+sha512.abc", "11.2.0")).toBe(true);
+    expect(versionMatches("11.2.0+sha512.abc", "11.3.0")).toBe(false);
+    // One that isn't released is no version, range or `stable` asked for.
+    for (const asked of ["stable", "latest", "1.92", ">=1.90"]) {
+      expect([asked, versionMatches(asked, "cargo 1.92.0-nightly (abc 2026-10-01)")]).toEqual([asked, false]);
+      expect([asked, versionMatches(asked, "cargo 1.92.0 (abc 2026-10-01)")]).toEqual([asked, true]);
+    }
+    // Python's ranges may leave versions out.
+    const python = [">=3.11,<3.14,!=3.12.*", ">=3.11, != 3.12.4", "!=3.12.*"].map((range) =>
+      ["3.11.9", "3.12.1", "3.12.4", "3.13.2"].map((version) => versionMatches(range, version)),
+    );
+    expect(python).toEqual([
+      [true, false, false, true],
+      [true, true, false, true],
+      [true, false, false, true],
+    ]);
+    // A channel, or one build: said by its name.
+    expect(versionMatches("nightly", "cargo 1.92.0-nightly (abc 2025-10-01)")).toBe(true);
+    expect(versionMatches("nightly", "cargo 1.90.0 (abc 2025-10-01)")).toBe(false);
+    // What a program never says of itself can't be told.
+    for (const word of [
+      "1.4.0-rc.1",
+      "lts/iron",
+      "lts/-1",
+      "oldstable",
+      "nightly-2026-12-01",
+      "stable, nightly",
+      "3.12\n3.13",
+    ]) {
+      expect([word, versionMatches(word, "1.4.0")]).toEqual([word, undefined]);
+    }
+    expect(versionMatches(">=3.9,<3.14", "3.13.1")).toBe(true);
     // Java 8 says 1.8.0; a 1.x asked for is still compared as written.
     expect(versionMatches("8", "1.8.0")).toBe(true);
     expect(versionMatches("11", "1.8.0")).toBe(false);
@@ -83,6 +124,42 @@ describe("a tool's version", () => {
     expect(versionFromFile(join(dir, "package.json"), "deno")).toBeUndefined();
     expect(versionFromFile(join(dir, "go.mod"), "go")).toBe("1.22");
     expect(versionFromFile(join(dir, ".nvmrc"), "node")).toBe("20");
+    // The one version it names, before a range of those that work.
+    mkdirSync(join(dir, "both"));
+    const both = { engines: { pnpm: ">=9" }, packageManager: "pnpm@11.2.0+sha512.abc" };
+    writeFileSync(join(dir, "both", "package.json"), JSON.stringify(both));
+    expect(versionFromFile(join(dir, "both", "package.json"), "pnpm")).toBe("11.2.0+sha512.abc");
+    writeFileSync(
+      join(dir, ".tool-versions"),
+      "ruby 3.4.1\nnodejs 24.1.0\npython 3.13\ngolang 1.25\njava temurin-21.0.5+11.0.LTS\n",
+    );
+    const listed = ["node", "python3", "go", "ruby", "java", "bun"].map((name) =>
+      versionFromFile(join(dir, ".tool-versions"), name),
+    );
+    expect(listed).toEqual(["24.1.0", "3.13", "1.25", "3.4.1", "21.0.5+11.0.LTS", undefined]);
+    const toml = (name: string, content: string, tool: string) => {
+      writeFileSync(join(dir, name), content);
+      return versionFromFile(join(dir, name), tool);
+    };
+    const project = `[tool.other]\nrequires-python = "2"\n[project]\n  requires-python = '>=3.11' # why\n`;
+    const poetry = `[tool.poetry.dependencies]\npython = "~3.11"\n`;
+    expect(toml("pyproject.toml", project, "python3")).toBe(">=3.11");
+    expect(toml("pyproject.toml", poetry, "python3")).toBe("~3.11");
+    // As setup-python: Poetry's own only when the project doesn't say it the standard way.
+    expect(toml("pyproject.toml", `[project]\nname = "x"\n${poetry}`, "python3")).toBeUndefined();
+    expect(toml("pyproject.toml", `[tool.uv]\nrequired-version = "==0.8.0"\n`, "uv")).toBe("==0.8.0");
+    expect(toml("uv.toml", `required-version = "0.9.1"\n`, "uv")).toBe("0.9.1");
+    const locked = `version = 1\nrequires-python = ">=3.11"\n[[package]]\nname = "ruff"\nversion = "0.5"\n`;
+    expect(toml("uv.lock", locked, "uv")).toBeUndefined();
+    expect(toml("uv.lock", `${locked}[[package]]\nname = "uv"\nversion = "0.8.1"\n`, "uv")).toBe("0.8.1");
+    expect(toml("requirements.txt", "ruff==0.5\nuvicorn==1\nuv\n", "uv")).toBeUndefined();
+    expect(toml("requirements.txt", "ruff==0.5\nuv >=0.8, <0.10 ; python_version > '3' # why\n", "uv")).toBe(
+      ">=0.8, <0.10",
+    );
+    for (const odd of ["[project\n", "", "[project]\nrequires-python = 3\n"]) {
+      expect(toml("pyproject.toml", odd, "python3")).toBeUndefined();
+    }
+    expect(toml("mise.toml", `[tools]\nnode = "24"\n`, "node")).toBeUndefined();
     expect(versionFromFile(join(dir, "missing"), "node")).toBeUndefined();
     mkdirSync(join(dir, "broken"));
     writeFileSync(join(dir, "broken", "package.json"), "{");
@@ -96,6 +173,58 @@ describe("a tool's version", () => {
     expect(askedVersion(node, { "node-version-file": "package.json" }, dir)).toBe("22");
     expect(askedVersion(node, {}, dir)).toBeUndefined();
     expect(askedVersion(tool("pnpm/action-setup"), {}, dir)).toBe("11.2.0");
+    expect(askedVersion(tool("ruby/setup-ruby"), {}, dir)).toBeUndefined();
+    writeFileSync(join(dir, ".tool-versions"), "ruby 3.3.0\n");
+    const ruby = (version?: string) =>
+      askedVersion(tool("ruby/setup-ruby"), version === undefined ? {} : { "ruby-version": version }, dir);
+    expect([ruby(), ruby("default"), ruby(".tool-versions"), ruby("3.2")]).toEqual(["3.3.0", "3.3.0", "3.3.0", "3.2"]);
+    writeFileSync(join(dir, ".ruby-version"), "ruby-3.4.1\n");
+    expect([ruby(), ruby("default"), ruby(".ruby-version")]).toEqual(["ruby-3.4.1", "ruby-3.4.1", "ruby-3.4.1"]);
+    expect(askedVersion(tool("actions/setup-python"), {}, dir)).toBeUndefined();
+    writeFileSync(join(dir, ".python-version"), "3.12\n");
+    expect(askedVersion(tool("actions/setup-python"), {}, dir)).toBe("3.12");
+    const uv = (inputs = {}) => askedVersion(tool("astral-sh/setup-uv"), inputs, dir);
+    expect(uv()).toBeUndefined();
+    writeFileSync(join(dir, "pyproject.toml"), `[tool.uv]\nrequired-version = ">=0.8"\n`);
+    expect(uv()).toBe(">=0.8");
+    writeFileSync(join(dir, "uv.toml"), `required-version = "==0.8.0"\n`);
+    expect([uv(), uv({ "version-file": "pyproject.toml" }), uv({ version: "0.9" })]).toEqual([
+      "==0.8.0",
+      ">=0.8",
+      "0.9",
+    ]);
+  });
+
+  it("is a number for a Rust toolchain said from today, as its action counts them", () => {
+    const now = new Date("2026-12-26T12:00:00Z");
+    const table = [
+      // 1.0 came out on 2015-05-15, and one every six weeks since.
+      ["stable minus 0 releases", "1.101"],
+      ["stable minus 1 release", "1.100"],
+      ["stable minus 8 releases", "1.93"],
+      ["stable 18 months ago", "1.88"],
+      ["stable 1 year ago", "1.92"],
+      ["stable 6 weeks ago", "1.100"],
+      ["stable 1 day ago", "1.101"],
+      ["stable", "stable"],
+      ["stable,nightly", "stable,nightly"],
+      ["beta 6 weeks ago", "beta 6 weeks ago"],
+    ];
+    expect(table.map(([asked]) => [asked, rustToolchain(asked as string, now)])).toEqual(table);
+    const rust = askedVersion(tool("dtolnay/rust-toolchain"), { toolchain: "stable minus 8 releases" }, dir);
+    expect(rust).toMatch(/^1\.\d+$/);
+  });
+
+  it("is an action's own ref, when that says one", () => {
+    const rust = tool("dtolnay/rust-toolchain");
+    const asked = (uses: string, inputs = {}) => withRef(rust, uses, inputs);
+    expect(asked("dtolnay/rust-toolchain@1.90.0")).toEqual({ toolchain: "1.90.0" });
+    expect(asked("dtolnay/rust-toolchain@nightly-2026-12-01")).toEqual({ toolchain: "nightly-2026-12-01" });
+    expect(asked("dtolnay/rust-toolchain@stable", { toolchain: "1.89" })).toEqual({ toolchain: "1.89" });
+    for (const ref of ["master", "v1", "d915a31d3cb64096b97269d1c7dd6373c82e7d31"]) {
+      expect(asked(`dtolnay/rust-toolchain@${ref}`)).toEqual({});
+    }
+    expect(withRef(tool("actions/setup-node"), "actions/setup-node@4.1", {})).toEqual({});
   });
 });
 

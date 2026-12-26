@@ -33,6 +33,23 @@ describe("the real system", () => {
     });
   });
 
+  it("waits no longer for a program that is stopped, though one that it started goes on", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tl-exec-"));
+    const [on, began] = [join(dir, "on"), performance.now()];
+    writeFileSync(on, "");
+    try {
+      // The one it starts holds its output open, for as long as this folder is there.
+      const script = `(while [ -e "${on}" ]; do sleep 0.1; done) & wait`;
+      const running = realSystem().exec(["sh", "-c", script], { signal: AbortSignal.timeout(200) });
+      await expect(running).rejects.toThrow("timed out");
+      expect(existsSync(on)).toBe(true);
+      expect(performance.now() - began).toBeLessThan(30_000);
+      await expect(realSystem().exec(["true"], { signal: AbortSignal.abort() })).rejects.toThrow("aborted");
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
   it("says when the process is asked to stop, by SIGTERM or SIGINT, and stops listening then", async () => {
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
       const before = process.listenerCount(signal);
