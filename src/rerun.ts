@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { CommitHere } from "./api.ts";
-import { gitWith, repositories } from "./checkout.ts";
+import { gitWith, remoteAddress, repositories } from "./checkout.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
 import { repoUrl } from "./codehost.ts";
@@ -96,7 +96,9 @@ async function folderOf(
     if (repo === undefined) return root;
     const remotes = (await git(["remote"], root)).out.split("\n").filter((name) => name !== "");
     for (const name of remotes) {
-      if (repoUrl((await git(["remote", "get-url", name], root)).out) === repo) return root;
+      const { out } = await git(["remote", "get-url", name], root);
+      // As it is written too: a job from before Towerline 0.30.0 has the relative path.
+      if (repoUrl(out) === repo || (await remoteAddress(out, root, git)) === repo) return root;
     }
   }
   return undefined;

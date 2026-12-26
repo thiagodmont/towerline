@@ -37,6 +37,10 @@ Each release's notes are its section here; the release workflow publishes them.
 - **`towerline config add targets boat` turns one cloud target on, and `config remove targets boat` turns it off**, with the
   others left as they are. `config set targets` takes the whole list still, so turning Boat on with it could turn GitHub
   off. `towerline agent status`, and the refusal of a job whose targets are all off here, say the new command.
+- **A job of a repository whose remote is a relative path (`../web.git`) runs on another machine or a box too.** Its commit
+  couldn't be fetched there: the path was read from Towerline's own folder. It is kept as the whole path now, one given
+  with `--repo` (as a hook gives it) too, so a machine limited to such a project (`towerline machines limit`) has to be
+  given it again.
 - **Ctrl-C, or a stop signal, no longer ends `towerline run` before its command when it comes just as the command
   starts.** On a busy machine the run could end at once with exit code 130, with its command still running and no longer
   in the queue. It waits for the command now, as at any other time.

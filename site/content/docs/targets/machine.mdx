@@ -192,7 +192,7 @@ mac (here)  router     1 of 2  -        api › ci/test
 phone       connected  0 of 2  web      idle
 ```
 
-- **A project is its repository's address**, not its folder's name, which any folder can have. You give the short name of one that has run jobs here, and `.` for the folder you are in. When two repositories have that name, the command lists them, and you give the address. For GitHub, the `https` and `ssh` addresses are the same repository; for another host, only the same address is: if you use both forms there, give both.
+- **A project is its repository's address**, not its folder's name, which any folder can have. You give the short name of one that has run jobs here, and `.` for the folder you are in. When two repositories have that name, the command lists them, and you give the address. For GitHub, the `https` and `ssh` addresses are the same repository; for another host, only the same address is: if you use both forms there, give both. A remote that is a path (`../web.git`) counts as the whole path since 0.30.0: a machine limited to such a project before has to be given it again.
 - **A job that can't go there** runs on the router, another machine or a cloud, when its `targets` have one. When none may run it, `towerline run` refuses it and says why.
 - **What runs there when you set a limit goes on** to its end, since that machine has the code already: `towerline cancel` stops it. The command says which jobs these are, and which waiting ones can now run nowhere.
 - **It hears nothing of the others**: in its own `towerline machines`, the router's jobs of other projects have no name.

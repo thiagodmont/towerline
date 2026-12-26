@@ -266,6 +266,13 @@ describe("the watched branches", () => {
     await w.pass();
     expect(starts).toBe(0);
     expect(readSeen(paths(home).watched)[`${root}\nmain`]).toBe(pushed);
+    // By the whole path its jobs have, when the remote's is from the repository's folder.
+    await run(root, "remote", "set-url", "origin", "../origin.git");
+    const again = await push(root, { "c.txt": "c" });
+    ran.add(`${again} ${realpathSync(origin)}`);
+    await w.pass();
+    expect(starts).toBe(0);
+    expect(readSeen(paths(home).watched)[`${root}\nmain`]).toBe(again);
   });
 
   it("runs what the new head's own settings say: nothing when they don't watch the branch", async () => {

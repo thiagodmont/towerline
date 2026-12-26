@@ -16,7 +16,7 @@ import {
   TICKET_MS,
   zoneOffset,
 } from "../src/dashboard.ts";
-import { viewOf } from "../src/machines.ts";
+import { type MachineView, viewOf } from "../src/machines.ts";
 import type { Job, JobState } from "../src/model.ts";
 import type { Joining } from "../src/network.ts";
 import { ticks } from "../src/pages.ts";
@@ -353,6 +353,15 @@ describe("the dashboard's server", () => {
         expect((await limit(wrong, `joins/${ID}/limit`))[0]).toBe(400);
       }
       expect(calls).toHaveLength(4);
+    });
+
+    it("offer no repository by the path from its folder that its old jobs have", async () => {
+      const limited = (m: MachineView) => ({ ...m, projects: ["../web.git", "/src/web.git"] });
+      const machines = { ...sample, machines: sample.machines.map(limited) };
+      const served = await serve(ask("/api/machines?limit=phone"), { ...of(), machines: () => machines }, ACCESS, PORT);
+      const page = await served.text();
+      expect(page).toContain('value="/src/web.git" checked>');
+      expect(page).not.toContain('value="../web.git"');
     });
 
     it("show what one may run in its row, chosen from the repositories jobs ran of here", async () => {
