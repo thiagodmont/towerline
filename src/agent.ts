@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { NO_ADDRESS, ownAddresses } from "./address.ts";
 import {
@@ -32,7 +32,7 @@ import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachinesView, machineName } from "./machines.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
-import { ownFolder, paths, socketTooLong } from "./paths.ts";
+import { inodeOf, ownFolder, paths, socketTooLong } from "./paths.ts";
 import { identity } from "./program.ts";
 import { PushedJobs, readPushed } from "./pushed.ts";
 import { type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
@@ -78,6 +78,8 @@ export interface AgentOptions {
   service?: ServiceName | undefined;
   /** The program to watch for an upgrade (`Watch`); none by default. */
   watch?: Watch;
+  /** How often it looks whether its folder is still there, in milliseconds. */
+  folderMs?: number;
   /** How often a leaving agent looks whether nothing runs or waits, in milliseconds. */
   checkMs?: number;
   /** How long after it starts a run from before may take to say itself again: until then it may go on, in milliseconds. */
@@ -158,6 +160,8 @@ export const UPGRADE_TRIES = 10;
 /** How a leaving agent leaves: to be started again (an upgrade, `agent restart`) or not (`agent install`). */
 export interface Left {
   restart: boolean;
+  /** Its folder isn't there any more: no one asked it to leave, and none could. */
+  gone?: true;
 }
 
 /**
@@ -255,6 +259,7 @@ export function startAgent({
   heartbeatMs = 15_000,
   service,
   watch,
+  folderMs = 30_000,
   checkMs = 250,
   runsMs = 15_000,
   pullRequests = new PullRequests(),
@@ -285,6 +290,16 @@ export function startAgent({
   const lock = takeLock(p.lock);
   // Another agent serves the folder: that is all a second one needs to know, whatever the configuration says now.
   if (lock === undefined) throw new AlreadyRunning(`an agent already serves \`${p.dir}\``);
+  const held = inodeOf(p.lock);
+  // Whether the folder is the one it serves still, by the lock it holds there. Deleted, or moved, no one finds this agent
+  // at its path; made again, it may be another's.
+  const here = () => {
+    try {
+      return inodeOf(p.lock) === held;
+    } catch (error) {
+      return !["ENOENT", "ENOTDIR"].includes((error as { code?: string }).code ?? "");
+    }
+  };
   let store: Store | undefined;
   try {
     // Only for what is said of an agent that doesn't answer: without it, it says no pid.
@@ -444,7 +459,7 @@ export function startAgent({
     });
     clearRuns(p.runs, say);
     // The agent a copy is from may run still, and follow its jobs.
-    const inode = String(statSync(p.state, { bigint: true }).ino);
+    const inode = inodeOf(p.state);
     const copy = isCopy(store.keptIn(), inode, p.mark);
     if (copy) reporter.leave();
     const abandoned = queue.recover({ copy });
@@ -723,6 +738,17 @@ export function startAgent({
     // Once a day from here, once nothing can fail its start any more (a failed start leaves no timer behind).
     pruning = setInterval(prune, PRUNE_EVERY_MS);
     pruning.unref?.();
+    // Twice in a row, so that no look falls as a folder is put in another's place.
+    let missing = 0;
+    const folderLooks = setInterval(() => {
+      missing = here() ? 0 : missing + 1;
+      if (missing < 2 || stopping) return;
+      stopping = true;
+      clearInterval(check);
+      say(`\`${p.dir}\` was deleted or moved: nothing finds this agent there any more, so it stops`);
+      leave({ restart: false, gone: true });
+    }, folderMs);
+    folderLooks.unref?.();
     load.start();
     // The containers of runs that were killed, and whether a runner can make one: now, then on a timer, one look at a
     // time.
@@ -809,12 +835,13 @@ export function startAgent({
       async stop() {
         stopping = true;
         clearInterval(check);
+        clearInterval(folderLooks);
         clearInterval(pruning);
         clearInterval(branchLooks);
         clearInterval(sweeps);
         clearInterval(tidies);
         clearInterval(looksAtRouter);
-        await upgrader?.stop();
+        await upgrader?.stop(here);
         tidier.stop();
         watcher?.stop();
         load.stop();
@@ -833,8 +860,12 @@ export function startAgent({
         // End each run's stream cleanly, then let the server finish what it was sending before it closes, but not
         // wait on a request that never ends (a body that never comes): those are cut after a second.
         for (const end of streams) end();
-        await Promise.race([server.stop(), Bun.sleep(1000)]);
-        await server.stop(true);
+        // Not in a folder that is another agent's by now: stopping the server removes the socket at its path, whosever
+        // it is. This one is served to no one, and ends with the process.
+        if (here()) {
+          await Promise.race([server.stop(), Bun.sleep(1000)]);
+          await server.stop(true);
+        } else server.unref();
         await dashboard?.stop();
         await Promise.race([Promise.all(looking), Bun.sleep(LOOKUP_GRACE_MS)]);
         // The statuses of the jobs just ended, posted if they can be in time; the next start posts the rest.
@@ -843,11 +874,15 @@ export function startAgent({
         } catch (error) {
           console.error(`towerline agent: couldn't post the statuses of the jobs just ended: ${String(error)}`);
         }
-        keepWhere(opened, inode, p.mark, say);
+        // Asked again: the folder may have changed hands while it waited.
+        const still = here();
+        if (still) keepWhere(opened, inode, p.mark, say);
         closed = true;
         opened.close();
-        rmSync(p.socket, { force: true });
-        rmSync(p.pid, { force: true });
+        if (still) {
+          rmSync(p.socket, { force: true });
+          rmSync(p.pid, { force: true });
+        }
         lock.close();
       },
     };

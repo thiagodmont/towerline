@@ -187,6 +187,16 @@ describe("a runner that upgrades itself", () => {
     expect(existsSync(join(root, "elsewhere"))).toBe(false);
   });
 
+  it("leaves what is downloaded in a folder that isn't its agent's any more", async () => {
+    const theirs = join(home().upgrades, "new-theirs");
+    const its = make();
+    mkdirSync(theirs, { recursive: true });
+    await its.stop(() => false);
+    expect(existsSync(theirs)).toBe(true);
+    await its.stop();
+    expect(existsSync(theirs)).toBe(false);
+  });
+
   it("starts, and stops, when what it downloaded can't be deleted", async () => {
     writeFileSync(home().upgrades, "not a folder");
     await make().stop();

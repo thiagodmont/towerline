@@ -34,6 +34,10 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
   one it was copied from.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
   process ends. A second agent finds it held and leaves, without failing (so its service doesn't restart it).
+- **It leaves once its folder is gone** (TOW-98): nothing can reach it there any more, and it ran on for ever. It looks
+  every 30 seconds whether `agent.lock` is the file it holds, and stops when it wasn't twice in a row: the folder was
+  deleted or moved. What is at its path by then may be another agent's, whose socket, pid and mark it leaves there. With a
+  folder that was deleted it can't stop what runs on a cloud target, which that target's own limits end.
 - `TOWERLINE_HOME` puts Towerline's folder elsewhere.
 - This machine's settings are in `config.json` in that folder, read when the agent starts (by hand, on demand or by
   launchd alike): `{"slots": 2}` gives the local target two slots (1 with no file; with 0 it only routes), and
