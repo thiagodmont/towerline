@@ -1058,7 +1058,10 @@ targets had room: with `targets: [instabox, boat]`, a box made by hand on the In
 - **The target takes no job for a while**, whoever asks: 15 seconds, 30, 1 minute, 2, then 5 after each refusal in a row,
   or as long as the provider says (`retryAfterSeconds`) when that is longer, 15 minutes at most. A job of its own that ends
   there has it asked at once, unless the provider said when. Then one job alone is given to it, the first in line, and the
-  others once that one is taken: ten jobs that wait are one start a try, not ten.
+  others once that one is taken: ten jobs that wait are one start a try, not ten. While that one waits for its own push,
+  which can take minutes, the next in line is asked for in its place. The time is counted on a clock that no one sets.
+- **Refusals are in a row while the target is asked again as soon as it may be.** With no job to ask for it for a minute
+  past that, the next refusal is a first one: what it would have said meanwhile isn't known.
 - **A job gives up after 2 hours** when each of the targets that could take it refuses, counted from the target's first
   refusal in a row, or from when the job came if that is later. So those behind it in line don't each wait 2 hours in turn.
   When nothing says that it ends by itself (no credit), or the provider says to come back in over 2 hours, a job that has
@@ -1069,6 +1072,7 @@ targets had room: with `targets: [instabox, boat]`, a box made by hand on the In
   dashboard and the menu bar don't show it yet.
 - **A commit's status doesn't go back and forth.** One that its target is still asked to start is `waiting`, as it was:
   `running` is posted once it runs there.
+- **A job that a newer run replaces (`--replace`) is canceled when its start is refused**, not put back: both would run.
 - **Nothing is kept of it**: a job that waits doesn't outlive its agent, so neither does what its targets said.
 
 Not chosen: to leave the target out for that job alone (each job behind it would find out by itself), and to do the same

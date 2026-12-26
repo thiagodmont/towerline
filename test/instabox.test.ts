@@ -605,7 +605,17 @@ describe("the Instabox target", () => {
     waiting.setPushed(false);
     await expect(waiting.instabox.start(job({ background: true }))).rejects.toBeInstanceOf(StartCanceled);
     expect(waiting.bundled).toHaveLength(5);
+    // It says when it waits, and that it asks once the commit came: never for one that is there.
+    const turns: string[] = [];
+    const turn = { waits: () => void turns.push("waits"), asks: () => void turns.push("asks") };
+    await waiting.instabox.start(job({ background: true }), turn).catch(() => {});
+    expect(turns).toEqual(["waits"]);
     expect(waiting.asked).toEqual([]);
+    const coming = target({ sleep: async () => coming.setPushed(true) });
+    coming.setPushed(false);
+    await coming.instabox.start(job({ background: true }), turn);
+    await coming.instabox.start(job({ id: "j2", background: true }), turn);
+    expect(turns).toEqual(["waits", "waits", "asks"]);
     const now = target();
     now.setPushed(false);
     await expect(now.instabox.start(job())).rejects.toThrow(`its commit isn't on ${request.repo}`);

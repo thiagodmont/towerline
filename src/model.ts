@@ -198,6 +198,14 @@ export interface Started {
   remote?: Remote;
 }
 
+/** What a target says of a start as it goes: while its provider isn't asked, that may be asked for another job. */
+export interface StartTurn {
+  /** It waits for something of the job's own (its commit, whose push is on its way). */
+  waits(): void;
+  /** That came: its provider is asked now. */
+  asks(): void;
+}
+
 /** What a target is told of a job to say whether it has room for it. */
 export type Placed = Pick<Job, "id" | "weight" | "steps" | "repo">;
 
@@ -261,8 +269,11 @@ export interface Target {
   readonly room?: number;
   /** The variable its provider's key comes from, and whether it is set (else its CLI's own sign-in is used). */
   readonly key?: { variable: string; set: boolean };
-  /** Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). */
-  start(job: Job): Promise<Started>;
+  /**
+   * Starts a job the scheduler gave it. For a target that runs it itself, says where (`remote`). One that may refuse it
+   * (`StartRefused`), and waits for something of the job's before it asks its provider, says both (`turn`).
+   */
+  start(job: Job, turn?: StartTurn): Promise<Started>;
   /** How a job it started is doing. A job it doesn't know is `lost`. */
   status(job: Job): Promise<Status>;
   /** A job's log so far, when it keeps one. */

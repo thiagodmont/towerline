@@ -11,6 +11,7 @@ import {
   LocalTarget,
   StartCanceled,
   StartRefused,
+  type StartTurn,
   type Status,
   type Target,
   takes,
@@ -72,6 +73,8 @@ export class Queue {
   readonly #finishing = new Set<string>();
   /** The targets that refused a start, and until when each takes no job. */
   readonly #refusals: Refusals;
+  /** The newer job of each that was being started as that came to replace those that wait: when it is taken back. */
+  readonly #overtaken = new Map<string, string>();
   /** Why each job a target couldn't start didn't, until its end is kept. */
   readonly #unstarted = new Map<string, { state: "failed" | "canceled"; why: string }>();
   /** The jobs a target couldn't stop, when asked: asked again each time they are followed, said once. */
@@ -408,7 +411,7 @@ export class Queue {
   #replaces(job: Job, replace: JobRequest["replace"]): Job[] {
     if (replace === undefined || job.branch === undefined || job.repo === undefined) return [];
     // The same repository too: two folders of one name (the project, by default) are other lines of work.
-    return this.#store
+    const older = this.#store
       .list("queued", "running")
       .filter(
         (old) =>
@@ -416,9 +419,11 @@ export class Queue {
           old.project === job.project &&
           old.repo === job.repo &&
           old.name === job.name &&
-          old.branch === job.branch &&
-          (old.state === "queued" || replace === "running"),
+          old.branch === job.branch,
       );
+    // One whose target is asked to start it may wait again: replaced then.
+    for (const old of older) if (this.#dispatching.has(old.id)) this.#overtaken.set(old.id, job.id);
+    return older.filter((old) => old.state === "queued" || replace === "running");
   }
 
   /**
@@ -754,19 +759,23 @@ export class Queue {
    */
   async #dispatch(target: Target, job: Job): Promise<void> {
     let remote: Job["remote"];
-    const start = this.#refusals.starts(target.name);
+    let start = this.#refusals.starts(target.name);
+    const turn: StartTurn = {
+      waits: () => {
+        this.#refusals.over(start);
+        if (this.#refusals.any) this.#schedule();
+      },
+      asks: () => {
+        start = this.#refusals.starts(target.name);
+      },
+    };
     try {
-      ({ remote } = await target.start(job));
+      ({ remote } = await target.start(job, turn));
       this.#refusals.took(start);
     } catch (error) {
       if (error instanceof StartRefused) {
         this.#refusals.refused(start, error);
-        // Its run hasn't heard that it started: it waits on. Canceled meanwhile, it ends.
-        const back = !this.#closed && !this.#canceling.has(job.id) && this.#store.takeBack(job.id, target.name);
-        if (back) {
-          this.#schedule();
-          return;
-        }
+        if (this.#takeBack(target, job)) return;
       } else this.#refusals.over(start);
       const why = `it couldn't start on \`${target.name}\`: ${message(error)}`;
       // Canceled before it began (its commit was never pushed); otherwise failed. Nothing ran either way.
@@ -795,9 +804,31 @@ export class Queue {
       this.#write(started, `towerline: it runs on ${on}${log}\n`);
     }
     this.#told.delete(job.id);
+    this.#overtaken.delete(job.id);
     if (this.#canceling.has(job.id)) await this.#stopThere(target, started);
     this.#listeners.get(job.id)?.({ event: "started", job: started, remote: true });
     this.#startFollowing();
+  }
+
+  /**
+   * Puts a job whose target refused it back in the queue: its run hasn't heard that it started, and waits on. Whether it
+   * could: not one canceled meanwhile, which ends. One that a newer job came to replace is replaced now.
+   */
+  #takeBack(target: Target, job: Job): boolean {
+    if (this.#closed || this.#canceling.has(job.id)) return false;
+    try {
+      if (this.#store.takeBack(job.id, target.name) === undefined) return false;
+    } catch (error) {
+      // It ends as one that couldn't start, saying why, once that can be kept.
+      this.#onError(error);
+      return false;
+    }
+    const newer = this.#overtaken.get(job.id);
+    this.#overtaken.delete(job.id);
+    const its = newer === undefined ? undefined : this.#store.get(newer);
+    if (its !== undefined && its.state !== "canceled") void this.cancel(job.id, its.id).catch(this.#onError);
+    this.#schedule();
+    return true;
   }
 
   /** Adds to the log of a job a target runs: what fails is said, and costs the log only. */
@@ -908,6 +939,7 @@ export class Queue {
       this.#unstopped.delete(job.id);
       this.#unstarted.delete(job.id);
       this.#told.delete(job.id);
+      this.#overtaken.delete(job.id);
       if (job.remote !== undefined) this.#refusals.left(target.name);
       target.kept?.(job);
       this.#listeners.get(job.id)?.({

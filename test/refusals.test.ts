@@ -6,14 +6,22 @@ import { until } from "./until.ts";
 const T0 = 1_800_000_000_000;
 const S = 1000;
 const MIN = 60 * S;
-/** The clock, moved by the test: the timers aren't, so what they do is told apart. */
-const at = (ms: number) => setSystemTime(new Date(T0 + ms));
+/** Both clocks, moved by the test: the timers aren't, so what they do is told apart. */
+let clock = 0;
+const at = (ms: number) => {
+  clock = ms;
+  setSystemTime(new Date(T0 + ms));
+};
 
 describe("the targets that refuse a start", () => {
   let refusals: Refusals;
   beforeEach(() => {
     at(0);
-    refusals = new Refusals(() => {});
+    refusals = new Refusals(
+      () => {},
+      REFUSAL_TIMES,
+      () => clock,
+    );
   });
   afterEach(() => {
     refusals.close();
@@ -42,6 +50,21 @@ describe("the targets that refuse a start", () => {
     expect(refusals.any).toBe(false);
     refuse();
     expect(refusals.full("box")?.again).toBe(T0 + now + 15 * S);
+  });
+
+  it("begin anew once no one asked them for a while: whether they had room meanwhile isn't known", () => {
+    refuse();
+    at(15 * S);
+    refuse();
+    expect(refusals.full("box")?.again).toBe(T0 + 45 * S);
+    // Asked just after it could be, still in a row; hours later, not: neither as long as before, nor as hopeless.
+    at(45 * S + MIN);
+    refuse();
+    expect(refusals.full("box")?.again).toBe(T0 + 45 * S + 2 * MIN);
+    at(3 * 60 * MIN);
+    refuse();
+    expect(refusals.full("box")?.again).toBe(T0 + 3 * 60 * MIN + 15 * S);
+    expect(refusals.hopeless(T0, ["box"])).toBeUndefined();
   });
 
   it("wait as long as their provider says, within limits", () => {
@@ -80,8 +103,13 @@ describe("the targets that refuse a start", () => {
 
   it("are asked at once when a job of theirs ends, unless their provider said when", () => {
     refuse();
+    at(4 * S);
     refusals.left("box");
     expect(refusals.shut("box")).toBe(false);
+    // While it is asked, the time said is when that began.
+    const next = refusals.starts("box");
+    expect(refusals.full("box")).toEqual({ why: "full", again: T0 + 4 * S });
+    refusals.over(next);
     refuse("box", { afterMs: 20 * S });
     refusals.left("box");
     expect(refusals.shut("box")).toBe(true);
@@ -105,13 +133,19 @@ describe("the targets that refuse a start", () => {
     // Another may take it still: one that refuses for now, or one that doesn't.
     expect(refusals.hopeless(T0, ["unpaid", "box"])).toBeUndefined();
     expect(refusals.hopeless(T0, ["unpaid", "other"])).toBeUndefined();
-    at(REFUSAL_TIMES.giveUp);
+    // Asked every 5 minutes at most, in a row, for 2 hours.
+    let now = 15 * S;
+    for (; now < REFUSAL_TIMES.giveUp; now = (refusals.full("box")?.again as number) - T0) {
+      at(now);
+      refuse("box");
+    }
+    at(now);
     // About to be asked again: it may take it.
     expect(refusals.hopeless(T0, ["box"])).toBeUndefined();
     refuse("box");
     expect(refusals.hopeless(T0, ["box"])).toBe("it couldn't start on `box`: full (it waited 120 min 0 s)");
     // One that came later has its own 2 hours.
-    expect(refusals.hopeless(T0 + MIN, ["box"])).toBeUndefined();
+    expect(refusals.hopeless(T0 + 6 * MIN, ["box"])).toBeUndefined();
   });
 });
 
@@ -124,4 +158,18 @@ it("a target that refused says when it may be asked again", async () => {
   expect(refusals.shut("box")).toBe(false);
   refusals.took(refusals.starts("box"));
   expect(woken).toBe(2);
+});
+
+it("a timer that comes early, by the clock a target waits by, waits for the rest", async () => {
+  let [woken, now] = [0, 0];
+  const refusals = new Refusals(
+    () => woken++,
+    { waits: [20], most: 100, giveUp: 1000 },
+    () => now,
+  );
+  refusals.refused(refusals.starts("box"), new StartRefused("full"));
+  await Bun.sleep(60);
+  expect(woken).toBe(0);
+  now = 20;
+  await until("it to be asked again", () => woken === 1);
 });

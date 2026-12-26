@@ -338,11 +338,11 @@ function targetsText(info: AgentInfo, env: System["env"]): string {
   if (info.targets === undefined) return "";
   const cloud = keysHere(info.targets, env, serviceOf(info)).filter((t) => t.name !== LOCAL);
   const lines = cloud.map((t) => {
-    if (t.unavailable !== undefined) return `target ${t.name}: can't run jobs now: ${t.unavailable}\n`;
+    if (t.unavailable !== undefined) return `target ${t.name}: can't run jobs now: ${printable(t.unavailable)}\n`;
     const by =
       t.key === undefined ? "" : t.key.set ? `, with the key in \`${t.key.variable}\`` : ", with its CLI's own sign-in";
     const most = t.room === undefined ? "" : `, at most ${t.room} at a time`;
-    if (t.full !== undefined) return `target ${t.name}: ${fullText(t.full, Date.now())}${most}\n`;
+    if (t.full !== undefined) return `target ${t.name}: ${printable(fullText(t.full, Date.now()))}${most}\n`;
     return `target ${t.name}: ready${by}${most}\n`;
   });
   const off = CLOUD_NAMES.filter((name) => !cloud.some((t) => t.name === name));

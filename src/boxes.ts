@@ -14,6 +14,7 @@ import {
   StartCanceled,
   type Started,
   StartRefused,
+  type StartTurn,
   type Status,
   type Target,
 } from "./model.ts";
@@ -163,21 +164,27 @@ export function notACommit(job: JobRequest, where: string): string | undefined {
 /**
  * Bundles a job's commit into a folder: a run in the background is queued as its push goes, so its commit is waited for.
  * One that never comes means the push didn't happen: the job is canceled. A run in the foreground was pushed before it
- * ran: a commit not there went to another remote, and fails the job at once.
+ * ran: a commit not there went to another remote, and fails the job at once. `turn` is told when it is waited for, and
+ * when it came.
  */
 export async function commitInto(
   commits: Commits,
   job: Job,
   into: string,
   options: { pushWaitMs?: number; pushPollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> },
+  turn?: StartTurn,
 ): Promise<void> {
   const { pushWaitMs = PUSH_WAIT_MS, pushPollMs = PUSH_POLL_MS, now = Date.now, sleep = Bun.sleep } = options;
   const background = job.background === true;
   const until = now() + (background ? pushWaitMs : 0);
-  for (;;) {
-    if (await commits.bundle(job.repo as string, job.commit as string, `job/${job.id}`, into)) return;
+  for (let tries = 0; ; tries++) {
+    if (await commits.bundle(job.repo as string, job.commit as string, `job/${job.id}`, into)) {
+      if (tries > 0) turn?.asks();
+      return;
+    }
     if (!background) throw new Error(`its commit isn't on ${job.repo}: pushed to another remote?`);
     if (now() >= until) throw new StartCanceled("its commit never reached its remote: the push didn't happen");
+    if (tries === 0) turn?.waits();
     await sleep(pushPollMs);
   }
 }
@@ -533,17 +540,13 @@ export class BoxTarget implements Target {
     return running.length < this.#room;
   }
 
-  async start(job: Job): Promise<Started> {
+  async start(job: Job, turn?: StartTurn): Promise<Started> {
     const steps = job.steps;
     if (steps === undefined) throw new Error("it isn't a workflow job");
     const staged = mkdtempSync(join(tmpdir(), "towerline-box-"));
     try {
-      await commitInto(this.#commits, job, staged, {
-        pushWaitMs: this.#pushWaitMs,
-        pushPollMs: this.#pushPollMs,
-        now: this.#now,
-        sleep: this.#sleep,
-      });
+      const times = { pushWaitMs: this.#pushWaitMs, pushPollMs: this.#pushPollMs, now: this.#now, sleep: this.#sleep };
+      await commitInto(this.#commits, job, staged, times, turn);
       const spec = {
         ...steps.spec,
         result: `${this.#dir}/result.json`,

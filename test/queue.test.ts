@@ -443,6 +443,72 @@ describe("a target that refuses a start", () => {
     await q.close();
   });
 
+  it("isn't held by a job that waits for its commit: it is asked for another meanwhile", async () => {
+    const box = new FakeTarget("box", 3);
+    box.startError = full();
+    const { q } = with_([box]);
+    const first = q.submit(there, run().listen);
+    await until("it to be refused", () => q.targets().some((t) => t.full !== undefined));
+    const start = box.start.bind(box);
+    let pushed = () => {};
+    box.start = async (job, turn) => {
+      if (job.id !== first.id) return start(job);
+      turn?.waits();
+      await new Promise<void>((resolve) => {
+        pushed = resolve;
+      });
+      turn?.asks();
+      return start(job);
+    };
+    box.startError = undefined;
+    const second = q.submit({ ...there, name: "unit" }, run().listen);
+    await until("the second to run", () => starts(box).includes(second.id));
+    expect(q.targets().find((t) => t.name === "box")).not.toHaveProperty("full");
+    pushed();
+    await until("the first to run", () => starts(box).includes(first.id));
+    await q.close();
+  });
+
+  it("leaves a job that a newer one came to replace meanwhile replaced, not back in its place", async () => {
+    const box = new FakeTarget("box", 1);
+    box.startError = full();
+    let let_ = () => {};
+    box.hold = new Promise((resolve) => {
+      let_ = resolve;
+    });
+    const { q } = with_([box]);
+    const its = { ...there, branch: "fix", repo: "https://example.com/acme/web.git" };
+    const [older, newer] = [run(), run()];
+    const old = q.submit(its, older.listen);
+    await until("it to be asked for", () => q.get(old.id)?.state === "running");
+    const next = q.submit({ ...its, replace: "queued" }, newer.listen);
+    expect(older.kinds()).toEqual(["queued"]);
+    let_();
+    await until("the older to be replaced", () => older.kinds().includes("canceled"));
+    expect(q.get(old.id)).toMatchObject({ state: "canceled", replacedBy: next.id });
+    box.startError = undefined;
+    await until("the newer to run", () => newer.kinds().includes("started"));
+    await q.close();
+  });
+
+  it("fails its job, saying why, when the store can't put it back", async () => {
+    const box = new FakeTarget("box");
+    box.startError = full();
+    const store = new Store(":memory:");
+    const said: string[] = [];
+    const onError = (error: unknown) => void said.push(String(error));
+    const q = new Queue(store, { targets: [box], refusals: times, followMs: 5, onError });
+    store.takeBack = () => {
+      throw new Error("the disk is full");
+    };
+    const its = run();
+    q.submit(there, its.listen);
+    await until("it to end", () => its.kinds().includes("ended"));
+    expect(its.events.at(-1)).toMatchObject({ job: { state: "failed" }, why: "it couldn't start on `box`: no room" });
+    expect(said).toEqual(["Error: the disk is full"]);
+    await q.close();
+  });
+
   it("is never given again a job whose start may have been taken", async () => {
     const box = new FakeTarget("box");
     box.startError = new Error("the answer was lost");

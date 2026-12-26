@@ -33,6 +33,8 @@ export interface Full {
 export interface Starting {
   readonly target: string;
   readonly nth: number;
+  /** When it was asked for, on the clock its target waits by. */
+  readonly at: number;
 }
 
 interface Refusing {
@@ -42,30 +44,37 @@ interface Refusing {
   /** Its last refusal's place among the starts and refusals: a start from before it says nothing of what came after. */
   nth: number;
   times: number;
+  /** Until when it takes none, on a clock that no one sets; and when that is, for those who are told. */
   until: number;
+  again: number;
   /** Whether it may end by itself, soon enough for a job to wait. */
   ends: boolean;
   /** Whether its provider said when to ask again: room that a job leaves changes nothing then. */
   asked: boolean;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
+
+/** How long after a target may be asked again it may take for the refusal that follows to be of the same streak. */
+const IN_A_ROW_MS = 60_000;
 
 export class Refusals {
   readonly #times: RefusalTimes;
+  readonly #clock: () => number;
   readonly #wake: () => void;
   readonly #refusing = new Map<string, Refusing>();
   readonly #starting = new Set<Starting>();
   #nth = 0;
 
-  /** `wake`: told that a target may be given a job again. */
-  constructor(wake: () => void, times: RefusalTimes = REFUSAL_TIMES) {
+  /** `wake`: told that a target may be given a job again. `clock`: one that only goes on, in ms. */
+  constructor(wake: () => void, times: RefusalTimes = REFUSAL_TIMES, clock: () => number = () => performance.now()) {
     this.#wake = wake;
     this.#times = times;
+    this.#clock = clock;
   }
 
   /** A start on a target, before it is asked. */
   starts(target: string): Starting {
-    const start = { target, nth: ++this.#nth };
+    const start = { target, nth: ++this.#nth, at: this.#clock() };
     this.#starting.add(start);
     return start;
   }
@@ -80,7 +89,7 @@ export class Refusals {
     this.#wake();
   }
 
-  /** It failed in another way, which says nothing of its target's room. */
+  /** It failed in another way, which says nothing of its target's room; or it waits for something else first. */
   over(start: Starting): void {
     this.#starting.delete(start);
   }
@@ -88,27 +97,41 @@ export class Refusals {
   /** It was refused: its target takes no job for a while, longer each time in a row. */
   refused(start: Starting, { message, afterMs, ends }: StartRefused): void {
     this.#starting.delete(start);
-    const before = this.#refusing.get(start.target);
-    clearTimeout(before?.timer);
+    const last = this.#refusing.get(start.target);
+    clearTimeout(last?.timer);
+    // No one asked for a while, though they could have: whether it had room meanwhile isn't known.
+    const before = last !== undefined && start.at - last.until <= IN_A_ROW_MS ? last : undefined;
     const { waits, most, giveUp } = this.#times;
     // One of several asked at once is no second refusal in a row.
     const times = before === undefined ? 1 : start.nth < before.nth ? before.times : before.times + 1;
     const step = waits[Math.min(times, waits.length) - 1] as number;
     const wait = ends ? Math.min(Math.max(afterMs ?? 0, step), most) : most;
     const now = Date.now();
-    const timer = setTimeout(this.#wake, wait);
-    // Never what keeps an agent alive.
-    timer.unref?.();
-    this.#refusing.set(start.target, {
+    const its: Refusing = {
       why: message,
       since: before?.since ?? now,
       nth: ++this.#nth,
       times,
-      until: now + wait,
+      until: this.#clock() + wait,
+      again: now + wait,
       ends: ends && (afterMs ?? 0) <= giveUp,
       asked: afterMs !== undefined,
-      timer,
-    });
+      timer: undefined,
+    };
+    this.#refusing.set(start.target, its);
+    this.#wakeAt(its);
+  }
+
+  /** Wakes the queue once a target may be asked again: no sooner by its own clock, whatever the timer's. */
+  #wakeAt(its: Refusing): void {
+    const rest = its.until - this.#clock();
+    if (rest <= 0) {
+      this.#wake();
+      return;
+    }
+    its.timer = setTimeout(() => this.#wakeAt(its), rest);
+    // Never what keeps an agent alive.
+    its.timer.unref?.();
   }
 
   /** A job that ran on a target ended: the room it leaves may be what was missing. */
@@ -116,7 +139,8 @@ export class Refusals {
     const its = this.#refusing.get(target);
     if (its === undefined || its.asked || !its.ends) return;
     clearTimeout(its.timer);
-    its.until = 0;
+    its.until = this.#clock();
+    its.again = Date.now();
   }
 
   /** Whether a target takes no job now: it refused one lately, or one is asked alone whether it has room again. */
@@ -129,7 +153,7 @@ export class Refusals {
   /** Why a target takes no job now, when it refused one lately: said still while one is asked for alone. */
   full(target: string): Full | undefined {
     const its = this.#refusing.get(target);
-    return its === undefined || !this.shut(target) ? undefined : { why: its.why, again: its.until };
+    return its === undefined || !this.shut(target) ? undefined : { why: its.why, again: its.again };
   }
 
   /**
@@ -159,6 +183,6 @@ export class Refusals {
   }
 
   #waits(its: Refusing): boolean {
-    return Date.now() < its.until;
+    return this.#clock() < its.until;
   }
 }
