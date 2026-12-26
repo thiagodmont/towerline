@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, lstatSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { AgentInfo, Event } from "./api.ts";
 import { keysIn } from "./keys.ts";
 import { openLog, ownFolder, paths } from "./paths.ts";
@@ -11,6 +12,27 @@ export class ForeignSocket extends Error {
     super(message);
     this.name = "ForeignSocket";
   }
+}
+
+/** An agent is there and doesn't answer: busy, or held up by the system. Not one to start another beside. */
+export class Unanswering extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "Unanswering";
+  }
+}
+
+/** The agent of the folder `dir` when it doesn't answer, in words: with its pid, when that runs. */
+export function unansweringText(dir: string): string {
+  let pid = Number.NaN;
+  try {
+    pid = Number(readFileSync(paths(dir).pid, "utf8"));
+    if (!Number.isInteger(pid) || pid <= 0) throw new Error("no pid");
+    process.kill(pid, 0);
+  } catch {
+    return "the agent is there but doesn't answer";
+  }
+  return `the agent (pid ${pid}) is there but doesn't answer`;
 }
 
 /**
@@ -94,7 +116,8 @@ export async function stopAgent(
   for (let tries = 1; info === "unknown" && tries < 3; tries++) info = await client.probe();
   if (info === "absent") return undefined;
   if (info === "unknown") {
-    throw new Error(`the agent on \`${client.socket}\` doesn't answer: try again (\`towerline agent status\`)`);
+    const dir = dirname(client.socket);
+    throw new Unanswering(`${unansweringText(dir)}: try again, or see \`${paths(dir).log}\``);
   }
   const res = await client.request("POST", "/v1/agent/stop", { restart }, AbortSignal.timeout(5000));
   if (res.status === 404) {
@@ -210,8 +233,9 @@ export function agentEnv(
 }
 
 /**
- * The agent serving `dir`, started when none answers (docs/PLAN.md › The local agent: the CLI starts it when it isn't
- * running). Two callers at once may each start one: the second finds the first's lock and leaves.
+ * The agent serving `dir`, started when none runs (docs/PLAN.md › The local agent: the CLI starts it when it isn't
+ * running). Two callers at once may each start one: the second finds the first's lock and leaves. One that is there but
+ * doesn't answer within `waitMs` is `Unanswering`.
  */
 export async function ensureAgent(
   dir: string,
@@ -219,17 +243,22 @@ export async function ensureAgent(
 ): Promise<AgentInfo> {
   const client = new AgentClient(paths(dir).socket);
   const until = Date.now() + waitMs;
-  // Each question gets what is left of `waitMs`: an agent that is there but doesn't answer can't hold the caller.
-  const left = () => Math.max(1, until - Date.now());
-  const running = await client.info(left());
-  if (running !== undefined) return running;
-  await start(dir, self);
-  while (Date.now() < until) {
+  // Each question gets what is left of `waitMs`: an agent that is there but doesn't answer can't hold the caller. The
+  // last one too has time to be answered, or none there would be taken for one that doesn't answer.
+  const left = () => Math.max(250, until - Date.now());
+  let started = false;
+  for (;;) {
+    const said = await client.probe(left());
+    if (typeof said === "object") return said;
+    if (said === "absent" && !started) {
+      started = true;
+      await start(dir, self);
+    } else if (Date.now() >= until) {
+      if (said === "unknown") throw new Unanswering(`${unansweringText(dir)}: see \`${paths(dir).log}\``);
+      throw new Error(`the agent didn't start within ${waitMs / 1000} s: see \`${paths(dir).log}\``);
+    }
     await Bun.sleep(25);
-    const info = await client.info(left());
-    if (info !== undefined) return info;
   }
-  throw new Error(`the agent didn't start within ${waitMs / 1000} s: see \`${paths(dir).log}\``);
 }
 
 export interface EnsureOptions {

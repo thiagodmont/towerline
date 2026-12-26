@@ -99,7 +99,8 @@ export async function command(
 
 /** `towerline ls`: what runs and waits. With no agent, nothing does: it doesn't start one to say so. */
 async function ls({ args, io, client }: Call): Promise<number> {
-  const info = await client.info();
+  const probe = await client.probe();
+  const info = typeof probe === "object" ? probe : undefined;
   // With each job's usual time and the last jobs that ended: an agent from before them says neither.
   const answered =
     info === undefined
@@ -110,7 +111,8 @@ async function ls({ args, io, client }: Call): Promise<number> {
           "/v1/jobs?state=queued,running&usual=1&recent=5&coming=1&waits=1",
         );
   // With this Towerline's version: the menu bar's icon, asking, sees an upgrade.
-  const view = lsView(info, answered.jobs, { ...answered, towerline: VERSION }, Date.now());
+  const said = { ...answered, towerline: VERSION, unanswered: probe === "unknown" };
+  const view = lsView(info, answered.jobs, said, Date.now());
   io.out(args.includes("--json") ? `${JSON.stringify(view)}\n` : lsText(view, Date.now()));
   return EXIT.ok;
 }
@@ -267,8 +269,10 @@ async function cancel({ io, client }: Call, job: Job, waitMs: number): Promise<n
  * when there is none (or no agent), a usage mistake when the start names several.
  */
 async function findJob({ io, client }: Call, ref: string): Promise<Job | number> {
-  if ((await client.info()) === undefined) {
-    io.err(`towerline: no agent runs, so there is no job \`${ref}\`\n`);
+  const probe = await client.probe();
+  if (typeof probe === "string") {
+    const why = probe === "absent" ? "no agent runs, so there is no job" : "the agent doesn't answer: can't look for";
+    io.err(`towerline: ${why} \`${ref}\`\n`);
     return EXIT.error;
   }
   const { jobs } = await answer<{ jobs: Job[] }>(client, "GET", "/v1/jobs");

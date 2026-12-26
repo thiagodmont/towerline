@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Git, gitWith, type Repository, repositories, withoutGitEnv } from "./checkout.ts";
 import { repoUrl } from "./codehost.ts";
+import { Folders, type FoldersOptions, type Unopened } from "./folders.ts";
 import { paths } from "./paths.ts";
 import { commitFiles, isPattern, readSettings, watchedBy } from "./settings.ts";
 
@@ -38,6 +39,8 @@ export interface WatcherOptions {
   git?: Git;
   /** Starts a command in a folder and says how it ended. */
   start?: (command: readonly string[], cwd: string) => Promise<Ran>;
+  /** How the projects' folders are opened (`Folders`). */
+  folders?: Omit<FoldersOptions, "say">;
 }
 
 /**
@@ -57,6 +60,7 @@ export class Watcher {
   readonly #say: (line: string) => void;
   readonly #git: Git;
   readonly #command: (command: readonly string[], cwd: string) => Promise<Ran>;
+  readonly #folders: Folders;
   #passing = false;
   /** The settings errors said already, by repository: each is said once, not on every look. */
   readonly #said = new Map<string, string>();
@@ -69,6 +73,7 @@ export class Watcher {
     this.#say = options.say;
     this.#git = options.git ?? gitWith(this.#env);
     this.#command = options.start ?? ((command, cwd) => startCommand(command, cwd, this.#env));
+    this.#folders = new Folders({ ...options.folders, say: options.say });
   }
 
   /** One look at every watched branch; nothing when the last look hasn't ended. What fails is said, not thrown. */
@@ -92,15 +97,26 @@ export class Watcher {
     }
   }
 
+  /** The watched projects' folders that don't open now. */
+  unopened(): Unopened[] {
+    return this.#folders.unopened();
+  }
+
+  /** Leaves nothing behind that waits for a folder to open. */
+  stop(): void {
+    this.#folders.stop();
+  }
+
   get #file(): string {
     return paths(this.#dir).watched;
   }
 
   async #look(repository: Repository, seen: Record<string, string>): Promise<void> {
     const { project, root } = repository;
-    if (!existsSync(root)) return;
     // Which branches: the working tree's settings. What a new head runs: its own (below).
-    const settings = readSettings(root);
+    const files = await this.#folders.settings(repository);
+    if (files === undefined) return;
+    const settings = readSettings(root, files);
     if (typeof settings === "string") {
       if (this.#said.get(root) !== settings)
         this.#say(`${project}: its watched branches aren't looked at: ${settings}`);

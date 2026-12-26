@@ -13,11 +13,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { checkoutsOf, gitWith, lease, REPOSITORY_FILE, repositories } from "../src/checkout.ts";
+import { cli } from "../src/cli.ts";
+import { AgentClient } from "../src/client.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { changeConfig } from "../src/config.ts";
 import { paths } from "../src/paths.ts";
 import { readSettings, SETTINGS_FILE, watchedBy } from "../src/settings.ts";
+import { realSystem } from "../src/system.ts";
 import { type Ran, readSeen, Watcher } from "../src/watch.ts";
+import { gated } from "./gate.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 const git = gitWith(process.env);
@@ -556,6 +560,45 @@ describe("the branches a pattern matches", () => {
 });
 
 describe("the agent", () => {
+  it("answers while a watched project's folder doesn't open, says which, and watches the others", async () => {
+    const gate = await gated(dir, "/web/");
+    const other = join(dir, "api");
+    await run(dir, "clone", "-q", origin, other);
+    known("web", root);
+    known("api", other);
+    agent = startAgent({
+      dir: home,
+      branches: { self: ["towerline"], env: process.env, everyMs: 100, folders: { cat: gate.cat, openMs: 50 } },
+    });
+    const client = new AgentClient(paths(home).socket);
+    const seen = (at: string) => readSeen(paths(home).watched)[`${at}\nmain`];
+    const until = async (check: () => boolean | Promise<boolean>) => {
+      for (let i = 0; i < 200 && !(await check()); i++) await Bun.sleep(25);
+      expect(await check()).toBe(true);
+    };
+    await until(() => seen(other) !== undefined);
+    await until(async () => (await client.info())?.folders !== undefined);
+    expect((await client.info())?.folders).toMatchObject([{ folder: root, projects: ["web"] }]);
+    expect(seen(root)).toBeUndefined();
+    // In words, and in JSON for scripts.
+    const env = { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "" };
+    const say = async (...args: string[]) => {
+      let out = "";
+      const sys = { ...realSystem(), env, home: dir, platform: "darwin" };
+      expect(await cli(args, { out: (t) => (out += t), err: () => {} }, sys)).toBe(0);
+      return out;
+    };
+    expect(await say("agent", "status")).toMatch(
+      /^folder: `.*web` doesn't open.* The watched branches of web wait for it$/m,
+    );
+    expect(await say("ls")).toMatch(/^`.*web` doesn't open.* \(the watched branches of web wait\)$/m);
+    expect(JSON.parse(await say("ls", "--json")).folders).toMatchObject([{ folder: root, projects: ["web"] }]);
+    await gate.open();
+    await until(() => seen(root) !== undefined);
+    expect(await client.info()).not.toHaveProperty("folders");
+    expect(await say("ls")).not.toContain("doesn't open");
+  }, 20_000);
+
   it("looks at the watched branches as it starts and on its timer, and a new head runs its set here", async () => {
     // A repository on a code host Towerline knows, which git finds here.
     const url = "https://github.com/acme/web.git";

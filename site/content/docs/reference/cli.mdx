@@ -352,7 +352,7 @@ towerline agent
 
 ## agent status
 
-Whether the agent runs: its pid, version, running and waiting jobs, role, slots and where their count came from, each cloud target (ready, or why it can't run jobs now), and its socket. Whether its service is installed (on Linux, only when it is). Exits 1 when no agent runs.
+Whether the agent runs: its pid, version, running and waiting jobs, role, slots and where their count came from, each cloud target (ready, or why it can't run jobs now), and its socket. A folder it [can't open](/docs/faq), with what to do. Whether its service is installed (on Linux, only when it is). Exits 1 when no agent runs, or when one is there but doesn't answer, which it says with the agent's pid.
 
 ```sh
 towerline agent status [--json]
@@ -360,7 +360,7 @@ towerline agent status [--json]
 
 | Flag | What it does | Default |
 | ---- | ------------ | ------- |
-| `--json` | Print it as JSON: `running`, `socket`, `launchd`, `service` and `agent` (or `null`). | Off |
+| `--json` | Print it as JSON: `running`, `present`, `socket`, `launchd`, `service` and `agent` (or `null`). | Off |
 
 ```sh
 towerline agent status

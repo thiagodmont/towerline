@@ -7,6 +7,15 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Boat is no longer said ready when its account can't start a box**, such as once its trial is over. `towerline agent
   status`, `towerline jobs` and a run's warning say why, and a job goes to its next target. Before, it was sent to Boat
   and failed.
+- **A folder macOS asks you about no longer stops the queue.** After an upgrade, macOS may ask again whether Towerline may use
+  Documents (or Desktop, or Downloads), and until you clicked Allow, the new agent answered nothing: no job ran, in any
+  project. Now it goes on without that folder, and `towerline agent status`, `towerline ls` and the agent's log say which
+  one it can't open and what to click. Only the watched branches of the projects in it wait.
+- **An agent that doesn't answer is no longer said to be "not running".** `towerline agent status` and `towerline agent
+  restart` say that it is there, with its pid. A job that was waiting for its slot goes on waiting for that agent, where
+  it gave up after two tries.
+- **A job refused its project's folder after an upgrade says why**: "Operation not permitted" came with nothing more. macOS
+  no longer lets what the old version started use the folder, once that version is deleted.
 - **Towerline is built with Bun 1.5** (1.4.2 before), with its security fixes for TLS and HTTP, which a router speaks to
   your other machines. The downloads are about twice as large: 65 to 76 MB, where 0.28.0's are 24 to 35 MB.
 - **Your copy of the dispatcher** (`.github/workflows/towerline.yml`): GitHub's own actions are at their latest versions,

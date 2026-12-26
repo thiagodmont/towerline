@@ -24,6 +24,7 @@ describe("Towerline's folder", () => {
       socket: "/d/agent.sock",
       state: "/d/state.db",
       lock: "/d/agent.lock",
+      pid: "/d/agent.pid",
       log: "/d/agent.log",
       config: "/d/config.json",
       logs: "/d/logs",

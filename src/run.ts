@@ -16,7 +16,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Ahead, Event } from "./api.ts";
 import { gitWith, lease, withoutGitEnv } from "./checkout.ts";
 import type { Io } from "./cli.ts";
-import { AgentClient, ensureAgent, events } from "./client.ts";
+import { AgentClient, ensureAgent, events, Unanswering } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
 import { readConfig } from "./config.ts";
 import type { Value } from "./expressions.ts";
@@ -691,7 +691,9 @@ export async function runHere(
     io.err(`towerline run: stopped (${options.stopped.signal}): not queued\n`);
     return 128 + signo(options.stopped.signal);
   }
+  let was = false;
   const queued = (job: Job) => {
+    was = true;
     options.siblings?.add(job.id);
     background?.queued(job);
     options.onQueued?.(job);
@@ -700,7 +702,7 @@ export async function runHere(
   let held = await hold(dir, request, io, sys, queued, options.siblings);
   if (held.kind === "lost") {
     io.err(`towerline run: the agent went away (${held.why}): asking again\n`);
-    held = await hold(dir, request, io, sys, queued, options.siblings);
+    held = await hold(dir, request, io, sys, queued, options.siblings, was);
   }
   switch (held.kind) {
     case "refused":
@@ -816,8 +818,9 @@ type Held =
 
 /**
  * Submits the job to the agent, started when none runs. An agent that is leaving (an upgrade, `agent restart`)
- * refuses it (503) until it has gone: this tries again, with the next agent. Says the answer; why there is none; or
- * nothing on `signal`.
+ * refuses it (503) until it has gone: this tries again, with the next agent. One that is there but doesn't answer is
+ * waited for, as a slot is, by a run that had its place in the queue (`waited`) or waits for the next agent already;
+ * any other gives up on it, so a hook isn't held. Says the answer; why there is none; or nothing on `signal`.
  */
 async function submit(
   dir: string,
@@ -825,9 +828,11 @@ async function submit(
   io: Io,
   sys: System,
   signal: AbortSignal,
+  waited: boolean,
 ): Promise<Response | string | undefined> {
   const client = new AgentClient(paths(dir).socket);
   let told = false;
+  let unanswered = false;
   // A connection that fails, with an agent answering: tried a few times (it was leaving), then it's what happened.
   for (let failed = 0; ; ) {
     try {
@@ -835,7 +840,11 @@ async function submit(
     } catch (error) {
       // Asked to stop meanwhile: that, not a failure to try again.
       if (signal.aborted) return undefined;
-      return (error as Error).message;
+      if (!(error instanceof Unanswering) || !(waited || told)) return (error as Error).message;
+      // Its request waits there until the agent hears it, or ends.
+      if (!unanswered) io.err(`towerline run: ${error.message}: waiting for it\n`);
+      unanswered = true;
+      failed = 0;
     }
     if (signal.aborted) return undefined;
     let res: Response | undefined;
@@ -851,6 +860,19 @@ async function submit(
     await sleep(RETRY_MS, signal);
     if (signal.aborted) return undefined;
   }
+}
+
+/**
+ * What git says when macOS refuses it a project's folder, with why when this program's own file is gone: macOS lets a
+ * process use the folder its program was allowed to, and can't tell once an upgrade deleted that program.
+ */
+export function refusedText(
+  said: string,
+  platform: string = process.platform,
+  gone: () => boolean = () => !existsSync(process.execPath),
+): string {
+  if (platform !== "darwin" || !said.includes("Operation not permitted") || !gone()) return said;
+  return `${said} (Towerline was upgraded while this job waited, and macOS no longer lets the version it was started with use that folder: run it again)`;
 }
 
 /** How long a run waits before it asks again an agent that is leaving. */
@@ -877,6 +899,8 @@ async function hold(
   sys: System,
   queued: (job: Job) => void,
   siblings: ReadonlySet<string> = new Set(),
+  /** Whether it had its place in the queue of an agent that went away. */
+  waited = false,
 ): Promise<Held> {
   const abort = new AbortController();
   let left: StopSignal | undefined;
@@ -885,7 +909,7 @@ async function hold(
     abort.abort();
   });
   try {
-    const res = await submit(dir, request, io, sys, abort.signal);
+    const res = await submit(dir, request, io, sys, abort.signal, waited);
     if (res === undefined) return { kind: "left", signal: left as StopSignal };
     if (typeof res === "string") return { kind: "lost", why: res };
     if (!res.ok) {
@@ -1091,7 +1115,7 @@ async function runHeld(
   try {
     at = await where?.(held.job);
   } catch (error) {
-    full = `couldn't make a checkout of its commit: ${(error as Error).message}`;
+    full = `couldn't make a checkout of its commit: ${refusedText((error as Error).message)}`;
   }
   const on: System = at === undefined ? sys : { ...sys, cwd: at.cwd, env: at.env };
   // In a checkout, the program is the commit's: there or not, runnable or not.

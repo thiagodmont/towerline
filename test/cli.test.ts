@@ -160,13 +160,27 @@ describe("towerline agent", () => {
     expect(res.code).toBe(EXIT.error);
     expect(res.out).toBe(`not running (${paths(dir).socket})\nlaunchd: not installed (\`towerline agent install\`)\n`);
     res = await agentCall(sys, "status", "--json");
-    expect(JSON.parse(res.out)).toEqual({
-      running: false,
-      socket: paths(dir).socket,
-      launchd: false,
-      service: null,
-      agent: null,
-    });
+    const none = { running: false, socket: paths(dir).socket, launchd: false, service: null, agent: null };
+    expect(JSON.parse(res.out)).toEqual({ ...none, present: false });
+    // One that is there and doesn't answer isn't "not running".
+    const mute = Bun.serve({ unix: paths(dir).socket, fetch: () => new Promise<Response>(() => {}) });
+    try {
+      writeFileSync(paths(dir).pid, `${process.pid}\n`);
+      const [words, json, restart] = await Promise.all([
+        agentCall(sys, "status"),
+        agentCall(sys, "status", "--json"),
+        agentCall(sys, "restart"),
+      ]);
+      expect(words.code).toBe(EXIT.error);
+      expect(words.out).toStartWith(`the agent (pid ${process.pid}) is there but doesn't answer (`);
+      expect(json.code).toBe(EXIT.error);
+      expect(JSON.parse(json.out)).toEqual({ ...none, present: true });
+      expect(restart.code).toBe(EXIT.error);
+      expect(restart.err).toContain(`the agent (pid ${process.pid}) is there but doesn't answer: try again`);
+    } finally {
+      mute.stop(true);
+      rmSync(paths(dir).socket, { force: true });
+    }
     running = startAgent({ dir, slots: 2 });
     res = await agentCall({ ...sys, platform: "linux" }, "status");
     expect(res.code).toBe(EXIT.ok);
@@ -208,7 +222,7 @@ describe("towerline agent", () => {
     } finally {
       old.stop(true);
     }
-  });
+  }, 15_000);
 
   it("installs and uninstalls the launchd service", async () => {
     const { sys, ran } = machine();

@@ -1,4 +1,5 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
+import type { Unopened } from "./folders.ts";
 import { type Job, type JobRequest, type JobState, lockList, locksByTarget, type Steps, type Usage } from "./model.ts";
 import type { NetworkStatus } from "./network.ts";
 import type { Role } from "./role.ts";
@@ -54,6 +55,8 @@ export interface AgentInfo {
   containers?: { why?: string };
   /** The checkouts it keeps for background jobs: how many, and their size on disk in bytes once measured (since 0.27.0). */
   checkouts?: { count: number; bytes?: number };
+  /** The folders it can't open now, whose projects' branches it doesn't watch meanwhile: when there are some (since 0.29.0). */
+  folders?: Unopened[];
 }
 
 /**

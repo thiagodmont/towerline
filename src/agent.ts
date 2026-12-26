@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, realpathSync, rmSync, statSync } from "node:fs";
+import { chmodSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { NO_ADDRESS, ownAddresses } from "./address.ts";
 import {
@@ -89,7 +89,7 @@ export interface AgentOptions {
    * The watched branches (`watch:` in a project's settings): how to start Towerline again, for the runs of their new
    * commits, and how often their heads are asked after (`WATCH_MS`). None watched without it.
    */
-  branches?: Pick<WatcherOptions, "self" | "env" | "git" | "start"> & { everyMs?: number };
+  branches?: Pick<WatcherOptions, "self" | "env" | "git" | "start" | "folders"> & { everyMs?: number };
   /** This machine's name in the list of machines (its host's, by default), and its times, for tests. */
   network?: {
     name?: string;
@@ -246,6 +246,10 @@ export function startAgent({
   if (lock === undefined) throw new AlreadyRunning(`an agent already serves \`${p.dir}\``);
   let store: Store | undefined;
   try {
+    // Only for what is said of an agent that doesn't answer: without it, it says no pid.
+    try {
+      writeFileSync(p.pid, `${process.pid}\n`, { mode: 0o600 });
+    } catch {}
     // A configuration it can't follow, and the agent doesn't start: it lets go of the lock (below) and says why.
     const config: Config = slots === undefined ? readConfig(p) : { slots, slotsFrom: "option" };
     // A socket left by an agent that ended without removing it: only the lock's holder may remove it.
@@ -451,8 +455,10 @@ export function startAgent({
     };
     const tidier = new Tidier(p.checkouts, gitWith(env), say);
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
+    let watcher: Watcher | undefined;
     const info = (repo?: string): AgentInfo => {
       const checkouts = tidier.size();
+      const folders = watcher?.unopened() ?? [];
       // Only those that run and wait: not every job kept (60 days of them).
       const jobs = queue.list("queued", "running");
       return {
@@ -464,6 +470,7 @@ export function startAgent({
         ...network.status(),
         ...(routed === undefined || containers === undefined ? {} : { containers }),
         ...(checkouts === undefined ? {} : { checkouts }),
+        ...(folders.length === 0 ? {} : { folders }),
         slots: queue.local.slots,
         slotsFrom,
         ...(targetsFrom === undefined ? {} : { targetsFrom }),
@@ -659,7 +666,7 @@ export function startAgent({
     let branchLooks: ReturnType<typeof setInterval> | undefined;
     if (branches !== undefined) {
       const { everyMs = WATCH_MS, ...rest } = branches;
-      const watcher = new Watcher({
+      const its = new Watcher({
         dir,
         ...rest,
         // Without the providers' keys it started with: a run leaves out those config.json names when it runs, and the
@@ -668,9 +675,10 @@ export function startAgent({
         ranCommit: (commit, repo) => !closed && (opened.hasCommit(commit, repo) || network.pushed(commit, repo)),
         say: (line) => console.error(`towerline agent: ${line}`),
       });
+      watcher = its;
       const look = () => {
         if (stopping || leaving !== undefined) return;
-        void watcher.pass();
+        void its.pass();
       };
       look();
       branchLooks = setInterval(look, everyMs);
@@ -689,6 +697,7 @@ export function startAgent({
         clearInterval(sweeps);
         clearInterval(tidies);
         tidier.stop();
+        watcher?.stop();
         load.stop();
         watching?.stop();
         await network.stop();
@@ -718,11 +727,13 @@ export function startAgent({
         closed = true;
         opened.close();
         rmSync(p.socket, { force: true });
+        rmSync(p.pid, { force: true });
         lock.close();
       },
     };
   } catch (error) {
     store?.close();
+    rmSync(p.pid, { force: true });
     lock.close();
     throw error;
   }
