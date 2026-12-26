@@ -60,8 +60,9 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   - The log of a job given up is brought first, with a last line that says why. Once a job ended, its files have their
     own limits, and no box is kept past them.
 - **Tools are those the job's setup steps ask for** (› The tools of a box).
-- **As many boxes at once as its plan runs** (`maxMachines` in `instabox usage`, asked as the target is checked: one on
-  Instabox's Free plan), one until it is known. A box of the account made by hand takes one of them: a start that finds
+- **As many boxes at once as its plan runs**, asked as the target is checked, and one until it is known. That is the plan's
+  `maxRunning` in `instabox whoami` (100 on Pro), or `maxMachines` in `instabox usage` when it is less: that one counts the
+  stopped boxes too (500 on Pro), and is all there is for the Free plan (one). A box of the account made by hand takes one of them: a start that finds
   no room is refused, and its job goes to its next target or waits (› A start that is refused). A run is at most 120
   minutes, as on GitHub's machines: the watchdog stops it then, and it fails.
 
@@ -129,6 +130,9 @@ user's own machines are theirs, and nothing is ever installed there.
 - **Measured** on 2026-12-26 in containers of the systems the providers' boxes have (Debian 13 and Ubuntu 24.04, on x86-64
   emulated by an Apple computer, with one CPU): 3 to 19 s a tool, 31 s for Rust, and the installer once, in the first. Node
   and pnpm took 6 s together on a real Instabox box (TOW-27).
+
+**Tried on a real Instabox box** (TOW-91, 2026-12-26; its own are Node 22, pnpm 12, Python 3.13 and Go 1.27 on Debian 13): Node 24,
+pnpm 9, Python 3.12 and Go 1.24 took 8 seconds in all, and Node 26 took 4. Its `libatomic.so.1` is there.
 
 **What is downloaded, from where, and how it is checked** (looked at on 2026-12-26, from what mise 2026.12.18 says it does,
 with GitHub's API out of reach: it is limited by address, and the boxes of a provider share theirs):

@@ -106,6 +106,8 @@ Each release's notes are its section here; the release workflow publishes them.
   tell a copy yet.
 - **An agent whose folder was deleted or moved stops, after about a minute.** Nothing could reach it any more, to use it or to
   stop it, and it ran until the next restart of the machine.
+- **On a paid Instabox plan, as many jobs run at once as it runs boxes.** The agent took the number of boxes there may be,
+  stopped ones too: 500 on Pro, which runs 100. On a Team plan, which has no such number, it ran one job at a time.
 
 ## 0.29.0
 

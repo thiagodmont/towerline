@@ -91,10 +91,14 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
       return said.code === 0 ? undefined : failure("whoami", said).message;
     },
     async plan() {
-      const said = await cli(["usage", "--json"]);
-      if (said.code !== 0) throw failure("usage", said);
-      const most = (parse(said.out) as { limits?: { maxMachines?: unknown } } | undefined)?.limits?.maxMachines;
-      return typeof most === "number" && Number.isInteger(most) && most >= 1 ? most : undefined;
+      const [usage, whoami] = await Promise.all([cli(["usage", "--json"]), cli(["whoami", "--json"])]);
+      if (usage.code !== 0) throw failure("usage", usage);
+      const { limits } = Object(parse(usage.out)) as { limits?: { maxMachines?: unknown } };
+      const { org, plans } = Object(parse(whoami.out)) as { org?: { tier?: unknown }; plans?: unknown };
+      // `usage` says how many boxes there may be, stopped ones too; the plans, how many may run. Neither says 0 for none.
+      const its = Array.isArray(plans) ? plans.find((plan) => plan?.tier === org?.tier) : undefined;
+      const known = [limits?.maxMachines, its?.maxRunning].filter((n) => Number.isInteger(n) && n >= 1);
+      return known.length === 0 ? undefined : Math.min(...known);
     },
     async create(name, job, deleteAfter) {
       const said = await cli([
@@ -176,7 +180,7 @@ function parse(text: string): unknown {
   }
 }
 
-/** Instabox's boxes as a target: as many at once as its plan runs (`maxMachines`; one on the Free plan). */
+/** Instabox's boxes as a target: as many at once as its plan runs (one on the Free plan). */
 export class InstaboxTarget extends BoxTarget {
   constructor(options: Omit<BoxTargetOptions, "name" | "provider" | "systems" | "dir">) {
     super({ ...options, name: INSTABOX, provider: "Instabox", systems: INSTABOX_SYSTEMS, dir: BOX_DIR });

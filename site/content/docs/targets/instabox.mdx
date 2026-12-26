@@ -70,9 +70,13 @@ Its log comes when the job ends, and starts like this:
 
 ```text
 towerline: it runs on `instabox`; its log comes here when it ends
-towerline: on Instabox, Linux x86_64, commit 1750f951fbea870a5a7d08d534ba5f09cf76fd0b
+towerline: on Instabox, Linux x86_64, commit 152c9c15acb93fa7c91b3cca32a594dc432e3e7e
 towerline: ci/check: runs here, on Linux (runs-on: ubuntu-latest)
 towerline: step 1 of 5, actions/checkout@v7: skipped: the job runs in this folder, at this commit
+towerline: step 2 of 5, pnpm/action-setup@v6: installs pnpm 10: 12.15.0 is here
+towerline: step 2 of 5, pnpm/action-setup@v6: installed pnpm 10.34.10, in 5 s
+towerline: step 3 of 5, actions/setup-node@v7: installs node 24: 22.23.5 is here
+towerline: step 3 of 5, actions/setup-node@v7: installed node 24.24.0, in 2 s
 ```
 
 ### Use it every time
@@ -124,7 +128,7 @@ You don't need this to use Instabox. [How a cloud job works](/docs/targets/cloud
 <Accordions>
 <Accordion title="What it asks Instabox">
 
-How many jobs run at once is `maxMachines` in `instabox usage`, read as the target is checked. Until the plan is known, one.
+How many jobs run at once is your plan's `maxRunning` in `instabox whoami --json`, or `maxMachines` in `instabox usage` when that is less, read as the target is checked. Until the plan is known, one.
 
 While a job runs, the agent asks its box every 10 seconds whether it is done. The box's script stops the steps after 120 minutes, and powers the box off when no agent has asked for 10.
 

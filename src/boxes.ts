@@ -356,7 +356,7 @@ export interface BoxTargetOptions {
   mostMs?: number;
   cancelMs?: number;
   /**
-   * How many of its jobs run at once, at most: as many boxes as its plan runs at once (`maxMachines`, asked as it is
+   * How many of its jobs run at once, at most: as many boxes as its plan runs at once (`Boxes.plan`, asked as it is
    * checked), or this when it is fewer. One until the plan is known.
    */
   room?: number;

@@ -99,9 +99,21 @@ describe("the instabox CLI", () => {
   });
 
   it("says how many boxes its plan runs at once", async () => {
-    const plan = (out: unknown, code = 0) => fake({ usage: { code, out } }).boxes.plan();
+    const plan = (out: unknown, code = 0, tier?: string) => {
+      // As `whoami` said it on 2026-12-26: the Free plan isn't among them.
+      const plans = [
+        { tier: "pro", monthlyFeeUSD: 20, maxMachines: 500, maxRunning: 100 },
+        { tier: "team", monthlyFeeUSD: 500, maxMachines: 0, maxRunning: 500 },
+      ];
+      const whoami = tier === undefined ? { code: 1 } : { code: 0, out: { org: { tier }, plans } };
+      return fake({ usage: { code, out }, whoami }).boxes.plan();
+    };
     expect(await plan({ limits: { maxMachines: 3 } })).toBe(3);
     expect(await plan({ limits: { maxMachines: 0 } })).toBeUndefined();
+    // Those that run, not those there may be, stopped ones too.
+    expect(await plan({ limits: { maxMachines: 500 } }, 0, "pro")).toBe(100);
+    expect(await plan({ limits: { maxMachines: 0 } }, 0, "team")).toBe(500);
+    expect(await plan({ limits: { maxMachines: 1 } }, 0, "free")).toBe(1);
     expect(await plan({ limits: {} })).toBeUndefined();
     expect(await plan("not json")).toBeUndefined();
     await expect(plan({}, 1)).rejects.toThrow("`instabox usage` failed");
