@@ -166,7 +166,7 @@ export interface Ended {
 /** The files a step writes to talk back (`GITHUB_ENV`…), made new for each step. */
 const FILES = ["GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STEP_SUMMARY"] as const;
 
-/** Runs a job's steps (docs/PLAN.md › Workflow jobs): what it says is on stderr, prefixed `towerline:`. */
+/** Runs a job's steps (docs/plan/workflows.md › Workflow jobs): what it says is on stderr, prefixed `towerline:`. */
 export async function runSteps(
   job: WorkflowJob,
   spec: StepsSpec,

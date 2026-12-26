@@ -5,9 +5,9 @@ import { networkInterfaces } from "node:os";
 import { everyNetwork, inTailscale } from "./address.ts";
 
 /*
- * Finding a router by its name on the network (docs/PLAN.md › Your machines): the new machine asks everyone there, and a
- * router that waits for one says its port. An answer is a hint, and anyone's: what it leads to is trusted for nothing
- * but the number a person compares (`byname.ts`).
+ * Finding a router by its name on the network (docs/plan/joining.md › Joining by name): the new machine asks everyone
+ * there, and a router that waits for one says its port. An answer is a hint, and anyone's: what it leads to is trusted
+ * for nothing but the number a person compares (`byname.ts`).
  */
 
 type Interfaces = ReturnType<typeof networkInterfaces>;

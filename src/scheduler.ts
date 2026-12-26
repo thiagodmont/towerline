@@ -57,11 +57,11 @@ function locks(): Locks {
  * could run it: a job for Linux that waits for the one Linux machine holds up none for a Mac. A job that takes none of a
  * target's room (`apart`: weight 0, on this machine) isn't in its line: it passes those that wait, and holds up none.
  *
- * Locks are first come, first served too, and all at once (docs/PLAN.md › Locks): a job takes every lock it names when
- * it starts, or none; a queued job reserves its locks, so a later job that names one waits behind it. A job that waits
- * for a lock holds no target: a later job that needs none of its locks may start before it. A lock may be for one target
- * only: it keeps the job from that one, not from the next in its list, and the job reserves it while it may still go
- * there.
+ * Locks are first come, first served too, and all at once (docs/plan/queue.md › Locks): a job takes every lock it names
+ * when it starts, or none; a queued job reserves its locks, so a later job that names one waits behind it. A job that
+ * waits for a lock holds no target: a later job that needs none of its locks may start before it. A lock may be for one
+ * target only: it keeps the job from that one, not from the next in its list, and the job reserves it while it may
+ * still go there.
  */
 /**
  * Whether a job's project may run one more job on a target: fewer of its jobs run there than its settings' most

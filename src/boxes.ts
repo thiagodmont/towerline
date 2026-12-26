@@ -23,7 +23,7 @@ import { onGitHub } from "./repositories.ts";
 import { TOOLS_VAR } from "./tools.ts";
 
 /*
- * What every target that runs a job on a box of its own shares (docs/PLAN.md › Cloud targets): the box's client
+ * What every target that runs a job on a box of its own shares (docs/plan/targets.md › Cloud targets): the box's client
  * (`Boxes`, one per provider), the job's commit as a git bundle, the script a box runs, and the target itself.
  */
 
@@ -92,7 +92,8 @@ export interface Commits {
  *
  * `exact`: whether only a repository's own address may answer for it, now. Git follows an address that sends it on to
  * another, signed in there as this machine's user: a machine limited to the first would be sent the second's code
- * (docs/PLAN.md › Limiting a machine to some projects). GitHub's own only send a renamed repository's on to itself.
+ * (docs/plan/machines.md › Limiting a machine to some projects). GitHub's own only send a renamed repository's on to
+ * itself.
  */
 /**
  * What each mirror is doing, by its folder: one thing at a time, whoever asks. Every box target of an agent sends
@@ -411,11 +412,11 @@ interface Past {
 }
 
 /**
- * A provider's boxes as a target (docs/PLAN.md › Cloud targets): each job gets a new box, with none of its user's
- * credentials, tagged with the job. Its commit is sent from a mirror of its repository (a git bundle), Towerline is
- * installed, its steps run in the background, and the box is asked how it is doing; when it ended, its log and its files
- * are kept and the box deleted. Only a workflow job of a commit that is (or is about to be) on its repository's remote,
- * from a clean tree, goes there.
+ * A provider's boxes as a target (docs/plan/targets.md › Cloud targets): each job gets a new box, with none of its
+ * user's credentials, tagged with the job. Its commit is sent from a mirror of its repository (a git bundle), Towerline
+ * is installed, its steps run in the background, and the box is asked how it is doing; when it ended, its log and its
+ * files are kept and the box deleted. Only a workflow job of a commit that is (or is about to be) on its repository's
+ * remote, from a clean tree, goes there.
  */
 export class BoxTarget implements Target {
   readonly name: string;

@@ -1,5 +1,5 @@
-// towerline-menubar: the icon `towerline menu` puts in the macOS menu bar (docs/PLAN.md › The menu bar). It only
-// draws: what it shows is what `towerline ls --json` says, and what its items do is a towerline command.
+// towerline-menubar: the icon `towerline menu` puts in the macOS menu bar (docs/plan/interfaces.md › The menu bar). It
+// only draws: what it shows is what `towerline ls --json` says, and what its items do is a towerline command.
 //
 //   towerline-menubar --folder DIR --version V [--replacing PID] -- TOWERLINE…
 //                                                  the icon for Towerline's folder DIR, started by Towerline V,

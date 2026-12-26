@@ -7,7 +7,7 @@ import { parseRouting, type Routing } from "./routing.ts";
 
 /** The project's Towerline folder, beside its workflows and settings. */
 export const TOWERLINE_DIR = ".towerline";
-/** The project's settings for its jobs (docs/PLAN.md › Workflow jobs), committed with it. */
+/** The project's settings for its jobs (docs/plan/workflows.md › Workflow jobs), committed with it. */
 export const SETTINGS_FILE = join(TOWERLINE_DIR, "towerline.yml");
 
 /** Where a project's `.towerline` files are read: its working tree (`treeFiles`), or a commit (`commitFiles`). */
@@ -100,7 +100,7 @@ export interface Settings {
   /**
    * The branches of the repository's `origin` the agent watches (`watch:`), by name or by pattern (`*`, `release/*`),
    * each with the set it runs for a new commit there that no job here ran: a merge on the code host, a push no hook
-   * queued; or `false`, not watched (docs/PLAN.md › Watched branches).
+   * queued; or `false`, not watched (docs/plan/pushes.md › Watched branches).
    */
   watch?: Record<string, string | false>;
 }

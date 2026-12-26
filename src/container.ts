@@ -30,8 +30,8 @@ import { CONTAINER_VAR, type Container, isContainer, LOCAL, TARGET_VAR } from ".
 import { realSystem, type System } from "./system.ts";
 
 /*
- * A job in a container of its own (docs/PLAN.md › In a container): made for it, given the job's folder and Towerline's
- * program and nothing else of this machine, and removed with all it had, however the job ended.
+ * A job in a container of its own (docs/plan/containers.md › In a container): made for it, given the job's folder and
+ * Towerline's program and nothing else of this machine, and removed with all it had, however the job ended.
  */
 
 /** What `towerline contain` runs, in a file. */

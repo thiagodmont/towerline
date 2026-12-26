@@ -1,6 +1,9 @@
 # Towerline: notes for contributors and coding agents
 
-- Read `docs/PLAN.md` first: the words (job, target, slot, queue, agent), the states, and the order of the work.
+- Read `docs/PLAN.md` first: the words (job, target, slot, queue, agent), the states, and the order of the work. It is
+  short, and lists the parts of the plan (`docs/plan/`), one for each part of Towerline: read the one of what you change
+  before you change it, and update it in the same pull request. No part is over 4,000 words: one that grows past that is
+  split, and `test/plan.test.ts` says so, as it does of a section named in the code or the docs that isn't there.
 - Towerline is open source and general-purpose. Nothing in it is specific to one project, language, test runner or
   CI provider: a project's jobs come from its own configuration, and providers and code hosts are behind one
   interface each (`docs/PLAN.md` › What stays out of the core).
@@ -36,6 +39,6 @@
   than a version, gets a branch of its own with the fix, and Dependabot closes its own. `@types/bun` has Bun's version.
   Dependabot doesn't read `.towerline/workflows`: give its actions the same versions by hand. The dispatcher
   (`.github/workflows/towerline.yml`) runs pull requests from forks: its setup actions keep their caches off. Nor does it
-  see mise's version in `src/tools.ts`: look at its advisories then too (`docs/PLAN.md` › The tools of a box).
+  see mise's version in `src/tools.ts`: look at its advisories then too (`docs/plan/boxes.md` › The tools of a box).
 - Releases: set the version in `package.json`, turn `## Unreleased` in `CHANGELOG.md` into its section, merge, then push the tag
   `v<version>` (`.github/workflows/release.yml` says what it does and needs).

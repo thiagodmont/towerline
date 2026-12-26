@@ -8,9 +8,9 @@ import { printable } from "./run.ts";
 import { JOIN_MS, type Strangers, smallBody, sourceOf } from "./strangers.ts";
 
 /*
- * What the router's runners ask it (docs/PLAN.md › Your machines): a server of its own, on the address the user chose,
- * with TLS 1.3 only. It has these few paths and no other: the agent's API stays on its socket. One with no key can only
- * try to join (`Strangers`).
+ * What the router's runners ask it (docs/plan/joining.md › What protects it): a server of its own, on the address the
+ * user chose, with TLS 1.3 only. It has these few paths and no other: the agent's API stays on its socket. One with no
+ * key can only try to join (`Strangers`).
  */
 
 /** The paths' version: a change that breaks a runner gets a new one. */

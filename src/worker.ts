@@ -29,8 +29,8 @@ import { LOCAL, MACHINE, TARGET_VAR } from "./routing.ts";
 import { MIN_FREE_BYTES } from "./run.ts";
 
 /*
- * A runner's side of the jobs its router gives it (docs/PLAN.md › Your machines): each takes its turn in this machine's
- * own queue, runs in a folder of its own from its commit, and is reported on until the router has its end.
+ * A runner's side of the jobs its router gives it (docs/plan/machines.md › A job there): each takes its turn in this
+ * machine's own queue, runs in a folder of its own from its commit, and is reported on until the router has its end.
  */
 
 /** How often a job is reported on. */

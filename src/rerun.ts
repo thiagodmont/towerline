@@ -17,8 +17,9 @@ import { commitNow, commitOf, fine, plans } from "./wait.ts";
 import { repoRoot } from "./workflows.ts";
 
 /*
- * `towerline rerun` (docs/PLAN.md › Running a job again): the same job, for the same commit, as a background run of its
- * repository. It is a `towerline run --detach` with what the queue kept of the job, so it goes where that would.
+ * `towerline rerun` (docs/plan/commits.md › Running a job again): the same job, for the same commit, as a background
+ * run of its repository. It is a `towerline run --detach` with what the queue kept of the job, so it goes where that
+ * would.
  */
 
 const USAGE = "usage: towerline rerun <job> [--on TARGET], or towerline rerun --failed [--commit C] [--on TARGET]";

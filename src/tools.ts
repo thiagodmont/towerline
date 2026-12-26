@@ -5,16 +5,16 @@ import { get } from "./program.ts";
 import type { System } from "./system.ts";
 
 /*
- * The tools a job's setup steps ask for, installed on a machine made for that job alone (a provider's box): never on one
- * of the user's own (docs/PLAN.md › The tools of a box).
+ * The tools a job's setup steps ask for, installed on a machine made for that job alone (a provider's box): never on
+ * one of the user's own (docs/plan/boxes.md › The tools of a box).
  */
 
 /** Where a box's tools are installed, which its script says (`jobScript`): without it, none are. */
 export const TOOLS_VAR = "TOWERLINE_TOOLS";
 
 /**
- * The one installer, mise: its release, and the SHA-256 of its archive for each kind of machine. Nothing tells of a newer
- * one: docs/PLAN.md › The tools of a box says how to change it.
+ * The one installer, mise: its release, and the SHA-256 of its archive for each kind of machine. Nothing tells of a
+ * newer one: docs/plan/boxes.md › The tools of a box says how to change it.
  */
 export const MISE = {
   version: "2026.12.18",

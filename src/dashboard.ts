@@ -50,7 +50,7 @@ import indexPage from "./web/index.html" with { type: "text" };
 import style from "./web/style.css" with { type: "text" };
 
 /*
- * The dashboard: pages of what the agent keeps, served on 127.0.0.1 only, behind a key (docs/PLAN.md › The
+ * The dashboard: pages of what the agent keeps, served on 127.0.0.1 only, behind a key (docs/plan/interfaces.md › The
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
  * opens it for listens on no port. It starts, ends and cancels nothing: it only reads, but for this machine's settings
  * (`POST /api/settings`) and the machines that may connect to it (`POST /api/machines/…`: add one, type the number of

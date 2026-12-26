@@ -12,9 +12,9 @@ import { HOLD_MS } from "./runners.ts";
 import { tailscaleHost } from "./tailnames.ts";
 
 /*
- * Joining a router by its name, with no code (docs/PLAN.md › Your machines): the new machine's side of `byname.ts`.
- * What is found by a name may be anyone's: it is told this machine's name and system, and nothing else, until a person
- * has seen this machine's number taken on the router's own screen.
+ * Joining a router by its name, with no code (docs/plan/joining.md › Joining by name): the new machine's side of
+ * `byname.ts`. What is found by a name may be anyone's: it is told this machine's name and system, and nothing else,
+ * until a person has seen this machine's number taken on the router's own screen.
  */
 
 /** A router as a person names it: its name on this network, or its address, with a port when it isn't the usual one. */

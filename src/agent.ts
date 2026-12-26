@@ -217,7 +217,9 @@ function takeLock(path: string): Database | undefined {
   }
 }
 
-/** Starts the agent on Towerline's folder: the one process that owns the queue (docs/PLAN.md › The local agent). */
+/**
+ * Starts the agent on Towerline's folder: the one process that owns the queue (docs/plan/agent.md › The local agent).
+ */
 export function startAgent({
   dir,
   slots,
@@ -876,7 +878,10 @@ export interface Limited {
   waiting: { id: string; project: string; name: string }[];
 }
 
-/** How long the agent keeps a job that ended (docs/PLAN.md › History and stats), and how often it prunes older ones. */
+/**
+ * How long the agent keeps a job that ended (docs/plan/commits.md › History and stats), and how often it prunes older
+ * ones.
+ */
 export const KEEP_MS = 60 * 24 * 3600_000;
 const PRUNE_EVERY_MS = 24 * 3600_000;
 

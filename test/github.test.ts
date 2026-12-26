@@ -296,7 +296,7 @@ describe("the GitHub target", () => {
       }),
     ).toBe("GitHub answered 503: no message");
     expect(await fails(ready)).toBe(
-      "acme/web has no .github/workflows/towerline.yml on main, or this login can't start it: copy Towerline's dispatcher there (docs/PLAN.md › Cloud targets)",
+      "acme/web has no .github/workflows/towerline.yml on main, or this login can't start it: copy Towerline's dispatcher there (docs/plan/github.md › GitHub's machines)",
     );
     expect(
       await fails({ ...ready, [DISPATCH]: { status: 422, body: '{"message":"Unexpected inputs provided"}' } }),

@@ -40,9 +40,9 @@ import { bytes } from "./size.ts";
 import { type LsJob, type LsTarget, type LsView, locksText, type StatusJob } from "./views.ts";
 
 /*
- * The dashboard's pages, as HTML fragments the page puts in its main part (docs/PLAN.md › The dashboard). Pure: the
- * views the CLI's `--json` gives come in, HTML comes out. Every value is escaped: a project, a branch, a command and a
- * log are anyone's text. The page's policy runs no script from them either (`Content-Security-Policy`).
+ * The dashboard's pages, as HTML fragments the page puts in its main part (docs/plan/interfaces.md › The dashboard).
+ * Pure: the views the CLI's `--json` gives come in, HTML comes out. Every value is escaped: a project, a branch, a
+ * command and a log are anyone's text. The page's policy runs no script from them either (`Content-Security-Policy`).
  */
 
 /** HTML already escaped, or made here: put as it is. */

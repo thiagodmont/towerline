@@ -3,9 +3,9 @@ import { machineOf, takesNoSlot } from "./routing.ts";
 
 /*
  * The queue over a stretch, as lanes: each target's slots side by side, each started job on as many of them as its
- * weight takes, and how many jobs waited meanwhile (docs/PLAN.md › The dashboard). Jobs don't say which slot they
- * had: they are laid on the first lanes free when they started, which is what the slots were in all but name. One that
- * took no slot (weight 0) is on a lane beside them.
+ * weight takes, and how many jobs waited meanwhile (docs/plan/interfaces.md › The dashboard). Jobs don't say which slot
+ * they had: they are laid on the first lanes free when they started, which is what the slots were in all but name. One
+ * that took no slot (weight 0) is on a lane beside them.
  */
 
 /** A job's run, on some of its target's lanes. */

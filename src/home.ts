@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { writeSecret } from "./certificate.ts";
 
 /*
- * The router's home network, as it knows it again (docs/PLAN.md › Your machines): the hardware address of the Wi-Fi
- * router it reaches others through, kept only as a hash. When the address it found for itself there is gone, and it is
- * behind the same one, it listens at the one it has now. It tells which network this is, and proves nothing: whoever
- * listens there still needs a code or a key.
+ * The router's home network, as it knows it again (docs/plan/joining.md › Finding the router again): the hardware
+ * address of the Wi-Fi router it reaches others through, kept only as a hash. When the address it found for itself
+ * there is gone, and it is behind the same one, it listens at the one it has now. It tells which network this is, and
+ * proves nothing: whoever listens there still needs a code or a key.
  */
 
 /** What it knows of its home: the address it found there, and the hash of its gateway's hardware address. */

@@ -2,8 +2,8 @@ import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, X
 import { closeSync, fchmodSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 /*
- * The router's own certificate (docs/PLAN.md › Your machines): made here, with no tool to install, and trusted by its
- * fingerprint alone, so it names no address and no authority signs it.
+ * The router's own certificate (docs/plan/joining.md › Connecting them): made here, with no tool to install, and
+ * trusted by its fingerprint alone, so it names no address and no authority signs it.
  */
 
 /** A certificate with its private key, both PEM, and its fingerprint: the SHA-256 of the certificate, in hex. */

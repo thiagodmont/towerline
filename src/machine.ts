@@ -21,8 +21,8 @@ import { printable } from "./run.ts";
 import { suits } from "./workflows.ts";
 
 /*
- * The router's side of the jobs its runners run (docs/PLAN.md › Your machines): `machine`, one target whatever number of
- * runners there are. It starts nothing itself: a runner asks, is given a job, and reports on it.
+ * The router's side of the jobs its runners run (docs/plan/machines.md › A job there): `machine`, one target whatever
+ * number of runners there are. It starts nothing itself: a runner asks, is given a job, and reports on it.
  */
 
 /** A runner's silence after which its job is lost. Later than the runner stops it (`ALONE_MS`), so none runs on. */

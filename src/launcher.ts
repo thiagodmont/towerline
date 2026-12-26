@@ -18,10 +18,10 @@ export function launcherPath(sys: Pick<System, "env" | "self">): string | undefi
 }
 
 /**
- * The launcher in Towerline's folder, put there if it isn't: where it is, or nothing when this towerline came without one
- * that runs.
- * One that works is kept as it is, whatever this version ships: macOS asks the user about Documents once for each
- * different file (docs/PLAN.md › The local agent). It is named `towerline`, which is how macOS names it as it asks.
+ * The launcher in Towerline's folder, put there if it isn't: where it is, or nothing when this towerline came without
+ * one that runs. One that works is kept as it is, whatever this version ships: macOS asks the user about Documents once
+ * for each different file (docs/plan/agent.md › The local agent). It is named `towerline`, which is how macOS names it
+ * as it asks.
  */
 export async function keepLauncher(sys: Pick<System, "env" | "self" | "exec">, p: Paths): Promise<string | undefined> {
   const its = p.launcher;

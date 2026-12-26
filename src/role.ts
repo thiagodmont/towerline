@@ -1,6 +1,7 @@
 /**
- * What a machine is to Towerline (docs/PLAN.md › Router and runner): a router decides where each job goes, a runner runs
- * some of them. Its settings say it, not an election: its slots say whether it runs jobs, and `router` whose.
+ * What a machine is to Towerline (docs/plan/agent.md › Router and runner): a router decides where each job goes, a
+ * runner runs some of them. Its settings say it, not an election: its slots say whether it runs jobs, and `router`
+ * whose.
  */
 export interface Role {
   router: boolean;

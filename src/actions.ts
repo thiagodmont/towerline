@@ -2,9 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 /**
- * What an action is when Towerline runs a job (docs/PLAN.md › Workflow jobs): skipped (with why), the files it uploads
- * kept, or the tool it sets up, used as installed. An action not in the table isn't run: the job says so by name and
- * stops.
+ * What an action is when Towerline runs a job (docs/plan/workflows.md › Workflow jobs): skipped (with why), the files
+ * it uploads kept, or the tool it sets up, used as installed. An action not in the table isn't run: the job says so by
+ * name and stops.
  */
 export type ActionUse =
   | { kind: "skip"; why: string }

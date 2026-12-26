@@ -111,9 +111,9 @@ export interface Joining {
 }
 
 /**
- * This machine among others (docs/PLAN.md › Router and runner): as a router it listens for its runners, as a runner it
- * keeps a connection to its router. It follows the settings as they change; an address it can't listen on now is tried
- * again, and the agent serves everything else meanwhile.
+ * This machine among others (docs/plan/agent.md › Router and runner): as a router it listens for its runners, as a
+ * runner it keeps a connection to its router. It follows the settings as they change; an address it can't listen on now
+ * is tried again, and the agent serves everything else meanwhile.
  */
 export class Network {
   readonly #p: Paths;

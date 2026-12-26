@@ -18,7 +18,7 @@ import { type Hand, Page, startBrowser } from "./page.ts";
 
 /*
  * The dashboard's own code (`src/web/app.js`) in a real browser, against an agent of its own: `pnpm check:dashboard`
- * (docs/PLAN.md › The dashboard). Not a `*.test.ts`: a machine without a browser runs all the others.
+ * (docs/plan/interfaces.md › The dashboard). Not a `*.test.ts`: a machine without a browser runs all the others.
  */
 
 let root: string;

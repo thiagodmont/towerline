@@ -14,7 +14,7 @@ import { HOLD_MS, type RouterSays, RUNNER_API } from "./runners.ts";
 import type { RouterSide } from "./worker.ts";
 
 /*
- * A runner's side of its router (docs/PLAN.md › Your machines): how it joins, and the connection it keeps. It
+ * A runner's side of its router (docs/plan/joining.md › Connecting them): how it joins, and the connection it keeps. It
  * trusts one certificate, the router's, and sends nothing to any other.
  */
 

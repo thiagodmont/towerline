@@ -5,8 +5,8 @@ import { FILES_CAP, FILES_MAX_AGE_MS, goFirst, ownKept } from "./logs.ts";
 import { bytes as sizeText } from "./size.ts";
 
 /*
- * The files a job keeps (docs/PLAN.md › The files a job keeps): those its `upload-artifact` steps name, packed into one
- * file where they run, then kept from it in Towerline's folder, beside the logs.
+ * The files a job keeps (docs/plan/workflows.md › The files a job keeps): those its `upload-artifact` steps name,
+ * packed into one file where they run, then kept from it in Towerline's folder, beside the logs.
  *
  * A pack is the files' bytes, an index, then the index's length and `MARK`. The index is JSON, a line for each value: how
  * many files were left out, then each file's path, where its bytes start and how many. It can say nothing but names and

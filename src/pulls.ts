@@ -24,7 +24,7 @@ import {
 /** The systems GitHub's machines run Towerline on, and the machine each pull request's jobs of it run on. */
 const MACHINES: Record<string, string> = { linux: "ubuntu-latest", macos: "macos-latest" };
 
-/** A pull request's jobs on GitHub's machines (docs/PLAN.md › Pull requests): whether they run, and where. */
+/** A pull request's jobs on GitHub's machines (docs/plan/github.md › Pull requests): whether they run, and where. */
 export interface PullPlan {
   /** Whether its jobs run on GitHub's machines; why not, when they don't. */
   runs: boolean;

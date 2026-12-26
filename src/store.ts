@@ -56,8 +56,8 @@ const MIGRATIONS: readonly string[] = [
   `alter table jobs add column locks text;`,
   // History: the jobs that ended since a time (`history`), and those too old to keep (`prune`).
   `create index jobs_by_end on jobs (ended_at);`,
-  // How heavy a job was (docs/PLAN.md › CPU and memory): its command's CPU (shares of the machine, 0 to 1), its peak
-  // memory in bytes, and how busy the machine was while it waited.
+  // How heavy a job was (docs/plan/running.md › CPU and memory): its command's CPU (shares of the machine, 0 to 1), its
+  // peak memory in bytes, and how busy the machine was while it waited.
   `alter table jobs add column cpu_p95 real;
    alter table jobs add column cpu_avg real;
    alter table jobs add column peak_rss integer;
@@ -111,7 +111,8 @@ const MIGRATIONS: readonly string[] = [
    create index jobs_by_end on jobs (ended_at);`,
   // What a job needs alone on one target only (JSON: lists of names, by target), or nothing.
   `alter table jobs add column locks_on text;`,
-  // The runs of a commit's jobs (docs/PLAN.md › Waiting for a commit): the jobs each has, and those it hasn't settled.
+  // The runs of a commit's jobs (docs/plan/commits.md › Waiting for a commit): the jobs each has, and those it hasn't
+  // settled.
   `create table runs (
      seq        integer primary key autoincrement, -- the order they began in
      id         text    not null unique,

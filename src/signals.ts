@@ -4,8 +4,8 @@ import { duration, printable, RUN_EXIT } from "./run.ts";
 import { SCHEMA } from "./views.ts";
 
 /*
- * The patterns in the jobs the agent keeps that cost time, each over many runs (docs/PLAN.md › Signals). Pure, as
- * history.ts: the jobs and the time come in, the signals and their words go out.
+ * The patterns in the jobs the agent keeps that cost time, each over many runs (docs/plan/running.md › Signals). Pure,
+ * as history.ts: the jobs and the time come in, the signals and their words go out.
  */
 
 /** A signal shows once it covers this much time at least, and `MIN_SHARE` of the time run in the stretch. */

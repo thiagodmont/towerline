@@ -3,9 +3,10 @@ import { isIP } from "node:net";
 import { inTailscale, isHost, tailscaleAddress } from "./address.ts";
 
 /*
- * The names Tailscale gives its machines (docs/PLAN.md › Joining by name), asked of its own name server, which every
- * machine on Tailscale has: a system may not know them (a Debian on a phone asks another server). What it says is a hint,
- * as what a network answers is: what it leads to is trusted for nothing but the number a person compares (`byname.ts`).
+ * The names Tailscale gives its machines (docs/plan/joining.md › Joining by name), asked of its own name server, which
+ * every machine on Tailscale has: a system may not know them (a Debian on a phone asks another server). What it says is
+ * a hint, as what a network answers is: what it leads to is trusted for nothing but the number a person compares
+ * (`byname.ts`).
  */
 
 /** Tailscale's name server, on each of its machines. */
