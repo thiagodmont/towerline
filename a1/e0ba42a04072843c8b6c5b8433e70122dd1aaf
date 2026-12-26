@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_d3901b6d5c4af3::t_06fad581f9e24c 15-18,23
+docs/PLAN.md
+  s_d3901b6d5c4af3::t_4e630e3cc8e345 119-128,130-137
+scripts/release.ts
+  s_d3901b6d5c4af3::t_c985e747fc8d0b 72
+site/content/docs/faq.mdx
+  s_d3901b6d5c4af3::t_90cb21a9791415 88-89,96
+test/release.test.ts
+  s_d3901b6d5c4af3::t_282c29bbabcb8f 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a1e0ba42a04072843c8b6c5b8433e70122dd1aaf",
+  "prompts": {},
+  "sessions": {
+    "s_d3901b6d5c4af3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5489b975-cc03-4aaa-bc6f-b672f1bd9b06",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
