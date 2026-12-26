@@ -1,0 +1,183 @@
+.github/pull_request_template.md
+  s_4bc306d3b0ad37::t_c60268b5ac3a49 11
+.towerline/towerline.yml
+  s_4bc306d3b0ad37::t_c9c23fa06b909e 10-11
+AGENTS.md
+  s_4bc306d3b0ad37::t_78b94c3c5aaf4b 3-6,42
+CONTRIBUTING.md
+  s_4bc306d3b0ad37::t_41b2908e117c83 8-9
+README.md
+  s_4bc306d3b0ad37::t_7eeea819e1b38c 110
+menubar/Sources/main.swift
+  s_4bc306d3b0ad37::t_7052a9a728380d 1-2
+site/content/docs/concepts.mdx
+  s_4bc306d3b0ad37::t_a5ca68d6e600b9 98
+site/content/docs/guides/history-stats-signals.mdx
+  s_4bc306d3b0ad37::t_4cd047a5a501cf 161
+site/content/docs/guides/menu-bar-and-dashboard.mdx
+  s_4bc306d3b0ad37::t_acdcdda129fe28 139
+site/content/docs/guides/push-first.mdx
+  s_4bc306d3b0ad37::t_35b1f6c8daf3fa 179
+site/content/docs/guides/slots-and-locks.mdx
+  s_4bc306d3b0ad37::t_bc32729996b954 221
+site/content/docs/guides/watched-branches.mdx
+  s_4bc306d3b0ad37::t_91200d7f4d9353 118
+site/content/docs/guides/workflow-jobs.mdx
+  s_4bc306d3b0ad37::t_530f6d04a3fbbe 209
+site/content/docs/targets/boat.mdx
+  s_4bc306d3b0ad37::t_f2906c8d14d10a 115,144
+site/content/docs/targets/github.mdx
+  s_4bc306d3b0ad37::t_878dfacc3bcd7b 151,173
+site/content/docs/targets/index.mdx
+  s_4bc306d3b0ad37::t_7968615607d326 168
+site/content/docs/targets/instabox.mdx
+  s_4bc306d3b0ad37::t_4d2927589442ea 109,146
+site/content/docs/targets/keys.mdx
+  s_4bc306d3b0ad37::t_f26e1a1fc6ab3d 105
+site/content/docs/targets/machine.mdx
+  s_4bc306d3b0ad37::t_2977efbc69a099 281
+src/actions.ts
+  s_4bc306d3b0ad37::t_38c6f53df2cd5b 5-7
+src/agent.ts
+  s_4bc306d3b0ad37::t_2e3599d1bee6ec 220-222,881-884
+src/ask.ts
+  s_4bc306d3b0ad37::t_5efd1f57b743c3 15-17
+src/boxes.ts
+  s_4bc306d3b0ad37::t_bfee1c83f8e597 26,95-96,415-419
+src/boxfiles.ts
+  s_4bc306d3b0ad37::t_5c1d92861a5552 9-12
+src/byname.ts
+  s_4bc306d3b0ad37::t_b222d77a1814b4 5-9
+src/certificate.ts
+  s_4bc306d3b0ad37::t_f611089631df4f 5-6
+src/checkout.ts
+  s_4bc306d3b0ad37::t_ba5f9fe9267b6b 151
+src/client.ts
+  s_4bc306d3b0ad37::t_8f9a6854f18219 251-254
+src/code.ts
+  s_4bc306d3b0ad37::t_2a0889a364d0ea 6-8
+src/coming.ts
+  s_4bc306d3b0ad37::t_2a7799a9c8bf49 6-8
+src/commands.ts
+  s_4bc306d3b0ad37::t_f3c0bf16cc3e82 345-346
+src/container.ts
+  s_4bc306d3b0ad37::t_514ef92435d24e 33-34
+src/dashboard.ts
+  s_4bc306d3b0ad37::t_9f61d0302f70bc 53
+src/engines.ts
+  s_4bc306d3b0ad37::t_0c0cc440006c9c 5-6
+src/files.ts
+  s_4bc306d3b0ad37::t_9b634c86973f9c 8-9
+src/filter.ts
+  s_4bc306d3b0ad37::t_385f7a21b67384 5
+src/find.ts
+  s_4bc306d3b0ad37::t_6f2e5454752175 8-10
+src/folders.ts
+  s_4bc306d3b0ad37::t_15772a39befeb7 50-52
+src/github.ts
+  s_4bc306d3b0ad37::t_df49636b6545f8 158,285
+src/history.ts
+  s_4bc306d3b0ad37::t_fde7976add7c7b 11
+src/home.ts
+  s_4bc306d3b0ad37::t_efe2118456cde6 6-9
+src/jobs.ts
+  s_4bc306d3b0ad37::t_a3abd73017a0fe 94-95,734-736
+src/lanes.ts
+  s_4bc306d3b0ad37::t_0f0f0192d0c036 6-8
+src/launchd.ts
+  s_4bc306d3b0ad37::t_a2fc66f5a0c53d 72
+src/launcher.ts
+  s_4bc306d3b0ad37::t_d7558ea52d7d72 21-24
+src/link.ts
+  s_4bc306d3b0ad37::t_bf04dcfc2b2973 17
+src/machine.ts
+  s_4bc306d3b0ad37::t_3954b193d3c356 24-25
+src/machines.ts
+  s_4bc306d3b0ad37::t_a99fe0bb60fded 13-14
+src/menu.ts
+  s_4bc306d3b0ad37::t_5ffc3666cb8178 11-13
+src/model.ts
+  s_4bc306d3b0ad37::t_01c20f0a7aee9b 74-75,103-105,166-167,342-343,497-498
+src/network.ts
+  s_4bc306d3b0ad37::t_f5f07cf4061d90 114-116
+src/pages.ts
+  s_4bc306d3b0ad37::t_dd2a0c491c81f0 43-45
+src/paths.ts
+  s_4bc306d3b0ad37::t_b24118715c14c1 12
+src/pulls.ts
+  s_4bc306d3b0ad37::t_7424d1e3faa5bb 27
+src/pushes.ts
+  s_4bc306d3b0ad37::t_8a75c09dc33823 10-11
+src/refusals.ts
+  s_4bc306d3b0ad37::t_2294de55b269be 5-7
+src/remote.ts
+  s_4bc306d3b0ad37::t_c6588c005ca94a 4-5
+src/repositories.ts
+  s_4bc306d3b0ad37::t_8e082ede77a488 4-6
+src/rerun.ts
+  s_4bc306d3b0ad37::t_e55165a54fa7b7 20-22
+src/role.ts
+  s_4bc306d3b0ad37::t_1c9b18c9e3969c 2-4
+src/routing.ts
+  s_4bc306d3b0ad37::t_e210341306a3e1 2-5
+src/run.ts
+  s_4bc306d3b0ad37::t_2837db5d4c73c9 301-302,635-637,707-708,1461
+src/runners.ts
+  s_4bc306d3b0ad37::t_127227bcbed8ad 11-13
+src/scheduler.ts
+  s_4bc306d3b0ad37::t_092f0b70836a98 60-64
+src/settings.ts
+  s_4bc306d3b0ad37::t_a5220bdaf0bbcb 10,103
+src/signals.ts
+  s_4bc306d3b0ad37::t_0166501ea6b880 7-8
+src/steps.ts
+  s_4bc306d3b0ad37::t_8d918b24ec49ad 169
+src/store.ts
+  s_4bc306d3b0ad37::t_3362f7fc397098 59-60,114-115
+src/strangers.ts
+  s_4bc306d3b0ad37::t_ff944e137b8953 4-6
+src/systemd.ts
+  s_4bc306d3b0ad37::t_bdd915e560ae0a 51
+src/tailnames.ts
+  s_4bc306d3b0ad37::t_b6096ccb592fba 6-9
+src/targets.ts
+  s_4bc306d3b0ad37::t_43c6cfd4f01dc3 27-28
+src/tidy.ts
+  s_4bc306d3b0ad37::t_2af6ae4b037f4f 95-97
+src/tools.ts
+  s_4bc306d3b0ad37::t_c2c32d55d1f267 8-9,16-17
+src/uploads.ts
+  s_4bc306d3b0ad37::t_e29437b3727716 7-9
+src/usage.ts
+  s_4bc306d3b0ad37::t_54c1fd165a1327 8
+src/views.ts
+  s_4bc306d3b0ad37::t_83bc83ac6f71b7 134
+src/wait.ts
+  s_4bc306d3b0ad37::t_43b60f81831ea1 14-15
+src/watch.ts
+  s_4bc306d3b0ad37::t_c6e729fbd28909 46-48
+src/worker.ts
+  s_4bc306d3b0ad37::t_bbaaa70d1de70f 32-33
+test/browser/dashboard.ts
+  s_4bc306d3b0ad37::t_21342fe4f50c4a 21
+test/github.test.ts
+  s_4bc306d3b0ad37::t_73642b91559bc2 299
+test/plan.test.ts
+  s_4bc306d3b0ad37::t_5ad61cedb232f6 1-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e5cfe3a84be82136abd5b6eac30a0756f66e689b",
+  "prompts": {},
+  "sessions": {
+    "s_4bc306d3b0ad37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b620573b-a0ff-42aa-af5b-5c664cb8836b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thiago M. Dolabella <thiago.dmont@gmail.com>"
+    }
+  }
+}
