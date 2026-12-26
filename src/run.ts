@@ -1328,6 +1328,14 @@ async function runChild(
   const pipes = capture === undefined ? new Map<Output, Pipe>() : pipesFor(capture, sys);
   const unique = [...new Set(pipes.values())];
   let child: ReturnType<System["spawn"]>;
+  // Asked to stop: what is left of its output is waited for DRAIN_MS at most, however slowly it is read.
+  let stopping = false;
+  // Heard from before it starts: on a busy machine the command may run for a while before the next line here does, and a
+  // signal no one hears ends this process at once, its job with it.
+  const off = sys.onSignal((signal) => {
+    stopping = true;
+    if (signal !== "SIGINT") child.kill(signal);
+  });
   try {
     child = sys.spawn(
       command,
@@ -1336,6 +1344,7 @@ async function runChild(
       Object.fromEntries([...pipes].map(([output, pipe]) => [output, pipe.writer])),
     );
   } catch (error) {
+    off();
     for (const pipe of unique) pipe.close();
     log?.note(`couldn't start \`${command[0]}\`: ${(error as Error).message}`);
     io.err(`towerline run: couldn't start \`${command[0]}\`: ${(error as Error).message}\n`);
@@ -1346,18 +1355,12 @@ async function runChild(
   const sampler = measure ? new Sampler(child.pid, { read: () => sys.processes(), cores: sys.cores }) : undefined;
   sampler?.start();
   // Set before the stream is read again: a cancel that came while it was being started is read after this.
-  // Asked to stop: what is left of its output is waited for DRAIN_MS at most, however slowly it is read.
-  let stopping = false;
   cancel.stop = () => {
     stopping = true;
     child.kill("SIGTERM");
   };
   // Asked before it started (while its checkout was made ready): stopped now.
   if (cancel.asked) cancel.stop();
-  const off = sys.onSignal((signal) => {
-    stopping = true;
-    if (signal !== "SIGINT") child.kill(signal);
-  });
   // The command has its own ends now: the pipes end when its are closed.
   for (const pipe of unique) pipe.closeWriter();
   const passing = unique.map((pipe) =>

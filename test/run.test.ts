@@ -612,6 +612,29 @@ describe("towerline run", () => {
     expect(agent.queue.list()[1]).toMatchObject({ state: "failed", exitCode: null });
   });
 
+  it("hears stop signals from before its command starts: one may come as it does", async () => {
+    agent = startAgent({ dir });
+    let hears = 0;
+    const heardBy: number[] = [];
+    const real = realSystem();
+    const { sys } = machine({
+      onSignal: () => {
+        hears++;
+        return () => hears--;
+      },
+      spawn: (...args) => {
+        heardBy.push(hears);
+        if (args[0][0] === "false") throw new Error("permission denied");
+        return real.spawn(...args);
+      },
+    });
+    expect((await towerline(sys, "--", "true")).code).toBe(0);
+    // Nor does it go on hearing them for a command that couldn't start.
+    expect((await towerline(sys, "--", "false")).code).toBe(RUN_EXIT.cannotRun);
+    expect(heardBy).toEqual([1, 1]);
+    expect(hears).toBe(0);
+  });
+
   it("refuses a command that isn't there, or arguments that aren't right, before queueing anything", async () => {
     agent = startAgent({ dir });
     const { sys } = machine();
