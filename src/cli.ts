@@ -342,8 +342,10 @@ function targetsText(info: AgentInfo, env: System["env"]): string {
     const by =
       t.key === undefined ? "" : t.key.set ? `, with the key in \`${t.key.variable}\`` : ", with its CLI's own sign-in";
     const most = t.room === undefined ? "" : `, at most ${t.room} at a time`;
-    if (t.full !== undefined) return `target ${t.name}: ${printable(fullText(t.full, Date.now()))}${most}\n`;
-    return `target ${t.name}: ready${by}${most}\n`;
+    const full = (t.full ?? []).map((one) => printable(fullText(one, Date.now())));
+    // For all its jobs, or for those of some repositories, which it says beside.
+    if (t.full?.some((one) => one.repo === undefined)) return `target ${t.name}: ${full.join("; ")}${most}\n`;
+    return `target ${t.name}: ${[`ready${by}${most}`, ...full].join("; ")}\n`;
   });
   const off = CLOUD_NAMES.filter((name) => !cloud.some((t) => t.name === name));
   if (off.length > 0) {

@@ -100,7 +100,7 @@ The spec has no folder, user name or path of your machine. The inputs are read b
 
 ## Where the results show
 
-With `--report` (the pre-push hook's run has it), the agent posts a **commit status** for each job, named `towerline/` and the job's name: `towerline/ci/check`, or `towerline/ci/test (ubuntu-latest, 20)` for a matrix entry. A pull request shows it, and a branch rule can require it. It is the same status a local job posts, and its words say the target: `waiting for a slot on github`, `running on github`, `passed on github in 1 min 41 s`. Once the job runs on GitHub, the status links to the run's page.
+With `--report` (the pre-push hook's run has it), the agent posts a **commit status** for each job, named `towerline/` and the job's name: `towerline/ci/check`, or `towerline/ci/test (ubuntu-latest, 20)` for a matrix entry. A pull request shows it, and a branch rule can require it. It is the same status a local job posts, and its words say the target: `waiting for a slot on github`, `waiting for a machine on github` (since 0.30.0), `running on github`, `passed on github in 1 min 41 s`. Once GitHub has the job, the status links to the run's page.
 
 Statuses are posted through `gh` (which takes `GH_TOKEN` too), so the login also needs **Commit statuses: write**.
 
@@ -155,6 +155,16 @@ Once the agent starts the job, these end it, with the message (`failed`, or `can
 | `its commit isn't on GitHub (owner/repo): pushed to another remote?`                                              | Push the commit to the github.com remote                                                       |
 | `its commit never reached GitHub: the push didn't happen`                                                         | The job is canceled; push again                                                                 |
 | `its spec is too long for GitHub's inputs`                                                                        | The job's spec is over GitHub's input size                                                     |
+
+### When GitHub gives a job no machine
+
+When an account's Actions minutes or payments run out, GitHub takes the job, then ends its run without running anything. Since 0.30.0, that is a start that was refused, not a test that failed:
+
+- **The job goes to its next target**, such as `local` with `targets: [github, local]`. With no other target it fails, and the run, `towerline status`, its log and its commit's status say why: `` it couldn't start on `github`: recent account payments have failed or your spending limit needs to be increased. … ``
+- **`github` takes no job of that repository for 15 minutes**, so its next ones go elsewhere at once, or fail at once with the same words. Other repositories' jobs still go there: each one's own account pays, and a public repository's minutes are free. `towerline agent status` and `towerline ls` say why, and when GitHub is asked again. Then one job is sent there, and the others once it has a machine, or after a minute.
+- **The words are GitHub's.** The login of `gh` can read them. A fine-grained token can't in a private repository (they need the Checks permission, which GitHub gives to apps only), so the job says that GitHub gave it no machine, with the address of the run's page, which shows them.
+
+Until GitHub gives a job a machine, its run waits: `` towerline run: waiting for a machine on `github`: https://github.com/… ``. A run that you cancel, or one that fails on its machine, in its first step too, is never taken for this.
 
 ## Read more
 

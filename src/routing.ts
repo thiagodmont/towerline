@@ -516,8 +516,11 @@ export interface KnownTarget {
   containers?: true;
   /** Why it can't run jobs now, when it can't (its login is missing). */
   unavailable?: string;
-  /** Why it takes no job for now, when it refused one, and when it is asked again (in ms since 1970): jobs wait for it. */
-  full?: { why: string; again: number };
+  /**
+   * Why it takes no job for now, when it refused one, and when it is asked again (in ms since 1970): jobs wait for it.
+   * With `repo`, no job of that repository: one for each it is so for.
+   */
+  full?: { why: string; again: number; repo?: string }[];
   /** How many jobs a target that runs them itself runs at once (its provider's limit, or its own). */
   room?: number;
   /** The variable its provider's key comes from, and whether the agent has it (else it uses its CLI's own sign-in). */
@@ -525,10 +528,10 @@ export interface KnownTarget {
 }
 
 /** Why a target takes no job now, in words, and when it is asked again: "takes no job now: …; asked again in 30 s" ("now", as it is). */
-export function fullText({ why, again }: { why: string; again: number }, now: number): string {
+export function fullText({ why, again, repo }: { why: string; again: number; repo?: string }, now: number): string {
   const s = Math.max(1, Math.round((again - now) / 1000));
   const when = again <= now ? "now" : `in ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`}`;
-  return `takes no job now: ${why}; asked again ${when}`;
+  return `takes no job${repo === undefined ? "" : ` of ${repo}`} now: ${why}; asked again ${when}`;
 }
 
 /**

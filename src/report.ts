@@ -14,10 +14,12 @@ export function statusOf(job: Job): CommitStatus {
   const took = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
   const on = job.target === null ? "" : ` on ${machineOf(job) ?? job.target}`;
   // One that its target is asked to start waits still: refused, it goes back in the queue, and its status with it.
-  const starting = job.state === "running" && job.target !== LOCAL && job.remote === undefined;
+  const waits = job.state === "running" && job.remote?.waits === true;
+  const starting = waits || (job.state === "running" && job.target !== LOCAL && job.remote === undefined);
   const [state, description]: [CommitStatus["state"], string] = (() => {
     switch (starting ? "queued" : job.state) {
       case "queued":
+        if (waits) return ["pending", `waiting for a machine${on}`];
         // Where it will run, when only one target may run it.
         return [
           "pending",
@@ -28,6 +30,7 @@ export function statusOf(job: Job): CommitStatus {
       case "passed":
         return ["success", `passed${on}${took}`];
       case "failed":
+        if (job.why !== undefined) return ["failure", `failed: ${job.why}`];
         return ["failure", `failed${on}${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}${took}`];
       case "canceled":
         return ["error", job.replacedBy === undefined ? "canceled" : "replaced by a newer run"];

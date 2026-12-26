@@ -137,6 +137,8 @@ const MIGRATIONS: readonly string[] = [
   // What running a job again needs (JSON: `Again`), and what each run's jobs that passed gave (JSON: `RunKept.results`).
   `alter table jobs add column again text;
    alter table runs add column results text not null default '{}';`,
+  // Why a job never ran, when its target couldn't start it.
+  `alter table jobs add column why text;`,
 ];
 
 interface Row {
@@ -173,6 +175,7 @@ interface Row {
   cpu_avg: number | null;
   peak_rss: number | null;
   wait_load: number | null;
+  why: string | null;
 }
 
 const COLUMNS =
@@ -180,7 +183,7 @@ const COLUMNS =
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
-  "started_at, ended_at, exit_code, log, cpu_p95, cpu_avg, peak_rss, wait_load";
+  "started_at, ended_at, exit_code, log, cpu_p95, cpu_avg, peak_rss, wait_load, why";
 
 function toJob(row: Row): Job {
   return {
@@ -216,6 +219,7 @@ function toJob(row: Row): Job {
     ...(row.cpu_avg === null ? {} : { cpuAvg: row.cpu_avg }),
     ...(row.peak_rss === null ? {} : { peakRss: row.peak_rss }),
     ...(row.wait_load === null ? {} : { waitLoad: row.wait_load }),
+    ...(row.why === null ? {} : { why: row.why }),
   };
 }
 
@@ -570,13 +574,14 @@ export class Store {
 
   /**
    * Puts a running job back in the queue, at its place there: its target refused to start it, and nothing ran. Nothing
-   * when it isn't one: it ended, runs on another target, or is somewhere already.
+   * when it isn't one: it ended, runs on another target, or has a machine there already.
    */
   takeBack(id: string, target: string): Job | undefined {
     const back = this.#db
       .query(
-        `update jobs set state = 'queued', target = null, started_at = null, log = null, wait_load = null
-         where id = $id and state = 'running' and target = $target and remote is null`,
+        `update jobs set state = 'queued', target = null, started_at = null, log = null, wait_load = null, remote = null
+         where id = $id and state = 'running' and target = $target
+           and (remote is null or json_extract(remote, '$.waits') = 1)`,
       )
       .run({ id, target });
     if (back.changes === 0) return undefined;
@@ -599,7 +604,7 @@ export class Store {
 
   /**
    * Ends a running job (or cancels a queued one), with the command's exit code when there is one, the newer job that
-   * replaced it when one did, and what its run measured of its command.
+   * replaced it when one did, what its run measured of its command, and why it never ran when it didn't.
    */
   end(
     id: string,
@@ -607,12 +612,14 @@ export class Store {
     exitCode: number | null = null,
     replacedBy: string | null = null,
     usage?: Usage,
+    why?: string,
   ): Job {
     return this.#move(id, state, {
       ended_at: this.#clock.now(),
       exit_code: exitCode,
       ...(replacedBy === null ? {} : { replaced_by: replacedBy }),
       ...(usage === undefined ? {} : { cpu_p95: usage.cpuP95, cpu_avg: usage.cpuAvg, peak_rss: usage.peakRss }),
+      ...(why === undefined ? {} : { why }),
     });
   }
 

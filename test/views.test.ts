@@ -184,6 +184,17 @@ describe("status", () => {
     expect(statusView(bare).job).toMatchObject({ commit: null, branch: null, repo: null, pr: null });
   });
 
+  it("says that a job waits for a machine of its provider's, and why one never ran", () => {
+    const now = 1_800_000_360_000;
+    const there = { ...running, target: "github", remote: { id: "7", waits: true as const } };
+    expect(statusText(there, now)).toContain("\nwaits      for a machine on `github`\n");
+    expect(statusText({ ...there, remote: { id: "7" } }, now)).not.toContain("waits ");
+    const why = "it couldn't start on `github`: \u001b[31mno payments";
+    const never = { ...passed, state: "failed" as const, exitCode: null, why };
+    expect(statusText(never, now)).toMatch(/\nwhy {8}it couldn't start on `github`: [^\u001b]*no payments\n/);
+    expect(statusView(never).job.why).toBe(why);
+  });
+
   it("says the lock a waiting job waits for, and which job holds it or will have it first", () => {
     const now = 1_800_000_360_000;
     const waiting = jobs[2] as Job;
