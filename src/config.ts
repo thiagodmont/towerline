@@ -208,7 +208,9 @@ export function changeConfig(p: Paths, change: unknown): { config: Config; write
   } catch (error) {
     throw new BadChange((error as Error).message);
   }
-  if (change.targets != null) config.targets?.forEach(checkCloudName);
+  // One the file has already, written by hand, isn't this change's: the agent leaves it out, and says so.
+  const had = (before as { targets?: string[] }).targets ?? [];
+  if (change.targets != null) for (const name of config.targets ?? []) if (!had.includes(name)) checkCloudName(name);
   return { config, write: () => writeConfig(p, after) };
 }
 

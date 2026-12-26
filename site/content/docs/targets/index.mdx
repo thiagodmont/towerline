@@ -95,7 +95,7 @@ The project says where its jobs may run. Each machine says which cloud targets i
 A project may list a target that not every machine has. On a machine that didn't turn it on, that target is skipped while another of the job's targets remains, with no warning. When none remains, the job is refused, saying so:
 
 ```text
-ci/test: none of its targets is on this machine: `instabox` isn't turned on here (`towerline config add targets instabox`, then restart the agent; there are: local, github)
+ci/test: none of its targets is on this machine: `instabox` isn't turned on here (`towerline config add targets instabox`, then restart the agent, unless TOWERLINE_TARGETS says its targets; there are: local, github)
 ```
 
 A name Towerline has no target of (`instabx`) is refused as the typo it is.

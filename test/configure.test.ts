@@ -184,9 +184,12 @@ describe("towerline config", () => {
     }
     expect(existsSync(paths(dir).config)).toBe(false);
     writeFileSync(paths(dir).config, '{"targets": ["github", "mars"]}');
-    expect((await config("add", "targets", "boat")).err).toContain("no cloud target is called `mars`");
-    expect((await config("remove", "targets", "mars")).out).toContain("targets: github\n");
-    expect(file()).toEqual({ targets: ["github"] });
+    // It keeps no other from being turned on or off, and isn't one to turn on.
+    expect((await config("add", "targets", "boat")).out).toContain("targets: github,mars,boat\n");
+    expect((await config("remove", "targets", "github")).out).toContain("targets: mars,boat\n");
+    expect((await config("add", "targets", "mars")).err).toContain("no cloud target is called `mars`");
+    expect((await config("remove", "targets", "mars")).out).toContain("targets: boat\n");
+    expect(file()).toEqual({ targets: ["boat"] });
   });
 
   it("says why a file is wrong, and doesn't write over it", async () => {
