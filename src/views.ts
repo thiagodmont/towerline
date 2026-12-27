@@ -389,11 +389,7 @@ export function lsView(
     running: all.reduce((n, t) => n + t.running.length, 0),
     queued: all.reduce((n, t) => n + t.queued.length, 0),
     targets: all,
-    // Those that came back from a standby are said apart.
-    recent: (extra.recent ?? [])
-      .filter(hasEnded)
-      .filter(({ id }) => extra.back?.jobs.some((job) => job.id === id) !== true)
-      .map(recentJob),
+    recent: (extra.recent ?? []).filter(hasEnded).map(recentJob),
     ...(extra.towerline === undefined ? {} : { towerline: { version: extra.towerline } }),
     ...(extra.unanswered === true ? { unanswered: true } : {}),
     ...(info?.folders === undefined ? {} : { folders: info.folders }),

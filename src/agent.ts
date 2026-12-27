@@ -67,6 +67,7 @@ import { type BackJobs, type LsStandby, lsStandby, lsView, type SaidWait, sayWai
 import {
   fetchCommit,
   headOf,
+  type Listed,
   lastLine,
   readSeen,
   startCommand,
@@ -402,6 +403,8 @@ export function startAgent({
     });
     let lookAtBranches = () => {};
     /** What there is to say of the branches it watches: nothing, until it watches any. */
+    /** The same for a page, which asks each few seconds: nothing with no standby, and the projects as they were last read. */
+    let standbyPage = async (): Promise<RouterView | undefined> => undefined;
     let routerView = async (_ask: boolean): Promise<RouterView> => ({
       ...{ schema: 1, takes: standing?.takes !== false, standby: null, hears: [], missing: [] },
     });
@@ -808,7 +811,7 @@ export function startAgent({
             const away = Object.fromEntries(queue.away(live));
             return lsView(info(), live, { usual: usualOf(queue, live, now), waits, away, coming: toCome() }, now);
           },
-          router: () => routerView(false),
+          router: () => standbyPage(),
           back: backNow,
           pushed: () => network.pushedLately(),
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
@@ -1080,10 +1083,14 @@ export function startAgent({
           const view = said.view();
           return view === null ? undefined : lsStandby(view, said.takes, Object.keys(said.lacks).length);
         };
+        const viewOf = (listed: Listed): RouterView => ({
+          ...{ schema: 1, takes: said.takes, standby: said.view(), ...heardOf(listed, said.lacks) },
+        });
         routerView = async (ask) => {
           if (ask) await said.asks();
-          return { schema: 1, takes: said.takes, standby: said.view(), ...heardOf(await its.list(), said.lacks) };
+          return viewOf(await its.list());
         };
+        standbyPage = async () => (said.view() === null ? undefined : viewOf(await its.lately()));
       }
       const look = () => {
         if (!takesNow()) return;
@@ -1529,7 +1536,12 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       if (recent !== null) {
         const n = Number(recent);
         if (!/^[0-9]+$/.test(recent) || n > 100) return json(400, { error: "`recent` is a whole number, 100 at most" });
-        extra.recent = ctx.queue.recent(n);
+        // Those that came back from a standby are said apart, and take no one's place here.
+        const back = new Set(extra.back?.jobs.map(({ id }) => id));
+        extra.recent = ctx.queue
+          .recent(n + back.size)
+          .filter(({ id }) => !back.has(id))
+          .slice(0, n);
       }
       return json(200, { jobs, ...extra });
     }

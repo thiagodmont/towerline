@@ -570,10 +570,9 @@ function backPart({ since, at, jobs }: BackJobs, stretch: string, now: number): 
   const item = (job: (typeof ended)[number]) => {
     const on = job.target === null ? "" : html`on ${placeName(job.target, machineOf(job))}, `;
     const { project, branch, pr, commit } = job;
+    const ran = ranMs(job);
     const made = madeFor({ project, branch: branch ?? null, pr: pr ?? null, commit: commit ?? null }, stretch);
-    return html`<li>${badge(job)}<span>${jobLink(job)} <span class="sub">${on}${made}</span></span><span class="time">${ago(now - job.endedAt)} ago${
-      job.startedAt === null ? "" : `, ran ${span(job.endedAt - job.startedAt)}`
-    }</span></li>`;
+    return html`<li>${badge(job)}<span>${jobLink(job)} <span class="sub">${on}${made}</span></span><span class="time">${ago(now - job.endedAt)} ago${ran === null ? "" : `, ran ${span(ran)}`}</span></li>`;
   };
   const more = ended.slice(NAMED);
   const bad = more.filter((job) => job.state !== "passed").length;
@@ -1435,7 +1434,7 @@ function standbyPart(router: RouterView, pauses: boolean, now: number): Html | s
   const button = html`<button type="button" class="b" data-machines="standby" data-paused="${String(!paused)}">${paused ? "Resume" : "Pause"}</button>`;
   return html`<section class="standby"><div data-part="standby"><div class="head"><h2>Standby${
     its.on === null ? "" : html` <span>on ${its.on}</span>`
-  }</h2>${pauses ? button : ""}</div><p class="is">${standbyWords(its, now)}</p><dl>${rows
+  }</h2>${pauses ? button : ""}</div><p class="is">${standbyWords(its, now, hears.length === 0)}</p><dl>${rows
     .filter(([, values]) => values.length > 0)
     .map(
       ([name, values]) => html`<dt>${name}</dt>${values.map((value) => html`<dd>${value}</dd>`)}`,
@@ -1443,7 +1442,7 @@ function standbyPart(router: RouterView, pauses: boolean, now: number): Html | s
 }
 
 /** How a standby is, as its part of the page says it. */
-function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number): Part {
+function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number, isDeaf: boolean): Part {
   const because = quoted(why === null ? "" : `${why}.`);
   const rests = paused ? " It is paused, and takes over no more." : "";
   if (is === "silent") return html`<b class="bad">Its starter doesn't answer:</b> ${because}${rests}`;
@@ -1457,6 +1456,7 @@ function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number)
   if (is === "paused") return html`<b>Paused.</b> Pushes wait for this machine while it is away.`;
   if (is === "preparing") return html`<b>Not ready yet.</b> Its starter prepares it.`;
   if (is === "broken") return html`<b class="bad">It can't start.</b> ${because}`;
+  if (isDeaf) return html`<b class="bad">It hears no push,</b> so it takes over nothing.`;
   return html`<b>Ready.</b> It takes your pushes once this machine is away for ${plural(SILENT_MS / 60_000, "minute")}.`;
 }
 

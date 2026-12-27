@@ -82,7 +82,7 @@ export interface DashboardSource {
   /** Every machine that shares this queue. */
   machines(): MachinesView;
   /** Whose what is pushed is, and how this machine's standby is (`towerline router`). */
-  router?(): Promise<RouterView>;
+  router?(): Promise<RouterView | undefined>;
   /** What that one did while this machine was away, for as long as it is shown. */
   back?(now: number): BackJobs | undefined;
   /** Changes the machines, or throws why it can't (`towerline machines`); none on a dashboard that only shows them. */

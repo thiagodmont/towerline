@@ -157,9 +157,7 @@ describe("ls", () => {
   });
 
   it("lists what a standby did apart from what ended here: those that didn't pass, then the last", () => {
-    const mine = { ...passed, id: "mine" };
-    const recent = [mine, ...back.jobs.slice(0, 4)];
-    const view = lsView(standbyInfo, [], { back, recent }, lsAt);
+    const view = lsView(standbyInfo, [], { back, recent: [{ ...passed, id: "mine" }] }, lsAt);
     expect(view.recent.map(({ id }) => id)).toEqual(["mine"]);
     expect(view.back?.jobs.map(({ name }) => name)).toEqual([
       ...["ci/e2e", "ci/deploy", "ci/test", "ci/types", "ci/build"],

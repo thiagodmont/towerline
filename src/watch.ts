@@ -103,6 +103,7 @@ export class Watcher {
   /** What is done with the heads seen, one at a time. */
   #going: Promise<void> = Promise.resolve();
   #listing: Promise<Listed> | undefined;
+  #listed: Listed | undefined;
   /** The watched repositories as they were read last, by their folder. */
   readonly #known = new Map<string, Watched>();
   /** The settings errors said already, by repository: each is said once, not on every look. */
@@ -140,10 +141,20 @@ export class Watcher {
 
   /** The watched repositories, read once for all who ask meanwhile: a folder that is being read opens for no other. */
   list(): Promise<Listed> {
-    this.#listing ??= this.#watched().finally(() => {
-      this.#listing = undefined;
-    });
+    this.#listing ??= this.#watched()
+      .then((listed) => {
+        this.#listed = listed;
+        return listed;
+      })
+      .finally(() => {
+        this.#listing = undefined;
+      });
     return this.#listing;
+  }
+
+  /** The same as they were read last, which each look does: for who asks more often than that. */
+  async lately(): Promise<Listed> {
+    return this.#listed ?? this.list();
   }
 
   /** Whether a pass goes on: it may be starting a run. */

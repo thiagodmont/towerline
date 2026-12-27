@@ -110,6 +110,9 @@ describe("the runs page", () => {
     expect(shown({ back: { ...back, jobs: bad } })).toContain(">4 more, 4 of them didn&#39;t pass</button>");
     expect(shown({ back: { ...back, jobs: bad.slice(0, 3) } })).not.toContain("away-more");
     expect(shown({ back: { ...back, jobs: [] } })).not.toContain("was away");
+    // When one that was lost stopped isn't known: only when that was noticed.
+    const lost = shown({ back: { ...back, jobs: [{ ...(back.jobs[0] as Job), state: "lost" as const }] } });
+    expect(lost.slice(lost.indexOf("was away"))).toMatch(/<span class="time">\d+ h ago<\/span>/);
   });
 
   it("shows what runs and waits on the line, with each target's branch", () => {
@@ -908,6 +911,7 @@ describe("the standby's part of the machines' page", () => {
     const paused = " It is paused, and takes over no more.";
     expect(says({ paused: true })).toBe("<b>Paused.</b> Pushes wait for this machine while it is away.");
     expect(says({ prepared: null })).toBe("<b>Not ready yet.</b> Its starter prepares it.");
+    expect(says({}, { hears: [] })).toBe('<b class="bad">It hears no push,</b> so it takes over nothing.');
     const why = "npm has no <0.32.0> yet";
     expect(says({ prepared: { version: "0.32.0", sent: "x", why } })).toBe(
       `<b class="bad">It can't start.</b> npm has no &lt;0.32.0&gt; yet.`,

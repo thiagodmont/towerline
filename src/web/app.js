@@ -54,7 +54,7 @@ function sameAs(el) {
     el.tagName,
     el.name ?? null,
     el.getAttribute("href"),
-    el.dataset.push ?? null,
+    el.dataset.push ?? el.dataset.machines ?? null,
     el.parentElement?.dataset.key ?? null,
   ]);
 }
@@ -612,11 +612,11 @@ async function pauseStandby(button) {
   said.replaceChildren();
   said.classList.remove("refused");
   const { hash } = location;
-  const done = await change("standby", { paused: button.dataset.paused === "true" }, said);
+  await change("standby", { paused: button.dataset.paused === "true" }, said);
   button.setAttribute("aria-disabled", "false");
-  if (location.hash !== hash) return;
-  if (done !== undefined) await show(true);
-  view.querySelector("[data-machines='standby']")?.focus({ preventScroll: true });
+  // What was asked for meanwhile was dropped: a refresh, or the page that the reader went to. The rest of this one stays as it
+  // is, with what is being typed there.
+  await show(location.hash !== hash);
 }
 
 view.addEventListener("click", (event) => {

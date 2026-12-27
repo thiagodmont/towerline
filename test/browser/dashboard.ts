@@ -447,15 +447,20 @@ for (const hand of ["pointer", "keyboard"] as const) {
         const page = await open((await dashboard("machines")).open, hand);
         await page.sees("Machines", "h1");
         expect(await page.address()).toBe("/#/machines");
-        await page.sees("Ready. It takes your pushes", ".standby");
+        const deaf = "It hears no push, so it takes over nothing.";
+        await page.sees(deaf, ".standby");
         const button = "button[data-machines='standby']";
+        // What is being typed elsewhere on the page stays.
+        await page.use("a[href='#/machines?label=mac']");
+        await page.fill("input[name='labels']", "chrome");
         await page.use(button);
         await page.sees("Paused. Pushes wait for this machine", ".standby");
         expect([await page.text(button), starter.beats.at(-1)?.stand]).toEqual(["Resume", false]);
         // Where the keyboard was, on the button that is there now.
         expect(await page.js(`document.activeElement === document.querySelector("${button}")`)).toBe(true);
+        expect(await page.value("input[name='labels']")).toBe("chrome");
         await page.use(button);
-        await page.sees("Ready.", ".standby");
+        await page.sees(deaf, ".standby");
         expect([await page.text(button), starter.beats.at(-1)?.stand]).toEqual(["Pause", true]);
         // One that can't be says why, through a refresh.
         rmSync(file);
@@ -465,6 +470,24 @@ for (const hand of ["pointer", "keyboard"] as const) {
         const at = await page.text("#updated");
         await until("a refresh", async () => (await page.text("#updated")) !== at);
         expect(await page.text(".standby [role='status']")).toContain(why);
+        // The page gone to meanwhile is there, though what it asked for first was from before the answer.
+        await page.js(`(() => {
+          const real = fetch;
+          const [asked, answered] = [Promise.withResolvers(), Promise.withResolvers()];
+          window.fetch = async (path, options) => {
+            if (path.startsWith("/api/runs")) asked.resolve();
+            const res = await real(path, options);
+            if (path.startsWith("/api/runs")) await answered.promise;
+            else {
+              await asked.promise;
+              setTimeout(answered.resolve, 200);
+            }
+            return res;
+          };
+          document.querySelector("${button}").click();
+          location.hash = "#/";
+        })()`);
+        await until("the runs", async () => !(await page.text("#view")).includes("Machines"));
       } finally {
         await starter.server.stop(true);
       }

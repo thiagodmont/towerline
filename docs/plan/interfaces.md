@@ -195,7 +195,7 @@ is there only on a machine that has one set up. Who has none is shown nothing ab
 - **What is said of it is the first that holds**: its starter doesn't answer; it is there, or there and not working; it is paused;
   not ready; it can't start; ready. When its GitHub token isn't enough, or ends within 14 days, that is said too.
 - **What it did while this machine was away has a list of its own** for an hour, or until it stands in again (`back.json`, by the
-  jobs' ids): nobody saw it run. Those that didn't pass come first. The menu has five of `ls --json`'s, the dashboard all. They
+  jobs' ids): nobody saw it run. Those that didn't pass come first. The menu names three of `ls --json`'s five, the dashboard all. They
   aren't among those that ended lately meanwhile, and the queue has them as any other job. `ls --json` alone asks for it
   (`/v1/jobs?back=1`), so nothing else reads the file.
 - **On the Runs page** a strip says that the standby has the pushes still, for the minute that it takes to give them back.

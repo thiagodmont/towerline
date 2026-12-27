@@ -278,8 +278,16 @@ describe("the heads that another Towerline dealt with", () => {
     writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
     expect((await w.list()).before).toEqual([]);
     // One whose folder is gone watches none either, and isn't one to speak of.
+    const last = await w.lately();
     rmSync(root, { recursive: true });
+    // Who asks often hears what was read last.
+    expect([last, await w.lately()]).toEqual([
+      { now: [], before: [], never: ["odd", "web"], none: [] },
+      { now: [], before: [], never: ["odd", "web"], none: [] },
+    ]);
     expect(await w.list()).toEqual({ now: [], before: [], never: ["odd"], none: [] });
+    expect(await w.lately()).toEqual({ now: [], before: [], never: ["odd"], none: [] });
+    expect((await watching().lately()).never).toEqual(["odd"]);
   });
 
   it("are taken on for each folder of a repository, also the one that can't be read now", async () => {
