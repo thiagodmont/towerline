@@ -12,7 +12,7 @@ A small program in that account notices that your computer is away. Cloudflare c
 - **It takes over by itself.** Two minutes after your computer was last there, new pushes are the standby's. A minute after it is back, they are your computer's again. Only one of the two takes new pushes at a time.
 - **It hears the branches you [watch](/docs/guides/watched-branches)**, on GitHub. Any push to one of them counts: a merge on GitHub, one from another computer, a colleague's. Their jobs run on your clouds, for your money, as they run on your computer while it is there.
 - **It runs their jobs on your cloud targets**, with the commit's own settings, and posts the same statuses on the commit.
-- **It gives everything back.** Once your computer returns, the jobs, their logs and their results are in `towerline ls`, `history` and the dashboard, as if they had run from there. A job that is still running on a cloud goes on.
+- **It gives everything back.** Once your computer has returned and the standby's last job on a cloud has ended, all of it comes at once: the jobs, their logs and their results are in `towerline ls`, `history` and the dashboard, as if they had run from there. Until then the standby follows the jobs that still run, and starts no other. What you push meanwhile runs from your computer.
 
 What it doesn't do:
 
@@ -159,7 +159,7 @@ Once your computer has a new version of Towerline, the next standby gets the sam
 | `doesn't hear: those of web: the standby's GitHub token isn't enough: …` | Give the token that repository or right on GitHub. The standby sees it within an hour. For repositories of several owners, see [the standby's GitHub token](/docs/reference/cli#the-standbys-github-token). |
 | `its GitHub token ends in 6 d: …` | Make another, and run `add cloudflare` with it. |
 
-A job that failed there has its log in `towerline logs`, once your computer is back.
+A job that failed there has its log in `towerline logs`, once the standby has given it back. Until then its status on GitHub says how it ended.
 
 ## Next
 

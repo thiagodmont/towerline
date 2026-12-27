@@ -30,7 +30,7 @@ repository, its fine-grained token, and Instabox:
 - `remove` took 10 seconds, and the account was as before: its Workers, containers, snapshots and objects. Cloudflare's list has a
   snapshot for a few seconds more.
 
-Not tried there: Boat's command line and Celesto. How often Cloudflare restarts a container by itself isn't said in its docs, and
+Not tried there: a computer that sleeps, as its agent was stopped for this one, Boat's command line, and Celesto. How often Cloudflare restarts a container by itself isn't said in its docs, and
 none was seen in that time.
 
 ### What runs there

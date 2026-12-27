@@ -33,6 +33,8 @@ Each release's notes are its section here; the release workflow publishes them.
   saying that the agent didn't start in time.
 - **An agent you stop stays stopped.** One that was just looking at a new commit of a watched branch still queued it, and that
   started an agent again. The next agent queues it now.
+- **What a commit's settings have is read up to a bound** on a watched branch: 1 MB a file, 4 MB and 500 files in all. One with
+  more runs nothing, and the agent's log says so.
 - **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux (with glibc, so not Alpine), on
   arm64 and x64. Each package says which commit and workflow made it.
 
