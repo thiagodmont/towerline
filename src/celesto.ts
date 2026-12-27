@@ -299,8 +299,11 @@ export function celestoBoxes({ api, signIn, key, made, saved, dir = CELESTO_DIR,
     },
     async create(_name, job) {
       let asked = made.ask(job, COMPUTER, by());
-      // Nothing else says whose it is: written down for good first.
-      await saved?.();
+      // Nothing else says whose it is: written down for good first. When it can't be, there is none to look for.
+      await saved?.().catch((error: unknown) => {
+        made.forget(asked);
+        throw error;
+      });
       const answer = await askFor(asked);
       if (answer.status !== 201 && answer.status !== 200) {
         const refused = refusal(answer);

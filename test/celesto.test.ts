@@ -26,6 +26,7 @@ import {
 import type { ProviderKey } from "../src/keys.ts";
 import { Made } from "../src/made.ts";
 import { type Job, StartRefused } from "../src/model.ts";
+import { Unsaved } from "../src/saving.ts";
 
 const KEY: ProviderKey = { variable: "CI_CELESTO_KEY", value: "k3y" };
 
@@ -249,6 +250,22 @@ describe("Celesto's computers", () => {
     expect(statSync(folder).mode & 0o777).toBe(0o700);
     for (const name of readdirSync(folder)) expect(statSync(join(folder, name)).mode & 0o777).toBe(0o600);
     expect(made.all()).toHaveLength(1);
+  });
+
+  it("are never asked for when what is written down can't be saved, nor looked for then", async () => {
+    const made = new Made(mkdtempSync(join(dir, "made-")));
+    const boxes = celestoBoxes({
+      signIn: () => ({ value: "k3y" }),
+      key: KEY,
+      made,
+      saved: () => Promise.reject(new Unsaved()),
+      api: async () => {
+        throw new Error("Celesto was asked");
+      },
+    });
+    await expect(boxes.create("tl-j1", "j1", "130m")).rejects.toBeInstanceOf(Unsaved);
+    expect(await boxes.tagged("j1")).toEqual([]);
+    expect(made.all()).toEqual([]);
   });
 
   it("tells a refusal, which made none, from every other failure", async () => {
