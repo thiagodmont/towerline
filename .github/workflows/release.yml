@@ -276,8 +276,18 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          there() { npm view "$1@$VERSION" version --prefer-online > /dev/null 2>&1; }
+          given=()
           for tgz in towerline-*-"$VERSION".tgz "towerline-$VERSION.tgz"; do
             name=$(tar -xOzf "$tgz" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
-            if npm view "$name@$VERSION" version > /dev/null 2>&1; then echo "$name@$VERSION is on npm already"; continue; fi
+            if there "$name"; then echo "$name@$VERSION is on npm already"; continue; fi
+            if [ "$name" = towerline ]; then
+              # npm shows a package only minutes after it took it.
+              for its in "${given[@]}"; do
+                for _ in {1..90}; do if there "$its"; then break; fi; sleep "${WAIT_S:-10}"; done
+                there "$its" || { echo "::error::npm doesn't show $its@$VERSION yet: run this job again in a while"; exit 1; }
+              done
+            fi
             npm publish "$tgz" --access public --provenance
+            given+=("$name")
           done
