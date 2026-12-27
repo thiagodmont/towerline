@@ -267,6 +267,61 @@ describe("a target that runs its jobs itself", () => {
     await q.close();
   });
 
+  it("is asked after a few of its jobs at a time, and holds up no other target that way", async () => {
+    const store = new Store(":memory:");
+    const [many, other] = [new FakeTarget("cloud", 100), new FakeTarget("other", 1)];
+    const q = new Queue(store, { targets: [many, other], followMs: 5 });
+    let [asking, most] = [0, 0];
+    const asked = new Set<string>();
+    let answers = Promise.withResolvers<void>();
+    const status = many.status.bind(many);
+    many.status = async (job) => {
+      asked.add(job.id);
+      most = Math.max(most, ++asking);
+      await answers.promise;
+      asking--;
+      return status(job);
+    };
+    const ids = Array.from({ length: 40 }, () => q.submit(its, () => {}).id);
+    const quick = q.submit({ ...its, targets: ["other"] }, () => {}).id;
+    await until("some to be asked after", () => asking > 0);
+    await Bun.sleep(30);
+    expect([most, asked.size]).toEqual([16, 16]);
+    // The other's ends while this one keeps all waiting.
+    other.end(quick, { state: "passed", exitCode: 0 });
+    await until("the other's to end", () => q.get(quick)?.state === "passed");
+    // One that ended meanwhile isn't asked after in its turn; and what fails for one says nothing of those after it.
+    const last = ids.at(-1) as string;
+    store.end(last, "passed", 0);
+    answers.resolve();
+    await until("the rest to be asked after", () => asked.size === 39);
+    expect([most, asked.has(last)]).toEqual([16, false]);
+    answers = Promise.withResolvers();
+    answers.resolve();
+    await q.close();
+  });
+
+  it("is asked after no more of its jobs once the agent stops", async () => {
+    const store = new Store(":memory:");
+    const target = new FakeTarget("cloud", 100);
+    const errors: unknown[] = [];
+    const q = new Queue(store, { targets: [target], followMs: 5, onError: (error) => void errors.push(error) });
+    const answers = Promise.withResolvers<void>();
+    let asked = 0;
+    target.status = async () => {
+      asked++;
+      await answers.promise;
+      return { state: "running" };
+    };
+    for (let i = 0; i < 40; i++) q.submit(its, () => {});
+    await until("some to be asked after", () => asked > 0);
+    await q.close();
+    store.close();
+    answers.resolve();
+    await Bun.sleep(30);
+    expect([asked, errors]).toEqual([16, []]);
+  });
+
   it("ends a job at once when it says so while the job is still being started", async () => {
     const { target, q } = there();
     const start = target.start.bind(target);

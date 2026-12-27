@@ -37,7 +37,7 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
   A start that fails fails the job, saying why; it is never asked again (it may have started there), but for one that
   its target refused (› A start that is refused). A target has a
   minute to say how a job is doing; one that doesn't is asked again later.
-- **The agent follows it**: it asks the target how its jobs are doing every 10 seconds while there are some, and
+- **The agent follows it**: it asks the target how its jobs are doing every 10 seconds while there are some, 16 of them at a time, and
   when one ended keeps its log (`towerline logs`), then its end, and tells its run, which shows the log and hands its
   outputs on to the jobs that need it. A target that can't answer is said once, and asked again: for a day's worth of asks, or
   ten minutes' once the job was canceled, and then the job is lost. So is one whose place can't be taken away.
