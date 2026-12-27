@@ -6,6 +6,9 @@ Each release's notes are its section here; the release workflow publishes them.
 
 - **A job on a cloud goes on when the agent restarts**, after a crash too. The next agent follows it to its end and posts its
   status, and the jobs that need it run then. Before, the agent stopped it there, and it was `lost`.
+- **A computer that restarts in the middle of a push's jobs finishes them.** What hadn't started yet runs once the agent is back,
+  with what the jobs before it gave; whatever ended isn't run again. Before, those jobs never ran.
+  [What it finishes, and what it doesn't](https://towerline.dev/docs/guides/push-first#when-the-computer-restarts).
 - **A job says what it needs of your machines** (Chrome, a sign-in, a database), and you say which of them have it:
   `labels: [chrome]` in `towerline.yml`, and `towerline machines label mac-mini chrome` on your router. The job runs on the first
   that has all of its labels, or on a cloud among its targets, which needs none. With no cloud, it waits for a machine that is

@@ -103,12 +103,10 @@ of a push's jobs never run. Two changes, for every agent:
 1. **It follows on the jobs that a cloud runs** (TOW-102, done: docs/plan/targets.md › Cloud targets). It keeps what they gave,
    too, for the jobs that need them. One whose place isn't known is `lost`: it may have run, and nothing that may have run is
    ever run again by itself.
-2. **It finishes a run whose process is gone.** On a computer, the run's process outlives the agent and says itself again
-   within 15 seconds. In a container it is gone too. The queue has what it planned, what is left, and what its jobs gave
-   (`runs`), which is what `towerline rerun` works from: so once nothing of the run goes on, the agent starts a run of what is
-   left. It isn't `--reuse` as it is: that runs again whatever a job needs and that didn't pass. Here every job that ended
-   has ended, however it did, and the jobs that need it get that: skipped after one that failed, was canceled or is `lost`,
-   as in the run they were in. So only what was never started, or only waited, runs.
+2. **It finishes a run whose process is gone** (TOW-103, done: docs/plan/commits.md › A run whose process is gone). On a
+   computer, the run's process outlives the agent and says itself again within 15 seconds. In a container it is gone too.
+   Once nothing of the run goes on, the agent goes on with it: what never started, or only waited, runs, and whatever ended
+   has ended, however it did.
 
 The same second step is how a push goes back: the router puts the push's jobs and its run in its own queue, and finishes it.
 
@@ -170,7 +168,7 @@ towerline router remove cloudflare
 Each is a card, in one or more pull requests. The first two are good for everyone, with no standby.
 
 1. An agent that starts again follows the jobs that run on a cloud (done).
-2. It finishes a run whose process is gone.
+2. It finishes a run whose process is gone (done).
 3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process.
 4. The starter on Cloudflare, and `towerline router`.
 5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.

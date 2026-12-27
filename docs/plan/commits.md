@@ -24,13 +24,14 @@ by `max-parallel` were never in it, and a run with none said nothing. So a run s
   made to the working tree, or another commit, since the run began. The entries of a matrix are in `left` by their own
   names, once known.
 - **The agent keeps that in its database** (the table `runs`), as each change comes, for a clean commit alone: a tree with
-  changes isn't the commit. A run is over when it closes its connection. What is in `left` then **never ran**: its run
+  changes isn't the commit. A run is over when it says so, or closes its connection: a background run that closed it
+  without a word is waited for (› A run whose process is gone). What is in `left` then **never ran**: its run
   died, was stopped or replaced, couldn't run it, or a job it needs didn't pass. It counts as not passed, unless a later
   run of the commit has that job among its own, or a job of that name came since the run began (a run that died before it
   could say that its job ended).
 - **An agent that stops isn't the end of its runs.** A run looks for the next agent after 250 ms, then twice as long each
   time, up to 4 seconds, and says itself again by the same id. One that isn't there 15 seconds after the agent started is
-  over. A run that ends while no agent is there looks for one for 2 seconds more, to say its end. Its connection stays
+  over, unless the agent can finish it. A run that ends while no agent is there looks for one for 2 seconds more, to say its end. Its connection stays
   while the agent is too busy to hear a change: the change is said again.
 - A push a router took and is fetching still counts as a run that goes on.
 
@@ -69,6 +70,54 @@ second (`GET /v1/commits/{sha}`), and starts one when none runs, as `towerline h
 
 Not chosen: asking the code host for the statuses (a network, a login, and only what is reported), and a filter of
 `history` by commit, which can't say that all ended.
+
+## A run whose process is gone
+
+A computer that crashed, or restarted, in the middle of a push's jobs left half of them never run (TOW-103). The agent now
+finishes such a run once it starts again. What is left is what never started, or only waited in line; whatever ended has
+ended, however it did, and nothing that may have run is run again by itself.
+
+**Only a background run of the project's jobs**: `towerline run --detach` of a set, a job or a workflow, so what a hook, a
+watched branch and a push from a runner start. Such a run is made of a commit, not of a folder somebody works in. It says how
+it was started (`how`: its arguments, the project's folder, whether it replaces older ones), and the agent keeps that
+beside what it planned (`runs.how`). A run that says no `how` is over as it always was: one in a terminal, a command given
+to `run`, a tree with changes, and the runs of an older Towerline.
+
+**When its process is gone.** Two things say that it is there: its connection, and a lock on a file of its own (the folder
+`going` of Towerline's folder), which the system frees however the process ends. The agent looks 15 seconds after it started, as
+the runs that outlived the last one are back by then, and every 5 seconds after that. It finishes a run that has neither,
+once none of its jobs goes on, here or on a cloud (docs/plan/targets.md › Cloud targets).
+
+**The jobs' rows are the truth**, not what the run said last: it may have died before it could say that a job ended. Each
+job has its run (`jobs.run`), and one that only waited when its run or its agent went away is `canceled` with a mark
+(`cut`), so it isn't taken for one that somebody canceled. What is left is those, and the planned ones with no row.
+
+**The same run goes on.** The agent starts `towerline rerun --finish <run>` in the project's folder, which queues, by the same id,
+the commit's jobs as they were asked for, with what the ended ones gave (`GET /v1/runs/{id}`): their outputs and results
+for the jobs that need them. One that failed, was canceled, or is `lost` counts as that for them, so they are skipped as
+they would have been. No second copy starts: the agent refuses a run's id from another process than the one it started
+(409), and that one holds the lock.
+
+**It isn't finished**, and the agent's log says why, when:
+
+- **a newer run has one of its jobs** (a newer push that replaces, or a `rerun`): the work moved on. A continuation never
+  replaces anything itself.
+- **it began over a day ago.**
+- **it can't be started for 10 minutes** (the folder is gone, the commit too, Docker isn't up): tried each 30 seconds.
+
+**An agent that lives sees it too**: a background run that was killed. Its jobs here are stopped at once, as no one reads
+them. Its connection's end is taken for its own only after 30 seconds, in which a cloud's job of it goes on: a computer that
+shuts down stops its programs in any order, and the run may go first. After that nobody comes back for it, so it is over.
+
+**What is said meanwhile**: `towerline ls` has its jobs among those to come ("as its run was cut short: it goes on in a moment"),
+`towerline wait` keeps waiting, and a job that only waited is `pending` on the code host, not an error.
+
+A job that ran on this computer as it went is `lost`, and isn't run again: it may have done half of a deploy. `towerline rerun
+--failed` runs it and those that needed it. In a copy of the queue the runs are over as it is opened: they are the other
+agent's (docs/plan/agent.md › The local agent).
+
+Not chosen: running `rerun --reuse` by itself, which runs again whatever a job needs and that didn't pass; and a new id for
+what goes on, with which `towerline wait` would see two runs of one push, and the first as failed.
 
 ## Running a job again
 

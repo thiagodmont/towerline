@@ -11,9 +11,10 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
 
 - **A background run.** The job's run is a `towerline run` of its own, started detached from the terminal and the
   hook (its own session), with the same command and options. It holds the job's place in the queue as any run does,
-  so the agent stays what it was: it gives slots, and a background run that dies leaves its job `lost`. It tells the
-  run that started it once the job is queued, or why it isn't (a job the agent refuses, no agent), and that is what
-  `--detach` says and exits with. What it says later goes to `detached.log` in Towerline's folder.
+  so the agent stays what it was: it gives slots, and a background run that dies leaves its job `lost`; the next agent
+  finishes the rest of a set (docs/plan/commits.md › A run whose process is gone). It tells the run that started it once
+  the job is queued, or why it isn't (a job the agent refuses, no agent), and that is what `--detach` says and exits
+  with. What it says later goes to `detached.log` in Towerline's folder.
 - **A checkout of the commit, never the working tree,** which keeps changing as its user works on. Each project has a
   few checkouts in Towerline's folder (`checkouts/<project>-<hash of its repository>/1`, `2`…): git worktrees of the
   repository, so they share its objects and history (a job can still diff against `main`). A job takes one once it

@@ -39,6 +39,7 @@ import { LogFile, logOf, ownKept } from "./logs.ts";
 import {
   type Again,
   badLock,
+  FINAL,
   type Job,
   type JobRequest,
   lockList,
@@ -56,6 +57,7 @@ import { isStepsResult } from "./remote.ts";
 import { fullText, HERE_VAR, isImage, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
 import { starter } from "./service.ts";
 import type { Output, StopSignal, System } from "./system.ts";
+import { Before } from "./unfinished.ts";
 import { Sampler } from "./usage.ts";
 
 export { printable };
@@ -104,6 +106,7 @@ const VALUED = {
   "--container": "container",
   "--entry": "entry",
   "--pushed-by": "pushedBy",
+  "--finish": "finish",
 } as const;
 
 /** How a job of the project's says it was stopped (`Options.stopped`), and hears that its run was. */
@@ -151,6 +154,15 @@ export interface Options {
   onRemote?: boolean;
   /** The jobs it needs that passed for the commit aren't run again: what they gave is used (`--reuse`). */
   reuse?: boolean;
+  /**
+   * The run it goes on with, by its id, as its process is gone (`towerline rerun --finish`): of its jobs, those that ended
+   * have ended, however they did. Not for its user to say.
+   */
+  finish?: string;
+  /** What the background run was given, for the agent to finish it once its process is gone (`RunHow.args`). */
+  args?: string[];
+  /** The run it is one of the jobs of, by its id. */
+  run?: string;
   /** A set of the project's jobs to run, by its name in towerline.yml (`sets:`): `towerline run --set`. */
   set?: string;
   /** The target it runs on this once, over what the project's settings say (`--on`). */
@@ -354,7 +366,12 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
       // Towerline's folder couldn't be made: said once something needs it.
     }
     // What the folder says of it too: its project's name, and that it has no branch checked out.
-    const its = { ...options, project: options.project ?? projectOf(sys.cwd), branch: options.branch ?? "HEAD" };
+    const its = {
+      ...options,
+      project: options.project ?? projectOf(sys.cwd),
+      branch: options.branch ?? "HEAD",
+      args: againArgs(args),
+    };
     const result = projectJob(options)
       ? await runJobs(its, background.io, sys, dir, background)
       : await runHere(its, background.io, { ...sys, cwd: from?.at ?? sys.cwd }, dir, background);
@@ -365,6 +382,22 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
   } finally {
     background.close();
   }
+}
+
+/**
+ * What a run is started with again, to finish it: as it was, without what it was to replace (its commit may be older than
+ * what waits now) or go on with, nor the credentials that its repository's URL may carry.
+ */
+export function againArgs(args: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === "--replace" || arg.startsWith("--replace=")) continue;
+    if (arg === "--finish") i++;
+    else if (arg === "--repo") kept.push(arg, repoUrl(args[++i] ?? ""));
+    else kept.push(arg);
+  }
+  return kept;
 }
 
 /** What a run of the project's jobs was asked for, in words: its set, or its jobs. */
@@ -472,7 +505,9 @@ export class Background {
     }
     // Canceled (by its user, or replaced by a newer run) is no failure: how it ended is the agent's to say. A command
     // that a SIGTERM no one sent through Towerline stopped failed, and is said.
-    if ((await endOf(dir, job.id)) === "canceled") return;
+    // Nor is one of a run that was cut short, whose job a cloud has still: the agent goes on with it.
+    const state = await endOf(dir, job.id);
+    if (state === "canceled" || (state !== undefined && !FINAL.has(state))) return;
     const again = job.again === undefined ? "" : `; towerline rerun ${job.id} runs it again`;
     await sys.notify("Towerline", `${title(job)} failed (exit ${code}): towerline logs ${job.id}${again}`);
   }
@@ -567,8 +602,11 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
     if (pushed.why !== undefined) io.err(`towerline run: queued here, not on the router: ${pushed.why}\n`);
     const noted = new Set<string>();
     const given = await reusedOf(options, dir, sys, made.commit);
+    const before = options.finish === undefined ? undefined : await Before.of(dir, options.finish);
     for (const found of plans) {
-      const left = stillRun(keys, found.jobs, given);
+      // What ended in the run it goes on with goes nowhere again.
+      if (found.command !== undefined && before?.isOver(found.command)) continue;
+      const left = stillRun(keys, found.jobs, given).filter(({ key }) => before?.isOver(key) !== true);
       // Said once, whatever number of its jobs it is true of.
       const misplaced = await misplacement({ ...found, jobs: left }, options, dir, sys, true, (text) => {
         if (!noted.has(text)) io.err(`towerline run: ${text}\n`);
@@ -796,6 +834,7 @@ export async function runHere(
     ...(options.maxJobs === undefined ? {} : { maxJobs: options.maxJobs }),
     ...(options.labels === undefined ? {} : { labels: options.labels }),
     ...(options.pushedBy === undefined ? {} : { pushedBy: options.pushedBy }),
+    ...(options.run === undefined ? {} : { run: options.run }),
     // Only for a target that may run it itself: on this machine, its run runs it.
     ...(options.steps === undefined || targetsAsked(options).every((t) => t === LOCAL)
       ? {}

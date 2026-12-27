@@ -8,8 +8,9 @@ import type { Store } from "./store.ts";
  * What a job's status says on its commit, at the code host: its state there, its name, and a line of words, which say
  * the target that runs it (`passed on github in 1 min 41 s`), or which of the user's machines (`passed on phone`). The name never does: the code host keys a status by its
  * name, and a job's target is known only once it has a slot, so a name with it would leave its pending status behind.
+ * `goesOn`: its run was cut short, and is to be finished (`Unfinished`).
  */
-export function statusOf(job: Job): CommitStatus {
+export function statusOf(job: Job, goesOn = false): CommitStatus {
   const context = `towerline/${job.name}`.slice(0, 200);
   const took = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
   const on = job.target === null ? "" : ` on ${machineOf(job) ?? job.target}`;
@@ -33,6 +34,7 @@ export function statusOf(job: Job): CommitStatus {
         if (job.why !== undefined) return ["failure", `failed: ${job.why}`];
         return ["failure", `failed${on}${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}${took}`];
       case "canceled":
+        if (job.cut && goesOn) return ["pending", "waiting to be queued again, as its run was cut short"];
         return ["error", job.replacedBy === undefined ? "canceled" : "replaced by a newer run"];
       case "lost":
         return ["error", "lost: its run went away"];
@@ -121,6 +123,11 @@ export class Reporter {
     this.#say = say;
   }
 
+  /** Its status, which is no end for one that is to be queued again. */
+  #statusOf(job: Job): CommitStatus {
+    return statusOf(job, job.cut === true && job.run !== undefined && this.#store.isOpen(job.run));
+  }
+
   /** A job changed: its status is posted, when it asked for that. */
   changed(job: Job): void {
     if (job.report !== true || this.#closed) return;
@@ -147,7 +154,7 @@ export class Reporter {
   sweep(): void {
     for (const job of this.#store.list()) {
       const reported = this.#store.reported(job.id);
-      if (job.report === true && reported !== SUPERSEDED && reported !== key(statusOf(job))) this.changed(job);
+      if (job.report === true && reported !== SUPERSEDED && reported !== key(this.#statusOf(job))) this.changed(job);
     }
   }
 
@@ -159,7 +166,7 @@ export class Reporter {
     for (const job of this.#store.list()) {
       if (job.report !== true) continue;
       const reported = this.#store.reported(job.id);
-      if (reported === SUPERSEDED || (FINAL.has(job.state) && reported === key(statusOf(job)))) continue;
+      if (reported === SUPERSEDED || (FINAL.has(job.state) && reported === key(this.#statusOf(job)))) continue;
       this.#store.setReported(job.id, GAVE_UP);
     }
   }
@@ -181,7 +188,7 @@ export class Reporter {
         this.#store.setReported(id, SUPERSEDED);
         return;
       }
-      const status = statusOf(job);
+      const status = this.#statusOf(job);
       if (reported === key(status)) return;
       const host = job.repo === undefined ? undefined : this.#hostOf(job.repo);
       if (host === undefined || job.commit === undefined) {

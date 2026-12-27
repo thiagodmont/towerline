@@ -137,6 +137,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 |                              | `full`: those whose targets refuse to start one, with what each said)                           |
 | `POST /v1/coming`            | say a run, and the jobs it is still to queue, held by its connection (› Jobs to come)           |
 | `POST /v1/coming/{id}`       | these are its jobs to come now                                                                  |
+| `GET /v1/runs/{id}`          | a run that isn't over, its jobs and what they gave (› A run whose process is gone)              |
 | `GET /v1/commits/{sha}`      | a commit's jobs and runs: whether each goes on, and what it has left (› Waiting for a commit)   |
 | `GET /v1/jobs/{id}`          | one job                                                                                         |
 | `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |

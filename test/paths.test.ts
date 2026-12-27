@@ -38,6 +38,7 @@ describe("Towerline's folder", () => {
       boat: "/d/boat",
       celesto: "/d/celesto",
       detachedLog: "/d/detached.log",
+      going: "/d/going",
       mark: "/d/state.mark",
       watched: "/d/watched.json",
       certificate: "/d/certificate.pem",

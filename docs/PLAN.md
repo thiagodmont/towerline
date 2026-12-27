@@ -74,7 +74,7 @@ here, in the code or on a card, is the section of that name: this list says whic
   `watch:`.
   › Push first, check after · › Replacing outdated runs · › Watched branches
 - [commits](plan/commits.md): before you change `towerline wait`, `towerline rerun`, `history` or `stats`.
-  › Waiting for a commit · › Running a job again · › History and stats
+  › Waiting for a commit · › A run whose process is gone · › Running a job again · › History and stats
 - [workflows](plan/workflows.md): before you change the workflows of `.towerline/workflows`, their steps and actions, or
   the files a job keeps.
   › Workflow jobs · › The files a job keeps

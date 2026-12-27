@@ -25,7 +25,7 @@ queued ──> running ──> passed | failed | canceled | lost
    └──────────────────────────────> canceled
 ```
 
-A job waits as `queued`, runs as `running`, and ends in one of four states. `lost` is a running job whose run went away without saying how it ended (a crash, a restart): its slots are free again. A job on a cloud goes on when the agent restarts, and isn't lost by that (since 0.32.0). A job a cloud target couldn't start goes `running`, then `failed` at once, saying why.
+A job waits as `queued`, runs as `running`, and ends in one of four states. `lost` is a running job whose run went away without saying how it ended (a crash, a restart): its slots are free again. A job on a cloud goes on when the agent restarts, and isn't lost by that (since 0.32.0). The jobs of a push that hadn't started yet [run once the agent is back](/docs/guides/push-first#when-the-computer-restarts). A job a cloud target couldn't start goes `running`, then `failed` at once, saying why.
 
 ## The local agent
 
@@ -85,6 +85,7 @@ Towerline's folder is the user's alone:
 | `detached.log` | what background runs (`--detach`) say                                        |
 | `watched.json` | the heads the agent saw of the watched branches                               |
 | `mirrors/`     | the repositories a commit is sent from (`instabox`, `boat`, `celesto`, `machine`) |
+| `going/`       | a file for each background run that goes on                                   |
 | `runs/`        | on a runner: a folder for each job it runs for its router                     |
 | `certificate.pem`, `machines.json` | on a router: its certificate, and the machines that may connect        |
 | `router.json`  | on a runner: its router, and this machine's key there                         |

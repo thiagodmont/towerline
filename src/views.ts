@@ -452,7 +452,7 @@ export function lsText(view: LsView, now: number): string {
     for (const j of toCome) {
       const what = madeFor(j);
       lines.push(
-        `  to come  ${title(j).padEnd(width)}  after ${j.after.map((one) => afterText(one, view)).join(", ")}${what === "" ? "" : `  ${what}`}`,
+        `  to come  ${title(j).padEnd(width)}  ${j.after.length === 0 ? CUT_SHORT : `after ${j.after.map((one) => afterText(one, view)).join(", ")}`}${what === "" ? "" : `  ${what}`}`,
       );
     }
   }
@@ -470,6 +470,9 @@ const PUSHED_SHOWN_MS = 60 * 60_000;
 export function pushedShown(jobs: readonly PushedJob[], now: number): PushedJob[] {
   return jobs.filter(({ endedAt }) => endedAt === null || now - endedAt < PUSHED_SHOWN_MS);
 }
+
+/** Said of a job that waits for no other: its run's process is gone, and the agent is about to go on with it. */
+const CUT_SHORT = "as its run was cut short: it goes on in a moment";
 
 /** What was pushed from here, in words: nothing when nothing goes on there, nor ended lately. */
 function pushedLines({ router, why, waiting, jobs, toCome }: LsPushed, now: number): string[] {
@@ -495,7 +498,10 @@ function pushedLines({ router, why, waiting, jobs, toCome }: LsPushed, now: numb
       const what = madeFor(job);
       return `  ${state === "queued" ? "waiting" : state}  ${title(job).padEnd(wide)}  ${id}  ${how}${what === "" ? "" : `  ${what}`}`;
     }),
-    ...toCome.map((job) => `  to come  ${title(job).padEnd(wide)}  after ${job.after.map(printable).join(", ")}`),
+    ...toCome.map(
+      (job) =>
+        `  to come  ${title(job).padEnd(wide)}  ${job.after.length === 0 ? CUT_SHORT : `after ${job.after.map(printable).join(", ")}`}`,
+    ),
   ];
   return rows.length === 0 ? [] : [`pushed from here, on ${at}`, ...rows];
 }

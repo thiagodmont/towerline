@@ -42,6 +42,18 @@ The checkouts show in the repository's `git worktree list`. Deleting the folder 
 
 When you delete a repository's folder, the agent deletes its checkouts too, a day after their last job. So it does for a worktree that has checkouts of its own, from before 0.30.0. When it can't be sure the folder is gone for good (the folder it was in is missing as well, as with a disk that isn't connected), it waits seven days. This includes everything in them, files git ignores too: keep nothing of yours there. The checkouts of a folder that is still there are never deleted. `towerline agent status` says how much disk they take.
 
+#### When the computer restarts
+
+Since 0.32.0, a computer that restarts or crashes in the middle of a push's jobs doesn't leave half of them never run. Once its agent is back, it finishes them:
+
+- **What hadn't started yet runs**, with what the jobs before it gave.
+- **What runs on a cloud goes on there**, and its result counts.
+- **What ended isn't run again**, however it ended. A job that was running on that computer is `lost`, and isn't run again by itself either: it may have done half of its work. The jobs that need it are skipped. `towerline rerun --failed` runs them all.
+
+This is for the background runs of a project's jobs: those a hook, a [watched branch](/docs/guides/watched-branches) or a push from another machine starts, and your own `towerline run --detach` of a set, a job or a workflow. A command of its own (`towerline run --detach -- pnpm test`) isn't started again.
+
+`towerline ls` shows the jobs meanwhile, `towerline wait` waits for them, and `agent.log` says what is gone on with. A push isn't finished once a newer run has its jobs, or a day after it began. The agent comes back by itself when it is [a service](/docs/concepts#the-local-agent), and with the next `towerline run` otherwise.
+
 ### `--report`
 
 The agent posts the job's status on its commit at the code host: pending while it waits and runs, then success, failure (with its exit code and time) or error (canceled, lost). It shows next to the commit and in the pull request's checks, beside your CI's checks, and a branch rule can require it.
