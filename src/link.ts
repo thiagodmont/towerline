@@ -313,6 +313,8 @@ export class Link {
   readonly #find: (keyHash: string, ports: readonly number[]) => Promise<string[]>;
   readonly #retryMs: number;
   readonly #work: LinkWork;
+  /** The labels its router said last, as it said them, also when they aren't ones that this Towerline knows. */
+  #heard: unknown;
   /** What the ask held now said, and how to end it. */
   #held: { said: string; end: AbortController } | undefined;
   readonly #left = new AbortController();
@@ -331,6 +333,7 @@ export class Link {
     retryMs?: number;
   }) {
     this.#router = options.router;
+    this.#heard = options.router.labels;
     this.#fingerprint = fingerprintOf(new X509Certificate(options.router.cert).raw);
     this.#about = options.about;
     this.#say = options.say;
@@ -350,9 +353,9 @@ export class Link {
     if (this.#held !== undefined && this.#held.said !== this.#says()) this.#held.end.abort();
   }
 
-  /** What it says as it asks. */
+  /** What it says as it asks. The labels are only what it heard: which it has is its router's to say. */
   #says(): string {
-    return JSON.stringify({ about: this.#about(), ...this.#work.ask() });
+    return JSON.stringify({ about: this.#about(), ...this.#work.ask(), labels: this.#heard });
   }
 
   async stop(): Promise<void> {
@@ -425,6 +428,7 @@ export class Link {
 
   /** Takes the labels the router says this machine has: whether they changed. */
   #labelled(labels: unknown): boolean {
+    this.#heard = labels;
     if (labelsProblem(labels) !== undefined) return false;
     const [before, now] = [this.#router.labels, labels as string[]];
     if (before?.join() === now.join()) return false;

@@ -254,9 +254,13 @@ export function serveRunners(options: {
       const ask = parseAsk(body);
       if (typeof ask === "string") return says(400, { error: ask });
       machines.heard(name, about);
-      // Its first ask is answered at once: it learns that it is connected.
+      // It heard other labels last: they changed between two of its asks, or the answer that said so was lost.
+      const isNews = body.labels !== undefined && !Bun.deepEquals(body.labels, machines.labels(name));
+      // That is answered at once, and so is its first ask: it learns that it is connected.
       const over =
-        body.wait === false ? undefined : AbortSignal.any([req.signal, ending.signal, AbortSignal.timeout(holdMs)]);
+        body.wait === false || isNews
+          ? undefined
+          : AbortSignal.any([req.signal, ending.signal, AbortSignal.timeout(holdMs)]);
       // Never more than it has: the one with the most free slots is given a job first.
       const free = Math.min(ask.free, about.slots);
       const job = await work.next(name, { ...ask, free }, over);
