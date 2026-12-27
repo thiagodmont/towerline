@@ -295,7 +295,7 @@ sets:
     expect(cloud.started.map((job) => job.name).sort()).toEqual(["ci/box", "ci/either"]);
     // Sent there this once, a job waits for it too.
     expect(await towerline("run", "--detach", "--on", "here", "--job", "ci/box")).toMatchObject({ code: 0 });
-    await until("it to wait", () => queue.list("queued").some((job) => job.name === "ci/box"));
+    await until("its job", () => queue.list().filter((job) => job.name === "ci/box").length === 2);
     const said = () => posted.find(({ context }) => context === "towerline/ci/mine");
     await until("its status", said);
     expect(said()).toMatchObject({ state: "pending", description: "waiting for mac, which is away" });
@@ -330,7 +330,18 @@ jobs:
       expect.stringContaining("the rest of"),
       expect.not.stringContaining("the rest of"),
     ]);
-    await until("all three", () => queue.list("queued").length === 3);
+    // Whatever became of them: a run whose jobs all wait for the router leaves the queue a second later.
+    await until("all three", () => queue.list().length === 3);
+    expect(
+      queue
+        .list()
+        .map((job) => job.name)
+        .sort(),
+    ).toEqual([
+      `ci/one (${of(THERE.system)}-latest)`,
+      `ci/two (${of(THERE.system)}-14)`,
+      `ci/two (${of(THERE.system)}-latest)`,
+    ]);
   });
 
   it("holds up no job for another that waits for the router, when someone runs a set there", async () => {
