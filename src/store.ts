@@ -297,6 +297,13 @@ export interface OpenRun extends Omit<KeptRun, "endedAt"> {
   jobs: JobToCome[];
 }
 
+/** What a state that came from another folder has instead of what it had there (`Store.moveTo`). */
+export interface Moved {
+  log: (id: string) => string;
+  how: (run: OpenRun) => RunHow | undefined;
+  again?: (its: Again) => Again | undefined;
+}
+
 /** How the store tells the time and makes ids: real ones by default, fixed ones in tests. */
 export interface Clock {
   now: () => number;
@@ -418,14 +425,18 @@ export class Store {
     return this.newestReporting(id) !== id;
   }
 
-  /** The last job that reports for the same repository, commit and name as this one (itself, when none came after). */
+  /**
+   * The last job that reports for the same repository, commit and name as this one (itself, when none came after). By when
+   * they came to be, as all that says which of a commit's is the last: one that a standby gave back is here after newer
+   * ones.
+   */
   newestReporting(id: string): string {
     const row = this.#db
       .query(
         `select newer.id from jobs newer, jobs this
-         where this.id = $id and newer.report = 1 and newer.seq > this.seq and newer.name = this.name
-           and newer.repo is this.repo and newer.commit_sha is this.commit_sha
-         order by newer.seq desc limit 1`,
+         where this.id = $id and newer.report = 1 and (newer.created_at, newer.seq) > (this.created_at, this.seq)
+           and newer.name = this.name and newer.repo is this.repo and newer.commit_sha is this.commit_sha
+         order by newer.created_at desc, newer.seq desc limit 1`,
       )
       .get({ id }) as { id: string } | null;
     return row?.id ?? id;
@@ -564,11 +575,11 @@ export class Store {
     return this.#db.query("delete from jobs where ended_at < $before").run({ before }).changes;
   }
 
-  /** The jobs of a commit, in the order they came: not those that ran changes of a working tree with it. */
+  /** The jobs of a commit, in the order they came to be: not those that ran changes of a working tree with it. */
   jobsOf(commit: string): Job[] {
     return (
       this.#db
-        .query(`select ${COLUMNS} from jobs where commit_sha = $commit and dirty = 0 order by seq`)
+        .query(`select ${COLUMNS} from jobs where commit_sha = $commit and dirty = 0 order by created_at, seq`)
         .all({ commit }) as Row[]
     ).map(toJob);
   }
@@ -577,7 +588,7 @@ export class Store {
   runsOf(commit: string): KeptRun[] {
     const rows = this.#db
       .query(
-        "select id, project, planned, unsettled, allowed, results, began_at, ended_at, pushed_by, repo from runs where commit_sha = $commit order by seq",
+        "select id, project, planned, unsettled, allowed, results, began_at, ended_at, pushed_by, repo from runs where commit_sha = $commit order by began_at, seq",
       )
       .all({ commit }) as {
       id: string;
@@ -642,13 +653,15 @@ export class Store {
 
   /**
    * The jobs planned by the runs that began after this one, for its commit, or for its branch when their jobs replace
-   * those of older runs: what a newer push has, or its user ran again.
+   * those of older runs: what a newer push has, or its user ran again. By when they began: one that a standby gave back
+   * came here after runs that are newer.
    */
   plannedSince(id: string): string[] {
     const rows = this.#db
       .query(
         `select newer.planned from runs newer, runs this
-         where this.id = $id and newer.seq > this.seq and newer.project = this.project and newer.repo is this.repo
+         where this.id = $id and (newer.began_at, newer.seq) > (this.began_at, this.seq)
+           and newer.project = this.project and newer.repo is this.repo
            and (newer.commit_sha = this.commit_sha
                 or (newer.branch = this.branch and newer.replaces = 1))`,
       )
@@ -788,21 +801,54 @@ export class Store {
   }
 
   /**
-   * Has its paths be this folder's, as its state came from another one: where each job's log is (`log`, by its id), and
-   * the clone that each run is gone on with from (`root`, by its repository).
+   * Has it be this folder's, as its state came from another one: where each job's log is (`log`, by its id), and how each
+   * run is gone on with here (`how`), which is over when it can't be. `again`: how a job of it is run again here.
    */
-  moveTo({ log, root }: { log: (id: string) => string; root: (repo: string) => string }): void {
+  moveTo({ log, how, again = (its) => its }: Moved): void {
     this.#db.transaction(() => {
+      const jobs = this.#db.query("select id, again from jobs").all() as { id: string; again: string | null }[];
       // Asked of every job: one with no log yet has it by its id once it runs.
-      for (const { id } of this.#db.query("select id from jobs").all() as { id: string }[])
+      for (const { id, again: its } of jobs) {
         this.#db.query("update jobs set log = $log where id = $id and log is not null").run({ id, log: log(id) });
-      for (const { id, repo, how } of this.openRuns()) {
-        if (repo === undefined) continue;
+        const said = its === null ? undefined : again(JSON.parse(its) as Again);
         this.#db
-          .query("update runs set how = $how where id = $id")
-          .run({ id, how: JSON.stringify({ ...how, root: root(repo) }) });
+          .query("update jobs set again = $again where id = $id")
+          .run({ id, again: said === undefined ? null : JSON.stringify(said) });
+      }
+      for (const run of this.openRuns()) {
+        const its = how(run);
+        if (its === undefined) this.runEnded(run.id);
+        else this.#db.query("update runs set how = $how where id = $id").run({ id: run.id, how: JSON.stringify(its) });
       }
     })();
+  }
+
+  /**
+   * Takes in the jobs and the runs of another state, but for those it has already: all of them, or none. The file is one
+   * that a `Store` opened, so it has this one's tables. Says the ids of both, in the order they came.
+   */
+  takeIn(file: string): { jobs: string[]; runs: string[] } {
+    this.#db.query("attach database $file as other").run({ file });
+    try {
+      return this.#db.transaction(() => ({ jobs: this.#takeAll("jobs"), runs: this.#takeAll("runs") }))();
+    } finally {
+      this.#db.run("detach database other");
+    }
+  }
+
+  #takeAll(table: "jobs" | "runs"): string[] {
+    // Its place here is after those there are: that is each table's own.
+    const columns = (this.#db.query(`pragma table_info(${table})`).all() as { name: string }[])
+      .map(({ name }) => name)
+      .filter((name) => name !== "seq")
+      .join(", ");
+    const taken = this.#db
+      .query(
+        `insert into main.${table} (${columns}) select ${columns} from other.${table}
+         where id not in (select id from main.${table}) order by seq returning id`,
+      )
+      .all() as { id: string }[];
+    return taken.map(({ id }) => id);
   }
 
   /** Keeps how a job ended there, before what it has there is taken away: its end, once that is done. */

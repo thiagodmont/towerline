@@ -24,7 +24,7 @@ import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
 import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
-import { isCopy, keepWhere } from "./copy.ts";
+import { type GivenBack, isCopy, keepWhere, takeBack } from "./copy.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { HeardRepositories } from "./heard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
@@ -51,14 +51,14 @@ import { CELESTO, LOCAL, MACHINE } from "./routing.ts";
 import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { machinesAway, readStandsFor } from "./standby.ts";
-import { MoveRefused, Store } from "./store.ts";
+import { MoveRefused, type OpenRun, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
 import { Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 import { lsView, type SaidWait, sayWaits } from "./views.ts";
-import { startCommand, WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
+import { fetchCommit, lastLine, startCommand, WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
 import { clearRuns, Worker, type WorkerOptions } from "./worker.ts";
 
 /** How long a stopping agent waits for the pull request lookups still going. */
@@ -192,6 +192,8 @@ export interface Agent {
    * process stops it then (`stop`), and exits.
    */
   left: Promise<Left>;
+  /** Takes in what its standby did while it was away, and goes on with what is left of it. Fails with nothing taken. */
+  takeBack(given: GivenBack): Promise<void>;
   /** Stops serving, ends the runs still connected, and lets go of the folder. */
   stop(): Promise<void>;
 }
@@ -565,15 +567,34 @@ export function startAgent({
       store,
       coming,
       folder: p.going,
+      // On a standby they wait for its router, however long that is away.
+      ...(standsFor === undefined ? {} : { mostMs: Number.POSITIVE_INFINITY }),
       start: async (id) => {
         const [its] = (store as Store).openRuns(id);
-        // One of a push that no working tree here has: its clone is made again when it is gone.
-        if (its?.repo !== undefined && its.how.root === cloneOf(p.pushed, its.repo))
-          await pushes.bring(its.repo, its.commit);
+        if (its?.repo !== undefined) {
+          const { root } = its.how;
+          // One that a standby gave back may be of a commit that this machine never saw. One of a push that no working
+          // tree here has: its clone is made again when it is gone.
+          if (its.how.back !== undefined) await bringBack(root, its);
+          else if (root === cloneOf(p.pushed, its.repo)) await pushes.bring(its.repo, its.commit);
+        }
         return startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir });
       },
       say,
     });
+    /**
+     * Has a commit that a standby ran be here, from its branch: a code host gives any commit by its id, a stranger's pull
+     * request's too, and which one it is comes from a copy kept elsewhere.
+     */
+    const bringBack = async (root: string, { commit, branch }: Pick<OpenRun, "commit" | "branch">) => {
+      const git = gitWith(env);
+      const [head = ""] = (await git(["ls-remote", "origin", `refs/heads/${branch}`], root)).out.split("\t");
+      if (head === "") throw new Error(`its branch isn't on its remote, or can't be asked for`);
+      const { code, err } = await fetchCommit(root, head, git);
+      if (code !== 0) throw new Error(`couldn't fetch ${head.slice(0, 12)}: ${lastLine(err) || `exit ${code}`}`);
+      if ((await git(["merge-base", "--is-ancestor", commit, head], root)).code !== 0)
+        throw new Error(`${commit.slice(0, 12)} isn't on its branch any more`);
+    };
     let finishing: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       if (stopping || unfinished.none) return;
@@ -939,6 +960,22 @@ export function startAgent({
       queue,
       abandoned,
       left,
+      async takeBack(given) {
+        const roots = await watcher?.roots();
+        if (stopping) throw new Error("the agent is stopping");
+        const { jobs, runs } = takeBack(opened, p, given, {
+          root: (repo) => roots?.get(repo),
+          follows: (job) => queue.follows(job),
+          say,
+        });
+        const jobsOf = `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`;
+        say(`the standby gave back ${jobsOf} of ${runs.length} ${runs.length === 1 ? "push" : "pushes"}`);
+        queue.tookIn(jobs);
+        reporter.sweep();
+        unfinished.add(runs);
+        clearTimeout(finishing);
+        finish();
+      },
       async stop() {
         stopping = true;
         // Nothing more is saved from here: what waited for that isn't done, and is the next one's to do.

@@ -52,6 +52,8 @@ export interface UnfinishedOptions {
   start: (id: string) => Promise<Ran>;
   say: (line: string) => void;
   now?: () => number;
+  /** How old a run may be and still be finished (`MOST_MS`): on a standby any is, as its jobs wait for its router. */
+  mostMs?: number;
 }
 
 /** The runs that an agent before this one had, and that aren't over: finished by this one once no process of theirs is there. */
@@ -66,6 +68,11 @@ export class Unfinished {
   constructor(options: UnfinishedOptions) {
     this.#o = options;
     this.#runs = new Map(options.store.openRuns().map((run) => [run.id, run]));
+  }
+
+  /** Runs that came from another agent (`takeBack`), whose processes are there. */
+  add(ids: readonly string[]): void {
+    for (const id of ids) for (const run of this.#o.store.openRuns(id)) this.#runs.set(id, run);
   }
 
   /** Whether a run is still to be finished, or about to be. */
@@ -153,7 +160,8 @@ export class Unfinished {
     if (left.some((name) => newer.some((other) => isOf(other, name) || isOf(name, other)))) {
       return over("a newer run has its jobs");
     }
-    if (now - run.beganAt > MOST_MS) return over("it began more than a day ago");
+    const { mostMs = MOST_MS } = this.#o;
+    if (now - (run.how.back ?? run.beganAt) > mostMs) return over("it began more than a day ago");
     this.#started.add(id);
     letGo(folder, id);
     if (failed === undefined)

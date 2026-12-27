@@ -58,6 +58,8 @@ export interface RunHow {
   args: string[];
   /** A folder of its repository: its main working tree, or the one it was started in when there is none. */
   root: string;
+  /** When a standby gave it back: how old it is counts from then, as it waited for this machine. */
+  back?: number;
 }
 
 /** What a job that needn't run again gave: its result, and its outputs for the jobs that need it. */

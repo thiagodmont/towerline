@@ -142,7 +142,14 @@ of a push's jobs never run. Two changes, for every agent:
    Once nothing of the run goes on, the agent goes on with it: what never started, or only waited, runs, and whatever ended
    has ended, however it did.
 
-The same second step is how a push goes back: the router puts the push's jobs and its run in its own queue, and finishes it.
+The same second step is how a push goes back. The router takes in the standby's jobs and runs beside its own (`takeBack`), with
+the logs, each once however often it is given, and finishes the runs:
+
+- What only waited there is over, and what is left of the push runs from the project's own folder here, with what the
+  others gave. Its commit is fetched first: this computer may never have seen it.
+- A job that runs on a cloud still, as its container went before it could give its work back, is followed from here.
+- A push of the same branch that the router ran meanwhile is newer, though what comes back came later: it has the jobs.
+- A run counts as old (a day) from when it came back. On a standby none is: it waits as long as the computer is away.
 
 ### The standby on Cloudflare
 
@@ -193,6 +200,10 @@ towerline router remove cloudflare
 - **That key can't have another's code run.** The standby takes only a repository that its GitHub token may write to: any token
   can read a public one, and a stranger's would run its jobs on the user's clouds, for the user's money. Who has the key
   could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` again makes a new key.
+- **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept. Of a run the
+  router takes the name of its set, and makes the rest of the command itself: for a repository that it watches, and a commit
+  that is on that branch, as a code host gives a stranger's pull request by its id too. A push whose branch is gone meanwhile
+  isn't finished, therefore.
 - **No job's code runs in the container**: it has no slot. It reads settings and git objects of the user's own repositories.
 - **It can't be reached**: no port, and nothing of it is on the internet.
 - A security review of its own comes before the release.
@@ -205,7 +216,8 @@ Each is a card, in one or more pull requests. The first two are good for everyon
 2. It finishes a run whose process is gone (done).
 3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process. First what
    waits until it is saved (done), the jobs that wait for the user's own machines (done), how the standby hears pushes and
-   gives its copy (done), and the rules of who holds the pushes (done). Then the router's side.
+   gives its copy (done), the rules of who holds the pushes (done), and how the router takes in what it gave back (done).
+   Then what the router and the starter say to each other.
 4. The starter on Cloudflare, and `towerline router`.
 5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
 6. The guide, a setup from nothing as a new user would, and the security review.

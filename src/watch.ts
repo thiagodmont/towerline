@@ -85,6 +85,7 @@ export class Watcher {
   readonly #takes: () => boolean;
   readonly #onKept: () => void;
   #passing = false;
+  #listing: Promise<Watched[]> | undefined;
   /** The settings errors said already, by repository: each is said once, not on every look. */
   readonly #said = new Map<string, string>();
 
@@ -103,6 +104,19 @@ export class Watcher {
     this.#onKept = options.onKept ?? (() => {});
   }
 
+  /** The folder that each repository's branches are watched from, by its address. */
+  async roots(): Promise<ReadonlyMap<string, string>> {
+    return new Map((await this.#list()).flatMap(({ repo, root }) => (repo === undefined ? [] : [[repo, root]])));
+  }
+
+  /** The watched repositories, read once for all who ask meanwhile: a folder that is being read opens for no other. */
+  #list(): Promise<Watched[]> {
+    this.#listing ??= this.#watched().finally(() => {
+      this.#listing = undefined;
+    });
+    return this.#listing;
+  }
+
   /** Whether a pass goes on: it may be starting a run. */
   get passing(): boolean {
     return this.#passing;
@@ -114,7 +128,7 @@ export class Watcher {
     this.#passing = true;
     try {
       const seen = readSeen(this.#file);
-      for (const its of await this.#watched()) {
+      for (const its of await this.#list()) {
         // One repository that fails (its heads not kept) leaves the others looked at.
         await this.#each(its.project, () => this.#look(its, seen));
       }
@@ -218,8 +232,8 @@ export class Watcher {
         this.#say(`${at}: not run: another Towerline has its jobs already`);
         continue;
       }
-      // Its objects, without moving the user's `origin/<branch>` or `FETCH_HEAD`: a failure is tried again next look.
-      const fetched = await this.#git(["fetch", "--quiet", "--no-write-fetch-head", "origin", head], root);
+      // A failure is tried again next look.
+      const fetched = await fetchCommit(root, head, this.#git);
       if (fetched.code !== 0) {
         this.#say(`${at}: couldn't fetch it: ${fetched.err || `git ended with ${fetched.code}`}`);
         continue;
@@ -335,6 +349,10 @@ export class Watcher {
     return heads;
   }
 }
+
+/** Fetches a commit's objects from `origin`, without moving the user's `origin/<branch>` or `FETCH_HEAD`. */
+export const fetchCommit = (root: string, commit: string, git: Git): ReturnType<Git> =>
+  git(["fetch", "--quiet", "--no-write-fetch-head", "origin", commit], root);
 
 /** Where a repository's branches are among its refs. */
 const HEADS = "refs/heads/";
