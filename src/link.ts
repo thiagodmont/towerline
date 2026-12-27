@@ -333,7 +333,6 @@ export class Link {
     retryMs?: number;
   }) {
     this.#router = options.router;
-    this.#heard = options.router.labels;
     this.#fingerprint = fingerprintOf(new X509Certificate(options.router.cert).raw);
     this.#about = options.about;
     this.#say = options.say;

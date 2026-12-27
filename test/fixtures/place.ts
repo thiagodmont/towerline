@@ -227,7 +227,6 @@ export class Place {
   }
 
   readonly host = {
-    pullRequest: async () => undefined,
     mayPush: async () => this.mayPush,
     hasStatus: async (commit: string) => this.statuses.has(commit),
     postStatus: async (commit: string, status: CommitStatus) => {

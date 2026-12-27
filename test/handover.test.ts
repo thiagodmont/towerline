@@ -203,7 +203,11 @@ describe("a router and its standby", () => {
     });
     // The computer has all of it once it is back, and goes on with what is left.
     const back = wakes();
-    await until("no container", () => host.container === undefined);
+    await until("no container", () => {
+      // Of an older push, one may have begun after the last one's: a standby goes once none of its jobs runs.
+      endAll();
+      return host.container === undefined;
+    });
     await said("the standby gave back");
     const jobs = back.jobs().filter((job) => job.commit === last);
     expect(jobs.map(({ name }) => name)).toContain("ci/build");
