@@ -1,0 +1,351 @@
+import { readFileSync } from "node:fs";
+import type { Copy, GivenBack } from "./copy.ts";
+import { Holding } from "./holding.ts";
+import type { MachineView } from "./machines.ts";
+import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./standby.ts";
+import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
+import { GONE } from "./starterapi.ts";
+import type { Watched } from "./watch.ts";
+
+/*
+ * A router's side of having a standby (docs/plan/standby.md › What the two say): it says that it is there, with all that a
+ * standby would need, and does what the answer says. Whether it takes new pushes is `Holding`'s to know. With no
+ * `starter.json` there is no standby, and nothing here has a say.
+ */
+
+/** Where the starter of this router's standby is, and the key that it knows this router by (`starter.json`). */
+export interface StarterAt {
+  address: string;
+  key: string;
+  /** Whether a standby is to stand in for it no more, until it is told to again. */
+  paused: boolean;
+}
+
+/** How long an answer may take, and a log or a copy that is given back. */
+const ANSWER_MS = 10_000;
+const PARCEL_MS = 60_000;
+
+/** How long whether this machine makes containers is known for. */
+const CONTAINERS_MS = 10 * 60_000;
+
+/** The starter that `file` says, or none when there is no such file. Throws when it can't be read, or says none. */
+export function readStarter(file: string): StarterAt | undefined {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return undefined;
+    throw error;
+  }
+  const said = parseStarter(text);
+  if (typeof said === "string") throw new Error(`\`${file}\`: ${said}`);
+  return said;
+}
+
+function parseStarter(text: string): StarterAt | string {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return "it isn't JSON";
+  }
+  const { address, key, paused = false } = Object(value) as Record<string, unknown>;
+  const url = typeof address === "string" && URL.canParse(address) ? new URL(address) : undefined;
+  // Its key goes with each request: over nothing that others can read.
+  const here = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (url === undefined || (url.protocol !== "https:" && !here) || url.pathname !== "/")
+    return "`address` is the starter's, over https";
+  if (typeof key !== "string" || !/^[\w-]{32,200}$/.test(key)) return "`key` is what the starter knows this router by";
+  if (typeof paused !== "boolean") return "`paused` is true or false";
+  return { address: url.origin, key, paused };
+}
+
+export interface AboutRouter {
+  /** This machine first, then the others (`Network.view`). */
+  machines: readonly MachineView[];
+  /** Whether this one makes containers. */
+  containers: boolean;
+  /** Its cloud targets. */
+  targets: readonly string[];
+  watched: readonly Watched[];
+  /** The heads it dealt with, as the watcher keeps them. */
+  seen: Readonly<Record<string, string>>;
+  /** Hears what no standby can stand in for, and why. */
+  left?: (what: string) => void;
+}
+
+/** What a standby would need to know of this router. What it couldn't read is left out, so that the rest goes on. */
+export function standsForOf({ machines, containers, targets, watched, seen, left = () => {} }: AboutRouter): StandsFor {
+  const [router, ...others] = machines.map((its) => ({
+    projects: its.projects,
+    machine: parseMachine({
+      ...its,
+      containers: its.here ? containers : its.containers === true,
+      labels: its.labels ?? [],
+    }),
+  }));
+  if (router === undefined || typeof router.machine === "string") throw new Error(router?.machine as string);
+  const repositories: StandsFor["repositories"] = [];
+  for (const { project, root, repo, watch } of watched) {
+    if (repositories.some((its) => its.repo === repo)) continue;
+    const at = `${root}\n`;
+    const heads = Object.entries(seen).flatMap(([key, head]) =>
+      key.startsWith(at) ? [[key.slice(at.length), head] as const] : [],
+    );
+    const heard = parseHeard({ project, repo, watch, heads: Object.fromEntries(heads) });
+    if (typeof heard === "string") left(heard);
+    else repositories.push(heard);
+  }
+  return {
+    router: router.machine,
+    // One that never said what it is runs nothing.
+    machines: others.flatMap(({ machine, projects }) =>
+      typeof machine === "string" ? [] : [{ ...machine, projects: projects ?? null }],
+    ),
+    targets: [...targets],
+    repositories,
+  };
+}
+
+/** What a starter answered, checked as far as it is used here. Throws when it isn't that. */
+function parseAnswer(text = ""): Answer {
+  const wrong = new Error("what answers there isn't a starter");
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw wrong;
+  }
+  if (!isObject(value) || value.schema !== 1) throw wrong;
+  const { yours, round, heads, parcel, standby } = value;
+  if (typeof yours !== "boolean" || !Number.isSafeInteger(round)) throw wrong;
+  if (heads !== undefined && !(isObject(heads) && Object.values(heads).every((its) => headsOf(its) !== undefined)))
+    throw wrong;
+  if (parcel !== undefined) {
+    const { id, logs } = Object(parcel) as Record<string, unknown>;
+    if (typeof id !== "string" || !Array.isArray(logs) || !logs.every((job) => typeof job === "string")) throw wrong;
+  }
+  if (standby !== undefined && !(isObject(standby) && Number.isFinite(standby.since))) throw wrong;
+  return value as unknown as Answer;
+}
+
+export interface BeatsOptions {
+  /** Where `starter.json` is, or would be: it is read at each beat. */
+  file: string;
+  version: string;
+  /** What a standby would need, as it is now. */
+  standsFor: (containers: boolean) => Promise<StandsFor>;
+  /** Whether this machine makes containers. */
+  containers: () => Promise<boolean>;
+  /** Takes on the heads that a standby dealt with. */
+  adopt: (heads: Copy["heads"]) => Promise<void>;
+  takeBack: (given: GivenBack) => Promise<void>;
+  /** Hears that new pushes are this router's from now on. */
+  onHolds: () => void;
+  say: (line: string) => void;
+  /** The time, by a clock that goes on as the computer sleeps, and a wait by it: for tests. */
+  now?: () => number;
+  /** How many of its milliseconds one of the computer's is. */
+  pace?: number;
+}
+
+export class Beats {
+  readonly #o: BeatsOptions;
+  #at: StarterAt | undefined;
+  /** Whose the pushes are, with the starter there is; none without one. */
+  #holding: Holding | undefined;
+  /** What the starter answered last. */
+  #last: Answer | undefined;
+  /** What was taken in last: said with each beat, as any may be lost. */
+  #took: string | undefined;
+  #adopting = false;
+  #taking = false;
+  #containers: { is: boolean; at: number } | undefined;
+  /** What was said last of each thing: said once. */
+  readonly #said = new Map<string, string>();
+  #stopped = false;
+  /** Ends the wait for the next beat. */
+  #next = Promise.withResolvers<void>();
+
+  constructor(options: BeatsOptions) {
+    this.#o = options;
+    try {
+      this.#read();
+    } catch {
+      // Its first beat says why.
+    }
+  }
+
+  /** Whether new pushes are this router's now. */
+  get takes(): boolean {
+    return this.#holding?.holds(this.#now()) !== false;
+  }
+
+  /** Whether it has a standby, which may have a push already. */
+  get has(): boolean {
+    return this.#holding !== undefined;
+  }
+
+  /** Says that it is there, again and again. */
+  async start(): Promise<void> {
+    while (!this.#stopped) {
+      const next = Promise.withResolvers<void>();
+      this.#next = next;
+      const wait = await this.#beat();
+      const timer = setTimeout(next.resolve, wait / (this.#o.pace ?? 1));
+      timer.unref?.();
+      await next.promise;
+      clearTimeout(timer);
+    }
+  }
+
+  /** What it says changed: the next beat is now. */
+  soon(): void {
+    this.#next.resolve();
+  }
+
+  stop(): void {
+    this.#stopped = true;
+    this.soon();
+  }
+
+  #now(): number {
+    return (this.#o.now ?? Date.now)();
+  }
+
+  /** Reads which starter there is. Another one knows nothing of what was so with the one before. */
+  #read(): void {
+    let at: StarterAt | undefined;
+    try {
+      at = readStarter(this.#o.file);
+    } catch (error) {
+      // There may be a standby, and nothing to reach it by: as one that doesn't answer.
+      this.#at = undefined;
+      this.#holding ??= new Holding();
+      throw error;
+    }
+    if (at?.address !== this.#at?.address || at?.key !== this.#at?.key) {
+      this.#holding = at === undefined ? undefined : new Holding();
+      this.#took = undefined;
+    }
+    if (at === undefined) this.#holding = undefined;
+    this.#at = at;
+  }
+
+  /** One beat, and how long until the next. */
+  async #beat(): Promise<number> {
+    const asked = this.#now();
+    let wrong: unknown;
+    try {
+      this.#read();
+    } catch (error) {
+      wrong = error;
+    }
+    const [at, holding] = [this.#at, this.#holding];
+    if (holding === undefined) return BEAT_MS;
+    holding.asks(asked);
+    try {
+      if (at === undefined) throw wrong;
+      const { round } = holding;
+      const beat: Beat = {
+        ...{ schema: 1, version: this.#o.version, stand: !at.paused },
+        standsFor: await this.#o.standsFor(await this.#contains()),
+        ...(round === undefined ? {} : { holds: round }),
+        ...(this.#took === undefined ? {} : { took: this.#took }),
+      };
+      const answer = parseAnswer(await this.#ask(at, "beat", ANSWER_MS, JSON.stringify(beat)));
+      if (this.#stopped) return 0;
+      this.#last = answer;
+      this.#tell(answer);
+      if (holding.answered(asked, answer)) void this.#adopt(holding, asked, answer);
+      if (answer.parcel !== undefined) void this.#take(at, answer.parcel);
+      return BEAT_MS;
+    } catch (error) {
+      const wait = holding.unanswered();
+      const why = (error as Error).message;
+      if (holding.alone(this.#now()) && !this.#stopped)
+        this.#once("starter", `the starter of its standby doesn't answer (${why}): it goes on without`);
+      return wait;
+    }
+  }
+
+  #tell({ yours, standby }: Answer): void {
+    if (this.#said.delete("starter")) this.#o.say("the starter of its standby answers again");
+    if (!yours) this.#once("pushes", "its standby has the watched branches: they are this router's again in a minute");
+    if (standby?.why === undefined) this.#said.delete("why");
+    else this.#once("why", `its standby doesn't work: ${standby.why}`);
+  }
+
+  /** Takes on the heads that came with an answer: from then on new pushes are this router's. */
+  async #adopt(holding: Holding, asked: number, answer: Answer): Promise<void> {
+    if (this.#adopting) return;
+    this.#adopting = true;
+    try {
+      await this.#o.adopt(answer.heads ?? {});
+      // Another answer may have come meanwhile, and says otherwise.
+      if (this.#holding !== holding || this.#last?.yours !== true || this.#last.round !== answer.round) return;
+      holding.took(asked, answer);
+      if (this.#said.delete("pushes")) this.#o.say("the watched branches are this router's again");
+      this.#said.delete("heads");
+      this.#o.onHolds();
+    } catch (error) {
+      this.#once("heads", `couldn't take on what its standby dealt with: ${(error as Error).message}`);
+    } finally {
+      this.#adopting = false;
+    }
+  }
+
+  /** Takes in what a standby gave back, and says so at once. What fails is tried again with the next beat. */
+  async #take(at: StarterAt, { id, logs }: NonNullable<Answer["parcel"]>): Promise<void> {
+    // One that was taken in is given until the starter hears so.
+    if (this.#taking || this.#took === id) return;
+    this.#taking = true;
+    try {
+      const path = `parcels/${encodeURIComponent(id)}`;
+      const copy = await this.#ask(at, path, PARCEL_MS);
+      if (copy === undefined) this.#o.say("what its standby did last is lost: its starter has it no more");
+      else {
+        const all: Record<string, string> = {};
+        for (const job of logs) {
+          const log = await this.#ask(at, `${path}/logs/${encodeURIComponent(job)}`, PARCEL_MS);
+          if (log !== undefined) all[job] = log;
+        }
+        await this.#o.takeBack({ copy: JSON.parse(copy) as GivenBack["copy"], logs: all });
+      }
+      this.#said.delete("parcel");
+      this.#took = id;
+      this.soon();
+    } catch (error) {
+      this.#once("parcel", `couldn't take in what its standby did: ${(error as Error).message}`);
+    } finally {
+      this.#taking = false;
+    }
+  }
+
+  /** What the starter says to a request, or nothing when it had what is asked for, and has it no more. */
+  async #ask({ address, key }: StarterAt, path: string, ms: number, body?: string): Promise<string | undefined> {
+    const res = await fetch(`${address}/${path}`, {
+      ...{ method: body === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(ms) },
+      ...(body === undefined ? {} : { body }),
+      headers: { authorization: `Bearer ${key}` },
+    });
+    if (res.status === GONE) return undefined;
+    if (!res.ok)
+      throw new Error(`it answers ${res.status}${res.status === 404 ? ", as to a key it doesn't know" : ""}`);
+    return res.text();
+  }
+
+  /** Whether this machine makes containers, as it was a while ago at most: to look takes a moment. */
+  async #contains(): Promise<boolean> {
+    const now = this.#now();
+    if (this.#containers === undefined || now - this.#containers.at > CONTAINERS_MS)
+      this.#containers = { is: await this.#o.containers().catch(() => false), at: now };
+    return this.#containers.is;
+  }
+
+  #once(what: string, line: string): void {
+    if (this.#said.get(what) === line) return;
+    this.#said.set(what, line);
+    this.#o.say(line);
+  }
+}

@@ -32,7 +32,8 @@ export class Holding {
 
   /** Whether it takes new pushes now. */
   holds(now: number): boolean {
-    return now < this.#until || this.alone(now);
+    // Not by a clock that was set back since: it would hold them for longer than the starter waits.
+    return (now >= this.#asked && now < this.#until) || this.alone(now);
   }
 
   /** Whether no starter answers it: a standby may take the same pushes, and only their statuses say so. */

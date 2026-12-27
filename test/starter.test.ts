@@ -485,6 +485,8 @@ describe("the times", () => {
     holding.asks(BEAT_MS);
     expect(holding.answered(BEAT_MS, { yours: true, round: 3 })).toBe(false);
     expect(holding.holds(SILENT_MS)).toBe(true);
+    // Its clock was set back: how long ago it asked isn't known any more.
+    expect(holding.holds(0)).toBe(false);
     holding.asks(2 * BEAT_MS);
     expect(holding.answered(2 * BEAT_MS, { yours: false, round: 4 })).toBe(false);
     expect([holding.holds(2 * BEAT_MS), holding.round]).toEqual([false, undefined]);

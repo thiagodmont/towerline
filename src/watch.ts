@@ -85,6 +85,8 @@ export class Watcher {
   readonly #takes: () => boolean;
   readonly #onKept: () => void;
   #passing = false;
+  /** What is done with the heads seen, one at a time. */
+  #going: Promise<void> = Promise.resolve();
   #listing: Promise<Watched[]> | undefined;
   /** The settings errors said already, by repository: each is said once, not on every look. */
   readonly #said = new Map<string, string>();
@@ -106,11 +108,11 @@ export class Watcher {
 
   /** The folder that each repository's branches are watched from, by its address. */
   async roots(): Promise<ReadonlyMap<string, string>> {
-    return new Map((await this.#list()).flatMap(({ repo, root }) => (repo === undefined ? [] : [[repo, root]])));
+    return new Map((await this.list()).flatMap(({ repo, root }) => (repo === undefined ? [] : [[repo, root]])));
   }
 
   /** The watched repositories, read once for all who ask meanwhile: a folder that is being read opens for no other. */
-  #list(): Promise<Watched[]> {
+  list(): Promise<Watched[]> {
     this.#listing ??= this.#watched().finally(() => {
       this.#listing = undefined;
     });
@@ -127,15 +129,41 @@ export class Watcher {
     if (this.#passing) return;
     this.#passing = true;
     try {
+      await this.#alone(() => this.#pass());
+    } finally {
+      this.#passing = false;
+    }
+  }
+
+  /**
+   * Takes on the heads that another Towerline dealt with (`Copy.heads`), once no look goes on, which would keep its own
+   * over them: they run nothing here.
+   */
+  adopt(heads: Readonly<Record<string, Readonly<Record<string, string>>>>): Promise<void> {
+    return this.#alone(async () => {
       const seen = readSeen(this.#file);
-      for (const its of await this.#list()) {
+      for (const { repo = "", root } of await this.list())
+        for (const [branch, head] of Object.entries(heads[repo] ?? {})) seen[`${root}\n${branch}`] = head;
+      writeSeen(this.#file, seen);
+    });
+  }
+
+  /** Does something with the heads seen once nothing else does. */
+  #alone(work: () => Promise<void>): Promise<void> {
+    const mine = this.#going.catch(() => {}).then(work);
+    this.#going = mine;
+    return mine;
+  }
+
+  async #pass(): Promise<void> {
+    try {
+      const seen = readSeen(this.#file);
+      for (const its of await this.list()) {
         // One repository that fails (its heads not kept) leaves the others looked at.
         await this.#each(its.project, () => this.#look(its, seen));
       }
     } catch (error) {
       this.#say(`couldn't look at the watched branches: ${(error as Error).message}`);
-    } finally {
-      this.#passing = false;
     }
   }
 

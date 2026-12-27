@@ -199,6 +199,38 @@ describe("the repositories of the checkouts", () => {
   });
 });
 
+describe("the heads that another Towerline dealt with", () => {
+  it("are taken on once the look that goes on is over, and run nothing here", async () => {
+    known();
+    let go = () => {};
+    const starts: string[] = [];
+    const { w } = watcher(async (command) => {
+      starts.push(command[command.indexOf("--commit") + 1] as string);
+      await new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      return { code: 0, out: "j1\n", err: "" };
+    });
+    await w.pass();
+    const here = await push(elsewhere, { "a.txt": "a" });
+    const pass = w.pass();
+    await until("the look to start it", () => starts.length === 1);
+    // Pushed meanwhile, and dealt with elsewhere.
+    const there = await push(elsewhere, { "a.txt": "b" });
+    const adopted = w.adopt({
+      [origin]: { main: there, other: here },
+      "https://github.com/acme/none.git": { main: here },
+    });
+    await Bun.sleep(50);
+    expect(readSeen(paths(home).watched)[`${root}\nmain`]).not.toBe(there);
+    go();
+    await Promise.all([pass, adopted]);
+    expect(readSeen(paths(home).watched)).toEqual({ [`${root}\nmain`]: there, [`${root}\nother`]: here });
+    await w.pass();
+    expect(starts).toEqual([here]);
+  });
+});
+
 describe("the watched branches", () => {
   it("keep the first head seen, and run the set for a new one no job here ran, once", async () => {
     known();

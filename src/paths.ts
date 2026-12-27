@@ -84,6 +84,8 @@ export interface Paths {
   home: string;
   /** What makes its agent a standby: the router it stands in for (`src/standby.ts`). */
   standby: string;
+  /** On a router that has a standby: where the starter of that one is, and its key (`readStarter`). */
+  starter: string;
   /** Git's settings on a standby, in place of a user's: how it signs in to the repositories' host. */
   gitconfig: string;
 }
@@ -121,6 +123,7 @@ export function paths(dir: string): Paths {
     router: join(dir, "router.json"),
     home: join(dir, "home.json"),
     standby: join(dir, "standby.json"),
+    starter: join(dir, "starter.json"),
     gitconfig: join(dir, "gitconfig"),
   };
 }

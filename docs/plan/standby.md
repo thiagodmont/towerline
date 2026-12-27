@@ -18,7 +18,7 @@ Decided with the owner on 2026-12-26:
 - **Everyone hosts their own**, in their own account. There is no shared service.
 - **Cloudflare is the one host**, behind an interface, as the providers of boxes are. Another name is refused, saying so.
 
-There is no standby yet: › The standby, in order says what comes when, and what is done.
+No host has a standby yet: › The standby, in order says what comes when, and what is done.
 
 ### Three parts
 
@@ -73,6 +73,25 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
 - **Locks and limits are each one's own**: while the last jobs of a standby run, the router may start one with the same lock.
 - **What is run on the computer itself** (`towerline run`, a pre-push hook) is always its own: someone sits there.
 - A push whose jobs ran on the router as it fell asleep stays the router's. The standby takes none over in the middle.
+
+### What the two say
+
+The router's side is `src/beats.ts`, the starter's `src/starterapi.ts`, which answers a web request with nothing of a host's
+own in it. The router is the one who asks, always:
+
+| Request                        | What it is                                                                       |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| `POST /beat`                   | "I'm here", with what a standby would need: whose the pushes are, and what waits |
+| `GET /parcels/<id>`            | what a standby gave back: its last copy                                          |
+| `GET /parcels/<id>/logs/<job>` | the log of a job of it                                                           |
+
+- **`starter.json`** in Towerline's folder says where the starter is, and the key (`towerline router add` writes it). It is read
+  at each beat, so it counts from the next one on. With none, nothing of all this happens.
+- **A beat is said early** when a head was dealt with, or a copy taken in: what the starter doesn't know can run twice.
+- **What the router says of itself is left out where a standby couldn't read it** (a repository with no address, a machine that
+  never connected), with a line in the agent's log, so that the rest still has a standby.
+- **The answer is dealt with beside the beats**: a copy that takes a minute to come mustn't make the router seem away.
+- A starter that knows the key and has a parcel no more says so (410), and the router asks for it no longer.
 
 ### What it runs
 
@@ -216,8 +235,8 @@ Each is a card, in one or more pull requests. The first two are good for everyon
 2. It finishes a run whose process is gone (done).
 3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process. First what
    waits until it is saved (done), the jobs that wait for the user's own machines (done), how the standby hears pushes and
-   gives its copy (done), the rules of who holds the pushes (done), and how the router takes in what it gave back (done).
-   Then what the router and the starter say to each other.
+   gives its copy (done), the rules of who holds the pushes (done), how the router takes in what it gave back (done), and
+   what the router and the starter say to each other (done).
 4. The starter on Cloudflare, and `towerline router`.
 5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
 6. The guide, a setup from nothing as a new user would, and the security review.
