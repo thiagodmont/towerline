@@ -710,6 +710,9 @@ describe("the runs to finish", () => {
     began();
     const its = unfinished({ away: () => undefined });
     its.look();
+    const at = `web at ${COMMIT.slice(0, 12)}`;
+    const goes = `${at}: its run was cut short: goes on with what is left of it (ci/a, ci/b)`;
+    expect(lines.splice(0)).toEqual([goes]);
     for (const round of [1, 2, 3]) {
       connected.add("r");
       await Bun.sleep(0);
@@ -722,14 +725,34 @@ describe("the runs to finish", () => {
       clock += 1000;
       its.look();
       expect(asked.length).toBe(round + 1);
+      expect(lines.splice(0)).toEqual([`${at}: its run ended before it was over: it is gone on with in 30 s`, goes]);
       // Far more than it is tried again for when it can't be started.
       clock += 11 * 60_000;
     }
-    const at = `web at ${COMMIT.slice(0, 12)}`;
-    expect(lines).toEqual([
-      `${at}: its run was cut short: goes on with what is left of it (ci/a, ci/b)`,
-      ...Array.from({ length: 3 }, () => `${at}: its run ended before it was over: it is gone on with in 30 s`),
-    ]);
+    // A job of it went on for long, and then it can't be started at first: that is tried again as ever.
+    connected.add("r");
+    await Bun.sleep(0);
+    connected.delete("r");
+    its.add(["r"], true);
+    clock += 15 * 60_000;
+    answer = { code: 2, out: "", err: "towerline run: no container engine runs\n" };
+    its.look();
+    await Bun.sleep(0);
+    clock += 30_000;
+    its.look();
+    expect([asked.length, its.has("r")]).toEqual([6, true]);
+    // Once it went on after all, the next failure has its own ten minutes.
+    await Bun.sleep(0);
+    connected.add("r");
+    its.look();
+    connected.delete("r");
+    its.add(["r"], true);
+    clock += 15 * 60_000;
+    its.look();
+    await Bun.sleep(0);
+    clock += 30_000;
+    its.look();
+    expect([asked.length, its.has("r")]).toEqual([8, true]);
   });
 
   it("say what is to come of them, on the targets there are", () => {

@@ -351,6 +351,13 @@ export class Queue {
     );
   }
 
+  /** Whether a job goes on without its run on a standby (`leave`): one that a cloud runs, or is being asked to. */
+  #goesOnAlone(job: Job): boolean {
+    const target = this.#on().find((t) => t.name === job.target);
+    const isThere = job.state === "running" && !this.#canceling.has(job.id);
+    return this.local.away !== undefined && isThere && target?.follow !== undefined;
+  }
+
   /** The jobs that go on with no run there: from an agent before this one, until theirs comes; and those it left (`leave`). */
   readonly #followedOn = new Set<string>();
   /** When each of those that a run left is stopped (`leave`). */
@@ -714,7 +721,8 @@ export class Queue {
    */
   leave(id: string): void {
     const job = this.#closed ? undefined : this.#store.get(id);
-    if (job?.background === true && this.#goesOn(job) && !this.#followedOn.has(id)) {
+    const goesOn = job !== undefined && (this.#goesOn(job) || this.#goesOnAlone(job));
+    if (job?.background === true && goesOn && !this.#followedOn.has(id)) {
       this.#listeners.delete(id);
       this.#tokens.delete(id);
       this.#followedOn.add(id);
@@ -1204,8 +1212,9 @@ export class Queue {
    * could: not one canceled meanwhile, which ends. One that a newer job came to replace is replaced now.
    */
   #takeBack(target: Target, job: Job): boolean {
-    // One whose run isn't there would wait for no one.
-    if (this.#closed || this.#canceling.has(job.id) || !this.#listeners.has(job.id)) return false;
+    // One whose run isn't there would wait for no one. On a standby that run is gone on with: the job only waited for it.
+    const isAlone = this.#followedOn.has(job.id) && this.local.away !== undefined;
+    if (this.#closed || this.#canceling.has(job.id) || !(this.#listeners.has(job.id) || isAlone)) return false;
     try {
       if (this.#store.takeBack(job.id, target.name) === undefined) return false;
     } catch (error) {
@@ -1215,6 +1224,11 @@ export class Queue {
     }
     const newer = this.#overtaken.get(job.id);
     this.#overtaken.delete(job.id);
+    if (isAlone) {
+      this.#followedOn.delete(job.id);
+      this.#leaveNow(job.id);
+      return true;
+    }
     const its = newer === undefined ? undefined : this.#store.get(newer);
     if (its !== undefined && its.state !== "canceled") void this.cancel(job.id, its.id).catch(this.#onError);
     this.#schedule();

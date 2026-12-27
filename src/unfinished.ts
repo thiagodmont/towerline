@@ -73,6 +73,8 @@ export class Unfinished {
   readonly #started = new Set<string>();
   /** Those that couldn't be gone on with: when that was first, and when they are tried next. */
   readonly #failed = new Map<string, { since: number; next: number }>();
+  /** Those whose process went away, and from when on they are gone on with (`add`). */
+  readonly #later = new Map<string, number>();
 
   constructor(options: UnfinishedOptions) {
     this.#o = options;
@@ -90,8 +92,9 @@ export class Unfinished {
       for (const run of this.#o.store.openRuns(id)) {
         this.#runs.set(id, run);
         if (!later) continue;
-        const since = (this.#o.now ?? Date.now)();
-        this.#failed.set(id, { since, next: since + AGAIN_MS });
+        this.#later.set(id, (this.#o.now ?? Date.now)() + AGAIN_MS);
+        // It could be started: were it not to be the next time, that is another failure.
+        this.#failed.delete(id);
         this.#o.say(`${at(run)}: its run ended before it was over: it is gone on with in ${AGAIN_MS / 1000} s`);
       }
     }
@@ -166,7 +169,7 @@ export class Unfinished {
     const { id } = run;
     const now = (this.#o.now ?? Date.now)();
     const failed = this.#failed.get(id);
-    if (this.#started.has(id) || (failed !== undefined && now < failed.next)) return;
+    if (this.#started.has(id) || now < Math.max(failed?.next ?? 0, this.#later.get(id) ?? 0)) return;
     // Its process is there: it goes on by itself.
     if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
     if (isThere(folder, id)) return;
@@ -222,6 +225,7 @@ export class Unfinished {
 
   #forget(id: string): void {
     this.#runs.delete(id);
+    this.#later.delete(id);
   }
 }
 
