@@ -457,6 +457,14 @@ describe("what Cloudflare runs", () => {
     expect(await say()).toMatchObject({ yours: false, round: 1, standby: { since: START + SILENT_MS } });
   });
 
+  it("starts none for a router that has no project for one", async () => {
+    const its = await workerOf({ default: worker, StandbyStarter });
+    await its.fetch(ask("/beat", key, { ...beat, standsFor: { ...beat.standsFor, repositories: [] } }));
+    setSystemTime(START + SILENT_MS);
+    await its.object()?.alarm();
+    expect([cloud.did, cloud.alarm]).toEqual([[], undefined]);
+  });
+
   it("is one file with nothing in it that Cloudflare hasn't", async () => {
     const built = await Bun.build({
       entrypoints: [join(import.meta.dir, "../src/cloudflare/worker.ts")],

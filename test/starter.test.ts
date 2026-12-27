@@ -339,12 +339,12 @@ describe("what a container starts from", () => {
     // What they lack may be given while the router is away, and one is there within the hour. It isn't asked more often.
     router.sleeps();
     const commit = its.push();
-    await its.time.pass(10 * MINUTE);
     const { length } = host.tried;
+    await its.time.pass(5.5 * 60 * MINUTE);
+    expect([host.tried.length - length, its.outside.started.get(commit)]).toEqual([5, undefined]);
     host.keys = { lacks: { [API]: "it doesn't have it" } };
     await its.time.pass(61 * MINUTE);
     expect([its.outside.started.get(commit), told.at(-1)]).toEqual([["standby"], [REPO]]);
-    expect(host.tried.length - length).toBeLessThan(4);
     router.wakes();
     await its.time.pass(20 * MINUTE);
     // Nor is one told of less than it could be: they are tried again right before.

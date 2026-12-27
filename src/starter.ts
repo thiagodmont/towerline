@@ -302,9 +302,7 @@ export class Starter {
     const standing = kept?.standing;
     if (kept === undefined) return;
     try {
-      if (standing === undefined && kept.leftover) await this.#takeAway();
-      else if (standing === undefined)
-        await (this.#host.now() - kept.heard >= SILENT_MS ? this.#tryAgain(kept) : this.#prepare(kept));
+      if (standing === undefined) await (kept.leftover ? this.#takeAway() : this.#prepare(kept));
       else if (!standing.up) await this.#start(kept, standing);
       else await this.#look(kept, standing);
       await this.#host.wake(this.#host.now());
@@ -394,8 +392,7 @@ export class Starter {
   async #tryAgain({ repositories }: Kept): Promise<string[]> {
     const tried = await this.#host.tries(repositories).catch(() => undefined);
     return this.#change((kept) => {
-      const its = { at: this.#host.now(), tried: tried !== undefined };
-      Object.assign(kept.prepared as Prepared, its, tried === undefined ? {} : { keys: tried });
+      if (tried !== undefined) (kept.prepared as Prepared).keys = tried;
       return heard(kept, this.#host.sent);
     });
   }
