@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { startAgent } from "../src/agent.ts";
-import { parseLook } from "../src/look.ts";
+import { type Looked, parseLook } from "../src/look.ts";
 import type { Ended, Job } from "../src/model.ts";
 import { cloneOf } from "../src/pushes.ts";
 import type { StandsFor } from "../src/standby.ts";
@@ -247,6 +247,22 @@ describe("a standby", () => {
     await until("it to be said", () => place.said.some((line) => line.includes("may not push to it")));
     await Bun.sleep(100);
     expect(container.jobs()).toEqual([]);
+  });
+
+  it("gives no copy once it stops: its queue has how that ends its jobs", async () => {
+    container = place.standby({ standsFor: standsFor({ main: push() }) }, { lookMs: 60_000 });
+    let { boot, at } = await look({ hand: false });
+    // Until one waits for something new.
+    let waits: Promise<Looked>;
+    for (;;) {
+      waits = look({ has: { boot, at }, hand: false });
+      const early = await Promise.race([waits, Bun.sleep(500)]);
+      if (early === undefined) break;
+      ({ boot, at } = early);
+    }
+    const stops = container.agent.stop();
+    await expect(waits).rejects.toThrow("this standby stops");
+    await stops;
   });
 
   it("answers no look when it is no standby, nor one that says nothing", async () => {

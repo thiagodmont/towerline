@@ -2,7 +2,7 @@ import { type Copy, copyOf, logEnd } from "./copy.ts";
 import { FINAL, type Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
 import type { Queue } from "./queue.ts";
-import type { Saving } from "./saving.ts";
+import { type Saving, Unsaved } from "./saving.ts";
 import type { StandsFor } from "./standby.ts";
 import type { Store } from "./store.ts";
 
@@ -83,6 +83,7 @@ export class Standing {
   #takes = false;
   #took: number | undefined;
   #handed = false;
+  #closed = false;
   /** How many changes of the store were noticed (`Store.changes`). */
   #noticed = -1;
   /** The jobs that ended, and the first copy that came with each one's log. */
@@ -104,9 +105,15 @@ export class Standing {
     if (FINAL.has(job.state) && job.log !== null && !this.#before.delete(job.id)) this.#logs.set(job.id, undefined);
   }
 
+  /** This agent stops: from here on its queue has how that ended its jobs, which is nothing to go on from. */
+  close(): void {
+    this.#closed = true;
+  }
+
   /** Says how it is, and gives a copy once there is something that the one kept doesn't have. */
   async look({ has, take, hand }: Look): Promise<Looked> {
     const { saving, queue, store, paths, standsFor, busy, starting, waitMs = WAIT_MS } = this.#o;
+    if (this.#closed) throw new Unsaved();
     const known = has?.boot === this.#boot;
     if (has !== undefined && known) this.#kept(has.at);
     const took = this.takes;
@@ -118,6 +125,7 @@ export class Standing {
       queue.list("running").length === 0 && !saving.waits && busy?.() !== true && starting?.() !== true;
     if (known && !(hand && isQuiet())) await this.#change(waitMs);
     else this.#notice();
+    if (this.#closed) throw new Unsaved();
     // All in one step from here: nothing starts between what is said and what is copied.
     const quiet = isQuiet();
     if (hand && quiet) {
@@ -171,7 +179,7 @@ export class Standing {
 
   async #change(ms: number): Promise<void> {
     const until = performance.now() + ms;
-    for (;;) {
+    while (!this.#closed) {
       this.#notice();
       const left = until - performance.now();
       if (this.#o.saving.due || left <= 0) return;

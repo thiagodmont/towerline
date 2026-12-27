@@ -102,8 +102,8 @@ here, in the code or on a card, is the section of that name: this list says whic
   › Connecting them · › Finding the router again · › Joining by name · › What protects it
 - [standby](plan/standby.md): before you change `towerline router`, what an agent does with the jobs from before it
   started, or `cloudflare/`.
-  › The standby · › Three parts · › One holder at a time · › What it runs · › What is kept, and where · › A restart ·
-  › The standby on Cloudflare · › Setting it up · › What protects the standby · › The standby, in order
+  › The standby · › Three parts · › One holder at a time · › What the two say · › What it runs ·
+  › What is kept, and where · › A restart · › The standby on Cloudflare · › Setting it up · › What protects the standby · › The standby, in order
 - [interfaces](plan/interfaces.md): before you change the CLI's commands and `--json`, the dashboard's pages, or
   `menubar/`.
   › The command line · › The dashboard · › The menu bar

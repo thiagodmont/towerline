@@ -43,12 +43,25 @@ export interface WatcherOptions {
   folders?: Omit<FoldersOptions, "say">;
   /** The repositories to look at, instead of those of this machine's projects: a standby has none. */
   watched?: () => Promise<Watched[]>;
-  /** Whether another Towerline has a new head already: it is kept, not run. What is thrown is said, and tried again. */
-  elsewhere?: (head: string, repo: string) => Promise<boolean>;
+  /**
+   * Whether another Towerline has a new head already: it is kept, not run. `later`, when that can't be told yet: it is
+   * asked again with the next look, as what is thrown, which is said.
+   */
+  elsewhere?: (head: string, repo: string) => Promise<boolean | "later">;
   /** Whether it runs new heads now: asked before each, as a pass takes a while. Always, without it. */
   takes?: () => boolean;
   /** Told that a head was kept. */
   onKept?: () => void;
+}
+
+/** The repositories whose branches are watched. */
+export interface Listed {
+  /** Those whose folder and settings can be read now. */
+  now: Watched[];
+  /** Those that can't, as they were when they could: a folder may be slow to open, or its settings half written. */
+  before: Watched[];
+  /** The projects that never could, since this agent started: whether they watch any isn't known. */
+  never: string[];
 }
 
 /** A repository whose branches are watched. */
@@ -80,12 +93,16 @@ export class Watcher {
   readonly #git: Git;
   readonly #command: (command: readonly string[], cwd: string) => Promise<Ran>;
   readonly #folders: Folders;
-  readonly #watched: () => Promise<Watched[]>;
-  readonly #elsewhere: (head: string, repo: string) => Promise<boolean>;
+  readonly #watched: () => Promise<Listed>;
+  readonly #elsewhere: (head: string, repo: string) => Promise<boolean | "later">;
   readonly #takes: () => boolean;
   readonly #onKept: () => void;
   #passing = false;
-  #listing: Promise<Watched[]> | undefined;
+  /** What is done with the heads seen, one at a time. */
+  #going: Promise<void> = Promise.resolve();
+  #listing: Promise<Listed> | undefined;
+  /** The watched repositories as they were read last, by their folder. */
+  readonly #known = new Map<string, Watched>();
   /** The settings errors said already, by repository: each is said once, not on every look. */
   readonly #said = new Map<string, string>();
 
@@ -98,19 +115,21 @@ export class Watcher {
     this.#git = options.git ?? gitWith(this.#env);
     this.#command = options.start ?? ((command, cwd) => startCommand(command, cwd, this.#env));
     this.#folders = new Folders({ ...options.folders, say: options.say });
-    this.#watched = options.watched ?? (() => this.#here());
+    const { watched } = options;
+    this.#watched =
+      watched === undefined ? () => this.#here() : async () => ({ now: await watched(), before: [], never: [] });
     this.#elsewhere = options.elsewhere ?? (async () => false);
     this.#takes = options.takes ?? (() => true);
     this.#onKept = options.onKept ?? (() => {});
   }
 
-  /** The folder that each repository's branches are watched from, by its address. */
-  async roots(): Promise<ReadonlyMap<string, string>> {
-    return new Map((await this.#list()).flatMap(({ repo, root }) => (repo === undefined ? [] : [[repo, root]])));
+  /** The folder that a repository's branches are watched from, by its address, when it can be read now. */
+  async rootOf(repo: string): Promise<string | undefined> {
+    return (await this.list()).now.find((its) => its.repo === repo)?.root;
   }
 
   /** The watched repositories, read once for all who ask meanwhile: a folder that is being read opens for no other. */
-  #list(): Promise<Watched[]> {
+  list(): Promise<Listed> {
     this.#listing ??= this.#watched().finally(() => {
       this.#listing = undefined;
     });
@@ -127,15 +146,43 @@ export class Watcher {
     if (this.#passing) return;
     this.#passing = true;
     try {
+      await this.#alone(() => this.#pass());
+    } finally {
+      this.#passing = false;
+    }
+  }
+
+  /**
+   * Takes on the heads that another Towerline dealt with (`Copy.heads`), once no look goes on, which would keep its own
+   * over them: they run nothing here. By the repositories' addresses: a folder may be one that doesn't open now.
+   */
+  adopt(heads: Readonly<Record<string, Readonly<Record<string, string>>>>): Promise<void> {
+    return this.#alone(async () => {
       const seen = readSeen(this.#file);
-      for (const its of await this.#list()) {
+      for (const [repo, its] of Object.entries(heads))
+        for (const [branch, head] of Object.entries(its)) seen[`${dealtWith(repo)}\n${branch}`] = head;
+      writeSeen(this.#file, seen);
+    });
+  }
+
+  /** Does something with the heads seen once nothing else does. */
+  #alone(work: () => Promise<void>): Promise<void> {
+    const mine = this.#going.catch(() => {}).then(work);
+    this.#going = mine;
+    return mine;
+  }
+
+  async #pass(): Promise<void> {
+    try {
+      const { now, before } = await this.list();
+      const seen = readSeen(this.#file);
+      if (own(seen, [...now, ...before])) this.#keep(seen);
+      for (const its of now) {
         // One repository that fails (its heads not kept) leaves the others looked at.
         await this.#each(its.project, () => this.#look(its, seen));
       }
     } catch (error) {
       this.#say(`couldn't look at the watched branches: ${(error as Error).message}`);
-    } finally {
-      this.#passing = false;
     }
   }
 
@@ -149,13 +196,19 @@ export class Watcher {
   }
 
   /** Those of this machine's projects, whose settings watch branches. */
-  async #here(): Promise<Watched[]> {
-    const found: Watched[] = [];
+  async #here(): Promise<Listed> {
+    const all: Listed = { now: [], before: [], never: [] };
     for (const { project, root } of repositories(paths(this.#dir).checkouts)) {
       const its = await this.#each(project, () => this.#ofProject(project, root));
-      if (its !== undefined) found.push(its);
+      const before = this.#known.get(root);
+      if (its === "none") this.#known.delete(root);
+      else if (its !== undefined) {
+        this.#known.set(root, its);
+        all.now.push(its);
+      } else if (before !== undefined) all.before.push(before);
+      else all.never.push(project);
     }
-    return found;
+    return all;
   }
 
   /** The watched projects' folders that don't open now. */
@@ -172,7 +225,8 @@ export class Watcher {
     return paths(this.#dir).watched;
   }
 
-  async #ofProject(project: string, root: string): Promise<Watched | undefined> {
+  /** What a project's settings watch, `none` when that is nothing; or `undefined` when they can't be read now. */
+  async #ofProject(project: string, root: string): Promise<Watched | "none" | undefined> {
     // Which branches: the working tree's settings. What a new head runs: its own (`#look`).
     const files = await this.#folders.settings({ project, root });
     if (files === undefined) return undefined;
@@ -184,7 +238,7 @@ export class Watcher {
       return undefined;
     }
     this.#said.delete(root);
-    if (settings.watch === undefined) return undefined;
+    if (settings.watch === undefined) return "none";
     // The repository as its settings name it (not what `insteadOf` makes of it): its jobs' and statuses'.
     const configured = (await this.#git(["config", "--get", "remote.origin.url"], root)).out;
     const repo = configured === "" ? undefined : await remoteAddress(configured, root, this.#git);
@@ -227,7 +281,9 @@ export class Watcher {
         keep();
         continue;
       }
-      if (repo !== undefined && (await this.#elsewhere(head, repo))) {
+      const theirs = repo !== undefined && (await this.#elsewhere(head, repo));
+      if (theirs === "later") continue;
+      if (theirs) {
         keep();
         this.#say(`${at}: not run: another Towerline has its jobs already`);
         continue;
@@ -353,6 +409,38 @@ export class Watcher {
 /** Fetches a commit's objects from `origin`, without moving the user's `origin/<branch>` or `FETCH_HEAD`. */
 export const fetchCommit = (root: string, commit: string, git: Git): ReturnType<Git> =>
   git(["fetch", "--quiet", "--no-write-fetch-head", "origin", commit], root);
+
+/** Under what the heads are kept that another Towerline dealt with, until its repository's folders here are known. */
+const dealtWith = (repo: string): string => `> ${repo}`;
+
+/** The heads of a repository's branches as they are kept, what another dealt with over its own. */
+export function headsKept(
+  seen: Readonly<Record<string, string>>,
+  { root, repo }: Pick<Watched, "root" | "repo">,
+): Record<string, string> {
+  const under = (at: string) =>
+    Object.entries(seen).flatMap(([key, head]) =>
+      key.startsWith(`${at}\n`) ? [[key.slice(at.length + 1), head] as const] : [],
+    );
+  return Object.fromEntries([...under(root), ...(repo === undefined ? [] : under(dealtWith(repo)))]);
+}
+
+/** Has what another dealt with be these folders' own. Whether there was any. */
+function own(seen: Record<string, string>, all: readonly Watched[]): boolean {
+  let some = false;
+  for (const { repo } of all) {
+    if (repo === undefined) continue;
+    const at = `${dealtWith(repo)}\n`;
+    for (const key of Object.keys(seen)) {
+      if (!key.startsWith(at)) continue;
+      for (const { root } of all.filter((its) => its.repo === repo))
+        seen[`${root}\n${key.slice(at.length)}`] = seen[key] as string;
+      delete seen[key];
+      some = true;
+    }
+  }
+  return some;
+}
 
 /** Where a repository's branches are among its refs. */
 const HEADS = "refs/heads/";

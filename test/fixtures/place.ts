@@ -10,7 +10,7 @@ import type { Looked } from "../../src/look.ts";
 import { type Job, systemsOf } from "../../src/model.ts";
 import { type Paths, paths } from "../../src/paths.ts";
 import type { StandsFor } from "../../src/standby.ts";
-import { type Ran, startCommand, writeSeen } from "../../src/watch.ts";
+import { writeSeen } from "../../src/watch.ts";
 import { until } from "../until.ts";
 import { LastingTarget } from "./target.ts";
 
@@ -47,26 +47,22 @@ watch: { main: all }
 `,
 };
 
+/** How it watches its branches, in place of what it does here. */
+type Watch = Partial<NonNullable<AgentOptions["branches"]>>;
+
 /** What a folder's agent does all by itself, ended at once as a container or a computer that is gone: its runs too. */
 export class Computer {
   readonly p: Paths;
   readonly agent: Agent;
-  /** What its watcher is starting: its process isn't in the log yet, and would outlive a test. */
-  readonly #starting = new Set<Promise<Ran>>();
   #gone = false;
 
-  constructor(dir: string, env: Record<string, string | undefined>, options: Partial<AgentOptions>) {
+  constructor(dir: string, env: Record<string, string | undefined>, options: Partial<AgentOptions>, watch: Watch = {}) {
     this.p = paths(dir);
     const its = { ...process.env, ...env, TOWERLINE_NOTIFY: "0", TOWERLINE_HOME: dir, TOWERLINE_JOB: "" };
     const self = [process.execPath, main];
-    const start = (command: readonly string[], cwd: string) => {
-      const ran = startCommand(command, cwd, its);
-      this.#starting.add(ran);
-      return ran.finally(() => this.#starting.delete(ran));
-    };
     this.agent = startAgent({
       ...{ dir, followMs: 5, runsMs: 60, lookMs: 100, self, env: its },
-      branches: { self, env: its, everyMs: 40, start },
+      branches: { self, env: its, everyMs: 40, ...watch },
       ...options,
     });
   }
@@ -91,24 +87,30 @@ export class Computer {
     if (this.#gone) return;
     this.#gone = true;
     // A standby takes no push from here on.
-    await this.look({ hand: false }).catch(() => {});
-    await Promise.all(this.#starting);
+    try {
+      await this.look({ hand: false });
+    } catch {
+      // It is none.
+    }
     this.#kill();
     await this.agent.stop();
-    // One that began meanwhile would start another agent.
-    this.#kill();
+    // Until none is left, as each may start another: a run that finds no agent starts one, which would serve this folder.
+    while (this.#kill() > 0) await Bun.sleep(20);
   }
 
-  /** Ends the processes of the runs there, as their log has them. */
-  #kill(): void {
-    if (!existsSync(this.p.detachedLog)) return;
-    for (const [, pid] of readFileSync(this.p.detachedLog, "utf8").matchAll(/^\S+ \[(\d+)\]/gm)) {
+  /** Ends the processes of this folder, found by what they were started with. How many there were. */
+  #kill(): number {
+    const all = Bun.spawnSync(["ps", process.platform === "darwin" ? "-Exww" : "axeww", "-o", "pid=,command="]);
+    const its = all.stdout.toString().split("\n");
+    const pids = its.filter((line) => `${line} `.includes(` TOWERLINE_HOME=${this.p.dir} `)).map(Number.parseFloat);
+    for (const pid of pids) {
       try {
-        process.kill(Number(pid), "SIGKILL");
+        process.kill(pid, "SIGKILL");
       } catch {
         // Over already.
       }
     }
+    return pids.length;
   }
 }
 
@@ -126,7 +128,8 @@ export class Place {
   readonly said: string[] = [];
   readonly #error = console.error;
   readonly #computers: Computer[] = [];
-  readonly #gitconfig = join(this.root, "gitconfig");
+  /** Git's settings for all of them: where the project's address leads. */
+  readonly gitconfig = join(this.root, "gitconfig");
   readonly #web = join(this.root, "web");
 
   constructor() {
@@ -135,7 +138,7 @@ export class Place {
     this.git("init", "-q", "-b", "main", join(this.root, "work"));
     this.#work("remote", "add", "origin", join(this.root, "remote.git"));
     // The project's address, over whichever way, is the folder that stands for its remote here.
-    writeFileSync(this.#gitconfig, `[url "${join(this.root, "remote.git")}"]\n\tinsteadOf = ${REPO}\n`);
+    writeFileSync(this.gitconfig, `[url "${join(this.root, "remote.git")}"]\n\tinsteadOf = ${REPO}\n`);
   }
 
   async close(): Promise<void> {
@@ -190,29 +193,34 @@ export class Place {
     return this.#computer(dir, options);
   }
 
-  /** The user's computer, with the project's working tree, whose jobs it ran before, and the heads it dealt with. */
-  router(heads?: Record<string, string>, options: Partial<AgentOptions> = {}): Computer {
-    const dir = join(this.root, "laptop");
-    const web = this.#web;
-    if (!existsSync(dir)) {
-      const its = checkoutsOf(paths(dir).checkouts, "web", web);
-      mkdirSync(its, { recursive: true, mode: 0o700 });
-      writeFileSync(join(its, REPOSITORY_FILE), JSON.stringify({ project: "web", root: web }));
-      writeFileSync(paths(dir).config, JSON.stringify({ slots: 2, name: "mac" }), { mode: 0o600 });
-    }
-    if (heads !== undefined)
-      writeSeen(
-        paths(dir).watched,
-        Object.fromEntries(Object.entries(heads).map(([branch, at]) => [`${web}\n${branch}`, at])),
-      );
-    return this.#computer(dir, options);
+  /** Towerline's folder on the user's computer, which ran the project's jobs before. */
+  laptop(): Paths {
+    const p = paths(join(this.root, "laptop"));
+    if (existsSync(p.dir)) return p;
+    const its = checkoutsOf(p.checkouts, "web", this.#web);
+    mkdirSync(its, { recursive: true, mode: 0o700 });
+    writeFileSync(join(its, REPOSITORY_FILE), JSON.stringify({ project: "web", root: this.#web }));
+    writeFileSync(p.config, JSON.stringify({ slots: 2, name: "mac" }), { mode: 0o600 });
+    return p;
   }
 
-  #computer(dir: string, options: Partial<AgentOptions>): Computer {
+  /** The user's computer, with the project's working tree, and the heads that it dealt with. */
+  router(heads?: Record<string, string>, options: Partial<AgentOptions> = {}, watch?: Watch): Computer {
+    const p = this.laptop();
+    if (heads !== undefined)
+      writeSeen(
+        p.watched,
+        Object.fromEntries(Object.entries(heads).map(([branch, at]) => [`${this.#web}\n${branch}`, at])),
+      );
+    return this.#computer(p.dir, options, watch);
+  }
+
+  #computer(dir: string, options: Partial<AgentOptions>, watch?: Watch): Computer {
     const computer = new Computer(
       dir,
-      { GIT_CONFIG_GLOBAL: this.#gitconfig },
+      { GIT_CONFIG_GLOBAL: this.gitconfig },
       { targets: [this.cloud], hostOf: () => this.host, ...options },
+      watch,
     );
     this.#computers.push(computer);
     return computer;

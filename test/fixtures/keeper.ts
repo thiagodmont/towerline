@@ -32,8 +32,10 @@ export class Keeper {
   start(ask: { take?: boolean; hand?: boolean } = {}): void {
     this.#on = true;
     this.#going = (async () => {
-      while (this.#on) await this.once(ask);
-    })().catch(() => {});
+      try {
+        while (this.#on) await this.once(ask);
+      } catch {}
+    })();
   }
 
   async stop(): Promise<void> {

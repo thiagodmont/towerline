@@ -20,7 +20,7 @@ import { changeConfig } from "../src/config.ts";
 import { paths } from "../src/paths.ts";
 import { readSettings, SETTINGS_FILE, watchedBy } from "../src/settings.ts";
 import { realSystem } from "../src/system.ts";
-import { type Ran, readSeen, Watcher } from "../src/watch.ts";
+import { headsKept, type Ran, readSeen, Watcher } from "../src/watch.ts";
 import { gated } from "./gate.ts";
 import { until } from "./until.ts";
 
@@ -199,7 +199,129 @@ describe("the repositories of the checkouts", () => {
   });
 });
 
+describe("the heads that another Towerline dealt with", () => {
+  it("are taken on once the look that goes on is over, and run nothing here", async () => {
+    known();
+    let go = () => {};
+    const starts: string[] = [];
+    const { w } = watcher(async (command) => {
+      starts.push(command[command.indexOf("--commit") + 1] as string);
+      await new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      return { code: 0, out: "j1\n", err: "" };
+    });
+    await w.pass();
+    const here = await push(elsewhere, { "a.txt": "a" });
+    const pass = w.pass();
+    await until("the look to start it", () => starts.length === 1);
+    // Pushed meanwhile, and dealt with elsewhere.
+    const there = await push(elsewhere, { "a.txt": "b" });
+    const adopted = w.adopt({
+      [origin]: { main: there, other: here },
+      "https://github.com/acme/none.git": { main: here },
+    });
+    await Bun.sleep(50);
+    expect(readSeen(paths(home).watched)[`${root}\nmain`]).not.toBe(there);
+    go();
+    await Promise.all([pass, adopted]);
+    const heads = () => headsKept(readSeen(paths(home).watched), { root, repo: origin });
+    expect(heads()).toEqual({ main: there, other: here });
+    await w.pass();
+    expect([starts, heads()]).toEqual([[here], { main: there, other: here }]);
+    // Its own from there on, and what is of no repository here stays apart.
+    expect(readSeen(paths(home).watched)).toEqual({
+      ...{ [`${root}\nmain`]: there, [`${root}\nother`]: here },
+      ["> https://github.com/acme/none.git\nmain"]: here,
+    });
+  });
+
+  it("are taken on for a folder that can't be read now, which is known as it was", async () => {
+    known();
+    const odd = join(dir, "odd");
+    mkdirSync(join(odd, SETTINGS_FILE, ".."), { recursive: true });
+    writeFileSync(join(odd, SETTINGS_FILE), "watch: main\n");
+    known("odd", odd);
+    const starts: string[] = [];
+    const watching = () =>
+      watcher(async (command) => {
+        starts.push(command[command.indexOf("--commit") + 1] as string);
+        return { code: 0, out: "j1\n", err: "" };
+      }).w;
+    const w = watching();
+    await w.pass();
+    const web = { project: "web", root, repo: origin, watch: { main: "pre-push" } };
+    expect(await w.list()).toEqual({ now: [web], before: [], never: ["odd"] });
+    expect([await w.rootOf(origin), await w.rootOf("none")]).toEqual([root, undefined]);
+    // Its settings are being written as the heads come.
+    writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
+    const head = await push(elsewhere, { "a.txt": "a" });
+    await w.adopt({ [origin]: { main: head } });
+    await w.pass();
+    expect(await w.list()).toEqual({ now: [], before: [web], never: ["odd"] });
+    expect(await w.rootOf(origin)).toBeUndefined();
+    expect(headsKept(readSeen(paths(home).watched), web)).toEqual({ main: head });
+    // An agent that starts now knows it not at all.
+    const { never, ...others } = await watching().list();
+    expect([others, never.sort()]).toEqual([{ now: [], before: [] }, ["odd", "web"]]);
+    writeFileSync(join(root, SETTINGS_FILE), SETTINGS);
+    await w.pass();
+    expect([starts, readSeen(paths(home).watched)]).toEqual([[], { [`${root}\nmain`]: head }]);
+    // One that watches none any more isn't one that can't be read, and isn't what it was before that when it is.
+    writeFileSync(join(root, SETTINGS_FILE), SETTINGS.slice(0, SETTINGS.indexOf("watch:")));
+    expect(await w.list()).toEqual({ now: [], before: [], never: ["odd"] });
+    writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
+    expect((await w.list()).before).toEqual([]);
+  });
+
+  it("are taken on for each folder of a repository, also the one that can't be read now", async () => {
+    const other = join(dir, "again");
+    await run(dir, "clone", "-q", origin, other);
+    known();
+    known("again", other);
+    const starts: string[] = [];
+    const { w } = watcher(async (command) => {
+      starts.push(command.join(" "));
+      return { code: 0, out: "j1\n", err: "" };
+    });
+    await w.pass();
+    writeFileSync(join(other, SETTINGS_FILE), "watch: main\n");
+    const head = await push(elsewhere, { "a.txt": "a" });
+    await w.adopt({ [origin]: { main: head } });
+    await w.pass();
+    writeFileSync(join(other, SETTINGS_FILE), SETTINGS);
+    await w.pass();
+    expect([starts, readSeen(paths(home).watched)]).toEqual([
+      [],
+      { [`${root}\nmain`]: head, [`${other}\nmain`]: head },
+    ]);
+  });
+});
+
 describe("the watched branches", () => {
+  it("leave a new head as it is while whose it is can't be told, and ask again at the next look", async () => {
+    known();
+    const starts: string[] = [];
+    const answers: (boolean | "later")[] = ["later", "later", false];
+    const w = new Watcher({
+      ...{ dir: home, self: ["towerline"], ranCommit: () => false, env: process.env, git, say: () => {} },
+      elsewhere: async () => answers.shift() as boolean,
+      start: async (command) => {
+        starts.push(command[command.indexOf("--commit") + 1] as string);
+        return { code: 0, out: "j1\n", err: "" };
+      },
+    });
+    await w.pass();
+    const first = readSeen(paths(home).watched);
+    const head = await push(elsewhere, { "a.txt": "a" });
+    await w.pass();
+    await w.pass();
+    expect([starts, answers.length, readSeen(paths(home).watched)]).toEqual([[], 1, first]);
+    await w.pass();
+    await w.pass();
+    expect([starts, readSeen(paths(home).watched)[`${root}\nmain`]]).toEqual([[head], head]);
+  });
+
   it("keep the first head seen, and run the set for a new one no job here ran, once", async () => {
     known();
     const started: { command: readonly string[]; cwd: string }[] = [];

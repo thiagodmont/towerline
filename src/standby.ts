@@ -60,7 +60,7 @@ export const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** One machine as it is said, checked, or what is wrong with it. */
-function parseMachine(value: unknown): Machine | string {
+export function parseMachine(value: unknown): Machine | string {
   if (!isObject(value)) return "a machine is said as an object";
   const { name, system, arch, slots, containers, labels } = value;
   if (typeof name !== "string" || !MACHINE_NAME.test(name)) return "a machine's `name` is letters, digits and `-`";
@@ -113,7 +113,7 @@ const isHead = (said: unknown): said is string =>
 export const headsOf = (value: unknown): Record<string, string> | undefined => byBranch(value, isBranch, isHead);
 
 /** One repository as the router says it, checked, or what is wrong with it. */
-function parseHeard(value: unknown): Heard | string {
+export function parseHeard(value: unknown): Heard | string {
   if (!isObject(value)) return "a repository is said as an object";
   const { project, repo } = value;
   if (!isWord(project)) return "a repository's `project` is its name";

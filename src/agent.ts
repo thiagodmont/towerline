@@ -15,6 +15,7 @@ import {
   type RunBefore,
   type ServiceName,
 } from "./api.ts";
+import { Beats, type BeatsOptions, standsForOf } from "./beats.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
@@ -24,7 +25,7 @@ import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
 import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
-import { type GivenBack, isCopy, keepWhere, takeBack } from "./copy.ts";
+import { type GivenBack, isCopy, keepWhere, takeBack as takeIn } from "./copy.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { HeardRepositories } from "./heard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
@@ -58,7 +59,7 @@ import { Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 import { lsView, type SaidWait, sayWaits } from "./views.ts";
-import { fetchCommit, lastLine, startCommand, WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
+import { fetchCommit, lastLine, readSeen, startCommand, WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
 import { clearRuns, Worker, type WorkerOptions } from "./worker.ts";
 
 /** How long a stopping agent waits for the pull request lookups still going. */
@@ -139,6 +140,8 @@ export interface AgentOptions {
   env?: Readonly<Record<string, string | undefined>>;
   /** The times of the jobs on other machines, for tests: as their router gives them, and as their runner runs them. */
   machineTimes?: Pick<MachineTargetOptions, "pushWaitMs" | "pushPollMs" | "takeMs" | "noTakerMs" | "lostMs">;
+  /** The clock by which a router says that it is there, for tests. */
+  starterTimes?: Pick<BeatsOptions, "now" | "pace">;
   /** How long a push's commit is waited for, and how often it is looked for. */
   pushTimes?: Pick<PushesOptions, "arrivesMs" | "lookMs">;
   /** Why it can make no container for a job now, or nothing when it can. */
@@ -274,6 +277,7 @@ export function startAgent({
   machineTimes = {},
   workerTimes = {},
   pushTimes = {},
+  starterTimes = {},
   sweepContainers = sweepHere,
   canContain = noContainersHere,
   sweepMs = SWEEP_MS,
@@ -575,7 +579,7 @@ export function startAgent({
           const { root } = its.how;
           // One that a standby gave back may be of a commit that this machine never saw. One of a push that no working
           // tree here has: its clone is made again when it is gone.
-          if (its.how.back !== undefined) await bringBack(root, its);
+          if (its.how.back !== undefined) await bringBack(its.repo, its);
           else if (root === cloneOf(p.pushed, its.repo)) await pushes.bring(its.repo, its.commit);
         }
         return startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir });
@@ -586,7 +590,9 @@ export function startAgent({
      * Has a commit that a standby ran be here, from its branch: a code host gives any commit by its id, a stranger's pull
      * request's too, and which one it is comes from a copy kept elsewhere.
      */
-    const bringBack = async (root: string, { commit, branch }: Pick<OpenRun, "commit" | "branch">) => {
+    const bringBack = async (repo: string, { commit, branch }: Pick<OpenRun, "commit" | "branch">) => {
+      const root = await watcher?.rootOf(repo);
+      if (root === undefined) throw new Error("its repository isn't watched here, or its folder can't be read now");
       const git = gitWith(env);
       const [head = ""] = (await git(["ls-remote", "origin", `refs/heads/${branch}`], root)).out.split("\t");
       if (head === "") throw new Error(`its branch isn't on its remote, or can't be asked for`);
@@ -917,6 +923,25 @@ export function startAgent({
     // The watched branches: looked at now, which keeps their heads (a first look runs nothing), then on a timer. Not
     // while the agent leaves: the runs a look starts would be refused.
     let branchLooks: ReturnType<typeof setInterval> | undefined;
+    // Whose what is pushed is now: a standby's as whoever keeps it says, and a router's unless its standby has it.
+    let beats: Beats | undefined;
+    const takes = () => (standing === undefined ? beats?.takes !== false : standing.takes);
+    /** What was said that a standby can't stand in for. */
+    const unsaid = new Set<string>();
+    const takeBack = async (given: GivenBack) => {
+      if (stopping) throw new Error("the agent is stopping");
+      const { jobs, runs } = takeIn(opened, p, given, {
+        follows: (job) => queue.follows(job),
+        say,
+      });
+      const jobsOf = `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`;
+      say(`the standby gave back ${jobsOf} of ${runs.length} ${runs.length === 1 ? "push" : "pushes"}`);
+      queue.tookIn(jobs);
+      reporter.sweep();
+      unfinished.add(runs);
+      clearTimeout(finishing);
+      finish();
+    };
     if (branches !== undefined) {
       const { everyMs = WATCH_MS, ...rest } = branches;
       const heard =
@@ -936,21 +961,46 @@ export function startAgent({
           !closed && (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined),
         say: (line) => console.error(`towerline agent: ${line}`),
         ...(heard === undefined
-          ? {}
+          ? {
+              // Its standby may have it, when the two couldn't hear each other. No answer keeps no router waiting.
+              elsewhere: async (head: string, repo: string) =>
+                beats?.elsewhere(head, repo, async () => (hostOf ?? codeHostOf)(repo)?.hasStatus(head)) ?? false,
+              takes,
+              onKept: () => beats?.soon(),
+            }
           : {
               watched: () => heard.watched(),
               elsewhere: (head: string, repo: string) => heard.elsewhere(head, repo),
-              takes: () => standing?.takes !== false,
+              takes,
               onKept: () => saving?.changed(),
             }),
       });
       watcher = its;
+      if (standsFor === undefined)
+        beats = new Beats({
+          ...{ file: p.starter, version: VERSION, say, ...starterTimes },
+          standsFor: async (containers) =>
+            standsForOf({
+              ...{ containers, watched: await its.list(), seen: readSeen(p.watched) },
+              machines: network.view().machines,
+              targets: (targets ?? []).map(({ name }) => name),
+              left: (what) => {
+                if (!unsaid.has(what)) say(`its standby can't stand in for all: ${what}`);
+                unsaid.add(what);
+              },
+            }),
+          containers: async () => (await canContain(env)) === undefined,
+          adopt: (heads) => its.adopt(heads),
+          takeBack,
+          onHolds: () => lookAtBranches(),
+        });
       const look = () => {
-        if (stopping || leaving !== undefined || standing?.takes === false) return;
+        if (stopping || leaving !== undefined || !takes()) return;
         // Told to take no more meanwhile, that it stopped is news.
         void its.pass().then(() => standing?.takes === false && saving?.changed());
       };
       lookAtBranches = look;
+      void beats?.start();
       look();
       branchLooks = setInterval(look, everyMs);
       branchLooks.unref?.();
@@ -960,28 +1010,14 @@ export function startAgent({
       queue,
       abandoned,
       left,
-      async takeBack(given) {
-        const roots = await watcher?.roots();
-        if (stopping) throw new Error("the agent is stopping");
-        const { jobs, runs } = takeBack(opened, p, given, {
-          root: (repo) => roots?.get(repo),
-          follows: (job) => queue.follows(job),
-          say,
-        });
-        const jobsOf = `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`;
-        say(`the standby gave back ${jobsOf} of ${runs.length} ${runs.length === 1 ? "push" : "pushes"}`);
-        queue.tookIn(jobs);
-        reporter.sweep();
-        unfinished.add(runs);
-        clearTimeout(finishing);
-        finish();
-      },
+      takeBack,
       async stop() {
         stopping = true;
         // Nothing more is saved from here: what waited for that isn't done, and is the next one's to do.
         if (saving !== undefined) {
           queue.hold();
           saving.close();
+          standing?.close();
           await Bun.sleep(0);
         }
         clearInterval(check);
@@ -996,6 +1032,7 @@ export function startAgent({
         clearInterval(looksAtRouter);
         await upgrader?.stop(here);
         tidier.stop();
+        beats?.stop();
         watcher?.stop();
         load.stop();
         watching?.stop();

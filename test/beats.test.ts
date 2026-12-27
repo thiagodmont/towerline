@@ -1,0 +1,488 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type AboutRouter, Beats, type BeatsOptions, LET_LIE_MS, readStarter, standsForOf } from "../src/beats.ts";
+import type { GivenBack } from "../src/copy.ts";
+import type { MachineView } from "../src/machines.ts";
+import { parseStandsFor, type StandsFor } from "../src/standby.ts";
+import { type Answer, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
+import { hashOf, starterApi } from "../src/starterapi.ts";
+import { type Listed, WATCHED, type Watched } from "../src/watch.ts";
+import { until } from "./until.ts";
+
+const KEY = "k".repeat(43);
+const REPO = "https://github.com/acme/web.git";
+const OTHER = "https://github.com/acme/shut.git";
+const HEAD = "a".repeat(40);
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tl-beats-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("where a starter is", () => {
+  const written = (text: string) => {
+    const file = join(dir, "starter.json");
+    writeFileSync(file, text);
+    return readStarter(file);
+  };
+
+  it("is read from its file, and is nowhere without one", () => {
+    expect(readStarter(join(dir, "none.json"))).toBeUndefined();
+    expect(() => readStarter(dir)).toThrow("EISDIR");
+    expect(written(JSON.stringify({ address: "https://its.example/", key: KEY }))).toEqual({
+      ...{ address: "https://its.example", key: KEY, paused: false },
+    });
+    const here = { address: "http://127.0.0.1:8787", key: KEY, paused: true };
+    expect(written(JSON.stringify(here))).toEqual(here);
+  });
+
+  it("is over https, with a key, or refused", () => {
+    const its = { address: "https://its.example", key: KEY };
+    for (const [change, why] of [
+      [{ address: "http://its.example" }, "over https"],
+      [{ address: "https://its.example/a/path" }, "over https"],
+      [{ address: 1 }, "over https"],
+      [{ key: "short" }, "`key`"],
+      [{ key: `${KEY}\n` }, "`key`"],
+      [{ paused: "yes" }, "`paused`"],
+    ] as const)
+      expect(() => written(JSON.stringify({ ...its, ...change }))).toThrow(why);
+    expect(() => written("{")).toThrow("isn't JSON");
+  });
+});
+
+describe("what a standby would need", () => {
+  const machine = (change: Partial<MachineView> = {}) =>
+    ({
+      ...{ name: "mac", system: "darwin", arch: "arm64", slots: 2, containers: null, labels: ["chrome"], here: true },
+      ...{ projects: null, ...change },
+    }) as MachineView;
+  const listed = (now: Watched[], more: Partial<Listed> = {}): Listed => ({ now, before: [], never: [], ...more });
+  const about = (change: Partial<AboutRouter> = {}): AboutRouter => ({
+    ...{ machines: [machine()], containers: true, targets: ["instabox"], seen: {}, watched: listed([]), ...change },
+  });
+
+  it("is this machine, the others, and each repository once, with the heads it dealt with", () => {
+    const watched = listed([
+      { project: "web", root: "/web", repo: REPO, watch: { main: "all", "*": "ci" } },
+      { project: "again", root: "/web2", repo: REPO, watch: {} },
+    ]);
+    const others = [
+      machine({ name: "mini", here: false, containers: true, labels: null, projects: [REPO] }),
+      machine({ name: "new", here: false, system: null }),
+    ];
+    const seen = { "/web\nmain": HEAD, "/web\n*": WATCHED, "/web2\nmain": "b".repeat(40), "/we\nx": HEAD };
+    const its = standsForOf(about({ watched, machines: [machine(), ...others], seen }));
+    expect(its).toEqual({
+      router: { name: "mac", system: "darwin", arch: "arm64", slots: 2, containers: true, labels: ["chrome"] },
+      machines: [
+        {
+          ...{ name: "mini", system: "darwin", arch: "arm64", slots: 2, containers: true, labels: [] },
+          projects: [REPO],
+        },
+      ],
+      targets: ["instabox"],
+      repositories: [
+        { project: "web", repo: REPO, watch: { main: "all", "*": "ci" }, heads: { main: HEAD, "*": WATCHED } },
+      ],
+    });
+    // As the standby checks it.
+    expect(parseStandsFor(JSON.parse(JSON.stringify(its)))).toEqual(its);
+  });
+
+  it("leaves out what no standby could watch, saying so, and is nothing without this machine", () => {
+    const left: string[] = [];
+    const watched = listed(
+      [
+        { project: "here", root: "/here", repo: undefined, watch: {} },
+        { project: "web", root: "/web", repo: REPO, watch: {} },
+      ],
+      { before: [{ project: "shut", root: "/shut", repo: OTHER, watch: {} }], never: ["slow"] },
+    );
+    const its = standsForOf(about({ watched, left: (what) => void left.push(what) }));
+    expect([its.repositories.map(({ project }) => project), left]).toEqual([
+      ["web", "shut"],
+      ["`slow`: its settings can't be read now", expect.stringContaining("`here`")],
+    ]);
+    expect(standsForOf(about({ watched })).repositories).toHaveLength(2);
+    expect(() => standsForOf(about({ machines: [machine({ slots: null })] }))).toThrow("`slots`");
+    expect(() => standsForOf(about({ machines: [] }))).toThrow();
+  });
+});
+
+/** Whether it has a standby: one that has any head, then. */
+const has = async (its: Beats) => (await its.elsewhere(HEAD, REPO, async () => true)) === true;
+
+/** What a starter answers a router, one after the other: the last again and again. */
+class Told {
+  readonly beats: Beat[] = [];
+  answers: (Partial<Answer> | Error)[] = [{}];
+  parcels: Record<string, string> = {};
+  /** What is asked for, but the beats. */
+  readonly asked: string[] = [];
+  readonly server: ReturnType<typeof Bun.serve>;
+
+  constructor(hash: string) {
+    const starter = {
+      hear: async (beat: Beat) => {
+        this.beats.push(beat);
+        const answer = (this.answers.length > 1 ? this.answers.shift() : this.answers[0]) as Partial<Answer> | Error;
+        if (answer instanceof Error) throw answer;
+        return { schema: 1, yours: true, round: 0, ...answer } as Answer;
+      },
+      parcel: async (id: string) => this.parcels[id],
+      log: async (id: string, job: string) => this.parcels[`${id}/${job}`],
+    } as unknown as Starter;
+    const api = starterApi(starter, hash);
+    this.server = Bun.serve({
+      ...{ hostname: "127.0.0.1", port: 0, error: () => new Response("no\n", { status: 500 }) },
+      fetch: (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname !== "/beat") this.asked.push(pathname);
+        return api(request);
+      },
+    });
+  }
+
+  get address(): string {
+    return `http://127.0.0.1:${this.server.port}`;
+  }
+}
+
+describe("a router's beats", () => {
+  let told: Told;
+  let beats: Beats | undefined;
+  let said: string[];
+  let adopted: unknown[];
+  let given: GivenBack[];
+  let holds: number;
+  /** Its clock is the test's: beats are as fast as they can be. */
+  let now: number;
+  const file = () => join(dir, "starter.json");
+  const at = (change: object = {}) =>
+    writeFileSync(file(), JSON.stringify({ address: told.address, key: KEY, ...change }));
+  const starts = (change: Partial<BeatsOptions> = {}) => {
+    beats = new Beats({
+      ...{ file: file(), version: "1.2.3", say: (line) => void said.push(line), now: () => now, pace: 10_000 },
+      standsFor: async (containers) => ({ containers, repositories: [] }) as unknown as StandsFor,
+      containers: async () => true,
+      adopt: async (heads) => void adopted.push(heads),
+      takeBack: async (its) => void given.push(its),
+      onHolds: () => void holds++,
+      ...change,
+    });
+    void beats.start();
+    return beats;
+  };
+  const heard = (n: number) => until(`${n} beats`, () => told.beats.length >= n);
+  beforeEach(async () => {
+    told = new Told(await hashOf(KEY));
+    [said, adopted, given, holds, now] = [[], [], [], 0, 1_000_000];
+  });
+  afterEach(async () => {
+    beats?.stop();
+    await told.server.stop(true);
+  });
+
+  it("are none without a starter, and it takes all that is pushed", async () => {
+    const its = starts();
+    await Bun.sleep(50);
+    expect([its.takes, await has(its), told.beats]).toEqual([true, false, []]);
+    // It has one from the next on, and none again once that is gone.
+    at();
+    await until("it to hold", () => holds === 1);
+    expect([its.takes, await has(its)]).toEqual([true, true]);
+    rmSync(file());
+    await until("it to have none", async () => !(await has(its)));
+    const { length } = told.beats;
+    await Bun.sleep(50);
+    expect([its.takes, told.beats.length]).toEqual([true, length]);
+  });
+
+  it("say what a standby would need, and which round it holds once it has the heads of that", async () => {
+    at({ paused: true });
+    const heads = { [REPO]: { main: HEAD } };
+    told.answers = [{ round: 4, heads }];
+    let letGo = () => {};
+    const its = starts({
+      adopt: (heads) => {
+        adopted.push(heads);
+        return new Promise((resolve) => {
+          letGo = resolve;
+        });
+      },
+    });
+    expect([its.takes, await has(its)]).toEqual([false, true]);
+    await heard(3);
+    // Not before it has taken them on, and once however often they are said.
+    expect([its.takes, adopted]).toEqual([false, [heads]]);
+    const { length } = told.beats;
+    letGo();
+    await until("it to hold", () => its.takes);
+    await heard(length + 3);
+    expect(told.beats[0]).toEqual({
+      ...{ schema: 1, version: "1.2.3", stand: false },
+      standsFor: { containers: true, repositories: [] } as unknown as StandsFor,
+    });
+    expect([told.beats.at(-1)?.holds, holds, adopted.length]).toEqual([4, 1, 1]);
+    // Its time runs out by itself, unless it is said anew.
+    now += SILENT_MS;
+    expect(its.takes).toBe(false);
+  });
+
+  it("have it leave the pushes to a standby, say so once, and take none for an answer that came before", async () => {
+    at();
+    let letGo = () => {};
+    told.answers = [{}, { yours: false, round: 1, standby: { since: 5, why: "no room" } }];
+    const its = starts({
+      adopt: () =>
+        new Promise((resolve) => {
+          letGo = resolve;
+        }),
+    });
+    await heard(3);
+    letGo();
+    await heard(6);
+    expect([its.takes, holds]).toEqual([false, 0]);
+    expect(said).toEqual([
+      "its standby has the watched branches: they are this router's again in a minute",
+      "its standby doesn't work: no room",
+    ]);
+    told.answers = [{ round: 1 }];
+    await heard(told.beats.length + 2);
+    letGo();
+    await until("it to hold", () => its.takes);
+    expect(said.at(-1)).toBe("the watched branches are this router's again");
+  });
+
+  it("have it go on alone after four with no answer, whatever the reason, and say so once", async () => {
+    at();
+    for (const [answer, why] of [
+      [new Error("broken"), "it answers 500"],
+      [{ schema: 2 }, "what answers there isn't a starter"],
+      [{ yours: "yes" }, "isn't a starter"],
+      [{ heads: { [REPO]: { main: "x" } } }, "isn't a starter"],
+      [{ parcel: { id: "w0", logs: [1] } }, "isn't a starter"],
+      [{ standby: {} }, "isn't a starter"],
+    ] as unknown as [Partial<Answer>, string][]) {
+      told.answers = [answer];
+      const its = starts();
+      expect(its.takes).toBe(false);
+      await until("it to go on alone", () => its.takes);
+      await heard(told.beats.length + 2);
+      expect(said).toEqual([expect.stringContaining(why)]);
+      its.stop();
+      said.length = 0;
+    }
+    // A key that it doesn't know, and a file that says none.
+    at({ key: "x".repeat(43) });
+    let its = starts();
+    await until("it to go on alone", () => its.takes);
+    expect(said).toEqual([expect.stringContaining("a key it doesn't know")]);
+    its.stop();
+    writeFileSync(file(), "{");
+    its = starts();
+    await until("it to go on alone", () => its.takes);
+    expect([await has(its), said.at(-1)]).toEqual([true, expect.stringContaining("isn't JSON")]);
+    // Put right, it is as any other.
+    told.answers = [{}];
+    at();
+    await until("it to hold", () => holds > 0);
+    expect(said.at(-1)).toBe("the starter of its standby answers again");
+  });
+
+  it("have it go on alone no later when each keeps it waiting before it isn't answered", async () => {
+    at();
+    told.answers = [new Error("slow")];
+    // At its own pace: another wait between two of them would be 15 seconds of this test.
+    const its = starts({
+      pace: 1,
+      standsFor: async () => {
+        now += 15_000;
+        return {} as StandsFor;
+      },
+    });
+    await until("it to go on alone", () => its.takes);
+    its.stop();
+  });
+
+  it("let a new head lie while a standby may take it too, and leave it to that one once it has a status", async () => {
+    at();
+    const its = starts();
+    const asks = (head: string, status?: boolean, repo = REPO) => its.elsewhere(head, repo, async () => status);
+    await until("it to hold", () => holds === 1);
+    // The pushes are this router's alone.
+    expect([await asks("a", false), await asks("a", true)]).toEqual([false, true]);
+    for (const answer of [{ shared: true }, new Error("broken")] as const) {
+      told.answers = [answer];
+      await until("both to take them", async () => (await asks("a", false)) === "later");
+      now += LET_LIE_MS - 1;
+      expect([await asks("a", false), await asks("b")]).toEqual(["later", "later"]);
+      now += 1;
+      // It had none, or it isn't known: this router's then. The other one began to lie later.
+      expect([await asks("a", false), await asks("a"), await asks("b")]).toEqual([false, false, "later"]);
+      expect(await asks("a", false, OTHER)).toBe("later");
+      expect(await asks("b", true)).toBe(true);
+      told.answers = [{}];
+      await until("them to be its own again", async () => (await asks("c", false)) === false);
+    }
+  });
+
+  it("say at once what changed, and not that this machine makes containers when it can't be known", async () => {
+    at();
+    const its = starts({ pace: 1, containers: async () => Promise.reject(new Error("no engine")) });
+    await until("it to hold", () => holds === 1);
+    expect(told.beats).toHaveLength(1);
+    its.soon();
+    await heard(2);
+    expect(told.beats[1]?.standsFor).toMatchObject({ containers: false });
+  });
+
+  it("bring what a standby gave back, with the logs there are, and say that it is here", async () => {
+    at();
+    const copy = { state: "its state", asked: [] };
+    told.parcels = { w1: JSON.stringify(copy), "w1/j1": "one" };
+    told.answers = [{ parcel: { id: "w1", logs: ["j1", "j2"] } }];
+    let fail = true;
+    starts({
+      takeBack: async (its) => {
+        given.push(its);
+        if (fail) throw new Error("the disk is full");
+      },
+    });
+    await until("it to have failed twice", () => given.length >= 2);
+    expect(said).toEqual(["couldn't take in what its standby did: the disk is full"]);
+    expect(told.beats.some((beat) => beat.took !== undefined)).toBe(false);
+    fail = false;
+    await until("it to be said", () => told.beats.some((beat) => beat.took === "w1"));
+    expect(given.at(-1)).toEqual({ copy, logs: { j1: "one" } });
+    // Once is enough, however often it is given, and however long it takes.
+    const { length } = given;
+    await heard(told.beats.length + 2);
+    expect(given).toHaveLength(length);
+    // One that its starter has no more is said to be here too, or it would be asked for forever.
+    told.answers = [{ parcel: { id: "w2", logs: [] } }];
+    await until("the other to be said", () => told.beats.some((beat) => beat.took === "w2"));
+    expect(said.at(-1)).toContain("is lost");
+  });
+
+  it("say at once that something was taken in, and take in one at a time", async () => {
+    at();
+    told.parcels = { w1: "{}" };
+    told.answers = [{ parcel: { id: "w1", logs: [] } }];
+    let done = () => {};
+    const its = starts({
+      pace: 1,
+      takeBack: (one) => {
+        given.push(one);
+        return new Promise((resolve) => {
+          done = resolve;
+        });
+      },
+    });
+    await until("it to be brought", () => given.length === 1);
+    its.soon();
+    await heard(2);
+    await Bun.sleep(50);
+    expect([given.length, told.asked.length]).toEqual([1, 1]);
+    done();
+    // Its next beat by itself is half a minute away.
+    await heard(3);
+    expect(told.beats[2]?.took).toBe("w1");
+  });
+
+  it("know nothing of one starter with another", async () => {
+    at();
+    told.parcels = { w1: "{}" };
+    told.answers = [{ round: 7, parcel: { id: "w1", logs: [] } }];
+    const its = starts();
+    await until("it to say its round", () => told.beats.at(-1)?.holds === 7 && told.beats.at(-1)?.took === "w1");
+    const other = new Told(await hashOf(KEY));
+    writeFileSync(file(), JSON.stringify({ address: other.address, key: KEY }));
+    await until("the other to be heard", () => other.beats.length > 0);
+    expect(Object.keys(other.beats[0] as Beat).sort()).toEqual(["schema", "stand", "standsFor", "version"]);
+    its.stop();
+    await other.server.stop(true);
+  });
+
+  it("don't say to another starter that they have what the one before gave", async () => {
+    at();
+    told.parcels = { w1: "{}" };
+    told.answers = [{ parcel: { id: "w1", logs: [] } }];
+    let done = () => {};
+    const its = starts({
+      takeBack: (one) => {
+        given.push(one);
+        return new Promise((resolve) => {
+          done = resolve;
+        });
+      },
+    });
+    await until("it to be brought", () => given.length === 1);
+    // The other's first has the same name.
+    const other = new Told(await hashOf(KEY));
+    other.parcels = { w1: '{"asked":[]}' };
+    other.answers = [{ parcel: { id: "w1", logs: [] } }];
+    writeFileSync(file(), JSON.stringify({ address: other.address, key: KEY }));
+    await until("the other to be heard", () => other.beats.length > 0);
+    done();
+    await until("the other's to be brought", () => given.length === 2);
+    expect([given[1]?.copy, other.beats.some((beat) => beat.took !== undefined)]).toEqual([
+      { asked: [] },
+      false,
+    ] as never);
+    done();
+    await until("that to be said", () => other.beats.at(-1)?.took === "w1");
+    its.stop();
+    await other.server.stop(true);
+  });
+});
+
+describe("what a starter answers over the web", () => {
+  const starter = {
+    hear: async () => ({ schema: 1, yours: true, round: 0 }),
+    parcel: async (id: string) => (id === "w1" ? "copy" : undefined),
+    log: async (id: string, job: string) => (id === "w1" && job === "j1" ? "log" : undefined),
+  } as unknown as Starter;
+  const beat = { schema: 1, version: "1.0.0", standsFor: { repositories: [] }, stand: true };
+  const ask = async (path: string, init: RequestInit = {}, key: string | undefined = KEY) => {
+    const headers = key === undefined ? {} : { authorization: key.includes(" ") ? key : `Bearer ${key}` };
+    const api = starterApi(starter, await hashOf(KEY));
+    const res = await api(new Request(`https://its.example${path}`, { headers, ...init }));
+    return [res.status, await res.text()];
+  };
+  const post = (body: string) => ({ method: "POST", body });
+
+  it("is a beat's answer, a parcel's copy and its logs", async () => {
+    expect(await ask("/beat", post(JSON.stringify(beat)))).toEqual([200, '{"schema":1,"yours":true,"round":0}']);
+    expect(await ask("/parcels/w1")).toEqual([200, "copy"]);
+    expect(await ask("/parcels/w1/logs/j1")).toEqual([200, "log"]);
+    expect([await ask("/parcels/w2"), await ask("/parcels/w1/logs/j2")]).toEqual([
+      [410, "gone\n"],
+      [410, "gone\n"],
+    ]);
+  });
+
+  it("is the same without the key as where nothing is, whatever is asked", async () => {
+    const nothing = [404, "not found\n"];
+    const its = JSON.stringify(beat);
+    for (const key of ["x".repeat(43), `Basic ${KEY}`, `Bearer ${KEY} x`, `Bearer ${await hashOf(KEY)}`])
+      expect([key, await ask("/beat", post(its), key), await ask("/", {}, key)]).toEqual([key, nothing, nothing]);
+    const api = starterApi(starter, await hashOf(KEY));
+    expect((await api(new Request("https://its.example/beat", post(its)))).status).toBe(404);
+    for (const path of ["/", "/beat", "/parcels", "/parcels/../state", "/parcels/w1/logs/a.b", "/parcels/w1/other/j1"])
+      expect([path, await ask(path)]).toEqual([path, nothing]);
+    expect(await ask("/parcels/w1", post(""))).toEqual(nothing);
+    expect(() => starterApi(starter, KEY)).toThrow("the hash");
+  });
+
+  it("says what is wrong with a beat to whom has the key, and reads no more than one may be", async () => {
+    expect(await ask("/beat", post("{"))).toEqual([400, "it isn't JSON\n"]);
+    expect(await ask("/beat", post('{"schema":2}'))).toEqual([400, "it isn't what a router says\n"]);
+    expect(await ask("/beat", { method: "POST" })).toEqual([400, "it isn't JSON\n"]);
+    expect(await ask("/beat", post(" ".repeat(16 * 1024 * 1024 + 1)))).toEqual([413, "it is too long\n"]);
+  });
+});
