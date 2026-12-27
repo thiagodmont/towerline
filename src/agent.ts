@@ -1017,6 +1017,7 @@ export function startAgent({
         if (saving !== undefined) {
           queue.hold();
           saving.close();
+          standing?.close();
           await Bun.sleep(0);
         }
         clearInterval(check);

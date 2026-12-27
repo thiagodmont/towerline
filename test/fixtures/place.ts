@@ -10,7 +10,7 @@ import type { Looked } from "../../src/look.ts";
 import { type Job, systemsOf } from "../../src/model.ts";
 import { type Paths, paths } from "../../src/paths.ts";
 import type { StandsFor } from "../../src/standby.ts";
-import { type Ran, startCommand, writeSeen } from "../../src/watch.ts";
+import { writeSeen } from "../../src/watch.ts";
 import { until } from "../until.ts";
 import { LastingTarget } from "./target.ts";
 
@@ -54,22 +54,15 @@ type Watch = Partial<NonNullable<AgentOptions["branches"]>>;
 export class Computer {
   readonly p: Paths;
   readonly agent: Agent;
-  /** What its watcher is starting: its process isn't in the log yet, and would outlive a test. */
-  readonly #starting = new Set<Promise<Ran>>();
   #gone = false;
 
   constructor(dir: string, env: Record<string, string | undefined>, options: Partial<AgentOptions>, watch: Watch = {}) {
     this.p = paths(dir);
     const its = { ...process.env, ...env, TOWERLINE_NOTIFY: "0", TOWERLINE_HOME: dir, TOWERLINE_JOB: "" };
     const self = [process.execPath, main];
-    const start = (command: readonly string[], cwd: string) => {
-      const ran = startCommand(command, cwd, its);
-      this.#starting.add(ran);
-      return ran.finally(() => this.#starting.delete(ran));
-    };
     this.agent = startAgent({
       ...{ dir, followMs: 5, runsMs: 60, lookMs: 100, self, env: its },
-      branches: { self, env: its, everyMs: 40, start, ...watch },
+      branches: { self, env: its, everyMs: 40, ...watch },
       ...options,
     });
   }
@@ -95,23 +88,25 @@ export class Computer {
     this.#gone = true;
     // A standby takes no push from here on.
     await this.look({ hand: false }).catch(() => {});
-    await Promise.all(this.#starting);
     this.#kill();
     await this.agent.stop();
-    // One that began meanwhile would start another agent.
-    this.#kill();
+    // Until none is left, as each may start another: a run that finds no agent starts one, which would serve this folder.
+    while (this.#kill() > 0) await Bun.sleep(20);
   }
 
-  /** Ends the processes of the runs there, as their log has them. */
-  #kill(): void {
-    if (!existsSync(this.p.detachedLog)) return;
-    for (const [, pid] of readFileSync(this.p.detachedLog, "utf8").matchAll(/^\S+ \[(\d+)\]/gm)) {
+  /** Ends the processes of this folder, found by what they were started with. How many there were. */
+  #kill(): number {
+    const all = Bun.spawnSync(["ps", process.platform === "darwin" ? "-Exww" : "axeww", "-o", "pid=,command="]);
+    const its = all.stdout.toString().split("\n");
+    const pids = its.filter((line) => `${line} `.includes(` TOWERLINE_HOME=${this.p.dir} `)).map(Number.parseFloat);
+    for (const pid of pids) {
       try {
-        process.kill(Number(pid), "SIGKILL");
+        process.kill(pid, "SIGKILL");
       } catch {
         // Over already.
       }
     }
+    return pids.length;
   }
 }
 
