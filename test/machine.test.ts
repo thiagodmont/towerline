@@ -18,7 +18,7 @@ import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { type Code, parseCode } from "../src/code.ts";
 import { aboutNow } from "../src/configure.ts";
-import { placesSent } from "../src/jobs.ts";
+import { labelledPlaces, placesSent } from "../src/jobs.ts";
 import { join as joinRouter, readRouter, routerSide } from "../src/link.ts";
 import { LOG_CAP } from "../src/logs.ts";
 import {
@@ -33,9 +33,11 @@ import { type About, type MachineView, parseAbout, viewOf } from "../src/machine
 import { invalid, type Job, type JobRequest, type Steps, systemsOf, whyNot } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { LINUX_VAR } from "../src/program.ts";
+import { Queue } from "../src/queue.ts";
 import { jobRouting, noTargetHere } from "../src/routing.ts";
 import { schedule } from "../src/scheduler.ts";
 import { NO_SETTINGS } from "../src/settings.ts";
+import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 import { clearRuns, Worker, type WorkerOptions } from "../src/worker.ts";
@@ -370,6 +372,10 @@ describe("the router's side", () => {
     expect(of.awaits(needs("db"))).toEqual(["nas"]);
     expect(of.awaits(needs("chrome"))).toEqual([]);
     expect(of.awaits(needs("gpu"))).toEqual([]);
+    // One that it wouldn't take for what it is (a tree with changes) waits for none of them.
+    const q = new Queue(new Store(":memory:"), { labels: () => [], targets: [of] });
+    const dirty = { ...needs("db"), targets: ["machine", "local"], state: "queued" as const };
+    expect([...q.away([dirty, { ...dirty, id: "j2", dirty: true }])]).toEqual([["j1", ["nas"]]]);
     // One that has them and may not run its project is no better than none.
     machines = [known("phone", { projects: [web], labels: ["chrome"] }), known("mac", { system: "macos" })];
     expect(of.refuses(job({ repo: api, labels: ["chrome"] }))).toBe(
@@ -651,6 +657,33 @@ describe("a job for `local` whose commit isn't pushed", () => {
     // Its settings ask for the others by name, or only they run it: it is theirs to wait for its commit, or refuse it.
     expect(at(["local", "boat", "machine"], false, false, true)).toBe(true);
     expect(at(["local"], false, false, true, ["machine"])).toBe(true);
+  });
+});
+
+describe("a listed job whose labels this machine doesn't have", () => {
+  it("goes to a machine that has them and runs its system, or to a cloud, and is said to run nowhere otherwise", () => {
+    const known = [
+      { name: "local", labels: [] },
+      {
+        name: "machine",
+        machines: [
+          { system: "macos", labels: [] },
+          { system: "linux", labels: ["gpu"] },
+        ],
+      },
+    ];
+    const places = ["local", "machine"];
+    const of = { key: "checks/ui", labels: ["gpu"], run: "true" };
+    expect(labelledPlaces(of, places, known)).toEqual(["machine"]);
+    expect(labelledPlaces({ ...of, runsOn: ["linux"] }, places, known)).toEqual(["machine"]);
+    expect(labelledPlaces({ ...of, runsOn: ["macos"] }, places, known)).toStartWith(
+      "checks/ui: no machine of yours that can run it has the label `gpu` (",
+    );
+    // In a container any of them is Linux.
+    expect(labelledPlaces({ ...of, runsOn: ["macos"], container: "node" }, places, known)).toEqual(["machine"]);
+    expect(labelledPlaces({ ...of, labels: ["db"] }, [...places, "github"], known)).toEqual(["github"]);
+    // An agent from before labels doesn't say: its run does.
+    expect(labelledPlaces(of, places, [{ name: "local" }, { name: "machine" }])).toEqual(places);
   });
 });
 
@@ -1284,6 +1317,10 @@ jobs:
       [`n/ui (${theirs})`, "passed"],
       [`n/ui (${mine})`, "failed"],
     ]);
+    // Kept to this machine, it is this machine's entry again, whatever the other has.
+    const only = await towerline("run", "--job", "n/ui", "--on", "here");
+    expect(only).toMatchObject({ code: 125, err: expect.stringContaining("has the label `chrome`") });
+    expect(mac.queue.recent(1)[0]?.name).toBe(`n/ui (${mine})`);
   }, 60_000);
 
   it("say how it failed: its step's code, sudo refused, a commit that can't be had", async () => {
@@ -1595,6 +1632,7 @@ jobs:
   checks/here: { run: 'echo "here on $TOWERLINE_TARGET"' }
   checks/none: { run: 'echo never', labels: [cloudflare] }
   checks/both: { run: 'echo never', labels: [chrome, only-mac] }
+  checks/other: { run: 'echo never', labels: [chrome], runs-on: ${HERE === "linux" ? "macos" : "linux"} }
 sets:
   all: [checks/none, checks/ui, checks/here, ci/check]
 `,
@@ -1630,8 +1668,10 @@ sets:
     expect(list).toMatch(new RegExp(`checks/ui +runs elsewhere · .* · ${without}\n`));
     expect(list).toMatch(/checks\/here +runs here · labels db · /);
     const none = "no machine of yours that can run it has the label `cloudflare` (`towerline machines label` gives it)";
-    expect(list).toContain(`checks/none  can't run here: ${none} · labels cloudflare, db · `);
+    expect(list).toContain(` can't run here: ${none} · labels cloudflare, db · `);
     expect(list).toContain("has the labels `chrome`, `db`, `only-mac` together (");
+    // One that has its label, and doesn't run its system, is none of those that could.
+    expect(list).toMatch(/checks\/other +can't run here: runs on /);
     const json = JSON.parse((await towerline(["jobs", "--json"])).out).jobs as { key: string }[];
     expect(json.find((j) => j.key === "checks/ui")).toEqual({
       key: "checks/ui",
@@ -1714,11 +1754,25 @@ sets:
       /^✓ phone has no label now \(before: chrome, db\)\n {2}.* › checks\/ui waits, and can run nowhere now: /,
     );
     expect(again.queue.get(id)?.state).toBe("queued");
-    // This machine has them: it runs here at once.
+    // This machine has them: it took no turn in the working tree, so it never starts there.
+    expect(again.queue.get(id)?.targets).toEqual(["machine"]);
     expect((await towerline(["machines", "label", "mac", "chrome", "db"])).code).toBe(0);
-    const here = await waits;
-    expect(here).toMatchObject({ code: 0, err: expect.stringContaining("waiting for phone, which is away\n") });
-    expect(again.queue.get(id)).toMatchObject({ state: "passed", target: "local" });
+    await again.queue.idle();
+    expect(again.queue.get(id)?.state).toBe("queued");
+    await again.queue.cancel(id);
+    expect((await waits).err).toContain("towerline run: waiting for phone, which is away\n");
+    // In the background it has a checkout of its own: it runs on the first that has them.
+    expect((await towerline(["machines", "label", "mac", "db"])).code).toBe(0);
+    expect((await towerline(["machines", "label", "phone", "chrome", "db"])).code).toBe(0);
+    expect((await towerline(["run", "--detach", "--job", "checks/ui"])).code).toBe(0);
+    const [detached] = await until("it to wait too", () => {
+      const all = again.queue.list("queued");
+      return all.length === 1 && all;
+    });
+    expect((detached as Job).targets).toEqual(["local", "machine"]);
+    expect((await towerline(["machines", "label", "mac", "chrome", "db"])).code).toBe(0);
+    await until("it to run here", () => again.queue.get((detached as Job).id)?.state === "passed");
+    expect(again.queue.get((detached as Job).id)?.target).toBe("local");
   }, 120_000);
 
   it("keep a project from a machine that may not run it, its name too, and what it had goes on", async () => {

@@ -1175,8 +1175,7 @@ export class Queue {
     const able = ableAmong(on);
     return new Map(
       jobs.flatMap((job) => {
-        if (job.state !== "queued" || !job.targets.includes(others.name)) return [];
-        if (able(job).some((name) => name !== others.name)) return [];
+        if (job.state !== "queued" || able(job).join() !== others.name) return [];
         const names = others.awaits?.(job) ?? [];
         return names.length === 0 ? [] : [[job.id, [...names]] as const];
       }),
@@ -1207,9 +1206,9 @@ export class Queue {
   #ahead(job: Job, jobs: readonly Job[]): Ahead[] {
     const ahead: Ahead[] = [];
     const inLine = (name: string, other: Job) => {
-      // One that needs what this machine doesn't have is in no line here.
-      if (name === this.local.name && (this.local.refuses(job) ?? this.local.refuses(other)) !== undefined)
-        return false;
+      // One that waits and needs what this machine doesn't have is in no line here.
+      const line = [job, other].filter((one) => one.state === "queued");
+      if (name === this.local.name && line.some((one) => this.local.refuses(one) !== undefined)) return false;
       const target = this.#targets.find((t) => t.name === name);
       return job.targets.includes(name) && target?.apart?.(job) === target?.apart?.(other);
     };

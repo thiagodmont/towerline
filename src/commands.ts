@@ -800,7 +800,7 @@ function limitedText(name: string, { projects, mayPush, running, waiting }: Limi
 }
 
 /** What a machine's labels are now, and what they were when that is something else. */
-function labelledText({ name, labels, before, waiting }: Labelled): string {
+function labelledText({ name, labels, before, waiting = [] }: Labelled): string {
   const were = labels.join() === before.join() ? "as before" : `before: ${labelsText(before)}`;
   return [
     `✓ ${name} has ${labelsText(labels)} now (${were})`,

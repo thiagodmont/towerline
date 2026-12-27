@@ -6,10 +6,11 @@ Each release's notes are its section here; the release workflow publishes them.
 
 - **A job says what it needs of your machines** (Chrome, a sign-in, a database), and you say which of them have it:
   `labels: [chrome]` in `towerline.yml`, and `towerline machines label mac-mini chrome` on your router. The job runs on the first
-  that has all of its labels, and waits for it when it is asleep. When none has them, it goes to a cloud among its targets, or
-  fails at once, alone, saying which is missing. A one-command job with labels of its own leaves this machine with no `runs-on`.
-  [How to use them](https://towerline.dev/docs/reference/towerline-yml#what-a-machine-must-have). An agent from before this
-  has to be restarted first: a job with labels says so.
+  that has all of its labels, or on a cloud among its targets, which needs none. With no cloud, it waits for a machine that is
+  asleep, and when none has them it fails at once, alone, saying which is missing. A one-command job with labels of its own
+  leaves this machine with no `runs-on`.
+  [How to use them](https://towerline.dev/docs/reference/towerline-yml#what-a-machine-must-have). An older Towerline refuses a
+  `towerline.yml` that has them: upgrade all that read it first.
 - `towerline ls` and `status` say when a job waits for a machine that is away (`away` in `--json`).
 - **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux (with glibc, so not Alpine), on
   arm64 and x64. Each package says which commit and workflow made it.

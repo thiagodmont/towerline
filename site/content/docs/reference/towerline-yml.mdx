@@ -119,12 +119,16 @@ Then say on your router which machines have them, with [`towerline machines labe
 towerline machines label mac-mini chrome cloudflare
 ```
 
-- The job runs on the first of your machines that has all of its labels, with room. If the only one that has them is asleep, the job waits for it.
-- When none of your machines has them, the job fails at once and says which label is missing. The other jobs of its run go on. `towerline rerun` runs it once a machine has the label.
-- The clouds ignore labels: there, a job's steps install what it needs. So a job that lists a cloud too runs there when none of your machines has its labels.
+- The job runs on the first of its targets with room, and of your machines, only on one that has all of its labels.
+- The clouds ignore labels: there, a job's steps install what it needs. So a job that lists a cloud too may run there, first when the cloud comes first, or when your machines that have its labels are busy or asleep.
+- With no cloud listed, a job whose only machine is asleep waits for it.
+- With no cloud listed, and none of your machines with its labels, the job fails at once and says which label is missing. The other jobs of its run go on. `towerline rerun` runs it once a machine has the label.
+- Another machine runs a pushed commit only. On a working tree with changes, or a commit you haven't pushed, a job fails when this machine doesn't have its labels.
 - A one-command job with labels of its own may run on any machine of yours that has them, with no `runs-on`. The labels of `defaults` don't let it leave this machine: it may need something they don't name.
 - `--on here` doesn't lift them.
 - Towerline doesn't check that a machine has what its label says: a label is your word.
+
+An older Towerline refuses a file that has `labels`, and then runs none of its jobs. Add them once every machine that reads the file has 0.32.0, with GitHub's: the repository's variable `TOWERLINE_VERSION`, else the latest release.
 
 ### Outside pull requests
 

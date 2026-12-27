@@ -170,6 +170,25 @@ describe("ls", () => {
     expect(after({ weight: 0 })).toBe("a (waiting)");
   });
 
+  it("lists a waiting job where it may run: not here, when this machine doesn't have its labels", () => {
+    const here = { ...info, targets: [{ name: "local", slots: 2, labels: ["db"] }, { name: "machine" }] };
+    const waits = { ...(jobs[1] as Job), targets: ["local", "machine"], labels: ["chrome"], weight: 0 };
+    const run = { project: "web", jobs: [{ name: "x", targets: [], after: [{ name: "a", jobs: [waits.id] }] }] };
+    const view = lsView(here, [waits], { coming: [run] }, lsAt);
+    expect(view.targets.find((t) => t.name === "machine")?.queued).toMatchObject([{ id: waits.id, position: 1 }]);
+    const text = lsText(view, lsAt);
+    expect(text).toContain("1st in line for another of your machines");
+    expect(text).toContain("after a (1st in line for another of your machines)");
+    expect(text).not.toContain("takes no slot");
+    // One that has them is listed here, as is any while the agent doesn't say what this machine has.
+    for (const of of [{ ...here, targets: [{ name: "local", labels: ["chrome"] }] }, info]) {
+      expect(lsView(of, [waits], {}, lsAt).targets[0]).toMatchObject({ name: "local", queued: [{ id: waits.id }] });
+    }
+    // The machines it waits for, while none of them is there.
+    const away = lsView(here, [waits], { away: { [waits.id]: ["mini", "nas"] } }, lsAt);
+    expect(lsText(away, lsAt)).toContain(", 1st in line, for mini or nas, which are away\n");
+  });
+
   it("names the machine that runs a job of `machine`, there and in its status", () => {
     const there = { ...running, target: "machine", targets: ["local", "machine"], remote: { id: "phone" } };
     const view = lsView(info, [there], {}, lsAt);

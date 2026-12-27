@@ -43,7 +43,7 @@ Common conventions:
 <Accordions>
 <Accordion title="ls --json">
 
-What runs and waits, by target. A waiting job is listed under the first target it lists. Each cloud target turned on is there too, idle or not (since 0.26.0; not an idle one that can't run jobs now).
+What runs and waits, by target. A waiting job is listed under the first target it lists, or the next one when that is `local` and this machine doesn't have its labels (since 0.32.0). Each cloud target turned on is there too, idle or not (since 0.26.0; not an idle one that can't run jobs now).
 
 | Field | Type | What it is |
 | ----- | ---- | ---------- |
@@ -302,7 +302,7 @@ One job, under `job`.
 | `job.exitCode` | number or `null` | Its exit code, once it ended. |
 | `job.cpuP95`, `cpuAvg`, `peakRss`, `waitLoad` | number or `null` | What its run measured. |
 | `job.log` | string or `null` | Its log's path or URL. |
-| `router` | string | The router that has the job, when it was pushed there from this machine; absent otherwise. What the router doesn't tell is left empty then: `command`, `locks` and `locksOn` are empty, and `waitsFor`, `startsAt` and what its run measured are `null`. `log` is `null` when the router keeps it (`towerline logs` shows it). Since 0.30.0. |
+| `router` | string | The router that has the job, when it was pushed there from this machine; absent otherwise. What the router doesn't tell is left empty then: `command`, `locks`, `locksOn`, `labels` and `away` are empty, and `waitsFor`, `startsAt` and what its run measured are `null`. `log` is `null` when the router keeps it (`towerline logs` shows it). Since 0.30.0. |
 
 ```json title="docs/samples/status.json"
 {
@@ -384,7 +384,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
 | `commit` | string | The commit's full id. |
 | `result` | string | `passed`, `failed`, or `unknown` when it can't be said how they ended. |
 | `why` | string or `null` | Why it is `unknown`; `null` when it isn't. |
-| `jobs[]` | array | The last job of each name, with the fields of `status --json`. When `result` is `unknown`, some may still wait or run: `waitsFor`, `usualMs`, `endsAt` and `startsAt` are always `null` here, and `status --json` has them. |
+| `jobs[]` | array | The last job of each name, with the fields of `status --json`. When `result` is `unknown`, some may still wait or run: `waitsFor`, `usualMs`, `endsAt` and `startsAt` are always `null` here, `away` is always empty, and `status --json` has them. |
 | `jobs[].allowed` | boolean | `true` for a job that failed and whose failure its run allows (`continue-on-error`): it doesn't count. `false` for any other, also one with `continue-on-error` that passed or hasn't ended. |
 | `neverRan[]` | array | The jobs that should have run and never did, each a `project` and a `name`. |
 | `router` | string or `null` | The router that has the jobs, when they were [pushed there from this machine](/docs/targets/machine#push-from-another-machine); `null` when this one has them. |
@@ -915,7 +915,7 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
 | `jobs[].runsOn` | string[] | What a one-command job may run on (`runs-on`), when it says. Since 0.20.0. |
 | `jobs[].container` | string | The image of the container it runs in on your machine, when its settings ask for one. Since 0.25.0. |
 | `jobs[].outside` | boolean | Whether GitHub's machines run it for a pull request from a fork or a bot: its settings' `outside`, else whether `github` is one of its targets; and nothing keeps it from it there, nor any job it needs. Never for a `run:` job. Since 0.30.0. |
-| `jobs[].runsHere` | boolean | It has no blockers, `local` or `here` is among its targets, this machine has its `labels`, and its `runsOn` is this machine's (Linux, for a job in a container), if it has one. |
+| `jobs[].runsHere` | boolean | It has no blockers, `local` or `here` is among its targets, this machine has its `labels` (as far as its agent or `config.json` says), and its `runsOn` is this machine's (Linux, for a job in a container), if it has one. |
 | `sets`, `watch`, `maxJobs` | object | The settings' sets, watched branches (a branch or pattern, with its set or `false`) and `max_jobs`. |
 | `problems` | string[] | What is wrong in the settings or workflows (the command exits 1 when there are any). |
 

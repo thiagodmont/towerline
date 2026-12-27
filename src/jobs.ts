@@ -20,7 +20,7 @@ import {
   type Value,
   valueOf,
 } from "./expressions.ts";
-import { labelsNamed, lacking, noneHas } from "./labels.ts";
+import { type HasLabels, labelsNamed, lacking, noneHas } from "./labels.ts";
 import { readRouter } from "./link.ts";
 import { type Again, type Job, lockList, locksAt, MAX_LOCKS, systemsOf, weightAway } from "./model.ts";
 import { folder, paths } from "./paths.ts";
@@ -241,12 +241,27 @@ function hereHas(labels: readonly string[], known: readonly KnownTarget[] | unde
   return lacking(labels, known?.find((k) => k.name === LOCAL)?.labels ?? labels).length === 0;
 }
 
-/** Whether one of the user's other machines has all of these labels, as far as the agent says. */
-function otherHas(labels: readonly string[], known: readonly KnownTarget[] | undefined): boolean {
+/** Whether one of the user's other machines has all of these labels, and `runs` the job, as far as the agent says. */
+function otherHas(
+  labels: readonly string[],
+  known: readonly KnownTarget[] | undefined,
+  runs: (system: string) => boolean = () => true,
+): boolean {
   if (known === undefined) return true;
   const others = known.find((k) => k.name === MACHINE);
   if (others === undefined) return false;
-  return others.machines === undefined || others.machines.some((its) => lacking(labels, its.labels).length === 0);
+  const has = (its: HasLabels) => runs(its.system) && lacking(labels, its.labels).length === 0;
+  return others.machines === undefined || others.machines.some(has);
+}
+
+/**
+ * The places of a job that takes no turn on this machine, which doesn't have its labels (`Planned.away`): the others, when
+ * one of them may take it. Were this one still among them, it could start beside a job of its run in the working tree,
+ * once this machine is given those labels.
+ */
+function placesAway(places: string[], labels: readonly string[], known: readonly KnownTarget[] | undefined): string[] {
+  const others = places.filter((name) => name !== LOCAL);
+  return others.some((name) => name !== MACHINE || otherHas(labels, known)) ? others : places;
 }
 
 /** The agent's targets as a job with these labels finds them: of the user's other machines, those that have them, if any. */
@@ -785,6 +800,8 @@ interface Planned {
   job?: WorkflowJob;
   /** Whether it takes its turn with the run's others that may run here (`runList`). */
   inTurn: boolean;
+  /** Whether it runs elsewhere, as this machine doesn't have its labels: it takes no turn. */
+  away?: true;
 }
 
 /** How a job of a run ended: its result and outputs, for those that need it, and the code a run of it exits with. */
@@ -1094,12 +1111,14 @@ export async function runList(
         return context;
       },
     };
-    // One that this machine doesn't have the labels for doesn't run here: it takes no turn with those that do.
-    if (!sys.env.TOWERLINE_JOB) {
-      for (const job of planned.values()) {
-        const labels = labelsNeeded(jobRouting(job.settings.routing, job.key), sys);
-        if (!hereHas(labels, shared.known)) job.inTurn = false;
-      }
+    // One that this machine doesn't have the labels for takes no turn with those that run here. With changes in the
+    // working tree it runs nowhere, as no other machine takes it either: the queue says so.
+    const inTree = background === undefined && !sys.env.TOWERLINE_JOB;
+    const unlabelled = [...planned.values()].filter(
+      ({ key, settings }) => inTree && !hereHas(labelsNeeded(jobRouting(settings.routing, key), sys), shared.known),
+    );
+    if (unlabelled.length > 0 && !(await hasChanges(at))) {
+      for (const job of unlabelled) Object.assign(job, { inTurn: false, away: true });
     }
     // The agent knows of the run before it queues its first job: between two of them it isn't over.
     // It is given a moment for it, git's included, and no more.
@@ -1238,7 +1257,12 @@ async function queueJob(
 }
 
 /** A one-command job (`run:` in towerline.yml): its command, through the queue, with its env and `TOWERLINE=1`. */
-async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, stopped: Stopped): Promise<JobEnded> {
+async function runCommandJob(
+  { key, settings, away }: Planned,
+  run: Run,
+  turn: Turn,
+  stopped: Stopped,
+): Promise<JobEnded> {
   const routing = jobRouting(settings.routing, key);
   const asked = targetsOf(run.options, routing);
   const container = containerOf(run.options, routing, run.sys);
@@ -1255,8 +1279,10 @@ async function runCommandJob({ key, settings }: Planned, run: Run, turn: Turn, s
     return { result: "failure", outputs: {}, code: RUN_EXIT.failed };
   }
   const pushed = could.includes(MACHINE) && (await commitPushed(run));
-  const here = hereHas(labelsNeeded(routing, run.sys), run.known);
-  const places = placesSent(could, asked, pushed, run.options, run.background !== undefined, here);
+  const labels = labelsNeeded(routing, run.sys);
+  const here = hereHas(labels, run.known);
+  const sent = placesSent(could, asked, pushed, run.options, run.background !== undefined, here);
+  const places = away && pushed ? placesAway(sent, labels, run.known) : sent;
   const file = join(run.temp, encodeURIComponent(key));
   const { code, as } = await queueJob(
     key,
@@ -1435,10 +1461,11 @@ async function runWorkflowJob(
     }
     const known = knownTo(container, run.known);
     const systemsOf = (name: string) => known?.find((k) => k.name === name)?.systems;
-    // Of the user's others, those that have its labels, when one does: this machine runs its own only if it has them.
+    // Of the user's others, those that have its labels, when one it may go to does: then this machine's own entries are
+    // left out unless this one has them.
     const having = knownTo(container, knownWith(labels, run.known))?.find((k) => k.name === MACHINE)?.systems;
     const theirs = all.filter((entry) => runsOnSystems(runsOnFor(entry), having));
-    const labelled = hasLabels || !otherHas(labels, run.known);
+    const labelled = hasLabels || !wanted.includes(MACHINE) || !otherHas(labels, run.known);
     const runsHere = runsJobsHere(run.known ?? []) && able.barred[LOCAL] === undefined && labelled;
     const own = runsHere || theirs.length === 0 ? here : theirs;
     // One asked for by name is never left out: with no target that runs it, it fails, saying so.
@@ -1470,7 +1497,7 @@ async function runWorkflowJob(
         t === LOCAL ? here.includes(entry) && suited(entry) : runsOnSystems(runsOnFor(entry), systemsOf(t)),
       );
       const sent = placesSent(could, asked, context.pushed, options, run.background !== undefined, hasLabels);
-      return { entry, targets: sent };
+      return { entry, targets: planned.away && context.pushed ? placesAway(sent, labels, run.known) : sent };
     });
     const given = field(job.token, "strategy");
     strategy = {
@@ -1892,16 +1919,19 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
 }
 
 /** Of the places of a listed job, those that have its labels: a cloud needs none. Or why it has none. */
-function labelledPlaces(
-  { key, labels }: Pick<ProjectJob, "key" | "labels">,
+export function labelledPlaces(
+  { key, labels, run, runsOn, container }: Pick<ProjectJob, "key" | "labels" | "run" | "runsOn" | "container">,
   places: string[],
   known: readonly KnownTarget[],
 ): string[] | string {
+  // A command's system is its settings' to say; a workflow's job may have an entry for each.
+  const named = run === undefined || container !== undefined ? new Set() : systemsNamed(runsOn ?? []);
+  const runs = (system: string) => named.size === 0 || named.has(system);
   const able = places.filter((name) =>
-    name === LOCAL ? hereHas(labels, known) : name !== MACHINE || otherHas(labels, known),
+    name === LOCAL ? hereHas(labels, known) : name !== MACHINE || otherHas(labels, known, runs),
   );
   if (labels.length === 0 || able.length > 0) return able;
-  const others = known.find((k) => k.name === MACHINE)?.machines ?? [];
+  const others = (known.find((k) => k.name === MACHINE)?.machines ?? []).filter((its) => runs(its.system));
   const has = known.find((k) => k.name === LOCAL)?.labels ?? [];
   return `${key}: ${noneHas(labels, [has, ...others.map((its) => its.labels)])}`;
 }

@@ -167,6 +167,15 @@ describe("a job whose labels this machine may not have", () => {
     expect(second.job()).toMatchObject({ state: "running", target: "local" });
   });
 
+  it("still holds up those behind it here while it runs, though this machine has its label no more", async () => {
+    const { q, submit, labels } = queue(["gpu"]);
+    const runs = submit({ labels: ["gpu"] });
+    await q.idle();
+    labels.has = [];
+    const next = submit();
+    expect(next.events[0]).toMatchObject({ event: "queued", ahead: [{ id: runs.id, state: "running" }] });
+  });
+
   it("waits, once no machine has them any more, until one does", async () => {
     const { q, submit, labels } = queue(["gpu"]);
     const holder = submit();

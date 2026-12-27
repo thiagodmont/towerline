@@ -422,7 +422,14 @@ export function lsText(view: LsView, now: number): string {
     const more = elsewhere === 0 ? "" : `, ${elsewhere} job${elsewhere === 1 ? "" : "s"} on your other machines`;
     lines.push(`${t.name}${slots}${more}`);
     for (const full of t.full ?? []) lines.push(`  ${printable(fullText(full, now))}`);
-    const rows = [...t.running, ...(theirs?.running ?? []), ...t.queued, ...(theirs?.queued ?? [])];
+    /** The jobs of a target, each with that one: a waiting job's first may be one that can't run it. */
+    const at = (jobs: readonly LsJob[] = [], name: string) => jobs.map((j) => ({ ...j, at: name }));
+    const rows = [
+      ...at(t.running, t.name),
+      ...at(theirs?.running, MACHINE),
+      ...at(t.queued, t.name),
+      ...at(theirs?.queued, MACHINE),
+    ];
     const toCome = [...t.toCome, ...(theirs?.toCome ?? [])];
     // An idle cloud's room says it.
     if (rows.length + toCome.length === 0 && t.room === null) lines.push("  nothing runs or waits");
@@ -432,11 +439,9 @@ export function lsText(view: LsView, now: number): string {
       const line =
         (j.machine === null ? "" : ` on ${printable(j.machine)}`) +
         estimateText(j, now) +
-        (takesNoSlot(j, j.target ?? j.targets[0]) ? ", takes no slot" : "") +
+        (takesNoSlot(j, j.at) ? ", takes no slot" : "") +
         (j.position === null ? "" : `, ${ordinal(j.position)} in line`) +
-        (j.state === "queued" && theirs?.queued.includes(j) === true && j.away.length === 0
-          ? " for another of your machines"
-          : "") +
+        (j.state === "queued" && j.at === MACHINE && j.away.length === 0 ? " for another of your machines" : "") +
         (j.waitsFor === null ? "" : `, ${waitText(j.waitsFor)}`) +
         (j.away.length === 0 ? "" : `, for ${awayText(j.away)}`);
       const what = madeFor(j);
@@ -497,11 +502,13 @@ function pushedLines({ router, why, waiting, jobs, toCome }: LsPushed, now: numb
 
 /** A job that one to come waits for, and how it is: "ci/changes (running)", "ci/changes (3rd in line here)". */
 function afterText({ name, jobs }: LsToCome["after"][number], view: LsView): string {
-  const its = view.targets.flatMap((t) => [...t.running, ...t.queued].filter((job) => jobs.includes(job.id)));
+  const its = view.targets.flatMap((t) =>
+    [...t.running, ...t.queued].flatMap((job) => (jobs.includes(job.id) ? [{ ...job, on: t.name }] : [])),
+  );
   // Of a matrix's entries, the furthest: those that run, then the first in line.
   const first = its.find((job) => job.state === "running") ?? its[0];
   if (first === undefined) return printable(name);
-  const on = first.targets[0] ?? LOCAL;
+  const { on } = first;
   const how =
     first.state === "running"
       ? "running"

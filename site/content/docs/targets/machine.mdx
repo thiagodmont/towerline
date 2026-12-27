@@ -107,12 +107,12 @@ towerline: checks/check: runs here, on Linux arm64
 
 ### Which jobs go there
 
-Nothing changes in your projects when you add a machine. A job goes there when its targets have `local`, this machine has no room, and:
+Nothing changes in your projects when you add a machine. A job goes there when its targets have `local`, this machine has no room (or not [its labels](/docs/reference/towerline-yml#what-a-machine-must-have), since 0.32.0), and:
 
 - **it is a workflow job** whose `runs-on` names the other machine's system (`ubuntu-latest` for a Linux one, `macos-latest` for a Mac), or no system;
-- **or it is a one-command job that says `runs-on`** ([how](/docs/reference/towerline-yml#your-own-machines)). One that doesn't may need this machine's sign-ins or files, and stays here, unless its `labels` say what it needs.
+- **or it is a one-command job that says `runs-on` or `labels`** ([how](/docs/reference/towerline-yml#your-own-machines)). One that says neither may need this machine's sign-ins or files, and stays here.
 
-Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
+Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here, or fails when this machine doesn't have its labels. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
 
 - **To keep a job on this machine**: `targets: [here]`.
 - **When it needs what only some of them have**, such as Chrome or a sign-in: give the job [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have), and say which machines have them with `towerline machines label` (since 0.32.0).

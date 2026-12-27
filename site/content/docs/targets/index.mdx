@@ -17,7 +17,7 @@ A target is a place a job can run. This page explains how a project lists a job'
 
 Two more names are for a job that can't run on just any of yours: `here` is this machine only, and `machine` the others only ([which is which](/docs/reference/towerline-yml#your-own-machines)).
 
-This machine runs commands and workflow jobs, of your working tree as it is. Everywhere else a job runs a commit that is pushed, from a clean working tree. Your other machines run workflow jobs, and the one-command jobs (`run:` in `towerline.yml`) that say `runs-on`. The cloud targets run workflow jobs only. `towerline run -- …` always runs here.
+This machine runs commands and workflow jobs, of your working tree as it is. Everywhere else a job runs a commit that is pushed, from a clean working tree. Your other machines run workflow jobs, and the one-command jobs (`run:` in `towerline.yml`) that say `runs-on` or `labels`. The cloud targets run workflow jobs only. `towerline run -- …` always runs here.
 
 `local` was this machine only before 0.20.0.
 

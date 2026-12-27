@@ -755,9 +755,10 @@ export async function runHere(
       return RUN_EXIT.failed;
     }
     const without = lacking(options.labels, has);
-    if (parent !== "unknown" && without.length > 0) {
+    if (without.length > 0) {
+      const slot = parent === "unknown" ? "" : ` (${title(parent)})`;
       io.err(
-        `towerline run: it runs in its job's slot (${title(parent)}), on this machine, which doesn't have ${labelsNamed(without)}\n`,
+        `towerline run: it runs in its job's slot${slot}, on this machine, which doesn't have ${labelsNamed(without)}\n`,
       );
       return RUN_EXIT.failed;
     }

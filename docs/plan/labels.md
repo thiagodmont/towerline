@@ -67,6 +67,8 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
   at all. `towerline jobs` says it too.
 - **The one that has them is away** (asleep, offline): the job waits for it, as one for Linux does for the only Linux machine
   (decided 2026-12-26), and a cloud among its targets takes it meanwhile. `towerline ls` says what it waits for.
+- **From a run in the working tree**, whose jobs take turns there, a job that this machine doesn't have the labels for takes
+  none, and goes to its other targets alone: given the label while it waits, this machine never starts it beside another.
 - **As a machine loses a label**, what runs there goes on. A waiting job that no machine can take now waits until one can
   or it is canceled, and the command says which those are, as for a limit.
 - **In the slot of the job that started its run**, a job runs where that one does, so only that machine's labels count.
@@ -90,4 +92,5 @@ Each is a pull request, and there is no release before the third: a label that n
 1. This part of the plan.
 2. A machine's labels: the command, the list, and what a runner hears.
 3. A job's labels, with all that is said above of where it goes, and Towerline's docs.
-4. The dashboard's Machines page, once its user said yes to a mockup.
+4. The dashboard, once its user said yes to a mockup: the labels on its Machines page, and what a job that waits for a machine
+   with them waits for, which it words by the job's first target until then.
