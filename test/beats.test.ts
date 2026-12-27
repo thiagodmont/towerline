@@ -112,15 +112,18 @@ describe("what a standby would need", () => {
     const left: string[] = [];
     const watched = listed(
       [
-        { project: "here", root: "/here", repo: undefined, watch: {} },
-        { project: "web", root: "/web", repo: REPO, watch: {} },
+        { project: "here", root: "/here", repo: undefined, watch: { main: "all" } },
+        { project: "far", root: "/far", repo: "https://git.example/a/b.git", watch: { main: "all" } },
+        { project: "not", root: "/not", repo: "https://github.com/acme/not.git", watch: { main: false } },
+        { project: "old", root: "/old", repo: "http://github.com/acme/old.git", watch: { main: "all" } },
+        { project: "web", root: "/web", repo: REPO, watch: { main: "all" } },
       ],
-      { before: [{ project: "shut", root: "/shut", repo: OTHER, watch: {} }], never: ["slow"] },
+      { before: [{ project: "shut", root: "/shut", repo: OTHER, watch: { "*": "all" } }], never: ["slow"] },
     );
     const its = standsForOf(about({ watched, left: (what) => void left.push(what) }));
     expect([its.repositories.map(({ project }) => project), left]).toEqual([
       ["web", "shut"],
-      ["`slow`: its settings can't be read now", expect.stringContaining("`here`")],
+      ["`slow`: its settings can't be read now", expect.stringContaining("`old`")],
     ]);
     expect(standsForOf(about({ watched })).repositories).toHaveLength(2);
     expect(() => standsForOf(about({ machines: [machine({ slots: null })] }))).toThrow("`slots`");

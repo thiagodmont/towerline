@@ -336,10 +336,31 @@ describe("what a container starts from", () => {
     await its.time.pass(61 * MINUTE);
     const { started } = host;
     expect([await away(), host.started, router.last?.standby]).toEqual([["router"], started, undefined]);
+    // What they lack may be given while the router is away, and one is there within the hour. It isn't asked more often.
+    router.sleeps();
+    const commit = its.push();
+    await its.time.pass(10 * MINUTE);
+    const { length } = host.tried;
+    host.keys = { lacks: { [API]: "it doesn't have it" } };
+    await its.time.pass(61 * MINUTE);
+    expect([its.outside.started.get(commit), told.at(-1)]).toEqual([["standby"], [REPO]]);
+    expect(host.tried.length - length).toBeLessThan(4);
+    router.wakes();
+    await its.time.pass(20 * MINUTE);
+    // Nor is one told of less than it could be: they are tried again right before.
+    router.sleeps();
+    host.keys = { lacks: {} };
+    await its.time.pass(5 * MINUTE);
+    expect(told.at(-1)).toEqual([REPO, API]);
+    router.wakes();
+    await its.time.pass(20 * MINUTE);
+    told.length = 0;
+    host.keys = { lacks: { [REPO]: "it is expired", [API]: "it is expired" } };
+    await its.time.pass(25 * 60 * MINUTE);
     // Of another sending nothing is known yet: it may have other keys.
     host.sent = "s2";
     its.putAway();
-    expect([await away(), told]).toEqual([["standby"], [[REPO], [REPO, API]]]);
+    expect([await away(), told]).toEqual([["standby"], [[REPO, API]]]);
   });
 
   it("is tried again in an hour when its keys couldn't be, with what was known of them until then", async () => {

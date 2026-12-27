@@ -97,7 +97,8 @@ towerline router remove cloudflare
   one. It says when the token ends with every answer (`github-authentication-token-expiration`).
 - **It goes on with the repositories that the token is enough for**, and says which it leaves out: a fine-grained token is for one
   owner's, and with several owners there would be no standby at all. The starter tells the standby of no others
-  (docs/plan/standby.md › What the two say). When it is good for none, or the one that is kept is, `add` makes nothing.
+  (docs/plan/standby.md › What the two say). When a new one is good for none, `add` makes nothing.
+  One that is kept can't be tried from here: what it lacks is said, and tried anew there as it is sent.
 - **`cloudflare.json` says what there is** (the account, the Worker, the version, and what Cloudflare calls its containers), from
   before any of it is made until all of it is gone. So `add` or `remove` goes on from wherever one before it was cut short. The
   version is this one's only once the Worker was sent.

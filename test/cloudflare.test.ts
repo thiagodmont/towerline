@@ -362,7 +362,10 @@ describe("the GitHub token of a standby at Cloudflare", () => {
     const repo = "https://github.com/acme/web.git";
     answer = mayPost;
     const its = { ...env, GH_TOKEN: "gh" };
-    expect(await hostOf(its).tries([repo, "https://git.example/a.git"])).toEqual({ lacks: {}, ends: ENDS });
+    const far = "https://git.example/a.git";
+    expect(await hostOf(its).tries([repo, far])).toEqual({
+      ...{ lacks: { [far]: "it is for GitHub's repositories alone" }, ends: ENDS },
+    });
     expect(asked.map((line) => line.replace("https://api.github.com/", ""))).toEqual([
       "GET rate_limit Bearer gh",
       "GET repos/acme/web Bearer gh",

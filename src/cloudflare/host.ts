@@ -1,4 +1,4 @@
-import { githubRepo, httpApi, type Tried, tryToken } from "../githubtoken.ts";
+import { httpApi, type Tried, tryToken } from "../githubtoken.ts";
 import type { Host } from "../starter.ts";
 
 /*
@@ -232,8 +232,7 @@ export class CloudflareHost implements Host {
 
   /** GitHub's token alone: a provider's key is tried by the first job that needs it. */
   tries(repositories: readonly string[]): Promise<Tried> {
-    const its = repositories.filter((repo) => githubRepo(repo) !== undefined);
-    return tryToken(httpApi(this.#env.GH_TOKEN ?? ""), its, this.#env.STARTS !== undefined);
+    return tryToken(httpApi(this.#env.GH_TOKEN ?? ""), repositories, this.#env.STARTS !== undefined);
   }
 
   async start(version: string): Promise<void> {

@@ -104,7 +104,8 @@ own in it. The router is the one who asks, always:
 - **The keys are tried with it** (`Host.tries`, TOW-112), for the same reason: a token ends, is revoked, or doesn't have a
   repository that is watched since. Each hour while it isn't enough or GitHub didn't say, and at once when the router's
   repositories are others. The answer says for which it isn't enough, why, and when it ends (the router's `missing`). A standby
-  isn't told of those, and none starts when it is enough for none.
+  isn't told of those: they are tried again right before it starts. None starts when that leaves none, until an hourly try says
+  otherwise, the router there or not.
 
 ### What it runs
 

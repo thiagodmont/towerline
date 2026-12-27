@@ -337,28 +337,33 @@ describe("towerline router add cloudflare", () => {
 
   it("takes another token for what the one that is there isn't enough for, and says what that one lacks", async () => {
     const why = "the standby's GitHub token isn't enough: it is expired";
-    view = { ...view, hears: [], missing: [{ project: "web", why, repo: REPO }] };
+    const api = { project: "api", repo: "git@github.com:acme/api.git" };
+    view = { ...view, hears: [api], missing: [{ project: "web", why, repo: REPO }] };
     const first = await add();
     expect([first.code, first.err]).toEqual([
       EXIT.ok,
-      expect.stringContaining("It hears the pushes of acme/web\nIt needs"),
+      expect.stringContaining("It hears the pushes of acme/api, acme/web\nIt needs"),
     ]);
     // It says itself what it lacks, once it has tried it there.
     expect(first.err).toEndWith(`It doesn't hear those of web: ${why}\n`);
     // One that is kept is known to lack it before.
     delete env.CI_GITHUB_KEY;
-    view.hears = [{ project: "api", repo: "git@github.com:acme/api.git" }];
     const { code, err } = await add();
     expect([code, err.split(why).length]).toEqual([EXIT.ok, 2]);
     expect(err).toContain(`It hears the pushes of acme/api\n  not those of web: ${why}`);
-    // Good for none, it would stay so.
+    // Good for none, it is sent all the same: it may be enough by now, or for what is sent. It is tried there.
     view.hears = [];
     const { files } = theWorker();
-    expect(await add()).toMatchObject({
-      code: EXIT.error,
-      err: expect.stringContaining(`the standby needs another GitHub token (\`CI_GITHUB_KEY\`): web: ${why}`),
-    });
-    expect(theWorker().files).toEqual(files);
+    const last = await add();
+    expect(theWorker().files).not.toEqual(files);
+    expect(last.code).toBe(EXIT.error);
+    expect(last.err).toContain(
+      `It hears no push with the GitHub token that it has, as that was tried last\n  not those`,
+    );
+    expect(last.err).toEndWith(
+      "It hears no push, so it takes over nothing: it needs another GitHub token (`CI_GITHUB_KEY`), or this one with more rights\n",
+    );
+    expect(last.err).not.toContain("It is ready");
   });
 
   it("asks for a token for the owner of the most repositories, and says whose it isn't for", async () => {

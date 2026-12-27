@@ -8,7 +8,7 @@ import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./s
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
 import { type GivenBack, Refused } from "./takeback.ts";
-import { headsKept, type Listed, WATCH_MS } from "./watch.ts";
+import { headsKept, type Listed, WATCH_MS, type Watched } from "./watch.ts";
 
 /*
  * A router's side of having a standby (docs/plan/standby.md › What the two say): it says that it is there, with all that a
@@ -101,7 +101,7 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
   const repositories: StandsFor["repositories"] = [];
   for (const project of watched.never) left(`\`${project}\`: its settings can't be read now`);
   for (const { project, root, repo, watch } of [...watched.now, ...watched.before]) {
-    if (repositories.some((its) => its.repo === repo)) continue;
+    if (repositories.some((its) => its.repo === repo) || whyDeaf({ repo, watch }) !== undefined) continue;
     const heard = parseHeard({ project, repo, watch, heads: headsKept(seen, { root, repo }) });
     if (typeof heard === "string") left(heard);
     else repositories.push(heard);
@@ -117,6 +117,14 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
   };
 }
 
+const WATCHES_NONE = "its `towerline.yml` watches no branch (`watch:`)";
+
+/** Why no standby could hear a project's pushes, as far as its settings and its code host say. */
+function whyDeaf({ repo, watch }: Pick<Watched, "repo" | "watch">): string | undefined {
+  if (Object.values(watch).every((set) => set === false)) return WATCHES_NONE;
+  return repo === undefined || hostOf(repo) === undefined ? "Towerline doesn't know its code host" : undefined;
+}
+
 /**
  * The projects whose pushes a standby hears, each repository once, and those that it doesn't, and why: as `standsForOf` tells it.
  * One with another folder that is heard is heard. `lacks`: why its GitHub token isn't enough for a repository, by the address.
@@ -126,18 +134,16 @@ export function heardOf(
   lacks: Readonly<Record<string, string>> = {},
 ): Pick<RouterView, "hears" | "missing"> {
   const hears: RouterView["hears"] = [];
-  const watchesNone = "its `towerline.yml` watches no branch (`watch:`)";
   const missing: RouterView["missing"] = [
-    ...none.map((project) => ({ project, why: watchesNone })),
+    ...none.map((project) => ({ project, why: WATCHES_NONE })),
     ...never.map((project) => ({ project, why: "its settings can't be read now (the agent's log says why)" })),
   ];
   for (const { project, repo, watch } of [...now, ...before]) {
-    if (Object.values(watch).every((set) => set === false)) missing.push({ project, why: watchesNone });
-    else if (repo === undefined || hostOf(repo) === undefined)
-      missing.push({ project, why: "Towerline doesn't know its code host" });
+    const why = whyDeaf({ repo, watch });
+    if (why !== undefined) missing.push({ project, why });
     else if (typeof parseHeard({ project, repo, watch, heads: {} }) === "string")
       missing.push({ project, why: "its `origin` isn't an https or ssh address" });
-    else if (!hears.some((its) => its.repo === repo)) hears.push({ project, repo });
+    else if (!hears.some((its) => its.repo === repo)) hears.push({ project, repo: repo as string });
   }
   const left = missing.filter(({ project }) => !hears.some((its) => its.project === project));
   const short = hears.flatMap(({ project, repo }) => {

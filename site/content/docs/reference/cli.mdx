@@ -464,7 +464,7 @@ its GitHub token ends in 6 d: make another, and `towerline router add cloudflare
 ```
 
 - **It ends, or was revoked.** A fine-grained token always has an end, unless you choose none: 366 days with the link that `add` gives, 30 with GitHub's own form. Make another, and run `towerline router add cloudflare` with it, typed or in `CI_GITHUB_KEY`. The other keys stay as they are.
-- **You watch another repository.** Give the token that one too, on GitHub: under **Settings** > **Developer settings** > **Personal access tokens** > **Fine-grained tokens**, edit it and add the repository. The token itself stays the same, and the standby sees it within an hour.
+- **You watch another repository.** Give the token that one too, on GitHub: under **Settings** > **Developer settings** > **Personal access tokens** > **Fine-grained tokens**, edit it and add the repository. The token itself stays the same. The standby sees the change within an hour, or as it takes over.
 - **Your repositories have several owners** (you and an organization, or two). A fine-grained token is for the repositories of one owner. `add` gives the link for the owner of the most of them, and the pushes of the others wait for this machine. An organization may have to approve the token first.
 
 ## agent

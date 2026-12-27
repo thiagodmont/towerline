@@ -162,17 +162,19 @@ interface Kept {
   names: number;
   /** The addresses of the router's repositories. */
   repositories: string[];
-  /**
-   * For which version a container was prepared last, by which sending, when, how often in a row that failed, and why the last
-   * time; and what its keys were good for as they were tried last: with these repositories, when `tried`.
-   */
-  prepared?: NonNullable<Answer["prepared"]> & {
-    repositories: string[];
-    at: number;
-    failed: number;
-    tried: boolean;
-  };
+  prepared?: Prepared;
 }
+
+/**
+ * For which version a container was prepared last, by which sending, when, how often in a row that failed, and why the last
+ * time; and what its keys were good for as they were tried last: with these repositories, when `tried`.
+ */
+type Prepared = NonNullable<Answer["prepared"]> & {
+  repositories: string[];
+  at: number;
+  failed: number;
+  tried: boolean;
+};
 
 /** A copy as it is kept: its heads are apart, as the router needs them first. */
 export type KeptCopy = Omit<Copy, "heads">;
@@ -300,7 +302,9 @@ export class Starter {
     const standing = kept?.standing;
     if (kept === undefined) return;
     try {
-      if (standing === undefined) await (kept.leftover ? this.#takeAway() : this.#prepare(kept));
+      if (standing === undefined && kept.leftover) await this.#takeAway();
+      else if (standing === undefined)
+        await (this.#host.now() - kept.heard >= SILENT_MS ? this.#tryAgain(kept) : this.#prepare(kept));
       else if (!standing.up) await this.#start(kept, standing);
       else await this.#look(kept, standing);
       await this.#host.wake(this.#host.now());
@@ -320,7 +324,14 @@ export class Starter {
       if (kept.leftover) return kept;
       if (!away && !isPrepared(kept, this.#host.sent, now)) return kept;
       if (!away) await this.#host.wake(kept.heard + SILENT_MS);
-      if (!away || !kept.stand || heard(kept, this.#host.sent).length === 0) return undefined;
+      if (!away || !kept.stand || kept.repositories.length === 0) return undefined;
+      // One that hears nothing is no use, until its keys are enough for something: that is seen to with no router too.
+      if (heard(kept, this.#host.sent).length === 0) {
+        const next = (kept.prepared as Prepared).at + MOST_PREPARE_AGAIN_MS;
+        if (now >= next) return kept;
+        await this.#host.wake(next);
+        return undefined;
+      }
       // What the last one gave back, and the router never asked for, is gone on with.
       const last = kept.parcels.at(-1);
       const again = last?.given === false ? last : undefined;
@@ -379,6 +390,16 @@ export class Starter {
     });
   }
 
+  /** Tries the keys again that weren't enough for each repository, and says which they are enough for now. */
+  async #tryAgain({ repositories }: Kept): Promise<string[]> {
+    const tried = await this.#host.tries(repositories).catch(() => undefined);
+    return this.#change((kept) => {
+      const its = { at: this.#host.now(), tried: tried !== undefined };
+      Object.assign(kept.prepared as Prepared, its, tried === undefined ? {} : { keys: tried });
+      return heard(kept, this.#host.sent);
+    });
+  }
+
   /** Has a new container go on from what is kept. With its router there, that one goes on from it instead. */
   async #start(kept: Kept, { copy }: Standing): Promise<void> {
     const host = this.#host;
@@ -393,7 +414,8 @@ export class Starter {
     if (isBack) return;
     const standsFor = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
     const theirs = await this.#heads(kept);
-    const its = heard(kept, host.sent);
+    const known = heard(kept, host.sent);
+    const its = known.length < kept.repositories.length ? await this.#tryAgain(kept) : known;
     const repositories = standsFor.repositories
       .filter(({ repo }) => its.includes(repo))
       .map((one) => ({ ...one, heads: { ...one.heads, ...theirs[one.repo] } }));

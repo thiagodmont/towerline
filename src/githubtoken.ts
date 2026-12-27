@@ -103,7 +103,9 @@ export async function tryToken(api: GitHubApi, repos: readonly string[], starts:
   const { status, ends } = await asks([200, 401], "GET", "rate_limit");
   const whyNot = async (repo: string): Promise<string | undefined> => {
     if (status === 401) return REFUSED;
-    const its = `repos/${githubRepo(repo)}`;
+    const slug = githubRepo(repo);
+    if (slug === undefined) return "it is for GitHub's repositories alone";
+    const its = `repos/${slug}`;
     const found = await asks([200, 403, 404], "GET", its);
     // What its user may do, also when the token doesn't have a repository that anyone can read.
     const { permissions } = found.status === 200 ? JSON.parse(found.body) : {};
