@@ -2,7 +2,10 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.32.0
+
+Pushes run on your clouds while your computer is asleep, a job says which of your machines can run it, and a cloud's jobs go on
+when the agent restarts.
 
 - **Pushes run while your computer is asleep.** `towerline router add cloudflare` sets up a standby in your own Cloudflare account:
   a second agent that takes your watched branches over once this machine is away for 2 minutes, runs their jobs on your clouds,
