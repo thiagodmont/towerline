@@ -624,10 +624,10 @@ export function startAgent({
      * merged pull request), or a deploy that a newer one took the place of.
      */
     const bringBack = async ({ id, repo = "", commit, branch = "" }: OpenRun, set?: string) => {
-      const its = await watcher?.of(repo);
+      const its = await watcher?.watching(repo, branch);
       if (its === undefined) throw new Error("its repository isn't watched here, or its folder can't be read now");
+      if (its === "none") throw new NoMore("its branch isn't watched here");
       const { root } = its;
-      if (!watchedBy(its.watch, branch)?.set) throw new NoMore("its branch isn't watched here");
       const git = gitWith(env);
       const head = await headOf(root, branch, git);
       if (head === undefined) throw new NoMore("its branch is gone");

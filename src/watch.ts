@@ -127,9 +127,15 @@ export class Watcher {
     this.#onKept = options.onKept ?? (() => {});
   }
 
-  /** A repository whose branches are watched, by its address, when its folder can be read now. */
-  async of(repo: string): Promise<Watched | undefined> {
-    return (await this.list()).now.find((its) => its.repo === repo);
+  /**
+   * The folder of a repository, by its address, whose settings watch this branch: "none" when no folder's do, and nothing when
+   * that can't be known now, as one can't be read.
+   */
+  async watching(repo: string, branch: string): Promise<Watched | "none" | undefined> {
+    const { now, before, never } = await this.list();
+    const its = now.filter((one) => one.repo === repo);
+    const all = never.length === 0 && !before.some((one) => one.repo === repo);
+    return its.find(({ watch }) => watchedBy(watch, branch)?.set) ?? (all && its.length > 0 ? "none" : undefined);
   }
 
   /** The watched repositories, read once for all who ask meanwhile: a folder that is being read opens for no other. */
@@ -448,7 +454,7 @@ export function headsKept(
   return Object.fromEntries([...under(root), ...(repo === undefined ? [] : under(dealtWith(repo)))]);
 }
 
-/** Has what another dealt with be these folders' own, for the branches that each watches. Whether there was any. */
+/** Has what another dealt with be these folders' own, for the branches that each knows. Whether there was any. */
 function own(seen: Record<string, string>, all: readonly Watched[]): boolean {
   let some = false;
   for (const { repo } of all) {
@@ -457,10 +463,12 @@ function own(seen: Record<string, string>, all: readonly Watched[]): boolean {
     for (const key of Object.keys(seen)) {
       if (!key.startsWith(at)) continue;
       const branch = key.slice(at.length);
-      // With a pattern, those that aren't on the remote are forgotten by the next look (`#begin`).
-      for (const { root, watch } of all.filter((its) => its.repo === repo))
-        if (Object.hasOwn(watch, branch) || Object.keys(watch).some(isPattern))
-          seen[`${root}\n${branch}`] = seen[key] as string;
+      for (const { root, watch } of all.filter((its) => its.repo === repo)) {
+        const own = `${root}\n${branch}`;
+        // One that it watches or had a head of. With a pattern, the next look forgets those that aren't on the remote (`#begin`).
+        if (seen[own] !== undefined || Object.hasOwn(watch, branch) || Object.keys(watch).some(isPattern))
+          seen[own] = seen[key] as string;
+      }
       delete seen[key];
       some = true;
     }

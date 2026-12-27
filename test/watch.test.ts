@@ -254,14 +254,17 @@ describe("the heads that another Towerline dealt with", () => {
     await w.pass();
     const web = { project: "web", root, repo: origin, watch: { main: "pre-push" } };
     expect(await w.list()).toEqual({ now: [web], before: [], never: ["odd"], none: [] });
-    expect([(await w.of(origin))?.root, await w.of("none")]).toEqual([root, undefined]);
+    // Which folder watches a branch isn't known while one can't be read: that one may.
+    const folders = () =>
+      Promise.all([w.watching(origin, "main"), w.watching(origin, "x"), w.watching("none", "main")]);
+    expect(await folders()).toEqual([web, undefined, undefined]);
     // Its settings are being written as the heads come.
     writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
     const head = await push(elsewhere, { "a.txt": "a" });
     await w.adopt({ [origin]: { main: head } });
     await w.pass();
     expect(await w.list()).toEqual({ now: [], before: [web], never: ["odd"], none: [] });
-    expect(await w.of(origin)).toBeUndefined();
+    expect(await folders()).toEqual([undefined, undefined, undefined]);
     expect(headsKept(readSeen(paths(home).watched), web)).toEqual({ main: head });
     // An agent that starts now knows it not at all.
     const { never, ...others } = await watching().list();
@@ -290,7 +293,12 @@ describe("the heads that another Towerline dealt with", () => {
       return { code: 0, out: "j1\n", err: "" };
     });
     await w.pass();
+    expect([(await w.watching(origin, "main")) === "none", await w.watching(origin, "x")]).toEqual([false, "none"]);
+    // The other watches one that this one doesn't.
+    writeFileSync(join(other, SETTINGS_FILE), SETTINGS.replace("main:", "x:"));
+    expect(await w.watching(origin, "x")).toMatchObject({ root: other });
     writeFileSync(join(other, SETTINGS_FILE), "watch: main\n");
+    expect(await w.watching(origin, "x")).toBeUndefined();
     const head = await push(elsewhere, { "a.txt": "a" });
     await w.adopt({ [origin]: { main: head } });
     await w.pass();
