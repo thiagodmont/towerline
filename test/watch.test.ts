@@ -267,9 +267,11 @@ describe("the heads that another Towerline dealt with", () => {
     writeFileSync(join(root, SETTINGS_FILE), SETTINGS);
     await w.pass();
     expect([starts, readSeen(paths(home).watched)]).toEqual([[], { [`${root}\nmain`]: head }]);
-    // One that watches none any more isn't one that can't be read.
+    // One that watches none any more isn't one that can't be read, and isn't what it was before that when it is.
     writeFileSync(join(root, SETTINGS_FILE), SETTINGS.slice(0, SETTINGS.indexOf("watch:")));
     expect(await w.list()).toEqual({ now: [], before: [], never: ["odd"] });
+    writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
+    expect((await w.list()).before).toEqual([]);
   });
 });
 

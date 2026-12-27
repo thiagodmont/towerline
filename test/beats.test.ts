@@ -13,6 +13,7 @@ import { until } from "./until.ts";
 
 const KEY = "k".repeat(43);
 const REPO = "https://github.com/acme/web.git";
+const OTHER = "https://github.com/acme/shut.git";
 const HEAD = "a".repeat(40);
 
 let dir: string;
@@ -99,14 +100,14 @@ describe("what a standby would need", () => {
         { project: "here", root: "/here", repo: undefined, watch: {} },
         { project: "web", root: "/web", repo: REPO, watch: {} },
       ],
-      { never: ["slow"] },
+      { before: [{ project: "shut", root: "/shut", repo: OTHER, watch: {} }], never: ["slow"] },
     );
     const its = standsForOf(about({ watched, left: (what) => void left.push(what) }));
     expect([its.repositories.map(({ project }) => project), left]).toEqual([
-      ["web"],
+      ["web", "shut"],
       ["`slow`: its settings can't be read now", expect.stringContaining("`here`")],
     ]);
-    expect(standsForOf(about({ watched })).repositories).toHaveLength(1);
+    expect(standsForOf(about({ watched })).repositories).toHaveLength(2);
     expect(() => standsForOf(about({ machines: [machine({ slots: null })] }))).toThrow("`slots`");
     expect(() => standsForOf(about({ machines: [] }))).toThrow();
   });

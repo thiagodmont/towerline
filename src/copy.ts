@@ -175,8 +175,8 @@ export interface TakeBackOptions {
 
 /**
  * How a run that a standby began is gone on with here: as the set of a watched branch, made anew from its name. The copy
- * was kept on another's machine, and its words would be a command on this one. From which folder is seen as it is, by its
- * repository's address (`Watcher.rootOf`): that one may not open now.
+ * was kept on another's machine, and its words would be a command on this one. No folder is said: it is found by the
+ * repository's address as the run is gone on with, and may not open now.
  */
 function howHere({ how, repo, commit, branch }: OpenRun, back: number): RunHow | undefined {
   const set = how.args[how.args.indexOf("--set") + 1] ?? "";
