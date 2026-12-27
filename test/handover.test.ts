@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { RouterView } from "../src/beats.ts";
 import { gitWith } from "../src/checkout.ts";
 import { AgentClient } from "../src/client.ts";
 import { Coming } from "../src/coming.ts";
@@ -272,6 +273,21 @@ watch: { "*": all }
     await until("the starter to know its head", async () => (await host.read("router"))?.includes(head));
     // Which repositories its standby may give jobs back of is kept, too.
     expect([...readTold(place.laptop().told)]).toEqual([[REPO, "web"]]);
+  });
+
+  it("say to the router what its standby's token isn't enough for, before the computer is away", async () => {
+    place.push();
+    host.keys = { lacks: { [REPO]: "it is expired" }, ends: 5 };
+    writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
+    const { p } = place.router(undefined, { starterTimes: { now, pace: PACE } });
+    const says = async () => (await new AgentClient(p.socket).request("GET", "/v1/router")).json();
+    let said: Partial<RouterView> = {};
+    await until("it to be said", async () => {
+      said = (await says()) as RouterView;
+      return said.missing?.length === 1;
+    });
+    const why = "the standby's GitHub token isn't enough: it is expired";
+    expect([said.hears, said.missing, said.standby?.tokenEnds]).toEqual([[], [{ project: "web", why, repo: REPO }], 5]);
   });
 
   it("changes nothing when the computer wakes for a moment", async () => {

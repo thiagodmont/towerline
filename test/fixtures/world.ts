@@ -1,3 +1,4 @@
+import type { Tried } from "../../src/githubtoken.ts";
 import { Holding } from "../../src/holding.ts";
 import type { Look, Looked } from "../../src/look.ts";
 import type { StandsFor } from "../../src/standby.ts";
@@ -239,6 +240,16 @@ class WorldHost implements Host {
     this.prepared.push(version);
   }
 
+  /** What its keys are good for, and for which repositories that was asked each time. */
+  keys: Tried = { lacks: {} };
+  readonly tried: string[][] = [];
+
+  async tries(repositories: readonly string[]): Promise<Tried> {
+    this.tried.push([...repositories]);
+    this.#world.fails("tries");
+    return this.keys;
+  }
+
   async start(version: string): Promise<void> {
     if (this.container !== undefined) throw new Error("two containers");
     const mine = ++this.#starts;
@@ -282,6 +293,8 @@ class Router {
   readonly holding = new Holding();
   stand = true;
   version = "1.0.0";
+  /** Other repositories of its, where nothing happens. */
+  readonly also: string[] = [];
   took: string | undefined;
   last: Answer | undefined;
   /** When the last beat that the starter heard was said. */
@@ -318,7 +331,9 @@ class Router {
       this.holding.asks(asked);
       const { round } = this.holding;
       const took = this.took;
-      const standsFor = { repositories: [{ project: "web", repo: REPO, watch: {}, heads: { ...this.heads } }] };
+      const also = this.also.map((repo) => ({ project: "also", repo, watch: {}, heads: {} }));
+      const web = { project: "web", repo: REPO, watch: {}, heads: { ...this.heads } };
+      const standsFor = { repositories: [web, ...also] };
       const beat = {
         ...{ schema: 1, version: this.version, standsFor, stand: this.stand },
         ...(round === undefined ? {} : { holds: round }),

@@ -3,13 +3,12 @@ import {
   type CodeHost,
   type CommitStatus,
   GitHub,
-  githubRepo,
   hostOf,
   PullRequests,
   parsePullRequest,
   repoUrl,
 } from "../src/codehost.ts";
-import type { Answer, GitHubApi } from "../src/githubapi.ts";
+import { type Answer, type GitHubApi, githubRepo } from "../src/githubtoken.ts";
 
 describe("a repository's URL", () => {
   it("is kept without credentials, in whichever form git has it", () => {

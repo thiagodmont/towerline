@@ -67,7 +67,10 @@ export class Account {
           return readFileSync(file, "utf8");
         };
         const config = JSON.parse(read("wrangler.json"));
-        const main = [config.main, "src/cloudflare/host.ts", "src/starter.ts", "src/starterapi.ts"];
+        const main = [
+          config.main,
+          ...["cloudflare/host", "githubtoken", "starter", "starterapi"].map((name) => `src/${name}.ts`),
+        ];
         const files = Object.fromEntries(["wrangler.json", ...main].map((path) => [path, read(path)]));
         const secrets = { ...this.workers.get(config.name)?.secrets, ...JSON.parse(read("secrets.json")) };
         this.workers.set(config.name, { secrets, files });

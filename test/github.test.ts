@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Event } from "../src/api.ts";
 import { cloudTargets } from "../src/cli.ts";
 import { GITHUB_SYSTEMS, GitHubTarget, readable } from "../src/github.ts";
-import type { Answer, GitHubApi } from "../src/githubapi.ts";
+import type { Answer, GitHubApi } from "../src/githubtoken.ts";
 import { type Job, type JobRequest, StartRefused, type Status, type Target } from "../src/model.ts";
 import { Queue } from "../src/queue.ts";
 import { Store } from "../src/store.ts";

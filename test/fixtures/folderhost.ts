@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Tried } from "../../src/githubtoken.ts";
 import { type Host, Starter } from "../../src/starter.ts";
 import { starterApi } from "../../src/starterapi.ts";
 
@@ -92,6 +93,13 @@ export class FolderHost implements Host {
 
   /** What it makes takes no time. */
   async prepare(): Promise<void> {}
+
+  /** What its keys are good for. */
+  keys: Tried = { lacks: {} };
+
+  async tries(): Promise<Tried> {
+    return this.keys;
+  }
 
   async start(version: string): Promise<void> {
     this.container = await this.#o.make(version);

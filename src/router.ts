@@ -91,7 +91,7 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
     const left = "one was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
     return `pushes: this machine's\nstandby: ${made === undefined ? "none is set up" : left}\n`;
   }
-  const { address, heard, wrong, stands } = standby;
+  const { address, heard, wrong, stands, tokenEnds } = standby;
   const lines = [
     `pushes: ${
       takes
@@ -109,13 +109,23 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
     ...(hears.length === 0
       ? []
       : [`hears: the pushes of ${hears.map(({ project }) => printable(project)).join(", ")}`]),
-    ...missing.map(({ project, why }) => `doesn't hear: those of ${printable(project)}: ${why}`),
+    ...missing.map(({ project, why }) => `doesn't hear: those of ${printable(project)}: ${printable(why)}`),
+    ...(tokenEnds === null ? [] : [tokenText(tokenEnds - now)]),
   ];
   if (made !== undefined && made.version !== VERSION)
     lines.push(
       `its starter is Towerline ${printable(made.version)}'s: \`towerline router add cloudflare\` sends this one's`,
     );
   return `${lines.join("\n")}\n`;
+}
+
+/** How long before its GitHub token ends it is said what to do. */
+const SOON_MS = 14 * 24 * 3600_000;
+
+function tokenText(left: number): string {
+  const when = left <= 0 ? "has ended" : `ends in ${ago(left)}`;
+  const next = left < SOON_MS ? ": make another, and `towerline router add cloudflare` takes it" : "";
+  return `its GitHub token ${when}${next}`;
 }
 
 function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now: number): string {

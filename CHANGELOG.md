@@ -7,8 +7,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Pushes run while your computer is asleep.** `towerline router add cloudflare` sets up a standby in your own Cloudflare account:
   a second agent that takes your watched branches over once this machine is away for 2 minutes, runs their jobs on your clouds,
   posts their statuses, and gives all of it back when the machine returns. It needs Cloudflare's $5 plan and costs about $4 a month
-  more at 12 hours a day away. `towerline router` says how it is, `pause` and `resume` stop it for a while, and `router remove
-  cloudflare` deletes all of it. [What each does](https://towerline.dev/docs/reference/cli#router).
+  more at 12 hours a day away. `towerline router` says how it is, and when its GitHub token ends or isn't enough, `pause` and
+  `resume` stop it for a while, and `router remove cloudflare` deletes all of it. [What each does](https://towerline.dev/docs/reference/cli#router).
 - **A job on a cloud goes on when the agent restarts**, after a crash too. The next agent follows it to its end and posts its
   status, and the jobs that need it run then. Before, the agent stopped it there, and it was `lost`.
 - **A computer that restarts in the middle of a push's jobs finishes them.** What hadn't started yet runs once the agent is back,

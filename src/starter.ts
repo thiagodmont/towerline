@@ -1,4 +1,5 @@
 import type { Copy } from "./copy.ts";
+import type { Tried } from "./githubtoken.ts";
 import type { Look, Looked } from "./look.ts";
 import type { StandsFor } from "./standby.ts";
 
@@ -33,7 +34,10 @@ const MOST_FAILED = 3;
 const AGAIN_MS = 1_000;
 const MOST_AGAIN_MS = 5 * 60_000;
 
-/** How often it is seen to that a container can start in a moment (`Host.prepare`), and what each failure waits for. */
+/**
+ * How often it is seen to that a container can start in a moment (`Host.prepare`), and what each failure waits for: at most as
+ * long as keys that aren't enough wait to be tried again.
+ */
 const PREPARE_MS = 24 * 3600_000;
 const PREPARE_AGAIN_MS = 60_000;
 const MOST_PREPARE_AGAIN_MS = 60 * 60_000;
@@ -64,6 +68,11 @@ export interface Host {
    * Asked while there is no container, and may use one. Throws when none could start, saying why.
    */
   prepare(version: string): Promise<void>;
+  /**
+   * Which of these repositories, by their addresses, a standby's keys there aren't enough for, and until when they are good.
+   * Throws when that can't be known now.
+   */
+  tries(repositories: readonly string[]): Promise<Tried>;
   /** Starts an empty container with this version of Towerline, also when it wasn't prepared: that takes longer. */
   start(version: string): Promise<void>;
   /** Runs `towerline` with these arguments in it, `input` on its stdin: what it wrote. Throws when it fails, saying why. */
@@ -101,8 +110,11 @@ export interface Answer {
   parcel?: { id: string; logs: string[] };
   /** The standby there is: since when, and why it doesn't work, when it doesn't. */
   standby?: { since: number; why?: string };
-  /** The version that a standby was prepared for last, by which sending, and why none could start then, when none could. */
-  prepared?: { version: string; sent: string; why?: string };
+  /**
+   * The version that a standby was prepared for last, by which sending, why none could start then, when none could, and what its
+   * keys are good for, once that was known.
+   */
+  prepared?: { version: string; sent: string; why?: string; keys?: Tried };
 }
 
 /** What a standby did, as it was kept last. */
@@ -148,8 +160,13 @@ interface Kept {
   leftover: boolean;
   /** How many names were given. */
   names: number;
-  /** For which version a container was prepared last, by which sending, when, how often in a row that failed, and why the last time. */
-  prepared?: { version: string; sent: string; at: number; failed: number; why?: string };
+  /** The addresses of the router's repositories. */
+  repositories: string[];
+  /**
+   * For which version a container was prepared last, by which sending, when, how often in a row that failed, and why the last
+   * time; and what its keys were good for, for which repositories.
+   */
+  prepared?: NonNullable<Answer["prepared"]> & { repositories: string[]; at: number; failed: number };
 }
 
 /** A copy as it is kept: its heads are apart, as the router needs them first. */
@@ -205,10 +222,11 @@ export class Starter {
       const before = await this.#kept();
       const kept: Kept = before ?? {
         ...{ heard: now, since: now, round: 0, parcels: [], leftover: false, names: 0 },
-        ...{ version: beat.version, stand: beat.stand },
+        ...{ version: beat.version, stand: beat.stand, repositories: [] },
       };
       if (now - kept.heard >= SILENT_MS) kept.since = now;
-      Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand });
+      const repositories = beat.standsFor.repositories.map(({ repo }) => String(repo));
+      Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand, repositories });
       const said = JSON.stringify(beat.standsFor);
       if ((await this.#host.read(ROUTER)) !== said) await this.#host.write(ROUTER, said);
       const { standing } = kept;
@@ -245,6 +263,7 @@ export class Starter {
               prepared: {
                 ...{ version: prepared.version, sent: prepared.sent },
                 ...(prepared.why === undefined ? {} : { why: prepared.why }),
+                ...(prepared.keys === undefined ? {} : { keys: prepared.keys }),
               },
             }),
       };
@@ -276,7 +295,7 @@ export class Starter {
     const standing = kept?.standing;
     if (kept === undefined) return;
     try {
-      if (standing === undefined) await (kept.leftover ? this.#takeAway() : this.#prepare(kept.version));
+      if (standing === undefined) await (kept.leftover ? this.#takeAway() : this.#prepare(kept));
       else if (!standing.up) await this.#start(kept, standing);
       else await this.#look(kept, standing);
       await this.#host.wake(this.#host.now());
@@ -328,21 +347,28 @@ export class Starter {
     });
   }
 
-  /** What one starts from is made while the router is there: a standby that is needed can't wait for it. */
-  async #prepare(version: string): Promise<void> {
+  /**
+   * What one starts from is made while the router is there, and its keys are tried: a standby that is needed can't wait for
+   * either, and nobody would know before.
+   */
+  async #prepare({ version, repositories }: Kept): Promise<void> {
     let why: string | undefined;
     try {
       await this.#host.prepare(version);
     } catch (error) {
       why = (error as Error).message;
     }
+    // Nothing when that can't be known now.
+    const tried = await this.#host.tries(repositories).catch(() => undefined);
     await this.#change((kept) => {
       const { sent } = this.#host;
-      const isSame = kept.prepared?.version === version && kept.prepared.sent === sent;
-      const before = isSame ? (kept.prepared?.failed as number) : 0;
+      const last = kept.prepared?.sent === sent ? kept.prepared : undefined;
+      const before = last?.version === version ? last.failed : 0;
+      const keys = tried ?? last?.keys;
       kept.prepared = {
-        ...{ version, sent, at: this.#host.now(), failed: why === undefined ? 0 : before + 1 },
+        ...{ version, repositories, sent, at: this.#host.now(), failed: why === undefined ? 0 : before + 1 },
         ...(why === undefined ? {} : { why }),
+        ...(keys === undefined ? {} : { keys }),
       };
     });
   }
@@ -472,15 +498,18 @@ export class Starter {
 }
 
 /**
- * Whether there is nothing to prepare now: no standby is wanted, or the last look at it was for this version, by this sending of
- * the starter, not long ago.
+ * Whether there is nothing to prepare now: no standby is wanted, or the last look at it was for this version and these
+ * repositories, by this sending of the starter, not long ago.
  */
-function isPrepared({ stand, version, prepared }: Kept, sent: string, now: number): boolean {
+function isPrepared({ stand, version, repositories, prepared }: Kept, sent: string, now: number): boolean {
   if (!stand) return true;
   if (prepared?.version !== version || prepared.sent !== sent) return false;
-  const { at, failed } = prepared;
-  const wait = failed === 0 ? PREPARE_MS : Math.min(PREPARE_AGAIN_MS * 2 ** (failed - 1), MOST_PREPARE_AGAIN_MS);
-  return now - at < wait;
+  if (JSON.stringify(prepared.repositories) !== JSON.stringify(repositories)) return false;
+  const { at, failed, keys } = prepared;
+  // What a key may do is changed elsewhere, and nothing says so here.
+  const isWell = keys !== undefined && Object.keys(keys.lacks).length === 0;
+  const often = isWell ? PREPARE_MS : MOST_PREPARE_AGAIN_MS;
+  return now - at < (failed === 0 ? often : Math.min(PREPARE_AGAIN_MS * 2 ** (failed - 1), MOST_PREPARE_AGAIN_MS));
 }
 
 /** The texts that are needed. */

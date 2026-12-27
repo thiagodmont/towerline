@@ -2,7 +2,8 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ghApi, githubApi, httpApi, parseAnswer } from "../src/githubapi.ts";
+import { ghApi, githubApi, parseAnswer } from "../src/githubapi.ts";
+import { httpApi } from "../src/githubtoken.ts";
 
 describe("GitHub's API", () => {
   it("is asked through `gh api`, its answer read whole, whatever its status", async () => {
