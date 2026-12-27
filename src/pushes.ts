@@ -79,7 +79,10 @@ export async function makeClone(clone: string, repo: string, git: Git): Promise<
     const said = await git(["init", "-q"], clone);
     if (said.code !== 0) throw new Error(`\`git init\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
   }
-  await git(["config", "remote.origin.url", repo], clone);
+  // Only when it isn't: it is asked for at each look, and two that write the settings at once fail.
+  if ((await git(["config", "--get", "remote.origin.url"], clone)).out === repo) return;
+  const said = await git(["config", "remote.origin.url", repo], clone);
+  if (said.code !== 0) throw new Error(`\`git config\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
 }
 
 /** How long a push's commit is waited for on its remote, and how often it is looked for. */
@@ -225,8 +228,9 @@ export class Pushes {
   /** Has a commit in the clone of its repository, made again when it is gone, for a run from there that is gone on with. */
   async bring(repo: string, commit: string): Promise<void> {
     const clone = cloneOf(this.#o.folder, repo);
-    if (!(await this.#alone(clone, () => this.#fetched(clone, { repo, commit }))))
-      throw new Error(`${commit.slice(0, 12)} isn't on ${repo} any more`);
+    // Its remote is asked only when the commit isn't there: it may not answer just as the agent starts.
+    const has = async () => (await this.#has(clone, commit)) || (await this.#fetched(clone, { repo, commit }));
+    if (!(await this.#alone(clone, has))) throw new Error(`${commit.slice(0, 12)} isn't on ${repo} any more`);
   }
 
   async #alone<T>(clone: string, work: () => Promise<T>): Promise<T> {
@@ -250,11 +254,14 @@ export class Pushes {
       if (said.code !== 0) throw new Error(`\`git ${args[0]}\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
     };
     await makeClone(clone, repo, this.#o.git);
-    const has = async () => (await this.#o.git(["cat-file", "-e", `${commit}^{commit}`], clone)).code === 0;
     const fetch = ["fetch", "-q", "--no-write-fetch-head", "--prune", "origin"];
     await git([...fetch, "+refs/heads/*:refs/remotes/origin/*"], signal);
     // A commit on no branch any more (another push came right after) is asked for by its id: a remote may refuse.
-    if (!(await has())) await this.#o.git([...fetch, commit], clone, signal);
-    return has();
+    if (!(await this.#has(clone, commit))) await this.#o.git([...fetch, commit], clone, signal);
+    return this.#has(clone, commit);
+  }
+
+  async #has(clone: string, commit: string): Promise<boolean> {
+    return (await this.#o.git(["cat-file", "-e", `${commit}^{commit}`], clone)).code === 0;
   }
 }

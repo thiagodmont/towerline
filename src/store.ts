@@ -793,8 +793,9 @@ export class Store {
    */
   moveTo({ log, root }: { log: (id: string) => string; root: (repo: string) => string }): void {
     this.#db.transaction(() => {
-      const logs = this.#db.query("select id from jobs where log is not null").all() as { id: string }[];
-      for (const { id } of logs) this.#db.query("update jobs set log = $log where id = $id").run({ id, log: log(id) });
+      // Asked of every job: one with no log yet has it by its id once it runs.
+      for (const { id } of this.#db.query("select id from jobs").all() as { id: string }[])
+        this.#db.query("update jobs set log = $log where id = $id and log is not null").run({ id, log: log(id) });
       for (const { id, repo, how } of this.openRuns()) {
         if (repo === undefined) continue;
         this.#db

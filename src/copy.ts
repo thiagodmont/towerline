@@ -1,7 +1,7 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSecret } from "./certificate.ts";
-import { logOf, ownKept } from "./logs.ts";
+import { endOfLog, logOf } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
 import { inodeOf, type Paths } from "./paths.ts";
 import { cloneOf } from "./pushes.ts";
@@ -86,20 +86,8 @@ export function copyOf(store: Store, p: Paths, repositories: readonly { repo: st
 const LOG_MOST = 1024 ** 2;
 
 /** The end of a job's log, gzipped, in base64; nothing when it has none. */
-export function logEnd(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  const { size } = statSync(path);
-  const bytes = Buffer.alloc(Math.min(size, LOG_MOST));
-  const file = openSync(path, "r");
-  try {
-    const read = readSync(file, bytes, 0, bytes.length, size - bytes.length);
-    return Buffer.from(Bun.gzipSync(bytes.subarray(0, read))).toString("base64");
-  } finally {
-    closeSync(file);
-  }
-}
-
-const opened = (packed: string): Uint8Array => Bun.gunzipSync(Buffer.from(packed, "base64"));
+export const logEnd = (path: string): string | undefined =>
+  existsSync(path) ? Buffer.from(Bun.gzipSync(endOfLog(path, LOG_MOST))).toString("base64") : undefined;
 
 /** The heads of each repository's clone in this folder, as the watcher keeps them. */
 export function putHeads(p: Paths, heads: Copy["heads"]): void {
@@ -109,26 +97,39 @@ export function putHeads(p: Paths, heads: Copy["heads"]): void {
   writeSeen(p.watched, Object.fromEntries(seen));
 }
 
+/** A job's id, as Towerline makes them: its log is a file of that name. */
+const JOB_ID = /^[a-z0-9]{1,64}$/;
+
 /**
- * Puts a copy, and the logs there are of its jobs (by their ids), in a folder with no queue: what goes on from there is
- * the one agent of those jobs, so it is no copy any more. Its heads go with those its router says (`putHeads`). Throws
- * when it can't be read, or is of a newer Towerline.
+ * Puts a copy in a folder with no queue: what goes on from there is the one agent of those jobs, so it is no copy any
+ * more. The logs of the jobs that ended stay with whoever keeps them, and its heads go with those its router says
+ * (`putHeads`). Throws when it can't be read, or is of a newer Towerline.
  */
-export function putBack(p: Paths, { state, asked }: Copy, logs: Readonly<Record<string, string>>): void {
-  writeFileSync(p.state, opened(state), { mode: 0o600, flag: "wx" });
+export function putBack(p: Paths, { state, asked }: Copy): void {
+  writeFileSync(p.state, Bun.gunzipSync(Buffer.from(state, "base64")), { mode: 0o600, flag: "wx" });
+  try {
+    moveIn(p);
+    new Made(p.celesto).put(asked);
+  } catch (error) {
+    // The folder has no queue still: it can be filled again.
+    for (const file of [p.state, `${p.state}-wal`, `${p.state}-shm`]) rmSync(file, { force: true });
+    throw error;
+  }
+}
+
+/** Has the state that was put in this folder be its own: its paths, and that it goes on from here. */
+function moveIn(p: Paths): void {
   const store = new Store(p.state);
   try {
-    store.moveTo({ log: (id) => logOf(p.logs, id), root: (repo) => cloneOf(p.pushed, repo) });
-    ownKept(p.logs);
-    for (const [id, log] of Object.entries(logs)) {
-      // By the jobs there are: a file is only ever made of an id that the state has.
-      if (store.get(id) !== undefined) writeFileSync(logOf(p.logs, id), opened(log), { mode: 0o600 });
-    }
+    const log = (id: string) => {
+      if (!JOB_ID.test(id)) throw new Error("the copy has a job whose id isn't one of Towerline's");
+      return logOf(p.logs, id);
+    };
+    store.moveTo({ log, root: (repo) => cloneOf(p.pushed, repo) });
     const inode = inodeOf(p.state);
     keepWhere(store, inode, p.mark, () => {});
     if (isCopy(store.keptIn(), inode, p.mark)) throw new Error(`couldn't keep that \`${p.state}\` goes on from here`);
   } finally {
     store.close();
   }
-  new Made(p.celesto).put(asked);
 }

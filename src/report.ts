@@ -161,6 +161,11 @@ export class Reporter {
     this.#posting.set(job.id, posting);
   }
 
+  /** Whether a status is being posted now, but for those that wait to be tried again. */
+  get busy(): boolean {
+    return this.#posting.size > this.#waiting.size;
+  }
+
   /** Posts what wasn't, for the jobs that asked: those that changed while no agent was there to post it. */
   sweep(): void {
     for (const job of this.#store.list()) {

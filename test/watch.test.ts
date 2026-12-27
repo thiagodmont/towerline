@@ -358,6 +358,43 @@ describe("the watched branches", () => {
     expect(said).toHaveLength(1);
   });
 
+  it("runs a new head only while it takes them, asked right before each", async () => {
+    known();
+    let takes = true;
+    let asked = 0;
+    const started: string[] = [];
+    const w = new Watcher({
+      dir: home,
+      self: ["towerline"],
+      ranCommit: () => false,
+      // Told to take no more, as a pass goes on.
+      elsewhere: async () => {
+        if (++asked === 1) takes = false;
+        return false;
+      },
+      takes: () => takes,
+      say: () => {},
+      start: async (command) => {
+        started.push(command.join(" "));
+        return { code: 0, out: "", err: "" };
+      },
+    });
+    await w.pass();
+    const head = await push(elsewhere, { "e.txt": "e" });
+    const pass = w.pass();
+    expect(w.passing).toBe(true);
+    await pass;
+    await w.pass();
+    expect([started, w.passing, Object.values(readSeen(paths(home).watched)).includes(head)]).toEqual([
+      [],
+      false,
+      false,
+    ]);
+    takes = true;
+    await w.pass();
+    expect(started).toEqual([expect.stringContaining(head)]);
+  });
+
   it("starts the run in the repository, and reads the heads seen as JSON, none when it can't", async () => {
     known();
     const w = new Watcher({

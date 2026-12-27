@@ -44,7 +44,9 @@ export interface WatcherOptions {
   /** The repositories to look at, instead of those of this machine's projects: a standby has none. */
   watched?: () => Promise<Watched[]>;
   /** Whether another Towerline has a new head already: it is kept, not run. What is thrown is said, and tried again. */
-  elsewhere?: (head: string, repo: string | undefined) => Promise<boolean>;
+  elsewhere?: (head: string, repo: string) => Promise<boolean>;
+  /** Whether it runs new heads now: asked before each, as a pass takes a while. Always, without it. */
+  takes?: () => boolean;
   /** Told that a head was kept. */
   onKept?: () => void;
 }
@@ -79,7 +81,8 @@ export class Watcher {
   readonly #command: (command: readonly string[], cwd: string) => Promise<Ran>;
   readonly #folders: Folders;
   readonly #watched: () => Promise<Watched[]>;
-  readonly #elsewhere: (head: string, repo: string | undefined) => Promise<boolean>;
+  readonly #elsewhere: (head: string, repo: string) => Promise<boolean>;
+  readonly #takes: () => boolean;
   readonly #onKept: () => void;
   #passing = false;
   /** The settings errors said already, by repository: each is said once, not on every look. */
@@ -96,7 +99,13 @@ export class Watcher {
     this.#folders = new Folders({ ...options.folders, say: options.say });
     this.#watched = options.watched ?? (() => this.#here());
     this.#elsewhere = options.elsewhere ?? (async () => false);
+    this.#takes = options.takes ?? (() => true);
     this.#onKept = options.onKept ?? (() => {});
+  }
+
+  /** Whether a pass goes on: it may be starting a run. */
+  get passing(): boolean {
+    return this.#passing;
   }
 
   /** One look at every watched branch; nothing when the last look hasn't ended. What fails is said, not thrown. */
@@ -179,6 +188,7 @@ export class Watcher {
     // set may do more.
     const others = [...heads.keys()].filter((b) => !Object.hasOwn(watch, b) && watchedBy(watch, b)?.set);
     for (const branch of [...named, ...others]) {
+      if (!this.#takes()) return;
       const key = `${root}\n${branch}`;
       const head = heads.get(branch);
       if (head === undefined || seen[key] === head) continue;
@@ -203,7 +213,7 @@ export class Watcher {
         keep();
         continue;
       }
-      if (await this.#elsewhere(head, repo)) {
+      if (repo !== undefined && (await this.#elsewhere(head, repo))) {
         keep();
         this.#say(`${at}: not run: another Towerline has its jobs already`);
         continue;
@@ -226,6 +236,8 @@ export class Watcher {
         this.#say(`${at}: not run: ${typeof own === "string" ? own : "its settings don't watch it"}`);
         continue;
       }
+      // The last moment: it is another's from here, if not taken now.
+      if (!this.#takes()) return;
       const ran = await this.#command(
         [
           ...this.#self,

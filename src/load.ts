@@ -5,7 +5,7 @@ import { AgentClient } from "./client.ts";
 import { type Copy, putBack, putHeads } from "./copy.ts";
 import type { Asked } from "./made.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
-import { byBranch, isHead, isObject, parseStandsFor, type StandsFor } from "./standby.ts";
+import { headsOf, isObject, parseStandsFor, type StandsFor } from "./standby.ts";
 import type { System } from "./system.ts";
 
 /*
@@ -18,18 +18,13 @@ import type { System } from "./system.ts";
 export interface Load {
   standsFor: StandsFor;
   copy?: Copy;
-  /** The logs of its jobs, by their ids (`Looked.logs`). */
-  logs: Record<string, string>;
 }
-
-const isTexts = (value: unknown): value is Record<string, string> =>
-  isObject(value) && Object.values(value).every((text) => typeof text === "string");
 
 /** A copy as a look gave it, checked, or what is wrong with it. */
 export function parseCopy(value: unknown): Copy | string {
   if (!isObject(value) || typeof value.state !== "string") return "a copy has the queue's `state`";
   const { state, heads, asked } = value;
-  if (!isObject(heads) || !Object.values(heads).every((its) => byBranch(its, isHead) !== undefined))
+  if (!isObject(heads) || !Object.values(heads).every((its) => headsOf(its) !== undefined))
     return "a copy's `heads` says each repository's branches";
   const isAsked = (one: unknown): one is Asked => isObject(one) && typeof one.key === "string";
   if (!Array.isArray(asked) || !asked.every(isAsked)) return "a copy's `asked` is a list of computers";
@@ -40,11 +35,9 @@ export function parseLoad(value: unknown): Load | string {
   if (!isObject(value)) return "it isn't a JSON object";
   const standsFor = parseStandsFor(value.standsFor);
   if (typeof standsFor === "string") return `\`standsFor\`: ${standsFor}`;
-  const { logs = {} } = value;
-  if (!isTexts(logs)) return "`logs` says each job's log";
-  if (value.copy === undefined) return { standsFor, logs };
+  if (value.copy === undefined) return { standsFor };
   const copy = parseCopy(value.copy);
-  return typeof copy === "string" ? copy : { standsFor, copy, logs };
+  return typeof copy === "string" ? copy : { standsFor, copy };
 }
 
 /** Git reads and writes over https there, signed in as `gh` is: it has no key for ssh, whatever a project's address says. */
@@ -57,17 +50,15 @@ const GITCONFIG = `[credential "https://github.com"]
 `;
 
 /** Fills a folder that has no queue yet, for a standby's agent to start in. Throws when it can't. */
-export function load(p: Paths, { standsFor, copy, logs }: Load): void {
+export function load(p: Paths, { standsFor, copy }: Load): void {
   ownFolder(p);
   if (existsSync(p.state)) throw new Error(`\`${p.dir}\` has a queue already: a standby's folder starts empty`);
   writeSecret(p.config, `${JSON.stringify({ slots: 0, targets: standsFor.targets })}\n`);
   writeSecret(p.gitconfig, GITCONFIG);
-  if (copy !== undefined) putBack(p, copy, logs);
+  if (copy !== undefined) putBack(p, copy);
   // What the router dealt with, but where the standby before went on from there.
-  putHeads(p, {
-    ...Object.fromEntries(standsFor.repositories.map(({ repo, heads }) => [repo, heads])),
-    ...copy?.heads,
-  });
+  const each = standsFor.repositories.map(({ repo, heads }) => [repo, { ...heads, ...copy?.heads[repo] }] as const);
+  putHeads(p, Object.fromEntries(each));
   // The last: what makes its agent a standby.
   writeSecret(p.standby, `${JSON.stringify(standsFor)}\n`);
 }

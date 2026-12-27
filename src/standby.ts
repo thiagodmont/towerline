@@ -51,7 +51,7 @@ export interface StandsFor {
 const MOST_MACHINES = 100;
 const MOST_TARGETS = 20;
 const MOST_REPOSITORIES = 200;
-const MOST_BRANCHES = 10_000;
+const MOST_BRANCHES = 100_000;
 
 /** A system or a processor, as a machine says its own. */
 const A_KIND = /^[a-z0-9_]{1,20}$/;
@@ -84,11 +84,18 @@ function parseMachine(value: unknown): Machine | string {
 const isWord = (value: unknown): value is string =>
   typeof value === "string" && /^[^-\s\u0000-\u001f\u007f-\u009f][^\u0000-\u001f\u007f-\u009f]{0,254}$/.test(value);
 
-/** One entry for each branch, `at` most, that `is` right; or nothing. */
-export function byBranch<T>(value: unknown, is: (said: unknown) => said is T): Record<string, T> | undefined {
+/** A branch as git may have it, whatever its name is: what is only compared with another. */
+const isBranch = (name: string): boolean => /^[^\s\u0000-\u001f\u007f]{1,1000}$/.test(name);
+
+/** One entry for each branch, so many at most, whose name and what is said of it are right; or nothing. */
+function byBranch<T>(
+  value: unknown,
+  isName: (name: string) => boolean,
+  is: (said: unknown) => said is T,
+): Record<string, T> | undefined {
   if (!isObject(value)) return undefined;
   const entries = Object.entries(value);
-  if (entries.length > MOST_BRANCHES || !entries.every(([branch, said]) => isWord(branch) && is(said)))
+  if (entries.length > MOST_BRANCHES || !entries.every(([branch, said]) => isName(branch) && is(said)))
     return undefined;
   return value as Record<string, T>;
 }
@@ -96,8 +103,14 @@ export function byBranch<T>(value: unknown, is: (said: unknown) => said is T): R
 const isSet = (said: unknown): said is string | false =>
   said === false || (typeof said === "string" && SET_NAME.test(said));
 /** A commit's full id, or what the watcher keeps for a pattern (`WATCHED`). */
-export const isHead = (said: unknown): said is string =>
+const isHead = (said: unknown): said is string =>
   typeof said === "string" && (said === WATCHED || /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(said));
+
+/**
+ * The heads of a repository's branches, as the watcher keeps them: any that git lets a remote have, as with a pattern
+ * the watcher keeps them all.
+ */
+export const headsOf = (value: unknown): Record<string, string> | undefined => byBranch(value, isBranch, isHead);
 
 /** One repository as the router says it, checked, or what is wrong with it. */
 function parseHeard(value: unknown): Heard | string {
@@ -105,9 +118,9 @@ function parseHeard(value: unknown): Heard | string {
   const { project, repo } = value;
   if (!isWord(project)) return "a repository's `project` is its name";
   if (typeof repo !== "string" || !isRemote(repo)) return `\`${project}\`: its \`repo\` isn't an https or ssh address`;
-  const watch = byBranch(value.watch, isSet);
+  const watch = byBranch(value.watch, isWord, isSet);
   if (watch === undefined) return `\`${project}\`: \`watch\` says a set for each branch, or \`false\``;
-  const heads = byBranch(value.heads, isHead);
+  const heads = headsOf(value.heads);
   if (heads === undefined) return `\`${project}\`: \`heads\` says each branch's commit`;
   return { project, repo: repoUrl(repo), watch, heads };
 }
@@ -143,7 +156,8 @@ export function parseStandsFor(value: unknown): StandsFor | string {
   const repositories = each("repositories", value.repositories, MOST_REPOSITORIES, parseHeard);
   if (typeof repositories === "string") return repositories;
   const { targets } = value;
-  if (!Array.isArray(targets) || targets.length > MOST_TARGETS || !targets.every((t) => /^[a-z0-9-]{1,32}$/.test(t)))
+  const isTarget = (name: unknown) => typeof name === "string" && /^[a-z0-9-]{1,32}$/.test(name);
+  if (!Array.isArray(targets) || targets.length > MOST_TARGETS || !targets.every(isTarget))
     return "`targets` is a list of cloud targets' names";
   return { router, machines, targets: [...new Set(targets as string[])], repositories };
 }

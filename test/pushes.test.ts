@@ -225,12 +225,18 @@ describe("a push the router took", () => {
   });
 
   it("has its commit again for a run from there, whose clone is gone", async () => {
+    const own = gitWith(process.env);
+    const NO_NETWORK = { code: 128, out: "", err: "fatal: no network" };
     const made = project();
     arrive(made);
     const router = pushes();
     await router.bring(made.remote, made.commit);
     const clone = cloneOf(join(root, "pushed"), made.remote);
     expect(git(clone, "cat-file", "-t", made.commit)).toBe("commit");
+    // There already: a remote that doesn't answer keeps no run from being gone on with.
+    const away = pushes({ git: async (args, cwd) => (args[0] === "fetch" ? NO_NETWORK : own(args, cwd)) });
+    await away.bring(made.remote, made.commit);
+    await expect(away.bring(made.remote, "a".repeat(40))).rejects.toThrow("no network");
     await expect(router.bring(made.remote, "a".repeat(40))).rejects.toThrow("aaaaaaaaaaaa isn't on");
   });
 });

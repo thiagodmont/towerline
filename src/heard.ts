@@ -46,9 +46,18 @@ export class HeardRepositories {
     return found;
   }
 
-  /** Whether another Towerline has a commit's jobs already, as its statuses say. Throws while that can't be known. */
-  async elsewhere(head: string, repo: string | undefined): Promise<boolean> {
-    const has = repo === undefined ? undefined : await this.#o.hostOf(repo)?.hasStatus(head);
+  /**
+   * Whether another Towerline has a commit's jobs already, as its statuses say. Throws while that can't be known, and
+   * when the login may not push to the repository any more: that is asked again for each commit.
+   */
+  async elsewhere(head: string, repo: string): Promise<boolean> {
+    const host = this.#o.hostOf(repo);
+    const may = await host?.mayPush();
+    if (may === false) {
+      this.#may.set(repo, false);
+      throw new Error("this standby's login may not push to it any more");
+    }
+    const has = may === undefined ? undefined : await host?.hasStatus(head);
     if (has === undefined) throw new Error("its code host didn't say whether another Towerline has its jobs already");
     return has;
   }

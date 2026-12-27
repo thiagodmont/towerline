@@ -385,6 +385,7 @@ export function startAgent({
         ? undefined
         : new Standing({
             ...{ standsFor, saving, store, queue, paths: p, onTakes: () => lookAtBranches() },
+            ...{ busy: () => reporter.busy, starting: () => watcher?.passing === true },
             ...(lookMs === undefined ? {} : { waitMs: lookMs }),
           });
     store.onChange = (job) => {
@@ -917,14 +918,16 @@ export function startAgent({
           ? {}
           : {
               watched: () => heard.watched(),
-              elsewhere: (head: string, repo: string | undefined) => heard.elsewhere(head, repo),
+              elsewhere: (head: string, repo: string) => heard.elsewhere(head, repo),
+              takes: () => standing?.takes !== false,
               onKept: () => saving?.changed(),
             }),
       });
       watcher = its;
       const look = () => {
         if (stopping || leaving !== undefined || standing?.takes === false) return;
-        void its.pass();
+        // Told to take no more meanwhile, that it stopped is news.
+        void its.pass().then(() => standing?.takes === false && saving?.changed());
       };
       lookAtBranches = look;
       look();

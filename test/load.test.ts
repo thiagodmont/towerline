@@ -13,7 +13,7 @@ import type { JobRequest } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { cloneOf } from "../src/pushes.ts";
 import { Saving } from "../src/saving.ts";
-import type { StandsFor } from "../src/standby.ts";
+import type { Heard, StandsFor } from "../src/standby.ts";
 import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import type { CloudTargetKind, ForAgent } from "../src/targets.ts";
@@ -29,7 +29,6 @@ const standsFor: StandsFor = {
   repositories: [{ project: "web", repo: REPO, watch: { main: "all" }, heads: { main: COMMIT } }],
 };
 const request: JobRequest = { project: "web", name: "x", command: ["x"], weight: 1, targets: ["local"], repo: REPO };
-const packed = (text: string) => Buffer.from(Bun.gzipSync(text)).toString("base64");
 
 let root: string;
 let agent: Agent | undefined;
@@ -45,7 +44,7 @@ afterEach(async () => {
 /** A standby's folder with a job that ended, a run that isn't over, a head and a computer asked for; and its copy. */
 function kept(): { copy: Copy; id: string; box: string } {
   const p = paths(join(root, "before"));
-  load(p, { standsFor, logs: {} });
+  load(p, { standsFor });
   const store = new Store(p.state);
   store.keepIn({ inode: "1", mark: "of the folder before" });
   const { id } = store.add(request);
@@ -66,7 +65,7 @@ function kept(): { copy: Copy; id: string; box: string } {
 describe("a standby's folder", () => {
   it("has the router's targets, no slot of its own, the heads it dealt with, and git over https", () => {
     const p = paths(join(root, "home"));
-    load(p, { standsFor, logs: {} });
+    load(p, { standsFor });
     expect(readConfig(p)).toMatchObject({ slots: 0, targets: ["instabox"] });
     expect(readSeen(p.watched)).toEqual({ [`${cloneOf(p.pushed, REPO)}\nmain`]: COMMIT });
     const url = Bun.spawnSync(
@@ -79,31 +78,33 @@ describe("a standby's folder", () => {
     expect(JSON.parse(readFileSync(p.standby, "utf8"))).toEqual(standsFor);
   });
 
-  it("goes on from a copy: the same jobs, runs, logs, heads and computers, with its own paths", () => {
+  it("goes on from a copy: the same jobs, runs, heads and computers, with its own paths", () => {
     const { copy, id, box } = kept();
     const p = paths(join(root, "after"));
     const head = "b".repeat(40);
     const its = { ...copy, heads: { [REPO]: { main: head } } };
-    load(p, { standsFor, copy: its, logs: { [id]: packed("passed\n"), "../../x": packed("no") } });
+    const [web] = standsFor.repositories as [Heard];
+    // A branch that only the router said is as that one left it.
+    const more = { ...standsFor, repositories: [{ ...web, heads: { main: COMMIT, release: COMMIT } }] };
+    load(p, { standsFor: more, copy: its });
     const store = new Store(p.state);
     expect(store.get(id)).toMatchObject({ state: "passed", log: join(p.logs, `${id}.log`) });
-    expect(readFileSync(join(p.logs, `${id}.log`), "utf8")).toBe("passed\n");
-    expect(existsSync(join(root, "x.log"))).toBe(false);
     expect(store.openRuns()).toMatchObject([
       { id: "r1", how: { args: ["--set", "all"], root: cloneOf(p.pushed, REPO) } },
     ]);
     // Its own agent's now, not a copy whose jobs are another's.
     expect(isCopy(store.keptIn(), String(statSync(p.state, { bigint: true }).ino), p.mark)).toBe(false);
     store.close();
-    expect(readSeen(p.watched)).toEqual({ [`${cloneOf(p.pushed, REPO)}\nmain`]: head });
+    const clone = cloneOf(p.pushed, REPO);
+    expect(readSeen(p.watched)).toEqual({ [`${clone}\nmain`]: head, [`${clone}\nrelease`]: COMMIT });
     expect(new Made(p.celesto).all()).toMatchObject([{ key: box, box: "cmp_1", by: "me" }]);
   });
 
   it("is never one that has a queue, nor filled from what isn't a copy, or is a newer Towerline's", () => {
     const { copy } = kept();
-    expect(() => load(paths(join(root, "before")), { standsFor, logs: {} })).toThrow("has a queue already");
+    expect(() => load(paths(join(root, "before")), { standsFor })).toThrow("has a queue already");
     const bad = paths(join(root, "bad"));
-    expect(() => load(bad, { standsFor, copy: { ...copy, state: "nonsense" }, logs: {} })).toThrow();
+    expect(() => load(bad, { standsFor, copy: { ...copy, state: "nonsense" } })).toThrow();
     expect(existsSync(bad.standby)).toBe(false);
     const newer = join(root, "newer.db");
     writeFileSync(newer, Bun.gunzipSync(Buffer.from(copy.state, "base64")));
@@ -112,14 +113,30 @@ describe("a standby's folder", () => {
     db.close();
     const state = Buffer.from(Bun.gzipSync(readFileSync(newer))).toString("base64");
     const p = paths(join(root, "home"));
-    expect(() => load(p, { standsFor, copy: { ...copy, state }, logs: {} })).toThrow("newer Towerline");
+    expect(() => load(p, { standsFor, copy: { ...copy, state } })).toThrow("newer Towerline");
+  });
+
+  it("has no job whose log would be a file elsewhere", () => {
+    const { copy, id } = kept();
+    const file = join(root, "other.db");
+    writeFileSync(file, Bun.gunzipSync(Buffer.from(copy.state, "base64")));
+    const db = new Database(file);
+    db.query("update jobs set id = '../../x' where id = $id").run({ $id: id });
+    db.close();
+    const state = Buffer.from(Bun.gzipSync(readFileSync(file))).toString("base64");
+    const p = paths(join(root, "home"));
+    expect(() => load(p, { standsFor, copy: { ...copy, state } })).toThrow("isn't one of Towerline's");
+    expect(existsSync(p.standby)).toBe(false);
+    // Nothing of it is left there: the folder can be filled with one that is right.
+    load(p, { standsFor, copy });
+    expect(existsSync(p.standby)).toBe(true);
   });
 
   it("isn't filled when it can't be kept that the queue goes on from there", () => {
     const { copy } = kept();
     const p = paths(mkdtempSync(join(root, "home-")));
     mkdirSync(p.mark);
-    expect(() => putBack(p, copy, {})).toThrow("goes on from here");
+    expect(() => putBack(p, copy)).toThrow("goes on from here");
     const store = new Store(":memory:");
     const said: string[] = [];
     keepWhere(store, "1", join(root, "gone", "mark"), (line) => void said.push(line));
@@ -134,19 +151,21 @@ describe("the end of a job's log", () => {
     expect(logEnd(file)).toBeUndefined();
     writeFileSync(file, `${"a".repeat(1024 ** 2)}the end\n`);
     const text = new TextDecoder().decode(Bun.gunzipSync(Buffer.from(logEnd(file) as string, "base64")));
-    expect([text.length, text.slice(-8)]).toEqual([1024 ** 2, "the end\n"]);
+    expect(text).toStartWith("towerline: the start of the log is cut: its last 1 MB are kept\na");
+    expect([text.length <= 1024 ** 2, text.slice(-8)]).toEqual([true, "the end\n"]);
   });
 });
 
 describe("what a folder is filled with", () => {
   it("is checked, saying what is wrong", () => {
-    const copy = { state: "", heads: { [REPO]: { main: COMMIT, "release/*": "watched" } }, asked: [{ key: "k" }] };
-    expect(parseLoad({ standsFor, copy, logs: { a: "b" } })).toEqual({ standsFor, copy, logs: { a: "b" } } as never);
-    expect(parseLoad({ standsFor })).toEqual({ standsFor, logs: {} });
+    // Any branch that git lets a remote have: the watcher keeps them all.
+    const its = { main: COMMIT, "release/*": "watched", "-x": COMMIT };
+    const copy = { state: "", heads: { [REPO]: its }, asked: [{ key: "k" }] };
+    expect(parseLoad({ standsFor, copy })).toEqual({ standsFor, copy } as never);
+    expect(parseLoad({ standsFor })).toEqual({ standsFor });
     for (const [its, why] of [
       [[], "isn't a JSON object"],
       [{}, "`standsFor`"],
-      [{ standsFor, logs: { a: 1 } }, "`logs`"],
       [{ standsFor, copy: {} }, "`state`"],
       [{ standsFor, copy: { ...copy, heads: { [REPO]: { main: "x" } } } }, "`heads`"],
       [{ standsFor, copy: { ...copy, heads: [] } }, "`heads`"],

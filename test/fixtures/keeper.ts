@@ -28,7 +28,7 @@ export class Keeper {
   }
 
   /** Looks until it is stopped; a look that fails (its agent is gone) ends it. */
-  start(ask: { take?: boolean } = {}): void {
+  start(ask: { take?: boolean; hand?: boolean } = {}): void {
     this.#on = true;
     this.#going = (async () => {
       while (this.#on) await this.once(ask);

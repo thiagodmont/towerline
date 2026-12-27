@@ -90,7 +90,7 @@ describe("whom a standby stands in for", () => {
       [{ ...web, watch: { main: "--set" } }, "`watch`"],
       [{ ...web, watch: [] }, "`watch`"],
       [{ ...web, heads: { main: "HEAD" } }, "`heads`"],
-      [{ ...web, heads: { "--x": "a".repeat(40) } }, "`heads`"],
+      [{ ...web, heads: { "a b": "a".repeat(40) } }, "`heads`"],
     ] as const) {
       expect(all({ repositories: [its] })).toContain(why);
     }
@@ -99,7 +99,7 @@ describe("whom a standby stands in for", () => {
     });
     expect(all({ repositories: {} })).toContain("`repositories` is a list");
     expect(all({ targets: ["instabox", "instabox"] })).toMatchObject({ targets: ["instabox"] });
-    for (const targets of ["instabox", ["a b"], new Array(21).fill("a")]) {
+    for (const targets of ["instabox", ["a b"], [1], new Array(21).fill("a")]) {
       expect(all({ targets })).toContain("`targets` is a list");
     }
   });

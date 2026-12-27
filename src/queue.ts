@@ -822,9 +822,11 @@ export class Queue {
     );
   }
 
-  /** Starts no job any more: those that wait are another's to start (a standby that gives its work back). */
-  hold(): void {
-    this.#held = true;
+  /** Whether it starts no job: those that wait are another's to start (a standby that gives its work back). */
+  hold(held = true): void {
+    const goesOn = this.#held && !held;
+    this.#held = held;
+    if (goesOn) this.#schedule();
   }
 
   /** Waits until no scheduling pass is left, counting those a pass asks for. */

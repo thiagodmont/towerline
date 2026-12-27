@@ -40,19 +40,32 @@ it("a repository is watched once its host says that it may be, and is asked no m
   expect([asked, existsSync(join(root, ".git", "config"))]).toEqual([3, true]);
   // What its host doesn't say is no answer: tried again.
   await expect(heard.elsewhere("a", web.repo)).rejects.toThrow("didn't say whether another Towerline");
-  await expect(heard.elsewhere("a", undefined)).rejects.toThrow("didn't say whether another Towerline");
+  // Asked again for each push: one that may no longer push there has its pushes run no more.
+  may = false;
+  await expect(heard.elsewhere("a", web.repo)).rejects.toThrow("may not push to it any more");
+  may = true;
+  expect(await heard.watched()).toEqual([]);
 });
 
 it("a clone that can't be made keeps no other repository back", async () => {
   const said: string[] = [];
   const bad = cloneOf(folder, web.repo);
+  let fails = "init";
   const git = gitWith(process.env);
   const heard = new HeardRepositories({
     ...{ repositories: [web, api], folder, say: (line: string) => void said.push(line) },
-    git: async (args, cwd) => (cwd === bad ? { code: 128, out: "", err: "no space\n" } : git(args, cwd)),
+    git: async (args, cwd) =>
+      cwd === bad && args[0] === fails && args[1] !== "--get"
+        ? { code: 128, out: "", err: "no space\n" }
+        : git(args, cwd),
     hostOf: () => ({ hasStatus: async () => true, mayPush: async () => true }),
   });
   expect((await heard.watched()).map(({ project }) => project)).toEqual(["api"]);
   expect(said).toEqual(["web: couldn't make its clone: `git init` failed: no space"]);
+  fails = "config";
+  expect((await heard.watched()).map(({ project }) => project)).toEqual(["api"]);
+  expect(said.at(-1)).toBe("web: couldn't make its clone: `git config` failed: no space");
+  fails = "";
+  expect(await heard.watched()).toHaveLength(2);
   expect(await heard.elsewhere("a", web.repo)).toBe(true);
 });

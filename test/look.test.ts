@@ -121,7 +121,7 @@ describe("a standby", () => {
     const dir = mkdtempSync(join(root, "home-"));
     home = dir;
     const { copy, logs } = keeper;
-    load(paths(dir), { standsFor: its, ...(copy === undefined ? {} : { copy }), logs });
+    load(paths(dir), { standsFor: its, ...(copy === undefined ? {} : { copy }) });
     // The project's address, over whichever way, is the folder that stands for its remote here.
     const remote = `[url "${join(root, "remote.git")}"]\n\tinsteadOf = ${REPO}\n`;
     writeFileSync(paths(dir).gitconfig, remote);
@@ -278,7 +278,9 @@ describe("a standby", () => {
     expect(last(commit).build).toBe("success");
     // Each once, and the push once.
     expect(cloud.started.map((job) => job.name).sort()).toEqual(["ci/build", "ci/test"]);
-    expect(readFileSync(join(at().logs, `${build.id}.log`), "utf8")).toEndWith("built\n");
+    expect(new TextDecoder().decode(Bun.gunzipSync(Buffer.from(keeper.logs[build.id] as string, "base64")))).toEndWith(
+      "built\n",
+    );
     expect(readFileSync(at().watched, "utf8")).toContain(cloneOf(at().pushed, REPO));
   });
 
@@ -290,7 +292,10 @@ describe("a standby", () => {
     await keeper.stop();
     // Its router is back: one pushed now is that one's.
     const later = push({ "a.txt": "a" });
-    const busy = await keeper.once({ take: false, hand: true });
+    const busy = await until("it to take no more", async () => {
+      const looked = await keeper.once({ take: false, hand: true });
+      return !looked.takes && looked;
+    });
     expect([busy.quiet, busy.handed]).toEqual([false, undefined]);
     cloud.end(build.id, { state: "failed", exitCode: 1, result: { result: "failure", outputs: {} } }, "no\n");
     const handed = await until("it to be given", async () => {
@@ -302,9 +307,50 @@ describe("a standby", () => {
     // Asked again, as when the answer was lost.
     const again = await look({ take: false, hand: true });
     expect(again).toMatchObject({ handed: true, copy: { heads: keeper.copy?.heads } });
+    // How its last job ended was said first: no one else knows it yet.
+    expect(last(commit).build).toBe("failure");
     const before = last(commit);
     await Bun.sleep(100);
     expect([last(commit), last(later), cloud.started.length]).toEqual([before, {}, 1]);
+  });
+
+  it("has a job's log kept before what the job has on a cloud goes", async () => {
+    const cleared: [string, boolean][] = [];
+    const clear = async (job: Pick<Job, "id" | "name">) =>
+      void cleared.push([job.name, keeper.logs[job.id] !== undefined]);
+    Object.assign(cloud, { clear });
+    await boot(standsFor({ main: push() }));
+    keeper.start();
+    push();
+    const build = await start("ci/build");
+    cloud.end(build.id, passed({ word: "yes" }), "built\n");
+    await until("its end", () => states()["ci/build"] === "passed");
+    expect(cleared).toEqual([["ci/build", true]]);
+    // Not given once more with its end.
+    await keeper.stop();
+    const { logs } = await look({ take: false });
+    expect(logs).toEqual({});
+  });
+
+  it("starts no job while it is to give its work back, and goes on when its router leaves again", async () => {
+    await boot(standsFor({ main: push() }));
+    keeper.start();
+    push();
+    const build = await start("ci/build");
+    // What runs beside it, so that nothing is given back yet.
+    const { queue } = agent as Agent;
+    const other = { project: "web", name: "x", command: ["x"], weight: 1, targets: ["instabox"] };
+    queue.submit({ ...other, steps: { spec: {}, runsOn: [] } }, () => {});
+    await start("x");
+    await keeper.stop();
+    keeper.start({ take: false, hand: true });
+    cloud.end(build.id, passed({ word: "yes" }), "built\n");
+    await until("the next to wait", () => queue.list("queued").some((job) => job.name === "ci/test"));
+    await Bun.sleep(100);
+    expect(cloud.started.map((job) => job.name)).toEqual(["ci/build", "x"]);
+    await keeper.stop();
+    keeper.start();
+    await start("ci/test");
   });
 
   it("starts nothing that it queued once it gave its work back", async () => {

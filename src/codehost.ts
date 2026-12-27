@@ -143,6 +143,9 @@ export function githubRepo(repo: string): string | undefined {
 }
 
 /** A repository on GitHub, asked through the GitHub CLI (`gh`) with the user's own login: Towerline holds no token. */
+/** How many statuses GitHub says at a time, at most. */
+const PER_PAGE = 100;
+
 export class GitHub implements CodeHost {
   readonly #slug: string;
   readonly #exec: Exec;
@@ -205,12 +208,15 @@ export class GitHub implements CodeHost {
   }
 
   async hasStatus(commit: string): Promise<boolean | undefined> {
-    // One for each name, the latest: a push has far fewer than a page of them.
-    const { statuses } = Object(await this.#api(`repos/${this.#slug}/commits/${commit}/status?per_page=100`)) as {
-      statuses?: unknown;
-    };
-    if (!Array.isArray(statuses)) return undefined;
-    return statuses.some((status) => String((status as { context?: unknown })?.context).startsWith("towerline/"));
+    // One for each name, the latest.
+    for (let page = 1; ; page++) {
+      const path = `repos/${this.#slug}/commits/${commit}/status?per_page=${PER_PAGE}&page=${page}`;
+      const { statuses } = Object(await this.#api(path)) as { statuses?: unknown };
+      if (!Array.isArray(statuses)) return undefined;
+      if (statuses.some((status) => String((status as { context?: unknown })?.context).startsWith("towerline/")))
+        return true;
+      if (statuses.length < PER_PAGE) return false;
+    }
   }
 
   async mayPush(): Promise<boolean | undefined> {

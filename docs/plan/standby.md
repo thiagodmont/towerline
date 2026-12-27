@@ -46,7 +46,8 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
 - **Then the pushes go back, all at once**, as soon as no job of the standby runs on a cloud. The router keeps their jobs, the
   logs and what they gave, and runs what is left of each (› A restart). Once it has them, the container stops. Not push by
   push: what goes back is the standby's whole state, in one last copy after which it does nothing, so no push can be in two
-  places. As it starts nothing new by then, the wait is that of the jobs that run.
+  places. From when it is asked, it starts no job, also none that waits: the wait is that of the jobs that run, and of how
+  they ended being said on the code host.
 - **The router never depends on the starter.** With no answer for a minute, it goes on alone.
 - **Before either starts a push it didn't see come**, it asks the code host whether the commit has a `towerline/…` status
   already: the other started it, then. A push that is in its own queue is its own, whatever status it has. This is for the
@@ -89,11 +90,13 @@ The container's disk is lost whenever it stops. Of Towerline's folder:
 | `files/`: what jobs kept (`towerline files`)      | not kept in the first version: `files` says so                             |
 | `machines.json`, the certificate                  | none: a standby lets no machine connect                                    |
 
-- **It is filled before its agent starts**: `towerline standby load` takes whom it stands in for, the last copy and the logs
-  there are, and makes the folder. It never takes a path or a name of a file from them, and refuses a folder that has a queue.
+- **It is filled before its agent starts**: `towerline standby load` takes whom it stands in for and the last copy, and makes
+  the folder. It takes no path from them, and refuses a folder that has a queue, and a job whose id isn't one that Towerline
+  makes. The logs of jobs that ended stay on the starter: nothing in the container reads them.
 - **It is saved as it changes.** The starter runs `towerline standby look`, which answers at the first change or after 20
   seconds, takes the copy then, and says with its next look which one it has (`has`). The same look says whether the standby
-  takes new pushes (`take`) and whether it gives its work back (`hand`), and hears whether something runs on a cloud (`quiet`).
+  takes new pushes (`take`) and whether it gives its work back (`hand`), and hears whether it takes one still (`takes`) and
+  whether something runs on a cloud (`quiet`).
   So the starter needs to know nothing else of it, and a standby that nobody looks at does nothing outside.
 - **Nothing leaves the container before it is saved.** A standby starts no job on a cloud, asks for no computer and posts no
   status until the copy that says so was taken: a second or two each time. So whenever the container disappears, what

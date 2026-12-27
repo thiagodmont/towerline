@@ -131,11 +131,17 @@ describe("GitHub", () => {
 
 describe("what a standby asks GitHub", () => {
   it("is whether a Towerline has a commit's jobs already", async () => {
-    const of = (answer: unknown) =>
-      new GitHub("acme/web", gh({ "repos/acme/web/commits/abc/status?per_page=100": answer }).exec).hasStatus("abc");
+    const page = (n: number) => `repos/acme/web/commits/abc/status?per_page=100&page=${n}`;
+    const of = (...pages: unknown[]) =>
+      new GitHub("acme/web", gh(Object.fromEntries(pages.map((said, i) => [page(i + 1), said]))).exec).hasStatus("abc");
     expect(await of({ statuses: [{ context: "other/ci" }, { context: "towerline/ci/a" }] })).toBe(true);
     expect(await of({ statuses: [{ context: "not/towerline/ci" }, null] })).toBe(false);
     expect(await of({ statuses: [] })).toBe(false);
+    const full = { statuses: new Array(100).fill({ context: "other/ci" }) };
+    expect(await of(full, { statuses: [{ context: "towerline/ci/a" }] })).toBe(true);
+    expect(await of(full, { statuses: [] })).toBe(false);
+    // The next page isn't said: nothing is known.
+    expect(await of(full)).toBeUndefined();
     expect(await of({ message: "Not Found" })).toBeUndefined();
     expect(await new GitHub("acme/web", gh({}).exec).hasStatus("abc")).toBeUndefined();
   });
