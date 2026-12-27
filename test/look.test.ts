@@ -59,7 +59,7 @@ describe("a standby", () => {
     expect(build).toMatchObject({ project: "web", repo: REPO, commit, branch: "main", report: true });
     place.cloud.end(build.id, passed({ word: "yes" }), "built\n");
     const test = await start("ci/test");
-    await until("the other to wait", () => container.states()["ci/mine"] === "queued");
+    await until("the other to wait", () => container.waits("ci/mine"));
     expect(keeper.last?.quiet).toBe(false);
     place.cloud.end(test.id, passed(), "tested\n");
     await until("its statuses", () => last(commit).test === "success" && last(commit).mine === "pending");

@@ -82,6 +82,11 @@ export class Computer {
     return Object.fromEntries(this.jobs().map((job) => [job.name, job.state]));
   }
 
+  /** Whether a job waits for its router: in the queue at first, and with no program soon after, as its run rests. */
+  waits(name: string): boolean {
+    return this.jobs().some((job) => job.name === name && (job.state === "queued" || job.cut === true));
+  }
+
   /** It is gone with its processes: nothing of it is heard any more. */
   async crash(): Promise<void> {
     if (this.#gone) return;
