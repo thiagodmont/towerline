@@ -619,6 +619,28 @@ describe("the times", () => {
     expect(beats(0, ANYWAY_MS + 4 * MINUTE)).toEqual([]);
   });
 
+  it("have a router count anew for how long a starter keeps the pushes, once that one was silent", () => {
+    const after = (silent: number) => {
+      const holding = new Holding();
+      const theirs = (at: number) => {
+        holding.asks(at);
+        holding.answered(at, { yours: false, round: 1 });
+        return holding.holds(at);
+      };
+      theirs(0);
+      // It says so again each half minute, but for this long.
+      let at = BEAT_MS;
+      for (; at <= silent; at += BEAT_MS / 2) {
+        holding.asks(at);
+        holding.unanswered();
+      }
+      for (; at < ANYWAY_MS + 5 * MINUTE; at += BEAT_MS) theirs(at);
+      return theirs(ANYWAY_MS + 5 * MINUTE);
+    };
+    // A minute of silence is none for the starter, which counts from before it still.
+    expect([after(MINUTE), after(4 * MINUTE)]).toEqual([true, false]);
+  });
+
   it("have a router go on alone by its clock, also when that was set back", () => {
     const holding = new Holding();
     const silent = (at: number) => {

@@ -7,7 +7,7 @@ import { printable } from "./printable.ts";
 import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./standby.ts";
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
-import type { GivenBack } from "./takeback.ts";
+import { type GivenBack, Refused } from "./takeback.ts";
 import { headsKept, type Listed, WATCH_MS } from "./watch.ts";
 
 /*
@@ -137,6 +137,15 @@ export function heardOf({ now, before, never, none }: Listed): Pick<RouterView, 
     else if (!hears.some((its) => its.repo === repo)) hears.push({ project, repo });
   }
   return { hears, missing: missing.filter(({ project }) => !hears.some((its) => its.project === project)) };
+}
+
+/** A copy as it was given. Throws `Refused` when it is no text of one. */
+function copyIn(text: string): GivenBack["copy"] {
+  try {
+    return JSON.parse(text) as GivenBack["copy"];
+  } catch {
+    throw new Refused("it isn't JSON");
+  }
 }
 
 /** What a starter answered, checked as far as it is used here. Throws when it isn't that. */
@@ -401,8 +410,9 @@ export class Beats {
       // By the computer's own clock: it is for a person to read.
       this.#heard = Date.now();
       this.#wrong = undefined;
+      const isNews = holding.answered(asked, answer);
       this.#tell(answer);
-      if (holding.answered(asked, answer)) void this.#adopt(holding, asked, answer);
+      if (isNews) void this.#adopt(holding, asked, answer);
       if (answer.parcel !== undefined) void this.#take(at, answer.parcel);
       return BEAT_MS;
     } catch (error) {
@@ -422,8 +432,8 @@ export class Beats {
   #tell({ yours, standby }: Answer): void {
     if (this.#said.delete("starter")) this.#o.say("the starter of its standby answers again");
     if (!yours) this.#once("pushes", "its standby has the watched branches: they are this router's again in a minute");
-    if (this.#holding?.alone(this.#now()))
-      this.#once("starter", "the starter of its standby keeps the watched branches for too long: it goes on without");
+    if (this.#holding?.alone(this.#now()) !== true) this.#said.delete("kept");
+    else this.#once("kept", "the starter of its standby keeps the watched branches for too long: it goes on without");
     if (standby?.why === undefined) this.#said.delete("why");
     else this.#once("why", `its standby doesn't work: ${printable(standby.why)}`);
   }
@@ -461,7 +471,9 @@ export class Beats {
         left -= said?.length ?? 0;
         return said;
       };
-      const copy = await asks(path);
+      const copy = await asks(path).catch((error) => {
+        throw error instanceof TooMuch ? new Refused(`it is over ${PARCEL_MOST / 1024 ** 2} MB`) : error;
+      });
       if (copy === undefined) this.#o.say("what its standby did last is lost: its starter has it no more");
       else {
         const all: Record<string, string> = {};
@@ -474,18 +486,28 @@ export class Beats {
           if (log !== undefined) all[job] = log;
         }
         if (tooMuch > 0) this.#o.say(`what its standby gave back has more logs than are kept: ${tooMuch} are left out`);
-        await this.#o.takeBack({ copy: JSON.parse(copy) as GivenBack["copy"], logs: all });
+        await this.#o.takeBack({ copy: copyIn(copy), logs: all });
       }
-      // Another starter's have the same names.
-      if (this.#at?.address !== at.address || this.#at.key !== at.key) return;
-      this.#said.delete("parcel");
-      this.#took = id;
-      this.soon();
+      this.#isHere(at, id);
     } catch (error) {
-      this.#once("parcel", `couldn't take in what its standby did: ${(error as Error).message}`);
+      const why = printable((error as Error).message);
+      if (error instanceof Refused) {
+        // It would be each time, and what came after it was never given.
+        this.#o.say(`what its standby did last is left out, as it can't be used: ${why}`);
+        this.#isHere(at, id);
+      } else this.#once("parcel", `couldn't take in what its standby did: ${why}`);
     } finally {
       this.#taking = false;
     }
+  }
+
+  /** Nothing of what was given back as `id` is asked for any more, which the starter is told at once. */
+  #isHere(at: StarterAt, id: string): void {
+    // Another starter's have the same names.
+    if (this.#at?.address !== at.address || this.#at.key !== at.key) return;
+    this.#said.delete("parcel");
+    this.#took = id;
+    this.soon();
   }
 
   /** What the starter says to a request, or nothing when it had what is asked for, and has it no more. */

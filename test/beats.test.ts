@@ -15,7 +15,7 @@ import type { MachineView } from "../src/machines.ts";
 import { parseStandsFor, type StandsFor } from "../src/standby.ts";
 import { type Answer, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
 import { hashOf, starterApi } from "../src/starterapi.ts";
-import type { GivenBack } from "../src/takeback.ts";
+import { type GivenBack, Refused } from "../src/takeback.ts";
 import { type Listed, WATCHED, type Watched } from "../src/watch.ts";
 import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
@@ -331,6 +331,37 @@ describe("a router's beats", () => {
     expect(said.at(-1)).toBe("the watched branches are this router's again");
   });
 
+  it("have it go on without a starter that keeps the pushes for too long, and say each thing once", async () => {
+    at();
+    const wrong = new Error("broken");
+    told.answers = [wrong];
+    const its = starts();
+    await inTime("it to go on alone", () => its.takes && said.length > 0);
+    // The first answer after a silence says only that there is one again.
+    told.answers = [{}];
+    await until("it to be answered", () => its.view()?.wrong === null);
+    await heard(told.beats.length + 3);
+    expect(said.slice(1)).toEqual(["the starter of its standby answers again"]);
+    const keeps = async (round: number) => {
+      told.answers = [{ yours: false, round }];
+      await until("it to leave them", () => !its.takes);
+      const ticking = setInterval(() => void (now += 5000), 1);
+      await until("it to go on", () => its.takes).finally(() => clearInterval(ticking));
+      await heard(told.beats.length + 5);
+    };
+    await keeps(1);
+    const tooLong = "the starter of its standby keeps the watched branches for too long: it goes on without";
+    expect(said.slice(2)).toEqual([
+      "its standby has the watched branches: they are this router's again in a minute",
+      tooLong,
+    ]);
+    // It is said again of another time.
+    told.answers = [{ round: 1 }];
+    await until("it to have them", () => said.at(-1) === "the watched branches are this router's again");
+    await keeps(2);
+    expect(said.filter((line) => line === tooLong)).toHaveLength(2);
+  });
+
   it("have it go on alone after a while with no answer, whatever the reason, and say so once", async () => {
     at();
     for (const [answer, why] of [
@@ -467,6 +498,27 @@ describe("a router's beats", () => {
     told.answers = [{ parcel: { id: "w2", logs: [] } }];
     await until("the other to be said", () => told.beats.some((beat) => beat.took === "w2"));
     expect(said.at(-1)).toContain("is lost");
+  });
+
+  it("leave out what can't be used, saying why as text, and ask for what came after it", async () => {
+    at();
+    const parcel = (id: string) => ({ parcel: { id, logs: [] } });
+    told.parcels = { w1: '{"state":"bad"}', w2: "no JSON", w3: "x".repeat(200), w4: '{"state":"good"}' };
+    const its = starts({
+      parcelMost: 100,
+      takeBack: async (one) => {
+        if (one.copy.state === "bad") throw new Refused("it has\n\u001b[31mno rows");
+        given.push(one);
+      },
+    });
+    for (const id of ["w1", "w2", "w3", "w4"]) {
+      told.answers = [parcel(id)];
+      its.soon();
+      await until(`${id} to be done with`, () => told.beats.at(-1)?.took === id);
+    }
+    const left = "what its standby did last is left out, as it can't be used: ";
+    expect(said).toEqual([`${left}it has??[31mno rows`, `${left}it isn't JSON`, `${left}it is over 256 MB`]);
+    expect(given.map(({ copy }) => copy.state)).toEqual(["good"]);
   });
 
   it("read no more of a starter than it may say, and say its words as text", async () => {

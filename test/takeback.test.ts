@@ -1,6 +1,15 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentClient } from "../src/client.ts";
@@ -9,7 +18,7 @@ import { Made } from "../src/made.ts";
 import type { Ended, Job, JobRequest } from "../src/model.ts";
 import { ownFolder, paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
-import { keepTold, readTold, takeBack } from "../src/takeback.ts";
+import { keepTold, Refused, readTold, takeBack } from "../src/takeback.ts";
 import { MOST_MS, Unfinished } from "../src/unfinished.ts";
 import { Keeper } from "./fixtures/keeper.ts";
 import { CI, type Computer, Place, REPO } from "./fixtures/place.ts";
@@ -422,6 +431,31 @@ describe("taking in another queue's state", () => {
     to.close();
   });
 
+  it("says of what can't be used that it never can be, and not when this machine lacks something", () => {
+    const [there, here] = [folder("there"), folder("here")];
+    const [from, to] = [new Store(there.state), new Store(here.state)];
+    from.add({ ...request, commit: "main" });
+    const whyOf = (copy: unknown) => {
+      try {
+        takeBack(to, here, { copy: copy as ReturnType<typeof changed>, logs: {} }, options);
+      } catch (error) {
+        return error instanceof Refused;
+      }
+      return "taken in";
+    };
+    const noRows = changed(from, "create view v as select 1");
+    expect(
+      [null, {}, { state: "?" }, { state: packed("no database") }, noRows, changed(from)].map((one) => whyOf(one)),
+    ).toEqual(Array(6).fill(true));
+    // An upgrade of this one makes it good, and so does a folder that it may write to.
+    expect(whyOf(changed(from, "pragma user_version = 9999"))).toBe(false);
+    chmodSync(here.runs, 0o500);
+    if (process.getuid?.() !== 0) expect(whyOf(changed(from))).toBe(false);
+    chmodSync(here.runs, 0o700);
+    from.close();
+    to.close();
+  });
+
   it("takes what is of the repositories that the standby was told of, under their names here, and no one's secrets", () => {
     const [there, here] = [folder("there"), folder("here")];
     const [from, to] = [new Store(there.state), new Store(here.state)];
@@ -451,12 +485,12 @@ describe("taking in another queue's state", () => {
     const [there, here] = [folder("there"), folder("here")];
     const [from, to] = [new Store(there.state), new Store(here.state)];
     const { id } = from.add(request);
-    const logs = { [id]: packed("x".repeat(LOG_MOST + 1)) };
+    const [broken, last] = [from.add(request), from.add(request)];
+    const logs = { [id]: packed("x".repeat(LOG_MOST + 1)), "../x": "", [broken.id]: "?", [last.id]: packed("its log") };
     takeBack(to, here, { copy: changed(from), logs }, options);
-    expect([said, existsSync(join(here.logs, `${id}.log`))]).toEqual([
-      [expect.stringContaining("couldn't keep the logs")],
-      false,
-    ]);
+    // The others are kept.
+    expect(readdirSync(here.logs)).toEqual([`${last.id}.log`]);
+    expect(said).toEqual([expect.stringContaining("couldn't keep all logs of what the standby did")]);
     from.close();
     to.close();
   });
@@ -489,7 +523,7 @@ describe("taking in another queue's state", () => {
     const given = { copy: { ...changed(from), asked }, logs: { [id]: packed("said\n") } };
     expect(takeBack(to, here, given, options)).toEqual({ jobs: [id], runs: [] });
     expect(said).toEqual([
-      expect.stringContaining("couldn't keep the logs"),
+      expect.stringContaining("couldn't keep all logs"),
       expect.stringContaining("couldn't write down the computers"),
     ]);
     from.close();

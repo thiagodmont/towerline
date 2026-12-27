@@ -8,6 +8,7 @@ import { ownKept } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
 import type { Again, Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
+import { printable } from "./printable.ts";
 import { SET_NAME } from "./routing.ts";
 import { type KeptRun, type OpenRun, Store } from "./store.ts";
 
@@ -21,6 +22,22 @@ import { type KeptRun, type OpenRun, Store } from "./store.ts";
 export interface GivenBack {
   copy: Omit<Copy, "heads">;
   logs: Readonly<Record<string, string>>;
+}
+
+/** What was given back can't be used, however often it is looked at: it isn't asked for again, then. */
+export class Refused extends Error {}
+
+/** What this machine lacks as it reads a copy, which says nothing of that one: its disk is full, or a file can't be made. */
+const NOT_THEIRS = /^(E[A-Z]+|SQLITE_(FULL|IOERR|CANTOPEN|READONLY|BUSY|NOMEM)\w*)$/;
+
+/** What comes of `work` on a copy. Throws `Refused` when it fails for what that one is. */
+function reads<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (NOT_THEIRS.test(String((error as { code?: unknown }).code))) throw error;
+    throw new Refused((error as Error).message);
+  }
 }
 
 export interface TakeBackOptions {
@@ -156,7 +173,8 @@ const isAsked = (asked: unknown): asked is Asked => {
  * Takes in what a standby did, beside what there is here: its jobs and their logs, its runs, and the computers it asked
  * for. What only waited there, or can't be followed, is over as if this agent had started again with it: its run goes on
  * with the rest (`Unfinished`). Twice is as good as once. Says which jobs and runs are new here. Throws, with none of
- * them taken in, when it can't be read, is of a newer Towerline, or says what no Towerline does.
+ * them taken in, when it is of a newer Towerline or nothing can be kept here now, and `Refused` when it can't be read or says
+ * what no Towerline does.
  */
 export function takeBack(
   store: Store,
@@ -167,32 +185,46 @@ export function takeBack(
   const [theirs, ours] = [aFile(p), aFile(p)];
   const log = logIn(p);
   try {
-    writeFileSync(theirs, unpacked(copy.state, STATE_MOST), { mode: 0o600, flag: "wx" });
-    onlyRows(theirs);
+    reads(() => {
+      writeFileSync(theirs, unpacked(copy.state, STATE_MOST), { mode: 0o600, flag: "wx" });
+      onlyRows(theirs);
+    });
     // Of an older Towerline, it has this one's tables from here on.
     new Store(theirs).close();
     // Changed in a file of our own: whatever theirs makes of a change, it is made to nothing that is taken in.
     const given = new Store(ours);
     try {
-      given.takeIn(theirs);
-      check(given);
-      const others = given.keepOnly(repositories);
-      if (others > 0) say(`left out ${others} of the standby's jobs: they are of no repository that it was told of`);
-      given.moveTo({
-        ...{ log, again: againHere },
-        how: (run) => howHere(run, now),
+      const others = reads(() => {
+        given.takeIn(theirs);
+        check(given);
+        const left = given.keepOnly(repositories);
+        given.moveTo({
+          ...{ log, again: againHere },
+          how: (run) => howHere(run, now),
+        });
+        return left;
       });
+      if (others > 0) say(`left out ${others} of the standby's jobs: they are of no repository that it was told of`);
       given.abandon(follows);
-      try {
-        ownKept(p.logs);
-        for (const [id, text] of Object.entries(logs)) {
-          const path = log(id);
-          // By the jobs there are, and never over one that is here.
-          if (given.get(id) !== undefined && !existsSync(path)) writeSecret(path, unpacked(text, LOG_MOST));
+      const lost: string[] = [];
+      const keeps = (work: () => void) => {
+        try {
+          work();
+          return true;
+        } catch (error) {
+          lost.push((error as Error).message);
+          return false;
         }
-      } catch (error) {
-        say(`couldn't keep the logs of what the standby did: ${(error as Error).message}`);
+      };
+      if (keeps(() => ownKept(p.logs))) {
+        for (const [id, text] of Object.entries(logs))
+          keeps(() => {
+            const path = log(id);
+            // By the jobs there are, and never over one that is here.
+            if (given.get(id) !== undefined && !existsSync(path)) writeSecret(path, unpacked(text, LOG_MOST));
+          });
       }
+      if (lost.length > 0) say(`couldn't keep all logs of what the standby did: ${printable(lost[0] as string)}`);
     } finally {
       given.close();
     }
@@ -201,7 +233,9 @@ export function takeBack(
       // Once the jobs they are for are here: one that is for none is deleted.
       new Made(p.celesto).put(copy.asked.filter(isAsked));
     } catch (error) {
-      say(`couldn't write down the computers that the standby asked of Celesto: ${(error as Error).message}`);
+      say(
+        `couldn't write down the computers that the standby asked of Celesto: ${printable((error as Error).message)}`,
+      );
     }
     return taken;
   } finally {

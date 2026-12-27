@@ -108,6 +108,8 @@ export class Holding {
   /** No answer came. How long until the next beat. */
   unanswered(): number {
     this.#silent ??= this.#asked;
+    // Silent for as long, the starter counts this one as back only from its next answer on, and so may keep them as long again.
+    if (this.#asked - this.#silent >= SILENT_MS) this.#theirs = undefined;
     if (this.#asked - this.#silent >= ALONE_MS) this.#alone = true;
     return RETRY_MS;
   }
