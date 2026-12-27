@@ -459,9 +459,29 @@ for (const hand of ["pointer", "keyboard"] as const) {
         // Where the keyboard was, on the button that is there now.
         expect(await page.js(`document.activeElement === document.querySelector("${button}")`)).toBe(true);
         expect(await page.value("input[name='labels']")).toBe("chrome");
+        await page.use("a[href='#/machines']");
+        // Nor is what is typed on the page gone to lost, once a slow answer comes.
+        await page.js(`(() => {
+          const real = fetch;
+          window.held = Promise.withResolvers();
+          window.fetch = async (path, options) => {
+            const res = await real(path, options);
+            if (options.method === "POST") await held.promise;
+            return res;
+          };
+          window.release = () => {
+            window.fetch = real;
+            held.resolve();
+          };
+        })()`);
         await page.use(button);
+        await page.use("a[href='#/machines?label=mac']");
+        await page.fill("input[name='labels']", "docker");
+        await page.js("release()");
+        await until("the answer", async () => (await page.text(button)) === "Pause");
+        expect(await page.value("input[name='labels']")).toBe("docker");
         await page.sees(deaf, ".standby");
-        expect([await page.text(button), starter.beats.at(-1)?.stand]).toEqual(["Pause", true]);
+        expect(starter.beats.at(-1)?.stand).toBe(true);
         // One that can't be says why, through a refresh.
         rmSync(file);
         await page.use(button);

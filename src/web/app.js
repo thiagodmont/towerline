@@ -611,12 +611,11 @@ async function pauseStandby(button) {
   const said = button.closest(".standby").querySelector(".said");
   said.replaceChildren();
   said.classList.remove("refused");
-  const { hash } = location;
   await change("standby", { paused: button.dataset.paused === "true" }, said);
   button.setAttribute("aria-disabled", "false");
-  // What was asked for meanwhile was dropped: a refresh, or the page that the reader went to. The rest of this one stays as it
-  // is, with what is being typed there.
-  await show(location.hash !== hash);
+  // What was asked for meanwhile was dropped: a refresh, or the page that the reader went to. The one that is in place stays as
+  // it is, with what is being typed there.
+  await show(location.hash !== from);
 }
 
 view.addEventListener("click", (event) => {
