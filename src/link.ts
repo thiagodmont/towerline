@@ -274,6 +274,8 @@ export function readRouter(path: string): RouterFile | undefined {
     const { addresses = [] } = kept;
     const words = [kept.address, kept.name, kept.cert, kept.key, ...addresses];
     new X509Certificate(kept.cert);
+    // Labels that can't be read aren't known: the router says them again with its next answer.
+    if (kept.labels !== undefined && labelsProblem(kept.labels) !== undefined) delete kept.labels;
     return words.every((word) => typeof word === "string" && word !== "") ? kept : undefined;
   } catch {
     return undefined;

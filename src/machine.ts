@@ -183,6 +183,8 @@ export class MachineTarget implements Target, RunnersWork {
     MachineTargetOptions;
   readonly #handed = new Map<string, Handed>();
   readonly #asking = new Map<string, Asking>();
+  /** Those with other labels since they asked last, which no ask was held to be told with. */
+  readonly #untold = new Set<string>();
   /** Those waiting for a runner with room. */
   readonly #changed = new Set<() => void>();
 
@@ -390,7 +392,9 @@ export class MachineTarget implements Target, RunnersWork {
     }
     // Given before, and the answer was lost.
     const due = this.#due(name);
-    if (due !== undefined || over === undefined || over.aborted) return due;
+    // Its labels changed between two of its asks: this one is answered at once, as it hears them with that.
+    const untold = this.#untold.delete(name);
+    if (due !== undefined || untold || over === undefined || over.aborted) return due;
     const { promise, resolve } = Promise.withResolvers<GivenJob | undefined>();
     asking.answer = resolve;
     const end = () => resolve(undefined);
@@ -470,9 +474,11 @@ export class MachineTarget implements Target, RunnersWork {
     return goOn;
   }
 
-  /** A machine has other labels: its ask is answered now, as it hears them with that. */
+  /** A machine has other labels: the ask it holds, or else its next, is answered at once, as it hears them with that. */
   labelled(name: string): void {
-    this.#asking.get(name)?.answer?.(undefined);
+    const answer = this.#asking.get(name)?.answer;
+    if (answer === undefined) this.#untold.add(name);
+    else answer(undefined);
   }
 
   /** A machine has another name: what it runs, or was offered, is its still. */
@@ -480,6 +486,7 @@ export class MachineTarget implements Target, RunnersWork {
     const asking = this.#asking.get(from);
     this.#asking.delete(from);
     if (asking !== undefined) this.#asking.set(to, asking);
+    if (this.#untold.delete(from)) this.#untold.add(to);
     for (const handed of this.#handed.values()) {
       if (handed.offered.delete(from)) handed.offered.add(to);
       if (handed.runner === from) handed.runner = to;
@@ -492,6 +499,7 @@ export class MachineTarget implements Target, RunnersWork {
   removed(name: string): void {
     this.#asking.get(name)?.answer?.(undefined);
     this.#asking.delete(name);
+    this.#untold.delete(name);
     for (const [id, handed] of this.#handed) {
       handed.offered.delete(name);
       if (handed.runner !== name) continue;

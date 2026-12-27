@@ -19,7 +19,7 @@ import { AgentClient } from "../src/client.ts";
 import { type Code, parseCode } from "../src/code.ts";
 import { aboutNow } from "../src/configure.ts";
 import { placesSent } from "../src/jobs.ts";
-import { join as joinRouter, routerSide } from "../src/link.ts";
+import { join as joinRouter, readRouter, routerSide } from "../src/link.ts";
 import { LOG_CAP } from "../src/logs.ts";
 import {
   type Ask,
@@ -163,6 +163,29 @@ describe("the router's side", () => {
     const two = (id: string) => job({ id, weight: 2 });
     expect(of.hasRoom(two("3"), [two("1"), two("2")])).toBe(true);
     expect(of.hasRoom(two("4"), [two("1"), two("2"), two("3")])).toBe(false);
+  });
+
+  it("tells a machine that its labels changed at once: with the ask it holds, or else with its next", async () => {
+    const of = target();
+    const held = asks(of, "phone", 1);
+    of.labelled("phone");
+    expect(await held.given).toBeUndefined();
+    // It holds none now: the next isn't held, under the name it has by then, and the one after it is.
+    of.labelled("phone");
+    of.renamed("phone", "pixel");
+    machines = [known("pixel")];
+    expect(await asks(of, "pixel", 1).given).toBeUndefined();
+    const next = asks(of, "pixel", 1);
+    const first = await Promise.race([next.given.then(() => "answered"), Bun.sleep(20).then(() => "held")]);
+    expect(first).toBe("held");
+    next.end();
+    // One that was removed has none to hear.
+    of.labelled("pixel");
+    of.removed("pixel");
+    const again = asks(of, "pixel", 1);
+    const other = await Promise.race([again.given.then(() => "answered"), Bun.sleep(20).then(() => "held")]);
+    expect(other).toBe("held");
+    again.end();
   });
 
   it("holds a machine for the job that waits for it, and leaves the others to those after", () => {
@@ -1442,7 +1465,8 @@ jobs:
   });
 
   it("have the labels their router's user gave them, each told its own at once, and none they say themselves", async () => {
-    const mac = await router();
+    // An ask is held for longer than a test may take: only what the router says at once is heard.
+    const mac = await router({ network: { name: "mac", holdMs: 200_000, retryMs: 10, listenAgainMs: 20 } });
     const phone = await runner();
     await connected(mac);
     const said = async (args: string[], on = "mac") => {
@@ -1463,7 +1487,14 @@ jobs:
     // It hears them with the ask it holds, and knows them while its router is away: of the router's, nothing.
     await until("the runner to hear its labels", async () => (await has(phone, "phone"))?.length === 2);
     expect(await has(phone, "mac")).toBeNull();
-    expect(JSON.parse(readFileSync(paths(home("phone")).router, "utf8")).labels).toEqual(["chrome", "gpu"]);
+    const { labels, ...rest } = JSON.parse(readFileSync(paths(home("phone")).router, "utf8"));
+    expect(labels).toEqual(["chrome", "gpu"]);
+    // Labels that can't be read aren't known: they are no reason to have no router.
+    const file = join(root, "router.json");
+    for (const wrong of ["chrome", ["macos"], [1]]) {
+      writeFileSync(file, JSON.stringify({ ...rest, labels: wrong }));
+      expect(readRouter(file)).toEqual(rest);
+    }
     // This one's are a setting of its own.
     expect((await said(["label", "mac", "cloudflare"])).err).toBe("✓ mac has cloudflare now (before: no label)\n");
     expect(JSON.parse(readFileSync(paths(home("mac")).config, "utf8")).labels).toEqual(["cloudflare"]);
