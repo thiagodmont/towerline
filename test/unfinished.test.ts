@@ -273,6 +273,44 @@ jobs:
     });
   }
 
+  // Its main working tree may be on another branch, and has another name; a bare repository has none.
+  for (const kind of ["a worktree on no branch", "a worktree of a bare repository"]) {
+    it(`is finished as it was begun: from ${kind}`, async () => {
+      const commit = committed(CI);
+      const made = realpathSync(mkdtempSync(join(tmpdir(), "tl-trees-")));
+      const main = repo;
+      try {
+        const of = kind.includes("bare") ? join(made, "web.git") : main;
+        if (of !== main) {
+          git("clone", "-q", "--bare", main, of);
+          repo = of;
+          git("remote", "set-url", "origin", REMOTE);
+        }
+        git("worktree", "add", "-q", "--detach", join(made, "fix"), commit);
+        repo = join(made, "fix");
+        start();
+        const { first, pid } = await begun();
+        process.kill(pid, "SIGSTOP");
+        await agent?.stop();
+        await kill(pid, "SIGKILL");
+        start();
+        cloud.end(first.id, passed({ word: "yes" }));
+        for (const n of [2, 3]) cloud.end((await nth(n)).id, passed());
+        await until("its run to end", async () => (await goes(commit)).every((going) => !going));
+        const its = (agent as Agent).queue.list().map((job) => [job.project, job.branch ?? null, job.state]);
+        const cut = its.filter(([, , state]) => state === "canceled");
+        expect([cut.length, its.length]).toEqual([1, 4]);
+        expect(new Set(its.map(([project, branch]) => `${project} ${branch}`))).toEqual(
+          new Set([`${first.project} null`]),
+        );
+        expect((await towerline("wait", "--commit", commit)).code).toBe(0);
+      } finally {
+        repo = main;
+        rmSync(made, { recursive: true, force: true });
+      }
+    });
+  }
+
   it("runs no job again that failed, was canceled or is lost, nor what needs it", async () => {
     const commit = committed(CI);
     start();
@@ -489,6 +527,14 @@ describe("the runs to finish", () => {
     expect(asked).toEqual(["r"]);
     // Whoever says it is that run still is told: only the one that goes on with it is not.
     expect([its.taken({ id: "r" }), its.taken({ id: "r", goesOn: true }), its.taken({})]).toEqual([true, false, false]);
+  });
+
+  it("aren't said to come once they said themselves again and ended, before the first look", () => {
+    began({ jobs: [{ name: "ci/b", targets: ["cloud"], after: [] }] });
+    const its = unfinished();
+    expect(its.list(["cloud"])).toHaveLength(1);
+    store.runEnded("r");
+    expect(its.list(["cloud"])).toEqual([]);
   });
 
   it("are their own process's once that says itself again", () => {

@@ -250,13 +250,22 @@ export class Coming {
         this.#kept?.runEnded(id);
       };
       if (how === undefined || its.run.over === true) end();
-      else {
-        const timer = setTimeout(end, this.#cutMs);
-        timer.unref?.();
-        this.#cut.set(id, timer);
-      }
+      else this.#later(id, end);
     };
     return { id, remove };
+  }
+
+  /** Keeps the end of a run that was cut short in a while: one that can't be kept then (a full disk, say) is tried again. */
+  #later(id: string, end: () => void): void {
+    const timer = setTimeout(() => {
+      try {
+        end();
+      } catch {
+        this.#later(id, end);
+      }
+    }, this.#cutMs);
+    timer.unref?.();
+    this.#cut.set(id, timer);
   }
 
   /** A run is this now. Whether it is connected. */

@@ -162,7 +162,9 @@ async function finish(id: string, client: AgentClient, io: Io, sys: System, dir:
     );
     return EXIT.error;
   }
-  return run(["--detach", "--finish", id, ...how.args], io, { ...sys, cwd: root });
+  // As it was: its worktree may have had another name, and its folder may be on another branch by now.
+  const as = ["--project", its.project, "--branch", its.branch ?? "HEAD"];
+  return run(["--detach", "--finish", id, ...as, ...how.args], io, { ...sys, cwd: root });
 }
 
 async function rerunOne({ job: ref, on }: Options, client: AgentClient, io: Io, sys: System, dir: string) {

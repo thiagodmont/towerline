@@ -302,13 +302,15 @@ export class Queue {
 
   /**
    * Lets go of the jobs followed on that a run in a terminal waited for, and that no run came to take back: as when that
-   * run leaves, its job is stopped. A background run's goes on, as no one watches those.
+   * run leaves, its job is stopped. A background run's goes on, as no one watches those: one that was left since this
+   * agent started is stopped in its own time (`leave`).
    */
   unheld(): void {
-    for (const id of this.#followedOn) {
-      if (this.#store.get(id)?.background !== true) this.#leaveNow(id);
+    for (const id of [...this.#followedOn]) {
+      if (this.#store.get(id)?.background === true) continue;
+      this.#followedOn.delete(id);
+      this.#leaveNow(id);
     }
-    this.#followedOn.clear();
   }
 
   /**

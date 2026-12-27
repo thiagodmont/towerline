@@ -1035,7 +1035,12 @@ export async function runList(
   };
   /** How the agent goes on with it, were its process gone: only for one in the background, which nobody sits at. */
   const how: RunHow | undefined = lasts
-    ? { args: options.args as string[], root: at.cwd, replaces: options.replace !== undefined }
+    ? {
+        args: options.args as string[],
+        // A folder that has a working tree: git's own, which a bare repository's worktrees have, runs none of its jobs.
+        root: background?.from?.repo ?? root,
+        replaces: options.replace !== undefined,
+      }
     : undefined;
   const saysItself = async () => {
     const [found, dirty] = await Promise.all([madeFor(options, at), background === undefined ? hasChanges(at) : false]);

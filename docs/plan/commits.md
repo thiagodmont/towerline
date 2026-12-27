@@ -105,8 +105,8 @@ they would have been. No second copy starts: the agent refuses a run's id from a
 - **it began over a day ago.**
 - **it can't be started for 10 minutes** (the folder is gone, the commit too, Docker isn't up): tried each 30 seconds.
 
-**An agent that lives sees it too**: a background run that was killed. Its jobs here are stopped at once, as no one reads
-them. Its connection's end is taken for its own only after 30 seconds, in which a cloud's job of it goes on: a computer that
+**An agent that lives sees it too**: a background run that was killed. Its job that ran here is `lost` at once, though its
+command may run still. Its connection's end is taken for its own only after 30 seconds, in which a cloud's job of it goes on: a computer that
 shuts down stops its programs in any order, and the run may go first. After that nobody comes back for it, so it is over.
 
 **What is said meanwhile**: `towerline ls` has its jobs among those to come ("as its run was cut short: it goes on in a moment"),

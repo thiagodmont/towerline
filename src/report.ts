@@ -166,7 +166,8 @@ export class Reporter {
     for (const job of this.#store.list()) {
       if (job.report !== true) continue;
       const reported = this.#store.reported(job.id);
-      if (reported === SUPERSEDED || (FINAL.has(job.state) && reported === key(this.#statusOf(job)))) continue;
+      // As it ends here: one that only waited is said to come still, which is the other agent's to change.
+      if (reported === SUPERSEDED || (FINAL.has(job.state) && reported === key(statusOf(job)))) continue;
       this.#store.setReported(job.id, GAVE_UP);
     }
   }

@@ -92,6 +92,20 @@ describe("the jobs a run is still to queue", () => {
     ]);
   });
 
+  it("are over a while after their run was cut short, tried again when that can't be kept", async () => {
+    let tries = 0;
+    const runEnded = () => {
+      if (++tries < 3) throw new Error("no space left on the disk");
+    };
+    const coming = new Coming({ runBegan: () => {}, runNow: () => {}, runEnded }, 1);
+    const how = { args: ["--set", "all"], root: "/web", replaces: false };
+    coming.add({ project: "web", commit: "abc", planned: ["a"], left: ["a"], jobs: [], how }).remove();
+    expect(tries).toBe(0);
+    await until(() => tries === 3);
+    await Bun.sleep(10);
+    expect(tries).toBe(3);
+  });
+
   it("go to the targets there are, or are said as they came when there is none", () => {
     const coming = new Coming();
     const { id, remove } = coming.add({ project: "web", jobs: [job("b", ["boat", "local"]), job("c", ["boat"])] });

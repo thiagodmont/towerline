@@ -86,7 +86,8 @@ export class Unfinished {
   /** What each is still to run, as a run that is connected says it (`Coming.list`). */
   list(here: readonly string[]): RunToCome[] {
     return [...this.#runs.values()].flatMap((run) => {
-      if (this.#o.coming.has(run.id)) return [];
+      // One that said itself again may have ended since the last look.
+      if (this.#o.coming.has(run.id) || !this.#o.store.isOpen(run.id)) return [];
       const its = this.#o.store.jobsOfRun(run.id);
       const goes = new Set(its.filter((job) => !FINAL.has(job.state)).map((job) => job.id));
       const jobs: JobToCome[] = [
