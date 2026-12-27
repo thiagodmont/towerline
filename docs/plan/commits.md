@@ -157,7 +157,7 @@ towerline rerun --failed             # the jobs of HEAD's commit that didn't pas
   come in a run that goes on); a command from a
   terminal (its folder and environment aren't kept); one that ran a working tree's changes; one of a Towerline from before
   this; a commit no known repository has; one that a standby gave back, once its commit isn't its branch's head any more
-  (docs/plan/standby.md › What protects the standby). A job a router gave this machine is run again there.
+  (docs/plan/protection.md › What comes back). A job a router gave this machine is run again there.
 - A background command gets the environment of the terminal `rerun` is typed in, not the one it had: that isn't kept.
 - **By a click, in the menu bar and on the dashboard** (TOW-89): for a job that failed, was canceled or was lost, `towerline
   rerun <job>` itself, so that it does and refuses the same in the same words. It names every target the job may run on and
