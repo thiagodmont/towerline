@@ -98,6 +98,13 @@ describe("towerline router", () => {
     }).toEqual(sample);
   });
 
+  it("knows of one that was set up a moment ago", async () => {
+    starts();
+    expect((await router()).out).toContain("none is set up");
+    setUp();
+    expect((await router()).out).toContain(`starter: ${told.address}, which answered`);
+  });
+
   it("has it take over no more, and again, which its starter hears at once", async () => {
     setUp();
     starts();

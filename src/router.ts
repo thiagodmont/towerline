@@ -35,8 +35,10 @@ export async function router(
   try {
     if (what === "status") {
       let view = await routerView(dir, sys);
-      // An agent that has just started hasn't heard of it yet.
-      if (view.standby?.heard === null && view.standby.wrong === null) view = await routerView(dir, sys, true);
+      // It may have been set up a moment ago, or the agent has just started: it hasn't heard of it yet.
+      const { standby } = view;
+      if (standby === null || (standby.heard === null && standby.wrong === null))
+        view = await routerView(dir, sys, true);
       io.out(json ? `${JSON.stringify(view)}\n` : routerText(view, now()));
       return EXIT.ok;
     }

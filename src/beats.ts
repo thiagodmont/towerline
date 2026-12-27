@@ -111,20 +111,26 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
   };
 }
 
-/** The projects whose pushes a standby hears, each repository once, and those that it doesn't, and why. */
+/**
+ * The projects whose pushes a standby hears, each repository once, and those that it doesn't, and why: as `standsForOf` tells it.
+ * One with another folder that is heard is heard.
+ */
 export function heardOf({ now, before, never, none }: Listed): Pick<RouterView, "hears" | "missing"> {
   const hears: RouterView["hears"] = [];
-  const saying = (why: string) => (project: string) => ({ project, why });
+  const watchesNone = "its `towerline.yml` watches no branch (`watch:`)";
   const missing = [
-    ...none.map(saying("its `towerline.yml` watches no branch (`watch:`)")),
-    ...never.map(saying("its settings can't be read now (the agent's log says why)")),
+    ...none.map((project) => ({ project, why: watchesNone })),
+    ...never.map((project) => ({ project, why: "its settings can't be read now (the agent's log says why)" })),
   ];
-  for (const { project, repo } of [...now, ...before]) {
-    if (repo === undefined || hostOf(repo) === undefined)
+  for (const { project, repo, watch } of [...now, ...before]) {
+    if (Object.values(watch).every((set) => set === false)) missing.push({ project, why: watchesNone });
+    else if (repo === undefined || hostOf(repo) === undefined)
       missing.push({ project, why: "Towerline doesn't know its code host" });
+    else if (typeof parseHeard({ project, repo, watch, heads: {} }) === "string")
+      missing.push({ project, why: "its `origin` isn't an https or ssh address" });
     else if (!hears.some((its) => its.repo === repo)) hears.push({ project, repo });
   }
-  return { hears, missing };
+  return { hears, missing: missing.filter(({ project }) => !hears.some((its) => its.project === project)) };
 }
 
 /** What a starter answered, checked as far as it is used here. Throws when it isn't that. */

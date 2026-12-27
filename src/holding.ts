@@ -10,11 +10,11 @@ import { type Answer, BEAT_MS, SILENT_MS } from "./starter.ts";
 const MARGIN_MS = 15_000;
 
 /**
- * How long after a beat that isn't answered the next is said, from when it was, and how many go unanswered before it goes
- * on alone.
+ * How long after a beat that isn't answered the next is said, from when it was, and how long after the first of them it goes on
+ * alone: with the fourth, and no sooner when more are said between them (`Beats.asks`). A timer may be a little early.
  */
 const RETRY_MS = 15_000;
-const MOST_UNANSWERED = 4;
+const ALONE_MS = 3 * RETRY_MS - 1000;
 
 /** Longer than this between two beats, and the computer slept: what was so before says nothing any more. */
 const SLEPT_MS = BEAT_MS + 60_000;
@@ -25,7 +25,8 @@ export class Holding {
   #alone = false;
   /** Whether a standby may take them too, as its starter said. */
   #shared = false;
-  #unanswered = 0;
+  /** When the first beat was said of those that weren't answered since the last that was. */
+  #silent: number | undefined;
   #asked = Number.NEGATIVE_INFINITY;
   /** The round whose pushes it holds, once it has the heads that came with it. */
   #round: number | undefined;
@@ -53,10 +54,13 @@ export class Holding {
   /** A beat is about to be said. */
   asks(now: number): void {
     // By a clock that was set back, what the last answer gave would be good for longer than the starter waits.
-    if (now < this.#asked) this.#until = Number.NEGATIVE_INFINITY;
+    if (now < this.#asked) {
+      this.#until = Number.NEGATIVE_INFINITY;
+      this.#silent = undefined;
+    }
     if (now - this.#asked > SLEPT_MS) {
       this.#alone = false;
-      this.#unanswered = 0;
+      this.#silent = undefined;
     }
     this.#asked = now;
   }
@@ -67,7 +71,7 @@ export class Holding {
    */
   answered(asked: number, { yours, round, shared }: Pick<Answer, "yours" | "round" | "shared">): boolean {
     const held = this.#round !== undefined && this.#round === round && this.holds(asked);
-    this.#unanswered = 0;
+    this.#silent = undefined;
     this.#alone = false;
     this.#shared = shared === true;
     if (!yours) {
@@ -87,7 +91,8 @@ export class Holding {
 
   /** No answer came. How long until the next beat. */
   unanswered(): number {
-    if (++this.#unanswered >= MOST_UNANSWERED) this.#alone = true;
+    this.#silent ??= this.#asked;
+    if (this.#asked - this.#silent >= ALONE_MS) this.#alone = true;
     return RETRY_MS;
   }
 }
