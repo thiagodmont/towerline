@@ -85,10 +85,13 @@ describe("what a standby gave back, on the router", () => {
     expect(await listed("")).not.toHaveProperty("back");
     // Each says how it ended by itself.
     await until("the rest to run", () => Object.values(place.last(commit)).join() === "success,success,success");
-    // What ended here is said beside them, however many there were.
+    // What ended here is said beside them, however many there were, and so is one that only waited there.
     const names = ({ recent = [] }: LsExtra) => recent.map(({ name, target }) => [name, target]);
-    expect(names(await listed("?back=1&recent=2"))).toEqual([["ci/mine", "local"]]);
-    expect(names(await listed("?recent=2"))).toHaveLength(2);
+    expect(names(await listed("?back=1&recent=4"))).toEqual([
+      ["ci/mine", "local"],
+      ["ci/mine", null],
+    ]);
+    expect(names(await listed("?recent=4"))).toHaveLength(4);
     expect(jobs.call({ agent } as Computer).map(({ name, state, target }) => [name, state, target])).toEqual([
       ["ci/build", "passed", "instabox"],
       ["ci/test", "passed", "instabox"],

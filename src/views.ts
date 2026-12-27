@@ -298,7 +298,7 @@ const hasEnded = (job: Job): job is Job & { endedAt: number } => job.endedAt !==
 
 /**
  * The jobs that came back and ended, in the order that they are shown in: what didn't pass is what to look at. One that only
- * waited there did nothing, as for this machine: its run goes on with it here, or a newer one has it.
+ * waited there, as for this machine, did nothing: it is among those that ended lately, as one that waited as an agent restarted.
  */
 export const backInOrder = (jobs: readonly Job[]): (Job & { endedAt: number })[] =>
   jobs

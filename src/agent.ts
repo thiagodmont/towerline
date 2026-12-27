@@ -65,6 +65,7 @@ import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 import {
   type BackJobs,
+  backInOrder,
   backOf,
   type LsBack,
   type LsStandby,
@@ -1553,7 +1554,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
         const n = Number(recent);
         if (!/^[0-9]+$/.test(recent) || n > 100) return json(400, { error: "`recent` is a whole number, 100 at most" });
         // Those that came back from a standby are said apart, and take no one's place here.
-        const apart = new Set(came?.jobs.map(({ id }) => id));
+        const apart = new Set(backInOrder(came?.jobs ?? []).map(({ id }) => id));
         extra.recent = ctx.queue
           .recent(n + apart.size)
           .filter(({ id }) => !apart.has(id))
