@@ -79,6 +79,8 @@ here, in the code or on a card, is the section of that name: this list says whic
   › Workflow jobs · › The files a job keeps
 - [routing](plan/routing.md): before you change `.towerline/towerline.yml`: `targets`, `runs-on`, `on:`, sets.
   › Routing
+- [labels](plan/labels.md): before you change `labels:`, or `towerline machines label`.
+  › Labels · › A machine's labels · › A job's labels · › Where it goes · › Labels, in order
 - [targets](plan/targets.md): before you change what every target shares, a start that is refused, or the providers'
   keys.
   › Cloud targets · › A start that is refused · › Providers' keys, and what a machine says of its targets
