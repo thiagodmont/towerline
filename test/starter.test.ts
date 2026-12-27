@@ -336,10 +336,9 @@ describe("what a container starts from", () => {
     await its.time.pass(61 * MINUTE);
     const { started } = host;
     expect([await away(), host.started, router.last?.standby]).toEqual([["router"], started, undefined]);
-    // Of another sending nothing is known: it may have other keys.
+    // Of another sending nothing is known yet: it may have other keys.
     host.sent = "s2";
-    its.failing.tries = 1;
-    await its.time.pass(5 * MINUTE);
+    its.putAway();
     expect([await away(), told]).toEqual([["standby"], [[REPO], [REPO, API]]]);
   });
 
