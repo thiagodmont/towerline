@@ -174,9 +174,9 @@ export class Watcher {
 
   async #pass(): Promise<void> {
     try {
-      const { now } = await this.list();
+      const { now, before } = await this.list();
       const seen = readSeen(this.#file);
-      if (own(seen, now)) this.#keep(seen);
+      if (own(seen, [...now, ...before])) this.#keep(seen);
       for (const its of now) {
         // One repository that fails (its heads not kept) leaves the others looked at.
         await this.#each(its.project, () => this.#look(its, seen));
@@ -410,7 +410,7 @@ export class Watcher {
 export const fetchCommit = (root: string, commit: string, git: Git): ReturnType<Git> =>
   git(["fetch", "--quiet", "--no-write-fetch-head", "origin", commit], root);
 
-/** Under what the heads are kept that another Towerline dealt with, until its repository's folder here is read. */
+/** Under what the heads are kept that another Towerline dealt with, until its repository's folders here are known. */
 const dealtWith = (repo: string): string => `> ${repo}`;
 
 /** The heads of a repository's branches as they are kept, what another dealt with over its own. */

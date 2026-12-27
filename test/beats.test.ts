@@ -114,7 +114,7 @@ describe("what a standby would need", () => {
 });
 
 /** Whether it has a standby: one that has any head, then. */
-const has = async (its: Beats) => (await its.elsewhere(HEAD, async () => true)) === true;
+const has = async (its: Beats) => (await its.elsewhere(HEAD, REPO, async () => true)) === true;
 
 /** What a starter answers a router, one after the other: the last again and again. */
 class Told {
@@ -294,10 +294,25 @@ describe("a router's beats", () => {
     expect(said.at(-1)).toBe("the starter of its standby answers again");
   });
 
+  it("have it go on alone no later when each keeps it waiting before it isn't answered", async () => {
+    at();
+    told.answers = [new Error("slow")];
+    // At its own pace: another wait between two of them would be 15 seconds of this test.
+    const its = starts({
+      pace: 1,
+      standsFor: async () => {
+        now += 15_000;
+        return {} as StandsFor;
+      },
+    });
+    await until("it to go on alone", () => its.takes);
+    its.stop();
+  });
+
   it("let a new head lie while a standby may take it too, and leave it to that one once it has a status", async () => {
     at();
     const its = starts();
-    const asks = (head: string, status?: boolean) => its.elsewhere(head, async () => status);
+    const asks = (head: string, status?: boolean, repo = REPO) => its.elsewhere(head, repo, async () => status);
     await until("it to hold", () => holds === 1);
     // The pushes are this router's alone.
     expect([await asks("a", false), await asks("a", true)]).toEqual([false, true]);
@@ -309,6 +324,7 @@ describe("a router's beats", () => {
       now += 1;
       // It had none, or it isn't known: this router's then. The other one began to lie later.
       expect([await asks("a", false), await asks("a"), await asks("b")]).toEqual([false, false, "later"]);
+      expect(await asks("a", false, OTHER)).toBe("later");
       expect(await asks("b", true)).toBe(true);
       told.answers = [{}];
       await until("them to be its own again", async () => (await asks("c", false)) === false);

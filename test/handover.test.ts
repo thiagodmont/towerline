@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Ended } from "../src/model.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { FolderHost } from "./fixtures/folderhost.ts";
-import { type Computer, Place, REPO } from "./fixtures/place.ts";
+import { type Computer, Place } from "./fixtures/place.ts";
 import { until } from "./until.ts";
 
 /*
@@ -186,24 +186,30 @@ describe("a router and its standby", () => {
     }
     const last = commits.at(-1) as string;
     const done = new Set<string>();
-    await until("the last push to be over", () => {
+    const endAll = () => {
       for (const { id } of place.cloud.started) {
         if (done.has(id)) continue;
         done.add(id);
         place.cloud.end(id, passed({ word: "yes" }));
       }
+    };
+    await until("the last push to be over", () => {
+      endAll();
       const { build, test } = place.last(last);
       return build === "error" || test === "success" || test === "error";
     });
-    // No job of a push was started twice, on any of them.
-    const started = place.cloud.started.map(({ commit, name }) => `${commit} ${name}`);
-    expect(started).toEqual([...new Set(started)]);
-    // The computer has all of it once it is back.
+    // The computer has all of it once it is back, and goes on with what is left.
     const back = wakes();
     await until("no container", () => host.container === undefined);
     await said("the standby gave back");
     const jobs = back.jobs().filter((job) => job.commit === last);
     expect(jobs.map(({ name }) => name)).toContain("ci/build");
-    expect(REPO).toBeString();
+    await until("nothing to wait", () => {
+      endAll();
+      return Object.values(place.last(last)).every((state) => state !== "pending");
+    });
+    // No job of a push was started twice, on any of them, the computer too.
+    const started = place.cloud.started.map(({ commit, name }) => `${commit} ${name}`);
+    expect(started).toEqual([...new Set(started)]);
   }, 120_000);
 });

@@ -964,7 +964,7 @@ export function startAgent({
           ? {
               // Its standby may have it, when the two couldn't hear each other. No answer keeps no router waiting.
               elsewhere: async (head: string, repo: string) =>
-                beats?.elsewhere(head, async () => (hostOf ?? codeHostOf)(repo)?.hasStatus(head)) ?? false,
+                beats?.elsewhere(head, repo, async () => (hostOf ?? codeHostOf)(repo)?.hasStatus(head)) ?? false,
               takes,
               onKept: () => beats?.soon(),
             }

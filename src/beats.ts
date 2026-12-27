@@ -191,14 +191,20 @@ export class Beats {
    * while they can't hear each other: the standby runs it as it sees it, and this router once it has lain for a while
    * with no status (`later` before that). No answer from the code host keeps no router waiting.
    */
-  async elsewhere(head: string, hasStatus: () => Promise<boolean | undefined>): Promise<boolean | "later"> {
+  async elsewhere(
+    head: string,
+    repo: string,
+    hasStatus: () => Promise<boolean | undefined>,
+  ): Promise<boolean | "later"> {
     if (this.#holding === undefined) return false;
     const has = (await hasStatus()) === true;
     const now = this.#now();
     if (!this.#holding.shared(now)) this.#lie.clear();
     if (has || !this.#holding.shared(now)) return has;
-    const since = this.#lie.get(head) ?? now;
-    this.#lie.set(head, since);
+    // Two repositories may have the same commit, and not at the same time.
+    const its = `${repo} ${head}`;
+    const since = this.#lie.get(its) ?? now;
+    this.#lie.set(its, since);
     return now - since < LET_LIE_MS ? "later" : false;
   }
 
@@ -277,7 +283,8 @@ export class Beats {
       if (answer.parcel !== undefined) void this.#take(at, answer.parcel);
       return BEAT_MS;
     } catch (error) {
-      const wait = holding.unanswered();
+      // From when it asked: one that doesn't answer at all keeps it waiting no longer than one that refuses.
+      const wait = Math.max(0, asked + holding.unanswered() - this.#now());
       const why = (error as Error).message;
       if (holding.alone(this.#now()) && !this.#stopped)
         this.#once(
