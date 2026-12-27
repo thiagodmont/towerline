@@ -298,11 +298,13 @@ export class Starter {
 
   /** What there is to do now, one step of it, and when the next is. The host calls it (`Host.wake`). */
   async tick(): Promise<void> {
-    const kept = await this.#one(() => this.#due());
-    const standing = kept?.standing;
-    if (kept === undefined) return;
+    const due = await this.#one(() => this.#due());
+    if (due === undefined) return;
+    const { kept, away } = due;
+    const { standing } = kept;
     try {
-      if (standing === undefined) await (kept.leftover ? this.#takeAway() : this.#prepare(kept));
+      if (standing === undefined)
+        await (kept.leftover ? this.#takeAway() : away ? this.#tryAgain(kept) : this.#prepare(kept));
       else if (!standing.up) await this.#start(kept, standing);
       else await this.#look(kept, standing);
       await this.#host.wake(this.#host.now());
@@ -312,23 +314,24 @@ export class Starter {
   }
 
   /** Whether there is something to do, and the state it is done from: what is about to be is kept first. */
-  async #due(): Promise<Kept | undefined> {
+  async #due(): Promise<{ kept: Kept; away: boolean } | undefined> {
     const now = this.#host.now();
     const kept = await this.#kept();
     if (kept === undefined) return undefined;
     const away = now - kept.heard >= SILENT_MS;
     const { standing } = kept;
     if (standing === undefined) {
-      if (kept.leftover) return kept;
-      if (!away && !isPrepared(kept, this.#host.sent, now)) return kept;
+      if (kept.leftover || (!away && !isPrepared(kept, this.#host.sent, now))) return { kept, away };
       if (!away) await this.#host.wake(kept.heard + SILENT_MS);
       if (!away || !kept.stand || kept.repositories.length === 0) return undefined;
-      // One that hears nothing is no use, until its keys are enough for something: that is seen to with no router too.
-      if (heard(kept, this.#host.sent).length === 0) {
-        const next = (kept.prepared as Prepared).at + MOST_PREPARE_AGAIN_MS;
-        if (now >= next) return kept;
-        await this.#host.wake(next);
-        return undefined;
+      // What its keys lacked may be there by now, or more may be missing: they are tried once more before one starts. One that
+      // hears nothing is no use, so it is seen to each hour then, with no router too.
+      const its = heard(kept, this.#host.sent);
+      if (its.length < kept.repositories.length) {
+        const { at } = kept.prepared as Prepared;
+        const next = at + MOST_PREPARE_AGAIN_MS;
+        if (at < kept.heard + SILENT_MS || now >= next) return { kept, away };
+        if (its.length === 0) return void (await this.#host.wake(next));
       }
       // What the last one gave back, and the router never asked for, is gone on with.
       const last = kept.parcels.at(-1);
@@ -345,9 +348,9 @@ export class Starter {
       // too (`ANYWAY_MS`): what it takes from now on is newer than what that one has.
       standing.takes = true;
       kept.round++;
-    } else return kept;
+    } else return { kept, away };
     await this.#keep(kept);
-    return kept;
+    return { kept, away };
   }
 
   /** A container that isn't needed any more, and what was kept of what is over. */
@@ -388,12 +391,12 @@ export class Starter {
     });
   }
 
-  /** Tries the keys again that weren't enough for each repository, and says which they are enough for now. */
-  async #tryAgain({ repositories }: Kept): Promise<string[]> {
+  /** Tries the keys again that weren't enough for each repository, and nothing else: a standby may be waited for. */
+  async #tryAgain({ repositories }: Kept): Promise<void> {
     const tried = await this.#host.tries(repositories).catch(() => undefined);
-    return this.#change((kept) => {
-      if (tried !== undefined) (kept.prepared as Prepared).keys = tried;
-      return heard(kept, this.#host.sent);
+    await this.#change((kept) => {
+      const its = { at: this.#host.now(), tried: tried !== undefined };
+      Object.assign(kept.prepared as Prepared, its, tried === undefined ? {} : { keys: tried });
     });
   }
 
@@ -411,8 +414,7 @@ export class Starter {
     if (isBack) return;
     const standsFor = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
     const theirs = await this.#heads(kept);
-    const known = heard(kept, host.sent);
-    const its = known.length < kept.repositories.length ? await this.#tryAgain(kept) : known;
+    const its = heard(kept, host.sent);
     const repositories = standsFor.repositories
       .filter(({ repo }) => its.includes(repo))
       .map((one) => ({ ...one, heads: { ...one.heads, ...theirs[one.repo] } }));
