@@ -273,8 +273,9 @@ export function takeBack(
             const path = log(id);
             // By the jobs there are, and never over one that is here.
             if (given.get(id) === undefined || existsSync(path)) return;
-            const its = unpacked(text, Math.min(LOG_MOST, left));
-            left -= its.length;
+            const its = left > 0 ? unpacked(text, LOG_MOST) : undefined;
+            left -= its?.length ?? 0;
+            if (its === undefined || left < 0) throw new Error("together they are too long");
             writeSecret(path, its);
           });
       }

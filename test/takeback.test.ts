@@ -680,7 +680,10 @@ describe("taking in another queue's state", () => {
     said.splice(0);
     const kept = readdirSync(here.logs).length;
     expect(takes(another(5, "c", { each: packed("x".repeat(1_000)) }), { logs: 3_500 })).toBe(5);
-    expect([readdirSync(here.logs).length - kept, said]).toEqual([3, [expect.stringContaining("couldn't keep all")]]);
+    expect([readdirSync(here.logs).length - kept, said]).toEqual([
+      3,
+      [expect.stringMatching(/couldn't keep all .*: together they are too long$/)],
+    ]);
     const asked = () => ({ key: `towerline-${crypto.randomUUID()}`, job: "j", request: {} });
     for (const left of [1, 3]) {
       const { copy } = another(1, "d");
