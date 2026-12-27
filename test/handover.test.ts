@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitWith } from "../src/checkout.ts";
@@ -30,8 +30,19 @@ let host: FolderHost;
 /** The standbys that were started, the last of them the one there is. */
 let standbys: Computer[];
 let router: Computer | undefined;
-const began = performance.now();
-const now = () => 1_000_000 + (performance.now() - began) * PACE;
+/**
+ * The time, which goes on only while this process does: one that a busy computer held up for two seconds would have been silent
+ * for two minutes, and another standby would take over.
+ */
+let time = 1_000_000;
+let ticked = performance.now();
+const now = () => time;
+const ticks = setInterval(() => {
+  const at = performance.now();
+  time += Math.min(at - ticked, 50) * PACE;
+  ticked = at;
+}, 5);
+afterAll(() => clearInterval(ticks));
 /** The time on the router's clock, when that stands still. */
 let stands: number | undefined;
 
