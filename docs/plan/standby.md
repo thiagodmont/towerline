@@ -200,6 +200,10 @@ towerline router remove cloudflare
 - **That key can't have another's code run.** The standby takes only a repository that its GitHub token may write to: any token
   can read a public one, and a stranger's would run its jobs on the user's clouds, for the user's money. Who has the key
   could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` again makes a new key.
+- **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept. Of a run the
+  router takes the name of its set, and makes the rest of the command itself: for a repository that it watches, and a commit
+  that is on that branch, as a code host gives a stranger's pull request by its id too. A push whose branch is gone meanwhile
+  isn't finished, therefore.
 - **No job's code runs in the container**: it has no slot. It reads settings and git objects of the user's own repositories.
 - **It can't be reached**: no port, and nothing of it is on the internet.
 - A security review of its own comes before the release.
