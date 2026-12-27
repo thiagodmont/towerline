@@ -464,6 +464,8 @@ export class BoxTarget implements Target {
   /** The jobs started here whose end isn't kept yet; and those that start. */
   readonly #followed = new Set<string>();
   readonly #starting = new Set<string>();
+  /** Those of them that another agent started, until their box is known to be theirs: nothing is run in it before. */
+  readonly #unproven = new Set<string>();
   /** The agent stops: no one would follow a box made from here on (`tidy`). */
   #stopped = false;
   /** The jobs asked to stop, and when first: their files aren't brought, though their steps had ended by then. */
@@ -613,10 +615,27 @@ export class BoxTarget implements Target {
 
   follow(job: Job): void {
     this.#followed.add(job.id);
+    this.#unproven.add(job.id);
+  }
+
+  /** Whether the box that a job is said to run in is its own: a standby's copy may name any. Throws when it can't be told. */
+  async #isIts(job: Job): Promise<boolean> {
+    if (!this.#unproven.has(job.id)) return true;
+    const info = await this.#boxes.info((job.remote as Remote).id);
+    if (info?.job !== job.id) return false;
+    this.#unproven.delete(job.id);
+    return true;
   }
 
   async status(job: Job): Promise<Status> {
     const box = (job.remote as Remote).id;
+    if (!this.#ended.has(job.id) && !(await this.#isIts(job))) {
+      this.#ended.set(job.id, {
+        log: withNotes(null, ["there is no box of its own where it is said to run"]),
+        how: LOST,
+      });
+      return LOST;
+    }
     if (!this.#ended.has(job.id)) {
       if (!this.#ending.has(job.id)) {
         const over = this.#past(job);
@@ -765,12 +784,14 @@ export class BoxTarget implements Target {
     this.#canceled.delete(job.id);
     this.#done.delete(job.id);
     this.#followed.delete(job.id);
+    this.#unproven.delete(job.id);
   }
 
   async logs(job: Job): Promise<string | null> {
     const ended = this.#ended.get(job.id);
     this.#ended.delete(job.id);
     if (ended !== undefined) return ended.log;
+    if (!(await this.#isIts(job))) return null;
     // One that didn't end here (canceled before its box said so): what its box has, while it is there.
     const copy = this.#copyLog((job.remote as Remote).id);
     await copy.ended;
@@ -781,6 +802,7 @@ export class BoxTarget implements Target {
   async cancel(job: Job): Promise<void> {
     if (!this.#canceled.has(job.id)) this.#canceled.set(job.id, this.#now());
     this.#copies.get(job.id)?.stop("it was canceled");
+    if (!(await this.#isIts(job))) return;
     try {
       await this.#boxes.run((job.remote as Remote).id, cancelScript(this.#dir));
     } catch (error) {

@@ -114,7 +114,7 @@ export interface LsExtra {
   /** What was pushed from this machine to its router, as that one says it. */
   pushed?: PushedThere;
   /** What its standby did while this machine was away. */
-  back?: BackJobs;
+  back?: LsBack;
 }
 
 /** A lock wait as the agent says it (`GET /v1/jobs?waits=1`): the lock, the id of the job that has it, and on which target. */
@@ -302,12 +302,11 @@ export const backInOrder = (jobs: readonly Job[]): (Job & { endedAt: number })[]
     .filter(hasEnded)
     .toSorted((a, b) => Number(a.state === "passed") - Number(b.state === "passed") || b.endedAt - a.endedAt);
 
-/** What came back, as `ls` lists it: nothing when none of it ended. */
-function backOf(back: BackJobs | undefined): { back?: LsBack } {
-  const jobs = backInOrder(back?.jobs ?? []);
-  if (back === undefined || jobs.length === 0) return {};
-  const { since, at } = back;
-  return { back: { since, at, ended: jobs.length, jobs: jobs.slice(0, BACK_LISTED).map(recentJob) } };
+/** What came back, as `ls` lists it, and the agent tells it: nothing when none of it ended. */
+export function backOf({ since, at, jobs }: BackJobs): LsBack | undefined {
+  const ended = backInOrder(jobs);
+  if (ended.length === 0) return undefined;
+  return { since, at, ended: ended.length, jobs: ended.slice(0, BACK_LISTED).map(recentJob) };
 }
 
 /** What was pushed from this machine to its router: apart from its own jobs, whose slots and line it isn't in. */
@@ -394,7 +393,7 @@ export function lsView(
     ...(extra.unanswered === true ? { unanswered: true } : {}),
     ...(info?.folders === undefined ? {} : { folders: info.folders }),
     ...(info?.standby === undefined ? {} : { standby: info.standby }),
-    ...backOf(extra.back),
+    ...(extra.back === undefined ? {} : { back: extra.back }),
     ...(extra.pushed === undefined
       ? {}
       : { pushed: { why: null, waiting: [], jobs: [], toCome: [], ...extra.pushed } }),

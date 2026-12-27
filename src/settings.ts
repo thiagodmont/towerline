@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { parse } from "yaml";
 import { type ActionUse, parseActions } from "./actions.ts";
 import { gitWith, withoutGitEnv } from "./checkout.ts";
@@ -9,6 +9,10 @@ import { parseRouting, type Routing } from "./routing.ts";
 export const TOWERLINE_DIR = ".towerline";
 /** The project's settings for its jobs (docs/plan/workflows.md › Workflow jobs), committed with it. */
 export const SETTINGS_FILE = join(TOWERLINE_DIR, "towerline.yml");
+/** Where a project's workflows are: Towerline's own, never `.github/workflows` (GitHub starts those itself). */
+export const WORKFLOWS_DIR = join(TOWERLINE_DIR, "workflows");
+/** Whether a file there is a workflow's, by its name. */
+export const isWorkflow = (name: string): boolean => [".yml", ".yaml"].includes(extname(name));
 
 /** Where a project's `.towerline` files are read: its working tree (`treeFiles`), or a commit (`commitFiles`). */
 export interface Files {
@@ -16,7 +20,12 @@ export interface Files {
   list(dir: string): string[];
   /** A file's content (from the repository's root), or nothing when there is none. */
   read(file: string): string | undefined;
+  /** Why they aren't read, however often it is tried: there is too much in them. */
+  readonly refused?: string;
 }
+
+/** The most that is read of a commit's settings and workflows: of one, of all of them, and how many (bytes, files). */
+const COMMIT_MOST = { file: 1024 ** 2, all: 4 * 1024 ** 2, files: 500 };
 
 /** The working tree's files, under `root`. */
 export function treeFiles(root: string): Files {
@@ -42,13 +51,29 @@ export async function commitFiles(
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<Files | string> {
   const git = gitWith(env);
-  const listed = await git(["ls-tree", "-r", "--name-only", "-z", commit, "--", TOWERLINE_DIR], root);
-  if (listed.code !== 0) return `can't read ${TOWERLINE_DIR} at ${commit.slice(0, 12)}: ${listed.err}`;
+  const at = commit.slice(0, 12);
+  // Those alone that are read, by their size first: whoever pushes a commit says what is in it.
+  const listed = await git(["ls-tree", "-l", "-z", commit, "--", SETTINGS_FILE, `${WORKFLOWS_DIR}/`], root);
+  if (listed.code !== 0) return `can't read ${TOWERLINE_DIR} at ${at}: ${listed.err}`;
+  const files = listed.out.split("\0").flatMap((line) => {
+    // One that isn't there has no size: that it can't be read is said below.
+    const [, size, file = ""] = /^\d+ blob \w+ +(\w+)\t(.*)$/s.exec(line) ?? [];
+    return file === SETTINGS_FILE || isWorkflow(file) ? [{ file, size: Number(size) }] : [];
+  });
+  const large = files.find(({ size }) => size > COMMIT_MOST.file);
+  const all = files.reduce((sum, { size }) => sum + size, 0);
+  const refused =
+    large !== undefined
+      ? `${large.file} is over ${COMMIT_MOST.file / 1024 ** 2} MB at ${at}`
+      : all > COMMIT_MOST.all || files.length > COMMIT_MOST.files
+        ? `${WORKFLOWS_DIR} has over ${COMMIT_MOST.files} files or ${COMMIT_MOST.all / 1024 ** 2} MB at ${at}`
+        : undefined;
+  if (refused !== undefined) return { list: () => [], read: () => undefined, refused };
   const contents = new Map<string, string>();
-  for (const file of listed.out.split("\0").filter(Boolean)) {
+  for (const { file } of files) {
     // As the checkout has it, byte for byte: not trimmed, as git's other answers are.
     const shown = await blob(root, `${commit}:${file}`, env);
-    if (typeof shown !== "string") return `can't read ${file} at ${commit.slice(0, 12)}: ${shown.err}`;
+    if (typeof shown !== "string") return `can't read ${file} at ${at}: ${shown.err}`;
     contents.set(file, shown);
   }
   return {
@@ -116,6 +141,7 @@ export const BRANCH = /^(?!.*\.\.)(?!.*\/\/)(?!.*(^|\/)\.)(?!.*\.lock(\/|$))(?!.
 
 /** The settings of the project at `root`: none when it has no file; what is wrong with them, by key. */
 export function readSettings(root: string, files: Files = treeFiles(root)): Settings | string {
+  if (files.refused !== undefined) return files.refused;
   const content = files.read(SETTINGS_FILE);
   if (content === undefined) return NO_SETTINGS;
   let said: unknown;

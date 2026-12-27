@@ -130,7 +130,7 @@ own in it. The router is the one who asks, always:
   would place it, whatever the container is, and the router finds the same targets on a job that it gets back. What makes
   an agent a standby is `standby.json` in its folder, which says whom it stands in for.
 - GitHub is the one code host it can read, over https with a token. A repository elsewhere is said, and not watched, and so is
-  one that its login may not push to (› What protects the standby).
+  one that its login may not push to (docs/plan/protection.md › What it has, and what it takes).
 
 ### What is kept, and where
 
@@ -192,38 +192,7 @@ the logs, each once however often it is given, and finishes the runs:
   has left is over, and its statuses say so. The same goes for a job that is run again (`rerun`).
 - A run counts as old (a day) from when it came back. On a standby none is: it waits as long as the computer is away.
 
-### What protects the standby
-
-- **The keys** (GitHub's, the providers') are secrets of the user's own Cloudflare account, given to the container alone.
-  Cloudflare shows them to nobody, but whoever may change Workers in that account can have one say them, and each program in the
-  container can read all of them, the providers' command lines too. `add` says so before it asks for one. The guide says the
-  least each needs: for GitHub, a fine-grained token for the chosen repositories, with contents to read, commit statuses to
-  write, and actions to write only if `github` is among the targets.
-- **The starter's address is public**, and takes one thing: what the router says, with a key made by `add`, of which the starter
-  has only the hash. A wrong key gets the same answer as an address that isn't there. What it takes is checked and bounded.
-- **That key can't have another's code run.** The standby takes only a repository that its GitHub token may write to: any token
-  can read a public one, and a stranger's would run its jobs on the user's clouds, for the user's money. Who has the key
-  could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` alone keeps the key; `remove`, then
-  `add`, makes a new one.
-- **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept
-  (`src/takeback.ts`). The copy is a file of SQLite's, whose tables can have a program in them: they must be Towerline's own, word
-  for word (`tablesOf`), before a row is read. The rows go into a state made here, and each job and run is checked there as one
-  that any machine sends is, and none of a time to come. It is of a repository that this router told its standby of
-  (`told.json`), or left out: no status is posted for another. There are bounds, by what is here already: 1,000 jobs of a commit,
-  50,000 in all, 512 MB (`MOST_HERE`). Copies come one after the other, so bounds on each alone would hold nothing.
-- **A run given back is one that this router's own watcher would have begun**, or it is left. The router makes its command itself.
-  The branch is one that the folder's own settings watch, as anyone who may push a branch writes that one's settings. The commit is
-  its head, asked of the remote by its name: the middle of a merged pull request is on the branch too, and nobody looked at that
-  one alone. The set is the one that the commit's settings name. `rerun` asks for the head too: each job given back is marked.
-- **How a job ended there, and what it gave, is believed**, as it is of a job that a cloud ran: the jobs of the computer that
-  need it go on with that, and its outputs are in their scripts. So whoever may change what runs in that Cloudflare account
-  could have such a job do what they want. `add` says so before it is told to go on.
-- **What can't be used is left out**, and said: a copy that is refused would be each time, and those after it were never given.
-- **A starter that keeps the pushes** is as one that doesn't answer, after 15 minutes. Its answers are read up to 16 MB, and what
-  was given back up to 256 MB. Whoever has the standby's token can still have a push not run, by a status of Towerline's on it.
-- **No job's code runs in the container**: it has no slot. It reads settings and git objects of the user's own repositories.
-- **It can't be reached**: no port, and nothing of it is on the internet.
-- A security review of its own comes before the release.
+What protects the two from each other, and the user's clouds and code from both, is a part of its own (docs/plan/protection.md).
 
 ### The standby, in order
 
@@ -235,9 +204,9 @@ Each is a card, in one or more pull requests. The first two are good for everyon
    waits until it is saved (done), the jobs that wait for the user's own machines (done), how the standby hears pushes and
    gives its copy (done), the rules of who holds the pushes (done), how the router takes in what it gave back (done), and
    what the router and the starter say to each other (done).
-4. The starter on Cloudflare: what runs there (done), then `towerline router`, which sets it up.
-5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
-6. The guide, a setup from nothing as a new user would, and the security review.
+4. The starter on Cloudflare: what runs there, then `towerline router`, which sets it up (done).
+5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile, as in a mockup its owner agreed to (done).
+6. The security reviews, three of them (done), the guide, and a setup from nothing as a new user would.
 
 Done when, with the computer asleep, a push runs on a cloud and its status is on GitHub; a restart in the middle loses nothing;
 and the computer shows it all once it wakes.

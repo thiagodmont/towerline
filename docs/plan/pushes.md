@@ -123,7 +123,8 @@ watch:
   --commit <head> --branch <branch> --repo <origin>`, of the project its checkouts are of: in the queue, in history, and
   its statuses on the commit. Without `--report` where Towerline doesn't know the code host (any but GitHub), since a run
   refuses it there. `--on-remote` says what no branch here does: another machine may be given the commit. A head whose settings don't watch the branch
-  any more runs nothing.
+  any more runs nothing. One whose settings are too large to be read (`COMMIT_MOST`: 1 MB a file) runs
+  nothing either, and the log says why.
 - **The newest only.** A look sees the branch's head, not each commit that came: after a sleep, three merges run
   once, for the last. `--replace` cancels an older head's jobs still waiting; those running go on.
 - **The first head seen** is kept, not run: the agent checks what changes once it watches, not what was there before

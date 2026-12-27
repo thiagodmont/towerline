@@ -1305,6 +1305,40 @@ describe("the Instabox target", () => {
     expect(first.boxes.size).toBe(0);
   });
 
+  it("runs nothing in a box that isn't its job's, though one that was started elsewhere says so", async () => {
+    // What a standby's copy says of a job that runs may name any box.
+    for (const what of ["another's", "nobody's", "gone"]) {
+      const { instabox, boxes, asked, api } = target();
+      if (what !== "gone")
+        boxes.set("m_9", { ...(what === "nobody's" ? {} : { job: "j9" }), files: {}, state: "running" } as never);
+      const theirs = job({ remote: { id: "m_9" } });
+      instabox.follow(theirs);
+      expect(await statusOf(instabox, theirs)).toEqual({ state: "lost", exitCode: null });
+      expect(await instabox.logs(theirs)).toBe("towerline: there is no box of its own where it is said to run\n");
+      // Nor before it was asked after.
+      const next = new InstaboxTarget({ boxes: api, commits: { bundle: async () => true }, version: "1" });
+      next.follow(theirs);
+      expect(await next.logs(theirs)).toBeNull();
+      await next.cancel(theirs);
+      await next.clear(theirs);
+      expect([asked, boxes.size]).toEqual([[], what === "gone" ? 0 : 1]);
+    }
+    // One that can't be asked says neither: it is asked again.
+    const { instabox, boxes, asked, fail } = target();
+    boxes.set("m_1", { job: "j1", files: {}, state: "running" } as never);
+    const its = job({ remote: { id: "m_1" } });
+    instabox.follow(its);
+    fail.info = new Error("no network");
+    await expect(statusOf(instabox, its)).rejects.toThrow("no network");
+    delete fail.info;
+    expect(await statusOf(instabox, its)).toEqual({ state: "running" });
+    // It is known from then on.
+    fail.info = new Error("no network");
+    expect(await statusOf(instabox, its)).toEqual({ state: "running" });
+    await instabox.cancel(its);
+    expect(asked.filter((what) => what === "run m_1 cancel")).toHaveLength(1);
+  });
+
   it("names a box after its job", () => {
     expect(boxName("jmxrwh4jb29745c9c")).toBe("tl-jmxrwh4jb29745c9c");
     expect(boxName("A_b")).toBe("tl-a-b");

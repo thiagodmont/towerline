@@ -46,6 +46,12 @@ export class NotYours extends Error {
 /** Something a job's run is told. */
 export type Listener = (event: Event) => void;
 
+/**
+ * How many jobs of one target are asked after at a time: each may be a program of its provider's that runs here, and a
+ * standby may give back hundreds of jobs.
+ */
+const ASKED_AT_ONCE = 16;
+
 /** Where a refusal of a job by a target holds (`Target.scope`). */
 const placeIn = (target: Target, job: Placed): string => placeOf(target.name, target.scope?.(job));
 
@@ -115,7 +121,8 @@ export class Queue {
   /** How each job that ended there did, until what it has there is taken away and its end is kept. */
   readonly #ends = new Map<string, EndThere>();
   #follow: ReturnType<typeof setInterval> | undefined;
-  #polling = false;
+  /** The targets that are being asked how their jobs are doing. */
+  readonly #polling = new Set<Target>();
   #pass: Promise<void> = Promise.resolve();
   #closed = false;
   #held = false;
@@ -1230,23 +1237,41 @@ export class Queue {
 
   /** Asks each target how its jobs are doing, once at a time, and ends those it says have ended. */
   async #poll(): Promise<void> {
-    if (this.#polling) return;
-    this.#polling = true;
     try {
-      const jobs = this.#store.list("running").flatMap((job) => {
-        const target = this.#targets.find((t) => t.name === job.target);
-        return target?.runsJobs === true ? [{ job, target }] : [];
-      });
-      if (jobs.length === 0) {
+      const running = this.#store.list("running");
+      const targets = this.#targets.filter(({ name, runsJobs }) => runsJobs && running.some((j) => j.target === name));
+      if (targets.length === 0) {
         clearInterval(this.#follow);
         this.#follow = undefined;
         return;
       }
-      await Promise.all(jobs.map(({ job, target }) => this.#ask(target, job)));
+      const asking = targets.map((target) => {
+        const its = running.filter((job) => job.target === target.name).map((job) => job.id);
+        return this.#pollOf(target, its);
+      });
+      await Promise.all(asking);
     } catch (error) {
       this.#onError(error);
+    }
+  }
+
+  /** Asks one target, a few of its jobs at a time: each may be a program that runs here. One that is slow holds up no other. */
+  async #pollOf(target: Target, jobs: string[]): Promise<void> {
+    if (this.#polling.has(target)) return;
+    this.#polling.add(target);
+    const left = jobs.values();
+    const asks = async () => {
+      for (const id of left) {
+        if (this.#closed) return;
+        // It may have ended since the others were asked after.
+        const job = this.#store.get(id);
+        if (job?.state === "running") await this.#ask(target, job).catch(this.#onError);
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: ASKED_AT_ONCE }, asks));
     } finally {
-      this.#polling = false;
+      this.#polling.delete(target);
     }
   }
 

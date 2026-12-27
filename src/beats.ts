@@ -23,6 +23,8 @@ export interface StarterAt {
   key: string;
   /** Whether a standby is to stand in for it no more, until it is told to again. */
   paused: boolean;
+  /** Which keys of Celesto's the standby was given (`hashOfKey`): what it says it asked for with another isn't its own. */
+  celesto?: readonly string[];
 }
 
 /** How long an answer may take, and a log or a copy that is given back. */
@@ -38,6 +40,9 @@ const PARCEL_MOST = 256 * 1024 ** 2;
  * status takes a moment to be there.
  */
 export const LET_LIE_MS = WATCH_MS + 15_000;
+
+/** How long nothing more is asked for of what was given back, at most, after some that couldn't be used. */
+const REFUSED_MOST_MS = 3600_000;
 
 /** How long whether this machine makes containers is known for. */
 const CONTAINERS_MS = 10 * 60_000;
@@ -70,7 +75,7 @@ function parseStarter(text: string): StarterAt | string {
   } catch {
     return "it isn't JSON";
   }
-  const { address, key, paused = false } = Object(value) as Record<string, unknown>;
+  const { address, key, paused = false, celesto } = Object(value) as Record<string, unknown>;
   const url = typeof address === "string" && URL.canParse(address) ? new URL(address) : undefined;
   // Its key goes with each request: over nothing that others can read.
   const here = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
@@ -78,7 +83,9 @@ function parseStarter(text: string): StarterAt | string {
     return "`address` is the starter's, over https";
   if (typeof key !== "string" || !/^[\w-]{32,200}$/.test(key)) return "`key` is what the starter knows this router by";
   if (typeof paused !== "boolean") return "`paused` is true or false";
-  return { address: url.origin, key, paused };
+  if (celesto !== undefined && !(Array.isArray(celesto) && celesto.every((hash) => typeof hash === "string")))
+    return "`celesto` says which keys its standby was given";
+  return { address: url.origin, key, paused, ...(celesto === undefined ? {} : { celesto }) };
 }
 
 export interface AboutRouter {
@@ -170,7 +177,12 @@ function copyIn(text: string): GivenBack["copy"] {
   }
 }
 
-/** What a starter answered, checked as far as it is used here. Throws when it isn't that. */
+/** The most of a starter's words that is used, in characters: each is a name, or a line for a person to read. */
+const WORDS_MOST = 1000;
+const isName = (value: unknown): value is string => typeof value === "string" && value.length <= WORDS_MOST;
+const isWhy = (value: unknown): value is string | undefined => value === undefined || typeof value === "string";
+
+/** What a starter answered, checked as far as it is used here, and its reasons cut. Throws when it isn't that. */
 function parseAnswer(text = ""): Answer {
   const wrong = new Error("what answers there isn't a starter");
   let value: unknown;
@@ -186,12 +198,13 @@ function parseAnswer(text = ""): Answer {
     throw wrong;
   if (parcel !== undefined) {
     const { id, logs } = Object(parcel) as Record<string, unknown>;
-    if (typeof id !== "string" || !Array.isArray(logs) || !logs.every((job) => typeof job === "string")) throw wrong;
+    if (!isName(id) || !Array.isArray(logs) || !logs.every(isName)) throw wrong;
   }
-  if (standby !== undefined && !(isObject(standby) && Number.isFinite(standby.since))) throw wrong;
+  if (standby !== undefined && !(isObject(standby) && Number.isFinite(standby.since) && isWhy(standby.why)))
+    throw wrong;
   if (
     prepared !== undefined &&
-    !(isObject(prepared) && [prepared.version, prepared.sent].every((its) => typeof its === "string"))
+    !(isObject(prepared) && [prepared.version, prepared.sent].every(isName) && isWhy(prepared.why))
   )
     throw wrong;
   const keys = isObject(prepared) ? prepared.keys : undefined;
@@ -200,7 +213,13 @@ function parseAnswer(text = ""): Answer {
     if (!isObject(lacks) || !Object.values(lacks).every((why) => typeof why === "string") || !Number.isFinite(ends))
       throw wrong;
   }
-  return value as unknown as Answer;
+  const its = value as unknown as Answer;
+  const cut = (why: string) => why.slice(0, WORDS_MOST);
+  if (its.standby?.why !== undefined) its.standby.why = cut(its.standby.why);
+  if (its.prepared?.why !== undefined) its.prepared.why = cut(its.prepared.why);
+  const { lacks = {} } = its.prepared?.keys ?? {};
+  for (const [repo, why] of Object.entries(lacks)) lacks[repo] = cut(why);
+  return its;
 }
 
 /** An answer that is longer than any that is read. */
@@ -295,6 +314,10 @@ export class Beats {
   readonly #lie = new Map<string, number>();
   #adopting = false;
   #taking = false;
+  /** How often in a row what was given back couldn't be used, and until when no more of it is asked for then. */
+  #refused = { times: 0, until: 0 };
+  /** When a beat was said early last, as something given back was here. */
+  #hurried = Number.NEGATIVE_INFINITY;
   #containers: { is: boolean; at: number } | undefined;
   /** What was said last of each thing: said once. */
   readonly #said = new Map<string, string>();
@@ -417,6 +440,7 @@ export class Beats {
       this.#stood = undefined;
       this.#heard = undefined;
       this.#wrong = undefined;
+      this.#refused = { times: 0, until: 0 };
     }
     if (at === undefined) this.#holding = undefined;
     this.#at = at;
@@ -508,7 +532,7 @@ export class Beats {
   /** Takes in what a standby gave back, and says so at once. What fails is tried again with the next beat. */
   async #take(at: StarterAt, { id, logs }: NonNullable<Answer["parcel"]>): Promise<void> {
     // One that was taken in is given until the starter hears so.
-    if (this.#taking || this.#took === id) return;
+    if (this.#taking || this.#took === id || this.#now() < this.#refused.until) return;
     this.#taking = true;
     // As it is now: another starter may be there by the time that all of it came.
     const since = this.#stood;
@@ -538,12 +562,15 @@ export class Beats {
         if (tooMuch > 0) this.#o.say(`what its standby gave back has more logs than are kept: ${tooMuch} are left out`);
         await this.#o.takeBack({ copy: copyIn(copy), logs: all }, since);
       }
+      this.#refused.times = 0;
       this.#isHere(at, id);
     } catch (error) {
       const why = printable((error as Error).message);
       if (error instanceof Refused) {
-        // It would be each time, and what came after it was never given.
+        // It would be each time, and what came after it was never given: that is asked for in a while, ever longer.
         this.#o.say(`what its standby did last is left out, as it can't be used: ${why}`);
+        const times = this.#refused.times + 1;
+        this.#refused = { times, until: this.#now() + Math.min(BEAT_MS * 2 ** times, REFUSED_MOST_MS) };
         this.#isHere(at, id);
       } else this.#once("parcel", `couldn't take in what its standby did: ${why}`);
     } finally {
@@ -551,12 +578,18 @@ export class Beats {
     }
   }
 
-  /** Nothing of what was given back as `id` is asked for any more, which the starter is told at once. */
+  /**
+   * Nothing of what was given back as `id` is asked for any more, which the starter is told at once: once in the time of a
+   * beat, as one that always has more to give would keep this machine at it.
+   */
   #isHere(at: StarterAt, id: string): void {
     // Another starter's have the same names.
     if (this.#at?.address !== at.address || this.#at.key !== at.key) return;
     this.#said.delete("parcel");
     this.#took = id;
+    const now = this.#now();
+    if (now - this.#hurried < BEAT_MS) return;
+    this.#hurried = now;
     this.soon();
   }
 

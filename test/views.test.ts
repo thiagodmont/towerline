@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Job } from "../src/model.ts";
 import type { PushedThere } from "../src/network.ts";
 import type { PushedJob } from "../src/pushed.ts";
-import { lsStandby, lsText, lsView, statusText, statusView } from "../src/views.ts";
+import { backOf, type LsBack, lsStandby, lsText, lsView, statusText, statusView } from "../src/views.ts";
 import {
   back,
   closedInfo,
@@ -113,7 +113,7 @@ describe("ls", () => {
       ["ls-folders.json", lsView(closedInfo, [], { towerline: "0.1.0" }, lsAt)],
       ["ls-unanswered.json", lsView(undefined, [], { unanswered: true, towerline: "0.1.0" }, lsAt)],
       ["ls-pushed.json", lsView(idle, [], { pushed, towerline: "0.1.0" }, lsAt)],
-      ["ls-standby.json", lsView(standbyInfo, [], { back, towerline: "0.1.0" }, lsAt)],
+      ["ls-standby.json", lsView(standbyInfo, [], { back: backOf(back) as LsBack, towerline: "0.1.0" }, lsAt)],
     ] as const) {
       expect(JSON.parse(JSON.stringify(view))).toEqual(sample(name) as object);
     }
@@ -157,7 +157,8 @@ describe("ls", () => {
   });
 
   it("lists what a standby did apart from what ended here: those that didn't pass, then the last", () => {
-    const view = lsView(standbyInfo, [], { back, recent: [{ ...passed, id: "mine" }] }, lsAt);
+    const came = backOf(back) as LsBack;
+    const view = lsView(standbyInfo, [], { back: came, recent: [{ ...passed, id: "mine" }] }, lsAt);
     expect(view.recent.map(({ id }) => id)).toEqual(["mine"]);
     expect(view.back?.jobs.map(({ name }) => name)).toEqual([
       ...["ci/e2e", "ci/deploy", "ci/test", "ci/types", "ci/build"],
@@ -165,11 +166,11 @@ describe("ls", () => {
     expect(view.back?.ended).toBe(7);
     // What didn't pass is first, also when others ended since.
     const late = { ...passed, name: "late", endedAt: lsAt };
-    const { back: its } = lsView(standbyInfo, [], { back: { ...back, jobs: [late, ...back.jobs] } }, lsAt);
+    const its = backOf({ ...back, jobs: [late, ...back.jobs] });
     expect(its?.jobs.slice(0, 3).map(({ name }) => name)).toEqual(["ci/e2e", "ci/deploy", "late"]);
     // One that goes on still is among what runs; with none that ended there is nothing to say.
     const going = back.jobs.map((job) => ({ ...job, state: "running" as const, endedAt: null }));
-    expect(lsView(standbyInfo, [], { back: { ...back, jobs: going } }, lsAt).back).toBeUndefined();
+    expect(backOf({ ...back, jobs: going })).toBeUndefined();
   });
 
   it("says of a job of weight 0 that it takes no slot, and gives it no place in the line", () => {

@@ -18,7 +18,7 @@ export const CELESTO_SYSTEMS: readonly string[] = Object.freeze(["linux"]);
 export const CELESTO_DIR = "/root/towerline";
 
 /** What a job's computer is: 2 vCPU and 8 GB, the largest that Celesto's trial has too, with git, Python and Node. */
-const COMPUTER = Object.freeze({ size_id: "memory", template_id: "coding-agent" });
+export const COMPUTER = Object.freeze({ size_id: "memory", template_id: "coding-agent" });
 
 /** How many run at once when Celesto doesn't say: as many as its trial keeps, the least of its plans. */
 const MOST = 10;
@@ -177,6 +177,16 @@ export interface CelestoOptions extends CourierOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** Which key one is asked for with, as `Made` keeps it: a hash cut short, of which nothing of the key comes back. */
+export const hashOfKey = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 12);
+
+/**
+ * Whether a computer that another Towerline says it asked for is one that Towerline asks for, with a key of one of these hashes.
+ * This machine asks for it again, and has it deleted, with its own sign-in: whoever changed what the other says names any.
+ */
+export const isAskedWith = (hashes: readonly string[] = [], { by, request }: Asked): boolean =>
+  by !== undefined && hashes.includes(by) && Bun.deepEquals(request, COMPUTER);
+
 /**
  * Celesto's computers, through its API: its CLI can't make one with a key of ours, which is all that finds it again. It
  * names them itself and keeps no word of ours with one, so whose each is is written here (`Made`), before it is asked for.
@@ -205,12 +215,7 @@ export function celestoBoxes({ api, signIn, key, made, saved, dir = CELESTO_DIR,
     return id;
   };
   const askFor = (asked: Asked) => api("POST", "/computers", { body: asked.request, key: asked.key });
-  /** Which key it is signed in with, as `Made` keeps it: a hash cut short, of which nothing of the key comes back. */
-  const by = () =>
-    createHash("sha256")
-      .update(signIn()?.value ?? "")
-      .digest("hex")
-      .slice(0, 12);
+  const by = () => hashOfKey(signIn()?.value ?? "");
   /**
    * One made with another key is another account's, perhaps: that this one's doesn't know it says nothing. Its job is lost
    * then, as with any computer that can't be found, but the computer isn't forgotten.

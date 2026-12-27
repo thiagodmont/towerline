@@ -12,7 +12,7 @@ import { type ProjectJob, queuesMore } from "../src/jobs.ts";
 import { StartRefused } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { DETACHED_ENV, MIN_FREE_BYTES, parseRun, RUN_EXIT, runHere } from "../src/run.ts";
-import { commitFiles } from "../src/settings.ts";
+import { commitFiles, readSettings } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
 import { FakeTarget, LastingTarget } from "./fixtures/target.ts";
@@ -1827,6 +1827,44 @@ describe("towerline run --detach --job", () => {
     expect(await commitFiles(repo, sha, process.env)).toContain(
       `can't read ${WORKFLOWS_DIR}/ci.yml at ${sha.slice(0, 12)}`,
     );
+  });
+
+  it("reads a commit's settings and workflows alone, and no more of them than a project has", async () => {
+    const put = (name: string, text: string) => {
+      mkdirSync(join(repo, name, ".."), { recursive: true });
+      writeFileSync(join(repo, name), text);
+    };
+    const large = (mb: number) => `# ${"x".repeat(mb * 1024 ** 2)}`;
+    const { git, sha } = committed(CI);
+    // Whatever is beside them isn't read.
+    put(".towerline/data.bin", large(5));
+    put(join(WORKFLOWS_DIR, "notes.md"), large(5));
+    put(join(WORKFLOWS_DIR, "more", "x.yml"), large(5));
+    const commit = () => {
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x");
+      return git("rev-parse", "HEAD");
+    };
+    const read = async (at: string) => {
+      const files = await commitFiles(repo, at, process.env);
+      return typeof files === "string" ? files : [files.refused, files.list(WORKFLOWS_DIR), readSettings(repo, files)];
+    };
+    const [, , settings] = await read(sha);
+    expect(typeof settings).toBe("object");
+    expect(await read(commit())).toEqual([undefined, ["ci.yml"], settings]);
+    const over = (at: string) => `.towerline/workflows has over 500 files or 4 MB at ${at.slice(0, 12)}`;
+    for (let i = 0; i < 5; i++) put(join(WORKFLOWS_DIR, `${i}.yml`), large(0.9));
+    let at = commit();
+    expect(await read(at)).toEqual([over(at), [], over(at)]);
+    for (let i = 0; i < 5; i++) rmSync(join(repo, WORKFLOWS_DIR, `${i}.yml`));
+    for (let i = 0; i < 501; i++) put(join(WORKFLOWS_DIR, `${i}.yaml`), "");
+    at = commit();
+    expect(await read(at)).toEqual([over(at), [], over(at)]);
+    for (let i = 0; i < 501; i++) rmSync(join(repo, WORKFLOWS_DIR, `${i}.yaml`));
+    put(".towerline/towerline.yml", large(1));
+    at = commit();
+    const why = `.towerline/towerline.yml is over 1 MB at ${at.slice(0, 12)}`;
+    expect(await read(at)).toEqual([why, [], why]);
   });
 
   it("says the rest is queued after the first only when more entries come here", () => {

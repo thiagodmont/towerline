@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { pauses, type RouterView, readStarter } from "../beats.ts";
+import { hashOfKey } from "../celesto.ts";
 import { writeSecret } from "../certificate.ts";
 import type { Io } from "../cli.ts";
 import { AgentClient } from "../client.ts";
@@ -11,7 +12,7 @@ import { ownName } from "../machines.ts";
 import { folder, type Paths, paths } from "../paths.ts";
 import { printable } from "../printable.ts";
 import { routerView } from "../routerview.ts";
-import { CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
+import { CELESTO, CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
 import { isObject } from "../standby.ts";
 import { hashOf } from "../starterapi.ts";
 import type { System } from "../system.ts";
@@ -34,6 +35,8 @@ export interface Made {
   version: string;
   /** What Cloudflare calls its containers, once that was asked: its snapshots are found by it. */
   application?: string;
+  /** Which keys of Celesto's were sent there (`StarterAt.celesto`), or were about to be. */
+  celesto?: readonly string[];
 }
 
 /** What there is on Cloudflare from this machine, or none. Throws when the file that says it can't be read. */
@@ -46,8 +49,8 @@ export function readMade(file: string): Made | undefined {
     throw error;
   }
   const said: unknown = JSON.parse(text);
-  const { account, worker, version, application } = Object(said) as Record<string, unknown>;
-  if (![account, worker, version, application ?? ""].every((its) => typeof its === "string"))
+  const { account, worker, version, application, celesto = [] } = Object(said) as Record<string, unknown>;
+  if (![account, worker, version, application ?? "", ...[celesto].flat()].every((its) => typeof its === "string"))
     throw new Error(`\`${file}\` doesn't say what is on Cloudflare`);
   return said as Made;
 }
@@ -96,6 +99,8 @@ async function unlessStopped<T>(waited: Promise<T>, signal: AbortSignal): Promis
 
 /** The variable that the standby's GitHub token is looked for in: never its user's own `GH_TOKEN`, which may do far more. */
 const TOKEN_VAR = "CI_GITHUB_KEY";
+
+const CELESTO_KEY = KEY_VARS[CELESTO] as string;
 
 /** A key that the standby is to have: the secret it is there, where it is looked for here, and how it is asked for. */
 interface Key {
@@ -175,7 +180,13 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
       if (!/^\s*y(es)?\s*$/i.test(answer ?? "")) throw new Error("nothing was made");
     }
     signal.throwIfAborted();
-    const its = { ...made, account: account.id, worker };
+    // Which computers are its own, when it gives them back: known before the key is there, however this ends. One that was
+    // replaced stays known, as what was asked for with it may run still.
+    const theirs = given[CELESTO_KEY];
+    const sentKeys = [...new Set([...(made?.celesto ?? []), ...(theirs === undefined ? [] : [hashOfKey(theirs)])])];
+    const celesto = sentKeys.length === 0 ? undefined : sentKeys;
+    const its = { ...made, account: account.id, worker, celesto };
+    if (at !== undefined) writeSecret(p.starter, `${JSON.stringify({ ...at, celesto })}\n`);
     writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: made?.version ?? VERSION })}\n`);
     const key = at?.key ?? randomBytes(32).toString("base64url");
     say("Sending it to Cloudflare…");
@@ -192,7 +203,7 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     const over = there.filter((name) => (KEYS as readonly string[]).includes(name) && !wanted.includes(name));
     await wrangler.deleteSecrets(worker, over);
     const paused = at?.paused === true;
-    writeSecret(p.starter, `${JSON.stringify({ address, key, paused })}\n`);
+    writeSecret(p.starter, `${JSON.stringify({ address, key, paused, celesto })}\n`);
     say(`✓ The Worker \`${worker}\` is there, at ${address}`);
     if (paused) {
       say("It is paused, as it was: `towerline router resume` has it take over again");
@@ -346,7 +357,7 @@ type Heard = Pick<RouterView, "hears" | "missing">;
 
 function nothingToRun({ missing }: Heard): string {
   if (missing.length === 0) return "no project of this machine watches a branch (`watch:` in its `towerline.yml`)";
-  return missing.map(({ project, why }) => `${printable(project)}: ${why}`).join("; ");
+  return missing.map(({ project, why }) => `${printable(project)}: ${printable(why)}`).join("; ");
 }
 
 /** A repository as GitHub names it. */
@@ -458,7 +469,7 @@ function plan({ account, worker, isNew, view, names }: Plan): string {
     view.hears.length === 0
       ? "It hears no push with the GitHub token that it has, as that was tried last"
       : `It hears the pushes of ${view.hears.map(({ repo }) => slugOf(repo)).join(", ")}`,
-    ...view.missing.map(({ project, why }) => `  not those of ${printable(project)}: ${why}`),
+    ...view.missing.map(({ project, why }) => `  not those of ${printable(project)}: ${printable(why)}`),
     "It needs Cloudflare's Workers Paid plan ($5 a month). Away 12 hours a day, it costs about $4 a month more, by their price list",
   ].join("\n");
 }

@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { RouterView, StandbyView } from "../src/beats.ts";
+import { hashOfKey } from "../src/celesto.ts";
 import { EXIT } from "../src/cli.ts";
 import { paths } from "../src/paths.ts";
 import { router } from "../src/router.ts";
@@ -144,12 +145,58 @@ describe("towerline router add cloudflare", () => {
     expect(left()).toEqual([]);
   });
 
+  it("keeps which key of Celesto's it has, as only what is asked for with that one is the standby's", async () => {
+    await add();
+    expect(read(p().starter)).not.toHaveProperty("celesto");
+    targets.push("celesto");
+    env.CI_CELESTO_KEY = "its-own";
+    await add();
+    expect(read(p().starter).celesto).toEqual([hashOfKey("its-own")]);
+    // It keeps the key that it has, and that one is known still, through a pause too.
+    delete env.CI_CELESTO_KEY;
+    await add();
+    await asks("pause");
+    expect(read(p().starter)).toMatchObject({ celesto: [hashOfKey("its-own")], paused: true });
+    // One that takes its place is there too, also when that `add` was cut short: some asked for with the first may run still.
+    env.CI_CELESTO_KEY = "another";
+    account.failures.set("deploy", { message: "no" });
+    await add();
+    const both = [hashOfKey("its-own"), hashOfKey("another")];
+    expect(read(p().starter)).toMatchObject({ celesto: both, paused: true });
+    account.failures.clear();
+    delete env.CI_CELESTO_KEY;
+    await add();
+    expect(read(p().starter).celesto).toEqual(both);
+    expect(JSON.stringify([read(p().starter), read(p().cloudflare)])).not.toContain("its-own");
+  });
+
+  it("knows the key of Celesto's that the first `add` sent, when that one was cut short and the next keeps it", async () => {
+    targets.push("celesto");
+    env.CI_CELESTO_KEY = "its-own";
+    account.failures.set("deploy", { message: "no" });
+    await add();
+    expect(existsSync(p().starter)).toBe(false);
+    account.failures.clear();
+    // It had got there with its keys all the same.
+    const secrets = { GH_TOKEN: "gh-key", CI_CELESTO_KEY: "its-own" };
+    account.workers.set(read(p().cloudflare).worker, { secrets, files: {} });
+    delete env.CI_CELESTO_KEY;
+    await add();
+    expect(theWorker().secrets).toMatchObject(secrets);
+    expect(read(p().starter).celesto).toEqual([hashOfKey("its-own")]);
+  });
+
   it("says before it asks which projects it wouldn't hear, and why", async () => {
     view.missing = [{ project: "docs", why: "its `towerline.yml` watches no branch (`watch:`)" }];
     typed = { secrets: [], lines: ["n"] };
     expect((await asks("add", "cloudflare")).err).toContain(
       "It hears the pushes of acme/web\n  not those of docs: its `towerline.yml` watches no branch (`watch:`)\n",
     );
+    // A reason may be a starter's words: they don't write to the terminal.
+    view.missing = [{ project: "docs", why: "no\u001b[2Jroom\nIt is all well" }];
+    expect((await asks("add", "cloudflare")).err).toContain("  not those of docs: no?[2Jroom?It is all well\n");
+    view.hears = [];
+    expect((await asks("add", "cloudflare")).err).toContain("nothing to run: docs: no?[2Jroom?It is all well\n");
   });
 
   it("sends files that make one, with nothing else beside them", async () => {

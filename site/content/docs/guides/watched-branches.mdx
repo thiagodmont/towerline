@@ -65,7 +65,7 @@ When the head is a commit it hasn't seen, and no job here ran that commit (a pus
 towerline run --detach --report --replace --set <set> --commit <head> --branch <branch> --repo <origin>
 ```
 
-The jobs go through the queue like any other, show in `towerline ls` and `history`, and post their statuses on the commit on GitHub. On another code host they run without a status, since 0.30.0; before, they didn't run. A head whose settings no longer watch the branch runs nothing.
+The jobs go through the queue like any other, show in `towerline ls` and `history`, and post their statuses on the commit on GitHub. On another code host they run without a status, since 0.30.0; before, they didn't run. A head whose settings no longer watch the branch runs nothing, and neither does one with a file of settings over 1 MB, which the agent's log says.
 
 ## The newest head only
 

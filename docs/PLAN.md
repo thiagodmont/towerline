@@ -103,7 +103,10 @@ here, in the code or on a card, is the section of that name: this list says whic
 - [standby](plan/standby.md): before you change `towerline router`, or what an agent does with the jobs from before it
   started.
   › The standby · › Three parts · › One holder at a time · › What the two say · › What it runs ·
-  › What is kept, and where · › A restart · › What protects the standby · › The standby, in order
+  › What is kept, and where · › A restart · › The standby, in order
+- [protection](plan/protection.md): before you change what a router believes of its standby (`src/takeback.ts`, `src/beats.ts`), or
+  what that one is given.
+  › What it has, and what it takes · › What comes back · › What is believed
 - [cloudflare](plan/cloudflare.md): before you change `src/cloudflare/`, or how `towerline router` sets it up.
   › The standby on Cloudflare · › What runs there · › What the container starts from · › Setting it up
 - [interfaces](plan/interfaces.md): before you change the CLI's commands and `--json`, the dashboard's pages, or
