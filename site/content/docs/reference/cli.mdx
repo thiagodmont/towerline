@@ -443,7 +443,7 @@ towerline router remove cloudflare [--force]
 
 `add cloudflare` sets the standby up through [`wrangler`](https://developers.cloudflare.com/workers/wrangler/), Cloudflare's command line (4.177.0 or later, signed in with `wrangler login`). It says what it makes and what that costs, and asks before it makes anything; `--yes` answers for you. With several accounts, `--account` says which. It needs:
 
-- A GitHub token for the standby alone, in `CI_GITHUB_KEY`, or typed when it asks. The standby runs only what is pushed to a repository that this token may push to. `add` tries it with each repository, and says what is missing.
+- A GitHub token for the standby alone, in `CI_GITHUB_KEY`, or typed when it asks. The standby runs only what is pushed to a repository that this token may push to. `add` tries it with each repository, and says what is missing. When you watch another repository later, give the token that one too, on GitHub.
 - An API key for each cloud target that is on, in [the variable this machine reads it from](/docs/targets/keys), or typed. Without one, a push with a job that runs only there waits for this machine.
 
 The keys are kept as secrets of the Worker in your account. Run `add cloudflare` again after an upgrade, or to change a key: what you don't give stays as it is.
