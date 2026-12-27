@@ -64,7 +64,7 @@ describe("towerline router", () => {
 
   it("says how the standby is, once its starter was heard", async () => {
     setUp();
-    told.answers = [{ prepared: { version: "9.9.9" } }];
+    told.answers = [{ prepared: { version: "9.9.9", sent: "4be01c77d2f9" } }];
     starts();
     // It asks for itself what the agent, which has just started, hasn't heard yet.
     expect((await router()).out).toContain("\nstandby: ready, with Towerline 9.9.9\n");
@@ -77,7 +77,7 @@ describe("towerline router", () => {
   it("is as docs/samples shows it in JSON: scripts read it", async () => {
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "router.json"), "utf8"));
     setUp();
-    told.answers = [{ prepared: { version: "0.32.0" } }];
+    told.answers = [{ prepared: { version: "0.32.0", sent: "4be01c77d2f9" } }];
     // A project that ran something here, and whose settings watch no branch.
     const root = join(dir, "docs");
     mkdirSync(join(root, ".towerline"), { recursive: true });
@@ -173,7 +173,7 @@ describe("what it says of a standby", () => {
   const NOW = 1_000_000_000;
   const standby = (change: Partial<StandbyView> = {}): StandbyView => ({
     ...{ address: "https://its.example", paused: false, heard: NOW - 20_000, wrong: null, stands: null, owes: false },
-    ...{ prepared: { version: "1.2.3", why: null }, ...change },
+    ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
     routerText({ schema: 1, takes: true, hears: [], missing: [], ...more, standby: standby(change) }, NOW);
@@ -196,7 +196,7 @@ describe("what it says of a standby", () => {
     for (const [change, said] of [
       [{}, "ready, with Towerline 1.2.3"],
       [{ prepared: null }, "not ready yet: it is being prepared"],
-      [{ prepared: { version: "1.2.3", why: "no such\nversion" } }, "it can't start: no such?version"],
+      [{ prepared: { version: "1.2.3", sent: "s1", why: "no such\nversion" } }, "it can't start: no such?version"],
       [{ paused: true }, "paused: it takes over no more, until `towerline router resume`"],
       [
         { paused: true, owes: true },

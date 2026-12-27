@@ -82,14 +82,14 @@ async function withWrangler<T>(
   }
 }
 
-/** A wait that `signal` ends, with its reason. */
-async function pause(ms: number, signal: AbortSignal): Promise<void> {
+/** What comes of `waited`, unless `signal` ends the wait before, with its reason: a wait, or a question to a person. */
+async function unlessStopped<T>(waited: Promise<T>, signal: AbortSignal): Promise<T> {
   const stopped = Promise.withResolvers<never>();
   const stop = () => stopped.reject(signal.reason);
   signal.addEventListener("abort", stop);
   try {
     signal.throwIfAborted();
-    await Promise.race([Bun.sleep(ms), stopped.promise]);
+    return await Promise.race([waited, stopped.promise]);
   } finally {
     signal.removeEventListener("abort", stop);
   }
@@ -139,29 +139,42 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     wrangler.account = account.id;
     const worker = made?.worker ?? workerName(ownName(config));
     const there = made === undefined ? [] : await wrangler.secrets(worker);
-    const vars = keyVarsOf(p);
+    const variables = keyVarsOf(p);
     const keys: Key[] = [
       { name: "GH_TOKEN", variable: TOKEN_VAR, what: tokenText(view, clouds) },
       ...Object.entries(KEY_VARS)
         .filter(([cloud]) => clouds.includes(cloud))
-        .map(([cloud, name]) => ({ name, variable: vars[cloud] ?? name, what: `An API key of ${cloud}'s` })),
+        .map(([cloud, name]) => ({ name, variable: variables[cloud] ?? name, what: `An API key of ${cloud}'s` })),
     ];
-    const given = await ask(keys, there, io, sys, clouds);
+    const given = await ask(keys, there, io, sys, signal);
     const token = given.GH_TOKEN;
-    if (token !== undefined) await checkToken(httpApi(token, options.fetcher), view);
+    if (token !== undefined) await checkToken(httpApi(token, options.fetcher), view, clouds.includes(GITHUB));
     const names = keys.map(({ name }) => name).filter((name) => name in given || there.includes(name));
+    // GitHub's machines are a cloud too, and its token is their key.
+    if (names.length < 2 && !clouds.includes(GITHUB))
+      throw new Error(
+        `the standby needs a key for a cloud: ${keys
+          .slice(1)
+          .map((key) => `\`${key.variable}\``)
+          .join(", ")}`,
+      );
     say(plan({ account: account.name, worker, isNew: made === undefined, view, names }));
     if (options.yes !== true) {
       if (!sys.terminal("stdin")) throw new Error("`--yes` says yes to that, where nobody can be asked");
       io.err("Go on? [y/N] ");
-      if (!/^\s*y(es)?\s*$/i.test((await sys.line()) ?? "")) throw new Error("nothing was made");
+      const answer = await unlessStopped(sys.line(), signal);
+      if (!/^\s*y(es)?\s*$/i.test(answer ?? "")) throw new Error("nothing was made");
     }
     signal.throwIfAborted();
-    writeSecret(p.cloudflare, `${JSON.stringify({ ...made, account: account.id, worker, version: VERSION })}\n`);
+    const its = { ...made, account: account.id, worker };
+    writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: made?.version ?? VERSION })}\n`);
     const key = at?.key ?? randomBytes(32).toString("base64url");
     say("Sending it to Cloudflare…");
     const secrets = { KEY_HASH: await hashOf(key), ...given };
-    const address = await wrangler.deploy(filesOf(worker, account.id, packages), secrets);
+    const sent = randomBytes(6).toString("hex");
+    const vars = { SENT: sent, ...(packages === undefined ? {} : { PACKAGES: packages }) };
+    const address = await wrangler.deploy(filesOf(worker, account.id, vars), secrets);
+    writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: VERSION })}\n`);
     const wanted: readonly string[] = names;
     const over = there.filter((name) => (KEYS as readonly string[]).includes(name) && !wanted.includes(name));
     await wrangler.deleteSecrets(worker, over);
@@ -172,27 +185,35 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
       say("It is paused, as it was: `towerline router resume` has it take over again");
       return true;
     }
-    return isReady(io, sys, dir, signal, options);
+    return isReady(sent, io, sys, dir, signal, options);
   });
 }
 
-/** Waits until a container could start, as its starter says. */
-async function isReady(io: Io, sys: System, dir: string, signal: AbortSignal, options: SetUpOptions): Promise<boolean> {
+/** Waits until a container could start, as its starter says: as this sending of it does, not what one before it said. */
+async function isReady(
+  sent: string,
+  io: Io,
+  sys: System,
+  dir: string,
+  signal: AbortSignal,
+  options: SetUpOptions,
+): Promise<boolean> {
   const say = (text: string) => io.err(`${text}\n`);
   say("Installing Towerline in a container there, to start from later (about a minute)…");
   const until = performance.now() + (options.waitMs ?? WAIT_MS);
   for (;;) {
     const { standby } = await routerView(dir, sys, true);
-    if (standby?.prepared?.why === null) break;
-    const why = standby?.prepared?.why ?? standby?.wrong;
-    if (standby?.prepared != null || performance.now() > until) {
+    const prepared = standby?.prepared?.sent === sent ? standby.prepared : undefined;
+    if (prepared?.why === null) break;
+    const why = prepared?.why ?? standby?.wrong;
+    if (prepared !== undefined || performance.now() > until) {
       say(`It isn't ready: ${printable(why ?? "its starter doesn't say why")}`);
       say(
         "Its starter goes on trying. `towerline router` says how it is, and `towerline router remove cloudflare` deletes it",
       );
       return false;
     }
-    await pause(options.pollMs ?? POLL_MS, signal);
+    await unlessStopped(Bun.sleep(options.pollMs ?? POLL_MS), signal);
   }
   say(
     "✓ It is ready: it takes over once this machine is away for 2 minutes, and gives back what it did when it returns",
@@ -257,7 +278,7 @@ async function untilIdle(
       );
     if (!standby.owes) return;
     if (!waits) say("Waiting for the standby to end its jobs, and to give back what it did (`--force` doesn't wait)…");
-    await pause(pollMs, signal);
+    await unlessStopped(Bun.sleep(pollMs), signal);
   }
 }
 
@@ -311,7 +332,7 @@ async function ask(
   there: readonly string[],
   io: Io,
   sys: System,
-  clouds: readonly string[],
+  signal: AbortSignal,
 ): Promise<Record<string, string>> {
   const given: Record<string, string> = {};
   const person = (["stdin", "stderr"] as const).every((stream) => sys.terminal(stream));
@@ -321,19 +342,16 @@ async function ask(
     if (value === undefined && person) {
       const none = has ? "only Enter keeps the one that it has" : name === "GH_TOKEN" ? "" : "only Enter leaves it out";
       io.err(`${what}.\nIt isn't shown as you type it${none === "" ? "" : `; ${none}`}: `);
-      const typed = await sys.secret();
+      const typed = await sys.secret(signal);
       io.err("\n");
+      signal.throwIfAborted();
       if (typed === undefined) throw new Error("nothing was made");
       value = typed.trim() || undefined;
     }
     if (value !== undefined) given[name] = value;
     else if (has) continue;
     else if (name === "GH_TOKEN") throw new Error(`the standby needs a GitHub token of its own (\`${variable}\`)`);
-    else {
-      const only = clouds.length === 1 ? "" : " a push with a job that runs only there waits for this machine";
-      if (clouds.length === 1) throw new Error(`the standby needs a key for the only cloud it has (\`${variable}\`)`);
-      io.err(`No \`${variable}\`:${only}\n`);
-    }
+    else io.err(`No \`${variable}\`: a push with a job that runs only there waits for this machine\n`);
   }
   return given;
 }
@@ -341,8 +359,11 @@ async function ask(
 /** A commit that no repository has: a status for it is refused for that, once the token may post any. */
 const NO_COMMIT = "0".repeat(40);
 
-/** Throws when the token can't do for a repository what the standby is to do with it, saying what is missing. */
-async function checkToken(api: GitHubApi, view: RouterView): Promise<void> {
+/**
+ * Throws when the token can't do for a repository what the standby is to do with it, saying what is missing. `starts`: it is to
+ * start workflows, for jobs on GitHub's machines.
+ */
+async function checkToken(api: GitHubApi, view: RouterView, starts: boolean): Promise<void> {
   const refused = await api.ready();
   if (refused !== undefined) throw new Error("GitHub refuses that token: it is mistyped, revoked or expired");
   const wrong: string[] = [];
@@ -350,15 +371,20 @@ async function checkToken(api: GitHubApi, view: RouterView): Promise<void> {
     const host = hostOf(repo, api) as CodeHost;
     const its = githubRepo(repo) as string;
     const lacks = (what: string) => wrong.push(`${its}: ${what}`);
-    if ((await host.mayPush()) !== true) lacks("the token doesn't have it, or its user may not push to it");
-    else if ((await api.request("GET", `repos/${its}/branches?per_page=1`)).status !== 200)
-      lacks("the token may not read its code (Contents: read)");
-    else {
-      const status = { context: "towerline/standby", state: "success", description: "" } as const;
-      const posted = await host.postStatus(NO_COMMIT, status);
-      if (typeof posted === "object")
-        lacks(`the token may not post its statuses (Commit statuses: read and write): ${posted.failed}`);
+    if ((await host.mayPush()) !== true) {
+      lacks("the token doesn't have it, or its user may not push to it");
+      continue;
     }
+    if ((await api.request("GET", `repos/${its}/branches?per_page=1`)).status !== 200)
+      lacks("the token may not read its code (Contents: read)");
+    const status = { context: "towerline/standby", state: "success", description: "" } as const;
+    const posted = await host.postStatus(NO_COMMIT, status);
+    if (typeof posted === "object")
+      lacks(`the token may not post its statuses (Commit statuses: read and write): ${posted.failed}`);
+    // One that isn't there: who may start it is told so, and nothing starts.
+    const none = `repos/${its}/actions/workflows/towerline-has-no-such.yml/dispatches`;
+    if (starts && (await api.request("POST", none, { ref: "main" })).status === 403)
+      lacks("the token may not start its workflows (Actions: read and write)");
   }
   if (wrong.length > 0)
     throw new Error(`the GitHub token isn't enough for all the standby hears\n  ${wrong.join("\n  ")}`);

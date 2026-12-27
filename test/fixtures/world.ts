@@ -172,6 +172,7 @@ class Container {
 
 /** The host: a container at most, and texts. */
 class WorldHost implements Host {
+  sent = "s1";
   readonly texts = new Map<string, string>();
   container: Container | undefined;
   /** How many containers were started. */

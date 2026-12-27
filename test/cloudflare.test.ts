@@ -11,7 +11,7 @@ const DAY = 24 * 3600_000;
 const START = Date.UTC(2027, 0, 1);
 
 let cloud: Cloudflare;
-const env: Env = { KEY_HASH: "" };
+const env: Env = { KEY_HASH: "", SENT: "s1" };
 beforeEach(() => {
   cloud = new Cloudflare();
   setSystemTime(START);
@@ -124,9 +124,11 @@ describe("what a container at Cloudflare starts from", () => {
     expect(installScript("0.32.0", all)).not.toContain("secret");
     // For one that isn't released: its version is the same as its router's all the same.
     const packages = "https://its.example/a.tgz https://its.example/b.tgz";
-    expect(installScript("0.32.0", { ...env, PACKAGES: packages })).toBe(
-      installScript("0.32.0", env).replace("towerline@0.32.0", packages),
-    );
+    const unreleased = installScript("0.32.0", { ...env, PACKAGES: packages });
+    expect(unreleased).toBe(`# as sent: s1\n${installScript("0.32.0", env).replace("towerline@0.32.0", packages)}`);
+    // Such an address can have others the next time, unlike a released version.
+    expect(installScript("0.32.0", { ...env, SENT: "s2", PACKAGES: packages })).not.toBe(unreleased);
+    expect(installScript("0.32.0", { ...env, SENT: "s2" })).toBe(installScript("0.32.0", env));
     // Those whose keys the agent there looks for, by the names that it has for them, and GitHub's.
     expect([...KEYS].map(String).sort()).toEqual(["GH_TOKEN", ...Object.values(KEY_VARS)].sort());
   });
@@ -326,7 +328,7 @@ describe("what Cloudflare runs", () => {
   };
   /** The Worker with its one object, which is made when it is first asked for. */
   const workerOf = async (its: { default: typeof worker; StandbyStarter: typeof StandbyStarter }) => {
-    const given = { KEY_HASH: await hashOf(key), GH_TOKEN: "gh" };
+    const given = { KEY_HASH: await hashOf(key), SENT: "s1", GH_TOKEN: "gh" };
     const asked: unknown[] = [];
     let object: StandbyStarter | undefined;
     const get = (id: unknown) => {
@@ -375,7 +377,7 @@ describe("what Cloudflare runs", () => {
     await say();
     await ring();
     expect([cloud.did.at(-1), during]).toEqual(["destroy", START + 20 * 60_000]);
-    expect((await say()).prepared).toEqual({ version: "0.32.0" });
+    expect((await say()).prepared).toEqual({ version: "0.32.0", sent: "s1" });
     expect(cloud.alarm).toBe(START + SILENT_MS);
     ran.length = 0;
     for (let step = 0; step < 2; step++) await ring();

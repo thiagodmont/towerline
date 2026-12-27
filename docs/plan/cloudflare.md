@@ -77,18 +77,24 @@ towerline router remove cloudflare
 - **`add` sends the source that is in Towerline's program** (`src/cloudflare/sources.ts`), so the starter's version is this one's.
   The container gets the router's. `status` says when the starter is from another version, and `add` again sends this one's.
 - **What it looks at first**: that this machine is a router, that it watches a branch that a standby could hear, and that a cloud
-  target is on. Then it says what it makes, what that costs, and which projects it hears, and asks.
+  target is on, with a key for one at least (GitHub's machines need none but the token). Then it says what it makes, what that costs, and which projects it hears, and asks.
 - **The keys** have the same names there as here have by default (`CI_INSTABOX_KEY`, …), and GitHub's is `GH_TOKEN`: all are secrets
   of the Worker's, as is the hash of the router's key (`KEY_HASH`). They are taken from this machine's variables, or typed and not
   shown, and go to wrangler in a file that only its user can read, for as long as that takes. No argument and no variable has one.
 - **GitHub's is a token of its own** (`CI_GITHUB_KEY`, or typed), never the user's `GH_TOKEN`, which may do far more. `add` tries it
   with each repository: that it may push there, read the code, and post a status (for a commit that no repository has, so that
-  none is made). Whether it may start a workflow can't be tried without starting one.
+  none is made). With `github` on, that it may start a workflow too: one that isn't there, so nothing starts, and only a 403
+  says that it may not.
 - **`cloudflare.json` says what there is** (the account, the Worker, the version, and what Cloudflare calls its containers), from
-  before any of it is made until all of it is gone. So `add` or `remove` goes on from wherever one before it was cut short.
+  before any of it is made until all of it is gone. So `add` or `remove` goes on from wherever one before it was cut short. The
+  version is this one's only once the Worker was sent.
+- **It stops when it is told to, at a question too**, and leaves no key behind.
 - **Sent again**, it keeps the Worker, the key, a pause, and each key that isn't given anew. Those of a cloud that is off now are
-  deleted. It ends once the starter says that a container could start (`prepared`), or why none could.
+  deleted. It ends once the starter says that a container could start (`prepared`), or why none could. **Each sending has a name of
+  its own** (`SENT`, a variable of the Worker's), and what the starter says is of one: the Worker before it can answer for a
+  while still, and what was prepared for it was for other clouds, maybe, or failed for what is right now.
 - **`remove` deletes what `add` made**: it pauses the standby, waits until its jobs ended and what it did is here (`--force` doesn't
   wait), and forgets the starter. Then go the snapshots, the containers, the Worker with all that it keeps, and any snapshot that
   was made meanwhile. A snapshot is found by its application, so none of another Worker's is touched.
-- **For a Towerline that isn't released**, `TOWERLINE_NPM` says what npm is to install there in place of the released one.
+- **For a Towerline that isn't released**, `TOWERLINE_NPM` says what npm is to install there in place of the released one. An
+  address can have another the next time, so what a container starts from is then made again for each sending.

@@ -7,7 +7,7 @@ import { REPO, World } from "./fixtures/world.ts";
 const MINUTE = 60_000;
 
 /** What a starter says of what a container starts from, once that is there. */
-const PREPARED = { prepared: { version: "1.0.0" } };
+const PREPARED = { prepared: { version: "1.0.0", sent: "s1" } };
 
 /** A world whose router has been there for a while, having seen one push. */
 async function world(seed?: number): Promise<World> {
@@ -201,7 +201,7 @@ describe("what a container starts from", () => {
     expect(prepared).toHaveLength(2);
     its.router.version = "1.1.0";
     await its.time.pass(3 * MINUTE);
-    expect([prepared.slice(2), its.router.last?.prepared]).toEqual([["1.1.0"], { version: "1.1.0" }]);
+    expect([prepared.slice(2), its.router.last?.prepared]).toEqual([["1.1.0"], { version: "1.1.0", sent: "s1" }]);
     // Never beside a container, however long that one stands.
     its.router.sleeps();
     await its.time.pass(3 * 24 * 60 * MINUTE);
@@ -219,7 +219,10 @@ describe("what a container starts from", () => {
     its.failing.prepare = 1;
     its.begin();
     await its.time.pass(3 * MINUTE);
-    expect(its.router.last).toMatchObject({ yours: true, prepared: { version: "1.0.0", why: "prepare failed" } });
+    expect(its.router.last).toMatchObject({
+      yours: true,
+      prepared: { version: "1.0.0", sent: "s1", why: "prepare failed" },
+    });
     await its.time.pass(24 * 60 * MINUTE);
     expect(tries).toBeGreaterThan(20);
     expect(tries).toBeLessThan(35);
@@ -229,7 +232,7 @@ describe("what a container starts from", () => {
     its.router.wakes();
     its.failing.prepare = 0;
     await its.time.pass(2 * 60 * MINUTE);
-    expect(its.router.last?.prepared).toEqual({ version: "1.0.0" });
+    expect(its.router.last).toMatchObject(PREPARED);
     // Of another version, how often the one before failed says nothing.
     its.failing.prepare = 1;
     its.router.version = "1.1.0";
@@ -238,6 +241,35 @@ describe("what a container starts from", () => {
     its.router.version = "1.2.0";
     await its.time.pass(5 * MINUTE);
     expect(tries).toBe(2);
+  });
+
+  it("is made again by a starter that was sent again, whatever the one before it said", async () => {
+    const its = await world();
+    let tries = 0;
+    const { prepare } = its.host;
+    its.host.prepare = (version) => {
+      tries++;
+      return prepare.call(its.host, version);
+    };
+    const again = async (sent: string) => {
+      its.host.sent = sent;
+      its.putAway();
+      tries = 0;
+      await its.time.pass(40_000);
+      // What was prepared before isn't said to be ready now.
+      expect(its.router.last).toEqual({ schema: 1, yours: true, round: 0 });
+      await its.time.pass(5 * MINUTE);
+    };
+    await again("s2");
+    expect([tries, its.router.last?.prepared]).toEqual([1, { version: "1.0.0", sent: "s2" }]);
+    its.failing.prepare = 1;
+    await again("s3");
+    await its.time.pass(10 * 60 * MINUTE);
+    const why = "prepare failed";
+    expect(its.router.last?.prepared).toEqual({ version: "1.0.0", sent: "s3", why });
+    // Nor does it wait as long as after the last failure of the one before.
+    await again("s4");
+    expect([tries > 1, its.router.last?.prepared]).toEqual([true, { version: "1.0.0", sent: "s4", why }]);
   });
 
   it("isn't made for a router that wants no standby", async () => {

@@ -152,7 +152,11 @@ function parseAnswer(text = ""): Answer {
     if (typeof id !== "string" || !Array.isArray(logs) || !logs.every((job) => typeof job === "string")) throw wrong;
   }
   if (standby !== undefined && !(isObject(standby) && Number.isFinite(standby.since))) throw wrong;
-  if (prepared !== undefined && !(isObject(prepared) && typeof prepared.version === "string")) throw wrong;
+  if (
+    prepared !== undefined &&
+    !(isObject(prepared) && [prepared.version, prepared.sent].every((its) => typeof its === "string"))
+  )
+    throw wrong;
   return value as unknown as Answer;
 }
 
@@ -181,8 +185,11 @@ export interface StandbyView {
   stands: { since: number; why: string | null } | null;
   /** Whether something of what it did isn't here yet. */
   owes: boolean;
-  /** The version of Towerline that it was prepared for last, and why it can't start when it can't; null: not yet. */
-  prepared: { version: string; why: string | null } | null;
+  /**
+   * The version of Towerline that it was prepared for last, by which sending of the starter (`Host.sent`), and why it can't start
+   * when it can't; null: not yet.
+   */
+  prepared: { version: string; sent: string; why: string | null } | null;
 }
 
 export interface BeatsOptions {
@@ -306,7 +313,8 @@ export class Beats {
       wrong: this.#wrong ?? null,
       stands: standby === undefined ? null : { since: standby.since, why: standby.why ?? null },
       owes: yours === false || standby !== undefined || (parcel !== undefined && parcel.id !== this.#took),
-      prepared: prepared === undefined ? null : { version: prepared.version, why: prepared.why ?? null },
+      prepared:
+        prepared === undefined ? null : { version: prepared.version, sent: prepared.sent, why: prepared.why ?? null },
     };
   }
 

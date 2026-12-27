@@ -31,11 +31,13 @@ let agent: ReturnType<typeof Bun.serve>;
 let view: RouterView;
 let targets: string[];
 /** What the starter answers the agent, one after the other, once there is one: the last again and again. */
-let standbys: Partial<StandbyView>[];
+let standbys: (Omit<Partial<StandbyView>, "prepared"> & { prepared?: { why: string | null; sent?: string } })[];
 let env: Record<string, string>;
 /** What a person types, when one is there: the hidden lines, then the others. */
 let typed: { secrets: (string | undefined)[]; lines: string[] } | undefined;
 let stop: () => void;
+/** What a person does as they are asked, in place of typing it. */
+let asked: ((signal?: AbortSignal) => Promise<string | undefined>) | undefined;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "tl-setup-"));
@@ -44,7 +46,7 @@ beforeEach(() => {
   account = new Account();
   view = { schema: 1, takes: true, standby: null, hears: [{ project: "web", repo: REPO }], missing: [] };
   targets = ["local", "instabox"];
-  standbys = [{ prepared: { version: VERSION, why: null } }];
+  standbys = [{ prepared: { why: null } }];
   env = {
     PATH: join(dir, "bin"),
     CI_GITHUB_KEY: "gh-key",
@@ -52,7 +54,7 @@ beforeEach(() => {
     GH_TOKEN: "its-user's",
     SECRET: "no",
   };
-  typed = undefined;
+  [typed, asked] = [undefined, undefined];
   agent = Bun.serve({
     unix: paths(dir).socket,
     fetch: (request) => {
@@ -61,10 +63,17 @@ beforeEach(() => {
       const at = existsSync(paths(dir).starter) ? JSON.parse(readFileSync(paths(dir).starter, "utf8")) : undefined;
       const its = standbys.length > 1 && at !== undefined ? standbys.shift() : standbys[0];
       const quiet = { heard: 1, wrong: null, stands: null, owes: false, prepared: null };
-      return Response.json({ ...view, standby: at === undefined ? null : { ...quiet, ...at, key: undefined, ...its } });
+      // As the Worker that is there does, unless the test says of which it is.
+      const prepared = its?.prepared && { version: VERSION, sent: sentLast(), ...its.prepared };
+      const standby =
+        at === undefined ? null : { ...quiet, ...at, key: undefined, ...its, ...(prepared && { prepared }) };
+      return Response.json({ ...view, standby });
     },
   });
 });
+/** Which sending the Worker that is there says that it is. */
+const sentLast = () => JSON.parse([...account.workers.values()].at(-1)?.files["wrangler.json"] ?? "{}").vars?.SENT;
+
 afterEach(async () => {
   await agent.stop(true);
   rmSync(dir, { recursive: true, force: true });
@@ -77,8 +86,8 @@ async function asks(...args: string[]) {
     env: { ...env, TOWERLINE_HOME: dir },
     exec: account.exec,
     terminal: () => typed !== undefined,
-    line: async () => typed?.lines.shift(),
-    secret: async () => typed?.secrets.shift(),
+    line: async () => (asked === undefined ? typed?.lines.shift() : asked()),
+    secret: async (signal) => (asked === undefined ? typed?.secrets.shift() : asked(signal)),
     onSignal: (handler) => {
       stop = () => handler("SIGINT");
       return () => {};
@@ -102,7 +111,7 @@ const left = () => readdirSync(dir).filter((name) => name.startsWith("cloudflare
 
 describe("towerline router add cloudflare", () => {
   it("makes the Worker with the keys, keeps where it is, and waits until a container could start", async () => {
-    standbys = [{ wrong: "it answers 404" }, {}, { prepared: { version: VERSION, why: null } }];
+    standbys = [{ wrong: "it answers 404" }, {}, { prepared: { why: null } }];
     const { code, out, err } = await add();
     expect([code, out]).toEqual([EXIT.ok, ""]);
     const { name, secrets, files } = theWorker();
@@ -116,6 +125,7 @@ describe("towerline router add cloudflare", () => {
     expect(JSON.parse(files["wrangler.json"] as string)).toEqual({
       ...{ name, account_id: ACCOUNT, main: "src/cloudflare/worker.ts", compatibility_date: "2026-12-20" },
       ...{ workers_dev: true, preview_urls: false, observability: { enabled: false } },
+      vars: { SENT: expect.stringMatching(/^[0-9a-f]{12}$/) },
       containers: [
         { name, class_name: "StandbyStarter", scheduling_policy: "durable_object", ssh: { enabled: false } },
       ],
@@ -191,7 +201,12 @@ describe("towerline router add cloudflare", () => {
     typed = undefined;
     expect((await asks("add", "cloudflare")).err).toEndWith("`--yes` says yes to that, where nobody can be asked\n");
     delete env.CI_INSTABOX_KEY;
-    expect((await add()).err).toContain("needs a key for the only cloud it has (`CI_INSTABOX_KEY`)");
+    expect((await add()).err).toEndWith("the standby needs a key for a cloud: `CI_INSTABOX_KEY`\n");
+    // Nor when it has several, and a key for none.
+    targets.push("celesto");
+    typed = { secrets: ["", ""], lines: ["y"] };
+    expect((await asks("add", "cloudflare")).err).toEndWith("for a cloud: `CI_INSTABOX_KEY`, `CI_CELESTO_KEY`\n");
+    typed = undefined;
     delete env.CI_GITHUB_KEY;
     expect((await add()).err).toContain("needs a GitHub token of its own (`CI_GITHUB_KEY`)");
     expect([account.workers.size, existsSync(p().cloudflare), existsSync(p().starter), left()]).toEqual([
@@ -355,7 +370,7 @@ describe("towerline router add cloudflare", () => {
   });
 
   it("says why no container could start, or that its starter doesn't answer, and leaves it to go on trying", async () => {
-    standbys = [{ prepared: { version: VERSION, why: "no such version" } }];
+    standbys = [{ prepared: { why: "no such version" } }];
     const { code, err } = await add();
     expect([code, err]).toEqual([
       EXIT.error,
@@ -368,13 +383,57 @@ describe("towerline router add cloudflare", () => {
     expect(theWorker().name).toBe(read(p().cloudflare).worker);
   });
 
+  it("waits for what the Worker says that it sent, not for what one before it said", async () => {
+    await add();
+    const first = sentLast();
+    standbys = [{ prepared: { why: "no room", sent: first } }, { prepared: { why: null, sent: first } }, {}];
+    expect((await add()).err).toContain("It isn't ready: its starter doesn't say why\n");
+    expect(sentLast()).not.toBe(first);
+    standbys = [{ prepared: { why: "no room", sent: first } }, { prepared: { why: null } }];
+    expect(await add()).toMatchObject({ code: EXIT.ok, err: expect.stringContaining("✓ It is ready") });
+  });
+
+  it("keeps saying that the starter is another Towerline's until its own was sent", async () => {
+    await add();
+    writeFileSync(p().cloudflare, JSON.stringify({ ...read(p().cloudflare), version: "0.0.1" }));
+    account.failures.set("deploy", { message: "no" });
+    expect((await add()).code).toBe(EXIT.error);
+    expect((await asks()).out).toContain("its starter is Towerline 0.0.1's");
+    account.failures.clear();
+    account.failures.set("secret list", { message: "no" });
+    expect((await add()).code).toBe(EXIT.error);
+    account.failures.clear();
+    await add();
+    expect((await asks()).out).not.toContain("its starter is");
+  });
+
+  it("needs a token that may start workflows where jobs run on GitHub's machines, and no other cloud's key then", async () => {
+    targets = ["local", "github"];
+    env.CI_INSTABOX_KEY = "";
+    const its = "POST api.github.com/repos/acme/web/actions/workflows/towerline-has-no-such.yml/dispatches";
+    account.answers = (_, url) => (url.endsWith("/dispatches") ? new Response("{}", { status: 403 }) : undefined);
+    expect((await add()).err).toEndWith(
+      "  acme/web: the token may not start its workflows (Actions: read and write)\n",
+    );
+    expect([account.workers.size, account.asked.includes(its)]).toEqual([0, true]);
+    account.answers = (_, url) => (url.endsWith("/dispatches") ? new Response("{}", { status: 404 }) : undefined);
+    expect((await add()).code).toBe(EXIT.ok);
+    // One that starts none isn't asked for that.
+    targets = ["local", "instabox"];
+    env.CI_INSTABOX_KEY = "ibk-key";
+    account.asked.length = 0;
+    await add();
+    expect(account.asked).not.toContain(its);
+    expect(account.asked).toContain(`POST api.github.com/repos/acme/web/statuses/${"0".repeat(40)}`);
+  });
+
   it("installs what a Towerline that isn't released is told to", async () => {
     env.TOWERLINE_NPM = "a; b";
     expect((await add()).err).toContain("`TOWERLINE_NPM` is what `npm install` takes");
     env.TOWERLINE_NPM = "https://its.example/towerline.tgz";
     await add();
     expect(JSON.parse(theWorker().files["wrangler.json"] as string).vars).toEqual({
-      PACKAGES: "https://its.example/towerline.tgz",
+      ...{ SENT: sentLast(), PACKAGES: "https://its.example/towerline.tgz" },
     });
   });
 
@@ -386,13 +445,21 @@ describe("towerline router add cloudflare", () => {
     };
     expect((await add()).err).toEndWith("towerline router: stopped\n");
     expect([left(), existsSync(p().starter), existsSync(p().cloudflare)]).toEqual([[], false, true]);
-    // As it is asked whether to go on.
-    typed = { secrets: [], lines: ["y"] };
-    account.before = (args) => {
-      if (args[0] === "secret") stop();
-    };
-    expect((await asks("add", "cloudflare")).err).toEndWith("towerline router: stopped\n");
     account.before = () => {};
+    // As a person is asked, whatever they type or don't: for a key, and whether to go on.
+    typed = { secrets: [], lines: [] };
+    let heard: AbortSignal | undefined;
+    asked = (signal) => {
+      heard = signal;
+      stop();
+      return signal === undefined ? new Promise(() => {}) : Promise.resolve(undefined);
+    };
+    expect((await asks("add", "cloudflare")).err).toEndWith("Go on? [y/N] towerline router: stopped\n");
+    env.CI_INSTABOX_KEY = "";
+    account.workers.clear();
+    expect((await asks("add", "cloudflare")).err).toEndWith("leaves it out: \ntowerline router: stopped\n");
+    expect([heard?.aborted, account.workers.size]).toEqual([true, 0]);
+    [env.CI_INSTABOX_KEY, typed, asked] = ["ibk-key", undefined, undefined];
     // As it waits, too: all of it is there, and goes on by itself.
     standbys = [{}];
     const adding = add();
@@ -507,7 +574,8 @@ describe("towerline router remove cloudflare", () => {
     account.failures.set("containers list", { message: "" });
     expect((await remove()).err).toContain("`wrangler containers list`: ");
     account.failures.clear();
-    account.failures.set("auth token", { message: "x", err: "\u001b[31mit is late\u001b[0m\n" });
+    account.failures.set("auth token", { message: "", err: "\u001b[31mit is late\u001b[0m\n" });
+    expect((await remove()).err).toEndWith("towerline router: `wrangler auth token`: it is late\n");
     account.auth = { type: "api_key", key: "its-key", email: "its-email" };
     expect(existsSync(p().cloudflare)).toBe(true);
     account.failures.clear();

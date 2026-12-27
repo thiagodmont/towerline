@@ -18,7 +18,7 @@ This page lists every environment variable Towerline reads or sets, and where ea
 | `CI_CELESTO_KEY` | Agent | Celesto's API key for the `celesto` target. Without one, the key that `celesto auth login` saved. Since 0.31.0. |
 | Any name in `keys` | Agent | `keys` in config.json can name another variable for a provider's key (`{"boat": "MY_BOAT_KEY"}`). |
 | `CI_GITHUB_KEY` | `towerline router add` | The GitHub token of a [standby](/docs/reference/cli#router), made for it alone. Asked for when it isn't set. Set it for that command only: a job you run from the same shell gets it as any other variable. Since 0.32.0. |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | `towerline router add` | The account a standby is set up in, and a token for `wrangler` in place of its own sign-in. Since 0.32.0. |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | `towerline router add`, `towerline router remove` | The account a standby is set up in, and a token for `wrangler` in place of its own sign-in: `remove` needs that one too, then. Since 0.32.0. |
 | `TOWERLINE_NOTIFY` | `towerline run --detach` | `0` turns off the macOS notification a background job shows when it doesn't pass. |
 | `TOWERLINE_MENUBAR` | `towerline menu` | The path to the menu bar helper, when it isn't beside the binary or in its Homebrew keg. |
 | `TOWERLINE_LAUNCHER` | `towerline agent install` | The path to the program that starts the agent for launchd on macOS, when it isn't beside the binary or in its Homebrew keg. Since 0.29.0. |

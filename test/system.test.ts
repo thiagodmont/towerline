@@ -289,19 +289,32 @@ describe("what is typed", () => {
   it("is hidden when it is a key: read a key at a time, until Enter", async () => {
     const raw: boolean[] = [];
     const typed = Object.assign(new PassThrough(), { setRawMode: (is: boolean) => raw.push(is) });
+    const ends = typed.listenerCount("end");
     const types = async (...keys: string[]) => {
-      const line = secretOf(typed);
+      const line = secretOf(undefined, typed);
       expect(raw.splice(0)).toEqual([true]);
       for (const key of keys) typed.write(key);
       const said = await line;
       expect([raw.splice(0), typed.isPaused(), typed.listenerCount("data")]).toEqual([[false], true, 0]);
       return said;
     };
-    expect(await types("abX\u007f", "c\t\u001bde\b", "\r")).toBe("abcd");
+    expect(await types("abX\u007f", "c\td", "\r")).toBe("abcd");
+    // An arrow, Delete and Alt with a letter are of no key, also when they come in pieces.
+    expect(await types("a\u001b[Db\u001b[3~c", "\u001b", "[1;5", "Cd\u001bOPe\u001bxf", "\r")).toBe("abcdef");
+    expect(await types("ab\u001b[", "\r")).toBe("ab");
     expect(await types("\n")).toBe("");
     // Given up with Ctrl-C or Ctrl-D, or by who closes the terminal.
     expect([await types("ab\u0003"), await types("\u0004")]).toEqual([undefined, undefined]);
-    const closed = secretOf(typed);
+    // Or by what the command is told, before or as it asks.
+    const stopped = new AbortController();
+    const given = secretOf(stopped.signal, typed);
+    typed.write("ab");
+    stopped.abort();
+    expect([await given, await secretOf(stopped.signal, typed)]).toEqual([undefined, undefined]);
+    expect([raw.splice(0), typed.isPaused(), typed.listenerCount("data"), typed.listenerCount("end")]).toEqual([
+      ...[[true, false, true, false], true, 0, ends],
+    ]);
+    const closed = secretOf(undefined, typed);
     typed.end("ab");
     expect(await closed).toBeUndefined();
   });

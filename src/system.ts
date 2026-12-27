@@ -54,8 +54,8 @@ export interface System {
   input(): Promise<string>;
   /** The next line of this process's input, but for those there within `aheadMs`; nothing when it ends without one. */
   line(aheadMs?: number): Promise<string | undefined>;
-  /** A line that is typed at the terminal and isn't shown (a key), or nothing when whoever types gives it up. */
-  secret(): Promise<string | undefined>;
+  /** A line that is typed at the terminal and isn't shown (a key), or nothing when whoever types gives it up, or on `signal`. */
+  secret(signal?: AbortSignal): Promise<string | undefined>;
   /** Where others may reach this machine (`ownAddresses`). */
   addresses(): Promise<string[]>;
   /** Every process now, for measuring a command (`Sampler`): none when the system can't say. */
@@ -201,13 +201,18 @@ export function lineOf(aheadMs = 0, input: NodeJS.ReadableStream = process.stdin
 /** A terminal's input, as far as `secretOf` uses it. */
 type Typed = NodeJS.ReadableStream & { setRawMode(raw: boolean): unknown };
 
-/** What is typed until Enter, shown nowhere: the terminal says each key as it is, so those that edit a line are read here. */
-export function secretOf(input: Typed = process.stdin): Promise<string | undefined> {
+/**
+ * What is typed until Enter, shown nowhere: the terminal says each key as it is, so those that edit a line are read here. One that
+ * is said in several characters (an arrow, Delete) begins with Escape, and isn't of the line.
+ */
+export function secretOf(signal?: AbortSignal, input: Typed = process.stdin): Promise<string | undefined> {
   return new Promise((resolve) => {
     let line = "";
+    let within: "escape" | "key" | undefined;
     const end = (said?: string) => {
+      signal?.removeEventListener("abort", gaveUp);
       input.off("data", typed);
-      input.off("end", end);
+      input.off("end", gaveUp);
       input.setRawMode(false);
       input.pause();
       resolve(said);
@@ -217,14 +222,20 @@ export function secretOf(input: Typed = process.stdin): Promise<string | undefin
         if (key === "\r" || key === "\n") return end(line);
         // Ctrl-C and Ctrl-D: no signal comes of them now.
         if (key === "\u0003" || key === "\u0004") return end();
-        if (key === "\u007f" || key === "\b") line = line.slice(0, -1);
+        if (key === "\u001b") within = "escape";
+        else if (within === "escape") within = key === "[" || key === "O" ? "key" : undefined;
+        else if (within === "key") within = key >= "@" && key <= "~" ? undefined : within;
+        else if (key === "\u007f" || key === "\b") line = line.slice(0, -1);
         else if (key >= " ") line += key;
       }
     };
+    const gaveUp = () => end();
     input.setRawMode(true);
     input.on("data", typed);
-    input.on("end", end);
+    input.on("end", gaveUp);
     input.resume();
+    signal?.addEventListener("abort", gaveUp);
+    if (signal?.aborted) end();
   });
 }
 

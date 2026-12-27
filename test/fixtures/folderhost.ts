@@ -26,6 +26,7 @@ export interface FolderHostOptions {
 
 /** A host on this computer: what a cloud's does for the starter, done with files, a timer and a server for the router. */
 export class FolderHost implements Host {
+  readonly sent = "s1";
   readonly #o: FolderHostOptions;
   readonly starter: Starter;
   /** The address that the router says that it is there to. */
