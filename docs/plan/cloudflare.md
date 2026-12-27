@@ -51,7 +51,8 @@ keeps.
   after their parent must be buried, then a shell that waits for a file. The starter fills Towerline's folder (`towerline
   standby load`) and makes that file, and the shell becomes the agent, which has the keys. The commands that the starter runs
   beside it are given none.
-- **Git signs in with `GH_TOKEN`** itself, at github.com alone (`src/load.ts`): `gh` isn't there.
+- **Git signs in with `GH_TOKEN`** itself, at github.com alone (`src/load.ts`), and GitHub is asked with it for whether the
+  token may push, and for the statuses (`src/githubapi.ts`): `gh` isn't there.
 - A router that runs from its source (a developer's) has the version that was released last, as `package.json` says it, and its
   standby gets that one from npm: not the same code, then.
 
