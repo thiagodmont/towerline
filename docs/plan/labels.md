@@ -50,7 +50,8 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
 - **With `runs-on` and the limits, not in their place**: a machine must suit all three.
 - **A `run:` job with labels may leave the machine whose queue it is**, for one that has them, with no `runs-on` (decided
   2026-12-26). Without `runs-on` it stayed there because it might need that machine's sign-ins (TOW-51); its labels say
-  what it needs. With neither, it stays, as before.
+  what it needs. With neither, it stays, as before. Only labels of its own say so, as `runs-on` is only its own: those of
+  `defaults:` hold for it where it is, and let it go nowhere, since a deploy may need a sign-in that they don't name.
 - **`--on` doesn't lift them**, `--on here` neither: a deploy run by hand on a machine without the sign-in would pass with
   nothing published, as before.
 
@@ -58,8 +59,12 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
 
 - **To the first of its targets that has them**, with room, as ever. This machine without them is passed over like a
   target that can't run the job: it holds no place, slot or lock there.
-- **No machine has them**: it goes to a cloud among its targets, else the run is refused before anything is queued, saying
-  which label is missing and the command that gives it. `towerline jobs` says the same.
+- **No machine has them**: it goes to a cloud among its targets. With none, **it fails at once, without running**, saying which
+  label is missing and the command that gives it, on its commit's status too, and `towerline rerun` runs it once a machine has the
+  label. The run's other jobs go on, unlike with what else keeps a job from being queued (a name that is no target, a weight too
+  large), which refuses the run whole: that is the project's to mend, the same for everyone, and labels are each user's own.
+  Else a deploy only the maintainer's machine can make would keep a contributor's agent, watching `main`, from checking it
+  at all. `towerline jobs` says it too.
 - **The one that has them is away** (asleep, offline): the job waits for it, as one for Linux does for the only Linux machine
   (decided 2026-12-26), and a cloud among its targets takes it meanwhile. `towerline ls` says what it waits for.
 - **As a machine loses a label**, what runs there goes on. A waiting job that no machine can take now waits until one can
