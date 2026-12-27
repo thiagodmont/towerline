@@ -534,6 +534,34 @@ describe("towerline run", () => {
     expect(existsSync(ran)).toBe(true);
   });
 
+  it("leaves rather than run where its labels may be missing, when the agent drops them (one from before labels)", async () => {
+    agent = startAgent({ dir });
+    const submit = agent.queue.submit.bind(agent.queue);
+    agent.queue.submit = (request, listen) => {
+      const { labels: _, ...old } = request;
+      return submit(old, listen);
+    };
+    const { sys } = machine();
+    const said = { out: "", err: "" };
+    const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+    const ran = join(dir, "ran");
+    expect(await runHere({ command: ["touch", ran], labels: ["chrome", "db"] }, io, sys, dir)).toBe(125);
+    expect(said.err).toMatch(
+      /doesn't know labels, and would run it on a machine without the labels `chrome`, `db`: restart it into this version /,
+    );
+    expect(existsSync(ran)).toBe(false);
+    // Nor in a job's slot, when what this machine has can't be asked.
+    await agent.stop();
+    agent = undefined;
+    said.err = "";
+    const inJob = { ...sys, env: { ...sys.env, TOWERLINE_JOB: "j1" } };
+    expect(await runHere({ command: ["touch", ran], labels: ["chrome"] }, io, inJob, dir)).toBe(125);
+    expect(said.err).toBe(
+      "towerline run: couldn't ask the agent whether this machine has the labels it needs: not running it\n",
+    );
+    expect(existsSync(ran)).toBe(false);
+  });
+
   it("leaves rather than run without its locks, when the agent drops them (one from before locks)", async () => {
     agent = startAgent({ dir });
     const submit = agent.queue.submit.bind(agent.queue);

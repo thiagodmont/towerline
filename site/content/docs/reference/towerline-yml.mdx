@@ -11,7 +11,7 @@ The file never holds steps, `needs`, a matrix or expressions: those stay in the 
 
 <TypeTable
   type={{
-    defaults: { type: "mapping", description: "Settings every job gets, under its own: targets, weight, env, sudo, locks, outside, on." },
+    defaults: { type: "mapping", description: "Settings every job gets, under its own: targets, weight, env, sudo, locks, labels, outside, on." },
     jobs: { type: "mapping", description: "Settings for one job, keyed <workflow>/<job>. A key with run: is a one-command job." },
     sets: { type: "mapping", description: "Named lists of jobs run together: towerline run --set <name>. Since 0.8.0." },
     targets: { type: "mapping", description: "Per target other than local, the project's settings: max_jobs. Since 0.12.0." },
@@ -35,6 +35,7 @@ Applies to every job, under the job's own settings.
     env: { type: "mapping", description: "Variables a job's steps or command get. Values are strings, numbers or true/false." },
     sudo: { type: "boolean", description: "Whether steps may run sudo.", default: "false on local and machine, true on the cloud targets" },
     locks: { type: "string[]", description: "Locks every job holds while it runs, added to its own and the run's --lock.", default: "[]" },
+    labels: { type: "string[]", description: "What the machine of yours that runs any job must have, added to the job's own. Since 0.32.0.", default: "[]" },
     outside: { type: "boolean", description: "Whether pull requests from forks and bots run a job on GitHub's machines, whatever its targets. Not for run: jobs. Since 0.30.0.", default: "true for a job with github in its targets, else false" },
     on: { type: "mapping", description: "Per target, what applies there only: env, sudo and locks (since 0.26.0). Each target must be one a job runs on, or local or here, or github for jobs that say outside: true." },
   }}
@@ -52,8 +53,9 @@ Keyed by the job's name as `towerline run --job` takes it: `<workflow>/<job>` fo
     skip: { type: "string[]", description: "Steps left out, by their id or name. Under on:, on that target only: a job goes to those of its targets that can run what is left of it (since 0.30.0). Not for a run: job." },
     sudo: { type: "boolean", description: "Whether its steps may run sudo. Not for a run: job.", default: "defaults' sudo, else false on local and machine, true elsewhere" },
     locks: { type: "string[]", description: "What it needs alone: it starts only when no running job holds any of these. With defaults', 16 at most." },
-    run: { type: "string", description: "Makes this a one-command job: sh -c the command, in the repository's root, with its env and TOWERLINE=1. Runs on your own machines only: this one, and the others when it says runs-on." },
-    "runs-on": { type: "string | string[]", description: "For a run: job, what it may run on: macos, linux, or both, with x64 or arm64 when the processor matters. Without it the job stays on this machine. Since 0.20.0.", default: "this machine only" },
+    labels: { type: "string[]", description: "What the machine of yours that runs it must have, all of them (chrome). You say which machines do. With defaults', 16 at most. Since 0.32.0." },
+    run: { type: "string", description: "Makes this a one-command job: sh -c the command, in the repository's root, with its env and TOWERLINE=1. Runs on your own machines only: this one, and the others when it says runs-on or labels." },
+    "runs-on": { type: "string | string[]", description: "For a run: job, what it may run on: macos, linux, or both, with x64 or arm64 when the processor matters. Without it, or labels, the job stays on this machine. Since 0.20.0.", default: "this machine only" },
     outside: { type: "boolean", description: "Whether pull requests from forks and bots run it on GitHub's machines, whatever its targets (below). Not for a run: job. Since 0.30.0.", default: "defaults' outside, else true when github is one of its targets" },
     on: { type: "mapping", description: "Per target, what applies there only: env, skip, sudo and locks (since 0.26.0). Each target must be one of the job's targets, or local or here (for --on here), or github with outside: true." },
     container: { type: "string | mapping", description: "The image of the container it runs in on your own machine, or a mapping of image, network, cpus and memory (below). Since 0.25.0.", default: "none: it runs in no container" },
@@ -99,7 +101,34 @@ jobs:
   site/deploy: { run: pnpm run deploy } # says nothing: this machine, which has the sign-in
 ```
 
-A list of systems is a choice: any of them will do. So is a list of processors. A one-command job that says `runs-on` is held to it on this machine too, and is refused when none of your machines runs it.
+A list of systems is a choice: any of them will do. So is a list of processors. A one-command job that says `runs-on` is held to it on this machine too, and is refused when none of your machines runs it. To ask for more than a system, such as Chrome or a sign-in, see [What a machine must have](#what-a-machine-must-have).
+
+### What a machine must have
+
+Some jobs need what only some of your machines have: Chrome, a sign-in, a database. Say it with `labels` (since 0.32.0), in words of your own:
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  checks/dashboard: { targets: [github, local], labels: [chrome] }
+  site/deploy: { labels: [cloudflare], run: pnpm run deploy }
+```
+
+Then say on your router which machines have them, with [`towerline machines label`](/docs/reference/cli#machines):
+
+```sh
+towerline machines label mac-mini chrome cloudflare
+```
+
+- The job runs on the first of its targets with room, and of your machines, only on one that has all of its labels.
+- The clouds ignore labels: there, a job's steps install what it needs. So a job that lists a cloud too may run there, first when the cloud comes first, or when your machines that have its labels are busy or asleep.
+- With no cloud listed, a job whose only machine is asleep waits for it.
+- With no cloud listed, and none of your machines with its labels, the job fails at once and says which label is missing. The other jobs of its run go on. `towerline rerun` runs it once a machine has the label.
+- Another machine runs a pushed commit only. On a working tree with changes, or a commit you haven't pushed, a job fails when this machine doesn't have its labels.
+- A one-command job with labels of its own may run on any machine of yours that has them, with no `runs-on`. The labels of `defaults` don't let it leave this machine: it may need something they don't name.
+- `--on here` doesn't lift them.
+- Towerline doesn't check that a machine has what its label says: a label is your word.
+
+An older Towerline refuses a file that has `labels`, and then runs none of its jobs. Add them once every machine that reads the file has 0.32.0, with GitHub's: the repository's variable `TOWERLINE_VERSION`, else the latest release.
 
 ### Outside pull requests
 
@@ -136,6 +165,7 @@ On the target that runs it, as its steps start:
 | `sudo` | The first set of: the job's `on.<target>.sudo`, the job's `sudo`, `defaults.on.<target>.sudo`, `defaults.sudo`. Else `false` on `local` and `machine`, `true` elsewhere (each cloud target gives a job a fresh machine). |
 | `locks` | `defaults`' plus the job's plus the run's `--lock`, each once: held wherever it runs. |
 | `outside` | The job's, else `defaults`', else whether `github` is one of its `targets`. |
+| `labels` | `defaults`' plus the job's, each once. Since 0.32.0. |
 | `on.<target>.locks` | `defaults.on.<target>.locks` plus the job's `on.<target>.locks`, held only when it runs there. With the others, 16 at most on each target. Since 0.26.0. |
 
 `targets` and `weight` decide where a job is queued, before its target is known, so they can't go under `on:`.
@@ -201,6 +231,7 @@ Towerline reads the file before it queues anything. An error names the key, and 
 - `weight` not a whole number, 0 or more; `max_jobs` not a whole number, at least 1.
 - `env` naming a variable that isn't a valid name, or giving a value that isn't a string, number or true/false.
 - A lock name outside the rules above, or more than 16 locks on a job with the defaults'.
+- A label that isn't 1 to 32 lowercase letters, digits, `.`, `_` and `-`, or that names a system or a processor (`macos`, `x64`): `runs-on` says those. Or more than 16 labels on a job with the defaults'.
 - `sudo` or `outside` not `true` or `false`.
 - `run:` empty; `skip`, `sudo` or `outside` on a `run:` job.
 - An `on:` block for a target the job doesn't run on; under `defaults:`, for a target no job runs on.

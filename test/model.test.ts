@@ -38,6 +38,7 @@ describe("a job's states", () => {
   it("move as docs/PLAN.md draws them", () => {
     expect(mayMove("queued", "running")).toBe(true);
     expect(mayMove("queued", "canceled")).toBe(true);
+    expect(mayMove("queued", "failed")).toBe(true);
     for (const end of ["passed", "failed", "canceled", "lost"] as const) expect(mayMove("running", end)).toBe(true);
     expect(mayMove("queued", "passed")).toBe(false);
     expect(mayMove("queued", "lost")).toBe(false);

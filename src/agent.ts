@@ -358,6 +358,7 @@ export function startAgent({
     const queue: Queue = new Queue(store, {
       slots: config.slots,
       load: (from, to) => load.mean(from, to),
+      labels: () => network.labels,
       ...(logs === undefined ? {} : { logs }),
       files: p.files,
       targets: [others, ...(targets ?? [])],
@@ -431,7 +432,11 @@ export function startAgent({
         if (stopping || leaving !== undefined) return -weight;
         const here = queue
           .list("queued", "running")
-          .filter((job) => (job.target === null ? job.targets.includes(LOCAL) : job.target === LOCAL));
+          .filter((job) =>
+            job.target === null
+              ? job.targets.includes(LOCAL) && queue.local.refuses(job) === undefined
+              : job.target === LOCAL,
+          );
         return queue.local.slots - here.reduce((sum, job) => sum + job.weight, 0) - weightOver;
       },
       push: (name, by, push) => {
@@ -465,6 +470,7 @@ export function startAgent({
       addresses,
       // Its home address changed on the same network: as `config set listen` with the new one.
       follow: (listen) => configure({ listen }),
+      onLabels: () => queue.look(),
       ...networkTimes,
     });
     clearRuns(p.runs, say);
@@ -665,7 +671,8 @@ export function startAgent({
             const live = queue.list("queued", "running");
             const waits = sayWaits(queue.lockWaits(live));
             const toCome = coming.list(queue.targets().map((t) => t.name));
-            return lsView(info(), live, { usual: usualOf(queue, live, now), waits, coming: toCome }, now);
+            const away = Object.fromEntries(queue.away(live));
+            return lsView(info(), live, { usual: usualOf(queue, live, now), waits, away, coming: toCome }, now);
           },
           pushed: () => network.pushedLately(),
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
@@ -720,9 +727,11 @@ export function startAgent({
     };
     const labelMachine = async (name: string, asked: string[]): Promise<Labelled> => {
       const labels = labelList(asked);
+      const before = new Set(queue.nowhere().map((job) => job.id));
       const { own, ...its } = network.label(name, labels);
       if (own) await configure({ labels: labels.length === 0 ? null : labels });
-      return { ...its, labels };
+      const waiting = queue.nowhere().filter((job) => !before.has(job.id));
+      return { ...its, labels, waiting: waiting.map(({ id, project, name }) => ({ id, project, name })) };
     };
     const renameMachine = async (from: string, to: string) => {
       if (!network.rename(from, to)) await configure({ name: to });
@@ -1027,11 +1036,13 @@ export interface Limited {
   waiting: { id: string; project: string; name: string }[];
 }
 
-/** What came of a machine's labels: its name, those it has now, and those it had. */
+/** What came of a machine's labels: its name, those it has now, those it had, and the jobs that it changes something for. */
 export interface Labelled {
   name: string;
   labels: string[];
   before: string[];
+  /** Those waiting that no target would ever start now. */
+  waiting: { id: string; project: string; name: string }[];
 }
 
 /**
@@ -1216,11 +1227,14 @@ async function route(req: Request, ctx: Context): Promise<Response> {
         coming?: RunToCome[];
         waits?: Record<string, SaidWait>;
         full?: Record<string, FullAt[]>;
+        away?: Record<string, string[]>;
       } = {};
-      // `waits=1`: the queued jobs that wait for a lock, and which; and those whose targets refuse to start them.
+      // `waits=1`: the queued jobs that wait for a lock, and which; those whose targets refuse to start them; and those
+      // that only machines that are away could run.
       if (url.searchParams.get("waits") === "1") {
         extra.waits = sayWaits(ctx.queue.lockWaits());
         extra.full = Object.fromEntries(ctx.queue.refused());
+        extra.away = Object.fromEntries(ctx.queue.away());
       }
       // `coming=1`: the jobs the runs connected now are still to queue.
       if (url.searchParams.get("coming") === "1") {

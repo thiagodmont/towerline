@@ -31,5 +31,32 @@ export function labelsProblem(value: unknown): string | undefined {
   return undefined;
 }
 
+/** One of the user's machines, as a job's labels are looked for on it: its system, and those it has. */
+export interface HasLabels {
+  system: string;
+  labels: string[];
+}
+
+/** Those of a job's labels that a machine doesn't have: it runs the job with none missing, all of them on that one. */
+export function lacking(labels: readonly string[] | undefined, has: readonly string[]): string[] {
+  return (labels ?? []).filter((label) => !has.includes(label));
+}
+
+/** Labels as a message names them: "the label `chrome`", "the labels `chrome`, `gpu`". */
+export function labelsNamed(labels: readonly string[]): string {
+  return `the label${labels.length === 1 ? "" : "s"} ${labels.map((label) => `\`${label}\``).join(", ")}`;
+}
+
+/**
+ * Why none of the user's machines runs a job, given what each has of those that could run it but for its labels: those
+ * that none of them has, or that no one of them has them all.
+ */
+export function noneHas(labels: readonly string[], machines: readonly (readonly string[])[]): string {
+  const nowhere = labels.filter((label) => !machines.some((has) => has.includes(label)));
+  const missing = nowhere.length > 0 ? nowhere : labels;
+  const what = `${labelsNamed(missing)}${nowhere.length > 0 ? "" : " together"}`;
+  return `no machine of yours that can run it has ${what} (\`towerline machines label\` gives ${missing.length === 1 ? "it" : "them"})`;
+}
+
 /** Labels in a sentence: `chrome, cloudflare`, or `no label`. */
 export const labelsText = (labels: readonly string[]): string => labels.join(", ") || "no label";

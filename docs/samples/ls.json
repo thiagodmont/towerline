@@ -37,7 +37,9 @@
           "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8fcg7613925b0.log",
           "locks": ["port:8787"],
           "locksOn": {},
+          "labels": [],
           "waitsFor": null,
+          "away": [],
           "usualMs": 130000,
           "endsAt": 1800000191000,
           "startsAt": null
@@ -64,7 +66,9 @@
           "log": null,
           "locks": [],
           "locksOn": {},
+          "labels": [],
           "waitsFor": null,
+          "away": [],
           "usualMs": 120000,
           "endsAt": null,
           "startsAt": 1800000191000
@@ -89,6 +93,7 @@
           "log": null,
           "locks": ["port:8787"],
           "locksOn": {},
+          "labels": [],
           "waitsFor": {
             "lock": "port:8787",
             "on": null,
@@ -99,6 +104,7 @@
               "state": "running"
             }
           },
+          "away": [],
           "usualMs": 60000,
           "endsAt": null,
           "startsAt": 1800000311000

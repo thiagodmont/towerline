@@ -46,13 +46,14 @@ The fix is a queue: a heavy run waits its turn instead of colliding.
 
 ```
 queued <─> running ──> passed | failed | canceled | lost
-   └──────────────────────────────> canceled
+   └──────────────────────────────> canceled | failed
 ```
 
 `lost` is a running job whose owner went away without saying how it ended (a crash, a restart): its slots are free
 again. A job a target couldn't start goes `running` then `failed` at once, saying why: whether anything ran there is
 unknown, so it is never asked again. Only one that its target refused, which surely ran nothing, is `queued` again
-(› A start that is refused).
+(› A start that is refused). One goes from `queued` to `failed`, never `running`: a job that no machine of the user's has
+the labels for (› Where it goes).
 
 ## The parts
 

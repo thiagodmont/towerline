@@ -107,14 +107,15 @@ towerline: checks/check: runs here, on Linux arm64
 
 ### Which jobs go there
 
-Nothing changes in your projects when you add a machine. A job goes there when its targets have `local`, this machine has no room, and:
+Nothing changes in your projects when you add a machine. A job goes there when its targets have `local`, this machine has no room (or not [its labels](/docs/reference/towerline-yml#what-a-machine-must-have), since 0.32.0), and:
 
 - **it is a workflow job** whose `runs-on` names the other machine's system (`ubuntu-latest` for a Linux one, `macos-latest` for a Mac), or no system;
-- **or it is a one-command job that says `runs-on`** ([how](/docs/reference/towerline-yml#your-own-machines)). One that doesn't may need this machine's sign-ins or files, and stays here.
+- **or it is a one-command job that says `runs-on` or `labels`** ([how](/docs/reference/towerline-yml#your-own-machines)). One that says neither may need this machine's sign-ins or files, and stays here.
 
-Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
+Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here, or fails when this machine doesn't have its labels. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
 
 - **To keep a job on this machine**: `targets: [here]`.
+- **When it needs what only some of them have**, such as Chrome or a sign-in: give the job [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have), and say which machines have them with `towerline machines label` (since 0.32.0).
 - **When the processor matters**: a job may ask for one, `runs-on: [linux, x64]`. Without it, a job for Linux may go to an ARM machine. On GitHub, `ubuntu-latest` is x64.
 - **A job isn't moved once it starts.** A slow machine with a free slot gets a job that this one would have run sooner after a short wait. Leave heavy jobs `[here]`, or give the slow machine no more than one slot.
 
@@ -128,7 +129,7 @@ Either way it runs a pushed commit: a job on your working tree with changes, or 
 | **System** | What each one is: macOS or Linux, Intel or ARM. |
 | **Tools** | [The machine's own](#what-a-job-gets-there). The log says which version a setup step asked for and which is there. |
 
-- **A pushed commit only**, from a clean tree, as on the cloud targets: workflow jobs, and one-command jobs that say `runs-on`.
+- **A pushed commit only**, from a clean tree, as on the cloud targets: workflow jobs, and one-command jobs that say `runs-on` or `labels`.
 - **The same Towerline version on both.** A runner of another version stays connected and is given no job. `towerline machines` says which one to upgrade. Or let it [upgrade itself](#let-a-runner-upgrade-itself).
 - **When the router can't be reached**, the job goes on, and its log comes once the router is back. After 10 minutes the runner stops it.
 - **When a runner goes silent**, its job is `lost` after 12 minutes. It isn't run again somewhere else.

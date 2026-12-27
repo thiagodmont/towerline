@@ -59,17 +59,20 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
 
 - **To the first of its targets that has them**, with room, as ever. This machine without them is passed over like a
   target that can't run the job: it holds no place, slot or lock there.
-- **No machine has them**: it goes to a cloud among its targets. With none, **it fails at once, without running**, saying which
-  label is missing and the command that gives it, on its commit's status too, and `towerline rerun` runs it once a machine has the
-  label. The run's other jobs go on, unlike with what else keeps a job from being queued (a name that is no target, a weight too
+- **No machine that could run it has them**: it goes to a cloud among its targets. With none, **it fails at once, without
+  running**, saying which label is missing and the command that gives it, on its commit's status too, and `towerline rerun` runs it
+  once a machine has the label. It is queued first, then ends (`queued` to `failed`), so it is in the history as any other. The run's other jobs go on, unlike with what else keeps a job from being queued (a name that is no target, a weight too
   large), which refuses the run whole: that is the project's to mend, the same for everyone, and labels are each user's own.
   Else a deploy only the maintainer's machine can make would keep a contributor's agent, watching `main`, from checking it
   at all. `towerline jobs` says it too.
 - **The one that has them is away** (asleep, offline): the job waits for it, as one for Linux does for the only Linux machine
   (decided 2026-12-26), and a cloud among its targets takes it meanwhile. `towerline ls` says what it waits for.
+- **From a run in the working tree**, whose jobs take turns there, a job that this machine doesn't have the labels for takes
+  none, and goes to its other targets alone: given the label while it waits, this machine never starts it beside another.
 - **As a machine loses a label**, what runs there goes on. A waiting job that no machine can take now waits until one can
   or it is canceled, and the command says which those are, as for a limit.
 - **In the slot of the job that started its run**, a job runs where that one does, so only that machine's labels count.
+- **A matrix for the user's machines only** runs this machine's entries, or, when only others have the labels, theirs.
 - **Outside pull requests ignore them.** They run on GitHub's machine through a queue of its own, where it is `local`
   (`docs/plan/github.md` › Pull requests): no one labels it, and every job with a label would be said as not run.
 - **An older agent** doesn't know labels, and would run the job on any machine. The run checks that the job it was queued
@@ -89,4 +92,5 @@ Each is a pull request, and there is no release before the third: a label that n
 1. This part of the plan.
 2. A machine's labels: the command, the list, and what a runner hears.
 3. A job's labels, with all that is said above of where it goes, and Towerline's docs.
-4. The dashboard's Machines page, once its user said yes to a mockup.
+4. The dashboard, once its user said yes to a mockup: the labels on its Machines page, and what a job that waits for a machine
+   with them waits for, which it words by the job's first target until then.

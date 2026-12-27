@@ -22,14 +22,15 @@ then on Boat. A project never names someone's computer.
   hook's): another machine would wait for one that may never come. A list that names `machine` says where the others come, and is warned when they can't run jobs.
 - **`on: local` applies on all of them**, `on: here` and `on: machine` over it. `TOWERLINE_TARGET` still tells them apart:
   a workflow may start something this machine alone has.
-- **A command goes there only when it says `runs-on`**, since it may need this machine's sign-ins. It is the settings' own:
+- **A command goes there only when it says `runs-on`**, or has labels (`docs/plan/labels.md`), since it may need this machine's
+  sign-ins. It is the settings' own:
   `macos`, `linux`, `x64`, `arm64`. Systems are alternatives, so are processors, and one of each kind named must match,
   here too. A workflow's `runs-on` is read as GitHub does (one runner with every label), and stays a notice here. Its
   recipe is its key: `towerline steps` there reads the command from the commit's settings.
 - **The processor** counts on a runner only when a job names one (`x64`, `arm64`, GitHub's `-arm` and `-intel`):
   `ubuntu-latest` alone may go to an ARM machine.
 - **Which of a matrix's entries run never depends on what is connected**: a job for the user's machines only runs this
-  one's, as before. Where this one runs no jobs, those its runners run.
+  one's, as before. Where this one runs no jobs, or has not its labels, those its runners run.
 - **Not chosen by speed**: the first machine with room takes a job, so a slow one may take longer than the wait here. `here`
   keeps a heavy job.
 

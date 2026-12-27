@@ -113,7 +113,7 @@ describe("a target that runs its jobs itself", () => {
       () => new Queue(new Store(":memory:"), { targets: [new FakeTarget("cloud"), new FakeTarget("cloud")] }),
     ).toThrow("two targets are called `cloud`");
     expect(q.targets()).toEqual([
-      { name: "local", slots: 1, systems: systemsOf(process.platform) },
+      { name: "local", slots: 1, systems: systemsOf(process.platform), labels: [] },
       // How many it runs at once, as a target that runs them itself says.
       { name: "cloud", room: 2 },
     ]);

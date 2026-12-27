@@ -209,6 +209,7 @@ describe("towerline jobs", () => {
       targets: ["local"],
       weight: 1,
       locks: [],
+      labels: [],
       outside: false,
       runsHere: true,
     });

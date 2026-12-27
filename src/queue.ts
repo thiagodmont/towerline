@@ -2,6 +2,7 @@ import { appendFileSync } from "node:fs";
 import type { Ahead, Event, FullAt, LockAhead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
 import { keepIts, pruneFiles } from "./files.ts";
+import { labelsProblem, noneHas } from "./labels.ts";
 import { logOf, pruneLogs } from "./logs.ts";
 import {
   type Ended,
@@ -87,6 +88,8 @@ export class Queue {
   readonly #unproven = new Map<string, Starting>();
   /** Why each job a target couldn't start didn't, until its end is kept. */
   readonly #unstarted = new Map<string, { state: "failed" | "canceled"; why: string }>();
+  /** Why each job that no machine has the labels for never runs, until the next pass ends it. */
+  readonly #unlabelled = new Map<string, string>();
   /** The jobs a target couldn't stop, when asked: asked again each time they are followed, said once. */
   readonly #unstopped = new Set<string>();
   /** The jobs whose target couldn't say how they are doing, last time it was asked: said once, until it can. */
@@ -107,7 +110,8 @@ export class Queue {
   /**
    * `onError` hears what made a scheduling pass fail (stderr by default). The queue keeps going: a failed pass is
    * tried again after `retryMs`, then twice as long each time it fails again, up to a minute. `logs` is the folder of
-   * the jobs' logs: without it, no job keeps one; `files` is that of the files they keep. `targets` are the others,
+   * the jobs' logs: without it, no job keeps one; `files` is that of the files they keep. `labels` are those this machine
+   * has now. `targets` are the others,
    * besides this machine's (`local`): each runs its jobs itself, asked how they are doing every `followMs`.
    */
   constructor(
@@ -119,6 +123,7 @@ export class Queue {
       logs,
       files,
       load,
+      labels,
       targets = [],
       followMs = 10_000,
       askMs = 60_000,
@@ -131,6 +136,7 @@ export class Queue {
       logs?: string;
       files?: string;
       load?: (from: number, to: number) => number | null;
+      labels?: () => readonly string[];
       targets?: readonly Target[];
       followMs?: number;
       askMs?: number;
@@ -150,6 +156,7 @@ export class Queue {
     this.#askMs = askMs;
     this.local = new LocalTarget({
       slots,
+      ...(labels === undefined ? {} : { labels }),
       onStart: (job) => {
         if (!this.#listeners.has(job.id)) throw new Error(`the run of job \`${job.id}\` is gone`);
       },
@@ -320,7 +327,7 @@ export class Queue {
   targets(repo?: string): KnownTarget[] {
     return this.#on().map((t) => {
       const its = repo === undefined ? undefined : t.forRepository?.(repo);
-      const { systems, mostSlots, containers } = its ?? t;
+      const { systems, mostSlots, containers, machines } = its ?? t;
       const unavailable = its === undefined ? t.unavailable?.() : its.unavailable;
       const slots = t instanceof LocalTarget ? t.slots : mostSlots;
       const full = this.#refusals.allFull(t.name);
@@ -329,6 +336,8 @@ export class Queue {
         ...(slots === undefined ? {} : { slots }),
         ...(systems === undefined ? {} : { systems: [...systems] }),
         ...(containers === true ? { containers } : {}),
+        ...(t instanceof LocalTarget ? { labels: [...t.labels] } : {}),
+        ...(machines === undefined ? {} : { machines: [...machines] }),
         ...(unavailable === undefined ? {} : { unavailable }),
         ...(full.length === 0 ? {} : { full }),
         ...(t.room === undefined ? {} : { room: t.room }),
@@ -405,7 +414,8 @@ export class Queue {
     const here = this.#here(request);
     if (typeof here === "string") throw new Refused(here);
     const why = invalid(here, this.#targets);
-    if (why !== undefined) throw new Refused(why);
+    const unlabelled = why === undefined ? undefined : this.#forLabels(here);
+    if (why !== undefined && unlabelled === undefined) throw new Refused(why);
     const job = this.#store.add(here);
     if (request.keepLog === true) this.#keepLog.add(job.id);
     const token = crypto.randomUUID();
@@ -433,8 +443,42 @@ export class Queue {
       throw error;
     }
     for (const id of replaced) void this.cancel(id, job.id).catch(this.#onError);
+    if (unlabelled !== undefined) this.#unlabelled.set(job.id, unlabelled);
     this.#schedule();
     return job;
+  }
+
+  /**
+   * Why `request` can run nowhere, when that is only for the labels it names: each user gives those, so it is a job of
+   * the queue that fails, said where any other is, and not a request that is wrong for everyone. Nothing when it is for
+   * anything else too.
+   */
+  #forLabels({ labels = [], ...rest }: JobRequest): string | undefined {
+    const wrong = labels.length === 0 || labelsProblem(labels) !== undefined;
+    if (wrong || invalid(rest, this.#targets) !== undefined) return undefined;
+    const own = this.#on().filter((t) => rest.targets.includes(t.name) && t.labelsFor !== undefined);
+    const why = noneHas(
+      labels,
+      own.flatMap((t) => t.labelsFor?.(rest) ?? []),
+    );
+    // One of the others may have them, and not take this job for what it is (its commit isn't pushed).
+    const [but] = own.flatMap((t) => (t.unavailable?.() === undefined && t.refuses?.(rest)) || []);
+    return but === undefined ? why : `${why}, and another of your machines can't take it: ${but}`;
+  }
+
+  /** Fails the jobs that no machine has the labels for: nothing of them ran. */
+  #endUnlabelled(): void {
+    for (const [id, why] of this.#unlabelled) {
+      if (this.#store.get(id)?.state === "queued") {
+        const ended = this.#store.end(id, "failed", null, null, undefined, why);
+        this.#listeners.get(id)?.({ event: "ended", job: ended, why });
+        this.#listeners.delete(id);
+        this.#tokens.delete(id);
+        this.#told.delete(id);
+        this.#keepLog.delete(id);
+      }
+      this.#unlabelled.delete(id);
+    }
   }
 
   /** Says the pull request a job was run for, once found: only a job that has none yet. Whether it took it. */
@@ -699,6 +743,7 @@ export class Queue {
       this.#departing.delete(id);
     }
     let freed = false;
+    this.#endUnlabelled();
     try {
       freed = await this.#startDue();
     } finally {
@@ -1101,13 +1146,15 @@ export class Queue {
     const jobs = this.#store.list("queued", "running");
     const waits = this.lockWaits(jobs);
     const refused = this.refused(jobs);
+    const gone = this.away(jobs);
     for (const job of jobs) {
       const listen = this.#listeners.get(job.id);
       if (job.state !== "queued" || listen === undefined) continue;
       const ahead = this.#ahead(job, jobs);
       const lock = lockAhead(waits.get(job.id));
       const full = refused.get(job.id);
-      const now = key(ahead, lock, full);
+      const away = gone.get(job.id);
+      const now = key(ahead, lock, full, away);
       if (this.#told.get(job.id) === now) continue;
       this.#told.set(job.id, now);
       listen({
@@ -1115,8 +1162,24 @@ export class Queue {
         ahead,
         ...(lock === undefined ? {} : { lock }),
         ...(full === undefined ? {} : { full }),
+        ...(away === undefined ? {} : { away }),
       });
     }
+  }
+
+  /** Of these jobs, those that only machines of the user's could run, none of which is there now: their names, by its id. */
+  away(jobs: readonly Job[] = this.#store.list("queued")): Map<string, string[]> {
+    const on = this.#on();
+    const others = on.find((t) => t.awaits !== undefined);
+    if (others === undefined) return new Map();
+    const able = ableAmong(on);
+    return new Map(
+      jobs.flatMap((job) => {
+        if (job.state !== "queued" || able(job).join() !== others.name) return [];
+        const names = others.awaits?.(job) ?? [];
+        return names.length === 0 ? [] : [[job.id, [...names]] as const];
+      }),
+    );
   }
 
   /** Of these jobs, those that wait for targets that refuse to start one: each that could ever take it, by its id. */
@@ -1138,11 +1201,14 @@ export class Queue {
 
   /**
    * The jobs `job` waits behind: running on a target it lists, or queued before it for one. On a target where one of the
-   * two takes no room (`apart`), neither waits for the other.
+   * two takes no room (`apart`), neither waits for the other; nor on this machine, when it doesn't have the labels of one.
    */
   #ahead(job: Job, jobs: readonly Job[]): Ahead[] {
     const ahead: Ahead[] = [];
     const inLine = (name: string, other: Job) => {
+      // One that waits and needs what this machine doesn't have is in no line here.
+      const line = [job, other].filter((one) => one.state === "queued");
+      if (name === this.local.name && line.some((one) => this.local.refuses(one) !== undefined)) return false;
       const target = this.#targets.find((t) => t.name === name);
       return job.targets.includes(name) && target?.apart?.(job) === target?.apart?.(other);
     };
@@ -1200,11 +1266,16 @@ function report(error: unknown): void {
   console.error(`towerline agent: a scheduling pass failed: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-function key(ahead: readonly Ahead[], lock: LockAhead | undefined, full: readonly FullAt[] = []): string {
+function key(
+  ahead: readonly Ahead[],
+  lock: LockAhead | undefined,
+  full: readonly FullAt[] = [],
+  away: readonly string[] = [],
+): string {
   // While they refuse, neither when each is asked again nor who is asked for first is news.
   const behind =
     full.length > 0
       ? full.map(({ target, why }) => `${target}:${why}`).join(";")
-      : ahead.map((a) => `${a.id}:${a.state}`).join(",");
+      : [...ahead.map((a) => `${a.id}:${a.state}`), ...away.map((name) => `away:${name}`)].join(",");
   return lock === undefined ? behind : `${behind};${lock.name}:${lock.on ?? ""}:${lock.by.id}:${lock.by.state}`;
 }

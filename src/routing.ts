@@ -5,6 +5,7 @@
  * machine.
  */
 
+import { type HasLabels, labelList, labelsProblem, MOST_LABELS } from "./labels.ts";
 import { badLock, type Job, lockList, locksByTarget, MAX_LOCKS } from "./model.ts";
 
 /** What the settings may say of a job. */
@@ -21,11 +22,14 @@ export interface JobSettings {
   sudo?: boolean;
   /** What it needs alone, as `--lock` names it: it starts only when no running job holds any of these. */
   locks?: string[];
+  /** What the user's machine that runs it must have (docs/plan/labels.md): nothing to a cloud's. */
+  labels?: string[];
   /** A one-command job's command: a job of the settings, not of a workflow. */
   run?: string;
   /**
    * What a one-command job may run on (`runs-on`): any of the systems it names, and of the processors, when it names
-   * some. One that doesn't say may need this machine's own sign-ins or files, and runs nowhere else.
+   * some. One that doesn't say, nor has labels of its own, may need this machine's own sign-ins or files, and runs
+   * nowhere else.
    */
   runsOn?: string[];
   /**
@@ -106,6 +110,10 @@ export interface JobRouting {
   locks: string[];
   /** Those it needs on one of the queue's targets only (`on:`), by target, beside `locks`: none when it has none. */
   locksOn?: Record<string, string[]>;
+  /** The defaults' and its own, each once: all of them, on the one machine of the user's that runs it. */
+  labels: string[];
+  /** It has some of its own, which say what a command needs: it may leave this machine. The defaults' don't. */
+  ownLabels?: true;
   /** What its settings, or the defaults, say of outside pull requests, when they do: never of a one-command job. */
   outside?: boolean;
   run?: string;
@@ -264,7 +272,7 @@ export const HERE_VAR = "TOWERLINE_HERE";
 /** How `towerline run --job` names a job: `<workflow>/<job>`, or a one-command job's `<group>/<name>`. */
 export const JOB_KEY = /^[^/\s]+\/[^/\s]+$/;
 
-const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks", OUTSIDE, "on"];
+const DEFAULT_KEYS = ["targets", "weight", "env", "sudo", "locks", "labels", OUTSIDE, "on"];
 const JOB_KEYS = [...DEFAULT_KEYS, "skip", "run", "runs-on", "container"];
 
 /** What a one-command job's `runs-on` may name. */
@@ -323,6 +331,8 @@ export function parseRouting(defaults: unknown, jobs: unknown, sets?: unknown, t
     // The defaults' and its own together, as it is queued with them.
     if (lockList([...(read.locks ?? []), ...(job.locks ?? [])]).length > MAX_LOCKS)
       return `\`jobs: ${key}: locks\`: with the defaults', it names more than ${MAX_LOCKS} locks`;
+    if (labelList([...(read.labels ?? []), ...(job.labels ?? [])]).length > MOST_LABELS)
+      return `\`jobs: ${key}: labels\`: with the defaults', it names more than ${MOST_LABELS} labels`;
     // A block for a target the job never runs on is a typo (`locl`), not settings that never apply.
     const targets = job.targets ?? read.targets ?? [LOCAL];
     const places = job.run === undefined && (job.outside ?? read.outside) === true ? [...targets, GITHUB] : targets;
@@ -390,6 +400,10 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
       const bad = value.map(badLock).find((why) => why !== undefined);
       if (bad !== undefined) return `${at}: ${bad}`;
       job.locks = lockList(value);
+    } else if (key === "labels") {
+      const wrong = labelsProblem(value);
+      if (wrong !== undefined) return `${at}: ${wrong}`;
+      job.labels = labelList(value as string[]);
     } else if (key === "runs-on") {
       const names = typeof value === "string" ? [value] : value;
       if (!isNames(names) || names.some((name) => !RUNS_ON.includes(name))) {
@@ -530,6 +544,8 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? (target !== LOCAL && target !== MACHINE),
     locks,
     ...(Object.keys(locksOn).length === 0 ? {} : { locksOn }),
+    labels: labelList([...(defaults.labels ?? []), ...(own.labels ?? [])]),
+    ...((own.labels ?? []).length === 0 ? {} : { ownLabels: true as const }),
     ...(outside === undefined || own.run !== undefined ? {} : { outside }),
     ...(own.run === undefined ? {} : { run: own.run }),
     ...(own.runsOn === undefined ? {} : { runsOn: own.runsOn }),
@@ -548,6 +564,9 @@ export interface KnownTarget {
   systems?: string[];
   /** Whether a machine of `machine` can make a container for a job now: only when one can. */
   containers?: true;
+  /** The labels this machine has (`local`), or each machine of `machine`: when the agent says (since 0.32.0). */
+  labels?: string[];
+  machines?: HasLabels[];
   /** Why it can't run jobs now, when it can't (its login is missing). */
   unavailable?: string;
   /**
