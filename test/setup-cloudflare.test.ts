@@ -757,6 +757,15 @@ describe("towerline router remove cloudflare", () => {
     // The agent of this test ends a request after 10 seconds by itself.
   }, 8_000);
 
+  it("starts no agent for that", async () => {
+    await add();
+    await agent.stop(true);
+    const before = readdirSync(dir);
+    expect((await remove("--force")).code).toBe(EXIT.ok);
+    expect(readdirSync(dir).filter((name) => !before.includes(name))).toEqual([]);
+    expect(account.workers.size).toBe(0);
+  });
+
   it("goes on from where one before it stopped, whatever was deleted by then", async () => {
     await add();
     snapshots();

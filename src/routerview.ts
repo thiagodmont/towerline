@@ -7,6 +7,13 @@ import type { System } from "./system.ts";
 /** How long the agent has to ask its starter: a beat's answer, and what goes with it. */
 const ASK_MS = 30_000;
 
+/** Has the agent look now whether there is a standby, when one runs: what it says of it is from its last look. */
+export async function lookNow(dir: string, signal: AbortSignal): Promise<void> {
+  const until = AbortSignal.any([signal, AbortSignal.timeout(ASK_MS)]);
+  await new AgentClient(paths(dir).socket).request("POST", "/v1/router", undefined, until).catch(() => {});
+  signal.throwIfAborted();
+}
+
 /** What the agent says of its standby; once it asked its starter now, with `ask`. */
 export async function routerView(dir: string, sys: System, ask = false): Promise<RouterView> {
   await ensureAgent(dir, { self: sys.self, start: starter(sys) });

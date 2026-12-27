@@ -11,7 +11,7 @@ import { keyVarsOf, providerKey } from "../keys.ts";
 import { ownName } from "../machines.ts";
 import { folder, type Paths, paths } from "../paths.ts";
 import { printable } from "../printable.ts";
-import { routerView } from "../routerview.ts";
+import { lookNow, routerView } from "../routerview.ts";
 import { CELESTO, CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
 import { isObject } from "../standby.ts";
 import { hashOf } from "../starterapi.ts";
@@ -287,10 +287,7 @@ export async function removeCloudflare(io: Io, sys: System, options: RemoveOptio
       // From here on this machine has none.
       for (const file of [p.starter, p.told, p.back]) rmSync(file, { force: true });
       // The agent looks now, and says nothing more of it. One that can't be asked does within a beat.
-      await unlessStopped(
-        routerView(dir, sys, true).catch(() => {}),
-        signal,
-      );
+      await lookNow(dir, signal);
     }
     say(`Deleting \`${made.worker}\`, its containers and what they start from…`);
     const listed = await wrangler.application(made.worker);
