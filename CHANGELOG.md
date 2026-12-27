@@ -17,6 +17,9 @@ Each release's notes are its section here; the release workflow publishes them.
   [How to use them](https://towerline.dev/docs/reference/towerline-yml#what-a-machine-must-have). An older Towerline refuses a
   `towerline.yml` that has them: upgrade all that read it first.
 - `towerline ls` and `status` say when a job waits for a machine that is away (`away` in `--json`).
+- **A script with a `${{ … }}` in it runs as GitHub runs it.** From its second `'` on, each quote was doubled, and in a `run: |`
+  of several lines each kept its indentation from the file: `echo '${{ github.sha }}' 'done'` said something else, and a
+  heredoc never ended.
 - **Two agents that start at the same moment** no longer both leave: one of them serves. The runs that had asked for one failed,
   saying that the agent didn't start in time.
 - **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux (with glibc, so not Alpine), on

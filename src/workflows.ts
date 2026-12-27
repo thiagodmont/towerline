@@ -10,6 +10,7 @@ import {
 } from "@actions/workflow-parser";
 import type { MappingToken } from "@actions/workflow-parser/templates/tokens/mapping-token";
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
+import { parseDocument, visit } from "yaml";
 import { ACTIONS, type ActionUse, actionName, RUST_PARTS, rustParts, unrunnableAction, withRef } from "./actions.ts";
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
 import { systemsOf } from "./model.ts";
@@ -101,6 +102,20 @@ export function readWorkflows(
     .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), settings, files, target));
 }
 
+/**
+ * A workflow file whose texts with an expression are each on one line (`"a\nb"`). The library takes one of several lines as
+ * it is in the file, with its indentation, and GitHub its value: a heredoc in a `run: |` never ended.
+ */
+function onOneLine(content: string): string {
+  const doc = parseDocument(content);
+  visit(doc, {
+    Scalar(_, node) {
+      if (typeof node.value === "string" && node.value.includes("${{")) node.type = "QUOTE_DOUBLE";
+    },
+  });
+  return doc.toString({ doubleQuotedAsJSON: true, lineWidth: 0 });
+}
+
 /** One workflow file (`file` from the repository's root), read. */
 export function readWorkflow(
   root: string,
@@ -122,7 +137,10 @@ export function readWorkflow(
     workflow.errors.push(`no such file: ${file}`);
     return workflow;
   }
-  const parsed = parseWorkflow({ name: file, content }, new NoOperationTraceWriter());
+  const parse = (content: string) => parseWorkflow({ name: file, content }, new NoOperationTraceWriter());
+  let parsed = parse(content);
+  // What is wrong is said by its line in the file as it is.
+  if (parsed.context.errors.count === 0) parsed = parse(onOneLine(content));
   workflow.errors = parsed.context.errors.getErrors().map((e) => e.message);
   if (workflow.errors.length > 0 || parsed.value === undefined || !isMapping(parsed.value)) {
     if (workflow.errors.length === 0) workflow.errors.push("it isn't a workflow");
