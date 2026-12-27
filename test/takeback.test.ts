@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AgentClient } from "../src/client.ts";
 import { copyOf, takeBack } from "../src/copy.ts";
 import { Made } from "../src/made.ts";
-import type { Ended, JobRequest } from "../src/model.ts";
+import type { Ended, Job, JobRequest } from "../src/model.ts";
 import { ownFolder, paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { MOST_MS, Unfinished } from "../src/unfinished.ts";
@@ -50,7 +51,7 @@ describe("what a standby gave back, on the router", () => {
     place.cloud.end(build.id, passed({ word: "yes" }), "built\n");
     const test = await place.started("ci/test");
     place.cloud.end(test.id, passed(), "tested\n");
-    await until("the other to wait", () => container.states()["ci/mine"] === "queued");
+    await until("the other to wait", () => container.waits("ci/mine"));
     await keeper.stop();
     await until("it to be given", async () => (await keeper.once({ take: false, hand: true })).handed === true);
     await container.crash();
@@ -90,10 +91,23 @@ describe("what a standby gave back, on the router", () => {
     await until("it to be said", () => place.last(commit).build === "success");
   });
 
-  it("waits there for days", async () => {
-    const { build } = await pushed();
-    place.cloud.end(build.id, passed({ word: "no" }));
-    await until("the other to wait", () => container.states()["ci/mine"] === "queued");
+  it("waits there for days, and goes on however old it is when it was cut short", async () => {
+    const yml = ".towerline/towerline.yml";
+    const watch = { "*": "all" };
+    const standsFor = (heads: Record<string, string>) =>
+      place.standsFor({}, { repositories: [{ project: "web", repo: REPO, watch, heads }] });
+    const main = place.push({ ...CI, [yml]: CI[yml].replace("main: all", '"*": all') });
+    const heads = { main, waits: place.push({}, "waits"), goes: place.push({}, "goes") };
+    container = place.standby({ standsFor: standsFor(heads) });
+    keeper.start();
+    // Of one push the job for the computer alone is left: no program of it is there. The other's first job runs.
+    const waits = place.push({}, "waits");
+    place.cloud.end((await place.started("ci/build")).id, passed({ word: "no" }));
+    const isAtRest = () => container.jobs().some((job) => job.name === "ci/mine" && job.cut);
+    await until("it to wait with no program", () => isAtRest() && container.programs().length === 0);
+    const goes = place.push({}, "goes");
+    const runs = () => container.jobs().find((job) => job.commit === goes && job.remote !== undefined);
+    const build = await until("the other to run", runs);
     await until("that to be kept", async () => (await keeper.once({})).copy === undefined);
     await keeper.stop();
     await container.crash();
@@ -104,16 +118,21 @@ describe("what a standby gave back, on the router", () => {
     db.run("update runs set began_at = began_at - $ms", [3 * MOST_MS]);
     db.close();
     const state = Buffer.from(Bun.gzipSync(readFileSync(file))).toString("base64");
-    container = place.standby({ standsFor: place.standsFor(copy.heads[REPO] ?? {}), copy: { ...copy, state } });
+    container = place.standby({ standsFor: standsFor(copy.heads[REPO] ?? {}), copy: { ...copy, state } });
     keeper.has = undefined;
     keeper.start();
-    await until("it to wait again", () => container.states()["ci/mine"] === "queued");
+    place.cloud.end(build.id, passed({ word: "yes" }));
+    const isNext = (job: Job) => job.commit === goes && job.name === "ci/test";
+    await until("the other to go on", () => place.cloud.started.some(isNext));
+    // They were looked at together, and what waits is still to be run.
+    const its = await new AgentClient(container.p.socket).request("GET", `/v1/commits/${waits}`);
+    expect(((await its.json()) as { runs: { going: boolean }[] }).runs.map(({ going }) => going)).toEqual([true]);
   });
 
   it("isn't gone on with when its commit is on its branch no more: it may be anyone's", async () => {
     const { commit, build } = await pushed();
     place.cloud.end(build.id, passed({ word: "no" }));
-    await until("the other to wait", () => container.states()["ci/mine"] === "queued");
+    await until("the other to wait", () => container.waits("ci/mine"));
     await until("that to be kept", async () => (await keeper.once({})).copy === undefined);
     await keeper.stop();
     await container.crash();
@@ -129,7 +148,7 @@ describe("what a standby gave back, on the router", () => {
     place.cloud.end(build.id, passed({ word: "yes" }));
     const test = await place.started("ci/test");
     place.cloud.end(test.id, passed());
-    await until("the other to wait", () => container.states()["ci/mine"] === "queued");
+    await until("the other to wait", () => container.waits("ci/mine"));
     await until("the statuses", () => place.last(commit).test === "success");
     await until("that to be kept", async () => (await keeper.once({})).copy === undefined);
     await keeper.stop();
@@ -170,7 +189,7 @@ describe("what a standby gave back, on the router", () => {
     place.cloud.end(build.id, passed({ word: "yes" }));
     const test = await place.started("ci/test");
     place.cloud.end(test.id, passed());
-    await until("the other to wait", () => container.states()["ci/mine"] === "queued");
+    await until("the other to wait", () => container.waits("ci/mine"));
     await until("the statuses", () => place.last(commit).test === "success");
     await keeper.stop();
     // Its router is back: what is pushed from now on is that one's.
