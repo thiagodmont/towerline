@@ -1,4 +1,4 @@
-import { type Answer, BEAT_MS, SILENT_MS } from "./starter.ts";
+import { ANYWAY_MS, type Answer, BEAT_MS, SILENT_MS } from "./starter.ts";
 
 /*
  * Whether a router that has a standby takes new pushes (docs/plan/standby.md › One holder at a time), by its own clock:
@@ -16,6 +16,12 @@ const MARGIN_MS = 15_000;
 const RETRY_MS = 15_000;
 const ALONE_MS = 3 * RETRY_MS - 1000;
 
+/**
+ * For how long a starter may say that the pushes are its standby's to a router that is there: it gives them back sooner itself
+ * (`ANYWAY_MS`), whatever its standby does. One that doesn't is as one that doesn't answer.
+ */
+const THEIRS_MS = ANYWAY_MS + 5 * 60_000;
+
 /** Longer than this between two beats, and the computer slept: what was so before says nothing any more. */
 const SLEPT_MS = BEAT_MS + 60_000;
 
@@ -27,6 +33,8 @@ export class Holding {
   #shared = false;
   /** When the first beat was said of those that weren't answered since the last that was. */
   #silent: number | undefined;
+  /** When the first beat was said of those whose answer was that the pushes are its standby's, since the last that said otherwise. */
+  #theirs: number | undefined;
   #asked = Number.NEGATIVE_INFINITY;
   /** The round whose pushes it holds, once it has the heads that came with it. */
   #round: number | undefined;
@@ -41,7 +49,10 @@ export class Holding {
     return (now >= this.#asked && now < this.#until) || this.alone(now);
   }
 
-  /** Whether no starter answers it: a standby may take the same pushes, and only their statuses say so. */
+  /**
+   * Whether no starter answers it, or one that never gives the pushes back: a standby may take the same pushes, and only their
+   * statuses say so.
+   */
   alone(now: number): boolean {
     return this.#alone && now - this.#asked <= SLEPT_MS;
   }
@@ -57,10 +68,12 @@ export class Holding {
     if (now < this.#asked) {
       this.#until = Number.NEGATIVE_INFINITY;
       this.#silent = undefined;
+      this.#theirs = undefined;
     }
     if (now - this.#asked > SLEPT_MS) {
       this.#alone = false;
       this.#silent = undefined;
+      this.#theirs = undefined;
     }
     this.#asked = now;
   }
@@ -77,8 +90,11 @@ export class Holding {
     if (!yours) {
       this.#until = Number.NEGATIVE_INFINITY;
       this.#round = undefined;
+      this.#theirs ??= asked;
+      this.#alone = asked - this.#theirs >= THEIRS_MS;
       return false;
     }
+    this.#theirs = undefined;
     if (held) this.#until = asked + SILENT_MS - MARGIN_MS;
     return !held;
   }

@@ -119,7 +119,11 @@ export class GitHub implements CodeHost {
   async postStatus(commit: string, { url, ...status }: CommitStatus): Promise<Posted> {
     try {
       const its = { ...status, ...(url === undefined ? {} : { target_url: url }) };
-      const { status: code, body } = await this.#api.request("POST", `repos/${this.#slug}/statuses/${commit}`, its);
+      const { status: code, body } = await this.#api.request(
+        "POST",
+        `repos/${this.#slug}/statuses/${encodeURIComponent(commit)}`,
+        its,
+      );
       if (code >= 200 && code < 300) return "posted";
       // GitHub has no such commit (422): a push not there yet.
       if (/No commit found for SHA/i.test(body)) return "no-commit";
@@ -132,7 +136,7 @@ export class GitHub implements CodeHost {
   async hasStatus(commit: string): Promise<boolean | undefined> {
     // One for each name, the latest.
     for (let page = 1; ; page++) {
-      const path = `repos/${this.#slug}/commits/${commit}/status?per_page=${PER_PAGE}&page=${page}`;
+      const path = `repos/${this.#slug}/commits/${encodeURIComponent(commit)}/status?per_page=${PER_PAGE}&page=${page}`;
       const { statuses } = Object(await this.#get(path)) as { statuses?: unknown };
       if (!Array.isArray(statuses)) return undefined;
       if (statuses.some((status) => String((status as { context?: unknown })?.context).startsWith("towerline/")))

@@ -10,6 +10,7 @@ import type { Looked } from "../../src/look.ts";
 import { type Job, systemsOf } from "../../src/model.ts";
 import { type Paths, paths } from "../../src/paths.ts";
 import type { StandsFor } from "../../src/standby.ts";
+import { keepTold } from "../../src/takeback.ts";
 import { writeSeen } from "../../src/watch.ts";
 import { until } from "../until.ts";
 import { LastingTarget } from "./target.ts";
@@ -216,6 +217,8 @@ export class Place {
     mkdirSync(its, { recursive: true, mode: 0o700 });
     writeFileSync(join(its, REPOSITORY_FILE), JSON.stringify({ project: "web", root: this.#web }));
     writeFileSync(p.config, JSON.stringify({ slots: 2, name: "mac" }), { mode: 0o600 });
+    // As it told its standby, were it one of a test that has a starter.
+    keepTold(p.told, [{ project: "web", repo: REPO }]);
     return p;
   }
 

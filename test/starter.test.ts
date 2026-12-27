@@ -596,6 +596,29 @@ describe("the times", () => {
     expect([holding.holds(2 * BEAT_MS), holding.shared(2 * BEAT_MS), holding.round]).toEqual([false, false, undefined]);
   });
 
+  it("have a router go on without a starter that never gives the pushes back, by its clock, and only then", () => {
+    const holding = new Holding();
+    const theirs = (at: number, yours = false) => {
+      holding.asks(at);
+      holding.answered(at, { yours, round: 1 });
+      return [holding.holds(at), holding.shared(at)];
+    };
+    const beats = (from: number, to: number) => {
+      const taken: number[] = [];
+      for (let at = from; at <= to; at += BEAT_MS) if (theirs(at)[0]) taken.push(at);
+      return taken;
+    };
+    // Longer than the starter waits itself, and from then on, as one that a standby may take the same pushes beside.
+    expect(beats(0, ANYWAY_MS + 4 * MINUTE)).toEqual([]);
+    expect(theirs(ANYWAY_MS + 5 * MINUTE)).toEqual([true, true]);
+    // Once it gives them back, or the computer slept, it has as long again.
+    theirs(ANYWAY_MS + 6 * MINUTE, true);
+    expect(beats(ANYWAY_MS + 7 * MINUTE, 2 * ANYWAY_MS + 11 * MINUTE)).toEqual([]);
+    expect(beats(3 * ANYWAY_MS, 4 * ANYWAY_MS + 4 * MINUTE)).toEqual([]);
+    // As it does when its clock was set back.
+    expect(beats(0, ANYWAY_MS + 4 * MINUTE)).toEqual([]);
+  });
+
   it("have a router go on alone by its clock, also when that was set back", () => {
     const holding = new Holding();
     const silent = (at: number) => {

@@ -11,11 +11,11 @@ import {
   readStarter,
   standsForOf,
 } from "../src/beats.ts";
-import type { GivenBack } from "../src/copy.ts";
 import type { MachineView } from "../src/machines.ts";
 import { parseStandsFor, type StandsFor } from "../src/standby.ts";
 import { type Answer, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
 import { hashOf, starterApi } from "../src/starterapi.ts";
+import type { GivenBack } from "../src/takeback.ts";
 import { type Listed, WATCHED, type Watched } from "../src/watch.ts";
 import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
@@ -462,6 +462,24 @@ describe("a router's beats", () => {
     told.answers = [{ parcel: { id: "w2", logs: [] } }];
     await until("the other to be said", () => told.beats.some((beat) => beat.took === "w2"));
     expect(said.at(-1)).toContain("is lost");
+  });
+
+  it("read no more of a starter than it may say, and say its words as text", async () => {
+    at();
+    const why = "\u001b[31mno room\nall is well";
+    told.answers = [{ standby: { since: 5, why } }, { heads: { [REPO]: { ["x".repeat(17 * 1024 ** 2)]: HEAD } } }];
+    const its = starts();
+    await until("the first to be said", () => said.length > 0);
+    expect(said).toEqual(["its standby doesn't work: ?[31mno room?all is well"]);
+    await until("the second to be too much", () => its.view()?.wrong === "it says more than a starter does");
+    // Of what was given back, the logs that are too much alone are left out.
+    told.parcels = { w1: '{"asked":[]}', "w1/j1": "x".repeat(1000), "w1/j2": "two" };
+    told.answers = [{ parcel: { id: "w1", logs: ["j1", "j2"] } }];
+    starts({ parcelMost: 100 });
+    await until("it to be brought", () => given.length === 1);
+    expect(given[0]?.logs).toEqual({ j2: "two" });
+    expect(said).toContain("what its standby gave back has more logs than are kept: 1 are left out");
+    its.stop();
   });
 
   it("say at once that something was taken in, and take in one at a time", async () => {
