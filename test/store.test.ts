@@ -439,6 +439,11 @@ describe("a commit's jobs", () => {
     const { commit: _, ...kept } = run;
     const first = { ...kept, id: "r1", left: ["b"], allowed: ["j1"], results, beganAt: 1000, endedAt: 2000 };
     expect(store.runsOf("abc")).toEqual([first, { ...kept, id: "r2", beganAt: 1000, endedAt: null }]);
+    // It ended for now, and goes on after all.
+    const how = { args: ["--set", "all"], root: "/web" };
+    store.runBegan({ ...run, id: "r3", commit: "def", how, rests: true });
+    store.runBegan({ ...run, id: "r3", commit: "def", how });
+    expect(store.openRuns("r3")[0]?.rests).toBe(false);
     // There again, after an agent before this one: it goes on, in its place.
     store.runBegan({ ...run, id: "r1", left: ["b"] });
     expect(store.runsOf("abc")[0]).toEqual({ ...first, allowed: [], results: {}, endedAt: null });

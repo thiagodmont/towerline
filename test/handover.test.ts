@@ -52,7 +52,7 @@ beforeEach(() => {
           return JSON.stringify(await (its as Computer).look(JSON.parse(input)));
         },
         serve: async () => {
-          its = place.standby(JSON.parse(load), { lookMs: 200 });
+          its = place.standby(JSON.parse(load), { lookMs: 200, heartbeatMs: 100 });
           standbys.push(its);
         },
         end: async () => its?.crash(),
@@ -237,7 +237,9 @@ watch: { "*": all }
     };
     try {
       const commit = place.push({ "x.txt": "1" });
-      await until("it to say so twice", () => tries > 2);
+      await until("it to say so", () => tries > 0);
+      // Longer than a run that ends tries to say so.
+      await Bun.sleep(3500);
       expect([its.programs().length, place.last(commit)]).toEqual([1, { mine: "pending" }]);
       full = false;
       await until("no program", () => its.programs().length === 0);

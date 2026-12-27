@@ -103,7 +103,7 @@ export class Unfinished {
       const its = this.#o.store.jobsOfRun(run.id);
       const goes = new Set(its.filter((job) => !FINAL.has(job.state)).map((job) => job.id));
       const cut = lastOf(its).filter((job) => job.cut);
-      const away = run.rests ? [...new Set(cut.flatMap((job) => this.#o.away?.(job) ?? []))] : [];
+      const away = [...new Set(cut.flatMap((job) => this.#o.away?.(job) ?? []))];
       const jobs: JobToCome[] = [
         ...cut.map(({ name, targets }) => ({ name, targets: [...targets], after: [] })),
         ...run.jobs,
@@ -182,7 +182,6 @@ export class Unfinished {
         if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
         // It went on, and ended for now: it is looked at as such from here on (`add`).
         if (this.#o.away !== undefined && store.openRuns(id)[0]?.rests) {
-          this.#failed.delete(id);
           this.#started.delete(id);
           return;
         }
@@ -195,7 +194,8 @@ export class Unfinished {
         if (failed === undefined && tries) say(`${at(run)}: couldn't go on with its run yet: ${why}`);
         if (tries) return;
         this.#forget(id);
-        store.runEnded(id, why);
+        // What the program said may name folders, and a status is for everyone to read.
+        store.runEnded(id, "its run couldn't be gone on with");
         say(`${at(run)}: couldn't go on with its run: ${why}`);
       })
       // The agent stopped meanwhile: the next one looks at it again.

@@ -579,6 +579,7 @@ describe("the runs to finish", () => {
 
   it("are tried again for ten minutes when they can't be gone on with, and then given up", async () => {
     began();
+    const waited = store.left(store.add(request).id);
     answer = { code: 2, out: "", err: "towerline run: no container engine runs\n" };
     const its = unfinished();
     for (let i = 0; i < 100 && !its.none; i++) {
@@ -594,6 +595,8 @@ describe("the runs to finish", () => {
       `${at}: couldn't go on with its run: towerline run: no container engine runs`,
     ]);
     expect(store.openRuns()).toEqual([]);
+    // On its commit for everyone to read: nothing of what a program said.
+    expect(store.get(waited.id)?.why).toBe("its run couldn't be gone on with");
   });
 
   it("are looked at again when that failed, as when the disk did", () => {
@@ -680,6 +683,9 @@ describe("the runs to finish", () => {
     its.look();
     await Bun.sleep(0);
     expect([asked, its.has("r"), lines.length]).toEqual([["r"], true, 1]);
+    store.runBegan({ ...run, id: "newer", commit: "b".repeat(40), left: [], replaces: true });
+    its.look();
+    expect(its.none).toBe(true);
   });
 
   it("say what is to come of them, on the targets there are", () => {

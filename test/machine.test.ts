@@ -1755,6 +1755,9 @@ sets:
       return all.length === 1 && all;
     });
     expect((detached as Job).targets).toEqual(["local", "machine"]);
+    // Its run stays there for it, however long that takes: only a standby's ends for now, after a second.
+    await Bun.sleep(1500);
+    expect(again.queue.get((detached as Job).id)?.state).toBe("queued");
     expect((await towerline(["machines", "label", "mac", "chrome", "db"])).code).toBe(0);
     await until("it to run here", () => again.queue.get((detached as Job).id)?.state === "passed");
     expect(again.queue.get((detached as Job).id)?.target).toBe("local");
