@@ -122,6 +122,12 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
   const at = readStarter(p.starter);
   if (at !== undefined && made === undefined)
     throw new Error(`this machine has a standby already, whose starter is at ${at.address} (\`${p.starter}\`)`);
+  if (made !== undefined && options.account !== undefined && options.account !== made.account)
+    throw new Error("its standby is in another account: `towerline router remove cloudflare` deletes that one first");
+  // For a Towerline that isn't released: what npm is to install there instead.
+  const packages = sys.env[PACKAGES_VAR];
+  if (packages !== undefined && !/^[\w@.:/+-]+( [\w@.:/+-]+)*$/.test(packages))
+    throw new Error(`\`${PACKAGES_VAR}\` is what \`npm install\` takes, with a space between two`);
   const view = await routerView(dir, sys);
   if (view.hears.length === 0) throw new Error(`a standby would have nothing to run: ${nothingToRun(view)}`);
   const known = (await new AgentClient(p.socket).info())?.targets ?? [];
@@ -154,7 +160,6 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     writeSecret(p.cloudflare, `${JSON.stringify({ ...made, account: account.id, worker, version: VERSION })}\n`);
     const key = at?.key ?? randomBytes(32).toString("base64url");
     say("Sending it to Cloudflare…");
-    const packages = sys.env.TOWERLINE_NPM;
     const secrets = { KEY_HASH: await hashOf(key), ...given };
     const address = await wrangler.deploy(filesOf(worker, account.id, packages), secrets);
     const wanted: readonly string[] = names;
@@ -257,6 +262,7 @@ async function untilIdle(
 }
 
 const ACCOUNT_VAR = "CLOUDFLARE_ACCOUNT_ID";
+const PACKAGES_VAR = "TOWERLINE_NPM";
 
 /** The account to work in: the one that was asked for, or the only one. */
 function accountOf(

@@ -122,6 +122,11 @@ describe("what a container at Cloudflare starts from", () => {
       rm -rf /tmp/* /var/lib/apt/lists/* /var/cache/apt/archives "$HOME/.npm""
     `);
     expect(installScript("0.32.0", all)).not.toContain("secret");
+    // For one that isn't released: its version is the same as its router's all the same.
+    const packages = "https://its.example/a.tgz https://its.example/b.tgz";
+    expect(installScript("0.32.0", { ...env, PACKAGES: packages })).toBe(
+      installScript("0.32.0", env).replace("towerline@0.32.0", packages),
+    );
     // Those whose keys the agent there looks for, by the names that it has for them, and GitHub's.
     expect([...KEYS].map(String).sort()).toEqual(["GH_TOKEN", ...Object.values(KEY_VARS)].sort());
   });

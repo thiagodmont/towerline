@@ -284,6 +284,11 @@ describe("towerline router add cloudflare", () => {
     expect(account.workers.size).toBe(0);
     env.CLOUDFLARE_ACCOUNT_ID = "b".repeat(32);
     expect(await why()).toContain("account Other");
+    // Where it is stays its account, whatever is said elsewhere.
+    env.CLOUDFLARE_ACCOUNT_ID = ACCOUNT;
+    expect(await why()).toContain("To be sent anew in your Cloudflare account Other:");
+    expect(await why("--account", ACCOUNT)).toContain("its standby is in another account: `towerline router remove");
+    env.CLOUDFLARE_ACCOUNT_ID = "b".repeat(32);
     await remove();
     expect(await why("--account", ACCOUNT)).toContain("account Acme");
     await remove();
@@ -341,7 +346,7 @@ describe("towerline router add cloudflare", () => {
     expect(read(p().cloudflare)).toEqual({ account: ACCOUNT, worker: name, version: VERSION, application: "app-9" });
     // The token that is there was looked at as it was given.
     expect(account.asked).toEqual([]);
-    expect((await asks()).out).not.toContain("0.0.1");
+    expect((await asks()).out).not.toContain("its starter is");
     // A person may keep the one that is there too.
     typed = { secrets: ["", ""], lines: ["yes"] };
     env = { PATH: env.PATH as string };
@@ -364,6 +369,8 @@ describe("towerline router add cloudflare", () => {
   });
 
   it("installs what a Towerline that isn't released is told to", async () => {
+    env.TOWERLINE_NPM = "a; b";
+    expect((await add()).err).toContain("`TOWERLINE_NPM` is what `npm install` takes");
     env.TOWERLINE_NPM = "https://its.example/towerline.tgz";
     await add();
     expect(JSON.parse(theWorker().files["wrangler.json"] as string).vars).toEqual({
@@ -379,11 +386,21 @@ describe("towerline router add cloudflare", () => {
     };
     expect((await add()).err).toEndWith("towerline router: stopped\n");
     expect([left(), existsSync(p().starter), existsSync(p().cloudflare)]).toEqual([[], false, true]);
+    // As it is asked whether to go on.
+    typed = { secrets: [], lines: ["y"] };
+    account.before = (args) => {
+      if (args[0] === "secret") stop();
+    };
+    expect((await asks("add", "cloudflare")).err).toEndWith("towerline router: stopped\n");
     account.before = () => {};
     // As it waits, too: all of it is there, and goes on by itself.
     standbys = [{}];
     const adding = add();
-    setTimeout(() => stop(), 100);
+    setTimeout(() => {
+      // The keys are here no longer than it takes to send them.
+      expect(readdirSync(join(dir, left()[0] as string))).toEqual([]);
+      stop();
+    }, 100);
     expect((await adding).err).toEndWith("towerline router: stopped\n");
     expect(existsSync(p().starter)).toBe(true);
   });
@@ -417,6 +434,20 @@ describe("towerline router remove cloudflare", () => {
     // This machine had none any more before anything was deleted.
     expect([paused, existsSync(p().starter), existsSync(p().cloudflare), left()]).toEqual([false, false, false, []]);
     expect((await remove()).err).toBe("towerline router: this machine has set up no standby on Cloudflare\n");
+  });
+
+  it("finds a snapshot that was made as the rest was deleted, and minds none that is listed though it is gone", async () => {
+    await add();
+    account.before = (args) => {
+      if (args.slice(0, 2).join(" ") === "containers delete")
+        account.snapshots.push({ id: "late", application_id: "app-0" });
+    };
+    account.answers = (method, url) =>
+      method === "GET" && url.includes("/snapshots")
+        ? Response.json({ result: [{ id: "gone", application_id: "app-0" }, ...account.snapshots] })
+        : undefined;
+    expect((await remove()).code).toBe(EXIT.ok);
+    expect(account.snapshots).toEqual([]);
   });
 
   it("has it take over no more first, and deletes nothing while what it did isn't here", async () => {

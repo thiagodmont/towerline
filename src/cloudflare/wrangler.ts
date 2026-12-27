@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { morePath } from "../exec.ts";
 import { isObject } from "../standby.ts";
@@ -51,7 +51,6 @@ export class Wrangler {
     this.#o = options;
     this.#path = morePath(options.sys.env.PATH);
     this.#folder = mkdtempSync(join(options.dir, "cloudflare-"));
-    chmodSync(this.#folder, 0o700);
   }
 
   /** Leaves nothing behind. */
