@@ -1,4 +1,5 @@
-import { type GitHubApi, githubApi } from "./githubapi.ts";
+import { githubApi } from "./githubapi.ts";
+import { type GitHubApi, githubRepo } from "./githubtoken.ts";
 
 /** A pull request: its number, and its page when it is known. */
 export interface PullRequest {
@@ -52,25 +53,6 @@ export function repoUrl(remote: string): string {
 
 /** Whether git takes a remote's address for a path from its repository's folder (`~/repo.git` is from the user's). */
 export const isRelativePath = (remote: string) => remote !== "" && !/^[/~]/.test(remote) && !/^[^/]*:/.test(remote);
-
-/** `owner/repo` of a repository on github.com, from its URL in any of git's forms, or nothing. */
-export function githubRepo(repo: string): string | undefined {
-  let path: string | undefined;
-  // A URL has `://`: `github.com:owner/repo` parses as one too, with `github.com:` as its scheme.
-  if (repo.includes("://") && URL.canParse(repo)) {
-    const url = new URL(repo);
-    if (url.hostname.toLowerCase() === "github.com") path = url.pathname;
-  } else {
-    // scp-like: `git@github.com:owner/repo.git`.
-    const scp = /^(?:[^@/]+@)?github\.com:(.+)$/i.exec(repo);
-    path = scp?.[1];
-  }
-  const slug = path
-    ?.replace(/^\/+/, "")
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "");
-  return slug !== undefined && /^[\w.-]+\/[\w.-]+$/.test(slug) ? slug : undefined;
-}
 
 /** How many statuses GitHub says at a time, at most. */
 const PER_PAGE = 100;

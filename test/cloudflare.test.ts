@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { join } from "node:path";
 import { CloudflareHost, type Env, installScript, KEYS } from "../src/cloudflare/host.ts";
 import worker, { StandbyStarter } from "../src/cloudflare/worker.ts";
@@ -12,11 +12,21 @@ const START = Date.UTC(2027, 0, 1);
 
 let cloud: Cloudflare;
 const env: Env = { KEY_HASH: "", SENT: "s1" };
+/** What the web is asked, and what it answers. */
+let asked: string[];
+let answer: (path: string) => Response;
+let web: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 beforeEach(() => {
   cloud = new Cloudflare();
   setSystemTime(START);
+  [asked, answer] = [[], () => Response.json({})];
+  web = spyOn(globalThis, "fetch").mockImplementation((async (url: string, { method, headers }: RequestInit) => {
+    asked.push(`${method} ${url} ${new Headers(headers).get("authorization")}`);
+    return answer(new URL(url).pathname);
+  }) as unknown as typeof fetch);
 });
 afterEach(() => {
+  web.mockRestore();
   setSystemTime();
   cloud.db.close();
 });
@@ -336,6 +346,41 @@ describe("a standby's container at Cloudflare", () => {
   });
 });
 
+/** When the token ends. */
+const ENDS = Date.UTC(2027, 0, 3, 5);
+
+/** GitHub, of a token that may push and post statuses, and may not start a workflow. */
+const mayPost = (path: string): Response => {
+  if (path.endsWith("/dispatches")) return new Response("{}", { status: 403 });
+  if (path.includes("/statuses/")) return new Response("{}", { status: 422 });
+  const headers = { "github-authentication-token-expiration": "2027-01-03 05:00:00 UTC" };
+  return Response.json({ permissions: { push: true } }, { headers });
+};
+
+describe("the GitHub token of a standby at Cloudflare", () => {
+  it("is tried with GitHub's repositories, for workflows too when it is to start them", async () => {
+    const repo = "https://github.com/acme/web.git";
+    answer = mayPost;
+    const its = { ...env, GH_TOKEN: "gh" };
+    const far = "https://git.example/a.git";
+    expect(await hostOf(its).tries([repo, far])).toEqual({
+      ...{ lacks: { [far]: "it is for GitHub's repositories alone" }, ends: ENDS },
+    });
+    expect(asked.map((line) => line.replace("https://api.github.com/", ""))).toEqual([
+      "GET rate_limit Bearer gh",
+      "GET repos/acme/web Bearer gh",
+      "GET repos/acme/web/branches?per_page=1 Bearer gh",
+      `POST repos/acme/web/statuses/${"0".repeat(40)} Bearer gh`,
+    ]);
+    expect(await hostOf({ ...its, STARTS: "1" }).tries([repo])).toEqual({
+      ...{ lacks: { [repo]: "it may not start its workflows (Actions: read and write)" }, ends: ENDS },
+    });
+    // With none, GitHub refuses what is asked.
+    answer = () => new Response("{}", { status: 401 });
+    expect((await hostOf().tries([repo])).lacks[repo]).toContain("GitHub refuses it");
+  });
+});
+
 describe("what Cloudflare runs", () => {
   const key = "k".repeat(40);
   const ask = (path: string, its: string, body?: unknown) =>
@@ -345,7 +390,12 @@ describe("what Cloudflare runs", () => {
     });
   const beat = {
     ...{ schema: 1, version: "0.32.0", stand: true, holds: 0 },
-    standsFor: { router: {}, machines: [], targets: [], repositories: [] },
+    standsFor: {
+      router: {},
+      machines: [],
+      targets: [],
+      repositories: [{ repo: "https://github.com/acme/web.git", heads: {} }],
+    },
   };
   /** The Worker with its one object, which is made when it is first asked for. */
   const workerOf = async (its: { default: typeof worker; StandbyStarter: typeof StandbyStarter }) => {
@@ -395,15 +445,24 @@ describe("what Cloudflare runs", () => {
         expect(JSON.parse(input).standsFor).toEqual(beat.standsFor);
       return command[2] === "look" ? JSON.stringify(looked) : "";
     };
+    answer = mayPost;
     await say();
     await ring();
     expect([cloud.did.at(-1), during]).toEqual(["destroy", START + 20 * 60_000]);
-    expect((await say()).prepared).toEqual({ version: "0.32.0", sent: "s1" });
+    expect((await say()).prepared).toEqual({ version: "0.32.0", sent: "s1", keys: { lacks: {}, ends: ENDS } });
     expect(cloud.alarm).toBe(START + SILENT_MS);
     ran.length = 0;
     for (let step = 0; step < 2; step++) await ring();
     expect(ran).toEqual(["true", "towerline standby load", "touch /tmp/towerline-filled", "towerline standby look"]);
     expect(await say()).toMatchObject({ yours: false, round: 1, standby: { since: START + SILENT_MS } });
+  });
+
+  it("starts none for a router that has no project for one", async () => {
+    const its = await workerOf({ default: worker, StandbyStarter });
+    await its.fetch(ask("/beat", key, { ...beat, standsFor: { ...beat.standsFor, repositories: [] } }));
+    setSystemTime(START + SILENT_MS);
+    await its.object()?.alarm();
+    expect([cloud.did, cloud.alarm]).toEqual([[], undefined]);
   });
 
   it("is one file with nothing in it that Cloudflare hasn't", async () => {

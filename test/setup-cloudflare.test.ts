@@ -241,7 +241,8 @@ describe("towerline router add cloudflare", () => {
     });
     expect(theWorker().secrets).not.toHaveProperty("CI_CELESTO_KEY");
     for (const said of [
-      "personal-access-tokens/new for acme/web, with Contents (read), Commit statuses (read and write), Actions (read and write).",
+      "https://github.com/settings/personal-access-tokens/new?name=Towerline+standby&target_name=acme&expires_in=366&contents=read&statuses=write&actions=write\n",
+      `for "Only select repositories": acme/web. It has Contents (read), Commit statuses (read and write), Actions (read and write), and lives for 366 days.\n`,
       "An API key of instabox's.\nIt isn't shown as you type it; only Enter leaves it out: ",
       "No `CI_CELESTO_KEY`: a push with a job that runs only there waits for this machine\n",
       "Go on? [y/N] ",
@@ -288,32 +289,94 @@ describe("towerline router add cloudflare", () => {
     });
   });
 
-  it("refuses a GitHub token that isn't enough for every repository, and says what is missing", async () => {
-    view.hears = ["web", "api", "docs", "site"].map((project) => ({
+  it("goes on with the repositories that a GitHub token is enough for, and says which it leaves out", async () => {
+    view.hears = ["web", "api", "docs", "theirs", "site"].map((project) => ({
       project,
       repo: `git@github.com:acme/${project}.git`,
     }));
-    const refused = "Resource not accessible by personal access token";
+    // What a repository says of itself is no answer about a limit.
+    const theirs = { permissions: { push: true }, description: "Rate limit middleware" };
+    const refused = () =>
+      Response.json({ message: "Resource not accessible by personal access token" }, { status: 403 });
     account.answers = (method, url) => {
       if (url.includes("/repos/acme/web")) return Response.json({ message: "Not Found" }, { status: 404 });
-      if (url.includes("/acme/api/branches")) return Response.json({ message: refused }, { status: 403 });
-      if (method === "POST" && url.includes("/acme/docs/statuses/"))
-        return Response.json({ message: refused }, { status: 403 });
+      if (url.includes("/acme/api/branches")) return refused();
+      if (url.endsWith("/acme/theirs")) return Response.json({ permissions: { push: false, pull: true } });
+      if (method === "POST" && url.includes("/acme/docs/statuses/")) return refused();
+      if (url.endsWith("/acme/site")) return Response.json(theirs);
       return undefined;
     };
     const { code, err } = await add();
-    expect(code).toBe(EXIT.error);
-    expect(err).toEndWith(
+    expect(code).toBe(EXIT.ok);
+    expect(err).toContain(
       [
-        "the GitHub token isn't enough for all the standby hears",
-        "  acme/web: the token doesn't have it, or its user may not push to it",
-        "  acme/api: the token may not read its code (Contents: read)",
-        `  acme/docs: the token may not post its statuses (Commit statuses: read and write): GitHub answers 403: ${refused}\n`,
+        "It hears the pushes of acme/site",
+        "  not those of web: the GitHub token isn't enough: it doesn't have it, or its user may not push to it",
+        "  not those of api: the GitHub token isn't enough: it may not read its code (Contents: read)",
+        "  not those of docs: the GitHub token isn't enough: it doesn't have it, or may not post its statuses (Commit statuses: read and write)",
+        "  not those of theirs: the GitHub token isn't enough: it doesn't have it, or its user may not push to it\n",
       ].join("\n"),
     );
+    await remove();
+    // Not when it is good for none, or GitHub doesn't say.
+    view.hears.pop();
+    expect((await add()).err).toContain(
+      "the GitHub token isn't enough for what the standby would hear\n  acme/web: it doesn't have it",
+    );
+    for (const answer of [
+      new Response("", { status: 502 }),
+      Response.json({ message: "You have exceeded a secondary rate limit" }, { status: 403 }),
+    ]) {
+      account.answers = (_, url) => (url.includes("/repos/") ? answer.clone() : undefined);
+      expect((await add()).err).toContain(`GitHub answers ${answer.status} to what the token may do`);
+    }
     account.answers = (_, url) => (url.endsWith("/rate_limit") ? new Response("", { status: 401 }) : undefined);
-    expect((await add()).err).toContain("GitHub refuses that token");
+    expect((await add()).err).toContain("that GitHub token can't be used. GitHub refuses it: it is mistyped");
     expect(account.workers.size).toBe(0);
+  });
+
+  it("takes another token for what the one that is there isn't enough for, and says what that one lacks", async () => {
+    const why = "the standby's GitHub token isn't enough: it is expired";
+    const api = { project: "api", repo: "git@github.com:acme/api.git" };
+    view = { ...view, hears: [api], missing: [{ project: "web", why, repo: REPO }] };
+    const first = await add();
+    expect([first.code, first.err]).toEqual([
+      EXIT.ok,
+      expect.stringContaining("It hears the pushes of acme/api, acme/web\nIt needs"),
+    ]);
+    // It says itself what it lacks, once it has tried it there.
+    expect(first.err).toEndWith(`It doesn't hear those of web: ${why}\n`);
+    // One that is kept is known to lack it before.
+    delete env.CI_GITHUB_KEY;
+    const { code, err } = await add();
+    expect([code, err.split(why).length]).toEqual([EXIT.ok, 2]);
+    expect(err).toContain(`It hears the pushes of acme/api\n  not those of web: ${why}`);
+    // Good for none, it is sent all the same: it may be enough by now, or for what is sent. It is tried there.
+    view.hears = [];
+    const { files } = theWorker();
+    const last = await add();
+    expect(theWorker().files).not.toEqual(files);
+    expect(last.code).toBe(EXIT.error);
+    expect(last.err).toContain(
+      `It hears no push with the GitHub token that it has, as that was tried last\n  not those`,
+    );
+    expect(last.err).toEndWith(
+      "It hears no push, so it takes over nothing: it needs another GitHub token (`CI_GITHUB_KEY`), or this one with more rights\n",
+    );
+    expect(last.err).not.toContain("It is ready");
+  });
+
+  it("asks for a token for the owner of the most repositories, and says whose it isn't for", async () => {
+    view.hears = ["one/a", "acme/web", "two/b", "acme/api"].map((slug) => ({
+      project: slug,
+      repo: `https://github.com/${slug}.git`,
+    }));
+    env = { PATH: env.PATH as string, CI_INSTABOX_KEY: "ibk-key" };
+    typed = { secrets: ["gh"], lines: ["n"] };
+    const { err } = await asks("add", "cloudflare");
+    expect(err).toContain("&target_name=acme&expires_in=366&contents=read&statuses=write\n");
+    expect(err).toContain('for "Only select repositories": acme/web, acme/api. It has');
+    expect(err).toContain("one owner's repositories: the pushes of one/a, two/b wait for this machine then.\n");
   });
 
   it("says why there would be nothing to run, or where a standby is to be set up instead", async () => {
@@ -473,17 +536,25 @@ describe("towerline router add cloudflare", () => {
     env.CI_INSTABOX_KEY = "";
     const its = "POST api.github.com/repos/acme/web/actions/workflows/towerline-has-no-such.yml/dispatches";
     account.answers = (_, url) => (url.endsWith("/dispatches") ? new Response("{}", { status: 403 }) : undefined);
-    expect((await add()).err).toEndWith(
-      "  acme/web: the token may not start its workflows (Actions: read and write)\n",
-    );
+    expect((await add()).err).toEndWith("  acme/web: it may not start its workflows (Actions: read and write)\n");
     expect([account.workers.size, account.asked.includes(its)]).toEqual([0, true]);
-    account.answers = (_, url) => (url.endsWith("/dispatches") ? new Response("{}", { status: 404 }) : undefined);
+    // Whatever a repository calls its workflows, none starts by this.
+    const refs: string[] = [];
+    account.answers = (_, url, body) => {
+      if (!url.endsWith("/dispatches")) return undefined;
+      refs.push(JSON.parse(body).ref);
+      return new Response("{}", { status: 404 });
+    };
     expect((await add()).code).toBe(EXIT.ok);
+    expect(refs).toEqual(["no..such"]);
+    const vars = () => JSON.parse(theWorker().files["wrangler.json"] as string).vars;
+    expect(vars().STARTS).toBe("1");
     // One that starts none isn't asked for that.
     targets = ["local", "instabox"];
     env.CI_INSTABOX_KEY = "ibk-key";
     account.asked.length = 0;
     await add();
+    expect(vars()).not.toHaveProperty("STARTS");
     expect(account.asked).not.toContain(its);
     expect(account.asked).toContain(`POST api.github.com/repos/acme/web/statuses/${"0".repeat(40)}`);
   });

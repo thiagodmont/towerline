@@ -8,7 +8,7 @@ import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./s
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
 import { type GivenBack, Refused } from "./takeback.ts";
-import { headsKept, type Listed, WATCH_MS } from "./watch.ts";
+import { headsKept, type Listed, WATCH_MS, type Watched } from "./watch.ts";
 
 /*
  * A router's side of having a standby (docs/plan/standby.md › What the two say): it says that it is there, with all that a
@@ -101,7 +101,7 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
   const repositories: StandsFor["repositories"] = [];
   for (const project of watched.never) left(`\`${project}\`: its settings can't be read now`);
   for (const { project, root, repo, watch } of [...watched.now, ...watched.before]) {
-    if (repositories.some((its) => its.repo === repo)) continue;
+    if (repositories.some((its) => its.repo === repo) || whyDeaf({ repo, watch }) !== undefined) continue;
     const heard = parseHeard({ project, repo, watch, heads: headsKept(seen, { root, repo }) });
     if (typeof heard === "string") left(heard);
     else repositories.push(heard);
@@ -117,26 +117,40 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
   };
 }
 
+const WATCHES_NONE = "its `towerline.yml` watches no branch (`watch:`)";
+
+/** Why no standby could hear a project's pushes, as far as its settings and its code host say. */
+function whyDeaf({ repo, watch }: Pick<Watched, "repo" | "watch">): string | undefined {
+  if (Object.values(watch).every((set) => set === false)) return WATCHES_NONE;
+  return repo === undefined || hostOf(repo) === undefined ? "Towerline doesn't know its code host" : undefined;
+}
+
 /**
  * The projects whose pushes a standby hears, each repository once, and those that it doesn't, and why: as `standsForOf` tells it.
- * One with another folder that is heard is heard.
+ * One with another folder that is heard is heard. `lacks`: why its GitHub token isn't enough for a repository, by the address.
  */
-export function heardOf({ now, before, never, none }: Listed): Pick<RouterView, "hears" | "missing"> {
+export function heardOf(
+  { now, before, never, none }: Listed,
+  lacks: Readonly<Record<string, string>> = {},
+): Pick<RouterView, "hears" | "missing"> {
   const hears: RouterView["hears"] = [];
-  const watchesNone = "its `towerline.yml` watches no branch (`watch:`)";
-  const missing = [
-    ...none.map((project) => ({ project, why: watchesNone })),
+  const missing: RouterView["missing"] = [
+    ...none.map((project) => ({ project, why: WATCHES_NONE })),
     ...never.map((project) => ({ project, why: "its settings can't be read now (the agent's log says why)" })),
   ];
   for (const { project, repo, watch } of [...now, ...before]) {
-    if (Object.values(watch).every((set) => set === false)) missing.push({ project, why: watchesNone });
-    else if (repo === undefined || hostOf(repo) === undefined)
-      missing.push({ project, why: "Towerline doesn't know its code host" });
+    const why = whyDeaf({ repo, watch });
+    if (why !== undefined) missing.push({ project, why });
     else if (typeof parseHeard({ project, repo, watch, heads: {} }) === "string")
       missing.push({ project, why: "its `origin` isn't an https or ssh address" });
-    else if (!hears.some((its) => its.repo === repo)) hears.push({ project, repo });
+    else if (!hears.some((its) => its.repo === repo)) hears.push({ project, repo: repo as string });
   }
-  return { hears, missing: missing.filter(({ project }) => !hears.some((its) => its.project === project)) };
+  const left = missing.filter(({ project }) => !hears.some((its) => its.project === project));
+  const short = hears.flatMap(({ project, repo }) => {
+    const why = Object.hasOwn(lacks, repo) ? lacks[repo] : undefined;
+    return why === undefined ? [] : [{ project, why: `the standby's GitHub token isn't enough: ${why}`, repo }];
+  });
+  return { hears: hears.filter(({ repo }) => !Object.hasOwn(lacks, repo)), missing: [...left, ...short] };
 }
 
 /** A copy as it was given. Throws `Refused` when it is no text of one. */
@@ -172,6 +186,12 @@ function parseAnswer(text = ""): Answer {
     !(isObject(prepared) && [prepared.version, prepared.sent].every((its) => typeof its === "string"))
   )
     throw wrong;
+  const keys = isObject(prepared) ? prepared.keys : undefined;
+  if (keys !== undefined) {
+    const { lacks, ends = 0 } = Object(keys) as Record<string, unknown>;
+    if (!isObject(lacks) || !Object.values(lacks).every((why) => typeof why === "string") || !Number.isFinite(ends))
+      throw wrong;
+  }
   return value as unknown as Answer;
 }
 
@@ -199,8 +219,8 @@ export interface RouterView {
   standby: StandbyView | null;
   /** The projects whose pushes a standby hears, or would, and their repositories' addresses. */
   hears: { project: string; repo: string }[];
-  /** This machine's other projects, whose pushes it doesn't hear, and why. */
-  missing: { project: string; why: string }[];
+  /** This machine's other projects, whose pushes it doesn't hear, and why. `repo`: when only its GitHub token isn't enough. */
+  missing: { project: string; why: string; repo?: string }[];
 }
 
 export interface StandbyView {
@@ -220,6 +240,8 @@ export interface StandbyView {
    * when it can't; null: not yet.
    */
   prepared: { version: string; sent: string; why: string | null } | null;
+  /** Until when its GitHub token is good (ms since 1970), or null when GitHub doesn't say, or it wasn't asked yet. */
+  tokenEnds: number | null;
 }
 
 export interface BeatsOptions {
@@ -347,7 +369,13 @@ export class Beats {
       owes: yours === false || standby !== undefined || (parcel !== undefined && parcel.id !== this.#took),
       prepared:
         prepared === undefined ? null : { version: prepared.version, sent: prepared.sent, why: prepared.why ?? null },
+      tokenEnds: prepared?.keys?.ends ?? null,
     };
+  }
+
+  /** Why its standby's GitHub token isn't enough for a repository, by the address of each where it isn't. */
+  get lacks(): Readonly<Record<string, string>> {
+    return this.#last?.prepared?.keys?.lacks ?? {};
   }
 
   stop(): void {
@@ -429,11 +457,18 @@ export class Beats {
     }
   }
 
-  #tell({ yours, standby }: Answer): void {
+  #tell({ yours, standby, prepared }: Answer): void {
     if (this.#said.delete("starter")) this.#o.say("the starter of its standby answers again");
     if (!yours) this.#once("pushes", "its standby has the watched branches: they are this router's again in a minute");
     if (this.#holding?.alone(this.#now()) !== true) this.#said.delete("kept");
     else this.#once("kept", "the starter of its standby keeps the watched branches for too long: it goes on without");
+    const short = Object.keys(prepared?.keys?.lacks ?? {}).length;
+    if (short === 0) this.#said.delete("lacks");
+    else
+      this.#once(
+        "lacks",
+        `its standby's GitHub token isn't enough for ${short} of the repositories: \`towerline router\` says why`,
+      );
     if (standby?.why === undefined) this.#said.delete("why");
     else this.#once("why", `its standby doesn't work: ${printable(standby.why)}`);
   }

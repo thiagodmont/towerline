@@ -1052,7 +1052,7 @@ export function startAgent({
         beats = said;
         routerView = async (ask) => {
           if (ask) await said.asks();
-          return { schema: 1, takes: said.takes, standby: said.view(), ...heardOf(await its.list()) };
+          return { schema: 1, takes: said.takes, standby: said.view(), ...heardOf(await its.list(), said.lacks) };
         };
       }
       const look = () => {

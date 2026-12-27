@@ -4,9 +4,8 @@ import { type RouterView, readStarter } from "../beats.ts";
 import { writeSecret } from "../certificate.ts";
 import type { Io } from "../cli.ts";
 import { AgentClient } from "../client.ts";
-import { type CodeHost, githubRepo, hostOf } from "../codehost.ts";
 import { readConfig } from "../config.ts";
-import { type GitHubApi, httpApi } from "../githubapi.ts";
+import { githubRepo, httpApi, REFUSED, tryToken } from "../githubtoken.ts";
 import { keyVarsOf, providerKey } from "../keys.ts";
 import { ownName } from "../machines.ts";
 import { folder, type Paths, paths } from "../paths.ts";
@@ -128,8 +127,16 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
   const packages = sys.env[PACKAGES_VAR];
   if (packages !== undefined && !/^[\w@.:/+-]+( [\w@.:/+-]+)*$/.test(packages))
     throw new Error(`\`${PACKAGES_VAR}\` is what \`npm install\` takes, with a space between two`);
-  const view = await routerView(dir, sys);
-  if (view.hears.length === 0) throw new Error(`a standby would have nothing to run: ${nothingToRun(view)}`);
+  const now = await routerView(dir, sys);
+  // What the standby that is there lacks a token for, another may have.
+  const all: Heard = {
+    hears: [
+      ...now.hears,
+      ...now.missing.flatMap(({ project, repo }) => (repo === undefined ? [] : [{ project, repo }])),
+    ],
+    missing: now.missing.filter(({ repo }) => repo === undefined),
+  };
+  if (all.hears.length === 0) throw new Error(`a standby would have nothing to run: ${nothingToRun(all)}`);
   const known = (await new AgentClient(p.socket).info())?.targets ?? [];
   const clouds = known.map(({ name }) => name).filter((name) => CLOUD_NAMES.includes(name));
   if (clouds.length === 0)
@@ -141,7 +148,7 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     const there = made === undefined ? [] : await wrangler.secrets(worker);
     const variables = keyVarsOf(p);
     const keys: Key[] = [
-      { name: "GH_TOKEN", variable: TOKEN_VAR, what: tokenText(view, clouds) },
+      { name: "GH_TOKEN", variable: TOKEN_VAR, what: tokenText(all.hears, clouds) },
       ...Object.entries(KEY_VARS)
         .filter(([cloud]) => clouds.includes(cloud))
         .map(([cloud, name]) => ({ name, variable: variables[cloud] ?? name, what: `An API key of ${cloud}'s` })),
@@ -149,10 +156,11 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     say(KEPT);
     const given = await ask(keys, there, io, sys, signal);
     const token = given.GH_TOKEN;
-    if (token !== undefined) await checkToken(httpApi(token, options.fetcher), view, clouds.includes(GITHUB));
+    const starts = clouds.includes(GITHUB);
+    const view = token === undefined ? now : await heardWith(token, all, starts, options.fetcher);
     const names = keys.map(({ name }) => name).filter((name) => name in given || there.includes(name));
     // GitHub's machines are a cloud too, and its token is their key.
-    if (names.length < 2 && !clouds.includes(GITHUB))
+    if (names.length < 2 && !starts)
       throw new Error(
         `the standby needs a key for a cloud: ${keys
           .slice(1)
@@ -173,7 +181,11 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     say("Sending it to Cloudflare…");
     const secrets = { KEY_HASH: await hashOf(key), ...given };
     const sent = randomBytes(6).toString("hex");
-    const vars = { SENT: sent, ...(packages === undefined ? {} : { PACKAGES: packages }) };
+    const vars = {
+      SENT: sent,
+      ...(packages === undefined ? {} : { PACKAGES: packages }),
+      ...(starts ? { STARTS: "1" } : {}),
+    };
     const address = await wrangler.deploy(filesOf(worker, account.id, vars), secrets);
     writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: VERSION })}\n`);
     const wanted: readonly string[] = names;
@@ -186,24 +198,37 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
       say("It is paused, as it was: `towerline router resume` has it take over again");
       return true;
     }
-    return isReady(sent, io, sys, dir, signal, options);
+    const last = await readyView(sent, io, sys, dir, signal, options);
+    // A token that was kept is tried there, and nobody has heard yet what it lacks.
+    for (const { project, why } of last?.missing.filter((one) => one.repo !== undefined && !isIn(view.missing, one)) ??
+      [])
+      say(`It doesn't hear those of ${printable(project)}: ${printable(why)}`);
+    return last !== undefined && last.hears.length > 0;
   });
 }
 
-/** Waits until a container could start, as its starter says: as this sending of it does, not what one before it said. */
-async function isReady(
+const isIn = (all: RouterView["missing"], { project }: { project: string }) =>
+  all.some((one) => one.project === project);
+
+/**
+ * Waits until a container could start, as its starter says: as this sending of it does, not what one before it said. What there
+ * is to say of it then, or nothing when none can.
+ */
+async function readyView(
   sent: string,
   io: Io,
   sys: System,
   dir: string,
   signal: AbortSignal,
   options: SetUpOptions,
-): Promise<boolean> {
+): Promise<RouterView | undefined> {
   const say = (text: string) => io.err(`${text}\n`);
   say("Installing Towerline in a container there, to start from later (about a minute)…");
   const until = performance.now() + (options.waitMs ?? WAIT_MS);
+  let view: RouterView;
   for (;;) {
-    const { standby } = await routerView(dir, sys, true);
+    view = await routerView(dir, sys, true);
+    const { standby } = view;
     const prepared = standby?.prepared?.sent === sent ? standby.prepared : undefined;
     if (prepared?.why === null) break;
     const why = prepared?.why ?? standby?.wrong;
@@ -212,9 +237,15 @@ async function isReady(
       say(
         "Its starter goes on trying. `towerline router` says how it is, and `towerline router remove cloudflare` deletes it",
       );
-      return false;
+      return undefined;
     }
     await unlessStopped(Bun.sleep(options.pollMs ?? POLL_MS), signal);
+  }
+  if (view.hears.length === 0) {
+    say(
+      `It hears no push, so it takes over nothing: it needs another GitHub token (\`${TOKEN_VAR}\`), or this one with more rights`,
+    );
+    return view;
   }
   say(
     "✓ It is ready: it takes over once this machine is away for 2 minutes, and gives back what it did when it returns",
@@ -222,7 +253,7 @@ async function isReady(
   say(
     "`towerline router` says how it is. `router pause` has it take over no more, and `router remove cloudflare` deletes it",
   );
-  return true;
+  return view;
 }
 
 export interface RemoveOptions extends SetUpOptions {
@@ -310,13 +341,16 @@ function workerName(machine: string): string {
   return ["towerline", ...(its === "" ? [] : [its]), randomBytes(3).toString("hex")].join("-");
 }
 
-function nothingToRun({ missing }: RouterView): string {
+/** The projects whose pushes a standby hears, and the others. */
+type Heard = Pick<RouterView, "hears" | "missing">;
+
+function nothingToRun({ missing }: Heard): string {
   if (missing.length === 0) return "no project of this machine watches a branch (`watch:` in its `towerline.yml`)";
   return missing.map(({ project, why }) => `${printable(project)}: ${why}`).join("; ");
 }
 
-/** The repositories that a standby hears, as GitHub names them. */
-const slugs = ({ hears }: RouterView): string[] => hears.map(({ repo }) => githubRepo(repo) ?? printable(repo));
+/** A repository as GitHub names it. */
+const slugOf = (repo: string): string => githubRepo(repo) ?? printable(repo);
 
 /** Where the keys go, said before any is asked for. */
 const KEPT =
@@ -325,13 +359,32 @@ const KEPT =
   "and your providers' command lines. So give it keys of its own, which you can revoke. This machine believes how the standby's " +
   "jobs ended and what they gave: whoever may change what runs in that account can change that too";
 
-function tokenText(view: RouterView, clouds: readonly string[]): string {
-  const actions = clouds.includes(GITHUB) ? ", Actions (read and write)" : "";
-  return (
-    `A GitHub token for the standby, of its own: it runs only what is pushed to a repository that this one may push to. ` +
-    `Make one at https://github.com/settings/personal-access-tokens/new for ${slugs(view).join(", ")}, ` +
-    `with Contents (read), Commit statuses (read and write)${actions}`
-  );
+/** How long a token made with the link below lives, in days: the longest that GitHub has, but for ever. */
+const TOKEN_DAYS = 366;
+
+/** What token to make, and the page where that is filled in: for the owner of the most of them, as each is for one owner's. */
+function tokenText(hears: RouterView["hears"], clouds: readonly string[]): string {
+  const all = hears.map(({ repo }) => slugOf(repo));
+  const owners = Map.groupBy(all, (slug) => slug.split("/")[0] as string);
+  const [[owner, its] = ["", all], ...others] = [...owners].sort(([, a], [, b]) => b.length - a.length);
+  const starts = clouds.includes(GITHUB);
+  const page = new URL("https://github.com/settings/personal-access-tokens/new");
+  const filled = {
+    ...{ name: "Towerline standby", target_name: owner, expires_in: String(TOKEN_DAYS) },
+    ...{ contents: "read", statuses: "write", ...(starts ? { actions: "write" } : {}) },
+  };
+  for (const [name, value] of Object.entries(filled)) page.searchParams.set(name, value);
+  const elsewhere = others.flatMap(([, slugs]) => slugs);
+  return [
+    "A GitHub token for the standby, of its own: it runs only what is pushed to a repository that its user may push to.",
+    `Make one at ${page}`,
+    `for "Only select repositories": ${its.join(", ")}. It has Contents (read), Commit statuses (read and write)${starts ? ", Actions (read and write)" : ""}, and lives for ${TOKEN_DAYS} days`,
+    ...(elsewhere.length === 0
+      ? []
+      : [
+          `Such a token is for one owner's repositories: the pushes of ${elsewhere.join(", ")} wait for this machine then`,
+        ]),
+  ].join("\n");
 }
 
 /** The keys that are given now, by the name they have there: from the environment, or typed. */
@@ -364,45 +417,35 @@ async function ask(
   return given;
 }
 
-/** A commit that no repository has: a status for it is refused for that, once the token may post any. */
-const NO_COMMIT = "0".repeat(40);
-
-/**
- * Throws when the token can't do for a repository what the standby is to do with it, saying what is missing. `starts`: it is to
- * start workflows, for jobs on GitHub's machines.
- */
-async function checkToken(api: GitHubApi, view: RouterView, starts: boolean): Promise<void> {
-  const refused = await api.ready();
-  if (refused !== undefined) throw new Error("GitHub refuses that token: it is mistyped, revoked or expired");
-  const wrong: string[] = [];
-  for (const { repo } of view.hears) {
-    const host = hostOf(repo, api) as CodeHost;
-    const its = githubRepo(repo) as string;
-    const lacks = (what: string) => wrong.push(`${its}: ${what}`);
-    if ((await host.mayPush()) !== true) {
-      lacks("the token doesn't have it, or its user may not push to it");
-      continue;
-    }
-    if ((await api.request("GET", `repos/${its}/branches?per_page=1`)).status !== 200)
-      lacks("the token may not read its code (Contents: read)");
-    const status = { context: "towerline/standby", state: "success", description: "" } as const;
-    const posted = await host.postStatus(NO_COMMIT, status);
-    if (typeof posted === "object")
-      lacks(`the token may not post its statuses (Commit statuses: read and write): ${posted.failed}`);
-    // One that isn't there: who may start it is told so, and nothing starts.
-    const none = `repos/${its}/actions/workflows/towerline-has-no-such.yml/dispatches`;
-    if (starts && (await api.request("POST", none, { ref: "main" })).status === 403)
-      lacks("the token may not start its workflows (Actions: read and write)");
-  }
-  if (wrong.length > 0)
-    throw new Error(`the GitHub token isn't enough for all the standby hears\n  ${wrong.join("\n  ")}`);
+/** What a standby with this token hears of what the last one hears or would. Throws when it is good for none of it. */
+async function heardWith(token: string, view: Heard, starts: boolean, fetcher?: typeof fetch): Promise<Heard> {
+  const { lacks } = await tryToken(
+    httpApi(token, fetcher),
+    view.hears.map(({ repo }) => repo),
+    starts,
+  );
+  const whys = Object.values(lacks);
+  if (whys.includes(REFUSED)) throw new Error(`that GitHub token can't be used. ${REFUSED}`);
+  const isEnough = ({ repo }: { repo: string }) => lacks[repo] === undefined;
+  const hears = view.hears.filter(isEnough);
+  const left = view.hears.filter((one) => !isEnough(one));
+  if (hears.length === 0)
+    throw new Error(
+      `the GitHub token isn't enough for what the standby would hear\n${left.map(({ repo }) => `  ${slugOf(repo)}: ${lacks[repo]}`).join("\n")}`,
+    );
+  const short = left.map(({ project, repo }) => ({
+    project,
+    why: `the GitHub token isn't enough: ${lacks[repo]}`,
+    repo,
+  }));
+  return { hears, missing: [...view.missing, ...short] };
 }
 
 interface Plan {
   account: string;
   worker: string;
   isNew: boolean;
-  view: RouterView;
+  view: Heard;
   names: readonly string[];
 }
 
@@ -412,7 +455,9 @@ function plan({ account, worker, isNew, view, names }: Plan): string {
     `${isNew ? "To be made" : "To be sent anew"} in your Cloudflare account ${printable(account)}:`,
     `  the Worker \`${worker}\`, with one container, which is there while this machine is away`,
     `  as its secrets: ${names.join(", ")}`,
-    `It hears the pushes of ${slugs(view).join(", ")}`,
+    view.hears.length === 0
+      ? "It hears no push with the GitHub token that it has, as that was tried last"
+      : `It hears the pushes of ${view.hears.map(({ repo }) => slugOf(repo)).join(", ")}`,
     ...view.missing.map(({ project, why }) => `  not those of ${printable(project)}: ${why}`),
     "It needs Cloudflare's Workers Paid plan ($5 a month). Away 12 hours a day, it costs about $4 a month more, by their price list",
   ].join("\n");

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import githubToken from "../githubtoken.ts" with { type: "file" };
 import starter from "../starter.ts" with { type: "file" };
 import starterApi from "../starterapi.ts" with { type: "file" };
 import host from "./host.ts" with { type: "file" };
@@ -15,6 +16,7 @@ import worker from "./worker.ts" with { type: "file" };
 const SOURCES = {
   "src/cloudflare/worker.ts": worker,
   "src/cloudflare/host.ts": host,
+  "src/githubtoken.ts": githubToken,
   "src/starter.ts": starter,
   "src/starterapi.ts": starterApi,
 } as unknown as Readonly<Record<string, string>>;
@@ -22,7 +24,11 @@ const SOURCES = {
 const CLASS = "StandbyStarter";
 
 /** All that wrangler needs to deploy it as `worker`, by path, with these variables beside its secrets (`Env`). */
-export function filesOf(worker: string, account: string, vars: Pick<Env, "SENT" | "PACKAGES">): Record<string, string> {
+export function filesOf(
+  worker: string,
+  account: string,
+  vars: Pick<Env, "SENT" | "PACKAGES" | "STARTS">,
+): Record<string, string> {
   const config = {
     ...{ name: worker, account_id: account, main: "src/cloudflare/worker.ts", compatibility_date: "2026-12-20" },
     // At its own address on workers.dev, and at no other.

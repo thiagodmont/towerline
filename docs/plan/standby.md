@@ -97,9 +97,15 @@ own in it. The router is the one who asks, always:
 - **The answer is dealt with beside the beats**: a copy that takes a minute to come mustn't make the router seem away.
 - A starter that knows the key and has a parcel no more says so (410), and the router asks for it no longer.
 - **What a container starts from is made while the router is there** (`Host.prepare`): one that is needed can't wait for it. At
-  once for another version of Towerline and for a starter that was sent again (`Host.sent`), then once a day, as a host may lose it. One that fails is tried again after a minute,
-  then ever less often, once an hour at least. The answer to a beat says for which version it was made last and, when it
-  wasn't, why (`prepared`): without that no one would know before the computer is away.
+  once for another version of Towerline and for a starter that was sent again (`Host.sent`), then once a day, as a host may lose
+  it. One that fails is tried again after a minute, then ever less often, once an hour at least. The answer to a beat says for
+  which version it was made last and, when it wasn't, why (`prepared`): without that no one would know before the computer is
+  away.
+- **The keys are tried with it** (`Host.tries`, TOW-112), for the same reason: a token ends, is revoked, or doesn't have a
+  repository that is watched since. Each hour while it isn't enough or GitHub didn't say, and at once when the router's
+  repositories are others. The answer says for which it isn't enough, why, and when it ends (the router's `missing`). A standby
+  isn't told of those: they are tried again right before it starts. None starts when that leaves none, until an hourly try says
+  otherwise, the router there or not.
 
 ### What it runs
 

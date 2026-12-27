@@ -1,5 +1,4 @@
-import { githubRepo } from "./codehost.ts";
-import type { Answer, GitHubApi } from "./githubapi.ts";
+import { type Answer, type GitHubApi, githubRepo } from "./githubtoken.ts";
 import {
   type Job,
   type JobRequest,

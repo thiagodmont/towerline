@@ -7,7 +7,8 @@ import { REPO, World } from "./fixtures/world.ts";
 const MINUTE = 60_000;
 
 /** What a starter says of what a container starts from, once that is there. */
-const PREPARED = { prepared: { version: "1.0.0", sent: "s1" } };
+const KEYS = { keys: { lacks: {} } };
+const PREPARED = { prepared: { version: "1.0.0", sent: "s1", ...KEYS } };
 
 /** A world whose router has been there for a while, having seen one push. */
 async function world(seed?: number): Promise<World> {
@@ -201,7 +202,10 @@ describe("what a container starts from", () => {
     expect(prepared).toHaveLength(2);
     its.router.version = "1.1.0";
     await its.time.pass(3 * MINUTE);
-    expect([prepared.slice(2), its.router.last?.prepared]).toEqual([["1.1.0"], { version: "1.1.0", sent: "s1" }]);
+    expect([prepared.slice(2), its.router.last?.prepared]).toEqual([
+      ["1.1.0"],
+      { version: "1.1.0", sent: "s1", ...KEYS },
+    ]);
     // Never beside a container, however long that one stands.
     its.router.sleeps();
     await its.time.pass(3 * 24 * 60 * MINUTE);
@@ -261,15 +265,155 @@ describe("what a container starts from", () => {
       await its.time.pass(5 * MINUTE);
     };
     await again("s2");
-    expect([tries, its.router.last?.prepared]).toEqual([1, { version: "1.0.0", sent: "s2" }]);
+    expect([tries, its.router.last?.prepared]).toEqual([1, { version: "1.0.0", sent: "s2", ...KEYS }]);
     its.failing.prepare = 1;
     await again("s3");
     await its.time.pass(10 * 60 * MINUTE);
     const why = "prepare failed";
-    expect(its.router.last?.prepared).toEqual({ version: "1.0.0", sent: "s3", why });
+    expect(its.router.last?.prepared).toEqual({ version: "1.0.0", sent: "s3", why, ...KEYS });
     // Nor does it wait as long as after the last failure of the one before.
     await again("s4");
-    expect([tries > 1, its.router.last?.prepared]).toEqual([true, { version: "1.0.0", sent: "s4", why }]);
+    expect([tries > 1, its.router.last?.prepared]).toEqual([true, { version: "1.0.0", sent: "s4", why, ...KEYS }]);
+  });
+
+  it("is seen to with the keys that a standby has: once a day, and each hour while they aren't enough", async () => {
+    const its = await world();
+    const { host, router } = its;
+    const keys = () => router.last?.prepared?.keys;
+    const hours = (n: number) => its.time.pass(n * 60 * MINUTE);
+    expect([host.tried, keys()]).toEqual([[[REPO]], { lacks: {} }]);
+    const expired = { lacks: { [REPO]: "it is expired" }, ends: 5 };
+    host.keys = expired;
+    await hours(20);
+    expect(host.tried).toHaveLength(1);
+    await hours(5);
+    expect(router.last?.prepared).toEqual({ version: "1.0.0", sent: "s1", keys: expired });
+    const { length } = host.tried;
+    host.keys = { lacks: {}, ends: 9 };
+    await hours(1.1);
+    expect([host.tried.length, keys()]).toEqual([length + 1, { lacks: {}, ends: 9 }]);
+    await hours(20);
+    expect(host.tried).toHaveLength(length + 1);
+    // What was known stays so while it can't be asked, which is tried each hour.
+    its.failing.tries = 1;
+    await hours(4.5);
+    expect([host.tried.length, keys()]).toEqual([length + 2, { lacks: {}, ends: 9 }]);
+    await hours(5.5);
+    expect([host.tried.length, keys()]).toEqual([length + 7, { lacks: {}, ends: 9 }]);
+    // Not with another sending, which may have other keys: until that is known it is asked each hour.
+    host.sent = "s2";
+    its.putAway();
+    await hours(5.5);
+    expect(router.last?.prepared).toEqual({ version: "1.0.0", sent: "s2" });
+    expect(host.tried).toHaveLength(length + 13);
+  });
+
+  it("is no standby's for what its keys aren't enough for, as they were tried last", async () => {
+    const its = await world();
+    const { host, router } = its;
+    const API = "https://github.com/acme/api.git";
+    const told: string[][] = [];
+    const { run } = host;
+    host.run = (args, input, ms) => {
+      if (args[1] === "load")
+        told.push(JSON.parse(input).standsFor.repositories.map((one: { repo: string }) => one.repo));
+      return run.call(host, args, input, ms);
+    };
+    const away = async () => {
+      router.sleeps();
+      const commit = its.push();
+      await its.time.pass(60 * MINUTE);
+      router.wakes();
+      await its.time.pass(5 * MINUTE);
+      return its.outside.started.get(commit);
+    };
+    host.keys = { lacks: { [API]: "it doesn't have it" } };
+    router.also.push(API);
+    await its.time.pass(3 * MINUTE);
+    expect([await away(), told]).toEqual([["standby"], [[REPO]]]);
+    // With none left there would be nothing to do there: its pushes wait for the router.
+    host.keys = { lacks: { [REPO]: "it is expired", [API]: "it is expired" } };
+    await its.time.pass(61 * MINUTE);
+    const { started } = host;
+    expect([await away(), host.started, router.last?.standby]).toEqual([["router"], started, undefined]);
+    // What they lack may be given while the router is away: that is asked at once, then each hour, and one is there after it.
+    router.sleeps();
+    const commit = its.push();
+    const { length } = host.tried;
+    await its.time.pass(5.5 * 60 * MINUTE);
+    expect([host.tried.length - length, its.outside.started.get(commit)]).toEqual([6, undefined]);
+    host.keys = { lacks: { [API]: "it doesn't have it" } };
+    await its.time.pass(61 * MINUTE);
+    expect([its.outside.started.get(commit), told.at(-1)]).toEqual([["standby"], [REPO]]);
+    router.wakes();
+    await its.time.pass(20 * MINUTE);
+    // Nor is one told of less than it could be: they are tried again right before, which takes a moment.
+    router.sleeps();
+    host.keys = { lacks: {} };
+    await its.time.pass(SILENT_MS + 20_000);
+    expect(told.at(-1)).toEqual([REPO, API]);
+    router.wakes();
+    host.keys = { lacks: { [API]: "it doesn't have it" } };
+    await its.time.pass(25 * 60 * MINUTE);
+    expect(router.last?.prepared?.keys).toEqual(host.keys);
+    // Nor is one started when they turn out to be enough for nothing then.
+    router.sleeps();
+    host.keys = { lacks: { [REPO]: "it is expired", [API]: "it is expired" } };
+    const before = host.started;
+    await its.time.pass(30 * MINUTE);
+    expect(host.started).toBe(before);
+    router.wakes();
+    await its.time.pass(20 * MINUTE);
+    told.length = 0;
+    host.keys = { lacks: { [REPO]: "it is expired", [API]: "it is expired" } };
+    await its.time.pass(25 * 60 * MINUTE);
+    // Of another sending nothing is known yet: it may have other keys.
+    host.sent = "s2";
+    its.putAway();
+    expect([await away(), told]).toEqual([["standby"], [[REPO, API]]]);
+  });
+
+  it("is tried again in an hour when its keys couldn't be, with what was known of them until then", async () => {
+    const its = await world();
+    const { host, router } = its;
+    const API = "https://github.com/acme/api.git";
+    const lacks = { [REPO]: "it is expired" };
+    host.keys = { lacks };
+    await its.time.pass(25 * 60 * MINUTE);
+    its.failing.tries = 1;
+    router.also.push(API);
+    await its.time.pass(3 * MINUTE);
+    expect([host.tried.at(-1), router.last?.prepared?.keys]).toEqual([[REPO, API], { lacks }]);
+    its.failing.tries = 0;
+    host.keys = { lacks: { [API]: "it doesn't have it" } };
+    await its.time.pass(62 * MINUTE);
+    expect(router.last?.prepared?.keys).toEqual(host.keys);
+    // Good for all as they were tried last, and then others are watched: it isn't good for those too.
+    host.keys = { lacks: {} };
+    await its.time.pass(62 * MINUTE);
+    its.failing.tries = 1;
+    router.also.push("https://github.com/acme/docs.git");
+    await its.time.pass(3 * MINUTE);
+    const { length } = host.tried;
+    await its.time.pass(3 * 61 * MINUTE);
+    expect(host.tried).toHaveLength(length + 3);
+  });
+
+  it("is seen to at once when the router has other repositories", async () => {
+    const its = await world();
+    const { tried } = its.host;
+    its.router.also.push("https://github.com/acme/api.git");
+    await its.time.pass(3 * MINUTE);
+    expect(tried).toEqual([[REPO], [REPO, "https://github.com/acme/api.git"]]);
+    // Those that it has as this is asked, not those that it had: this takes a minute.
+    its.router.also.push("https://github.com/acme/docs.git");
+    await its.time.pass(BEAT_MS + 1000);
+    its.router.also.pop();
+    await its.time.pass(5 * MINUTE);
+    expect(tried.at(-1)).toEqual([REPO, "https://github.com/acme/api.git"]);
+    const { length } = tried;
+    await its.time.pass(60 * MINUTE);
+    expect(tried).toHaveLength(length);
   });
 
   it("isn't made for a router that wants no standby", async () => {

@@ -68,10 +68,10 @@ describe("towerline router", () => {
     told.answers = [{ prepared: { version: "9.9.9", sent: "4be01c77d2f9" } }];
     starts();
     // It asks for itself what the agent, which has just started, hasn't heard yet.
-    expect((await router()).out).toContain("\nstandby: ready, with Towerline 9.9.9\n");
+    expect((await router()).out).toContain("\nstandby: ready, with Towerline 9.9.9, but it hears no push\n");
     await until("the pushes to be its", async () => (await router()).out.startsWith("pushes: this machine's\n"));
     expect((await router("status")).out).toBe(
-      `pushes: this machine's\nstandby: ready, with Towerline 9.9.9\nstarter: ${told.address}, which answered 0 s ago\n`,
+      `pushes: this machine's\nstandby: ready, with Towerline 9.9.9, but it hears no push\nstarter: ${told.address}, which answered 0 s ago\n`,
     );
   });
 
@@ -89,7 +89,9 @@ describe("towerline router", () => {
   it("is as docs/samples shows it in JSON: scripts read it", async () => {
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "router.json"), "utf8"));
     setUp();
-    told.answers = [{ prepared: { version: "0.32.0", sent: "4be01c77d2f9" } }];
+    told.answers = [
+      { prepared: { version: "0.32.0", sent: "4be01c77d2f9", keys: { lacks: {}, ends: 1829930000000 } } },
+    ];
     // A project that ran something here, and whose settings watch no branch.
     const root = join(dir, "docs");
     mkdirSync(join(root, ".towerline"), { recursive: true });
@@ -183,12 +185,13 @@ describe("towerline router", () => {
 
 describe("what it says of a standby", () => {
   const NOW = 1_000_000_000;
+  const HEARS = [{ project: "web", repo: "https://github.com/acme/web.git" }];
   const standby = (change: Partial<StandbyView> = {}): StandbyView => ({
     ...{ address: "https://its.example", paused: false, heard: NOW - 20_000, wrong: null, stands: null, owes: false },
-    ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, ...change },
+    ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, tokenEnds: null, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
-    routerText({ schema: 1, takes: true, hears: [], missing: [], ...more, standby: standby(change) }, NOW);
+    routerText({ schema: 1, takes: true, hears: HEARS, missing: [], ...more, standby: standby(change) }, NOW);
 
   it("is whose the pushes are", () => {
     const pushes = (takes: boolean, wrong: string | null, stands: StandbyView["stands"] = null) =>
@@ -223,14 +226,27 @@ describe("what it says of a standby", () => {
   });
 
   it("is where its starter is, and which projects it doesn't hear", () => {
-    const missing = [{ project: "we\nb", why: "its settings can't be read now" }];
+    const missing = [{ project: "we\nb", why: "its settings can't be read now\u001b" }];
     const hears = ["web", "a\npi"].map((project) => ({ project, repo: "" }));
     expect(text({}, { hears, missing }).split("\n").slice(2)).toEqual([
       "starter: https://its.example, which answered 20 s ago",
       "hears: the pushes of web, a?pi",
-      "doesn't hear: those of we?b: its settings can't be read now",
+      "doesn't hear: those of we?b: its settings can't be read now?",
       "",
     ]);
+    const day = 24 * 3600_000;
+    const next = ": make another, and `towerline router add cloudflare` takes it";
+    for (const [left, said] of [
+      [90 * day, "ends in 90 d"],
+      [14 * day, "ends in 14 d"],
+      [6 * day, `ends in 6 d${next}`],
+      [0, `has ended${next}`],
+    ] as const)
+      expect(
+        text({ tokenEnds: NOW + left })
+          .split("\n")
+          .at(-2),
+      ).toBe(`its GitHub token ${said}`);
     expect(text({ heard: null })).toContain("starter: https://its.example\n");
     expect(text({ address: null, wrong: "it isn't JSON" })).not.toContain("starter: ");
   });

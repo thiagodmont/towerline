@@ -21,6 +21,7 @@ A Worker and one Durable Object, which has the container, a database and an alar
 the starter's (`src/starter.ts`): `src/cloudflare/host.ts` is its `Host`, and says only how this one starts, stops, runs and
 keeps.
 
+- **It tries the GitHub token itself** (`tryToken`, `src/githubtoken.ts`), as `add` does, with GitHub's API: › Setting it up.
 - **It is Towerline's own source, as it is.** It imports nothing of Bun's, Node's or Cloudflare's: of the last it declares what
   it uses, so a test stands in for it. One checks that all of it makes one file that needs nothing else.
 - **The Worker wakes the object for its router alone.** It looks at the key itself: whoever else finds the address gets the same
@@ -89,9 +90,15 @@ towerline router remove cloudflare
   of the Worker's, as is the hash of the router's key (`KEY_HASH`). They are taken from this machine's variables, or typed and not
   shown, and go to wrangler in a file that only its user can read, for as long as that takes. No argument and no variable has one.
 - **GitHub's is a token of its own** (`CI_GITHUB_KEY`, or typed), never the user's `GH_TOKEN`, which may do far more. `add` tries it
-  with each repository: that it may push there, read the code, and post a status (for a commit that no repository has, so that
-  none is made). With `github` on, that it may start a workflow too: one that isn't there, so nothing starts, and only a 403
-  says that it may not.
+  with each repository: that its user may push there, that it reads the code, and posts a status (for a commit that no
+  repository has, so that none is made). With `github` on, that it may start a workflow too (`STARTS`): one that isn't there, so
+  nothing starts. Tried with GitHub on 2026-12-27: `permissions.push` is what the token's user may do, also for a public
+  repository that the token doesn't have; the status is refused with a 403 there, and with a 422 where the token may post
+  one. It says when the token ends with every answer (`github-authentication-token-expiration`).
+- **It goes on with the repositories that the token is enough for**, and says which it leaves out: a fine-grained token is for one
+  owner's, and with several owners there would be no standby at all. The starter tells the standby of no others
+  (docs/plan/standby.md › What the two say). When a new one is good for none, `add` makes nothing.
+  One that is kept can't be tried from here: what it lacks is said, and tried anew there as it is sent.
 - **`cloudflare.json` says what there is** (the account, the Worker, the version, and what Cloudflare calls its containers), from
   before any of it is made until all of it is gone. So `add` or `remove` goes on from wherever one before it was cut short. The
   version is this one's only once the Worker was sent.

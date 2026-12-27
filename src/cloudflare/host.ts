@@ -1,8 +1,9 @@
+import { httpApi, type Tried, tryToken } from "../githubtoken.ts";
 import type { Host } from "../starter.ts";
 
 /*
  * Cloudflare as a standby's host (docs/plan/cloudflare.md › What runs there): one Durable Object, which has one
- * container, a database and an alarm. It runs there, with neither Bun nor Node: only types are imported, and what of
+ * container, a database and an alarm. It runs there, with neither Bun nor Node: nothing of theirs is imported, and what of
  * Cloudflare's is used is said here, as its documentation says it, so that tests can stand in for it.
  */
 
@@ -52,8 +53,9 @@ export const KEYS = ["GH_TOKEN", "CI_INSTABOX_KEY", "CI_BOAT_KEY", "CI_CELESTO_K
 /**
  * What the Worker is given: the hash of its router's key (`hashOf`), which sending of it this is (`Host.sent`), and the keys that
  * its user gave. `PACKAGES`: what npm is to install in place of the released Towerline, for one that isn't released yet.
+ * `STARTS`: said when its GitHub token is to start workflows, for jobs on GitHub's machines.
  */
-export type Env = { KEY_HASH: string; SENT: string; PACKAGES?: string } & Partial<
+export type Env = { KEY_HASH: string; SENT: string; PACKAGES?: string; STARTS?: string } & Partial<
   Record<(typeof KEYS)[number], string>
 >;
 
@@ -226,6 +228,11 @@ export class CloudflareHost implements Host {
     } finally {
       await this.stop();
     }
+  }
+
+  /** GitHub's token alone: a provider's key is tried by the first job that needs it. */
+  tries(repositories: readonly string[]): Promise<Tried> {
+    return tryToken(httpApi(this.#env.GH_TOKEN ?? ""), repositories, this.#env.STARTS !== undefined);
   }
 
   async start(version: string): Promise<void> {

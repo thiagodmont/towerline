@@ -1,25 +1,5 @@
 import { type Exec, execWith } from "./exec.ts";
-
-/** An answer of GitHub's REST API: its HTTP status and its body. */
-export interface Answer {
-  status: number;
-  body: string;
-}
-
-/**
- * GitHub's REST API, as the GitHub target and the code host ask it: over HTTPS with the token of the environment, when it
- * has one (a router or a standby may have no `gh`), else through `gh`, with its user's login. Never with a token from a
- * repository.
- */
-export interface GitHubApi {
-  /** Asks it. A body's values are strings, booleans or one level of strings (`inputs`). Throws when it can't ask. */
-  request(method: "GET" | "POST", path: string, body?: Record<string, unknown>): Promise<Answer>;
-  /** Why it can't ask now (no `gh`, not logged in, a token refused), or nothing when it can. */
-  ready(): Promise<string | undefined>;
-}
-
-/** How long one request to GitHub may take. */
-const REQUEST_MS = 60_000;
+import { type Answer, type GitHubApi, httpApi, REQUEST_MS } from "./githubtoken.ts";
 
 /** The API through `gh api`, its answer read whole (`--include`: the status line first, whatever the status). */
 export function ghApi(exec: Exec = execWith(undefined, REQUEST_MS)): GitHubApi {
@@ -70,32 +50,6 @@ export function parseAnswer(out: string): Answer | undefined {
   if (status === null) return undefined;
   const blank = /\r?\n\r?\n/.exec(out);
   return { status: Number(status[1]), body: blank === null ? "" : out.slice(blank.index + blank[0].length) };
-}
-
-/** The API over HTTPS with a token, given as a bearer: what a machine with no `gh` uses. */
-export function httpApi(token: string, fetcher: typeof fetch = fetch, ms = REQUEST_MS): GitHubApi {
-  const ask = async (method: "GET" | "POST", path: string, body?: Record<string, unknown>) => {
-    const res = await fetcher(`https://api.github.com/${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "towerline",
-        ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
-      signal: AbortSignal.timeout(ms),
-    });
-    return { status: res.status, body: await res.text() };
-  };
-  return {
-    request: ask,
-    async ready() {
-      const { status } = await ask("GET", "rate_limit");
-      return status === 200 ? undefined : `GitHub refused the token in \`GH_TOKEN\` (${status})`;
-    },
-  };
 }
 
 /** The API for this environment: over HTTPS when it has a token (`GH_TOKEN`, `GITHUB_TOKEN`), else through `gh`. */

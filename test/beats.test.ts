@@ -112,15 +112,18 @@ describe("what a standby would need", () => {
     const left: string[] = [];
     const watched = listed(
       [
-        { project: "here", root: "/here", repo: undefined, watch: {} },
-        { project: "web", root: "/web", repo: REPO, watch: {} },
+        { project: "here", root: "/here", repo: undefined, watch: { main: "all" } },
+        { project: "far", root: "/far", repo: "https://git.example/a/b.git", watch: { main: "all" } },
+        { project: "not", root: "/not", repo: "https://github.com/acme/not.git", watch: { main: false } },
+        { project: "old", root: "/old", repo: "http://github.com/acme/old.git", watch: { main: "all" } },
+        { project: "web", root: "/web", repo: REPO, watch: { main: "all" } },
       ],
-      { before: [{ project: "shut", root: "/shut", repo: OTHER, watch: {} }], never: ["slow"] },
+      { before: [{ project: "shut", root: "/shut", repo: OTHER, watch: { "*": "all" } }], never: ["slow"] },
     );
     const its = standsForOf(about({ watched, left: (what) => void left.push(what) }));
     expect([its.repositories.map(({ project }) => project), left]).toEqual([
       ["web", "shut"],
-      ["`slow`: its settings can't be read now", expect.stringContaining("`here`")],
+      ["`slow`: its settings can't be read now", expect.stringContaining("`old`")],
     ]);
     expect(standsForOf(about({ watched })).repositories).toHaveLength(2);
     expect(() => standsForOf(about({ machines: [machine({ slots: null })] }))).toThrow("`slots`");
@@ -158,6 +161,22 @@ describe("the projects whose pushes a standby hears", () => {
           { project: "own", why: host },
         ],
         { project: "bare", why: "its `origin` isn't an https or ssh address" },
+      ],
+    });
+  });
+});
+
+describe("the repositories that a standby's GitHub token isn't enough for", () => {
+  it("are not heard, and say why, with their address", () => {
+    const watch = { main: "all" };
+    const its = (project: string, repo: string): Watched => ({ project, root: "/", repo, watch });
+    const listed = { now: [its("web", REPO), its("api", OTHER)], before: [], never: [], none: ["docs"] };
+    const none = "its `towerline.yml` watches no branch (`watch:`)";
+    expect(heardOf(listed, { [OTHER]: "it is expired", toString: "no" })).toEqual({
+      hears: [{ project: "web", repo: REPO }],
+      missing: [
+        { project: "docs", why: none },
+        { project: "api", why: "the standby's GitHub token isn't enough: it is expired", repo: OTHER },
       ],
     });
   });
@@ -257,7 +276,16 @@ describe("a router's beats", () => {
     at();
     const its = starts();
     const { address } = told;
-    const quiet = { address, paused: false, heard: null, wrong: null, stands: null, owes: false, prepared: null };
+    const quiet = {
+      address,
+      paused: false,
+      heard: null,
+      wrong: null,
+      stands: null,
+      owes: false,
+      prepared: null,
+      tokenEnds: null,
+    };
     expect(its.view()).toEqual(quiet);
     const before = Date.now();
     // Each is asked at once, and is over once it was answered.
@@ -277,6 +305,18 @@ describe("a router's beats", () => {
     const broken = await view({ standby: { since: 5, why }, prepared: { version: "1.2.3", sent: "s1", why } });
     const ready = { version: "1.2.3", sent: "s1" };
     expect(broken).toEqual({ ...heard, stands: { since: 5, why }, owes: true, prepared: { ...ready, why } });
+    const keys = { lacks: { [REPO]: "it is expired" }, ends: 9 };
+    expect(its.lacks).toEqual({});
+    expect(await view({ prepared: { ...ready, keys } })).toEqual({
+      ...{ ...heard, prepared: { ...ready, why: null }, tokenEnds: 9 },
+    });
+    expect(its.lacks).toEqual(keys.lacks);
+    const short = "its standby's GitHub token isn't enough for 1 of the repositories: `towerline router` says why";
+    await view({ prepared: { ...ready, keys } });
+    expect(said.filter((line) => line === short)).toHaveLength(1);
+    await view({ prepared: { ...ready, keys: { lacks: {} } } });
+    await view({ prepared: { ...ready, keys } });
+    expect(said.filter((line) => line === short)).toHaveLength(2);
     // It has gone, and what it did isn't taken in yet; then it is.
     told.parcels = { w1: "{}" };
     const parcel = { id: "w1", logs: [] };
@@ -373,6 +413,10 @@ describe("a router's beats", () => {
       [{ standby: {} }, "isn't a starter"],
       [{ prepared: { sent: "s1" } }, "isn't a starter"],
       [{ prepared: { version: "1.2.3" } }, "isn't a starter"],
+      ...[{}, { lacks: { a: 1 } }, { lacks: {}, ends: "soon" }, { lacks: [] }, null].map((keys) => [
+        { prepared: { version: "1.2.3", sent: "s1", keys } },
+        "isn't a starter",
+      ]),
     ] as unknown as [Partial<Answer>, string][]) {
       told.answers = [answer];
       const its = starts();

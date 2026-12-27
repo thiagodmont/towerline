@@ -91,7 +91,7 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
     const left = "one was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
     return `pushes: this machine's\nstandby: ${made === undefined ? "none is set up" : left}\n`;
   }
-  const { address, heard, wrong, stands } = standby;
+  const { address, heard, wrong, stands, tokenEnds } = standby;
   const lines = [
     `pushes: ${
       takes
@@ -102,14 +102,15 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
             ? "its standby's, and this machine's again in a minute"
             : "this machine's in a moment"
     }`,
-    `standby: ${standbyText(standby, now)}`,
+    `standby: ${standbyText(standby, now, hears.length === 0)}`,
     ...(address === null
       ? []
       : [`starter: ${address}${heard === null ? "" : `, which answered ${ago(now - heard)} ago`}`]),
     ...(hears.length === 0
       ? []
       : [`hears: the pushes of ${hears.map(({ project }) => printable(project)).join(", ")}`]),
-    ...missing.map(({ project, why }) => `doesn't hear: those of ${printable(project)}: ${why}`),
+    ...missing.map(({ project, why }) => `doesn't hear: those of ${printable(project)}: ${printable(why)}`),
+    ...(tokenEnds === null ? [] : [tokenText(tokenEnds - now)]),
   ];
   if (made !== undefined && made.version !== VERSION)
     lines.push(
@@ -118,7 +119,16 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
   return `${lines.join("\n")}\n`;
 }
 
-function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now: number): string {
+/** How long before its GitHub token ends it is said what to do. */
+const SOON_MS = 14 * 24 * 3600_000;
+
+function tokenText(left: number): string {
+  const when = left <= 0 ? "has ended" : `ends in ${ago(left)}`;
+  const next = left < SOON_MS ? ": make another, and `towerline router add cloudflare` takes it" : "";
+  return `its GitHub token ${when}${next}`;
+}
+
+function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now: number, isDeaf: boolean): string {
   if (wrong !== null) return `not known: its starter doesn't answer (${printable(wrong)})`;
   if (stands !== null) {
     const there = `there for ${ago(now - stands.since)}`;
@@ -128,5 +138,5 @@ function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now
   if (paused) return `paused: it takes over no more, until \`towerline router resume\`${gives}`;
   if (prepared === null) return `not ready yet: it is being prepared${gives}`;
   if (prepared.why !== null) return `it can't start: ${printable(prepared.why)}${gives}`;
-  return `ready, with Towerline ${printable(prepared.version)}${gives}`;
+  return `ready, with Towerline ${printable(prepared.version)}${isDeaf ? ", but it hears no push" : ""}${gives}`;
 }
