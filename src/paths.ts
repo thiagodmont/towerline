@@ -82,6 +82,8 @@ export interface Paths {
   router: string;
   /** On a router: its home network, as it knows it again (`home.ts`). */
   home: string;
+  /** What makes its agent a standby: the router it stands in for (`src/standby.ts`). */
+  standby: string;
 }
 
 export function paths(dir: string): Paths {
@@ -116,6 +118,7 @@ export function paths(dir: string): Paths {
     pushed: join(dir, "pushed"),
     router: join(dir, "router.json"),
     home: join(dir, "home.json"),
+    standby: join(dir, "standby.json"),
   };
 }
 

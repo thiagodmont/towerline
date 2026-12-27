@@ -26,6 +26,7 @@ import { placeOf, Refusals, type RefusalTimes, type Starting } from "./refusals.
 import { type KnownTarget, machineOf, noTargetHere, targetsHere } from "./routing.ts";
 import { Unsaved } from "./saving.ts";
 import { ableAmong, type LockWait, lockWaits, schedule } from "./scheduler.ts";
+import type { Machine } from "./standby.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
 /** A request the queue won't take, and why. */
@@ -123,7 +124,8 @@ export class Queue {
    * tried again after `retryMs`, then twice as long each time it fails again, up to a minute. `logs` is the folder of
    * the jobs' logs: without it, no job keeps one; `files` is that of the files they keep. `labels` are those this machine
    * has now. `targets` are the others,
-   * besides this machine's (`local`): each runs its jobs itself, asked how they are doing every `followMs`.
+   * besides this machine's (`local`): each runs its jobs itself, asked how they are doing every `followMs`. `away` is the
+   * router's machine on a standby, whose jobs wait for it (`LocalTarget.away`).
    */
   constructor(
     store: Store,
@@ -142,8 +144,10 @@ export class Queue {
       checkMs = 5 * 60_000,
       refusals,
       saved,
+      away,
     }: {
       slots?: number;
+      away?: Machine | undefined;
       onError?: (error: unknown) => void;
       retryMs?: number;
       logs?: string;
@@ -173,6 +177,7 @@ export class Queue {
     this.#leaveMs = leaveMs;
     this.local = new LocalTarget({
       slots,
+      away,
       ...(labels === undefined ? {} : { labels }),
       onStart: (job) => {
         if (!this.#listeners.has(job.id)) throw new Error(`the run of job \`${job.id}\` is gone`);
@@ -400,7 +405,7 @@ export class Queue {
         ...(slots === undefined ? {} : { slots }),
         ...(systems === undefined ? {} : { systems: [...systems] }),
         ...(containers === true ? { containers } : {}),
-        ...(t instanceof LocalTarget ? { labels: [...t.labels] } : {}),
+        ...(t instanceof LocalTarget ? { labels: [...t.labels], ...awayAs(t.away) } : {}),
         ...(machines === undefined ? {} : { machines: [...machines] }),
         ...(unavailable === undefined ? {} : { unavailable }),
         ...(full.length === 0 ? {} : { full }),
@@ -1388,14 +1393,13 @@ export class Queue {
   /** Of these jobs, those that only machines of the user's could run, none of which is there now: their names, by its id. */
   away(jobs: readonly Job[] = this.#store.list("queued")): Map<string, string[]> {
     const on = this.#on();
-    const others = on.find((t) => t.awaits !== undefined);
-    if (others === undefined) return new Map();
     const able = ableAmong(on);
     return new Map(
       jobs.flatMap((job) => {
-        if (job.state !== "queued" || able(job).join() !== others.name) return [];
-        const names = others.awaits?.(job) ?? [];
-        return names.length === 0 ? [] : [[job.id, [...names]] as const];
+        if (job.state !== "queued") return [];
+        const could = able(job);
+        const names = could.map((name) => on.find((t) => t.name === name)?.awaits?.(job) ?? []);
+        return names.length === 0 || names.some((its) => its.length === 0) ? [] : [[job.id, names.flat()] as const];
       }),
     );
   }
@@ -1496,4 +1500,11 @@ function key(
       ? full.map(({ target, why }) => `${target}:${why}`).join(";")
       : [...ahead.map((a) => `${a.id}:${a.state}`), ...away.map((name) => `away:${name}`)].join(",");
   return lock === undefined ? behind : `${behind};${lock.name}:${lock.on ?? ""}:${lock.by.id}:${lock.by.state}`;
+}
+
+/** The router's machine that `local` stands for on a standby, as its targets say it: what a run places jobs by. */
+function awayAs(away: Machine | undefined): Pick<KnownTarget, "away"> {
+  if (away === undefined) return {};
+  const { name, system, arch, containers } = away;
+  return { away: { name, system, arch, containers } };
 }

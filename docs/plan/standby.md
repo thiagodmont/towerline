@@ -65,6 +65,10 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
   status is pending, and says that it waits for the computer. So do the jobs that need it. One whose label none of the
   machines has fails as it does on the router (docs/plan/labels.md › Where it goes).
 - **The user's other machines wait too.** They connect to the computer that is their router, and not to the standby.
+- **`local` is the router's machine there**, and `machine` the others of the router: known by what the router said of each
+  (its system, processor, slots, labels, whether it makes containers), and never there. So each job is placed as the router
+  would place it, whatever the container is, and the router finds the same targets on a job that it gets back. What makes
+  an agent a standby is `standby.json` in its folder, which says whom it stands in for.
 - GitHub is the one code host it can read, over https with a token. A repository elsewhere is said, and not watched.
 
 ### What is kept, and where
@@ -172,7 +176,8 @@ Each is a card, in one or more pull requests. The first two are good for everyon
 1. An agent that starts again follows the jobs that run on a cloud (done).
 2. It finishes a run whose process is gone (done).
 3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process. First what
-   waits until it is saved (done), then the standby itself, the rules of who holds the pushes, and the router's side.
+   waits until it is saved (done), and the jobs that wait for the user's own machines (done). Then how the standby hears
+   pushes and gives its copy, the rules of who holds the pushes, and the router's side.
 4. The starter on Cloudflare, and `towerline router`.
 5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
 6. The guide, a setup from nothing as a new user would, and the security review.

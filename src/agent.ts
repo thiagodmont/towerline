@@ -47,6 +47,7 @@ import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { CELESTO, LOCAL, MACHINE } from "./routing.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
+import { machinesAway, readStandsFor } from "./standby.ts";
 import { type KeptIn, MoveRefused, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
@@ -343,13 +344,17 @@ export function startAgent({
     const computers = new Made(p.celesto);
     const asked = computers.all().length;
     if (copy) computers.forgetAll();
+    // The router it stands in for, on a standby: that one's machines are its own then, all of them away.
+    const standsFor = readStandsFor(p.standby);
     // How busy the machine is, kept for the jobs that wait: read from here, on a timer once the start can't fail.
     const load = new MachineLoad();
     const say = (line: string) => console.error(`towerline agent: ${line}`);
     // The other machines that run its jobs: there while this one listens for them (`network`, below).
+    const theirs = standsFor === undefined ? undefined : machinesAway(standsFor, VERSION);
     const others: MachineTarget = new MachineTarget({
-      machines: () => network.machines(),
-      listening: () => network.listening(),
+      machines: () => theirs ?? network.machines(),
+      listening: () => (theirs === undefined ? network.listening() : { on: theirs.length > 0 }),
+      away: standsFor !== undefined,
       ahead: (job) => {
         const all = queue.list("queued", "running");
         const before = all.slice(
@@ -371,6 +376,7 @@ export function startAgent({
     });
     const queue: Queue = new Queue(store, {
       slots: config.slots,
+      away: standsFor?.router,
       load: (from, to) => load.mean(from, to),
       labels: () => network.labels,
       ...(logs === undefined ? {} : { logs }),
@@ -389,6 +395,7 @@ export function startAgent({
         queue.cancel(id).catch((error: unknown) => {
           console.error(`towerline agent: couldn't cancel job \`${id}\`: ${String(error)}`);
         }),
+      ...(standsFor === undefined ? {} : { away: (job: Job) => queue.away([job]).get(job.id) }),
     });
     store.onChange = (job) => {
       reporter.changed(job);

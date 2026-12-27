@@ -160,6 +160,8 @@ export interface MachineTargetOptions {
   ahead?: (job: Job) => readonly Placed[];
   commits: Commits;
   version: string;
+  /** Whether its machines are waited for, wherever they are: what each can do is what it said last (a standby's). */
+  away?: boolean;
   /** Hears that a runner has room, and that a job ended: the queue looks then, not at its next turn. */
   onRoom?: () => void;
   onEnd?: (id: string) => void;
@@ -220,7 +222,11 @@ export class MachineTarget implements Target, RunnersWork {
 
   /** Whether a machine connected now can make a container. */
   get containers(): boolean {
-    return canContain(this.#options.machines());
+    return this.#canContain(this.#options.machines());
+  }
+
+  #canContain(machines: readonly MachineView[]): boolean {
+    return machines.some((m) => (m.connected || this.#options.away === true) && m.containers === true);
   }
 
   /** The same for the jobs of one repository: of the machines that may run them alone. */
@@ -235,7 +241,7 @@ export class MachineTarget implements Target, RunnersWork {
       systems: this.#systemsOf((m) => mayRun(m.projects, repo)),
       mostSlots: mostOf(those),
       machines: haveOf(those),
-      ...(canContain(those) ? { containers: true } : {}),
+      ...(this.#canContain(those) ? { containers: true } : {}),
     };
   }
 
@@ -649,11 +655,6 @@ function mostOf(machines: readonly MachineView[]): number | undefined {
 function noneMayRun(repo: string, can = ""): string {
   const those = can === "" ? "none of them" : `none of those that ${can}`;
   return `${those} may run ${printable(shownRepository(repo))} (\`towerline machines limit\` changes that)`;
-}
-
-/** Whether one of these machines, connected now, can make a container. */
-function canContain(machines: readonly MachineView[]): boolean {
-  return machines.some((m) => m.connected && m.containers === true);
 }
 
 /**
