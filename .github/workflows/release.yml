@@ -276,16 +276,17 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          there() { npm view "$1@$VERSION" version --prefer-online > /dev/null 2>&1; }
           given=()
+          listed() { npm view "$1@$VERSION" dist.tarball --prefer-online 2> /dev/null; }
+          # Its file too: npm lists a version minutes before it gives its file, and installs `towerline` without it then.
+          there() { local file; file=$(listed "$1") && [ -n "$file" ] && curl -fsIL -o /dev/null "$file"; }
           for tgz in towerline-*-"$VERSION".tgz "towerline-$VERSION.tgz"; do
             name=$(tar -xOzf "$tgz" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
-            if there "$name"; then echo "$name@$VERSION is on npm already"; continue; fi
+            if [ -n "$(listed "$name")" ]; then echo "$name@$VERSION is on npm already"; given+=("$name"); continue; fi
             if [ "$name" = towerline ]; then
-              # npm shows a package only minutes after it took it.
               for its in "${given[@]}"; do
                 for _ in {1..90}; do if there "$its"; then break; fi; sleep "${WAIT_S:-10}"; done
-                there "$its" || { echo "::error::npm doesn't show $its@$VERSION yet: run this job again in a while"; exit 1; }
+                there "$its" || { echo "::error::npm doesn't give $its@$VERSION yet: run this job again in a while"; exit 1; }
               done
             fi
             npm publish "$tgz" --access public --provenance
