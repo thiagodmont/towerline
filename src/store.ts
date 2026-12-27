@@ -150,6 +150,10 @@ const MIGRATIONS: readonly string[] = [
   `create table kept_in (inode text not null, mark text not null);`,
   // What the user's machine that runs a job must have (JSON: a list of labels), or nothing.
   `alter table jobs add column labels text;`,
+  // What only its run knows, as a hash: with it, that takes its job back from the next agent. And what the job gave
+  // (JSON), when a target ran it itself.
+  `alter table jobs add column token text;
+   alter table jobs add column gave text;`,
 ];
 
 interface Row {
@@ -244,6 +248,11 @@ function keptLocksOn(given: Readonly<Record<string, readonly string[]>>): string
   return Object.keys(locks).length === 0 ? null : JSON.stringify(locks);
 }
 
+/** The most kept of what a job gave, in characters: the outputs of its steps, as a run keeps them. */
+const GAVE_MAX = 1_000_000;
+
+const hashed = (token: string): string => new Bun.CryptoHasher("sha256").update(token).digest("hex");
+
 /** A move a job can't make (its state changed, or the move isn't allowed). */
 export class MoveRefused extends Error {}
 
@@ -313,16 +322,16 @@ export class Store {
     }
   }
 
-  /** Queues a job and returns it. */
-  add(request: JobRequest): Job {
+  /** Queues a job and returns it. `token`: what its run alone knows of it. */
+  add(request: JobRequest, token?: string): Job {
     const id = this.#clock.id();
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, locks_on, steps, max_jobs, labels, given, pushed_by, again, command, weight, targets,
+                           locks, locks_on, steps, max_jobs, labels, given, pushed_by, again, token, command, weight, targets,
                            state, created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $locks_on, $steps, $max_jobs, $labels, $given, $pushed_by, $again, $command, $weight, $targets,
+                 $locks, $locks_on, $steps, $max_jobs, $labels, $given, $pushed_by, $again, $token, $command, $weight, $targets,
                  'queued', $now)`,
       )
       .run({
@@ -352,6 +361,7 @@ export class Store {
         given: request.given ?? null,
         pushed_by: request.pushedBy ?? null,
         again: request.again === undefined ? null : JSON.stringify(request.again),
+        token: token === undefined ? null : hashed(token),
         command: JSON.stringify(request.command),
         weight: request.weight,
         targets: JSON.stringify(request.targets),
@@ -658,6 +668,24 @@ export class Store {
     return job;
   }
 
+  /** Whether this is the token its run was given: false for a job that kept none. */
+  isToken(id: string, token: string): boolean {
+    const row = this.#db.query("select token from jobs where id = $id").get({ id }) as { token: string | null } | null;
+    return row?.token === hashed(token);
+  }
+
+  /** Keeps what a job a target ran gave, for a run that asks once it ended. One that gave too much gave nothing here. */
+  setGave(id: string, gave: unknown): void {
+    const text = JSON.stringify(gave);
+    if (text.length <= GAVE_MAX) this.#db.query("update jobs set gave = $text where id = $id").run({ id, text });
+  }
+
+  /** What a job a target ran gave, or nothing. */
+  gave(id: string): unknown {
+    const row = this.#db.query("select gave from jobs where id = $id").get({ id }) as { gave: string | null } | null;
+    return row === null || row.gave === null ? undefined : JSON.parse(row.gave);
+  }
+
   /** Keeps where a running job runs at its target's provider, once it started there. */
   setRemote(id: string, remote: Remote): Job {
     const job = this.get(id);
@@ -693,14 +721,17 @@ export class Store {
 
   /**
    * Ends the jobs no one is left to run or wait for, when the agent starts: running ones are `lost`, queued ones
-   * `canceled` (their runs were connected to the agent before it). Says which, in the order they came.
+   * `canceled` (their runs were connected to the agent before it). Says which, in the order they came. Not those that go
+   * on elsewhere (`goesOn`).
    */
-  abandon(): Job[] {
+  abandon(goesOn: (job: Job) => boolean = () => false): Job[] {
     this.#quiet = true;
     let ended: Job[];
     try {
       ended = this.#db.transaction(() =>
-        this.list("queued", "running").map((job) => this.end(job.id, job.state === "running" ? "lost" : "canceled")),
+        this.list("queued", "running")
+          .filter((job) => !goesOn(job))
+          .map((job) => this.end(job.id, job.state === "running" ? "lost" : "canceled")),
       )();
     } finally {
       this.#quiet = false;

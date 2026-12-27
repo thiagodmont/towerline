@@ -18,7 +18,7 @@ Decided with the owner on 2026-12-26:
 - **Everyone hosts their own**, in their own account. There is no shared service.
 - **Cloudflare is the one host**, behind an interface, as the providers of boxes are. Another name is refused, saying so.
 
-None of it is built yet: › The standby, in order says what comes when.
+There is no standby yet: › The standby, in order says what comes when, and what is done.
 
 ### Three parts
 
@@ -96,15 +96,13 @@ The container's disk is lost whenever it stops. Of Towerline's folder:
 
 ### A restart
 
-An agent that starts again ends every job from before: those that ran are `lost`, and stopped on their cloud, and those that
-waited are canceled. For a standby, whose host may restart it at any time, that would lose pushes. It isn't good on a
-computer either: one that crashed loses the jobs that went on well on a cloud. Two changes, for every agent:
+An agent that starts again can't see the jobs from before: it ends those that waited, and those that ran here. For a standby,
+whose host may restart it at any time, that would lose pushes. It isn't good on a computer either: one that crashed left half
+of a push's jobs never run. Two changes, for every agent:
 
-1. **It follows a cloud's job on.** Where a job runs there is in the queue (`remote`), and asking after it is all that
-   following is. The run that waited for it may be gone, so the agent itself keeps what the job gave, for the ones that need it.
-   A provider is told first that the job is followed (`Target.follow`), before it deletes what no one follows: today a box
-   whose agent restarted is deleted, and one that had ended is `lost`. GitHub's machines need nothing. A job whose place isn't
-   known is `lost`, as today: it may have run, and nothing that may have run is ever run again by itself.
+1. **It follows on the jobs that a cloud runs** (TOW-102, done: docs/plan/targets.md › Cloud targets). It keeps what they gave,
+   too, for the jobs that need them. One whose place isn't known is `lost`: it may have run, and nothing that may have run is
+   ever run again by itself.
 2. **It finishes a run whose process is gone.** On a computer, the run's process outlives the agent and says itself again
    within 15 seconds. In a container it is gone too. The queue has what it planned, what is left, and what its jobs gave
    (`runs`), which is what `towerline rerun` works from: so once nothing of the run goes on, the agent starts a run of what is
@@ -171,7 +169,7 @@ towerline router remove cloudflare
 
 Each is a card, in one or more pull requests. The first two are good for everyone, with no standby.
 
-1. An agent that starts again follows the jobs that run on a cloud.
+1. An agent that starts again follows the jobs that run on a cloud (done).
 2. It finishes a run whose process is gone.
 3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process.
 4. The starter on Cloudflare, and `towerline router`.

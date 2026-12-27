@@ -293,6 +293,9 @@ export class GitHubTarget implements Target {
     throw new Error(`GitHub answered ${answer.status}: ${message(answer)}`);
   }
 
+  /** Its run is all there is to ask after, whoever started it. */
+  follow(): void {}
+
   async status(job: Job): Promise<Status> {
     const slug = githubRepo(job.repo as string) as string;
     const id = (job.remote as Remote).id;

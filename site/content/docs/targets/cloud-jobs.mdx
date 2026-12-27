@@ -87,9 +87,11 @@ A box's log is 50 MB at most (since 0.30.0). A longer one keeps its end, which s
 `towerline cancel` stops the job and ends its machine, and so does a newer push with `--replace`. If anything goes wrong instead, no machine is left running, and paid for:
 
 - **On GitHub's machines**, the run ends, and GitHub throws the machine away.
-- **On Instabox**, the agent deletes the box when the job ends, when the agent stops, and when it starts again after a crash. If no agent asks after the job for 10 minutes, the box stops the steps and powers itself off. And each box is made with a delete time: 130 minutes later, whatever happens.
-- **On Boat**, a box is made to live 10 minutes, and the agent gives it 10 more each minute while it asks after the job. When the agent stops or crashes, Boat erases the box at most 10 minutes later.
+- **On Instabox**, the agent deletes the box when the job ends. If no agent asks after the job for 10 minutes, the box stops the steps and powers itself off. And each box is made with a delete time: 130 minutes later, whatever happens.
+- **On Boat**, a box is made to live 10 minutes, and the agent gives it 10 more each minute while it asks after the job. If no agent asks, Boat erases the box at most 10 minutes later.
 - **On Celesto**, the agent deletes the computer as it does Instabox's, from [what it wrote down](/docs/targets/celesto#cleaned-up). If no agent asks after the job for 10 minutes, the computer powers itself off, and the next agent deletes it.
+
+**A job on a cloud goes on when the agent stops or crashes** (since 0.32.0). The next agent follows it to its end, posts its status, and the jobs that need it run then. One that `towerline run` waits for in a terminal goes on as long as that terminal is there. On a box, the next agent has 10 minutes to come. Before 0.32.0, the agent stopped these jobs, and they ended `lost`.
 
 Only a box tagged with its job (`towerline-job`), or written down as made for it on Celesto, is ever deleted. One you made by hand is left as it is.
 

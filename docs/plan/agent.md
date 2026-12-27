@@ -16,7 +16,8 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
   worktree deleted later, and a program started from a folder that is gone may not run: Towerline's own binary doesn't,
   so an agent left there never heard an upgrade's version (TOW-48).
 - On start it marks the running jobs it can no longer see as `lost`, and cancels the queued ones (their runs were
-  connected to the agent before it). When it stops, it does the same for the runs still connected to it.
+  connected to the agent before it). When it stops, it does the same for the runs still connected to it. Not for the jobs
+  that a provider runs: those go on, and the next agent follows them (docs/plan/targets.md › Cloud targets).
 - **On a copy of the folder, it ends them there alone** (TOW-97). The agent it is from may run still: a trial on a copy of
   the real history posted `lost` on a commit whose jobs were running, and canceled its run on GitHub (2026-12-26). So
   what hadn't ended there is never posted from the copy, nor stopped on the target that runs it, and the log says so
@@ -33,7 +34,8 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
   container, and a copy's mark deletes no image. A checkout copied is made again: git has one `HEAD` for it and for the
   one it was copied from.
 - One agent per folder: it holds an exclusive lock on `agent.lock` while it runs, which the system frees when its
-  process ends. A second agent finds it held and leaves, without failing (so its service doesn't restart it).
+  process ends. A second agent finds it held and leaves, without failing (so its service doesn't restart it): after a
+  quarter of a second, as of two that start at the same moment each may find the other taking it.
 - **It leaves once its folder is gone** (TOW-98): nothing can reach it there any more, and it ran on for ever. It looks
   every 30 seconds whether `agent.lock` is the file it holds, and stops when it wasn't twice in a row: the folder was
   deleted or moved. What is at its path by then may be another agent's, whose socket, pid and mark it leaves there. With a
@@ -144,6 +146,8 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 |                              | (optional: `dirty`, true when its working tree has changes to tracked files)                    |
 | `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
 | `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
+| `POST /v1/jobs/{id}/take`    | `{"token": "…"}`: its run takes back a job of an agent before this one, as a stream like `POST` |
+|                              | `/v1/jobs`': only one that a target ran (409 for any other); `keepLog` as it was queued with    |
 | `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                         |
 | `GET /v1/jobs/{id}/log`      | its log's end, or from byte `?from=N`; headers `x-log-from`, `x-log-next`, `x-log-done`         |
 | `GET /v1/pushed`             | what was pushed from here to its router, or why that can't be asked; `null` if it may not push  |
@@ -164,7 +168,7 @@ command and every process it started) and reports its end, and the job ends `can
 A run that goes away instead, without reporting, leaves its job `lost`, as ever: its command may run still.
 
 The `queued` event carries a token that only the job's run gets: the end report must carry it, so no other client
-can end the job. A job is ended this way by its own run only; canceling one is another request (`towerline cancel`).
+can end the job, nor take it back from the next agent (the queue keeps its hash). A job is ended this way by its own run only; canceling one is another request (`towerline cancel`).
 
 ## Router and runner
 

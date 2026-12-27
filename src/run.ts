@@ -825,18 +825,17 @@ export async function runHere(
     io.err(`towerline run: stopped (${options.stopped.signal}): not queued\n`);
     return 128 + signo(options.stopped.signal);
   }
-  let was = false;
   const queued = (job: Job) => {
-    was = true;
     options.siblings?.add(job.id);
     background?.queued(job);
     options.onQueued?.(job);
   };
-  // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
+  // The agent may go away while the run waits (restarted, or stopped): ask the next one once. A job that a cloud has goes
+  // on there however many go away: it is asked for as long as there is a next one, as one that runs is (`followThere`).
   let held = await hold(dir, request, io, sys, queued, options.siblings);
-  if (held.kind === "lost") {
+  for (let first = true; held.kind === "lost" && (first || held.asked === true); first = false) {
     io.err(`towerline run: the agent went away (${held.why}): asking again\n`);
-    held = await hold(dir, request, io, sys, queued, options.siblings, was);
+    held = await hold(dir, request, io, sys, queued, options.siblings, held.had);
   }
   switch (held.kind) {
     case "refused":
@@ -875,7 +874,7 @@ export async function runHere(
       io.err(`towerline run: ${held.why}\n`);
       return RUN_EXIT.failed;
     case "started":
-      if (held.remote) return followThere(held, options, io, sys);
+      if (held.remote) return followThere(held, options, io, sys, dir);
       // The command run is the one given here and checked above: the agent only gives the slot.
       return runHeld(
         held,
@@ -930,6 +929,12 @@ function title(job: Pick<Job, "project" | "name">): string {
   return `${printable(job.project)} › ${printable(job.name)}`;
 }
 
+/** A job an agent queued for this run, and what this run alone knows of it: with it, the next agent gives it back. */
+interface Had {
+  id: string;
+  token: string;
+}
+
 type Held =
   /** It has its slot; with `remote`, its target runs it, and the run waits for its end. */
   | {
@@ -943,7 +948,8 @@ type Held =
   /** Its target couldn't start it: it ended (failed) before it started, and why. */
   | { kind: "unstarted"; why: string }
   | { kind: "refused"; why: string }
-  | { kind: "lost"; why: string }
+  /** The agent went away. `had`: the job it had queued, for the next one; `asked`: a cloud had it, with no machine yet. */
+  | { kind: "lost"; why: string; had?: Had; asked?: true }
   /** The agent queued it without the locks it names: one from before locks, which would run it without them. */
   | {
       kind: "unlocked";
@@ -958,14 +964,15 @@ type Held =
   | { kind: "canceled"; replacedBy?: string };
 
 /**
- * Submits the job to the agent, started when none runs. An agent that is leaving (an upgrade, `agent restart`)
+ * Asks the agent for something of a job's (`POST path`), started when none runs: to queue it, or to give it back. An agent that is leaving (an upgrade, `agent restart`)
  * refuses it (503) until it has gone: this tries again, with the next agent. One that is there but doesn't answer is
  * waited for, as a slot is, by a run that had its place in the queue (`waited`) or waits for the next agent already;
  * any other gives up on it, so a hook isn't held. Says the answer; why there is none; or nothing on `signal`.
  */
-async function submit(
+async function ask(
   dir: string,
-  request: JobRequest,
+  path: string,
+  body: unknown,
   io: Io,
   sys: System,
   signal: AbortSignal,
@@ -990,7 +997,7 @@ async function submit(
     if (signal.aborted) return undefined;
     let res: Response | undefined;
     try {
-      res = await client.request("POST", "/v1/jobs", request, signal);
+      res = await client.request("POST", path, body, signal);
     } catch (error) {
       if (signal.aborted) return undefined;
       if (++failed >= 3) return (error as Error).message;
@@ -1032,6 +1039,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Asks the next agent for a job that the one before it had for this run (`Queue.take`). */
+const takeBack = (dir: string, { id, ...its }: Had & { keepLog?: boolean }, io: Io, sys: System, signal: AbortSignal) =>
+  ask(dir, `/v1/jobs/${id}/take`, its, io, sys, signal, true);
+
 /** Queues the job and waits for its slot, saying who it waits behind. A stop signal while it waits leaves the queue. */
 async function hold(
   dir: string,
@@ -1040,8 +1051,8 @@ async function hold(
   sys: System,
   queued: (job: Job) => void,
   siblings: ReadonlySet<string> = new Set(),
-  /** Whether it had its place in the queue of an agent that went away. */
-  waited = false,
+  /** The job it had in the queue of an agent that went away: a cloud may run it by now, and it isn't queued twice. */
+  before?: Had,
 ): Promise<Held> {
   const abort = new AbortController();
   let left: StopSignal | undefined;
@@ -1049,8 +1060,24 @@ async function hold(
     left = signal;
     abort.abort();
   });
+  let had = before;
+  /** The target it waits for a machine of, whichever takes it in the end. */
+  let asked: string | undefined;
+  // Turned down there, it may run here yet, and keeps its log then.
+  const keep = request.keepLog === true ? { keepLog: true } : {};
+  const lost = (why: string): Held => ({
+    kind: "lost",
+    why,
+    ...(had === undefined ? {} : { had }),
+    ...(asked === undefined ? {} : { asked: true }),
+  });
   try {
-    const res = await submit(dir, request, io, sys, abort.signal, waited);
+    let res = had === undefined ? undefined : await takeBack(dir, { ...had, ...keep }, io, sys, abort.signal);
+    // It never started, or that agent is from before it could be asked: queued again.
+    if (left === undefined && typeof res !== "string" && res?.ok !== true) {
+      had = undefined;
+      res = await ask(dir, "/v1/jobs", request, io, sys, abort.signal, before !== undefined);
+    }
     if (res === undefined) return { kind: "left", signal: left as StopSignal };
     if (typeof res === "string") return { kind: "lost", why: res };
     if (!res.ok) {
@@ -1058,13 +1085,11 @@ async function hold(
       return res.status === 400 ? { kind: "refused", why: error } : { kind: "lost", why: error };
     }
     const stream = events(res);
-    let token = "";
+    let token = had?.token ?? "";
     let since: number | undefined;
     let told = "";
     // One that takes no slot waits for others like it only.
     const turn = request.weight === 0 ? "its turn" : "a slot";
-    /** The target it waits for a machine of, whichever takes it in the end. */
-    let asked: string | undefined;
     for (let next = await stream.next(); !next.done; next = await stream.next()) {
       const event = next.value;
       if (event.event === "queued") {
@@ -1093,6 +1118,7 @@ async function hold(
             `towerline run: the agent (Towerline ${await agentVersion(dir)}) doesn't know \`max_jobs\`: this job runs under no limit of its project's (\`towerline agent restart\` once nothing runs or waits)\n`,
           );
         }
+        had = { id: job.id, token };
         queued(event.job);
       }
       if (event.event === "waiting" && event.asked !== undefined) {
@@ -1150,10 +1176,10 @@ async function hold(
         return { kind: "unstarted", why: event.why ?? `it ended ${event.job.state} before it started` };
       }
     }
-    return { kind: "lost", why: "its stream ended" };
+    return lost("its stream ended");
   } catch (error) {
     if (left !== undefined) return { kind: "left", signal: left };
-    return { kind: "lost", why: (error as Error).message };
+    return lost((error as Error).message);
   } finally {
     off();
   }
@@ -1161,15 +1187,17 @@ async function hold(
 
 /**
  * Waits for the end of a job its target runs itself, then shows its log and keeps its result (`steps`). Its exit code
- * is the job's. A stop signal leaves: the agent stops the job there.
+ * is the job's. A stop signal leaves: the agent stops the job there. When the agent goes away, the job runs on, and the
+ * next agent is asked for it.
  */
 async function followThere(
   held: Extract<Held, { kind: "started" }>,
   options: Options,
   io: Io,
   sys: System,
+  dir: string,
 ): Promise<number> {
-  const { job } = held;
+  const { job, token } = held;
   // One of the user's machines by its name, as its status says it; a provider's, by its target.
   const its = machineOf(job);
   const on = its === null ? `\`${job.target}\`` : printable(its);
@@ -1178,13 +1206,15 @@ async function followThere(
       `towerline run: it runs on ${on}${its === null && job.remote?.url ? `: ${printable(job.remote.url)}` : ""}\n`,
     );
   let left: StopSignal | undefined;
+  let { abort, rest } = held;
   const off = sys.onSignal((signal) => {
     left = signal;
-    held.abort.abort();
+    abort.abort();
   });
   let ended: Extract<Event, { event: "ended" }> | undefined;
-  try {
-    for (let next = await held.rest.next(); !next.done; next = await held.rest.next()) {
+  /** Hears of the job until it ends (`ended`), or its stream does. */
+  const listen = async () => {
+    for (let next = await rest.next(); !next.done; next = await rest.next()) {
       const event = next.value;
       if (event.event === "cancel") {
         if (options.stopped) {
@@ -1199,14 +1229,26 @@ async function followThere(
       }
       if (event.event === "ended") {
         ended = event;
-        break;
+        return;
       }
     }
-  } catch {
-    // Left (a stop signal), or the agent went away: said below.
+  };
+  let why = "";
+  try {
+    for (;;) {
+      // Left (a stop signal), or the agent went away: said below.
+      await listen().catch(() => {});
+      if (ended !== undefined || left !== undefined) break;
+      io.err(`towerline run: the agent went away: its job on ${on} goes on, asking the next one for it\n`);
+      abort = new AbortController();
+      const res = await takeBack(dir, { id: job.id, token }, io, sys, abort.signal);
+      if (typeof res === "string") why = ` (${res})`;
+      if (typeof res !== "object" || !res.ok) break;
+      rest = events(res);
+    }
   } finally {
     off();
-    held.abort.abort();
+    abort.abort();
   }
   if (left !== undefined) {
     if (options.stopped) options.stopped.yes = true;
@@ -1214,7 +1256,7 @@ async function followThere(
     return 128 + signo(left);
   }
   if (ended === undefined) {
-    io.err(`towerline run: the agent went away: its job on ${on} is lost\n`);
+    io.err(`towerline run: the agent went away${why}: its job on ${on} is lost\n`);
     return RUN_EXIT.failed;
   }
   const done = ended.job;

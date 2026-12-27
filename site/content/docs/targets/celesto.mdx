@@ -136,9 +136,10 @@ With `CI_CELESTO_KEY` set, the agent uses that key. Without it, it reads the one
 
 Celesto names its computers itself, and keeps no word of yours with one. So the agent writes down each one it asks for, before it asks, in `celesto/` in Towerline's folder. It deletes only those.
 
-- **The job ends, is canceled, or the agent stops**: its computer is deleted.
-- **The agent stops while a computer starts**: it deletes that one too, before it goes.
-- **The agent crashes**: the next one finds the computer in that folder and deletes it, even one whose id never came back. It looks again every 5 minutes while it runs, until Celesto says that each is gone.
+- **The job ends or is canceled**: its computer is deleted.
+- **The agent stops or crashes while a job runs**: the job goes on, and [the next agent follows it](/docs/targets/cloud-jobs#how-it-is-cleaned-up) (since 0.32.0).
+- **The agent stops while a computer starts**: it deletes that one, before it goes.
+- **The agent crashes while a computer starts**: the next one finds it in that folder and deletes it, even one whose id never came back. It looks again every 5 minutes while it runs, until Celesto says that each is gone.
 - **No agent comes back**: the computer powers itself off, 10 minutes after the agent last asked about its job, or 15 minutes after it was made when the job hadn't begun. We left one like that for 5 minutes, and it took nothing more from the credit. It stays in your account, with the state `error`, until an agent runs again or you delete it.
 - **The agent crashes in the seconds a computer takes to start, and none comes back**: this one doesn't power itself off, as nothing runs on it yet. Delete it yourself, or start the agent again.
 

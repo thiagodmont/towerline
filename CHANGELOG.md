@@ -4,6 +4,8 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **A job on a cloud goes on when the agent restarts**, after a crash too. The next agent follows it to its end and posts its
+  status, and the jobs that need it run then. Before, the agent stopped it there, and it was `lost`.
 - **A job says what it needs of your machines** (Chrome, a sign-in, a database), and you say which of them have it:
   `labels: [chrome]` in `towerline.yml`, and `towerline machines label mac-mini chrome` on your router. The job runs on the first
   that has all of its labels, or on a cloud among its targets, which needs none. With no cloud, it waits for a machine that is
@@ -12,6 +14,8 @@ Each release's notes are its section here; the release workflow publishes them.
   [How to use them](https://towerline.dev/docs/reference/towerline-yml#what-a-machine-must-have). An older Towerline refuses a
   `towerline.yml` that has them: upgrade all that read it first.
 - `towerline ls` and `status` say when a job waits for a machine that is away (`away` in `--json`).
+- **Two agents that start at the same moment** no longer both leave: one of them serves. The runs that had asked for one failed,
+  saying that the agent didn't start in time.
 - **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux (with glibc, so not Alpine), on
   arm64 and x64. Each package says which commit and workflow made it.
 

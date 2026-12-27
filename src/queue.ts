@@ -258,20 +258,57 @@ export class Queue {
   }
 
   /**
-   * Ends what no one is left for, from before the agent started (`Store.abandon`). A job a target ran itself is stopped
-   * there too: no run is left to hear how it ends. Not when this queue is a `copy`: the agent it is from may follow it.
+   * Ends what no one is left for, from before the agent started (`Store.abandon`). A job that runs on a cloud goes on: it
+   * is followed from here, and its run takes it back (`take`). Not when this queue is a `copy`: the agent it is from may
+   * follow it.
    */
   recover({ ms = 60_000, copy = false }: { ms?: number; copy?: boolean } = {}): Job[] {
     this.#serves = true;
     if (copy) return this.#store.abandon();
     const { ended, stopping } = this.#abandon(ms);
+    for (const job of this.#store.list("running")) {
+      const target = this.#targets.find((t) => t.name === job.target) as Target;
+      target.follow?.(job);
+      if (job.remote?.waits === true) this.#unproven.set(job.id, this.#refusals.starts(placeIn(target, job)));
+      this.#followedOn.add(job.id);
+    }
+    if (this.#followedOn.size > 0) this.#startFollowing();
     void Promise.all(stopping).then(() => this.#tidy());
     return ended;
   }
 
   /**
-   * Ends what no one will be left for, as the agent stops (`recover`): the jobs a target runs itself are stopped there,
-   * asked again until they are, for up to `ms`. So is what it was making for one that was starting.
+   * Whether a running job goes on with the next agent: its target runs it itself, where is known, and that target can
+   * follow a job it didn't start. One asked to stop isn't followed on: only this agent knows that it was.
+   */
+  #goesOn(job: Job): boolean {
+    const target = this.#on().find((t) => t.name === job.target);
+    return (
+      job.state === "running" &&
+      job.remote !== undefined &&
+      target?.follow !== undefined &&
+      !this.#canceling.has(job.id)
+    );
+  }
+
+  /** The jobs followed on from an agent before this one, whose run hasn't come for them. */
+  readonly #followedOn = new Set<string>();
+
+  /**
+   * Lets go of the jobs followed on that a run in a terminal waited for, and that no run came to take back: as when that
+   * run leaves, its job is stopped. A background run's goes on, as no one watches those.
+   */
+  unheld(): void {
+    for (const id of this.#followedOn) {
+      if (this.#store.get(id)?.background !== true) this.leave(id);
+    }
+    this.#followedOn.clear();
+  }
+
+  /**
+   * Ends what no one will be left for, as the agent stops (`recover`): the jobs a target runs itself that the next agent
+   * can't follow are stopped there, asked again until they are, for up to `ms`. So is what it was making for one that was
+   * starting.
    */
   async abandon(ms = 10_000): Promise<Job[]> {
     const by = Date.now() + ms;
@@ -282,7 +319,7 @@ export class Queue {
   }
 
   #abandon(ms: number): { ended: Job[]; stopping: Promise<void>[] } {
-    const ended = this.#store.abandon();
+    const ended = this.#store.abandon((job) => this.#goesOn(job));
     const by = Date.now() + ms;
     const stopping = ended.flatMap((job) => {
       const target = this.#targets.find((t) => t.name === job.target);
@@ -416,9 +453,9 @@ export class Queue {
     const why = invalid(here, this.#targets);
     const unlabelled = why === undefined ? undefined : this.#forLabels(here);
     if (why !== undefined && unlabelled === undefined) throw new Refused(why);
-    const job = this.#store.add(here);
-    if (request.keepLog === true) this.#keepLog.add(job.id);
     const token = crypto.randomUUID();
+    const job = this.#store.add(here, token);
+    if (request.keepLog === true) this.#keepLog.add(job.id);
     this.#listeners.set(job.id, listen);
     this.#tokens.set(job.id, token);
     // The older jobs it replaces are canceled once it is queued (its run told), and it doesn't wait behind them.
@@ -445,6 +482,44 @@ export class Queue {
     for (const id of replaced) void this.cancel(id, job.id).catch(this.#onError);
     if (unlabelled !== undefined) this.#unlabelled.set(job.id, unlabelled);
     this.#schedule();
+    return job;
+  }
+
+  /**
+   * A run takes back the job it had with an agent before this one, by its token: it hears of it as if it had been here all
+   * along, its end too when that came meanwhile. Only a job a target ran itself: any other ended with that agent, or never
+   * began, and says so (`MoveRefused`). With `keepLog` as it was queued: turned down there, it may run here yet.
+   */
+  take(id: string, token: string, listen: Listener, keepLog = false): Job {
+    if (this.#closed) throw new Refused("the queue is closed: the agent is stopping");
+    const job = this.#store.get(id);
+    if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
+    if (!this.#store.isToken(id, token)) throw new NotYours(`only the run of job \`${id}\` can take it back`);
+    const target = this.#targets.find((t) => t.name === job.target);
+    if (target?.runsJobs !== true) throw new MoveRefused(`job \`${id}\` is ${job.state}: nothing runs it elsewhere`);
+    if (job.state !== "running") {
+      // One that never started there says only why.
+      if (job.why === undefined) listen({ event: "started", job, remote: true });
+      const gave = this.#store.gave(id);
+      listen({
+        event: "ended",
+        job,
+        ...(gave === undefined ? {} : { result: gave }),
+        ...(job.why === undefined ? {} : { why: job.why }),
+      });
+      return job;
+    }
+    this.#followedOn.delete(id);
+    this.#listeners.set(id, listen);
+    this.#tokens.set(id, token);
+    if (keepLog) this.#keepLog.add(id);
+    const { url, waits } = job.remote ?? {};
+    // One canceled meanwhile waits no more, whatever is kept of where it is: its run follows it to its end.
+    if (waits === true && this.#unproven.has(id)) {
+      listen({ event: "waiting", ahead: [], asked: { target: target.name, ...(url === undefined ? {} : { url }) } });
+    } else listen({ event: "started", job, remote: true });
+    const replacedBy = this.#replacing.get(id);
+    if (this.#canceling.has(id)) listen({ event: "cancel", ...(replacedBy === undefined ? {} : { replacedBy }) });
     return job;
   }
 
@@ -968,7 +1043,8 @@ export class Queue {
    * could: not one canceled meanwhile, which ends. One that a newer job came to replace is replaced now.
    */
   #takeBack(target: Target, job: Job): boolean {
-    if (this.#closed || this.#canceling.has(job.id)) return false;
+    // One whose run isn't there would wait for no one.
+    if (this.#closed || this.#canceling.has(job.id) || !this.#listeners.has(job.id)) return false;
     try {
       if (this.#store.takeBack(job.id, target.name) === undefined) return false;
     } catch (error) {
@@ -1085,6 +1161,8 @@ export class Queue {
       const canceled = this.#canceling.has(job.id);
       let ended: Job;
       try {
+        // Kept before its end: a run that comes for it once it ended hears both.
+        if (status.result !== undefined) this.#store.setGave(job.id, status.result);
         ended = this.#store.end(
           job.id,
           canceled ? "canceled" : status.state,
@@ -1095,6 +1173,8 @@ export class Queue {
         );
       } catch (error) {
         if (this.#store.get(job.id)?.state === "running") this.#onError(error);
+        // Ended already, as one that was starting while the agent stopped: its target keeps nothing more for it.
+        else target.kept?.(job);
         return;
       }
       this.#canceling.delete(job.id);
@@ -1104,6 +1184,7 @@ export class Queue {
       this.#unstarted.delete(job.id);
       this.#told.delete(job.id);
       this.#overtaken.delete(job.id);
+      this.#followedOn.delete(job.id);
       if (job.remote !== undefined) this.#refusals.left(placeIn(target, job));
       target.kept?.(job);
       this.#listeners.get(job.id)?.({

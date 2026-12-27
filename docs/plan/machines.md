@@ -73,7 +73,7 @@ when it has room, and the question waits there until there is one.
   up on a job that still runs. The time counts only while the router is awake: one that slept first listens for as long
   again. The list of machines says it isn't connected after 1 minute, so its silence is seen before that.
 - **A job the router ended is over**: a report on it is answered with stop. So after the router's agent restarted, which
-  ends its jobs `lost` as for every target, the runner stops what it ran for it.
+  ends these jobs `lost` (it follows on only what a provider runs), the runner stops what it ran for it.
 - **Its status on the commit names the machine**: `passed on phone`.
 
 ### The machines, in one list

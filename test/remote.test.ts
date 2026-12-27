@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event } from "../src/api.ts";
-import { type Job, type JobRequest, systemsOf } from "../src/model.ts";
-import { Queue, Refused } from "../src/queue.ts";
+import { type Job, type JobRequest, StartRefused, systemsOf } from "../src/model.ts";
+import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { resultIn } from "../src/remote.ts";
 import { MoveRefused, Store } from "../src/store.ts";
-import { FakeTarget } from "./fixtures/target.ts";
+import { FakeTarget, LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
 
 const steps = { spec: { job: "test" }, runsOn: ["ubuntu-latest"] };
@@ -380,6 +380,224 @@ describe("a target that runs its jobs itself", () => {
     expect(target.canceled).toEqual([job.id]);
     expect(existsSync(path)).toBe(true);
     await again.q.close();
+  });
+});
+
+describe("a job on a cloud whose agent goes away", () => {
+  const ok = { state: "passed" as const, exitCode: 0, result: { result: "success", outputs: { a: "1" } } };
+  const tokenOf = (r: ReturnType<typeof run>) => (r.events[0] as { token: string }).token;
+
+  /** A job that ran as its agent stopped, and the queue of the next agent: both with the same provider. */
+  async function restarted(change: Partial<JobRequest> = {}, target = new LastingTarget()) {
+    const path = join(dir, `${crypto.randomUUID()}.db`);
+    const first = queue(target, new Store(path));
+    const before = run();
+    const job = first.q.submit({ ...request, background: true, ...change }, before.listen);
+    await until(() => first.q.get(job.id)?.remote !== undefined);
+    await first.q.close();
+    expect(await first.q.abandon()).toEqual([]);
+    const { q } = queue(target, new Store(path));
+    expect(q.recover()).toEqual([]);
+    return { q, target, id: job.id, token: tokenOf(before) };
+  }
+
+  it("goes on: the next agent follows it, and its run takes it back and hears its end", async () => {
+    const { q, target, id, token } = await restarted();
+    expect(target.canceled).toEqual([]);
+    expect(target.followed).toEqual([id]);
+    const r = run();
+    expect(q.take(id, token, r.listen)).toMatchObject({ id, state: "running" });
+    expect(r.events).toEqual([expect.objectContaining({ event: "started", remote: true })]);
+    target.end(id, ok, "hi\n");
+    await until(() => r.kinds().includes("ended"));
+    expect(r.last()).toMatchObject({ event: "ended", job: { state: "passed" }, result: ok.result });
+    expect(readFileSync(q.get(id)?.log as string, "utf8")).toEndWith("hi\n");
+    expect(q.empty()).toBe(true);
+    await q.close();
+  });
+
+  it("is followed to its end with no run there, which hears it when it comes later", async () => {
+    const { q, target, id, token } = await restarted();
+    q.unheld();
+    target.end(id, ok, "hi\n");
+    await until(() => q.get(id)?.state === "passed");
+    const r = run();
+    q.take(id, token, r.listen);
+    expect(r.kinds()).toEqual(["started", "ended"]);
+    expect(r.last()).toMatchObject({ job: { state: "passed" }, result: ok.result });
+    expect(q.empty()).toBe(true);
+    await q.close();
+  });
+
+  it("is only its own run's to take back", async () => {
+    const { q, id, token } = await restarted();
+    expect(() => q.take(id, "another", () => {})).toThrow(
+      new NotYours(`only the run of job \`${id}\` can take it back`),
+    );
+    expect(() => q.take("nope", token, () => {})).toThrow(new MoveRefused("no job `nope`"));
+    await q.close();
+    expect(() => q.take(id, token, () => {})).toThrow(Refused);
+  });
+
+  it("is stopped there when it was a terminal's, and no one came for it", async () => {
+    const { q, target, id } = await restarted({ background: false });
+    expect(target.canceled).toEqual([]);
+    q.unheld();
+    expect(target.canceled).toEqual([id]);
+    await until(() => q.get(id)?.state === "canceled");
+    expect(q.empty()).toBe(true);
+    await q.close();
+  });
+
+  it("stays a terminal's that took it back in time", async () => {
+    const { q, target, id, token } = await restarted({ background: false });
+    q.take(id, token, () => {});
+    q.unheld();
+    expect(target.canceled).toEqual([]);
+    // As ever, its run that leaves has it stopped.
+    q.leave(id);
+    await until(() => q.get(id)?.state === "canceled");
+    await q.close();
+  });
+
+  it("tells its run that it waits for a machine there still, then that it has one", async () => {
+    const target = new LastingTarget();
+    target.waits = true;
+    const { q, id, token } = await restarted({}, target);
+    const r = run();
+    q.take(id, token, r.listen);
+    expect(r.events).toEqual([
+      { event: "waiting", ahead: [], asked: { target: "cloud", url: `https://cloud.example/runs/${id}` } },
+    ]);
+    target.machine(id);
+    await until(() => r.kinds().includes("started"));
+    expect(q.get(id)?.remote).toEqual({ id: `run-${id}`, url: `https://cloud.example/runs/${id}` });
+    await q.close();
+  });
+
+  it("goes back in the queue when its provider turns it down, for a run that is there; else it fails, saying so", async () => {
+    const target = new LastingTarget();
+    target.waits = true;
+    const refused = new StartRefused("no more minutes");
+    const held = await restarted({}, target);
+    const r = run();
+    held.q.take(held.id, held.token, r.listen);
+    target.refuse(held.id, refused);
+    await until(() => held.q.get(held.id)?.state === "queued");
+    await held.q.cancel(held.id);
+    await held.q.close();
+    const alone = await restarted({}, target);
+    target.refuse(alone.id, refused);
+    await until(() => alone.q.get(alone.id)?.state === "failed");
+    // Its run that comes then hears only why: it never started.
+    const late = run();
+    alone.q.take(alone.id, alone.token, late.listen);
+    expect(late.events).toEqual([
+      expect.objectContaining({ event: "ended", why: expect.stringContaining("no more minutes") }),
+    ]);
+    await alone.q.close();
+  });
+
+  it("is told to its run as canceled when it was meanwhile", async () => {
+    const { q, target, id, token } = await restarted();
+    target.cancelError = new Error("HTTP 502");
+    await expect(q.cancel(id)).rejects.toThrow("HTTP 502");
+    const r = run();
+    q.take(id, token, r.listen);
+    expect(r.kinds()).toEqual(["started", "cancel"]);
+    await q.close();
+    // Only this agent knows that it was asked to stop: it isn't left to go on.
+    target.cancelError = undefined;
+    expect((await q.abandon()).map((j) => j.state)).toEqual(["lost"]);
+  });
+
+  it("is told to its run as canceled too when it still waited for a machine", async () => {
+    const target = new LastingTarget();
+    target.waits = true;
+    const { q, id, token } = await restarted({}, target);
+    target.cancelError = new Error("HTTP 502");
+    await expect(q.cancel(id)).rejects.toThrow("HTTP 502");
+    const r = run();
+    q.take(id, token, r.listen);
+    expect(r.kinds()).toEqual(["started", "cancel"]);
+    target.end(id, { state: "canceled", exitCode: null });
+    await until(() => r.kinds().includes("ended"));
+    expect(r.last()).toMatchObject({ job: { state: "canceled" } });
+    await q.close();
+  });
+
+  it("keeps its log here when its provider turns it down and it runs on this machine", async () => {
+    for (const keepLog of [true, false]) {
+      const target = new LastingTarget();
+      target.waits = true;
+      const { q, id, token } = await restarted({ targets: ["cloud", "local"], keepLog }, target);
+      const r = run();
+      q.take(id, token, r.listen, keepLog);
+      target.refuse(id, new StartRefused("no more minutes"));
+      await until(() => r.kinds().includes("started"));
+      const job = q.get(id);
+      expect([job?.target, job?.log !== null]).toEqual(["local", keepLog]);
+      q.end(id, 0, token);
+      await q.close();
+    }
+  });
+
+  it("leaves nothing of a job there whose start ended as the agent stopped", async () => {
+    const target = new LastingTarget();
+    const { q } = queue(target);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    target.hold = promise;
+    q.recover();
+    const job = q.submit(request, () => {});
+    await until(() => q.get(job.id)?.state === "running");
+    await q.close();
+    expect((await q.abandon()).map((j) => j.state)).toEqual(["lost"]);
+    expect(target.let).toEqual([]);
+    resolve();
+    await until(() => target.let.length > 0);
+    expect([target.let, target.canceled]).toEqual([[job.id], [job.id]]);
+  });
+
+  it("keeps nothing of what a job gave past 1 MB", async () => {
+    const { q, target, id, token } = await restarted();
+    target.end(id, { ...ok, result: { result: "success", outputs: { a: "x".repeat(1_000_001) } } }, "");
+    await until(() => q.get(id)?.state === "passed");
+    const r = run();
+    q.take(id, token, r.listen);
+    expect(r.last()).not.toHaveProperty("result");
+    await q.close();
+  });
+
+  it("isn't followed when where it runs isn't known, nor on a target that can't: it is lost, as a job here", async () => {
+    const path = join(dir, "state.db");
+    const store = new Store(path);
+    const started = (targets: string[], token: string) => {
+      const job = store.add({ ...request, targets, background: true }, token);
+      store.start(job.id, targets[0] as string);
+      return job.id;
+    };
+    const [nowhere, here, other] = [started(["cloud"], "a"), started(["local"], "b"), started(["old"], "c")];
+    store.setRemote(other, { id: "run-1" });
+    const waiting = store.add({ ...request, background: true }, "d").id;
+    store.close();
+    const cloud = new LastingTarget();
+    const q = new Queue(new Store(path), { targets: [cloud, new FakeTarget("old")], followMs: 2, logs: dir });
+    expect(q.recover().map((j) => [j.id, j.state])).toEqual([
+      [nowhere, "lost"],
+      [here, "lost"],
+      [other, "lost"],
+      [waiting, "canceled"],
+    ]);
+    expect(cloud.followed).toEqual([]);
+    // One that may have run on a cloud isn't queued again by its run; one that never did, or that ran here, is.
+    const r = run();
+    q.take(nowhere, "a", r.listen);
+    expect(r.last()).toMatchObject({ event: "ended", job: { state: "lost" } });
+    expect(() => q.take(here, "b", () => {})).toThrow(
+      new MoveRefused(`job \`${here}\` is lost: nothing runs it elsewhere`),
+    );
+    expect(() => q.take(waiting, "d", () => {})).toThrow(MoveRefused);
+    await q.close();
   });
 });
 

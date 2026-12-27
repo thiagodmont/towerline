@@ -113,3 +113,19 @@ export class FakeTarget implements Target {
     this.#statuses.delete(id);
   }
 }
+
+/** One whose jobs outlive the agent that started them, as a provider's do: the next agent is given this same one. */
+export class LastingTarget extends FakeTarget {
+  /** The jobs an agent followed on, in order. */
+  readonly followed: string[] = [];
+  /** The jobs it was told it needs keep nothing more of, in order. */
+  readonly let: string[] = [];
+
+  follow(job: Job): void {
+    this.followed.push(job.id);
+  }
+
+  kept(job: Pick<Job, "id">): void {
+    this.let.push(job.id);
+  }
+}

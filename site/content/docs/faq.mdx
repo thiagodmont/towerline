@@ -151,7 +151,7 @@ A copy leaves the jobs that hadn't ended when you made it alone (since 0.30.0): 
 
 1. Stop the menu bar: `towerline menu --stop`.
 2. Remove the agent's service, if you installed it: `towerline agent uninstall`.
-3. Stop an agent that is still running, once `towerline ls` shows nothing runs or waits (a stopped agent ends its running jobs as `lost`): `towerline agent status` shows its pid, then `kill <pid>`.
+3. Stop an agent that is still running, once `towerline ls` shows nothing runs or waits (a stopped agent ends this machine's running jobs as `lost`, and leaves those on a cloud running): `towerline agent status` shows its pid, then `kill <pid>`.
 4. Remove the binary: `brew uninstall towerline`, `npm uninstall -g towerline`, or delete the one you downloaded.
 5. Remove Towerline's folder: `~/Library/Application Support/towerline` on macOS, `$XDG_STATE_HOME/towerline` on Linux (`~/.local/state/towerline` when it is unset), or `TOWERLINE_HOME`.
 6. The checkouts of background jobs were git worktrees of your repositories: run `git worktree prune` in each.
