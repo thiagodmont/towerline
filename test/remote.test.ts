@@ -6,6 +6,7 @@ import type { Event } from "../src/api.ts";
 import { type Job, type JobRequest, StartRefused, systemsOf } from "../src/model.ts";
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { resultIn } from "../src/remote.ts";
+import { Saving, Unsaved } from "../src/saving.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget, LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
@@ -54,6 +55,185 @@ function queue(target = new FakeTarget(), store = new Store(":memory:"), askMs =
   });
   return { q, target, store };
 }
+
+/** One that has something of each job until it is told to take it away, as a box. */
+class HoldingTarget extends LastingTarget {
+  readonly cleared: string[] = [];
+  clearError: Error | undefined;
+
+  async clear(job: Job): Promise<void> {
+    if (this.clearError !== undefined) throw this.clearError;
+    this.cleared.push(job.id);
+    this.forget(job.id);
+  }
+}
+
+describe("a target that has something of a job that ended (a box)", () => {
+  const passed = { state: "passed" as const, exitCode: 0, result: { result: "success", outputs: { v: "1" } } };
+
+  it("has it taken away before the job ends, asked again until it could be", async () => {
+    const target = new HoldingTarget();
+    target.clearError = new Error("no network");
+    const { q } = queue(target);
+    const r = run();
+    const { id } = q.submit(request, r.listen);
+    await until(() => q.get(id)?.remote !== undefined);
+    target.end(id, passed, "hi\n");
+    await until(() => errors.length > 0);
+    await Bun.sleep(20);
+    expect([q.get(id)?.state, errors]).toEqual([
+      "running",
+      [`couldn't take away what job \`${id}\` has on \`cloud\`: no network`],
+    ]);
+    target.clearError = undefined;
+    await until(() => r.kinds().includes("ended"));
+    expect(r.last()).toMatchObject({ job: { state: "passed" }, result: passed.result });
+    expect([target.cleared, target.let]).toEqual([[id], [id]]);
+    // Its log once, however often it was asked.
+    expect((readFileSync(q.get(id)?.log as string, "utf8").match(/hi/g) ?? []).length).toBe(1);
+    await q.close();
+  });
+
+  it("has the job end as it did, when the agent stopped once that was taken away", async () => {
+    const target = new HoldingTarget();
+    const path = join(dir, "state.db");
+    const { q, store } = queue(target, new Store(path));
+    const { id } = q.submit({ ...request, background: true }, () => {});
+    await until(() => q.get(id)?.remote !== undefined);
+    // It goes, and the agent crashes right then.
+    const end = store.end.bind(store);
+    store.end = (...args) => {
+      if (args[1] === "passed") throw new Error("crashed");
+      return end(...args);
+    };
+    target.end(id, passed, "hi\n");
+    await until(() => target.cleared.length > 0);
+    await q.close();
+    const { q: next, store: kept } = queue(target, new Store(path));
+    expect(next.recover()).toEqual([]);
+    await until(() => next.get(id)?.state === "passed");
+    expect(kept.gave(id)).toEqual(passed.result);
+    expect(readFileSync(next.get(id)?.log as string, "utf8")).toEndWith("hi\n");
+    await next.close();
+  });
+});
+
+describe("what waits until it is saved", () => {
+  /** A queue whose starts wait until the test lets them, or never does. */
+  function waiting<T extends FakeTarget>(target: T = new FakeTarget() as T) {
+    const saving = new Saving();
+    const store = new Store(":memory:");
+    const q = new Queue(store, { targets: [target], followMs: 2, logs: dir, saved: () => saving.saved() });
+    return { q, target, saving };
+  }
+
+  it("is the start of a job: one canceled meanwhile never starts", async () => {
+    const { q, target, saving } = waiting();
+    const r = run();
+    const { id } = q.submit(request, r.listen);
+    await until(() => q.get(id)?.state === "running");
+    await q.cancel(id);
+    saving.took(saving.taking());
+    await until(() => q.get(id)?.state === "canceled");
+    expect(target.started).toEqual([]);
+    await q.close();
+  });
+
+  it("is never made of a job that was canceled, when its run leaves or the agent stops before it is saved", async () => {
+    for (const how of ["left", "stops"]) {
+      const { q, target, saving } = waiting();
+      const { id } = q.submit({ ...request, background: true, run: "r" }, () => {});
+      await until(() => q.get(id)?.state === "running");
+      await q.cancel(id);
+      if (how === "left") q.leave(id);
+      else {
+        await q.close();
+        await q.abandon();
+        q.leave(id);
+      }
+      saving.took(saving.taking());
+      await until(() => q.get(id)?.state === "canceled");
+      await until(() => q.empty());
+      // Not one that only waited, which is queued again.
+      expect(q.get(id)?.cut).toBeUndefined();
+      expect(target.started).toEqual([]);
+      if (how === "left") await q.close();
+    }
+  });
+
+  it("is back in the queue when its target waits too, for what never will be saved", async () => {
+    const { q, target, saving } = waiting();
+    target.startError = new Unsaved();
+    const r = run();
+    const { id } = q.submit(request, r.listen);
+    await until(() => q.get(id)?.state === "running");
+    saving.took(saving.taking());
+    await until(() => q.get(id)?.state === "queued");
+    expect(r.kinds()).not.toContain("ended");
+    // One canceled meanwhile ends.
+    let go = () => {};
+    target.hold = new Promise((resolve) => {
+      go = resolve;
+    });
+    const other = q.submit(request, () => {});
+    await until(() => q.get(other.id)?.state === "running");
+    saving.took(saving.taking());
+    await Bun.sleep(5);
+    await q.cancel(other.id);
+    go();
+    await until(() => q.get(other.id)?.state === "canceled");
+    await q.close();
+  });
+
+  it("is the end of a job whose target has something of it, and the others are asked after meanwhile", async () => {
+    const { q, target, saving } = waiting(new HoldingTarget());
+    const jobs = [q.submit(request, () => {}), q.submit(request, () => {})].map(({ id }) => id);
+    await until(() => jobs.every((id) => q.get(id)?.state === "running"));
+    saving.took(saving.taking());
+    await until(() => jobs.every((id) => q.get(id)?.remote !== undefined));
+    const [ends, runs] = jobs as [string, string];
+    let asked = 0;
+    const status = target.status.bind(target);
+    target.status = async (job) => {
+      if (job.id === runs) asked++;
+      return status(job);
+    };
+    target.end(ends, { state: "passed", exitCode: 0 }, "");
+    await until(() => saving.due);
+    const before = asked;
+    await until(() => asked > before + 3);
+    expect([q.get(ends)?.state, target.cleared]).toEqual(["running", []]);
+    saving.took(saving.taking());
+    await until(() => q.get(ends)?.state === "passed");
+    expect(target.cleared).toEqual([ends]);
+    await q.close();
+  });
+
+  it("is back in the queue when its run left meanwhile, or when it never will be saved", async () => {
+    for (const how of ["stops", "gave", "left"]) {
+      const { q, target, saving } = waiting();
+      const { id } = q.submit({ ...request, background: true, run: "r" }, () => {});
+      await until(() => q.get(id)?.state === "running");
+      if (how !== "stops") {
+        if (how === "gave") {
+          saving.close();
+          await until(() => q.get(id)?.state === "queued");
+        }
+        // It only waited.
+        q.leave(id);
+        await until(() => q.get(id)?.state === "canceled");
+        saving.took(saving.taking());
+        await Bun.sleep(5);
+      } else {
+        await q.close();
+        await q.abandon();
+      }
+      expect(q.get(id)).toMatchObject({ state: "canceled", cut: true });
+      expect(target.started).toEqual([]);
+      if (how !== "stops") await q.close();
+    }
+  });
+});
 
 describe("a target that runs its jobs itself", () => {
   it("starts a workflow job there, follows it to its end, keeps its log and tells its run what it produced", async () => {

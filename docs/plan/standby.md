@@ -88,6 +88,8 @@ The container's disk is lost whenever it stops. Of Towerline's folder:
   status until the copy that says so was taken: a second or two each time. So whenever the container disappears, what
   was done outside is in the copy, and what isn't in the copy was never done. Without it a job found waiting, that had
   started since, would run twice (a deploy, say), and a push whose status is its own would look like the router's.
+  One gate has them wait (`Saving`, `src/saving.ts`), and an ordinary agent has none: a start, a computer asked for, a
+  status, and a box deleted, which would leave a job that passed looking `lost`.
 - **What is lost is one job's start**: one that was asked for, and whose place wasn't saved yet, is `lost`, and its status says so.
 - **A restored queue isn't a copy.** An agent leaves alone the jobs of a queue that was copied (docs/plan/agent.md › The local
   agent), as the one it is from may run. Here there is none: the starter has one container, and makes sure it is gone before
@@ -169,7 +171,8 @@ Each is a card, in one or more pull requests. The first two are good for everyon
 
 1. An agent that starts again follows the jobs that run on a cloud (done).
 2. It finishes a run whose process is gone (done).
-3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process.
+3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process. First what
+   waits until it is saved (done), then the standby itself, the rules of who holds the pushes, and the router's side.
 4. The starter on Cloudflare, and `towerline router`.
 5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
 6. The guide, a setup from nothing as a new user would, and the security review.

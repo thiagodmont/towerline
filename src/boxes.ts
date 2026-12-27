@@ -646,9 +646,12 @@ export class BoxTarget implements Target {
       await this.#keep(box, job.id);
       return { state: "running" };
     }
-    // Its log is kept: the box goes. One that can't be deleted now is asked again (its delete time is the last word).
-    await this.#remove(box, job.id);
     return how;
+  }
+
+  /** Its log and its files are here: the box goes. One that can't be deleted now is asked again (its delete time is the last word). */
+  async clear(job: Job): Promise<void> {
+    await this.#remove((job.remote as Remote).id, job.id);
   }
 
   /**

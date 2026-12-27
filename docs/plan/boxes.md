@@ -36,8 +36,9 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   the agent's Towerline release (its checksums checked), runs `towerline steps`, and ends its log with the result
   line and a `done` file, however it ended. Its values are files beside it, never its words (`instabox history`
   keeps commands). The agent asks every 10 seconds whether it is done (its asks count as use, so the box doesn't
-  pause for idleness); when it is, it reads the log, brings the files the job keeps (› The files a job keeps), deletes
-  the box and says how the steps ended. A box gone, or a script that stopped without saying so (the box stopped), is
+  pause for idleness); when it is, it reads the log, brings the files the job keeps (› The files a job keeps), and
+  says how the steps ended. The queue notes that (`jobs.ends`), then has the box deleted (`Target.clear`), and ends the job
+  once it is: an agent that stops in between finds the end in its queue, not a job whose box is gone. A box gone, or a script that stopped without saying so (the box stopped), is
   `lost`. Canceling stops the script, which says how it ended.
 - **What a box says is never taken on trust** (TOW-86): it runs anyone's commit as its own administrator, so the limits
   its script keeps can be taken away there, and the agent keeps its own.

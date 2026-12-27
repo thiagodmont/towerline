@@ -74,6 +74,8 @@ export interface ReporterOptions {
   tries?: number;
   now?: () => number;
   say?: (text: string) => void;
+  /** Waits until what is posted is saved elsewhere (`Saving`), for a standby. */
+  saved?: () => Promise<void>;
 }
 
 /**
@@ -92,6 +94,7 @@ export class Reporter {
   readonly #tries: number;
   readonly #now: () => number;
   readonly #say: (text: string) => void;
+  readonly #saved: (() => Promise<void>) | undefined;
   /** The jobs being posted: a change meanwhile is posted by the same loop. */
   readonly #posting = new Map<string, Promise<void>>();
   /** The jobs that changed while being posted. */
@@ -112,7 +115,9 @@ export class Reporter {
     tries = 5,
     now = Date.now,
     say = (text) => console.error(`towerline agent: ${text}`),
+    saved,
   }: ReporterOptions) {
+    this.#saved = saved;
     this.#store = store;
     this.#cancel = cancel;
     this.#hostOf = hostOf;
@@ -198,6 +203,17 @@ export class Reporter {
           `can't report jobs of \`${job.repo ?? "no repository"}\`: Towerline doesn't know its code host`,
         );
         return;
+      }
+      if (this.#saved !== undefined) {
+        // One that will never be saved here is for whoever goes on with it to post.
+        const kept = await this.#saved().then(
+          () => true,
+          () => false,
+        );
+        if (!kept || this.#closed) return;
+        const now = this.#store.get(id);
+        // It changed meanwhile: that is saved first.
+        if (now === undefined || key(this.#statusOf(now)) !== key(status)) continue;
       }
       const posted = await host.postStatus(job.commit, status);
       if (this.#closed) return;

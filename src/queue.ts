@@ -7,6 +7,7 @@ import { labelsProblem, noneHas } from "./labels.ts";
 import { logOf, pruneLogs } from "./logs.ts";
 import {
   type Ended,
+  type EndThere,
   invalid,
   type Job,
   type JobRequest,
@@ -23,6 +24,7 @@ import {
 } from "./model.ts";
 import { placeOf, Refusals, type RefusalTimes, type Starting } from "./refusals.ts";
 import { type KnownTarget, machineOf, noTargetHere, targetsHere } from "./routing.ts";
+import { Unsaved } from "./saving.ts";
 import { ableAmong, type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
@@ -101,6 +103,12 @@ export class Queue {
   readonly #askMs: number;
   /** How long a cloud's job goes on without the background run that left it. */
   readonly #leaveMs: number;
+  /** Waits until what the queue has now is saved elsewhere (`Saving`), before anything of it is done outside. */
+  readonly #saved: (() => Promise<void>) | undefined;
+  /** The jobs that wait for that before they are started, by the target that is to: nothing of theirs is there. */
+  readonly #unsaved = new Map<string, string>();
+  /** How each job that ended there did, until what it has there is taken away and its end is kept. */
+  readonly #ends = new Map<string, EndThere>();
   #follow: ReturnType<typeof setInterval> | undefined;
   #polling = false;
   #pass: Promise<void> = Promise.resolve();
@@ -133,6 +141,7 @@ export class Queue {
       leaveMs = CUT_MS,
       checkMs = 5 * 60_000,
       refusals,
+      saved,
     }: {
       slots?: number;
       onError?: (error: unknown) => void;
@@ -147,9 +156,11 @@ export class Queue {
       leaveMs?: number;
       checkMs?: number;
       refusals?: RefusalTimes;
+      saved?: () => Promise<void>;
     } = {},
   ) {
     this.#store = store;
+    this.#saved = saved;
     this.#refusals = new Refusals(() => this.#schedule(), refusals);
     this.#load = load;
     this.#logs = logs;
@@ -293,7 +304,8 @@ export class Queue {
       job.state === "running" &&
       job.remote !== undefined &&
       target?.follow !== undefined &&
-      !this.#canceling.has(job.id)
+      // How it ended is kept, or it was never asked to stop.
+      (this.#ends.has(job.id) || !this.#canceling.has(job.id))
     );
   }
 
@@ -329,6 +341,11 @@ export class Queue {
   }
 
   #abandon(ms: number): { ended: Job[]; stopping: Promise<void>[] } {
+    for (const id of [...this.#unsaved.keys()]) {
+      // Canceled before it began: nothing of it is lost, nor is it for a next agent.
+      if (this.#canceling.has(id)) this.#store.end(id, "canceled", null, this.#replacing.get(id) ?? null);
+      else this.#unstart(id);
+    }
     const ended = this.#store.abandon((job) => this.#goesOn(job));
     const by = Date.now() + ms;
     const stopping = ended.flatMap((job) => {
@@ -675,6 +692,7 @@ export class Queue {
    * stopped there, and ends `canceled` once the target says it has: it holds its room and locks until then.
    */
   #depart(id: string): void {
+    this.#unstart(id);
     const job = this.#store.get(id);
     const target = this.#targets.find((t) => t.name === job?.target);
     if (job?.state === "queued") this.#store.left(id);
@@ -981,12 +999,21 @@ export class Queue {
       },
     };
     try {
+      if (this.#saved !== undefined && !(await this.#keptFirst(this.#saved, target, job))) {
+        this.#refusals.over(start);
+        return;
+      }
       ({ remote } = await target.start(job, turn));
       if (remote?.waits !== true) this.#refusals.took(start);
     } catch (error) {
       if (error instanceof StartRefused) this.#refusals.refused(start, error);
       else this.#refusals.over(start);
       if ((error instanceof StartRefused || error instanceof NotNow) && this.#takeBack(target, job)) return;
+      // Nothing was asked for, and won't be from here: it is for the agent that comes next, whether its run is there or not.
+      if (error instanceof Unsaved && !this.#canceling.has(job.id)) {
+        this.#store.takeBack(job.id, target.name);
+        return;
+      }
       const why = `it couldn't start on \`${target.name}\`: ${message(error)}`;
       // Canceled before it began (its commit was never pushed); otherwise failed. Nothing ran either way.
       const state = error instanceof StartCanceled ? "canceled" : "failed";
@@ -1022,6 +1049,33 @@ export class Queue {
     }
     if (this.#canceling.has(job.id)) await this.#stopThere(target, started);
     this.#runsThere(target, started);
+  }
+
+  /**
+   * Waits until it is saved that a job is being started. Whether it may be: not when its run left meanwhile. Throws for
+   * one canceled meanwhile, and (`Unsaved`) when that will never be saved, as the agent is stopping.
+   */
+  async #keptFirst(saved: () => Promise<void>, target: Target, job: Job): Promise<boolean> {
+    this.#unsaved.set(job.id, target.name);
+    const error = await saved().then(
+      () => undefined,
+      (why: unknown) => why,
+    );
+    const waited = this.#unsaved.delete(job.id);
+    if (this.#canceling.has(job.id)) throw new StartCanceled("it was canceled before it began");
+    if (waited && error !== undefined) throw error;
+    return waited;
+  }
+
+  /**
+   * Puts a job back in the queue that waited to be saved before it was started. Not one asked to stop: it ends, once its
+   * start goes no further.
+   */
+  #unstart(id: string): void {
+    const target = this.#unsaved.get(id);
+    if (target === undefined || this.#canceling.has(id)) return;
+    this.#unsaved.delete(id);
+    this.#store.takeBack(id, target);
   }
 
   /** Says where a job a target has runs: in its log, and to its run, which follows it from here. */
@@ -1140,6 +1194,9 @@ export class Queue {
         ? this.#finish(target, job, { state: "lost", exitCode: null })
         : this.#finish(target, job, { state: why.state, exitCode: null }, why.why);
     }
+    // It ended, and what it has there couldn't be taken away yet, or by the agent before this one.
+    const ends = this.#ends.get(job.id) ?? (target.clear === undefined ? undefined : this.#store.ends(job.id));
+    if (ends !== undefined) return this.#goOn(this.#once(job, () => this.#end(target, job, ends)));
     // Asked to stop, and the target couldn't: asked again.
     if (this.#canceling.has(job.id) && this.#unstopped.has(job.id)) await this.#stopThere(target, job);
     let status: Status;
@@ -1158,7 +1215,7 @@ export class Queue {
     else if (status.state !== "running") {
       // One that failed with no code of its own may never have had a machine: that isn't known.
       const ran = status.state === "passed" || (status.state === "failed" && status.exitCode !== null);
-      await this.#finish(target, this.#prove(target, job, ran), status);
+      await this.#goOn(this.#finish(target, this.#prove(target, job, ran), status));
     } else if (status.waits !== true) this.#prove(target, job, true);
     else {
       const start = this.#unproven.get(job.id);
@@ -1167,14 +1224,22 @@ export class Queue {
   }
 
   /**
+   * What a poll waits for of a job's end: all of it, unless that waits itself until it is saved. That may take long, and
+   * would hold up the other jobs: they are asked after meanwhile, and this one is left alone (`#once`).
+   */
+  #goOn(end: Promise<void>): Promise<void> {
+    if (this.#saved === undefined) return end;
+    void end.catch(this.#onError);
+    return Promise.resolve();
+  }
+
+  /**
    * Ends a job a target ran itself: keeps its log first (what its target has of it, and why it didn't start), then its
    * end (`canceled` when it was asked to stop), and tells its run. Once: an end already kept is left alone. A store
    * that fails leaves it running, and the next poll tries again.
    */
   async #finish(target: Target, job: Job, status: Ended, why?: string): Promise<void> {
-    if (this.#finishing.has(job.id)) return;
-    this.#finishing.add(job.id);
-    try {
+    return this.#once(job, async () => {
       if (job.log !== null) {
         let text: string | null = null;
         try {
@@ -1192,49 +1257,86 @@ export class Queue {
       }
       if (!this.#canceling.has(job.id)) await this.#keepFiles(target, job);
       const canceled = this.#canceling.has(job.id);
-      let ended: Job;
-      try {
-        // Kept before its end: a run that comes for it once it ended hears both.
-        if (status.result !== undefined) this.#store.setGave(job.id, status.result);
-        ended = this.#store.end(
-          job.id,
-          canceled ? "canceled" : status.state,
-          status.exitCode,
-          (canceled && this.#replacing.get(job.id)) || null,
-          undefined,
-          why,
-        );
-      } catch (error) {
-        if (this.#store.get(job.id)?.state === "running") this.#onError(error);
-        // Ended already, as one that was starting while the agent stopped: its target keeps nothing more for it.
-        else target.kept?.(job);
-        return;
-      }
-      this.#canceling.delete(job.id);
-      this.#replacing.delete(job.id);
-      this.#unanswered.delete(job.id);
-      this.#unstopped.delete(job.id);
-      this.#unstarted.delete(job.id);
-      this.#told.delete(job.id);
-      this.#overtaken.delete(job.id);
-      this.#followedOn.delete(job.id);
-      clearTimeout(this.#leaving.get(job.id));
-      this.#leaving.delete(job.id);
-      if (job.remote !== undefined) this.#refusals.left(placeIn(target, job));
-      target.kept?.(job);
-      this.#listeners.get(job.id)?.({
-        event: "ended",
-        job: ended,
-        ...(status.result === undefined ? {} : { result: status.result }),
+      const replacedBy = canceled ? this.#replacing.get(job.id) : undefined;
+      const ends: EndThere = {
+        ...status,
+        ...(canceled ? { state: "canceled" } : {}),
+        ...(replacedBy === undefined ? {} : { replacedBy }),
         ...(why === undefined ? {} : { why }),
-      });
-      this.#listeners.delete(job.id);
-      this.#tokens.delete(job.id);
-      this.#keepLog.delete(job.id);
-      this.#schedule();
+      };
+      this.#ends.set(job.id, ends);
+      await this.#end(target, job, ends);
+    });
+  }
+
+  /** Does one thing at a time with the end of a job. */
+  async #once(job: Job, work: () => Promise<void>): Promise<void> {
+    if (this.#finishing.has(job.id)) return;
+    this.#finishing.add(job.id);
+    try {
+      await work();
     } finally {
       this.#finishing.delete(job.id);
     }
+  }
+
+  /**
+   * Keeps how a job ended there, once what it has there is taken away: first noted, as an agent that starts again
+   * wouldn't find it there any more. What fails is tried again by the next poll, and the job runs until then.
+   */
+  async #end(target: Target, job: Job, ends: EndThere): Promise<void> {
+    const { state, exitCode, result, replacedBy = null, why } = ends;
+    let ended: Job;
+    try {
+      // Kept before its end: a run that comes for it once it ended hears both.
+      if (result !== undefined) this.#store.setGave(job.id, result);
+      if (target.clear !== undefined && job.remote !== undefined) {
+        this.#store.setEnds(job.id, ends);
+        if (this.#saved !== undefined) await this.#saved();
+        try {
+          await within(target.clear(job), this.#askMs, `\`${target.name}\` didn't answer`);
+        } catch (error) {
+          if (!this.#unanswered.has(job.id)) {
+            const what = `couldn't take away what job \`${job.id}\` has on \`${target.name}\``;
+            this.#onError(new Error(`${what}: ${message(error)}`));
+          }
+          this.#unanswered.add(job.id);
+          return;
+        }
+      }
+      ended = this.#store.end(job.id, state, exitCode, replacedBy, undefined, why);
+    } catch (error) {
+      // It stays as it is for the next agent: what is noted of its end is all that one needs.
+      if (error instanceof Unsaved) return;
+      if (this.#store.get(job.id)?.state === "running") this.#onError(error);
+      else {
+        // Ended already, as one that was starting while the agent stopped: its target keeps nothing more for it.
+        this.#forget(job.id);
+        target.kept?.(job);
+      }
+      return;
+    }
+    this.#forget(job.id);
+    if (job.remote !== undefined) this.#refusals.left(placeIn(target, job));
+    target.kept?.(job);
+    this.#listeners.get(job.id)?.({
+      event: "ended",
+      job: ended,
+      ...(result === undefined ? {} : { result }),
+      ...(why === undefined ? {} : { why }),
+    });
+    this.#listeners.delete(job.id);
+    this.#tokens.delete(job.id);
+    this.#keepLog.delete(job.id);
+    this.#schedule();
+  }
+
+  /** Drops what was noted of a job that a target ran itself, once it ended. */
+  #forget(id: string): void {
+    for (const noted of [this.#ends, this.#replacing, this.#told, this.#overtaken, this.#unstarted]) noted.delete(id);
+    for (const noted of [this.#canceling, this.#unanswered, this.#unstopped, this.#followedOn]) noted.delete(id);
+    clearTimeout(this.#leaving.get(id));
+    this.#leaving.delete(id);
   }
 
   /** Keeps the files a job left with its target, and says so in its log: how it goes changes nothing of its end. */

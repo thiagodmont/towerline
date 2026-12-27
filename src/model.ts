@@ -211,6 +211,13 @@ export interface Ended {
   result?: unknown;
 }
 
+/** How a job that a target ran itself ended, as its queue ends it: canceled when it was, whatever its target says. */
+export interface EndThere extends Ended {
+  replacedBy?: string;
+  /** Why it never ran. */
+  why?: string;
+}
+
 /** The pack of the files a job kept (`src/files.ts`), on this machine; or why it couldn't be brought here. */
 export type Packed = { pack: string } | { why: string };
 
@@ -339,6 +346,11 @@ export interface Target {
    * lets go of what it held there (a box): `status` is never asked again. `cancel` when it has none.
    */
   abandon?(job: Job): Promise<void>;
+  /**
+   * Takes away what a job that ended still has there (its box), once how it ended is kept, its log and its files too: an
+   * agent that starts again needn't find it there. What fails is asked again, and the job runs until then.
+   */
+  clear?(job: Job): Promise<void>;
   /** A job's end is kept elsewhere: it is asked nothing more about it. */
   kept?(job: Pick<Job, "id">): void;
 }
