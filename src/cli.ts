@@ -138,6 +138,10 @@ Usage:
   towerline router [status] [--json]                    whose the pushes of the watched branches are now, this
                                                         machine's or its standby's, and how that one is
   towerline router pause | resume                       its standby takes over no more; it does again
+  towerline router add cloudflare                       set a standby up in your Cloudflare account: a second agent,
+                                                        there while this machine is away, that runs what is pushed
+                                                        meanwhile on your clouds (again: send it anew)
+  towerline router remove cloudflare                    delete it, once what it did is here
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)

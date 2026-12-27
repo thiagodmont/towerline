@@ -398,7 +398,10 @@ describe("towerline router add cloudflare", () => {
     const adding = add();
     setTimeout(() => {
       // The keys are here no longer than it takes to send them.
-      expect(readdirSync(join(dir, left()[0] as string))).toEqual([]);
+      const its = left()[0] as string;
+      expect([existsSync(join(dir, its, "said.ndjson")), existsSync(join(dir, its, "secrets.json"))]).toEqual([
+        ...[true, false],
+      ]);
       stop();
     }, 100);
     expect((await adding).err).toEndWith("towerline router: stopped\n");
