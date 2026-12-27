@@ -38,7 +38,8 @@ The unit is a **push**: a commit on a branch, with all the jobs of its set. A pu
 both's. Not a job: a set's jobs need each other's outputs, and two routers would each have half of them.
 
 - **The router says it is there every 30 seconds** (one request, over https), with: its version, its cloud targets, and of
-  each repository it watches the project, the address, its `watch:` and the last head it dealt with on each branch.
+  each repository it watches the project, the address, its `watch:` and the last head it dealt with on each branch. The
+  labels of its machines too.
 - **Silent for 2 minutes, it is away.** The container starts, and deals with the heads that are newer than those.
 - **Back, it waits a minute** before it takes watched branches again: a sleeping laptop wakes for a moment now and then. From
   the first word of it, the standby starts no new push. Silent again within the minute, the standby goes on.
@@ -59,8 +60,9 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
   (that is TOW-78).
 - **Without a hook on the computer that pushed**: a project that only has a pre-push hook, and no `watch:`, has nothing for a
   standby to hear. `towerline router status` says which projects those are.
-- **A job for the user's own machines waits.** They count as machines that are away, not as ones that don't exist (as one with
-  the label a job needs does, docs/plan/labels.md › Where it goes), so it isn't refused as with `slots: 0`: its status is pending, and says that it waits for the computer. So do the jobs that need it.
+- **A job for the user's own machines waits.** They count as machines that are away, so it isn't refused as with `slots: 0`: its
+  status is pending, and says that it waits for the computer. So do the jobs that need it. One whose label none of the
+  machines has fails as it does on the router (docs/plan/labels.md › Where it goes).
 - **The user's other machines wait too.** They connect to the computer that is their router, and not to the standby.
 - GitHub is the one code host it can read, over https with a token. A repository elsewhere is said, and not watched.
 
