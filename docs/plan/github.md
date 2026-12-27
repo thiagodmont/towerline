@@ -22,8 +22,8 @@ line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives 
   none). A job goes there only when its settings list `github` (or `--on github`).
 - **Credentials are the agent's machine's**, never the repository's: a token in the agent's environment (`GH_TOKEN`
   or `GITHUB_TOKEN`, sent over HTTPS, for a router with no `gh`), else `gh`'s login. It needs to read the repository
-  and run its Actions (a fine-grained token: Actions read and write, Contents read). `--report` posts statuses through
-  `gh` alone (which takes `GH_TOKEN` too), with Commit statuses write.
+  and run its Actions (a fine-grained token: Actions read and write, Contents read). `--report` posts statuses the same
+  way (`src/githubapi.ts`), with Commit statuses write.
 - **Availability is checked, not assumed**: as the agent starts and every 5 minutes it asks whether it can reach
   GitHub (`gh auth status`, or the token on `rate_limit`). While it can't, the target says why (`towerline jobs`, a
   run's refusal, `GET /v1/agent`), and a job whose targets all can't run is refused saying so; one with another
@@ -55,8 +55,8 @@ line. GitHub's own minutes and limits apply; its secrets don't (Towerline gives 
   cancels the run.
 - **Its result is a check on its commit**, as a local job's is: with `--report`, the agent posts the commit status
   `towerline/<job>` as the job changes, which a pull request shows and a branch rule can require, and once the job
-  runs there it links to the run's page. It is posted through `gh` (which takes `GH_TOKEN` too), so the token needs
-  commit statuses' write as well. A dispatched run is GitHub's own check on the default branch's commit, not the
+  runs there it links to the run's page. It is posted with the same token or login, which needs commit statuses' write
+  as well. A dispatched run is GitHub's own check on the default branch's commit, not the
   job's, so it isn't the one shown. A status was chosen over a check run (the Checks API): the dispatcher's workflow
   token could post a check run, but only for the jobs that run on GitHub, while a status says every target's the same
   way, from the agent.

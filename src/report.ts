@@ -1,5 +1,6 @@
 import { type CodeHost, type CommitStatus, hostOf as codeHostOf } from "./codehost.ts";
 import { FINAL, type Job } from "./model.ts";
+import { printable } from "./printable.ts";
 import { LOCAL, machineOf, takesNoSlot } from "./routing.ts";
 import { awayText, duration } from "./run.ts";
 import type { Store } from "./store.ts";
@@ -261,7 +262,7 @@ export class Reporter {
         }
         missing++;
       } else if (++failed >= this.#tries) {
-        this.#say(`job \`${id}\`: its status couldn't be posted (${this.#tries} tries): \`gh auth status\` says why`);
+        this.#say(`job \`${id}\`: its status couldn't be posted (${this.#tries} tries): ${printable(posted.failed)}`);
         return;
       }
       // Asked less often the longer it waits: a foreground job may hold its push for an hour.
