@@ -129,6 +129,8 @@ export interface ProjectJob {
   ownLabels?: true;
   /** This machine doesn't have them all, and another of its places takes it: not in `--json` either (`runsHere`). */
   unlabelled?: true;
+  /** What `local` is, when it isn't this machine (`localAs`): not in `--json`. */
+  local?: Required<Pick<System, "platform" | "arch">>;
   /** Whether GitHub's machines run it for an outside pull request, when the dispatcher is started for those. */
   outside: boolean;
   /** Its settings say it themselves (`outside:`), rather than its targets: not in `--json`. */
@@ -280,6 +282,16 @@ export function platformOf(key: string, settings: Settings, options: Options, sy
 }
 
 /**
+ * The machine that `local` is, for the jobs of a run: this one, or on a standby the router's own, whose system and
+ * processor say which jobs it may run (docs/plan/standby.md › What it runs).
+ */
+export function localAs(sys: System, known: readonly KnownTarget[] | undefined): System {
+  const away = known?.find((k) => k.name === LOCAL)?.away;
+  if (away === undefined) return sys;
+  return { ...sys, platform: away.system === "macos" ? "darwin" : away.system, arch: away.arch };
+}
+
+/**
  * Of a job's places, those that give it the container it asks for: this machine when it can make one now, and the
  * clouds, whose machines are the job's own already. Never this machine without it: with no place left, why.
  */
@@ -295,16 +307,23 @@ async function containerPlaces(
     return `${key}: \`--container\` is for your own machines, and it goes to ${places.join(", ")}`;
   // An agent from before containers doesn't say its machines can make one: they get no such job.
   const theirs = known?.some((k) => k.name === MACHINE && k.containers === true) === true;
-  const here = own.includes(LOCAL) ? await noContainers(sys) : undefined;
+  const here = own.includes(LOCAL) ? await noContainersOn(sys, known) : undefined;
   const able = places.filter((name) => (name === LOCAL ? here === undefined : name !== MACHINE || theirs));
   const why = here ?? (own.includes(MACHINE) && !theirs ? "none of your other machines can make one now" : undefined);
   if (able.length === 0) return `${key} needs a container, and ${why}: it never runs without`;
   return { places: able, ...(here === undefined ? {} : { why: here }) };
 }
 
+/** Why `local` can make no container for a job, or nothing when it can: a router that is away, as it said last. */
+async function noContainersOn(sys: System, known: readonly KnownTarget[] | undefined): Promise<string | undefined> {
+  const away = known?.find((k) => k.name === LOCAL)?.away;
+  if (away === undefined) return noContainers(sys);
+  return away.containers ? undefined : `${away.name}, which it would wait for, can't make one`;
+}
+
 /** Whether a container here runs what a `runs-on` asks for: Linux, on this machine's processor. */
-function containerSuits(runsOn: Value): boolean {
-  return suits({ runsOn: labelsOf(runsOn) }, { system: "linux", arch: process.arch });
+function containerSuits(runsOn: Value, sys: Pick<System, "arch">): boolean {
+  return suits({ runsOn: labelsOf(runsOn) }, { system: "linux", arch: archOf(sys) });
 }
 
 /** The agent's targets as a job in a container finds them: the user's other machines run Linux, whatever theirs is. */
@@ -410,7 +429,8 @@ export function runsHereNow(job: ProjectJob, here = true): boolean {
 
 /** Whether this machine is one of a job's places, by its targets, its `runs-on`, its labels and the container it asks for. */
 function listedHere(job: ProjectJob): boolean {
-  return !job.uncontained && !job.unlabelled && mayRunHere(job.targets) && commandSuits(job.runsOn, systemOf(job));
+  if (job.uncontained || job.unlabelled || !mayRunHere(job.targets)) return false;
+  return commandSuits(job.runsOn, systemOf(job) ?? job.local?.platform, job.local);
 }
 
 /** The system a listed job runs on here, when it isn't this machine's. */
@@ -428,14 +448,20 @@ function runsCommand(job: Pick<ProjectJob, "targets" | "runsOn" | "ownLabels"> &
   return mayRunHere(job.targets) || (commandSystems(job) !== undefined && job.targets.includes(MACHINE));
 }
 
+const archOf = ({ arch = process.arch }: Pick<System, "arch">): string => arch;
+
 /** This machine's system and processor. */
-function thisMachine(platform: string = process.platform): { system: string; arch: string } {
-  return { system: systemsOf(platform)[0] ?? platform, arch: process.arch };
+function thisMachine(platform: string = process.platform, sys: Pick<System, "arch"> = {}) {
+  return { system: systemsOf(platform)[0] ?? platform, arch: archOf(sys) };
 }
 
 /** Whether a command runs on this machine, by its `runs-on`: one that doesn't say does. */
-function commandSuits(runsOn: readonly string[] | undefined, platform?: string): boolean {
-  return runsOn === undefined || suits({ runsOn, command: true }, thisMachine(platform));
+function commandSuits(
+  runsOn: readonly string[] | undefined,
+  platform?: string,
+  sys?: Pick<System, "arch"> | undefined,
+): boolean {
+  return runsOn === undefined || suits({ runsOn, command: true }, thisMachine(platform, sys));
 }
 
 /**
@@ -448,6 +474,7 @@ function commandPlaces(
   runsOn: readonly string[] | undefined,
   known: readonly KnownTarget[] | undefined,
   platform: string,
+  sys: Pick<System, "arch">,
 ): string[] | string {
   if (runsOn === undefined) return [LOCAL];
   // Those a command never goes to are left out below: a typo is said first, as for any job.
@@ -462,11 +489,11 @@ function commandPlaces(
   const others = known?.find((k) => k.name === MACHINE)?.systems;
   const places = wanted.filter((name) =>
     name === LOCAL
-      ? commandSuits(runsOn, platform)
+      ? commandSuits(runsOn, platform, sys)
       : name === MACHINE && (runsOn.length === 0 || (others?.some((s) => named.has(s)) ?? true)),
   );
   if (places.length > 0) return places;
-  const { system, arch } = thisMachine(platform);
+  const { system, arch } = thisMachine(platform, sys);
   return `${key} runs on ${runsOn.join(", ")}: this machine is ${system} ${arch}, and no other of yours connected to it runs that`;
 }
 
@@ -495,7 +522,14 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
   if (json) {
     const listed = found.map((job) => {
       const { uncontained: _, job: _job, outsideSaid: _said, outsideWhy: _why, ...rest } = job;
-      const { barred: _barred, elsewhere: _elsewhere, ownLabels: _own, unlabelled: _lacks, ...said } = rest;
+      const {
+        barred: _barred,
+        elsewhere: _elsewhere,
+        ownLabels: _own,
+        unlabelled: _lacks,
+        local: _local,
+        ...said
+      } = rest;
       return { ...said, runsHere: runsHereNow(job, runsJobsHere(known)) };
     });
     io.out(`${JSON.stringify({ schema: 1, root, jobs: listed, sets, watch, maxJobs, problems })}\n`);
@@ -851,6 +885,8 @@ interface Run {
   options: Options;
   /** With the repository's root as its folder. */
   sys: System;
+  /** What `local` is, for where its jobs go: this machine, but on a standby (`localAs`). It runs nothing by it. */
+  local: System;
   dir: string;
   background: Background | undefined;
   /** Whether it has several jobs in the queue: several jobs, or a matrix with several entries. */
@@ -932,7 +968,7 @@ export async function runList(
       const routing = jobRouting(settings.routing, name);
       return (
         placesOf({ key: name, settings, ...(job === undefined ? {} : { job }) }, options, sys).includes(LOCAL) &&
-        commandSuits(routing.runsOn, platformOf(name, settings, options, sys))
+        commandSuits(routing.runsOn, platformOf(name, settings, options, sys), sys)
       );
     };
     const its =
@@ -1093,6 +1129,7 @@ export async function runList(
     });
   const tellToCome = () => telling?.say({ jobs: toCome(), ...now() });
   try {
+    const known = await agentTargets(options, dir, sys, stopping.signal);
     const shared: Run = {
       queued(key, job) {
         queuedAs.set(key, [...(queuedAs.get(key) ?? []), job.id]);
@@ -1116,6 +1153,7 @@ export async function runList(
       needed: (key) => [...planned.values()].some((job) => job.needs.includes(key)),
       options,
       sys: at,
+      local: localAs(at, known),
       dir,
       background,
       several: planned.size > 1,
@@ -1139,7 +1177,7 @@ export async function runList(
       get signal() {
         return signal;
       },
-      known: await agentTargets(options, dir, sys, stopping.signal),
+      known,
       temp,
       contextOf(workflow) {
         const before = contexts.get(workflow.file);
@@ -1149,6 +1187,8 @@ export async function runList(
         return context;
       },
     };
+    // None of them is to run here on a standby, where `local` is another machine: none holds up another.
+    if (shared.local !== at) for (const job of planned.values()) job.inTurn = false;
     // One that this machine doesn't have the labels for takes no turn with those that run here. With changes in the
     // working tree it runs nowhere, as no other machine takes it either: the queue says so.
     const inTree = background === undefined && !sys.env.TOWERLINE_JOB;
@@ -1353,11 +1393,11 @@ async function runCommandJob(
   const routing = jobRouting(settings.routing, key);
   const asked = targetsOf(run.options, routing);
   const container = containerOf(run.options, routing, run.sys);
-  const platform = platformOf(key, settings, run.options, run.sys);
+  const platform = platformOf(key, settings, run.options, run.local);
   const runsOn = commandSystems({ ...routing, container });
-  let could = commandPlaces(key, asked, runsOn, knownTo(container, run.known), platform);
+  let could = commandPlaces(key, asked, runsOn, knownTo(container, run.known), platform, run.local);
   if (typeof could !== "string" && container !== undefined) {
-    const contained = await containerPlaces(key, could, run.options, run.known, run.sys);
+    const contained = await containerPlaces(key, could, run.options, run.known, run.local);
     could = typeof contained === "string" ? contained : contained.places;
   }
   if (typeof could === "string") {
@@ -1505,7 +1545,7 @@ async function runWorkflowJob(
   let wanted = able.places;
   const passed = barredSaid(able.barred);
   if (container !== undefined) {
-    const contained = await containerPlaces(job.key, wanted, options, run.known, run.sys);
+    const contained = await containerPlaces(job.key, wanted, options, run.known, run.local);
     if (typeof contained === "string") {
       // Since it was checked: its engine stopped.
       say(contained);
@@ -1533,8 +1573,8 @@ async function runWorkflowJob(
     // runs the entries `entriesHere` picks (runs-on a notice there, as ever); another target, those whose runs-on
     // names a system it runs. A job only for the user's machines runs this one's entries only (those its others run,
     // when this one runs no jobs, or can't run this one): which run never depends on what is connected.
-    const here = entriesHere(all, runsOnFor, container === undefined ? run.sys.platform : "linux");
-    const suited = (entry: Entry) => container === undefined || containerSuits(runsOnFor(entry));
+    const here = entriesHere(all, runsOnFor, container === undefined ? run.local.platform : "linux");
+    const suited = (entry: Entry) => container === undefined || containerSuits(runsOnFor(entry), run.local);
     const local = onlyOwn(asked);
     // A pull request's machine runs the entries its plan gave it, of the jobs it named; `--entry`, those it names.
     const only = options.pull?.entries[job.key];
@@ -1635,7 +1675,7 @@ async function runWorkflowJob(
           // Never passed for not running: it fails, saying where it could have.
           const where = `none of its targets (${asked.join(", ")}) runs ${text(runsOnFor(entry))}`;
           say(
-            `${name}: can't run: ${where}${container === undefined ? "" : `, in the container it asks for (Linux, ${process.arch})`}${passed === "" ? "" : `; it can't run ${passed}`}`,
+            `${name}: can't run: ${where}${container === undefined ? "" : `, in the container it asks for (Linux, ${archOf(run.local)})`}${passed === "" ? "" : `; it can't run ${passed}`}`,
           );
           return { result: "failure", outputs: {}, code: RUN_EXIT.failed, unrun: true };
         },
@@ -1953,6 +1993,7 @@ function placesOf(
  */
 export async function placeJobs(found: readonly ProjectJob[], sys: System): Promise<KnownTarget[]> {
   const known = await knownTargets(sys);
+  const own = localAs(sys, known);
   // Asked of git once for each workflow, not for each of its jobs.
   const contexts = new Map<Workflow, Promise<Record<string, Value>>>();
   const contextOf = (workflow: Workflow) => {
@@ -1961,6 +2002,7 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
     return context;
   };
   for (const job of found) {
+    if (own !== sys) job.local = { platform: own.platform, arch: archOf(own) };
     // A command whose targets have none of the user's machines is said as such by the listing.
     if (job.run !== undefined && !runsCommand(job)) continue;
     const places =
@@ -1971,7 +2013,8 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
             job.targets,
             commandSystems(job),
             knownTo(job.container, known),
-            systemOf(job) ?? sys.platform,
+            systemOf(job) ?? own.platform,
+            own,
           );
     const { barred = {} } = job;
     const open = typeof places === "string" ? places : places.filter((name) => barred[name] === undefined);
@@ -1993,7 +2036,7 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
       typeof labelled === "string" || job.container === undefined
         ? labelled
         : await containerPlaces(job.key, labelled, {}, known, sys);
-    const suited = typeof able === "string" ? able : await containedPlaces(job, able, known, contextOf);
+    const suited = typeof able === "string" ? able : await containedPlaces(job, able, known, own, contextOf);
     const problem = typeof suited === "string" ? suited : placementProblem(job.key, suited.places, job.weight, known);
     if (problem !== undefined) job.blockers.push(problem.slice(job.key.length).replace(/^: /, "").trim());
     else {
@@ -2042,6 +2085,7 @@ async function containedPlaces(
   { key, job, container, targets }: ProjectJob,
   able: string[] | { places: string[]; why?: string },
   known: readonly KnownTarget[],
+  own: Pick<System, "arch">,
   contextOf: (workflow: Workflow) => Promise<Record<string, Value>>,
 ): Promise<{ places: string[]; why?: string } | string> {
   const { places, ...rest } = Array.isArray(able) ? { places: able } : able;
@@ -2051,18 +2095,18 @@ async function containedPlaces(
   const theirs = knownTo(container, known);
   const goes = (name: string, { runsOn, here }: Ask) =>
     name === LOCAL
-      ? here && containerSuits(runsOn)
+      ? here && containerSuits(runsOn, own)
       : runsOnSystems(runsOn, theirs?.find((k) => k.name === name)?.systems);
   // One for the user's machines alone leaves out its entries for other systems, as its run does.
   const mine = onlyOwn(targets) ? asks.filter(({ here }) => here) : asks;
   const said = (some: Ask[]) => [...new Set(some.map(({ runsOn }) => labelsOf(runsOn).join(", ")))].join("; ");
   const nowhere = mine.filter((ask) => !places.some((name) => goes(name, ask)));
   if (nowhere.length > 0) {
-    return `${key}: none of its targets (${targets.join(", ")}) runs ${said(nowhere)}, in the container it asks for (Linux, ${process.arch})`;
+    return `${key}: none of its targets (${targets.join(", ")}) runs ${said(nowhere)}, in the container it asks for (Linux, ${archOf(own)})`;
   }
   const suited = places.filter((name) => mine.some((ask) => goes(name, ask)));
   if (!places.includes(LOCAL) || suited.includes(LOCAL)) return { places: suited, ...rest };
-  return { places: suited, why: `it runs on ${said(mine)}, and this machine's are Linux ${process.arch}` };
+  return { places: suited, why: `it runs on ${said(mine)}, and this machine's are Linux ${archOf(own)}` };
 }
 
 /**
@@ -2115,6 +2159,7 @@ export async function misplacement(
 ): Promise<string | undefined> {
   const known = await agentTargets(options, dir, sys);
   if (known === undefined) return undefined;
+  const own = localAs(sys, known);
   const keys = found.command === undefined ? found.jobs.map((job) => job.key) : [found.command];
   // Each note once, whatever number of its jobs it is true of.
   const said = new Set<string>();
@@ -2129,11 +2174,18 @@ export async function misplacement(
     const routing = jobRouting(found.settings.routing, key);
     const listed = targetsOf(options, routing);
     const container = containerOf(options, routing, sys);
-    const platform = platformOf(key, found.settings, options, sys);
+    const platform = platformOf(key, found.settings, options, own);
     let places =
       found.command === undefined
         ? queueTargets(listed, othersRun(known))
-        : commandPlaces(key, listed, commandSystems({ ...routing, container }), knownTo(container, known), platform);
+        : commandPlaces(
+            key,
+            listed,
+            commandSystems({ ...routing, container }),
+            knownTo(container, known),
+            platform,
+            own,
+          );
     if (typeof places === "string") return places;
     const job = found.jobs.find((one) => one.key === key);
     const able = job === undefined ? { places, barred: {} } : runnable(job, found.settings, places, options, sys);
@@ -2187,7 +2239,7 @@ async function targetsHereFor(
  * The agent's targets, started when none runs; nothing when it can't be (queueing says why then), or on `signal`, which
  * ends the wait for it.
  */
-async function agentTargets(
+export async function agentTargets(
   options: Options,
   dir: string,
   sys: System,

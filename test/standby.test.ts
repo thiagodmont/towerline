@@ -1,0 +1,335 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, startAgent } from "../src/agent.ts";
+import { withoutGitEnv } from "../src/checkout.ts";
+import { cli } from "../src/cli.ts";
+import type { CodeHost, CommitStatus } from "../src/codehost.ts";
+import { localAs } from "../src/jobs.ts";
+import { LocalTarget, systemsOf } from "../src/model.ts";
+import { paths } from "../src/paths.ts";
+import { statusOf } from "../src/report.ts";
+import { MIN_FREE_BYTES } from "../src/run.ts";
+import { type Machine, machinesAway, parseStandsFor, readStandsFor, type StandsFor } from "../src/standby.ts";
+import { realSystem, type StopSignal, type System } from "../src/system.ts";
+import { estimates } from "../src/views.ts";
+import { LastingTarget } from "./fixtures/target.ts";
+import { until } from "./until.ts";
+
+const main = join(import.meta.dir, "..", "src", "main.ts");
+const REMOTE = "https://github.com/acme/web.git";
+
+const HERE = { system: systemsOf(process.platform)[0] as string, arch: process.arch as string };
+/** The router is another kind of machine than the one the tests run on: what is planned by this one's shows. */
+const THERE = { system: HERE.system === "macos" ? "linux" : "macos", arch: HERE.arch === "arm64" ? "x64" : "arm64" };
+const router: Machine = { name: "mac", ...THERE, slots: 4, containers: true, labels: ["chrome"] };
+const phone: Machine = { name: "phone", ...HERE, slots: 1, containers: false, labels: ["gpu"] };
+const standsFor: StandsFor = { router, machines: [{ ...phone, projects: null }] };
+
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "tl-home-"));
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+describe("whom a standby stands in for", () => {
+  it("is what its folder says, read whole or not at all", () => {
+    const file = paths(home).standby;
+    expect(readStandsFor(file)).toBeUndefined();
+    writeFileSync(file, JSON.stringify({ ...standsFor, router: { ...router, labels: ["chrome", "chrome"], more: 1 } }));
+    expect(readStandsFor(file)).toEqual(standsFor);
+    writeFileSync(file, "{");
+    expect(() => readStandsFor(file)).toThrow("doesn't say whom this standby stands in for");
+    writeFileSync(file, "{}");
+    expect(() => readStandsFor(file)).toThrow("`router`: a machine is said as an object");
+    rmSync(file);
+    mkdirSync(file);
+    expect(() => readStandsFor(file)).toThrow();
+  });
+
+  it("is refused, saying what is wrong", () => {
+    const said = (its: object, machines: unknown = []) => parseStandsFor({ router: { ...router, ...its }, machines });
+    for (const [its, why] of [
+      [{ name: "a b" }, "`name`"],
+      [{ system: "mac os" }, "`system`"],
+      [{ arch: 1 }, "`arch`"],
+      [{ slots: -1 }, "`slots`"],
+      [{ containers: "yes" }, "`containers`"],
+      [{ labels: ["macos"] }, "`macos` isn't a label"],
+    ] as const) {
+      expect(said(its)).toContain(why);
+    }
+    expect(parseStandsFor([])).toBe("it isn't an object");
+    expect(said({}, "phone")).toContain("`machines` is a list");
+    expect(said({}, new Array(101).fill(phone))).toContain("100 at most");
+    expect(said({}, [{ ...phone, name: "" }])).toContain("`machines`: a machine's `name`");
+    expect(said({}, [{ ...phone, projects: [1] }])).toContain("`projects`");
+    expect(said({}, [phone])).toEqual(standsFor);
+  });
+
+  it("has its other machines in the list, none of them there", () => {
+    expect(machinesAway(standsFor, "1.2.3")).toMatchObject([
+      { name: "phone", ...HERE, slots: 1, labels: ["gpu"], connected: false, here: false, version: "1.2.3" },
+    ]);
+  });
+});
+
+describe("the router's machine on a standby", () => {
+  const local = new LocalTarget({ slots: 0, away: router, labels: () => ["mine"] });
+  const job = { id: "j", weight: 4 };
+
+  it("takes what it could run, and never has room", () => {
+    expect([local.slots, local.systems, local.labels]).toEqual([4, [THERE.system], ["chrome"]]);
+    expect([local.unavailable(), local.fits(job), local.hasRoom(job, [])]).toEqual([undefined, true, false]);
+    expect(local.hasRoom({ weight: 0 }, [])).toBe(false);
+    expect([local.awaits(job), local.awaits({ ...job, weight: 5 })]).toEqual([["mac"], []]);
+    expect(new LocalTarget({ slots: 4 }).awaits(job)).toEqual([]);
+    // Its slots are its own to change.
+    local.resize(0);
+    expect(local.slots).toBe(4);
+  });
+
+  it("says no time for the jobs that wait for it", () => {
+    const queued = { ...job, name: "ci/a", project: "web", state: "queued", targets: ["local"], weight: 1 };
+    const starts = (away: object) => {
+      const info = { slots: 4, targets: [{ name: "local", ...away }] };
+      return estimates(info as never, [queued as never], new Map([["j", 1000]]), 5).get("j");
+    };
+    expect([starts({}), starts({ away: router })]).toEqual([5, undefined]);
+  });
+
+  it("is what a run plans its jobs by", () => {
+    const sys = realSystem();
+    expect(localAs(sys, undefined)).toBe(sys);
+    expect(localAs(sys, [{ name: "local" }])).toBe(sys);
+    for (const [system, platform] of [
+      ["macos", "darwin"],
+      ["linux", "linux"],
+    ] as const) {
+      expect(localAs(sys, [{ name: "local", away: { ...router, system } }])).toMatchObject({
+        platform,
+        arch: THERE.arch,
+      });
+    }
+  });
+});
+
+describe("a run on a standby", () => {
+  let repo: string;
+  let agent: Agent | undefined;
+  let cloud: LastingTarget;
+  let posted: CommitStatus[];
+  const stops = new Set<(signal: StopSignal) => void>();
+  const error = console.error;
+
+  beforeEach(() => {
+    repo = realpathSync(mkdtempSync(join(tmpdir(), "tl-repo-")));
+    cloud = new LastingTarget("instabox", 5);
+    posted = [];
+    console.error = () => {};
+  });
+  afterEach(async () => {
+    console.error = error;
+    // Its runs first: one that finds no agent starts another.
+    const log = paths(home).detachedLog;
+    const runs = existsSync(log) ? [...readFileSync(log, "utf8").matchAll(/^\S+ \[(\d+)\]/gm)] : [];
+    for (const pid of new Set(runs.map((m) => Number(m[1])))) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Over already.
+      }
+    }
+    await agent?.stop();
+    agent = undefined;
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  const start = (its: StandsFor = standsFor) => {
+    writeFileSync(paths(home).standby, JSON.stringify(its));
+    agent = startAgent({
+      dir: home,
+      targets: [cloud],
+      followMs: 5,
+      self: [process.execPath, main],
+      env: { ...process.env, TOWERLINE_NOTIFY: "0" },
+      hostOf: () =>
+        ({
+          pullRequest: async () => undefined,
+          pullUrl: () => "",
+          postStatus: async (_: string, status: CommitStatus) => {
+            posted.push(status);
+            return "posted";
+          },
+        }) as unknown as CodeHost,
+    });
+    return agent;
+  };
+
+  async function towerline(...args: string[]) {
+    const sys: System = {
+      ...realSystem(),
+      env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
+      cwd: repo,
+      self: [process.execPath, main],
+      freeBytes: () => MIN_FREE_BYTES * 10,
+      onSignal: (stop) => {
+        stops.add(stop);
+        return () => stops.delete(stop);
+      },
+    };
+    const out = { out: "", err: "" };
+    const code = await cli(args, { out: (t) => (out.out += t), err: (t) => (out.err += t) }, sys);
+    return { code, ...out };
+  }
+
+  function committed(files: Record<string, string>) {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(repo, name, ".."), { recursive: true });
+      writeFileSync(join(repo, name), text);
+    }
+    for (const args of [
+      ["init", "-q", "-b", "main"],
+      ["remote", "add", "origin", REMOTE],
+      ["add", "-A"],
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "one"],
+    ]) {
+      const done = Bun.spawnSync(["git", "-C", repo, ...args], { env: withoutGitEnv(process.env) });
+      if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+    }
+  }
+
+  const job = (runsOn: string, more = "") => `{ runs-on: ${runsOn}, ${more}steps: [{ run: "true" }] }`;
+  const ITS = `[self-hosted, ${THERE.system}, ${THERE.arch}]`;
+  const CI = {
+    ".towerline/workflows/ci.yml": `
+on: push
+jobs:
+  box: ${job("ubuntu-latest")}
+  either: ${job("ubuntu-latest")}
+  mine: ${job(ITS)}
+  labelled: ${job("self-hosted")}
+  boxed: ${job("ubuntu-latest")}
+  each: ${job('"\${{ matrix.on }}"', "strategy: { matrix: { on: [macos-latest, ubuntu-latest] } }, ")}
+`,
+    ".towerline/towerline.yml": `
+jobs:
+  ci/box: { targets: [instabox] }
+  ci/either: { targets: [local, instabox] }
+  ci/mine: { targets: [local] }
+  ci/labelled: { targets: [local], labels: [gpu] }
+  ci/boxed: { targets: [local], container: "node:22" }
+  ci/each: { targets: [local] }
+  build/all: { targets: [local], run: make }
+  build/there: { targets: [local], runs-on: [${THERE.system}, ${THERE.arch}], run: make }
+  build/not: { targets: [local], runs-on: ${HERE.system}, run: make }
+sets:
+  two: [ci/mine, ci/either]
+  all: [ci/box, ci/either, ci/mine, ci/labelled, ci/boxed, ci/each, build/all, build/there]
+`,
+  };
+
+  it("sends to a cloud what may go there, and has the rest wait for the user's own machines", async () => {
+    committed(CI);
+    const { queue } = start();
+    expect(await towerline("run", "--detach", "--report", "--set", "all")).toMatchObject({ code: 0 });
+    await until("all of them", () => queue.list().length === 8 && queue.list("running").length === 2);
+    const each = THERE.system === "macos" ? "macos-latest" : "ubuntu-latest";
+    const away = Object.fromEntries(
+      queue.list("queued").map((job) => [job.name, [job.targets.join(), queue.away([job]).get(job.id)?.join()]]),
+    );
+    expect(away).toEqual({
+      "ci/mine": ["local", "mac"],
+      "ci/labelled": ["local,machine", "phone"],
+      "ci/boxed": ["local", "mac"],
+      [`ci/each (${each})`]: ["local", "mac"],
+      "build/all": ["local", "mac"],
+      "build/there": ["local", "mac"],
+    });
+    expect(cloud.started.map((job) => job.name).sort()).toEqual(["ci/box", "ci/either"]);
+    // Sent there this once, a job waits for it too.
+    expect(await towerline("run", "--detach", "--on", "here", "--job", "ci/box")).toMatchObject({ code: 0 });
+    await until("it to wait", () => queue.list("queued").some((job) => job.name === "ci/box"));
+    const said = () => posted.find(({ context }) => context === "towerline/ci/mine");
+    await until("its status", said);
+    expect(said()).toMatchObject({ state: "pending", description: "waiting for mac, which is away" });
+  });
+
+  it("lists the project's jobs as it runs them", async () => {
+    committed(CI);
+    start({ router, machines: [] });
+    const { jobs } = JSON.parse((await towerline("jobs", "--json")).out) as {
+      jobs: { key: string; runsHere: boolean; blockers: string[]; local?: unknown }[];
+    };
+    const of = (key: string) => jobs.find((job) => job.key === key);
+    expect(of("build/there")).toMatchObject({ runsHere: true, blockers: [] });
+    expect(of("build/there")).not.toHaveProperty("local");
+    expect(of("build/not")?.blockers).toEqual([expect.stringContaining(`${THERE.system} ${THERE.arch}`)]);
+  });
+
+  it("says that more jobs come when the router's system has more of a matrix, and only then", async () => {
+    const of = (system: string) => (system === "macos" ? "macos" : "ubuntu");
+    const matrix = (on: string[]) => job('"\${{ matrix.on }}"', `strategy: { matrix: { on: [${on.join(", ")}] } }, `);
+    committed({
+      ".towerline/workflows/ci.yml": `
+on: push
+jobs:
+  two: ${matrix([`${of(THERE.system)}-latest`, `${of(THERE.system)}-14`, `${of(HERE.system)}-latest`])}
+  one: ${matrix([`${of(THERE.system)}-latest`, `${of(HERE.system)}-14`, `${of(HERE.system)}-latest`])}
+`,
+    });
+    const { queue } = start();
+    const said = async (key: string) => (await towerline("run", "--detach", "--job", key)).err;
+    expect([await said("ci/two"), await said("ci/one")]).toEqual([
+      expect.stringContaining("the rest of"),
+      expect.not.stringContaining("the rest of"),
+    ]);
+    await until("all three", () => queue.list("queued").length === 3);
+  });
+
+  it("holds up no job for another that waits for the router, when someone runs a set there", async () => {
+    committed(CI);
+    start();
+    const going = towerline("run", "--set", "two");
+    await until("the second on the cloud", () => cloud.started.some((job) => job.name === "ci/either"));
+    for (const stop of stops) stop("SIGINT");
+    expect((await going).code).not.toBe(0);
+  });
+
+  it("refuses what the router would, by what that one is", async () => {
+    committed(CI);
+    const { queue } = start({ router: { ...router, containers: false }, machines: [] });
+    const { code, err } = await towerline("run", "--detach", "--job", "build/not");
+    expect([code, err]).toEqual([2, expect.stringContaining(`this machine is ${THERE.system} ${THERE.arch}`)]);
+    const boxed = await towerline("run", "--detach", "--job", "ci/boxed");
+    expect([boxed.code, boxed.err]).toEqual([
+      2,
+      expect.stringContaining("needs a container, and mac, which it would wait for, can't make one"),
+    ]);
+    await towerline("run", "--detach", "--job", "ci/labelled");
+    expect(queue.list()).toMatchObject([
+      { name: "ci/labelled", state: "failed", why: expect.stringContaining("no machine of yours that can run it") },
+    ]);
+  });
+
+  it("goes to one of the router's other machines, as that one said last that it can make a container", async () => {
+    committed({
+      ...CI,
+      ".towerline/towerline.yml": 'jobs:\n  ci/boxed: { targets: [machine], container: "node:22" }\n',
+    });
+    const { queue } = start({ router, machines: [{ ...phone, containers: true, projects: null }] });
+    expect(await towerline("run", "--detach", "--job", "ci/boxed")).toMatchObject({ code: 0 });
+    const [job] = await until("it to wait", () => queue.list("queued").length > 0 && queue.list("queued"));
+    expect(queue.away().get(job?.id as string)).toEqual(["phone"]);
+  });
+});
+
+describe("the status of a job that waits for a machine", () => {
+  it("says which, once it is in the queue alone", () => {
+    const job = { name: "ci/a", state: "queued", target: null, targets: ["local"], startedAt: null, endedAt: null };
+    const of = (its: object, away: string[]) => statusOf({ ...job, ...its } as never, false, away).description;
+    expect(of({}, ["mac", "phone"])).toBe("waiting for mac or phone, which are away");
+    expect(of({ state: "passed" }, ["mac"])).toBe("passed");
+  });
+});

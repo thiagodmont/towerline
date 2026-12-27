@@ -45,6 +45,7 @@ describe("Towerline's folder", () => {
       machines: "/d/machines.json",
       router: "/d/router.json",
       home: "/d/home.json",
+      standby: "/d/standby.json",
       runs: "/d/runs",
       upgrades: "/d/upgrades",
       pushed: "/d/pushed",

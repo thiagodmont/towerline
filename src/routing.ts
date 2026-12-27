@@ -7,6 +7,7 @@
 
 import { type HasLabels, labelList, labelsProblem, MOST_LABELS } from "./labels.ts";
 import { badLock, type Job, lockList, locksByTarget, MAX_LOCKS } from "./model.ts";
+import type { Machine } from "./standby.ts";
 
 /** What the settings may say of a job. */
 export interface JobSettings {
@@ -567,6 +568,8 @@ export interface KnownTarget {
   /** The labels this machine has (`local`), or each machine of `machine`: when the agent says (since 0.32.0). */
   labels?: string[];
   machines?: HasLabels[];
+  /** For `local` on a standby, the router's own machine, which that stands for: it is away, and its jobs wait for it. */
+  away?: Pick<Machine, "name" | "system" | "arch" | "containers">;
   /** Why it can't run jobs now, when it can't (its login is missing). */
   unavailable?: string;
   /**

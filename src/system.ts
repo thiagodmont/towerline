@@ -17,6 +17,8 @@ export interface ExecOptions {
 export interface System {
   env: Readonly<Record<string, string | undefined>>;
   platform: string;
+  /** Its processor: this process's, unless said. */
+  arch?: string;
   home: string;
   uid: number;
   /** How to start this program again (`selfCommand`). */

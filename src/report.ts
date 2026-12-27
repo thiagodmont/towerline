@@ -1,16 +1,16 @@
 import { type CodeHost, type CommitStatus, hostOf as codeHostOf } from "./codehost.ts";
 import { FINAL, type Job } from "./model.ts";
 import { LOCAL, machineOf, takesNoSlot } from "./routing.ts";
-import { duration } from "./run.ts";
+import { awayText, duration } from "./run.ts";
 import type { Store } from "./store.ts";
 
 /**
  * What a job's status says on its commit, at the code host: its state there, its name, and a line of words, which say
  * the target that runs it (`passed on github in 1 min 41 s`), or which of the user's machines (`passed on phone`). The name never does: the code host keys a status by its
  * name, and a job's target is known only once it has a slot, so a name with it would leave its pending status behind.
- * `goesOn`: its run was cut short, and is to be finished (`Unfinished`).
+ * `goesOn`: its run was cut short, and is to be finished (`Unfinished`). `away`: the machines it waits for, on a standby.
  */
-export function statusOf(job: Job, goesOn = false): CommitStatus {
+export function statusOf(job: Job, goesOn = false, away: readonly string[] = []): CommitStatus {
   const context = `towerline/${job.name}`.slice(0, 200);
   const took = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
   const on = job.target === null ? "" : ` on ${machineOf(job) ?? job.target}`;
@@ -21,6 +21,7 @@ export function statusOf(job: Job, goesOn = false): CommitStatus {
     switch (starting ? "queued" : job.state) {
       case "queued":
         if (waits) return ["pending", `waiting for a machine${on}`];
+        if (job.state === "queued" && away.length > 0) return ["pending", `waiting for ${awayText(away)}`];
         // Where it will run, when only one target may run it.
         return [
           "pending",
@@ -76,6 +77,8 @@ export interface ReporterOptions {
   say?: (text: string) => void;
   /** Waits until what is posted is saved elsewhere (`Saving`), for a standby. */
   saved?: () => Promise<void>;
+  /** The user's machines that a queued job waits for, none of them there: said where they don't come and go (a standby). */
+  away?: (job: Job) => readonly string[] | undefined;
 }
 
 /**
@@ -95,6 +98,7 @@ export class Reporter {
   readonly #now: () => number;
   readonly #say: (text: string) => void;
   readonly #saved: (() => Promise<void>) | undefined;
+  readonly #away: (job: Job) => readonly string[] | undefined;
   /** The jobs being posted: a change meanwhile is posted by the same loop. */
   readonly #posting = new Map<string, Promise<void>>();
   /** The jobs that changed while being posted. */
@@ -116,8 +120,10 @@ export class Reporter {
     now = Date.now,
     say = (text) => console.error(`towerline agent: ${text}`),
     saved,
+    away = () => undefined,
   }: ReporterOptions) {
     this.#saved = saved;
+    this.#away = away;
     this.#store = store;
     this.#cancel = cancel;
     this.#hostOf = hostOf;
@@ -130,7 +136,7 @@ export class Reporter {
 
   /** Its status, which is no end for one that is to be queued again. */
   #statusOf(job: Job): CommitStatus {
-    return statusOf(job, job.cut === true && job.run !== undefined && this.#store.isOpen(job.run));
+    return statusOf(job, job.cut === true && job.run !== undefined && this.#store.isOpen(job.run), this.#away(job));
   }
 
   /** A job changed: its status is posted, when it asked for that. */

@@ -2,6 +2,7 @@ import type { PullRequest } from "./codehost.ts";
 import { type HasLabels, labelsNamed, labelsProblem, lacking } from "./labels.ts";
 import { NO_SLOTS } from "./role.ts";
 import type { Container } from "./routing.ts";
+import type { Machine } from "./standby.ts";
 
 /** A job's states. `queued` waits for a slot; the last four are final. */
 export const STATES = ["queued", "running", "passed", "failed", "canceled", "lost"] as const;
@@ -286,7 +287,7 @@ export interface Target {
    * is a cloud's, to which they are nothing.
    */
   labelsFor?(job: JobRequest): readonly (readonly string[])[];
-  /** For a target of several machines, those that could run a job, by name, when none of them is there now. */
+  /** For the user's own machines, those that could run a job, by name, when none of them is there now. */
   awaits?(job: Placed): readonly string[];
   /** What it is called in a message, when its name isn't a word the project's settings may have used. */
   readonly called?: string;
@@ -395,18 +396,28 @@ export class LocalTarget implements Target {
   readonly #labels: () => readonly string[];
   readonly #hooks: LocalHooks;
   readonly #runs = new Map<string, Status>();
+  /** On a standby, the router's own machine: it is this target there, and away. What only it may run waits for it. */
+  readonly away: Machine | undefined;
 
   constructor({
     name = "local",
     slots = 1,
     platform = process.platform,
     labels = () => [],
+    away,
     ...hooks
-  }: { name?: string; slots?: number; platform?: string; labels?: () => readonly string[] } & LocalHooks = {}) {
+  }: {
+    name?: string;
+    slots?: number;
+    platform?: string;
+    labels?: () => readonly string[];
+    away?: Machine | undefined;
+  } & LocalHooks = {}) {
     this.name = name;
-    this.#slots = slotCount(slots);
-    this.systems = systemsOf(platform);
-    this.#labels = labels;
+    this.away = away;
+    this.#slots = slotCount(away?.slots ?? slots);
+    this.systems = away === undefined ? systemsOf(platform) : [away.system];
+    this.#labels = away === undefined ? labels : () => away.labels;
     this.#hooks = hooks;
   }
 
@@ -415,9 +426,13 @@ export class LocalTarget implements Target {
     return this.#slots;
   }
 
-  /** Gives it another number of slots. With fewer, what runs goes on: nothing more starts until there is room. */
+  /**
+   * Gives it another number of slots. With fewer, what runs goes on: nothing more starts until there is room. Those of a
+   * router that is away are its own to change.
+   */
   resize(slots: number): void {
-    this.#slots = slotCount(slots);
+    const count = slotCount(slots);
+    if (this.away === undefined) this.#slots = count;
   }
 
   /** The labels its user gave it (docs/plan/labels.md). */
@@ -449,7 +464,12 @@ export class LocalTarget implements Target {
     return this.slots > 0 && job.weight <= this.slots;
   }
 
+  awaits(job: Placed): readonly string[] {
+    return this.away !== undefined && this.fits(job) ? [this.away.name] : [];
+  }
+
   hasRoom(job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean {
+    if (this.away !== undefined) return false;
     if (this.apart(job)) return this.slots > 0 && running.filter((j) => this.apart(j)).length < MOST_APART;
     return running.reduce((used, j) => used + j.weight, 0) + job.weight <= this.slots;
   }
