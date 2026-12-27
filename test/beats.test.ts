@@ -262,6 +262,7 @@ describe("a router's beats", () => {
     const heard = { ...quiet, heard: expect.any(Number) };
     expect(well).toEqual(heard);
     const stands = { since: 5, why: null };
+    expect(await view({ yours: false })).toEqual({ ...heard, owes: true });
     expect(await view({ yours: false, standby: { since: 5 } })).toEqual({ ...heard, stands, owes: true });
     const why = "no room";
     const broken = await view({ standby: { since: 5, why }, prepared: { version: "1.2.3", why } });
@@ -278,11 +279,21 @@ describe("a router's beats", () => {
     expect(await view(new Error("broken"))).toEqual({ ...heard, wrong, prepared: { version: "1.2.3", why: null } });
     at({ paused: true });
     expect(await view({})).toEqual({ ...heard, paused: true });
+    // Of another starter it knows nothing yet.
+    at({ address: "http://127.0.0.1:1" });
+    const other = { ...quiet, address: "http://127.0.0.1:1", wrong: expect.any(String) };
+    expect(await view({})).toEqual(other);
     writeFileSync(file(), "{");
-    const unread = { ...heard, address: null, wrong: expect.stringContaining("isn't JSON") };
+    const unread = { ...quiet, address: null, wrong: expect.stringContaining("isn't JSON") };
     expect(await view({})).toEqual(unread);
     its.stop();
     await its.asks();
+    // Nor does one that stops leave anyone waiting for its next.
+    at();
+    const slow = starts({ standsFor: () => new Promise(() => {}) });
+    const asked = slow.asks();
+    slow.stop();
+    await asked;
   });
 
   it("have it leave the pushes to a standby, say so once, and take none for an answer that came before", async () => {

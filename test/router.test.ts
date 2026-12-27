@@ -132,8 +132,10 @@ describe("towerline router", () => {
     expect(JSON.parse(readFileSync(file(), "utf8")).paused).toBe(true);
     // The next beat says it.
     told.answers = [{}];
-    await new AgentClient(paths(dir).socket).request("POST", "/v1/router");
+    const client = new AgentClient(paths(dir).socket);
+    await client.request("POST", "/v1/router");
     expect(told.beats.at(-1)?.stand).toBe(false);
+    expect((await client.request("DELETE", "/v1/router")).status).toBe(405);
   });
 
   it("says what it takes, and that an agent from before has to restart, or what it answers", async () => {
