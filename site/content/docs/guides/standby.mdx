@@ -79,7 +79,11 @@ towerline router add cloudflare
 
 It asks for a GitHub token first, and gives you a link to GitHub's page for one, with the name, the rights and the end date filled in. There, choose **Only select repositories** and pick the ones that `add` names, then **Generate token**, and paste it. An organization may have to approve the token first.
 
-Next it asks for each cloud's key. Neither is shown as you paste it: press Enter after it all the same. Then it says what it will make, what that costs and which projects it hears, and asks `Go on? [y/N]`. Type `y`. A minute or so later:
+Next it asks for each cloud's key. Neither is shown as you paste it: press Enter after it all the same, or press only Enter to leave that cloud out.
+
+A key that your terminal has set already, such as `CI_BOAT_KEY`, is taken without a question. To be asked for it all the same, start with `env -u CI_BOAT_KEY towerline router add cloudflare`.
+
+Then it says what it will make, which keys go with it, what that costs and which projects it hears, and asks `Go on? [y/N]`. Type `y`. A minute or so later:
 
 ```text
 ✓ It is ready: it takes over once this machine is away for 2 minutes, and gives back what it did when it returns
