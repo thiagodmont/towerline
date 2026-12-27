@@ -1038,6 +1038,34 @@ describe("a runner that leaves its router", () => {
   });
 });
 
+describe("a runner's asks", () => {
+  it("say which labels it heard last, also ones that it doesn't take: its router says them until it does", async () => {
+    const says: unknown[] = [[], ["gpu"], ["macos"]];
+    const heard: unknown[] = [];
+    const held = Promise.withResolvers<void>();
+    const { cert, key } = makeCertificate();
+    const mac = Bun.serve({
+      ...{ hostname: "127.0.0.1", port: 0, tls: { cert, key } },
+      fetch: async (req) => {
+        heard.push(((await req.json()) as { labels?: unknown }).labels ?? "none");
+        if (says.length === 0) await held.promise;
+        return Response.json({ name: "phone", router: { name: "mac", about }, mayPush: false, labels: says.shift() });
+      },
+    });
+    const its: RouterFile = { address: `https://127.0.0.1:${mac.port}`, name: "phone", cert, key: "c".repeat(64) };
+    const work = { ask: () => ({ free: 1, jobs: [] }), take: () => {} };
+    const link = new Link({ router: its, about: () => about, say: () => {}, work, retryMs: 10 });
+    try {
+      await until("it to have heard them all", () => heard.length === 4);
+      expect([heard, its.labels]).toEqual([["none", [], ["gpu"], ["macos"]], ["gpu"]]);
+    } finally {
+      await link.stop();
+      held.resolve();
+      await mac.stop(true);
+    }
+  });
+});
+
 describe("a router whose address changed", () => {
   it("is found again by its runner on its networks, trusted by its certificate alone, and kept", async () => {
     const { address, line } = await router();
