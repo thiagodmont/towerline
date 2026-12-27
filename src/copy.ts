@@ -1,14 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { writeSecret } from "./certificate.ts";
-import type { RunHow } from "./coming.ts";
-import { endOfLog, logOf, ownKept } from "./logs.ts";
+import { endOfLog, logOf } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
-import type { Again, Job } from "./model.ts";
 import { inodeOf, type Paths } from "./paths.ts";
 import { cloneOf } from "./pushes.ts";
-import { SET_NAME } from "./routing.ts";
-import { type KeptIn, type OpenRun, Store } from "./store.ts";
+import { type KeptIn, Store } from "./store.ts";
 import { readSeen, writeSeen } from "./watch.ts";
 
 /*
@@ -74,16 +72,21 @@ function headsIn(p: Paths, repositories: readonly { repo: string }[]): Copy["hea
 }
 
 /** A file of its own for a moment, where an agent that starts removes what the one before left. */
-function aFile(p: Paths): string {
+export function aFile(p: Paths): string {
   mkdirSync(p.runs, { recursive: true, mode: 0o700 });
   return join(p.runs, `state-${crypto.randomUUID()}.db`);
 }
 
-const removeState = (file: string): void => {
+export const removeState = (file: string): void => {
   for (const end of ["", "-wal", "-shm"]) rmSync(`${file}${end}`, { force: true });
 };
 
-const unpacked = (text: string): Uint8Array => Bun.gunzipSync(Buffer.from(text, "base64"));
+/** The most a queue's state is unpacked to. */
+export const STATE_MOST = 256 * 1024 ** 2;
+
+/** What a text of a copy says. Throws when that is more than `most`, which a small one can say too. */
+export const unpacked = (text: string, most: number): Uint8Array =>
+  gunzipSync(Buffer.from(text, "base64"), { maxOutputLength: most });
 
 /** The copy of this folder as it is now, in one step: nothing changes as it is taken. */
 export function copyOf(store: Store, p: Paths, repositories: readonly { repo: string }[]): Copy {
@@ -98,7 +101,7 @@ export function copyOf(store: Store, p: Paths, repositories: readonly { repo: st
 }
 
 /** How much of each log is kept elsewhere: its end, which says how the job did. */
-const LOG_MOST = 1024 ** 2;
+export const LOG_MOST = 1024 ** 2;
 
 /** The end of a job's log, gzipped, in base64; nothing when it has none. */
 export const logEnd = (path: string): string | undefined =>
@@ -112,14 +115,8 @@ export function putHeads(p: Paths, heads: Copy["heads"]): void {
   writeSeen(p.watched, Object.fromEntries(seen));
 }
 
-/** A commit's full id. */
-const FULL_SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
-
 /** A job's id, as Towerline makes them: its log is a file of that name. */
 const JOB_ID = /^[a-z0-9]{1,64}$/;
-
-/** A run's id: the lock of its process is a file of that name. */
-const RUN_ID = /^[a-z0-9-]{1,64}$/;
 
 /**
  * Puts a copy in a folder with no queue: what goes on from there is the one agent of those jobs, so it is no copy any
@@ -127,7 +124,7 @@ const RUN_ID = /^[a-z0-9-]{1,64}$/;
  * (`putHeads`). Throws when it can't be read, or is of a newer Towerline.
  */
 export function putBack(p: Paths, { state, asked }: Copy): void {
-  writeFileSync(p.state, unpacked(state), { mode: 0o600, flag: "wx" });
+  writeFileSync(p.state, unpacked(state, STATE_MOST), { mode: 0o600, flag: "wx" });
   try {
     moveIn(p);
     new Made(p.celesto).put(asked);
@@ -138,7 +135,8 @@ export function putBack(p: Paths, { state, asked }: Copy): void {
   }
 }
 
-const logIn = (p: Paths) => (id: string) => {
+/** Where the log of each job of a copy is in this folder. */
+export const logIn = (p: Paths) => (id: string) => {
   if (!JOB_ID.test(id)) throw new Error("the copy has a job whose id isn't one of Towerline's");
   return logOf(p.logs, id);
 };
@@ -156,87 +154,5 @@ function moveIn(p: Paths): void {
     if (isCopy(store.keptIn(), inode, p.mark)) throw new Error(`couldn't keep that \`${p.state}\` goes on from here`);
   } finally {
     store.close();
-  }
-}
-
-/** What a standby gave back: its last copy, but its heads, and the ends of its jobs' logs, by their ids. */
-export interface GivenBack {
-  copy: Omit<Copy, "heads">;
-  logs: Readonly<Record<string, string>>;
-}
-
-export interface TakeBackOptions {
-  /** Whether a job that ran on a cloud still is followed from here. */
-  follows: (job: Job) => boolean;
-  /** Hears what couldn't be kept, though the rest was taken in. */
-  say: (line: string) => void;
-  now?: number;
-}
-
-/**
- * How a run that a standby began is gone on with here: as the set of a watched branch, made anew from its name. The copy
- * was kept on another's machine, and its words would be a command on this one. No folder is said: it is found by the
- * repository's address as the run is gone on with, and may not open now.
- */
-function howHere({ how, repo, commit, branch }: OpenRun, back: number): RunHow | undefined {
-  const set = how.args[how.args.indexOf("--set") + 1] ?? "";
-  if (repo === undefined || branch === undefined) return undefined;
-  if (!how.args.includes("--set") || !SET_NAME.test(set) || !FULL_SHA.test(commit)) return undefined;
-  const report = how.args.includes("--report") ? ["--report"] : [];
-  return { args: [...report, "--on-remote", "--set", set, "--commit", commit, "--repo", repo], root: "", back };
-}
-
-/** A job of a standby is run again as the job of its project that it is, and nothing else that the copy says. */
-const againHere = (its: Again): Again | undefined =>
-  "job" in its ? { job: its.job, ...(its.entry === undefined ? {} : { entry: its.entry }) } : undefined;
-
-/**
- * Takes in what a standby did, beside what there is here: its jobs and their logs, its runs, and the computers it asked
- * for. What only waited there, or can't be followed, is over as if this agent had started again with it: its run goes on
- * with the rest (`Unfinished`). Twice is as good as once. Says which jobs and runs are new here. Throws, with none of
- * them taken in, when it can't be read or is of a newer Towerline.
- */
-export function takeBack(
-  store: Store,
-  p: Paths,
-  { copy, logs }: GivenBack,
-  { follows, say, now = Date.now() }: TakeBackOptions,
-): { jobs: string[]; runs: string[] } {
-  const file = aFile(p);
-  const log = logIn(p);
-  try {
-    writeFileSync(file, unpacked(copy.state), { mode: 0o600, flag: "wx" });
-    const given = new Store(file);
-    try {
-      for (const { id } of given.openRuns())
-        if (!RUN_ID.test(id)) throw new Error("the copy has a run whose id isn't one of Towerline's");
-      given.moveTo({
-        ...{ log, again: againHere },
-        how: (run) => howHere(run, now),
-      });
-      given.abandon(follows);
-      try {
-        ownKept(p.logs);
-        for (const [id, text] of Object.entries(logs)) {
-          const path = log(id);
-          // By the jobs there are, and never over one that is here.
-          if (given.get(id) !== undefined && !existsSync(path)) writeSecret(path, unpacked(text));
-        }
-      } catch (error) {
-        say(`couldn't keep the logs of what the standby did: ${(error as Error).message}`);
-      }
-    } finally {
-      given.close();
-    }
-    const taken = store.takeIn(file);
-    try {
-      // Once the jobs they are for are here: one that is for none is deleted.
-      new Made(p.celesto).put(copy.asked);
-    } catch (error) {
-      say(`couldn't write down the computers that the standby asked of Celesto: ${(error as Error).message}`);
-    }
-    return taken;
-  } finally {
-    removeState(file);
   }
 }

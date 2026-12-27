@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { hostOf } from "./codehost.ts";
-import type { Copy, GivenBack } from "./copy.ts";
+import type { Copy } from "./copy.ts";
 import { Holding } from "./holding.ts";
 import type { MachineView } from "./machines.ts";
+import { printable } from "./printable.ts";
 import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./standby.ts";
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
+import { type GivenBack, Refused } from "./takeback.ts";
 import { headsKept, type Listed, WATCH_MS } from "./watch.ts";
 
 /*
@@ -25,6 +27,10 @@ export interface StarterAt {
 /** How long an answer may take, and a log or a copy that is given back. */
 const ANSWER_MS = 10_000;
 const PARCEL_MS = 60_000;
+
+/** The most that a starter's answer is read of, in bytes, and all that is read of what a standby gave back. */
+const ANSWER_MOST = 16 * 1024 ** 2;
+const PARCEL_MOST = 256 * 1024 ** 2;
 
 /**
  * How long a new head lies here while a standby may take it too: that one looks as often as this router does, and its
@@ -133,6 +139,15 @@ export function heardOf({ now, before, never, none }: Listed): Pick<RouterView, 
   return { hears, missing: missing.filter(({ project }) => !hears.some((its) => its.project === project)) };
 }
 
+/** A copy as it was given. Throws `Refused` when it is no text of one. */
+function copyIn(text: string): GivenBack["copy"] {
+  try {
+    return JSON.parse(text) as GivenBack["copy"];
+  } catch {
+    throw new Refused("it isn't JSON");
+  }
+}
+
 /** What a starter answered, checked as far as it is used here. Throws when it isn't that. */
 function parseAnswer(text = ""): Answer {
   const wrong = new Error("what answers there isn't a starter");
@@ -158,6 +173,21 @@ function parseAnswer(text = ""): Answer {
   )
     throw wrong;
   return value as unknown as Answer;
+}
+
+/** An answer that is longer than any that is read. */
+class TooMuch extends Error {}
+
+/** What an answer says. Throws when that is more than `most` bytes: it isn't read any further. */
+async function textOf({ body }: Response, most: number): Promise<string> {
+  const text = new TextDecoder();
+  let [said, size] = ["", 0];
+  for await (const bytes of body ?? []) {
+    size += bytes.length;
+    if (size > most) throw new TooMuch("it says more than a starter does");
+    said += text.decode(bytes, { stream: true });
+  }
+  return said + text.decode();
 }
 
 /** What `towerline router status` says of a router's standby (`GET /v1/router`). */
@@ -210,6 +240,8 @@ export interface BeatsOptions {
   now?: () => number;
   /** How many of its milliseconds one of the computer's is. */
   pace?: number;
+  /** The most that is read of what a standby gave back, in bytes (`PARCEL_MOST`). */
+  parcelMost?: number;
 }
 
 export class Beats {
@@ -371,20 +403,22 @@ export class Beats {
         ...(round === undefined ? {} : { holds: round }),
         ...(this.#took === undefined ? {} : { took: this.#took }),
       };
-      const answer = parseAnswer(await this.#ask(at, "beat", ANSWER_MS, JSON.stringify(beat)));
+      const asks = { ms: ANSWER_MS, most: ANSWER_MOST };
+      const answer = parseAnswer(await this.#ask(at, "beat", asks, JSON.stringify(beat)));
       if (this.#stopped) return 0;
       this.#last = answer;
       // By the computer's own clock: it is for a person to read.
       this.#heard = Date.now();
       this.#wrong = undefined;
+      const isNews = holding.answered(asked, answer);
       this.#tell(answer);
-      if (holding.answered(asked, answer)) void this.#adopt(holding, asked, answer);
+      if (isNews) void this.#adopt(holding, asked, answer);
       if (answer.parcel !== undefined) void this.#take(at, answer.parcel);
       return BEAT_MS;
     } catch (error) {
       // From when it asked: one that doesn't answer at all keeps it waiting no longer than one that refuses.
       const wait = Math.max(0, asked + holding.unanswered() - this.#now());
-      const why = (error as Error).message;
+      const why = printable((error as Error).message);
       this.#wrong = why;
       if (holding.alone(this.#now()) && !this.#stopped)
         this.#once(
@@ -398,8 +432,10 @@ export class Beats {
   #tell({ yours, standby }: Answer): void {
     if (this.#said.delete("starter")) this.#o.say("the starter of its standby answers again");
     if (!yours) this.#once("pushes", "its standby has the watched branches: they are this router's again in a minute");
+    if (this.#holding?.alone(this.#now()) !== true) this.#said.delete("kept");
+    else this.#once("kept", "the starter of its standby keeps the watched branches for too long: it goes on without");
     if (standby?.why === undefined) this.#said.delete("why");
-    else this.#once("why", `its standby doesn't work: ${standby.why}`);
+    else this.#once("why", `its standby doesn't work: ${printable(standby.why)}`);
   }
 
   /** Takes on the heads that came with an answer: from then on new pushes are this router's. */
@@ -428,30 +464,59 @@ export class Beats {
     this.#taking = true;
     try {
       const path = `parcels/${encodeURIComponent(id)}`;
-      const copy = await this.#ask(at, path, PARCEL_MS);
+      let left = this.#o.parcelMost ?? PARCEL_MOST;
+      let tooMuch = 0;
+      const asks = async (path: string) => {
+        const said = await this.#ask(at, path, { ms: PARCEL_MS, most: left });
+        left -= said?.length ?? 0;
+        return said;
+      };
+      const copy = await asks(path).catch((error) => {
+        throw error instanceof TooMuch ? new Refused(`it is over ${PARCEL_MOST / 1024 ** 2} MB`) : error;
+      });
       if (copy === undefined) this.#o.say("what its standby did last is lost: its starter has it no more");
       else {
         const all: Record<string, string> = {};
         for (const job of logs) {
-          const log = await this.#ask(at, `${path}/logs/${encodeURIComponent(job)}`, PARCEL_MS);
+          const log = await asks(`${path}/logs/${encodeURIComponent(job)}`).catch((error) => {
+            if (!(error instanceof TooMuch)) throw error;
+            tooMuch++;
+            return undefined;
+          });
           if (log !== undefined) all[job] = log;
         }
-        await this.#o.takeBack({ copy: JSON.parse(copy) as GivenBack["copy"], logs: all });
+        if (tooMuch > 0) this.#o.say(`what its standby gave back has more logs than are kept: ${tooMuch} are left out`);
+        await this.#o.takeBack({ copy: copyIn(copy), logs: all });
       }
-      // Another starter's have the same names.
-      if (this.#at?.address !== at.address || this.#at.key !== at.key) return;
-      this.#said.delete("parcel");
-      this.#took = id;
-      this.soon();
+      this.#isHere(at, id);
     } catch (error) {
-      this.#once("parcel", `couldn't take in what its standby did: ${(error as Error).message}`);
+      const why = printable((error as Error).message);
+      if (error instanceof Refused) {
+        // It would be each time, and what came after it was never given.
+        this.#o.say(`what its standby did last is left out, as it can't be used: ${why}`);
+        this.#isHere(at, id);
+      } else this.#once("parcel", `couldn't take in what its standby did: ${why}`);
     } finally {
       this.#taking = false;
     }
   }
 
+  /** Nothing of what was given back as `id` is asked for any more, which the starter is told at once. */
+  #isHere(at: StarterAt, id: string): void {
+    // Another starter's have the same names.
+    if (this.#at?.address !== at.address || this.#at.key !== at.key) return;
+    this.#said.delete("parcel");
+    this.#took = id;
+    this.soon();
+  }
+
   /** What the starter says to a request, or nothing when it had what is asked for, and has it no more. */
-  async #ask({ address, key }: StarterAt, path: string, ms: number, body?: string): Promise<string | undefined> {
+  async #ask(
+    { address, key }: StarterAt,
+    path: string,
+    { ms, most }: { ms: number; most: number },
+    body?: string,
+  ): Promise<string | undefined> {
     const res = await fetch(`${address}/${path}`, {
       ...{ method: body === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(ms) },
       ...(body === undefined ? {} : { body }),
@@ -460,7 +525,7 @@ export class Beats {
     if (res.status === GONE) return undefined;
     if (!res.ok)
       throw new Error(`it answers ${res.status}${res.status === 404 ? ", as to a key it doesn't know" : ""}`);
-    return res.text();
+    return textOf(res, most);
   }
 
   /** Whether this machine makes containers, as it was a while ago at most: to look takes a moment. */

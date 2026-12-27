@@ -242,7 +242,7 @@ export async function removeCloudflare(io: Io, sys: System, options: RemoveOptio
       pauses(p, true);
       if (options.force !== true) await untilIdle(say, sys, dir, signal, options);
       // From here on this machine has none.
-      rmSync(p.starter, { force: true });
+      for (const file of [p.starter, p.told]) rmSync(file, { force: true });
     }
     say(`Deleting \`${made.worker}\`, its containers and what they start from…`);
     const listed = await wrangler.application(made.worker);

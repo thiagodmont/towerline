@@ -19,7 +19,11 @@ export class Told {
         return { schema: 1, yours: true, round: 0, ...answer } as Answer;
       },
       parcel: async (id: string) => this.parcels[id],
-      log: async (id: string, job: string) => this.parcels[`${id}/${job}`],
+      log: async (id: string, job: string) => {
+        const log = this.parcels[`${id}/${job}`];
+        if (log === "broken") throw new Error("no log");
+        return log;
+      },
     } as unknown as Starter;
     const api = starterApi(starter, hash);
     this.server = Bun.serve({

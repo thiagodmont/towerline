@@ -25,7 +25,7 @@ import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
 import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
-import { type GivenBack, isCopy, keepWhere, takeBack as takeIn } from "./copy.ts";
+import { isCopy, keepWhere } from "./copy.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { HeardRepositories } from "./heard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
@@ -40,6 +40,7 @@ import { Made } from "./made.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
 import { inodeOf, ownFolder, paths, socketTooLong } from "./paths.ts";
+import { printable } from "./printable.ts";
 import { identity } from "./program.ts";
 import { PushedJobs, readPushed } from "./pushed.ts";
 import { cloneOf, type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
@@ -51,9 +52,11 @@ import { roleOf } from "./role.ts";
 import { CELESTO, LOCAL, MACHINE } from "./routing.ts";
 import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
+import { commitFiles, readSettings, watchedBy } from "./settings.ts";
 import { machinesAway, readStandsFor } from "./standby.ts";
 import { MoveRefused, type OpenRun, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
+import { type GivenBack, keepTold, readTold, setOf, takeBack as takeIn } from "./takeback.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
 import { Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
@@ -592,7 +595,7 @@ export function startAgent({
           const { root } = its.how;
           // One that a standby gave back may be of a commit that this machine never saw. One of a push that no working
           // tree here has: its clone is made again when it is gone.
-          if (its.how.back !== undefined) await bringBack(its.repo, its);
+          if (its.how.back !== undefined) await bringBack(its.repo, its, setOf(its.how));
           else if (root === cloneOf(p.pushed, its.repo)) await pushes.bring(its.repo, its.commit);
         }
         return startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir });
@@ -601,9 +604,14 @@ export function startAgent({
     });
     /**
      * Has a commit that a standby ran be here, from its branch: a code host gives any commit by its id, a stranger's pull
-     * request's too, and which one it is comes from a copy kept elsewhere.
+     * request's too, and which one it is comes from a copy kept elsewhere. So does the set that it is to run: it is the one that
+     * its own settings name for that branch, as the watcher runs it, or none.
      */
-    const bringBack = async (repo: string, { commit, branch }: Pick<OpenRun, "commit" | "branch">) => {
+    const bringBack = async (
+      repo: string,
+      { commit, branch = "" }: Pick<OpenRun, "commit" | "branch">,
+      set?: string,
+    ) => {
       const root = await watcher?.rootOf(repo);
       if (root === undefined) throw new Error("its repository isn't watched here, or its folder can't be read now");
       const git = gitWith(env);
@@ -613,6 +621,11 @@ export function startAgent({
       if (code !== 0) throw new Error(`couldn't fetch ${head.slice(0, 12)}: ${lastLine(err) || `exit ${code}`}`);
       if ((await git(["merge-base", "--is-ancestor", commit, head], root)).code !== 0)
         throw new Error(`${commit.slice(0, 12)} isn't on its branch any more`);
+      const files = await commitFiles(root, commit, env);
+      const own = typeof files === "string" ? files : readSettings(root, files);
+      if (typeof own === "string") throw new Error(`couldn't read its settings: ${own}`);
+      if (watchedBy(own.watch ?? {}, branch)?.set !== set)
+        throw new Error(`the set ${set} isn't what its settings run for ${printable(branch)}`);
     };
     let finishing: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
@@ -948,6 +961,7 @@ export function startAgent({
     const takeBack = async (given: GivenBack) => {
       if (stopping) throw new Error("the agent is stopping");
       const { jobs, runs } = takeIn(opened, p, given, {
+        repositories: readTold(p.told),
         follows: (job) => queue.follows(job),
         say,
       });
@@ -997,8 +1011,8 @@ export function startAgent({
       if (standsFor === undefined) {
         const said = new Beats({
           ...{ file: p.starter, version: VERSION, say, ...starterTimes },
-          standsFor: async (containers) =>
-            standsForOf({
+          standsFor: async (containers) => {
+            const said = standsForOf({
               ...{ containers, watched: await its.list(), seen: readSeen(p.watched) },
               machines: network.view().machines,
               targets: (targets ?? []).map(({ name }) => name),
@@ -1006,7 +1020,10 @@ export function startAgent({
                 if (!unsaid.has(what)) say(`its standby can't stand in for all: ${what}`);
                 unsaid.add(what);
               },
-            }),
+            });
+            keepTold(p.told, said.repositories);
+            return said;
+          },
           containers: async () => (await canContain(env)) === undefined,
           adopt: (heads) => its.adopt(heads),
           takeBack,

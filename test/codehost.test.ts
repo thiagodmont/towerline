@@ -161,6 +161,20 @@ describe("a commit status on GitHub", () => {
     return { said: await new GitHub("acme/web", api).postStatus("abc", { ...status, ...more }), asked };
   };
 
+  it("is asked for by what its commit is called, which leads nowhere else", async () => {
+    const asked: string[] = [];
+    const api = apiOf(async (_, path) => {
+      asked.push(path);
+      return { status: 200, body: "{}" };
+    });
+    await new GitHub("acme/web", api).postStatus("../x", status);
+    await new GitHub("acme/web", api).hasStatus("../x");
+    expect(asked).toEqual([
+      "repos/acme/web/statuses/..%2Fx",
+      "repos/acme/web/commits/..%2Fx/status?per_page=100&page=1",
+    ]);
+  });
+
   it("is posted as it is, with where the job runs when that has a page", async () => {
     expect(await posting({})).toEqual({ said: "posted", asked: [["POST", "repos/acme/web/statuses/abc", status]] });
     const page = "https://github.com/acme/web/actions/runs/7";

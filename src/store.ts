@@ -261,6 +261,33 @@ function toJob(row: Row): Job {
   };
 }
 
+type RunRow = Record<"id" | "project" | "commit_sha" | "planned" | "unsettled" | "allowed" | "results", string> &
+  Record<"branch" | "repo" | "pushed_by" | "to_come" | "how", string | null> &
+  Record<"rests" | "began_at", number> & { ended_at: number | null };
+
+const RUN =
+  "id, project, commit_sha, branch, repo, pushed_by, planned, unsettled, allowed, results, how, to_come, rests, began_at, ended_at";
+
+function toRun(row: RunRow): Omit<OpenRun, "how"> & { how: RunHow | null; endedAt: number | null } {
+  return {
+    id: row.id,
+    project: row.project,
+    commit: row.commit_sha,
+    planned: JSON.parse(row.planned) as string[],
+    left: JSON.parse(row.unsettled) as string[],
+    allowed: JSON.parse(row.allowed) as string[],
+    results: JSON.parse(row.results) as Record<string, Given>,
+    how: JSON.parse(row.how ?? "null") as RunHow | null,
+    jobs: JSON.parse(row.to_come ?? "[]") as JobToCome[],
+    rests: row.rests === 1,
+    beganAt: row.began_at,
+    endedAt: row.ended_at,
+    ...(row.branch === null ? {} : { branch: row.branch }),
+    ...(row.repo === null ? {} : { repo: row.repo }),
+    ...(row.pushed_by === null ? {} : { pushedBy: row.pushed_by }),
+  };
+}
+
 /** A job's locks by target as its row keeps them: nothing when it has none. */
 function keptLocksOn(given: Readonly<Record<string, readonly string[]>>): string | null {
   const locks = locksByTarget(given);
@@ -628,32 +655,18 @@ export class Store {
   openRuns(id?: string): OpenRun[] {
     const rows = this.#db
       .query(
-        `select id, project, commit_sha, branch, repo, pushed_by, planned, unsettled, allowed, results, how, to_come, rests,
-                began_at
-         from runs where ended_at is null and how is not null and id = coalesce($id, id) order by seq`,
+        `select ${RUN} from runs where ended_at is null and how is not null and id = coalesce($id, id) order by seq`,
       )
-      .all({ id: id ?? null }) as (Record<
-      "id" | "project" | "commit_sha" | "planned" | "unsettled" | "allowed" | "results" | "how",
-      string
-    > &
-      Record<"branch" | "repo" | "pushed_by" | "to_come", string | null> &
-      Record<"rests" | "began_at", number>)[];
-    return rows.map((row) => ({
-      id: row.id,
-      project: row.project,
-      commit: row.commit_sha,
-      planned: JSON.parse(row.planned) as string[],
-      left: JSON.parse(row.unsettled) as string[],
-      allowed: JSON.parse(row.allowed) as string[],
-      results: JSON.parse(row.results) as Record<string, Given>,
-      how: JSON.parse(row.how) as RunHow,
-      jobs: JSON.parse(row.to_come ?? "[]") as JobToCome[],
-      rests: row.rests === 1,
-      beganAt: row.began_at,
-      ...(row.branch === null ? {} : { branch: row.branch }),
-      ...(row.repo === null ? {} : { repo: row.repo }),
-      ...(row.pushed_by === null ? {} : { pushedBy: row.pushed_by }),
-    }));
+      .all({ id: id ?? null }) as RunRow[];
+    return rows.map((row) => {
+      const { how, endedAt: _, ...run } = toRun(row);
+      return { ...run, how: how as RunHow };
+    });
+  }
+
+  /** Every run, over or not, in the order they came. */
+  runs(): ReturnType<typeof toRun>[] {
+    return (this.#db.query(`select ${RUN} from runs order by seq`).all() as RunRow[]).map(toRun);
   }
 
   /** The jobs of a run, in the order they came. */
@@ -839,6 +852,30 @@ export class Store {
         if (its === undefined) this.runEnded(run.id);
         else this.#db.query("update runs set how = $how where id = $id").run({ id: run.id, how: JSON.stringify(its) });
       }
+    })();
+  }
+
+  /**
+   * Has it be of these repositories alone, by their address, each under its project's name, and forgets what only the machines
+   * around the one it came from knew: who pushed a job or gave it, and what a run takes its job back with. How many jobs it
+   * left out.
+   */
+  keepOnly(repositories: ReadonlyMap<string, string>): number {
+    const its = JSON.stringify([...repositories].map(([repo, project]) => ({ repo, project })));
+    const known = "(select value ->> 'repo' as repo, value ->> 'project' as project from json_each($its))";
+    return this.#db.transaction(() => {
+      let left = 0;
+      for (const table of ["runs", "jobs"]) {
+        const others = `delete from ${table} where repo is null or repo not in (select repo from ${known})`;
+        left = this.#db.query(others).run({ its }).changes;
+        this.#db
+          .query(
+            `update ${table} set pushed_by = null, project = (select project from ${known} as k where k.repo = ${table}.repo)`,
+          )
+          .run({ its });
+      }
+      this.#db.run("update jobs set given = null, token = null");
+      return left;
     })();
   }
 

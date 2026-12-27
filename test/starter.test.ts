@@ -596,6 +596,51 @@ describe("the times", () => {
     expect([holding.holds(2 * BEAT_MS), holding.shared(2 * BEAT_MS), holding.round]).toEqual([false, false, undefined]);
   });
 
+  it("have a router go on without a starter that never gives the pushes back, by its clock, and only then", () => {
+    const holding = new Holding();
+    const theirs = (at: number, yours = false) => {
+      holding.asks(at);
+      holding.answered(at, { yours, round: 1 });
+      return [holding.holds(at), holding.shared(at)];
+    };
+    const beats = (from: number, to: number) => {
+      const taken: number[] = [];
+      for (let at = from; at <= to; at += BEAT_MS) if (theirs(at)[0]) taken.push(at);
+      return taken;
+    };
+    // Longer than the starter waits itself, and from then on, as one that a standby may take the same pushes beside.
+    expect(beats(0, ANYWAY_MS + 4 * MINUTE)).toEqual([]);
+    expect(theirs(ANYWAY_MS + 5 * MINUTE)).toEqual([true, true]);
+    // Once it gives them back, or the computer slept, it has as long again.
+    theirs(ANYWAY_MS + 6 * MINUTE, true);
+    expect(beats(ANYWAY_MS + 7 * MINUTE, 2 * ANYWAY_MS + 11 * MINUTE)).toEqual([]);
+    expect(beats(4 * ANYWAY_MS, 5 * ANYWAY_MS + 4 * MINUTE)).toEqual([]);
+    // As it does when its clock was set back.
+    expect(beats(0, ANYWAY_MS + 4 * MINUTE)).toEqual([]);
+  });
+
+  it("have a router count anew for how long a starter keeps the pushes, once that one was silent", () => {
+    const after = (silent: number) => {
+      const holding = new Holding();
+      const theirs = (at: number) => {
+        holding.asks(at);
+        holding.answered(at, { yours: false, round: 1 });
+        return holding.holds(at);
+      };
+      theirs(0);
+      // It says so again each half minute, but for this long.
+      let at = BEAT_MS;
+      for (; at <= silent; at += BEAT_MS / 2) {
+        holding.asks(at);
+        holding.unanswered();
+      }
+      for (; at < ANYWAY_MS + 5 * MINUTE; at += BEAT_MS) theirs(at);
+      return theirs(ANYWAY_MS + 5 * MINUTE);
+    };
+    // A minute of silence is none for the starter, which counts from before it still.
+    expect([after(MINUTE), after(4 * MINUTE)]).toEqual([true, false]);
+  });
+
   it("have a router go on alone by its clock, also when that was set back", () => {
     const holding = new Holding();
     const silent = (at: number) => {
