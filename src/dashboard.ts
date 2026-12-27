@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { byClick } from "./again.ts";
-import type { Limited } from "./agent.ts";
+import type { Labelled, Limited } from "./agent.ts";
 import type { CommitHere } from "./api.ts";
 import { changeStatus } from "./config.ts";
 import type { ConfigView } from "./configure.ts";
@@ -22,6 +22,7 @@ import {
   usualTimes,
 } from "./history.ts";
 import { keyOf } from "./jobs.ts";
+import { labelsProblem } from "./labels.ts";
 import { placeJobs, waitingSteps } from "./lanes.ts";
 import type { MachinesView } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
@@ -31,6 +32,7 @@ import {
   type Clock,
   type JobTimes,
   machinesPage,
+  type NeedsLabels,
   noPushedPage,
   noRunPage,
   type PushedView,
@@ -62,7 +64,8 @@ import style from "./web/style.css" with { type: "text" };
  * The dashboard: pages of what the agent keeps, served on 127.0.0.1 only, behind a key (docs/plan/interfaces.md › The
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
  * opens it for listens on no port. It only reads, but for this machine's settings (`POST /api/settings`), the machines
- * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, rename, remove), and
+ * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, limit, label, rename,
+ * remove), and
  * a job that didn't pass, which it runs again (`POST /api/runs/<id>/again`): each with its key and from its own page.
  * With the key, one can do what `towerline machines` does, but give a machine the permission to push; and start again
  * what ran here already, for the same commit, never a command of one's own.
@@ -112,6 +115,10 @@ export interface MachineChanges {
   limit(name: string, only: string[] | null): Limited;
   /** The same for the machine being added, joined or not. With none in the list, it runs nothing until one is. */
   limitAdding(id: string, only: string[] | null): void;
+  /** Gives a machine, this one too, these labels in place of those it had. */
+  label(name: string, labels: string[]): Promise<Labelled>;
+  /** The waiting jobs that only the other machine called `name` could run, or only this one with none, for their labels. */
+  needing(name?: string): NeedsLabels[];
 }
 
 export interface Dashboard {
@@ -241,7 +248,7 @@ const FONTS: Record<string, string> = {
 };
 
 const RUN = /^\/api\/runs\/([^/]+)$/;
-const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|rename|remove|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
+const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|label|rename|remove|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
 const AGAIN = /^\/api\/runs\/([^/]+)\/again$/;
 const PUSHED = /^\/api\/pushed\/([A-Za-z0-9-]{1,64})(?:\/(log))?$/;
@@ -542,18 +549,25 @@ function settingsOf(source: DashboardSource, now: number): string {
   }
 }
 
-/** The Machines page, with what its query asks for: the machine being added, one limited, renamed or removed. */
+/** The Machines page, with what its query asks for: the machine being added, one limited, labelled, renamed or removed. */
 function machinesOf(query: URLSearchParams, source: DashboardSource, now: number): string {
-  const [id, limit, rename, remove] = ["join", "limit", "rename", "remove"].map((name) => query.get(name) ?? undefined);
+  const [id, limit, label, rename, remove] = ["join", "limit", "label", "rename", "remove"].map(
+    (name) => query.get(name) ?? undefined,
+  );
   const changes = source.changeMachines;
+  const view = source.machines();
+  const labelled = label === undefined ? undefined : view.machines.find((m) => m.name === label);
   // Asked for again and again while the page waits: the wait by name stays open while it is.
   const joining = changes !== undefined && id !== undefined && UUID.test(id) ? changes.joining(id) : undefined;
-  return machinesPage(source.machines(), now, {
+  return machinesPage(view, now, {
     ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
     ...(changes === undefined || limit === undefined ? {} : { limit }),
     ...(changes === undefined || (joining === undefined && limit === undefined)
       ? {}
       : { repositories: changes.repositories() }),
+    ...(changes === undefined || labelled === undefined
+      ? {}
+      : { label: labelled.name, needing: changes.needing(labelled.here ? undefined : labelled.name) }),
     ...(changes === undefined || rename === undefined ? {} : { rename }),
     ...(changes === undefined || remove === undefined ? {} : { remove }),
   }).text;
@@ -599,6 +613,13 @@ async function changeMachines(path: string, body: string, source: DashboardSourc
       if (typeof name !== "string") return text(400, "`name` is a machine's");
       if (only?.length === 0) return text(400, "tick one project at least, or choose all of them");
       return said(changes.limit(name, only));
+    }
+    if (what === "label") {
+      const { name, labels } = asked;
+      if (typeof name !== "string") return text(400, "`name` is a machine's");
+      const wrong = labelsProblem(labels);
+      if (wrong !== undefined) return text(400, wrong);
+      return said(await changes.label(name, labels as string[]));
     }
     const { n, number } = asked;
     if (typeof n !== "number" || (number !== null && typeof number !== "string")) {
@@ -742,6 +763,7 @@ function runOf(kept: Job, source: DashboardSource, now: number): string {
   const ls = source.ls(now);
   const shown = ls.targets.flatMap((t) => [...t.running, ...t.queued]).find((j) => j.id === job.id);
   const status = statusView(job, undefined, {
+    ...(shown === undefined ? {} : { away: shown.away }),
     ...(shown?.usualMs === null || shown === undefined ? {} : { usualMs: shown.usualMs }),
     ...(shown?.startsAt === null || shown === undefined ? {} : { startsAt: shown.startsAt }),
   });

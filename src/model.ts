@@ -289,6 +289,8 @@ export interface Target {
   labelsFor?(job: JobRequest): readonly (readonly string[])[];
   /** For the user's own machines, those that could run a job, by name, when none of them is there now. */
   awaits?(job: Placed): readonly string[];
+  /** For the user's other machines, those that could run a job, by name, there now or not. */
+  able?(job: Placed): readonly string[];
   /** What it is called in a message, when its name isn't a word the project's settings may have used. */
   readonly called?: string;
   /** Why it won't run this job (one it can't run as it is: a commit not pushed), or nothing when it will. */

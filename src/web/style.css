@@ -1545,6 +1545,14 @@ details ul {
   box-shadow: inset 0 -4px 0 var(--signal);
 }
 
+.machines .name.wide {
+  width: min(420px, 100%);
+}
+
+.machines .act.none {
+  color: var(--quiet);
+}
+
 .machines .ask td {
   padding: 0 16px;
   background: var(--wash);
@@ -1563,8 +1571,9 @@ details ul {
   margin-left: 8px;
 }
 
-/* What a machine may run: under its row, or first in the panel of the one being added. */
-.machines .may .act {
+/* What a machine may run, or has: under its row, or first in the panel of the one being added. */
+.machines .may .act,
+.machines .labels .act {
   margin: 0;
 }
 
@@ -1870,14 +1879,20 @@ fieldset {
     grid-column: 2;
     white-space: normal;
   }
-  .machines td.may {
+  .machines td.may,
+  .machines td.labels {
     grid-column: 1 / -1;
   }
   .machines td.may::before {
     content: "May run: ";
     color: var(--quiet);
   }
-  .machines td.may.none {
+  .machines td.labels::before {
+    content: "Labels: ";
+    color: var(--quiet);
+  }
+  .machines td.may.none,
+  .machines td.labels.none {
     display: none;
   }
   .machines tr.ask {

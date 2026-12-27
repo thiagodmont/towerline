@@ -176,6 +176,27 @@ describe("a job whose labels this machine may not have", () => {
     expect(next.events[0]).toMatchObject({ event: "queued", ahead: [{ id: runs.id, state: "running" }] });
   });
 
+  it("is known to need them of this machine while no other could run it, and it waits", async () => {
+    const cloud = new FakeTarget("cloud", 1);
+    const { q, submit, labels } = queue(["chrome", "gpu"], [cloud]);
+    submit({ labels: ["gpu"] });
+    await q.idle();
+    const waits = submit({ labels: ["gpu", "chrome"] });
+    submit();
+    submit({ targets: ["local", "cloud"], steps, labels: ["gpu"] });
+    submit({ targets: ["local", "cloud"], steps, labels: ["gpu"] });
+    await q.idle();
+    // Neither the one that runs, nor the one that names none, nor those that a cloud takes.
+    expect(q.onlyOn().map((job) => job.id)).toEqual([waits.id]);
+    expect(q.onlyOn("phone")).toEqual([]);
+    // The cloud can run nothing now: this machine is what they have left.
+    cloud.away = "its login is missing";
+    expect(q.onlyOn()).toHaveLength(2);
+    labels.has = ["gpu"];
+    expect(q.onlyOn().map((job) => job.id)).not.toContain(waits.id);
+    expect(q.nowhere().map((job) => job.id)).toEqual([waits.id]);
+  });
+
   it("waits, once no machine has them any more, until one does", async () => {
     const { q, submit, labels } = queue(["gpu"]);
     const holder = submit();

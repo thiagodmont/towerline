@@ -479,6 +479,25 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await until("it to be limited", async () => (await machines())[1]?.projects?.length === 1);
       expect((await machines())[1]?.projects).toEqual([WEB]);
       await page.sees("web", `tr[data-key='${name}'] .may`);
+      // Its labels, and this machine's: typed as the list shows them, and refused when one is no label.
+      await page.use(`a[href='#/machines?label=${name}']`);
+      await page.fill("input[name='labels']", "Chrome");
+      await page.press("Enter");
+      await page.sees("A label is 1 to 32 lowercase letters", "#labels-said");
+      await page.fill("input[name='labels']", " db, chrome ");
+      await page.use("form[data-machines='label'] [name='save']");
+      await page.sees("chrome, db", `tr[data-key='${name}'] .labels`);
+      expect((await machines())[1]?.labels).toEqual(["chrome", "db"]);
+      await page.use("a[href='#/machines?label=mac']");
+      await page.fill("input[name='labels']", "cloudflare");
+      await page.press("Enter");
+      await page.sees("cloudflare", "tr[data-key='mac'] .labels");
+      expect((await machines())[0]?.labels).toEqual(["cloudflare"]);
+      await page.use("a[href='#/machines?label=mac']");
+      await page.fill("input[name='labels']", "");
+      await page.use("form[data-machines='label'] [name='save']");
+      await page.sees("None", "tr[data-key='mac'] .labels");
+      expect((await machines())[0]?.labels).toEqual([]);
       // Renamed.
       await page.use(`a[href='#/machines?rename=${name}']`);
       await page.fill("input[name='name']", "pixel");
