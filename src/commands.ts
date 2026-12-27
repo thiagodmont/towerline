@@ -1,6 +1,6 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { inWords } from "./address.ts";
-import type { Limited } from "./agent.ts";
+import type { Labelled, Limited } from "./agent.ts";
 import type { FullAt } from "./api.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
@@ -17,6 +17,7 @@ import {
   statsView,
   title,
 } from "./history.ts";
+import { labelsText } from "./labels.ts";
 import { atOnce, type MachinesView, machinesText, olderOf } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
 import { type Adding, type Joining, namesToJoin, type PushedThere } from "./network.ts";
@@ -642,7 +643,7 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
 }
 
 const MACHINES_USAGE =
-  "usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines rename <name> <new name> | machines remove <name> | machines remove --all";
+  "usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines label <name> <label>... | machines label <name> --off | machines rename <name> <new name> | machines remove <name> | machines remove --all";
 
 /** `towerline machines`: every machine that shares this queue, with how it is; or one added, renamed or removed. */
 export async function machines(
@@ -658,12 +659,12 @@ export async function machines(
   const list = what === undefined || (what === "--json" && name === undefined);
   const all = what === "remove" && name === "--all";
   const named = name === undefined ? what === "add" : all || !name.startsWith("-");
-  const off = what === "limit" && rest.length === 1 && rest[0] === "--off";
-  const right =
-    what === "limit"
-      ? off || (rest.length > 0 && rest.every((word) => word !== "" && !word.startsWith("-")))
-      : rest.length === (what === "rename" ? 1 : 0);
-  if (!list && (!["add", "limit", "rename", "remove"].includes(what) || !named || !right)) {
+  const lists = what === "limit" || what === "label";
+  const off = lists && rest.length === 1 && rest[0] === "--off";
+  const right = lists
+    ? off || (rest.length > 0 && rest.every((word) => word !== "" && !word.startsWith("-")))
+    : rest.length === (what === "rename" ? 1 : 0);
+  if (!list && (!["add", "limit", "label", "rename", "remove"].includes(what) || !named || !right)) {
     io.err(`towerline machines: ${MACHINES_USAGE}\n`);
     return EXIT.usage;
   }
@@ -694,13 +695,22 @@ export async function machines(
               `/v1/machines/${encodeURIComponent(name as string)}/limit`,
               { only: off ? null : projects },
             ] as const)
-          : what === "rename"
-            ? (["POST", `/v1/machines/${encodeURIComponent(name as string)}/rename`, { name: rest[0] }] as const)
-            : all
-              ? (["POST", "/v1/machines/remove", undefined] as const)
-              : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
+          : what === "label"
+            ? ([
+                "POST",
+                `/v1/machines/${encodeURIComponent(name as string)}/label`,
+                { labels: off ? [] : rest },
+              ] as const)
+            : what === "rename"
+              ? (["POST", `/v1/machines/${encodeURIComponent(name as string)}/rename`, { name: rest[0] }] as const)
+              : all
+                ? (["POST", "/v1/machines/remove", undefined] as const)
+                : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
     const res = await client.request(method, path, body, AbortSignal.timeout(10_000));
-    const said = (await res.json()) as MachinesView & Added & Limited & { removed: string[]; error?: string };
+    const said = (await res.json()) as MachinesView &
+      Added &
+      Limited &
+      Labelled & { removed: string[]; error?: string };
     // One from before codes answers with a line, or has no such path, or wants a name.
     // One from before limits makes a code with none: it is said nowhere, so no machine joins with it.
     const before =
@@ -724,6 +734,7 @@ export async function machines(
       io.err(after);
       if (watched) return await joins(name, said, client, io, sys, now, pollMs);
     } else if (what === "limit") io.err(limitedText(name as string, said));
+    else if (what === "label") io.err(labelledText(said));
     else if (what === "rename") io.err(`✓ ${name} is ${rest[0]} now\n`);
     else if (all) {
       const { removed } = said;
@@ -784,6 +795,12 @@ function limitedText(name: string, { projects, mayPush, running, waiting }: Limi
     ...waiting.map((job) => `  ${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``),
     "",
   ].join("\n");
+}
+
+/** What a machine's labels are now, and what they were when that is something else. */
+function labelledText({ name, labels, before }: Labelled): string {
+  const were = labels.join() === before.join() ? "as before" : `before: ${labelsText(before)}`;
+  return `✓ ${name} has ${labelsText(labels)} now (${were})\n`;
 }
 
 /** What the agent says of a machine it made a code for. */

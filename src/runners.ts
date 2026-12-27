@@ -268,6 +268,7 @@ export function serveRunners(options: {
         router: router(name),
         addresses: options.addresses?.() ?? [],
         mayPush: machines.mayPush(name),
+        labels: machines.labels(name),
         ...(job === undefined ? {} : { job }),
       });
     },

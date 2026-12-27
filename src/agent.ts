@@ -27,6 +27,7 @@ import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
+import { labelList, labelsProblem } from "./labels.ts";
 import { saidIn } from "./link.ts";
 import { ownKept, pruneLogs } from "./logs.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
@@ -717,6 +718,12 @@ export function startAgent({
       const mayPush = network.machines().some((m) => m.name.toLowerCase() === name.toLowerCase() && m.mayPush === true);
       return { projects, mayPush, running, waiting: waiting.map(({ id, project, name }) => ({ id, project, name })) };
     };
+    const labelMachine = async (name: string, asked: string[]): Promise<Labelled> => {
+      const labels = labelList(asked);
+      const { own, ...its } = network.label(name, labels);
+      if (own) await configure({ labels: labels.length === 0 ? null : labels });
+      return { ...its, labels };
+    };
     const renameMachine = async (from: string, to: string) => {
       if (!network.rename(from, to)) await configure({ name: to });
     };
@@ -740,6 +747,7 @@ export function startAgent({
           network,
           addMachine,
           limitMachine,
+          labelMachine,
           renameMachine,
           logs,
           pushed: (push, router) => opened.pushed(push, router),
@@ -1000,6 +1008,8 @@ interface Context {
   ) => Promise<Adding & { listening?: string }>;
   /** Limits a machine to some projects, or to none with null (`POST /v1/machines/<name>/limit`). Throws when it can't. */
   limitMachine: (name: string, only: string[] | null) => Limited;
+  /** Gives a machine, this one too, these labels (`POST /v1/machines/<name>/label`). Throws when it can't. */
+  labelMachine: (name: string, labels: string[]) => Promise<Labelled>;
   /** Gives a machine, this one too, another name (`POST /v1/machines/<name>/rename`). Throws when it can't. */
   renameMachine: (from: string, to: string) => Promise<void>;
   /** The logs folder, when it has one. */
@@ -1017,6 +1027,13 @@ export interface Limited {
   waiting: { id: string; project: string; name: string }[];
 }
 
+/** What came of a machine's labels: its name, those it has now, and those it had. */
+export interface Labelled {
+  name: string;
+  labels: string[];
+  before: string[];
+}
+
 /**
  * How long the agent keeps a job that ended (docs/plan/commits.md › History and stats), and how often it prunes older
  * ones.
@@ -1028,6 +1045,7 @@ const JOINED = /^\/v1\/joins\/([^/]+)$/;
 const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const RENAME = /^\/v1\/machines\/([^/]+)\/rename$/;
 const LIMIT = /^\/v1\/machines\/([^/]+)\/limit$/;
+const LABEL = /^\/v1\/machines\/([^/]+)\/label$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
@@ -1124,6 +1142,18 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (only !== null && !areWords(only)) return json(400, { error: "`only` is a list of projects, or null for all" });
     try {
       return json(200, ctx.limitMachine(decodeURIComponent(limited[1] as string), only));
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
+  }
+  const labelled = LABEL.exec(path);
+  if (labelled !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const { labels } = Object(await body(req)) as { labels?: unknown };
+    const wrong = labelsProblem(labels);
+    if (wrong !== undefined) return json(400, { error: wrong });
+    try {
+      return json(200, await ctx.labelMachine(decodeURIComponent(labelled[1] as string), labels as string[]));
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }

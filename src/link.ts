@@ -5,6 +5,7 @@ import { hostPort, isAddress } from "./address.ts";
 import { fingerprintOf, TLS_1_3 } from "./certificate.ts";
 import { type Code, MOST_ADDRESSES } from "./code.ts";
 import { findRouterAgain } from "./find.ts";
+import { labelsProblem, labelsText } from "./labels.ts";
 import type { Answer, Ask, GivenJob } from "./machine.ts";
 import { type About, keyHash, parseAbout } from "./machines.ts";
 import type { Push } from "./pushes.ts";
@@ -32,6 +33,8 @@ export interface RouterFile {
   key: string;
   /** Whether the router runs what this machine pushes, as it said last: known while it is away too. */
   mayPush?: boolean;
+  /** What the router's user says this machine has, as it said last (`src/labels.ts`): known while it is away too. */
+  labels?: string[];
   /** What the router said of itself as this machine joined it; nothing when Towerline 0.18.0 did. */
   router?: { name: string; version: string };
 }
@@ -271,6 +274,8 @@ export function readRouter(path: string): RouterFile | undefined {
     const { addresses = [] } = kept;
     const words = [kept.address, kept.name, kept.cert, kept.key, ...addresses];
     new X509Certificate(kept.cert);
+    // Labels that can't be read aren't known: the router says them again with its next answer.
+    if (kept.labels !== undefined && labelsProblem(kept.labels) !== undefined) delete kept.labels;
     return words.every((word) => typeof word === "string" && word !== "") ? kept : undefined;
   } catch {
     return undefined;
@@ -418,6 +423,17 @@ export class Link {
     return true;
   }
 
+  /** Takes the labels the router says this machine has: whether they changed. */
+  #labelled(labels: unknown): boolean {
+    if (labelsProblem(labels) !== undefined) return false;
+    const [before, now] = [this.#router.labels, labels as string[]];
+    if (before?.join() === now.join()) return false;
+    // None, heard for the first time, is nothing to say.
+    if (before !== undefined || now.length > 0) this.#say(`the router says this machine has ${labelsText(now)} now`);
+    this.#router.labels = now;
+    return true;
+  }
+
   /** One ask: why it failed, or nothing. `wait`: it may be held until there is a job. */
   async #ask(wait: boolean): Promise<string | undefined> {
     const timeout = AbortSignal.timeout(HOLD_MS + 10_000);
@@ -433,6 +449,7 @@ export class Link {
         router,
         job,
         mayPush,
+        labels,
         name: its,
         addresses: told,
       } = (await res.json()) as {
@@ -441,6 +458,7 @@ export class Link {
         router?: { name?: unknown; about?: unknown };
         job?: GivenJob;
         mayPush?: unknown;
+        labels?: unknown;
       };
       const about = parseAbout(router?.about);
       if (!res.ok || typeof about === "string" || !MACHINE_NAME.test(String(router?.name))) {
@@ -456,7 +474,8 @@ export class Link {
       }
       const allowed = this.#router.mayPush !== (mayPush === true);
       this.#router.mayPush = mayPush === true;
-      if (this.#told(told) || renamed || allowed) this.#kept?.(this.#router);
+      const labelled = this.#labelled(labels);
+      if (this.#told(told) || renamed || allowed || labelled) this.#kept?.(this.#router);
       if (job !== undefined) this.#work.take(job);
       return undefined;
     } catch (error) {

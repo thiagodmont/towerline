@@ -16,6 +16,7 @@
       "running": [{ "project": "web", "name": "e2e" }],
       "mayPush": null,
       "projects": null,
+      "labels": ["chrome", "cloudflare"],
       "upgrade": null
     },
     {
@@ -33,6 +34,7 @@
       "running": [],
       "mayPush": true,
       "projects": null,
+      "labels": [],
       "upgrade": null
     },
     {
@@ -50,6 +52,7 @@
       "running": [],
       "mayPush": false,
       "projects": ["https://github.com/acme/web.git"],
+      "labels": [],
       "upgrade": null
     }
   ]

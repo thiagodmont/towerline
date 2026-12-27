@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { hostname, release, userInfo } from "node:os";
 import { writeSecret } from "./certificate.ts";
 import { ago, title } from "./history.ts";
+import { labelList, labelsProblem } from "./labels.ts";
 import { systemsOf } from "./model.ts";
 import type { Pusher } from "./pushed.ts";
 import { isLimit, mayRun, repositoryNames } from "./repositories.ts";
@@ -62,6 +63,8 @@ export interface MachineView {
   mayPush: boolean | null;
   /** The repositories whose jobs it may run, by their addresses. Null: any, or it isn't one this machine limits. */
   projects: string[] | null;
+  /** What its user says it has, for the jobs that need it. Null: it isn't known, as of the router on a runner. */
+  labels: string[] | null;
   /** The upgrade it makes by itself: to which version, and why it couldn't yet. Null: none, or it isn't known now. */
   upgrade: { to: string; why: string | null } | null;
 }
@@ -184,6 +187,8 @@ interface Kept {
   mayPush?: boolean;
   /** The repositories whose jobs it may run, by their addresses: any, unless it says so. */
   projects?: string[];
+  /** What it has, as the router's user says: nothing, unless it says so. */
+  labels?: string[];
 }
 
 /** How long a code to join is good for. */
@@ -364,6 +369,21 @@ export class Machines {
     return found.name;
   }
 
+  /** What a machine has, as this router's user says: nothing, for one that isn't there. */
+  labels(name: string): string[] {
+    return this.#find(name)?.labels ?? [];
+  }
+
+  /** Gives a machine these labels, in place of those it had: its name as kept, and those. Throws when it can't. */
+  label(name: string, labels: readonly string[]): { name: string; before: string[] } {
+    const found = this.#find(name);
+    if (found === undefined) throw new Error(`no machine is called \`${name}\``);
+    const { labels: before = [], ...rest } = found;
+    const has = labels.length === 0 ? rest : { ...rest, labels: labelList(labels) };
+    this.#keep(this.#kept.map((m) => (m === found ? has : m)));
+    return { name: found.name, before };
+  }
+
   /** What the machine of this `id`'s code may run, while no machine used it. */
   codeMayRun(id: string): string[] | null {
     return [...this.#codes.values()].find((code) => code.id === id)?.projects ?? null;
@@ -456,7 +476,7 @@ export class Machines {
     const now = this.#now();
     return this.#kept
       .toSorted((a, b) => a.name.localeCompare(b.name))
-      .map(({ name, seenAt, about, mayPush, projects }) => {
+      .map(({ name, seenAt, about, mayPush, projects, labels = [] }) => {
         const connected = seenAt !== null && now - seenAt <= CONNECTED_MS && this.#live.has(name);
         return viewOf(
           name,
@@ -465,6 +485,7 @@ export class Machines {
           this.#live.get(name) ?? about,
           mayPush === true,
           projects ?? null,
+          labels,
         );
       });
   }
@@ -511,9 +532,12 @@ function readKept(file: string): Kept[] {
   }
   try {
     const { machines } = JSON.parse(text) as { machines: Kept[] };
-    // A limit that can't be read is never none.
-    const isKept = ({ name, key, projects }: Kept) =>
-      MACHINE_NAME.test(name) && /^[0-9a-f]{64}$/.test(key) && (projects === undefined || isLimit(projects));
+    // A limit that can't be read is never none, and nor are labels.
+    const isKept = ({ name, key, projects, labels }: Kept) =>
+      MACHINE_NAME.test(name) &&
+      /^[0-9a-f]{64}$/.test(key) &&
+      (projects === undefined || isLimit(projects)) &&
+      (labels === undefined || labelsProblem(labels) === undefined);
     if (!machines.every(isKept)) throw new Error();
     // Each is found by its name: of two with one, a key could have the other's limit.
     if (new Set(machines.map(({ name }) => name.toLowerCase())).size < machines.length) throw new Error();
@@ -536,6 +560,7 @@ export function viewOf(
   about: (Known & Partial<About>) | null,
   mayPush: boolean | null = null,
   projects: string[] | null = null,
+  labels: string[] | null = null,
 ): MachineView {
   return {
     name,
@@ -553,6 +578,7 @@ export function viewOf(
     running: connected ? (about?.running ?? []) : [],
     mayPush,
     projects,
+    labels,
     upgrade: connected && about?.upgrade !== undefined ? { why: null, ...about.upgrade } : null,
   };
 }
@@ -616,13 +642,19 @@ export function machinesText(view: MachinesView, now: number): string {
   const router = view.machines.find((m) => m.role.router);
   // Said once one of them has a limit. (An agent from before limits says none.)
   const limited = view.machines.some((m) => (m.projects ?? null) !== null);
+  // The same of labels.
+  const labelled = view.machines.some((m) => (m.labels ?? []).length > 0);
   const rows = view.machines.map((m) => {
     const [status, does] = machineStatus(m, router, now);
     const slots = m.slots === null ? "-" : m.used === null ? `${m.slots}` : `${m.used} of ${m.slots}`;
     const may = limited ? [m === router ? "-" : mayRunText(m.projects ?? null)] : [];
-    return [`${m.name}${m.here ? " (here)" : ""}`, status, slots, ...may, does];
+    const has = labelled ? [(m.labels ?? []).join(", ") || "-"] : [];
+    return [`${m.name}${m.here ? " (here)" : ""}`, status, slots, ...may, ...has, does];
   });
-  const table = [["NAME", "STATUS", "SLOTS", ...(limited ? ["MAY RUN"] : []), "NOW"], ...rows];
+  const table = [
+    ["NAME", "STATUS", "SLOTS", ...(limited ? ["MAY RUN"] : []), ...(labelled ? ["LABELS"] : []), "NOW"],
+    ...rows,
+  ];
   const widths = (table[0] as string[]).map((_, i) => Math.max(...table.map((row) => (row[i] as string).length)));
   return table
     .map(

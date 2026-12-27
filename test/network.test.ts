@@ -276,6 +276,40 @@ describe("the machines a router knows", () => {
     }
   });
 
+  it("keep the labels their user gave them, all of them each time, through a new name and a restart", () => {
+    const file = join(root, "machines.json");
+    const machines = new Machines(file);
+    for (const name of ["phone", "nas"]) machines.join(machines.code(name).code, about, "x");
+    expect(machines.views().map((m) => m.labels)).toEqual([[], []]);
+    expect(machines.label("PHONE", ["gpu", "chrome", "gpu"])).toEqual({ name: "phone", before: [] });
+    machines.rename("phone", "pixel");
+    // What it says of itself changes nothing of them.
+    machines.heard("pixel", { ...about, labels: ["cloudflare"] } as never);
+    for (const its of [machines, new Machines(file)]) {
+      expect([its.labels("Pixel"), its.labels("nas"), its.labels("phone")]).toEqual([["chrome", "gpu"], [], []]);
+      expect(its.views().map((m) => [m.name, m.labels])).toEqual([
+        ["nas", []],
+        ["pixel", ["chrome", "gpu"]],
+      ]);
+    }
+    expect(machines.label("pixel", ["db"])).toEqual({ name: "pixel", before: ["chrome", "gpu"] });
+    expect(() => machines.label("nobody", [])).toThrow("no machine is called `nobody`");
+    // Those that can't be read are never none; those that can't be kept leave the ones before.
+    const kept = readFileSync(file, "utf8");
+    for (const wrong of ['"db"', "null", "[1]", '["a b"]', '["macos"]']) {
+      writeFileSync(file, kept.replace(/"labels": \[[^\]]*\]/, `"labels": ${wrong}`));
+      expect(() => new Machines(file)).toThrow("isn't the list of machines it was");
+    }
+    writeFileSync(file, kept);
+    // They go with the machine: another of its name has none.
+    machines.remove("pixel");
+    machines.join(machines.code("pixel").code, about, "x");
+    expect(machines.labels("pixel")).toEqual([]);
+    rmSync(root, { recursive: true });
+    expect(() => machines.label("nas", ["db"])).toThrow();
+    expect(machines.labels("nas")).toEqual([]);
+  });
+
   it("take another name with the same key, unless another has it or may join with it", () => {
     const file = join(root, "machines.json");
     const machines = new Machines(file);
@@ -388,10 +422,10 @@ describe("the list of machines", () => {
   it("says how each one is, what it runs, and what it needs", () => {
     expect(machinesText(sample, now)).toBe(
       [
-        "NAME        STATUS                     SLOTS   MAY RUN  NOW",
-        "mac (here)  router                     1 of 2  -        web › e2e",
-        "old-mac     offline for 3 h, may push  2       all      -",
-        "phone       needs upgrade              0 of 1  web      to 0.18.0",
+        "NAME        STATUS                     SLOTS   MAY RUN  LABELS              NOW",
+        "mac (here)  router                     1 of 2  -        chrome, cloudflare  web › e2e",
+        "old-mac     offline for 3 h, may push  2       all      -                   -",
+        "phone       needs upgrade              0 of 1  web      -                   to 0.18.0",
         "",
       ].join("\n"),
     );
@@ -409,7 +443,7 @@ describe("the list of machines", () => {
       now,
     );
     expect(others).toContain("web › e2e and 1 more\n");
-    expect(others).toMatch(/phone +needs upgrade +0 of 1 +web +the router to 0\.18\.1-rc\n/);
+    expect(others).toMatch(/phone +needs upgrade +0 of 1 +web +- +the router to 0\.18\.1-rc\n/);
     // One that upgrades itself: under way, or why it couldn't yet; an answer to another version of the router's is over.
     const upgrading = (upgrade: MachinesView["machines"][0]["upgrade"]) =>
       machinesText(
@@ -422,15 +456,15 @@ describe("the list of machines", () => {
         },
         now,
       );
-    expect(upgrading({ to: "0.18.0", why: null })).toMatch(/phone +upgrading itself +0 of 1 +web +to 0\.18\.0\n/);
+    expect(upgrading({ to: "0.18.0", why: null })).toMatch(/phone +upgrading itself +0 of 1 +web +- +to 0\.18\.0\n/);
     expect(upgrading({ to: "0.18.0", why: "no release" })).toMatch(
-      /phone +needs upgrade +0 of 1 +web +to 0\.18\.0 \(it couldn't by itself: no release\)\n/,
+      /phone +needs upgrade +0 of 1 +web +- +to 0\.18\.0 \(it couldn't by itself: no release\)\n/,
     );
-    expect(upgrading({ to: "0.17.5", why: null })).toMatch(/phone +needs upgrade +0 of 1 +web +to 0\.18\.0\n/);
-    expect(others).toMatch(/new +never connected +- +web +-\n/);
+    expect(upgrading({ to: "0.17.5", why: null })).toMatch(/phone +needs upgrade +0 of 1 +web +- +to 0\.18\.0\n/);
+    expect(others).toMatch(/new +never connected +- +web +- +-\n/);
     // As its runner sees it.
     const its = [
-      { ...mac, here: false, connected: false, seenAt: now - 3 * 3600_000, used: null },
+      { ...mac, here: false, connected: false, seenAt: now - 3 * 3600_000, used: null, labels: null },
       { ...phone, here: true, version: "0.18.0", mayPush: true, projects: null },
     ];
     expect(machinesText({ schema: 1, machines: its }, now)).toMatch(
@@ -984,6 +1018,7 @@ describe("a runner that leaves its router", () => {
         removed: () => {},
         renamed: () => {},
         limited: () => [],
+        labelled: () => {},
       },
       free: () => 1,
       push: () => false,
@@ -1064,6 +1099,7 @@ describe("a router whose address changed", () => {
           removed: () => {},
           renamed: () => {},
           limited: () => [],
+          labelled: () => {},
         },
         free: () => 1,
         push: () => false,
@@ -1498,6 +1534,9 @@ describe("towerline machines", () => {
       ["limit", "a", ""],
       ["limit", "a", "b", "--off"],
       ["limit", "a", "--json"],
+      ["label"],
+      ["label", "a"],
+      ["label", "a", "b", "--off"],
       ["add", "a", "--only"],
       ["add", "--only", "--may-push"],
       ["add", "a", "--only", ""],
@@ -1506,7 +1545,7 @@ describe("towerline machines", () => {
       const { code, err } = await towerline("mac", "machines", ...args);
       expect({ code, err }).toEqual({
         code: 2,
-        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines rename <name> <new name> | machines remove <name> | machines remove --all\n",
+        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines label <name> <label>... | machines label <name> --off | machines rename <name> <new name> | machines remove <name> | machines remove --all\n",
       });
     }
     // A request that can't be read isn't one for a machine with no name.
