@@ -965,6 +965,8 @@ export function startAgent({
               ...{ repositories: standsFor.repositories, folder: p.pushed, git: rest.git ?? gitWith(env), say },
               hostOf: hostOf ?? codeHostOf,
             });
+      // None as it stops, from a look that goes on either: its run would find no agent, and start one.
+      const takesNow = () => !stopping && leaving === undefined && takes();
       const its = new Watcher({
         dir,
         ...rest,
@@ -974,18 +976,17 @@ export function startAgent({
         ranCommit: (commit, repo) =>
           !closed && (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined),
         say: (line) => console.error(`towerline agent: ${line}`),
+        takes: takesNow,
         ...(heard === undefined
           ? {
               // Its standby may have it, when the two couldn't hear each other. No answer keeps no router waiting.
               elsewhere: async (head: string, repo: string) =>
                 beats?.elsewhere(head, repo, async () => (hostOf ?? codeHostOf)(repo)?.hasStatus(head)) ?? false,
-              takes,
               onKept: () => beats?.soon(),
             }
           : {
               watched: () => heard.watched(),
               elsewhere: (head: string, repo: string) => heard.elsewhere(head, repo),
-              takes,
               onKept: () => saving?.changed(),
             }),
       });
@@ -1015,7 +1016,7 @@ export function startAgent({
         };
       }
       const look = () => {
-        if (stopping || leaving !== undefined || !takes()) return;
+        if (!takesNow()) return;
         // Told to take no more meanwhile, that it stopped is news.
         void its.pass().then(() => standing?.takes === false && saving?.changed());
       };

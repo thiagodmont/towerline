@@ -9,7 +9,7 @@ Part of [the plan](../PLAN.md). Read it before you change the CLI's commands and
 | `towerline run [--name N] [--weight W] [--log] -- <cmd>`   | wait for a slot, run the command, exit with its code |
 | `… run [--commit C] [--branch B] [--repo U] [--pr N\|URL]` | the same, saying what it was run for                 |
 | `towerline run --detach … -- <cmd>`                        | queue it for the commit and return; it runs later    |
-| `towerline run --report … -- <cmd>`                        | post its status on its commit as it changes (`gh`)   |
+| `towerline run --report … -- <cmd>`                        | post its status on its commit as it changes          |
 | `towerline run --replace[=running] … -- <cmd>`             | cancel older runs of the job on its branch           |
 | `towerline run --lock NAME … -- <cmd>`                     | run only when no running job holds the lock          |
 | `towerline wait [--commit C] [--timeout 30m] [--json]`     | wait until a commit's jobs ended: 0 when all passed  |

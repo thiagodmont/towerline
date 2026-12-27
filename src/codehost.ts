@@ -1,3 +1,5 @@
+import { type GitHubApi, githubApi } from "./githubapi.ts";
+
 /** A pull request: its number, and its page when it is known. */
 export interface PullRequest {
   number: number;
@@ -15,8 +17,8 @@ export interface CommitStatus {
   url?: string;
 }
 
-/** How a post went: posted, the commit isn't at the code host (yet), or it failed. */
-export type Posted = "posted" | "no-commit" | "failed";
+/** How a post went: posted, the commit isn't at the code host (yet), or why it failed. */
+export type Posted = "posted" | "no-commit" | { failed: string };
 
 /**
  * A repository's code host, as Towerline uses it. Every host answers the same questions, so the core needn't know
@@ -33,78 +35,6 @@ export interface CodeHost {
   hasStatus(commit: string): Promise<boolean | undefined>;
   /** Whether the login it is asked with may push to the repository; nothing when the host didn't say. */
   mayPush(): Promise<boolean | undefined>;
-}
-
-/** Runs a program and says how it ended: its exit code, and what it wrote to stdout. */
-export type Exec = (
-  command: readonly string[],
-  input?: string,
-  signal?: AbortSignal,
-) => Promise<{ code: number; out: string }>;
-
-/**
- * Where programs such as `gh` are looked for besides `PATH`: an agent that launchd started has a short one, without
- * Homebrew's folders.
- */
-const MORE_PATH = ["/opt/homebrew/bin", "/usr/local/bin"];
-
-/** A `PATH` with those folders too, after its own. */
-export function morePath(path: string | undefined): string {
-  return [...new Set([...(path ?? "").split(":").filter((p) => p !== ""), ...MORE_PATH])].join(":");
-}
-
-/** How long a code host's program may take to answer. */
-const EXEC_MS = 15_000;
-
-/** How long a program told to stop has before it is made to. */
-const STOP_MS = 2000;
-
-/** How long what a program that ended wrote is read: a child it left may hold its output open. */
-const READ_MS = 1000;
-
-/**
- * Runs programs with `path` and the usual folders as `PATH`, never asking anything (no terminal), and stops one that
- * takes longer than `timeoutMs`, or once its `signal` says so, with `more` in its environment and `input`, when given, on
- * its stdin (a key, never an argument that `ps` shows). A program that isn't there ends with 127, as a shell says. One
- * that writes over `most` bytes is stopped, and throws: what a box says goes through its provider's program, and is kept
- * in memory.
- */
-export function execWith(
-  path: string | undefined = process.env.PATH,
-  timeoutMs = EXEC_MS,
-  more: Readonly<Record<string, string>> = {},
-  most?: number,
-): Exec {
-  const PATH = morePath(path);
-  return async (command, input, signal) => {
-    const program = Bun.which(command[0] as string, { PATH });
-    if (program === null) return { code: 127, out: "" };
-    const proc = Bun.spawn([program, ...command.slice(1)], {
-      env: { ...process.env, PATH, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", ...more },
-      stdin: input === undefined ? "ignore" : new Blob([input]),
-      stdout: "pipe",
-      stderr: "ignore",
-      timeout: timeoutMs,
-      ...(most === undefined ? {} : { maxBuffer: most }),
-    });
-    let killing: ReturnType<typeof setTimeout> | undefined;
-    const stop = () => {
-      proc.kill("SIGTERM");
-      killing = setTimeout(() => proc.kill("SIGKILL"), STOP_MS);
-    };
-    signal?.addEventListener("abort", stop, { once: true });
-    if (signal?.aborted) stop();
-    // Its end first: a program stopped for its time may leave a child holding its output open, so what it wrote is
-    // read for a moment more at most.
-    const code = await proc.exited;
-    signal?.removeEventListener("abort", stop);
-    clearTimeout(killing);
-    const out = await Promise.race([new Response(proc.stdout).text(), Bun.sleep(READ_MS).then(() => "")]);
-    if (most !== undefined && Buffer.byteLength(out) >= most) {
-      throw new Error(`\`${command[0]}\` said more than ${Math.round(most / 1024 ** 2)} MB: it was stopped`);
-    }
-    return { code, out };
-  };
 }
 
 /**
@@ -142,17 +72,20 @@ export function githubRepo(repo: string): string | undefined {
   return slug !== undefined && /^[\w.-]+\/[\w.-]+$/.test(slug) ? slug : undefined;
 }
 
-/** A repository on GitHub, asked through the GitHub CLI (`gh`) with the user's own login: Towerline holds no token. */
 /** How many statuses GitHub says at a time, at most. */
 const PER_PAGE = 100;
 
+/** How long GitHub may take to answer what a code host is asked. */
+const ANSWER_MS = 15_000;
+
+/** A repository on GitHub, asked with the user's own login, or the token this process was given: Towerline keeps none. */
 export class GitHub implements CodeHost {
   readonly #slug: string;
-  readonly #exec: Exec;
+  readonly #api: GitHubApi;
 
-  constructor(slug: string, exec: Exec = execWith()) {
+  constructor(slug: string, api: GitHubApi = githubApi(process.env, ANSWER_MS)) {
     this.#slug = slug;
-    this.#exec = exec;
+    this.#api = api;
   }
 
   pullUrl(number: number): string {
@@ -167,7 +100,7 @@ export class GitHub implements CodeHost {
     const owner = this.#slug.split("/")[0] as string;
     const head = encodeURIComponent(`${owner}:${branch}`);
     const into = async (slug: string) => {
-      const found = await this.#api(`repos/${slug}/pulls?head=${head}&state=open&per_page=1`);
+      const found = await this.#get(`repos/${slug}/pulls?head=${head}&state=open&per_page=1`);
       const [pr] = Array.isArray(found) ? (found as { number?: unknown; html_url?: unknown }[]) : [];
       if (pr === undefined || !Number.isSafeInteger(pr.number) || (pr.number as number) < 1) return undefined;
       const number = pr.number as number;
@@ -178,32 +111,21 @@ export class GitHub implements CodeHost {
     };
     const here = await into(this.#slug);
     if (here !== undefined) return here;
-    const parent = ((await this.#api(`repos/${this.#slug}`)) as { parent?: { full_name?: unknown } } | undefined)
+    const parent = ((await this.#get(`repos/${this.#slug}`)) as { parent?: { full_name?: unknown } } | undefined)
       ?.parent?.full_name;
     return typeof parent === "string" && /^[\w.-]+\/[\w.-]+$/.test(parent) ? into(parent) : undefined;
   }
 
-  async postStatus(commit: string, status: CommitStatus): Promise<Posted> {
+  async postStatus(commit: string, { url, ...status }: CommitStatus): Promise<Posted> {
     try {
-      const { code, out } = await this.#exec([
-        "gh",
-        "api",
-        "--method=POST",
-        `repos/${this.#slug}/statuses/${commit}`,
-        // `-f`: each value as a string, as it is (`-F` would read `@file` and numbers).
-        "-f",
-        `state=${status.state}`,
-        "-f",
-        `context=${status.context}`,
-        "-f",
-        `description=${status.description}`,
-        ...(status.url === undefined ? [] : ["-f", `target_url=${status.url}`]),
-      ]);
-      if (code === 0) return "posted";
+      const its = { ...status, ...(url === undefined ? {} : { target_url: url }) };
+      const { status: code, body } = await this.#api.request("POST", `repos/${this.#slug}/statuses/${commit}`, its);
+      if (code >= 200 && code < 300) return "posted";
       // GitHub has no such commit (422): a push not there yet.
-      return /No commit found for SHA/i.test(out) ? "no-commit" : "failed";
-    } catch {
-      return "failed";
+      if (/No commit found for SHA/i.test(body)) return "no-commit";
+      return { failed: `GitHub answers ${code}${wordsOf(body)}` };
+    } catch (error) {
+      return { failed: (error as Error).message };
     }
   }
 
@@ -211,7 +133,7 @@ export class GitHub implements CodeHost {
     // One for each name, the latest.
     for (let page = 1; ; page++) {
       const path = `repos/${this.#slug}/commits/${commit}/status?per_page=${PER_PAGE}&page=${page}`;
-      const { statuses } = Object(await this.#api(path)) as { statuses?: unknown };
+      const { statuses } = Object(await this.#get(path)) as { statuses?: unknown };
       if (!Array.isArray(statuses)) return undefined;
       if (statuses.some((status) => String((status as { context?: unknown })?.context).startsWith("towerline/")))
         return true;
@@ -220,26 +142,36 @@ export class GitHub implements CodeHost {
   }
 
   async mayPush(): Promise<boolean | undefined> {
-    const found = (await this.#api(`repos/${this.#slug}`)) as { permissions?: { push?: unknown } } | undefined;
+    const found = (await this.#get(`repos/${this.#slug}`)) as { permissions?: { push?: unknown } } | undefined;
     // Said to no one that isn't signed in.
     return found === undefined ? undefined : found.permissions?.push === true;
   }
 
-  /** What GitHub's API answers to a GET of `path`, through `gh`; nothing when it can't be asked or doesn't answer. */
-  async #api(path: string): Promise<unknown> {
+  /** What GitHub answers to a GET of `path`; nothing when it can't be asked or doesn't answer. */
+  async #get(path: string): Promise<unknown> {
     try {
-      const { code, out } = await this.#exec(["gh", "api", "--method=GET", path]);
-      return code === 0 ? JSON.parse(out) : undefined;
+      const { status, body } = await this.#api.request("GET", path);
+      return status === 200 ? JSON.parse(body) : undefined;
     } catch {
       return undefined;
     }
   }
 }
 
+/** What GitHub says of a request that it refused, after a colon: nothing when it isn't GitHub's API that answered. */
+function wordsOf(body: string): string {
+  try {
+    const { message } = JSON.parse(body) as { message?: unknown };
+    return typeof message === "string" ? `: ${message}` : "";
+  } catch {
+    return "";
+  }
+}
+
 /** The code host of a repository, from its URL, or nothing when Towerline doesn't know it. */
-export function hostOf(repo: string, exec?: Exec): CodeHost | undefined {
+export function hostOf(repo: string, api?: GitHubApi): CodeHost | undefined {
   const slug = githubRepo(repo);
-  return slug === undefined ? undefined : new GitHub(slug, exec);
+  return slug === undefined ? undefined : new GitHub(slug, api);
 }
 
 /**

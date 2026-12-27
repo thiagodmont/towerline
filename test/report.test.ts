@@ -273,12 +273,12 @@ describe("the reporter", () => {
   });
 
   it("stops trying a post that keeps failing, saying so, until the job changes again", async () => {
-    const { posted, fake } = host(() => "failed");
+    const { posted, fake } = host(() => ({ failed: "GitHub answers 403: no\u001b[31m" }));
     const { store, said } = reporting(fake, { tries: 3 });
     const job = store.add(request);
     await until(() => said.length === 1);
     expect(posted).toHaveLength(3);
-    expect(said[0]).toBe(`job \`${job.id}\`: its status couldn't be posted (3 tries): \`gh auth status\` says why`);
+    expect(said[0]).toBe(`job \`${job.id}\`: its status couldn't be posted (3 tries): GitHub answers 403: no?[31m`);
   });
 
   it("says once that it can't report a repository whose code host it doesn't know", async () => {
@@ -350,7 +350,7 @@ describe("the reporter", () => {
   it("never posts over a later run of the same job on the same commit", async () => {
     let release!: () => void;
     const held = new Promise<Posted>((resolve) => {
-      release = () => resolve("failed");
+      release = () => resolve({ failed: "no" });
     });
     let first = true;
     const { posted, fake } = host(() => {
@@ -397,7 +397,7 @@ describe("the reporter", () => {
 
   it("posts a change that came during its last post's tries, and says what failed it", async () => {
     let calls = 0;
-    const { posted, fake } = host(() => (++calls <= 2 ? "failed" : "posted"));
+    const { posted, fake } = host(() => (++calls <= 2 ? { failed: "no" } : "posted"));
     const { store, said } = reporting(fake, { tries: 2 });
     const job = store.add(request);
     store.start(job.id, "local");

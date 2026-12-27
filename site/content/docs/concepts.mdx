@@ -56,7 +56,7 @@ Where it then runs depends on the target:
 
 - **In your terminal**: a foreground `towerline run` exits with its command's code.
 - **On the commit and its pull request**: with `--report`, the agent posts the job's status on its commit as `towerline/<name>`: pending while it waits and runs, then success, failure, or error (canceled, lost). Since 0.11.0, its text says the target that ran it, such as `passed on github in 1 min 41 s`. A branch rule can require `towerline/<name>` wherever the job ran.
-- **Through `gh`**: statuses are posted, and a branch's open pull request found, with the GitHub CLI and your own login. Towerline holds no token.
+- **With your own login**: statuses are posted, and a branch's open pull request found, through the GitHub CLI (`gh`), or with the token in the agent's `GH_TOKEN` when it has one. Towerline keeps no token.
 - **In a notification**: on macOS, a background job (`--detach`) that doesn't pass shows a desktop notification with the command to read its log. `TOWERLINE_NOTIFY=0` turns them off.
 - **In the history**: the agent keeps every job for 60 days, for `towerline history`, `stats`, `signals` and the dashboard.
 
