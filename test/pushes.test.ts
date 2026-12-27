@@ -20,7 +20,7 @@ import type { MachinesView } from "../src/machines.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import type { PushedJob } from "../src/pushed.ts";
-import { cloneOf, isRemote, type Push, Pushes, type PushesOptions, parsePush } from "../src/pushes.ts";
+import { cloneOf, isRemote, makeClone, type Push, Pushes, type PushesOptions, parsePush } from "../src/pushes.ts";
 import { realSystem } from "../src/system.ts";
 import type { LsPushed, LsView } from "../src/views.ts";
 import { wait as waitFor } from "../src/wait.ts";
@@ -222,6 +222,33 @@ describe("a push the router took", () => {
     await until("it to be refused", () => !refused.busy);
     expect(said.pop()).toEndWith("not run: towerline run: no set `all`");
     expect(started).toEqual([]);
+  });
+
+  it("has its clone made by one at a time, however many need it at once, and by the next when one fails", async () => {
+    const clone = cloneOf(join(root, "pushed"), "https://github.com/acme/web.git");
+    const real = gitWith(process.env);
+    let now = 0;
+    let most = 0;
+    let made = 0;
+    const git = async (args: readonly string[], cwd: string) => {
+      most = Math.max(most, ++now);
+      try {
+        await Bun.sleep(5);
+        if (args[0] !== "init") return await real(args, cwd);
+        return made++ === 0 ? { code: 1, out: "", err: "no space left" } : await real(args, cwd);
+      } finally {
+        now--;
+      }
+    };
+    const makes = () => makeClone(clone, "https://github.com/acme/web.git", git);
+    const three = [makes(), makes(), makes()];
+    // One that comes as the first ends waits for the others too.
+    const late = (three[0] as Promise<void>).catch(makes);
+    const ended = await Promise.allSettled([...three, late]);
+    expect(ended.map(({ status }) => status)).toEqual(["rejected", "fulfilled", "fulfilled", "fulfilled"]);
+    expect([made, most]).toEqual([2, 1]);
+    const { out } = await real(["config", "--get", "remote.origin.url"], clone);
+    expect(out).toBe("https://github.com/acme/web.git");
   });
 
   it("has its commit again for a run from there, whose clone is gone", async () => {
