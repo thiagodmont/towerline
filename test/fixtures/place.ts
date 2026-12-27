@@ -103,11 +103,16 @@ export class Computer {
     while (this.#kill() > 0) await Bun.sleep(20);
   }
 
-  /** The processes of this folder, found by what they were started with: its agent is the test's own. */
-  programs(): number[] {
+  /**
+   * The processes of this folder, found by what they were started with: its agent is the test's own. `what`: those alone that
+   * have it among their words, as `main.ts`, Towerline's own; git comes and goes.
+   */
+  programs(what = ""): number[] {
     const all = Bun.spawnSync(["ps", process.platform === "darwin" ? "-Exww" : "axeww", "-o", "pid=,command="]);
     const its = all.stdout.toString().split("\n");
-    return its.filter((line) => `${line} `.includes(` TOWERLINE_HOME=${this.p.dir} `)).map(Number.parseFloat);
+    return its
+      .filter((line) => `${line} `.includes(` TOWERLINE_HOME=${this.p.dir} `) && line.includes(what))
+      .map(Number.parseFloat);
   }
 
   /** Ends them. How many there were. */
