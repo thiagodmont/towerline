@@ -22,6 +22,7 @@ import { hashOf } from "../src/starterapi.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 import { Account } from "./fixtures/account.ts";
+import { until } from "./until.ts";
 
 const REPO = "https://github.com/acme/web.git";
 const ACCOUNT = "a".repeat(32);
@@ -33,6 +34,10 @@ let agent: ReturnType<typeof Bun.serve>;
 let view: RouterView;
 let targets: string[];
 /** What the starter answers the agent, one after the other, once there is one: the last again and again. */
+/** Whether there was a standby, each time that the agent was told to look now. */
+let looks: boolean[];
+/** What it waits for before it answers that there is none now, when a test says. */
+let slow: Promise<void> | undefined;
 let standbys: (Omit<Partial<StandbyView>, "prepared"> & { prepared?: { why: string | null; sent?: string } })[];
 let env: Record<string, string>;
 /** What a person types, when one is there: the hidden lines, then the others. */
@@ -49,6 +54,8 @@ beforeEach(() => {
   view = { schema: 1, takes: true, standby: null, hears: [{ project: "web", repo: REPO }], missing: [] };
   targets = ["local", "instabox"];
   standbys = [{ prepared: { why: null } }];
+  looks = [];
+  slow = undefined;
   env = {
     PATH: join(dir, "bin"),
     CI_GITHUB_KEY: "gh-key",
@@ -59,10 +66,12 @@ beforeEach(() => {
   [typed, asked] = [undefined, undefined];
   agent = Bun.serve({
     unix: paths(dir).socket,
-    fetch: (request) => {
+    fetch: async (request) => {
       if (new URL(request.url).pathname !== "/v1/router")
         return Response.json({ schema: 1, pid: 1, version: VERSION, targets: targets.map((name) => ({ name })) });
       const at = existsSync(paths(dir).starter) ? JSON.parse(readFileSync(paths(dir).starter, "utf8")) : undefined;
+      if (request.method === "POST") looks.push(at !== undefined);
+      if (at === undefined) await slow;
       const its = standbys.length > 1 && at !== undefined ? standbys.shift() : standbys[0];
       const quiet = { heard: 1, wrong: null, stands: null, owes: false, prepared: null };
       // As the Worker that is there does, unless the test says of which it is.
@@ -687,6 +696,8 @@ describe("towerline router remove cloudflare", () => {
       ...[false, false, false, false],
       [],
     ]);
+    // The agent looked once more then, so that nothing speaks of it still.
+    expect(looks.slice(-2)).toEqual([true, false]);
     expect((await remove()).err).toBe("towerline router: this machine has set up no standby on Cloudflare\n");
   });
 
@@ -730,6 +741,21 @@ describe("towerline router remove cloudflare", () => {
     expect((await removing).err).toEndWith("towerline router: stopped\n");
     expect([read(p().starter).paused, account.workers.size]).toEqual([true, 1]);
   });
+
+  it("can be stopped as the agent takes its time to hear that there is none, and goes on then", async () => {
+    await add();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    slow = promise;
+    const removing = remove("--force");
+    await until("it to be asked", () => looks.at(-1) === false);
+    stop();
+    expect((await removing).err).toEndWith("towerline router: stopped\n");
+    resolve();
+    expect([existsSync(p().starter), account.workers.size]).toEqual([false, 1]);
+    expect((await remove()).code).toBe(EXIT.ok);
+    expect(account.workers.size).toBe(0);
+    // The agent of this test ends a request after 10 seconds by itself.
+  }, 8_000);
 
   it("goes on from where one before it stopped, whatever was deleted by then", async () => {
     await add();

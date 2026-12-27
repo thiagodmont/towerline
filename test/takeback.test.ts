@@ -81,14 +81,17 @@ describe("what a standby gave back, on the router", () => {
     const listed = async (what: string) =>
       (await (await new AgentClient(p.socket).request("GET", `/v1/jobs${what}`)).json()) as LsExtra;
     const { ended, jobs: named } = (await listed("?back=1")).back as LsBack;
-    expect([ended, named.map(({ name }) => name).sort()]).toEqual([3, ["ci/build", "ci/mine", "ci/test"]]);
+    expect([ended, named.map(({ name }) => name).sort()]).toEqual([2, ["ci/build", "ci/test"]]);
     expect(await listed("")).not.toHaveProperty("back");
     // Each says how it ended by itself.
     await until("the rest to run", () => Object.values(place.last(commit)).join() === "success,success,success");
-    // What ended here is said beside them, however many there were.
+    // What ended here is said beside them, however many there were, and so is one that only waited there.
     const names = ({ recent = [] }: LsExtra) => recent.map(({ name, target }) => [name, target]);
-    expect(names(await listed("?back=1&recent=2"))).toEqual([["ci/mine", "local"]]);
-    expect(names(await listed("?recent=2"))).toHaveLength(2);
+    expect(names(await listed("?back=1&recent=4"))).toEqual([
+      ["ci/mine", "local"],
+      ["ci/mine", null],
+    ]);
+    expect(names(await listed("?recent=4"))).toHaveLength(4);
     expect(jobs.call({ agent } as Computer).map(({ name, state, target }) => [name, state, target])).toEqual([
       ["ci/build", "passed", "instabox"],
       ["ci/test", "passed", "instabox"],

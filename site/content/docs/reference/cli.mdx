@@ -428,7 +428,7 @@ To stop running that machine's jobs: `towerline config unset router`.
 
 ## router
 
-A standby is a second agent that takes the pushes of this machine's [watched branches](/docs/guides/watched-branches) while this machine is asleep or off, and runs their jobs on your cloud targets. It gives back what it did once this machine returns, and the jobs that waited for this machine run then: those of the last push of each branch, as an older one is no longer what you want. For now it can live in one place: your own Cloudflare account. Since 0.32.0.
+A standby is a second agent that takes the pushes of this machine's [watched branches](/docs/guides/watched-branches) while this machine is asleep or off, and runs their jobs on your cloud targets. It gives back what it did once this machine returns, and the jobs that waited for this machine run then: those of the last push of each branch, as an older one is no longer what you want. For now it can live in one place: your own Cloudflare account. Since 0.32.0. [The guide](/docs/guides/standby) sets one up step by step.
 
 ```sh
 towerline router [status] [--json]

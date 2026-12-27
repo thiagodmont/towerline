@@ -168,6 +168,13 @@ describe("ls", () => {
     const late = { ...passed, name: "late", endedAt: lsAt };
     const its = backOf({ ...back, jobs: [late, ...back.jobs] });
     expect(its?.jobs.slice(0, 3).map(({ name }) => name)).toEqual(["ci/e2e", "ci/deploy", "late"]);
+    // One that only waited there is none of them: it runs here now, or a newer run has it.
+    const waited = { ...passed, state: "canceled" as const, cut: true as const, startedAt: null };
+    const { cut: _, ...replaced } = { ...waited, replacedBy: "jnewer" };
+    expect(backOf({ ...back, jobs: [waited, replaced, ...back.jobs] })).toEqual(came);
+    expect(backOf({ ...back, jobs: [waited, replaced] })).toBeUndefined();
+    // One that was replaced as it ran is.
+    expect(backOf({ ...back, jobs: [{ ...replaced, startedAt: lsAt - 9 }] })?.ended).toBe(1);
     // One that goes on still is among what runs; with none that ended there is nothing to say.
     const going = back.jobs.map((job) => ({ ...job, state: "running" as const, endedAt: null }));
     expect(backOf({ ...back, jobs: going })).toBeUndefined();

@@ -286,6 +286,11 @@ export async function removeCloudflare(io: Io, sys: System, options: RemoveOptio
       if (options.force !== true) await untilIdle(say, sys, dir, signal, options);
       // From here on this machine has none.
       for (const file of [p.starter, p.told, p.back]) rmSync(file, { force: true });
+      // The agent looks now, and says nothing more of it. One that can't be asked does within a beat.
+      await unlessStopped(
+        routerView(dir, sys, true).catch(() => {}),
+        signal,
+      );
     }
     say(`Deleting \`${made.worker}\`, its containers and what they start from…`);
     const listed = await wrangler.application(made.worker);

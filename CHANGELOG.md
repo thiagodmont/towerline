@@ -8,7 +8,7 @@ Each release's notes are its section here; the release workflow publishes them.
   a second agent that takes your watched branches over once this machine is away for 2 minutes, runs their jobs on your clouds,
   posts their statuses, and gives all of it back when the machine returns. It needs Cloudflare's $5 plan and costs about $4 a month
   more at 12 hours a day away. `towerline router` says how it is, and when its GitHub token ends or isn't enough, `pause` and
-  `resume` stop it for a while, and `router remove cloudflare` deletes all of it. [What each does](https://towerline.dev/docs/reference/cli#router).
+  `resume` stop it for a while, and `router remove cloudflare` deletes all of it. [How to set it up](https://towerline.dev/docs/guides/standby).
 - **The menu bar and the dashboard show the standby**: whose your pushes are now, how it is, a button to pause it, and what it ran
   while the machine was away, for an hour after. `towerline dashboard machines` opens the dashboard at a page of it.
 - **A job on a cloud goes on when the agent restarts**, after a crash too. The next agent follows it to its end and posts its
