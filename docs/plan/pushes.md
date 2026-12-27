@@ -57,8 +57,8 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   success, failure (with its exit code and time), or error (canceled, lost). Its words say the target that runs it
   (`passed on github in 1 min 41 s`; a waiting job's, when only one may run it); its name never does, since the code
   host keys a status by its name, a job's target is known only once it has a slot, and a branch rule needs one name. It shows next to the commit and in the
-  pull request's checks, as a CI job's does. On GitHub it is a commit status (`POST /repos/…/statuses/<sha>`), through
-  `gh` with the user's own login, so it carries the user's name: a check run, with its summary and log, needs a GitHub
+  pull request's checks, as a CI job's does. On GitHub it is a commit status (`POST /repos/…/statuses/<sha>`), with
+  the agent's token or, without one, through `gh` with the user's own login, so it carries the user's name: a check run, with its summary and log, needs a GitHub
   App, which is the cloud targets'. One post at a time for each job, always its latest state, kept once posted, so
   what changed while the agent was away (a restart, a stop) is posted when it starts again. A job ends with its final
   status as far as the code host takes it: one whose posts keep failing is left until it changes again or the agent
@@ -66,7 +66,7 @@ from its input), prints the job's id, and returns, so a pre-push hook's `git pus
   host: GitHub has no such commit yet (422), and the post is tried again, every few seconds at first, then less often
   (a minute at most). A background job (`--detach`) doesn't hold its push: ten minutes after it came, the agent gives
   up on it and cancels it, since its push never happened. A foreground one holds the push until it ends, so its ten
-  minutes count from its end, and it is never canceled for it. A post that fails otherwise (no `gh`,
+  minutes count from its end, and it is never canceled for it. A post that fails otherwise (neither a token nor `gh`,
   not logged in) is tried five times, then left until the job changes again, and the agent's log says why. A status is
   the user's own word: a branch rule that requires `towerline/…` checks trusts whoever can push. The status's name is
   public, so `--report` needs `--name` (a job's name is its command otherwise, which may carry what isn't). A later

@@ -178,7 +178,7 @@ Check these, in order:
 
 - **`--report` is on the run**, and, for a command, `--name` too: the status is named after it.
 - **The run knows its commit and repository**: it runs in a git repository with a remote on GitHub, or says `--commit` and `--repo`.
-- **`gh` is installed and logged in**: `gh auth status`. Statuses are posted with your own login. A token in `GH_TOKEN` needs commit statuses' write.
+- **`gh` is installed and logged in**: `gh auth status`. Statuses are posted with your own login. An agent with a token in `GH_TOKEN` posts with that instead, and it needs commit statuses' write.
 - **The commit reached GitHub.** A pre-push hook queues jobs before the push lands, so the first posts are tried again until it does.
 
 A post that keeps failing for another reason is tried five times, then left until the job changes again. `agent.log` in Towerline's folder says why.

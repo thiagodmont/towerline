@@ -11,7 +11,7 @@ import {
   waitOf,
 } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
-import { type Exec, execWith } from "./codehost.ts";
+import { type Exec, execWith } from "./exec.ts";
 import { type ProviderKey, providerKey, signedOut, unsaid } from "./keys.ts";
 import { StartRefused } from "./model.ts";
 import { BOAT, KEY_VARS } from "./routing.ts";
