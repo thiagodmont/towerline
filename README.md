@@ -109,6 +109,9 @@ or on another machine of yours when it says `runs-on`.
 `github` is on by default, Instabox, Boat and Celesto once a machine turns them on, and more providers are coming.
 [Targets and routing](https://towerline.dev/docs/targets).
 
+A push made while this machine is asleep waits for it. Or a standby in your own Cloudflare account takes over meanwhile, and runs
+its jobs on your clouds (since 0.32.0): [Pushes while your computer sleeps](https://towerline.dev/docs/guides/standby).
+
 ## Status
 
 Early. Towerline checks its own pushes: its pre-push hook queues the set `pre-push` of its

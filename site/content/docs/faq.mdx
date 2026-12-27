@@ -17,6 +17,12 @@ It can replace the CI part. Towerline runs workflow files written in GitHub Acti
 
 </Accordion>
 
+<Accordion title="Do my pushes run while my computer is asleep?">
+
+Not by themselves: the agent on your computer hears them, and catches up once it is back. Since 0.32.0 you can set up a [standby](/docs/guides/standby) in your own Cloudflare account, which runs them on your cloud targets meanwhile.
+
+</Accordion>
+
 <Accordion title="Does my code leave my machine?">
 
 It depends on the job's target:
@@ -24,6 +30,7 @@ It depends on the job's target:
 - **`local`**: not beyond your own machines. The job runs here, in your terminal or in a checkout in Towerline's folder, or on [another machine of yours](/docs/targets/machine) that you connected, which gets the commit from this one. With `--report`, its status (its name, state and a short text) is posted on the commit at GitHub.
 - **`github`**: the job runs on GitHub's machines, which check the commit out from GitHub, so it must be pushed there already. The agent sends the job's recipe (its steps, its `runs-on` and the tools it sets up) when it starts the dispatcher. GitHub's secrets aren't given to the job's steps.
 - **`instabox`, `boat` and `celesto`**: the agent sends the job's commit to a new box as a git bundle, with its history and the remote's branches, from a mirror it fetches with your own git access. The box gets none of your credentials, stored secrets or snapshots, and is deleted when the job ends. If your machine goes off before that, the box stops by itself. Celesto's stays in your account until the agent is back ([how it is cleaned up](/docs/targets/celesto#cleaned-up)).
+- **With a [standby](/docs/guides/standby)** (since 0.32.0, only when you set one up): while your computer is away, a container in your own Cloudflare account clones the repositories whose pushes it runs, and keeps their jobs' logs until your computer is back.
 
 A job never gets a provider's API key, and a cloud target runs only the jobs whose settings list it, or that you run there with `--on`.
 

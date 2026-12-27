@@ -1,0 +1,171 @@
+---
+title: Pushes while your computer sleeps
+description: Set up a standby in your own Cloudflare account. It runs your pushes on your cloud targets while your computer is asleep or off, and gives the work back when it returns.
+---
+
+Towerline runs on your computer, so a push made while that is asleep waits for it. A **standby** takes over meanwhile: a second Towerline agent, in your own Cloudflare account, that starts when your computer goes quiet and ends when it is back (since 0.32.0).
+
+A small program in that account notices that your computer is away. Cloudflare calls such a program a *Worker*, and Towerline calls this one the **starter**. It starts the standby in a *container*, a small Linux machine, and ends it again.
+
+## What it does
+
+- **It takes over by itself.** Two minutes after your computer was last there, new pushes are the standby's. A minute after it is back, they are your computer's again. Only one of the two takes new pushes at a time.
+- **It hears the branches you [watch](/docs/guides/watched-branches)**, on GitHub. Any push to one of them counts: a merge on GitHub, one from another computer, a colleague's. Their jobs run on your clouds, for your money, as they run on your computer while it is there.
+- **It runs their jobs on your cloud targets**, with the commit's own settings, and posts the same statuses on the commit.
+- **It gives everything back.** Once your computer returns, the jobs, their logs and their results are in `towerline ls`, `history` and the dashboard, as if they had run from there. A job that is still running on a cloud goes on.
+
+What it doesn't do:
+
+- **Run a job's code itself.** It only sends jobs to your clouds. One with `targets: [local]`, or with no `targets`, waits for your computer, and its status on GitHub says so. With `targets: [local, instabox]`, it runs on Instabox.
+- **Take over what your computer has already.** When your pre-push hook queued a push's jobs and you close the lid, those that run on a cloud go on there. Those that still wait start once your computer is back.
+- **Make your computer catch up with every push.** You push three times to one branch while it sleeps. The jobs that waited for it then run for the last push only. The statuses of the others say that a newer run has them.
+- **Hear pull requests from forks**, or a code host other than GitHub.
+- **Hear the repositories of two owners.** Its GitHub token is for one: you, or one organization. The pushes of the others wait for your computer.
+- **Keep the files that a job uploads** (what [`towerline files`](/docs/reference/cli#files) lists). They are gone with the standby.
+- **Share [locks](/docs/guides/slots-and-locks) with your computer.** In the minutes when both still have jobs running, each counts its own.
+
+## What it costs
+
+You pay Cloudflare, nobody else:
+
+- the **Workers Paid plan**, $5 a month;
+- about **$4 a month more** when your computer is away 12 hours a day, by Cloudflare's price list. No container runs while your computer is there. Only once a week one starts for a minute, to have the newest programs ready.
+
+The jobs themselves cost what they always do on your cloud targets.
+
+## Before you start
+
+- **Your computer runs the agent as a service**, with Towerline 0.32.0 or later: `towerline agent install`.
+- **A project watches its branches.** In its `.towerline/towerline.yml`, `watch:` names the branches and the set of jobs for each. A pre-push hook alone isn't enough, since no hook runs on the standby. Commit it and push it, as each commit's own settings say what runs. The agent knows the project once it ran there in the background. [Watch branches](/docs/guides/watched-branches) has all of these steps.
+- **A [cloud target](/docs/targets) is on**, and at least some of the jobs may run there: `targets: [local, instabox]`. Turn one on with `towerline config add targets instabox`, then `towerline agent restart`. The `github` target is on unless you turned it off.
+- **A Cloudflare account with the Workers Paid plan.** A free account isn't enough, as it has no containers. Change the plan first, in Cloudflare's dashboard. See [what the plan has](https://developers.cloudflare.com/workers/platform/pricing/).
+- **Cloudflare's command line**, 4.177.0 or later, signed in:
+
+```sh
+npm install --global wrangler
+wrangler login
+```
+
+## Set it up
+
+<Steps>
+<Step>
+### Look at what it would hear
+
+```sh
+towerline jobs
+```
+
+In the project's folder, it says which branches are watched:
+
+```text
+watch main: its new commits run the set ci (while the agent runs)
+```
+
+No line starts with `watch`? Then the standby would hear nothing of this project: add `watch:` to its settings first.
+</Step>
+<Step>
+### Have an API key for each cloud
+
+The standby can't use the sign-ins on your computer. Make an API key for it alone, so that you can revoke it alone, at each provider whose target is on. For Instabox that is in its dashboard, under **API keys**. [Each target's key](/docs/targets/keys#each-targets-key) says where for the others. Keep it at hand: the next step asks you to paste it. The GitHub token is made in that step too.
+</Step>
+<Step>
+### Add it
+
+```sh
+towerline router add cloudflare
+```
+
+It asks for a GitHub token first, and gives you a link to GitHub's page for one, with the name, the rights and the end date filled in. There, choose **Only select repositories** and pick the ones that `add` names, then **Generate token**, and paste it. An organization may have to approve the token first.
+
+Next it asks for each cloud's key. Neither is shown as you paste it: press Enter after it all the same. Then it says what it will make, what that costs and which projects it hears, and asks `Go on? [y/N]`. Type `y`. A minute or so later:
+
+```text
+✓ It is ready: it takes over once this machine is away for 2 minutes, and gives back what it did when it returns
+```
+</Step>
+<Step>
+### Check it
+
+```sh
+towerline router
+```
+
+```text
+pushes: this machine's
+standby: ready, with Towerline 0.32.0
+starter: https://towerline-….workers.dev, which answered 12 s ago
+hears: the pushes of web, api
+its GitHub token ends in 365 d
+```
+
+To see it work, put your computer to sleep, wait two minutes, and merge a pull request on GitHub or push from another computer. The first status is on the commit within a minute.
+</Step>
+</Steps>
+
+## The keys
+
+Each key is kept as a secret of the Worker in your Cloudflare account. Give each no more than this:
+
+| Key | What it needs |
+| --- | --- |
+| GitHub | A fine-grained token for the watched repositories: **Contents** (read), **Commit statuses** (read and write), and **Actions** (read and write) only when the `github` target is on. Your user must be allowed to push to the repositories. |
+| Instabox, Boat, Celesto | An API key of its own, as [each target's key](/docs/targets/keys) says. |
+
+Cloudflare shows the keys to nobody, but two others can reach them: whoever may change Workers in that account, and the programs in the standby's container, which are Towerline and your providers' command lines.
+
+While the standby has your pushes, its container also has a clone of the repositories they are in. The jobs' logs are kept in your Cloudflare account until your computer has taken them back. When your computer is there, neither is.
+
+<Callout type="warn">
+Your computer believes how the standby's jobs ended and what they gave: the jobs that need them go on with it, and their statuses are posted on GitHub. So whoever may change what runs in that Cloudflare account could have a commit say that its checks passed, in any repository that the standby hears. Let nobody do that whom you wouldn't let run a job on your computer.
+</Callout>
+
+## Pause it, or remove it
+
+From the menu bar, the dashboard's Machines page, or a terminal:
+
+```sh
+towerline router pause   # it takes over no more
+towerline router resume  # it does again
+```
+
+To delete all that `add` made (the Worker, its container and their snapshots):
+
+```sh
+towerline router remove cloudflare
+```
+
+It waits until the standby has ended its jobs and given back what it did. Afterwards, delete the GitHub token and the API keys that you made for it. The Workers Paid plan goes on: cancel it at Cloudflare if nothing else of yours needs it.
+
+## After an upgrade
+
+Once your computer has a new version of Towerline, the next standby gets the same one by itself. The starter stays as it was, and `towerline router` says so. It goes on working. To bring it up to date, run `towerline router add cloudflare` again: Enter at each key keeps the one that is there, then `y`.
+
+## When it doesn't work
+
+`towerline router` says what is wrong:
+
+| It says | What to do |
+| --- | --- |
+| `none is set up` | `towerline router add cloudflare`. |
+| `one was cut short: …` | The last `add` or `remove` didn't get to its end. The same command goes on from there. |
+| `not known: its starter doesn't answer (…)` | Your computer has no network, or Cloudflare can't be reached. Your pushes run here meanwhile. If it stays so, run `add cloudflare` again. |
+| `not ready yet: it is being prepared` | Wait a minute or two: it is installing Towerline in a container. |
+| `it can't start: …` | The reason is what failed there, such as an install. It tries again by itself, at least once an hour. |
+| `there for …, and it doesn't work: …` | It stands in, and something fails, which it says. It is tried again by itself. If it stays so, `pause` it and look at the reason. |
+| `paused: …` | `towerline router resume`. |
+| `ready, …, but it hears no push` | The lines under it say why, for each project. |
+| ``doesn't hear: those of web: its `towerline.yml` watches no branch (`watch:`)`` | Add [`watch:`](/docs/guides/watched-branches). |
+| `doesn't hear: those of web: the standby's GitHub token isn't enough: …` | Give the token that repository or right on GitHub. The standby sees it within an hour. For repositories of several owners, see [the standby's GitHub token](/docs/reference/cli#the-standbys-github-token). |
+| `its GitHub token ends in 6 d: …` | Make another, and run `add cloudflare` with it. |
+
+A job that failed there has its log in `towerline logs`, once your computer is back.
+
+## Next
+
+<Cards>
+  <Card title="towerline router" href="/docs/reference/cli#router" description="Every command and flag, and what each says." />
+  <Card title="Watch branches" href="/docs/guides/watched-branches" description="Which pushes run, and with which set of jobs." />
+</Cards>
+
+For the design details, see [PLAN › The standby](https://github.com/thiagodmont/towerline/blob/main/docs/plan/standby.md) and [what protects it](https://github.com/thiagodmont/towerline/blob/main/docs/plan/protection.md).
