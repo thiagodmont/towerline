@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
+import { repoUrl } from "./codehost.ts";
 import { labelList, labelsProblem } from "./labels.ts";
 import type { MachineView } from "./machines.ts";
-import { MACHINE_NAME } from "./routing.ts";
+import { isRemote } from "./pushes.ts";
+import { MACHINE_NAME, SET_NAME } from "./routing.ts";
+import { WATCHED } from "./watch.ts";
 
 /*
  * A standby (docs/plan/standby.md): an agent that stands in for a router that is away. The router's machine, and the
@@ -24,19 +27,36 @@ export interface OtherMachine extends Machine {
   projects: string[] | null;
 }
 
+/** A repository whose branches the router watches. */
+export interface Heard {
+  project: string;
+  /** Its address, as the router's jobs have it. */
+  repo: string;
+  /** Its settings' `watch:`: a branch's name or a pattern, and the set its new commits run, or `false`. */
+  watch: Record<string, string | false>;
+  /** The heads that the router dealt with, by branch, and the patterns it watches (`watched.json`). */
+  heads: Record<string, string>;
+}
+
 /** What a standby knows of the router it stands in for: `standby.json` in its folder makes its agent one. */
 export interface StandsFor {
   router: Machine;
   machines: OtherMachine[];
+  /** The router's cloud targets. */
+  targets: string[];
+  repositories: Heard[];
 }
 
-/** How many machines a router says at most. */
+/** How many machines, targets and repositories a router says at most, and of a repository, branches. */
 const MOST_MACHINES = 100;
+const MOST_TARGETS = 20;
+const MOST_REPOSITORIES = 200;
+const MOST_BRANCHES = 10_000;
 
 /** A system or a processor, as a machine says its own. */
 const A_KIND = /^[a-z0-9_]{1,20}$/;
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** One machine as it is said, checked, or what is wrong with it. */
@@ -60,23 +80,72 @@ function parseMachine(value: unknown): Machine | string {
   };
 }
 
-/** What a router says of itself and its machines, checked, or what is wrong with it. */
+/** A word as a file or a command's argument may have it: nothing a terminal would act on, and no option. */
+const isWord = (value: unknown): value is string =>
+  typeof value === "string" && /^[^-\s\u0000-\u001f\u007f-\u009f][^\u0000-\u001f\u007f-\u009f]{0,254}$/.test(value);
+
+/** One entry for each branch, `at` most, that `is` right; or nothing. */
+export function byBranch<T>(value: unknown, is: (said: unknown) => said is T): Record<string, T> | undefined {
+  if (!isObject(value)) return undefined;
+  const entries = Object.entries(value);
+  if (entries.length > MOST_BRANCHES || !entries.every(([branch, said]) => isWord(branch) && is(said)))
+    return undefined;
+  return value as Record<string, T>;
+}
+
+const isSet = (said: unknown): said is string | false =>
+  said === false || (typeof said === "string" && SET_NAME.test(said));
+/** A commit's full id, or what the watcher keeps for a pattern (`WATCHED`). */
+export const isHead = (said: unknown): said is string =>
+  typeof said === "string" && (said === WATCHED || /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(said));
+
+/** One repository as the router says it, checked, or what is wrong with it. */
+function parseHeard(value: unknown): Heard | string {
+  if (!isObject(value)) return "a repository is said as an object";
+  const { project, repo } = value;
+  if (!isWord(project)) return "a repository's `project` is its name";
+  if (typeof repo !== "string" || !isRemote(repo)) return `\`${project}\`: its \`repo\` isn't an https or ssh address`;
+  const watch = byBranch(value.watch, isSet);
+  if (watch === undefined) return `\`${project}\`: \`watch\` says a set for each branch, or \`false\``;
+  const heads = byBranch(value.heads, isHead);
+  if (heads === undefined) return `\`${project}\`: \`heads\` says each branch's commit`;
+  return { project, repo: repoUrl(repo), watch, heads };
+}
+
+/** Each of a list, checked by `parse`, `most` of them at most; or what is wrong with it. */
+function each<T>(name: string, said: unknown, most: number, parse: (one: unknown) => T | string): T[] | string {
+  if (!Array.isArray(said) || said.length > most) return `\`${name}\` is a list of ${most} at most`;
+  const all: T[] = [];
+  for (const one of said) {
+    const parsed = parse(one);
+    if (typeof parsed === "string") return `\`${name}\`: ${parsed}`;
+    all.push(parsed);
+  }
+  return all;
+}
+
+function parseOther(value: unknown): OtherMachine | string {
+  const machine = parseMachine(value);
+  if (typeof machine === "string") return machine;
+  const projects = (value as Record<string, unknown>).projects ?? null;
+  if (projects !== null && !(Array.isArray(projects) && projects.every((repo) => typeof repo === "string")))
+    return `\`${machine.name}\`: \`projects\` is a list of repositories' addresses`;
+  return { ...machine, projects };
+}
+
+/** What a router says of itself, its machines and its repositories, checked, or what is wrong with it. */
 export function parseStandsFor(value: unknown): StandsFor | string {
   if (!isObject(value)) return "it isn't an object";
   const router = parseMachine(value.router);
   if (typeof router === "string") return `\`router\`: ${router}`;
-  const { machines: said } = value;
-  if (!Array.isArray(said) || said.length > MOST_MACHINES) return `\`machines\` is a list of ${MOST_MACHINES} at most`;
-  const machines: OtherMachine[] = [];
-  for (const one of said) {
-    const machine = parseMachine(one);
-    if (typeof machine === "string") return `\`machines\`: ${machine}`;
-    const projects = (one as Record<string, unknown>).projects ?? null;
-    if (projects !== null && !(Array.isArray(projects) && projects.every((repo) => typeof repo === "string")))
-      return `\`machines\`: \`${machine.name}\`: \`projects\` is a list of repositories' addresses`;
-    machines.push({ ...machine, projects });
-  }
-  return { router, machines };
+  const machines = each("machines", value.machines, MOST_MACHINES, parseOther);
+  if (typeof machines === "string") return machines;
+  const repositories = each("repositories", value.repositories, MOST_REPOSITORIES, parseHeard);
+  if (typeof repositories === "string") return repositories;
+  const { targets } = value;
+  if (!Array.isArray(targets) || targets.length > MOST_TARGETS || !targets.every((t) => /^[a-z0-9-]{1,32}$/.test(t)))
+    return "`targets` is a list of cloud targets' names";
+  return { router, machines, targets: [...new Set(targets as string[])], repositories };
 }
 
 /** Whom the agent of this folder stands in for (`Paths.standby`): no one, unless the file is there. Throws when it can't be read. */

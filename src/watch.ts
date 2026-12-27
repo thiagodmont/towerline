@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { type Git, gitWith, type Repository, remoteAddress, repositories, withoutGitEnv } from "./checkout.ts";
+import { type Git, gitWith, remoteAddress, repositories, withoutGitEnv } from "./checkout.ts";
 import { hostOf } from "./codehost.ts";
 import { Folders, type FoldersOptions, type Unopened } from "./folders.ts";
 import { paths } from "./paths.ts";
@@ -9,7 +9,7 @@ import { commitFiles, isPattern, readSettings, watchedBy } from "./settings.ts";
 export const WATCH_MS = 30_000;
 
 /** What `watched.json` keeps for a pattern (`<root>\n<pattern>`): the branches it found first are kept, later ones new. */
-const WATCHED = "watched";
+export const WATCHED = "watched";
 
 /** How long the run that queues a watched branch's set may take to say it queued it. */
 const START_MS = 60_000;
@@ -41,6 +41,23 @@ export interface WatcherOptions {
   start?: (command: readonly string[], cwd: string) => Promise<Ran>;
   /** How the projects' folders are opened (`Folders`). */
   folders?: Omit<FoldersOptions, "say">;
+  /** The repositories to look at, instead of those of this machine's projects: a standby has none. */
+  watched?: () => Promise<Watched[]>;
+  /** Whether another Towerline has a new head already: it is kept, not run. What is thrown is said, and tried again. */
+  elsewhere?: (head: string, repo: string | undefined) => Promise<boolean>;
+  /** Told that a head was kept. */
+  onKept?: () => void;
+}
+
+/** A repository whose branches are watched. */
+export interface Watched {
+  project: string;
+  /** The folder git asks its `origin` from, and what its heads are kept by. */
+  root: string;
+  /** Its address, as its jobs have it. */
+  repo: string | undefined;
+  /** Its settings' `watch:`. */
+  watch: Readonly<Record<string, string | false>>;
 }
 
 /**
@@ -61,6 +78,9 @@ export class Watcher {
   readonly #git: Git;
   readonly #command: (command: readonly string[], cwd: string) => Promise<Ran>;
   readonly #folders: Folders;
+  readonly #watched: () => Promise<Watched[]>;
+  readonly #elsewhere: (head: string, repo: string | undefined) => Promise<boolean>;
+  readonly #onKept: () => void;
   #passing = false;
   /** The settings errors said already, by repository: each is said once, not on every look. */
   readonly #said = new Map<string, string>();
@@ -74,6 +94,9 @@ export class Watcher {
     this.#git = options.git ?? gitWith(this.#env);
     this.#command = options.start ?? ((command, cwd) => startCommand(command, cwd, this.#env));
     this.#folders = new Folders({ ...options.folders, say: options.say });
+    this.#watched = options.watched ?? (() => this.#here());
+    this.#elsewhere = options.elsewhere ?? (async () => false);
+    this.#onKept = options.onKept ?? (() => {});
   }
 
   /** One look at every watched branch; nothing when the last look hasn't ended. What fails is said, not thrown. */
@@ -82,19 +105,34 @@ export class Watcher {
     this.#passing = true;
     try {
       const seen = readSeen(this.#file);
-      for (const repository of repositories(paths(this.#dir).checkouts)) {
-        // One repository that fails (a checkout it can't read, its heads not kept) leaves the others looked at.
-        try {
-          await this.#look(repository, seen);
-        } catch (error) {
-          this.#say(`${repository.project}: couldn't look at its watched branches: ${(error as Error).message}`);
-        }
+      for (const its of await this.#watched()) {
+        // One repository that fails (its heads not kept) leaves the others looked at.
+        await this.#each(its.project, () => this.#look(its, seen));
       }
     } catch (error) {
       this.#say(`couldn't look at the watched branches: ${(error as Error).message}`);
     } finally {
       this.#passing = false;
     }
+  }
+
+  async #each<T>(project: string, look: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await look();
+    } catch (error) {
+      this.#say(`${project}: couldn't look at its watched branches: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** Those of this machine's projects, whose settings watch branches. */
+  async #here(): Promise<Watched[]> {
+    const found: Watched[] = [];
+    for (const { project, root } of repositories(paths(this.#dir).checkouts)) {
+      const its = await this.#each(project, () => this.#ofProject(project, root));
+      if (its !== undefined) found.push(its);
+    }
+    return found;
   }
 
   /** The watched projects' folders that don't open now. */
@@ -111,29 +149,32 @@ export class Watcher {
     return paths(this.#dir).watched;
   }
 
-  async #look(repository: Repository, seen: Record<string, string>): Promise<void> {
-    const { project, root } = repository;
-    // Which branches: the working tree's settings. What a new head runs: its own (below).
-    const files = await this.#folders.settings(repository);
-    if (files === undefined) return;
+  async #ofProject(project: string, root: string): Promise<Watched | undefined> {
+    // Which branches: the working tree's settings. What a new head runs: its own (`#look`).
+    const files = await this.#folders.settings({ project, root });
+    if (files === undefined) return undefined;
     const settings = readSettings(root, files);
     if (typeof settings === "string") {
       if (this.#said.get(root) !== settings)
         this.#say(`${project}: its watched branches aren't looked at: ${settings}`);
       this.#said.set(root, settings);
-      return;
+      return undefined;
     }
     this.#said.delete(root);
-    if (settings.watch === undefined) return;
+    if (settings.watch === undefined) return undefined;
     // The repository as its settings name it (not what `insteadOf` makes of it): its jobs' and statuses'.
     const configured = (await this.#git(["config", "--get", "remote.origin.url"], root)).out;
     const repo = configured === "" ? undefined : await remoteAddress(configured, root, this.#git);
-    const watch = settings.watch;
+    return { project, root, repo, watch: settings.watch };
+  }
+
+  async #look(its: Watched, seen: Record<string, string>): Promise<void> {
+    const { project, root, repo, watch } = its;
     const patterns = Object.keys(watch).filter((name) => isPattern(name) && watch[name] !== false);
     const named = Object.keys(watch).filter((name) => !isPattern(name) && watch[name] !== false);
     const heads = await this.#heads(root, patterns.length > 0 ? ["*"] : named);
     if (heads === undefined || heads.size === 0) return;
-    if (patterns.length > 0) this.#begin(repository, { watch, patterns, heads }, seen);
+    if (patterns.length > 0) this.#begin(its, { patterns, heads }, seen);
     // The branches with a name of their own first: a commit both `main` and a new branch are at is `main`'s, whose
     // set may do more.
     const others = [...heads.keys()].filter((b) => !Object.hasOwn(watch, b) && watchedBy(watch, b)?.set);
@@ -143,7 +184,7 @@ export class Watcher {
       if (head === undefined || seen[key] === head) continue;
       const keep = () => {
         seen[key] = head;
-        writeSeen(this.#file, seen);
+        this.#keep(seen);
       };
       const at = `${project} ${branch} at ${head.slice(0, 12)}`;
       if (seen[key] === undefined) {
@@ -160,6 +201,11 @@ export class Watcher {
       }
       if (repo !== undefined && this.#ranCommit(head, repo)) {
         keep();
+        continue;
+      }
+      if (await this.#elsewhere(head, repo)) {
+        keep();
+        this.#say(`${at}: not run: another Towerline has its jobs already`);
         continue;
       }
       // Its objects, without moving the user's `origin/<branch>` or `FETCH_HEAD`: a failure is tried again next look.
@@ -219,12 +265,8 @@ export class Watcher {
    * forgotten: made again, it is new.
    */
   #begin(
-    { project, root }: Repository,
-    {
-      watch,
-      patterns,
-      heads,
-    }: { watch: Record<string, string | false>; patterns: string[]; heads: Map<string, string> },
+    { project, root, watch }: Watched,
+    { patterns, heads }: { patterns: string[]; heads: Map<string, string> },
     seen: Record<string, string>,
   ): void {
     let changed = false;
@@ -254,7 +296,12 @@ export class Watcher {
       seen[key] = head;
       changed = true;
     }
-    if (changed) writeSeen(this.#file, seen);
+    if (changed) this.#keep(seen);
+  }
+
+  #keep(seen: Record<string, string>): void {
+    writeSeen(this.#file, seen);
+    this.#onKept();
   }
 
   /**
@@ -292,7 +339,7 @@ export function readSeen(file: string): Record<string, string> {
 }
 
 /** Keeps the heads seen, replacing the file whole (a crash halfway leaves the one before). */
-function writeSeen(file: string, seen: Record<string, string>): void {
+export function writeSeen(file: string, seen: Record<string, string>): void {
   const next = `${file}.${process.pid}.tmp`;
   writeFileSync(next, `${JSON.stringify(seen)}\n`, { mode: 0o600 });
   renameSync(next, file);

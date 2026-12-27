@@ -14,7 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { ownAddresses } from "../src/address.ts";
-import { descendants, lineOf, notify, realSystem, writeAll } from "../src/system.ts";
+import { descendants, inputOf, lineOf, notify, realSystem, writeAll } from "../src/system.ts";
 import { until } from "./until.ts";
 
 describe("the real system", () => {
@@ -259,6 +259,13 @@ describe("a notification", () => {
 });
 
 describe("what is typed", () => {
+  it("is read to its end", async () => {
+    const given = new PassThrough();
+    given.write("one\n");
+    given.end("two");
+    expect(await inputOf(given)).toBe("one\ntwo");
+  });
+
   it("is read a line at a time, and is nothing once it ends", async () => {
     const typed = new PassThrough();
     typed.write("tl_one\nmore\n");

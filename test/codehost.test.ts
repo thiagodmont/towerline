@@ -78,17 +78,18 @@ describe("--pr", () => {
   });
 });
 
+/** gh, answering each API path as `answers` says (nothing: it fails), and the paths it was asked. */
+function gh(answers: Record<string, unknown>) {
+  const asked: string[] = [];
+  const exec: Exec = async (command) => {
+    const path = command.at(-1) as string;
+    asked.push(command.join(" "));
+    return path in answers ? { code: 0, out: JSON.stringify(answers[path]) } : { code: 1, out: "" };
+  };
+  return { asked, exec };
+}
+
 describe("GitHub", () => {
-  /** gh, answering each API path as `answers` says (nothing: it fails), and the paths it was asked. */
-  function gh(answers: Record<string, unknown>) {
-    const asked: string[] = [];
-    const exec: Exec = async (command) => {
-      const path = command.at(-1) as string;
-      asked.push(command.join(" "));
-      return path in answers ? { code: 0, out: JSON.stringify(answers[path]) } : { code: 1, out: "" };
-    };
-    return { asked, exec };
-  }
   const pulls = (slug: string, head: string) =>
     `repos/${slug}/pulls?head=${encodeURIComponent(head)}&state=open&per_page=1`;
 
@@ -125,6 +126,26 @@ describe("GitHub", () => {
     expect(await none({ [pulls("me/web", "me:b")]: { message: "Not Found" } })).toBeUndefined();
     const garbled: Exec = async () => ({ code: 0, out: "not json" });
     expect(await new GitHub("me/web", garbled).pullRequest("b")).toBeUndefined();
+  });
+});
+
+describe("what a standby asks GitHub", () => {
+  it("is whether a Towerline has a commit's jobs already", async () => {
+    const of = (answer: unknown) =>
+      new GitHub("acme/web", gh({ "repos/acme/web/commits/abc/status?per_page=100": answer }).exec).hasStatus("abc");
+    expect(await of({ statuses: [{ context: "other/ci" }, { context: "towerline/ci/a" }] })).toBe(true);
+    expect(await of({ statuses: [{ context: "not/towerline/ci" }, null] })).toBe(false);
+    expect(await of({ statuses: [] })).toBe(false);
+    expect(await of({ message: "Not Found" })).toBeUndefined();
+    expect(await new GitHub("acme/web", gh({}).exec).hasStatus("abc")).toBeUndefined();
+  });
+
+  it("is whether its login may push there", async () => {
+    const of = (answer: unknown) => new GitHub("acme/web", gh({ "repos/acme/web": answer }).exec).mayPush();
+    expect(await of({ permissions: { push: true } })).toBe(true);
+    expect(await of({ permissions: { push: false, pull: true } })).toBe(false);
+    expect(await of({})).toBe(false);
+    expect(await new GitHub("acme/web", gh({}).exec).mayPush()).toBeUndefined();
   });
 });
 

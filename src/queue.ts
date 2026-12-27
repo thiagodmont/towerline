@@ -114,6 +114,7 @@ export class Queue {
   #polling = false;
   #pass: Promise<void> = Promise.resolve();
   #closed = false;
+  #held = false;
   /** How long until a failed pass is tried again, doubling while passes fail: a store that comes back is noticed. */
   readonly #retryMs: number;
   #retryIn: number;
@@ -821,6 +822,11 @@ export class Queue {
     );
   }
 
+  /** Starts no job any more: those that wait are another's to start (a standby that gives its work back). */
+  hold(): void {
+    this.#held = true;
+  }
+
   /** Waits until no scheduling pass is left, counting those a pass asks for. */
   async idle(): Promise<void> {
     let pass: Promise<void>;
@@ -887,6 +893,7 @@ export class Queue {
 
   /** Starts the jobs the scheduler gives a target now. Says whether one couldn't start, leaving room. */
   async #startDue(): Promise<boolean> {
+    if (this.#held) return false;
     let freed = this.#refusals.any && this.#giveUp();
     const shut = (target: Target, job: Job) => this.#refusals.shut(placeIn(target, job));
     for (const start of schedule(this.#store.list("queued", "running"), this.#on(), shut)) {

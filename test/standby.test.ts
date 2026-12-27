@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
+import { AgentClient } from "../src/client.ts";
 import type { CodeHost, CommitStatus } from "../src/codehost.ts";
 import { localAs } from "../src/jobs.ts";
+import type { Looked } from "../src/look.ts";
 import { LocalTarget, systemsOf } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { statusOf } from "../src/report.ts";
@@ -14,6 +16,7 @@ import { MIN_FREE_BYTES } from "../src/run.ts";
 import { type Machine, machinesAway, parseStandsFor, readStandsFor, type StandsFor } from "../src/standby.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { estimates } from "../src/views.ts";
+import { Keeper } from "./fixtures/keeper.ts";
 import { LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
 
@@ -25,7 +28,12 @@ const HERE = { system: systemsOf(process.platform)[0] as string, arch: process.a
 const THERE = { system: HERE.system === "macos" ? "linux" : "macos", arch: HERE.arch === "arm64" ? "x64" : "arm64" };
 const router: Machine = { name: "mac", ...THERE, slots: 4, containers: true, labels: ["chrome"] };
 const phone: Machine = { name: "phone", ...HERE, slots: 1, containers: false, labels: ["gpu"] };
-const standsFor: StandsFor = { router, machines: [{ ...phone, projects: null }] };
+const standsFor: StandsFor = {
+  router,
+  machines: [{ ...phone, projects: null }],
+  targets: ["instabox"],
+  repositories: [],
+};
 
 let home: string;
 beforeEach(() => {
@@ -49,7 +57,8 @@ describe("whom a standby stands in for", () => {
   });
 
   it("is refused, saying what is wrong", () => {
-    const said = (its: object, machines: unknown = []) => parseStandsFor({ router: { ...router, ...its }, machines });
+    const said = (its: object, machines: unknown = []) =>
+      parseStandsFor({ ...standsFor, router: { ...router, ...its }, machines });
     for (const [its, why] of [
       [{ name: "a b" }, "`name`"],
       [{ system: "mac os" }, "`system`"],
@@ -66,6 +75,33 @@ describe("whom a standby stands in for", () => {
     expect(said({}, [{ ...phone, name: "" }])).toContain("`machines`: a machine's `name`");
     expect(said({}, [{ ...phone, projects: [1] }])).toContain("`projects`");
     expect(said({}, [phone])).toEqual(standsFor);
+    const all = (its: object) => parseStandsFor({ ...standsFor, ...its });
+    const web = {
+      project: "web",
+      repo: REMOTE,
+      watch: { main: "all", "tmp/*": false },
+      heads: { main: "a".repeat(40) },
+    };
+    for (const [its, why] of [
+      [1, "is said as an object"],
+      [{ ...web, project: "--x" }, "`project`"],
+      [{ ...web, repo: "/a/folder" }, "`repo`"],
+      [{ ...web, repo: "ext::sh -c id" }, "`repo`"],
+      [{ ...web, watch: { main: "--set" } }, "`watch`"],
+      [{ ...web, watch: [] }, "`watch`"],
+      [{ ...web, heads: { main: "HEAD" } }, "`heads`"],
+      [{ ...web, heads: { "--x": "a".repeat(40) } }, "`heads`"],
+    ] as const) {
+      expect(all({ repositories: [its] })).toContain(why);
+    }
+    expect(all({ repositories: [{ ...web, repo: REMOTE.replace("https://", "https://me:t0ken@") }] })).toMatchObject({
+      repositories: [web],
+    });
+    expect(all({ repositories: {} })).toContain("`repositories` is a list");
+    expect(all({ targets: ["instabox", "instabox"] })).toMatchObject({ targets: ["instabox"] });
+    for (const targets of ["instabox", ["a b"], new Array(21).fill("a")]) {
+      expect(all({ targets })).toContain("`targets` is a list");
+    }
   });
 
   it("has its other machines in the list, none of them there", () => {
@@ -118,6 +154,7 @@ describe("the router's machine on a standby", () => {
 describe("a run on a standby", () => {
   let repo: string;
   let agent: Agent | undefined;
+  let keeper: Keeper | undefined;
   let cloud: LastingTarget;
   let posted: CommitStatus[];
   const stops = new Set<(signal: StopSignal) => void>();
@@ -142,7 +179,8 @@ describe("a run on a standby", () => {
       }
     }
     await agent?.stop();
-    agent = undefined;
+    await keeper?.stop();
+    agent = keeper = undefined;
     rmSync(repo, { recursive: true, force: true });
   });
 
@@ -163,7 +201,14 @@ describe("a run on a standby", () => {
             return "posted";
           },
         }) as unknown as CodeHost,
+      lookMs: 50,
     });
+    // Without anyone who keeps what it did, it does nothing outside.
+    keeper = new Keeper(async (ask) => {
+      const res = await new AgentClient(paths(home).socket).request("POST", "/v1/standby/look", ask);
+      return (await res.json()) as Looked;
+    });
+    keeper.start();
     return agent;
   };
 
@@ -258,7 +303,7 @@ sets:
 
   it("lists the project's jobs as it runs them", async () => {
     committed(CI);
-    start({ router, machines: [] });
+    start({ ...standsFor, machines: [] });
     const { jobs } = JSON.parse((await towerline("jobs", "--json")).out) as {
       jobs: { key: string; runsHere: boolean; blockers: string[]; local?: unknown }[];
     };
@@ -299,7 +344,7 @@ jobs:
 
   it("refuses what the router would, by what that one is", async () => {
     committed(CI);
-    const { queue } = start({ router: { ...router, containers: false }, machines: [] });
+    const { queue } = start({ ...standsFor, router: { ...router, containers: false }, machines: [] });
     const { code, err } = await towerline("run", "--detach", "--job", "build/not");
     expect([code, err]).toEqual([2, expect.stringContaining(`this machine is ${THERE.system} ${THERE.arch}`)]);
     const boxed = await towerline("run", "--detach", "--job", "ci/boxed");
@@ -318,7 +363,7 @@ jobs:
       ...CI,
       ".towerline/towerline.yml": 'jobs:\n  ci/boxed: { targets: [machine], container: "node:22" }\n',
     });
-    const { queue } = start({ router, machines: [{ ...phone, containers: true, projects: null }] });
+    const { queue } = start({ ...standsFor, machines: [{ ...phone, containers: true, projects: null }] });
     expect(await towerline("run", "--detach", "--job", "ci/boxed")).toMatchObject({ code: 0 });
     const [job] = await until("it to wait", () => queue.list("queued").length > 0 && queue.list("queued"));
     expect(queue.away().get(job?.id as string)).toEqual(["phone"]);

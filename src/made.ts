@@ -45,6 +45,11 @@ export class Made {
     return made;
   }
 
+  /** Those another folder had written down, whose agent this one goes on from: each as it was. */
+  put(all: readonly Asked[]): void {
+    for (const asked of all) if (FILE.test(`${asked.key}.json`)) this.#write(asked);
+  }
+
   /** There is none, or no more. */
   forget({ key }: Pick<Asked, "key">): void {
     rmSync(join(this.#folder, `${key}.json`), { force: true });

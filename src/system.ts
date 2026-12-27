@@ -1,6 +1,7 @@
 import { existsSync, fstatSync, statfsSync, write } from "node:fs";
 import { cpus, homedir, userInfo } from "node:os";
 import { createInterface } from "node:readline";
+import { text as readAll } from "node:stream/consumers";
 import { isatty } from "node:tty";
 import { ownAddresses } from "./address.ts";
 import { selfCommand } from "./client.ts";
@@ -49,6 +50,8 @@ export interface System {
   ): Child;
   /** Whether this process's `output`, or its input, is a terminal. */
   terminal(stream: Output | "stdin"): boolean;
+  /** All of this process's input, to its end. */
+  input(): Promise<string>;
   /** The next line of this process's input, but for those there within `aheadMs`; nothing when it ends without one. */
   line(aheadMs?: number): Promise<string | undefined>;
   /** Where others may reach this machine (`ownAddresses`). */
@@ -174,6 +177,9 @@ export async function notify(
   }
 }
 
+/** All of `input`, to its end. */
+export const inputOf = (input: NodeJS.ReadableStream = process.stdin): Promise<string> => readAll(input);
+
 /** The next line of `input` that comes after `aheadMs`; nothing when it ends without one. */
 export function lineOf(aheadMs = 0, input: NodeJS.ReadableStream = process.stdin): Promise<string | undefined> {
   // Ended before: it says so no more.
@@ -264,6 +270,7 @@ export function realSystem(): System {
       };
     },
     terminal: (stream) => isatty(stream === "stdin" ? 0 : FD[stream]),
+    input: inputOf,
     line: lineOf,
     addresses: () => ownAddresses(),
     processes: () => readProcs(),

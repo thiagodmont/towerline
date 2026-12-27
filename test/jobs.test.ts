@@ -1859,6 +1859,8 @@ describe("towerline run --detach --job", () => {
       hostOf: () => ({
         pullUrl: (n) => `u/${n}`,
         pullRequest: async () => undefined,
+        hasStatus: async () => undefined,
+        mayPush: async () => undefined,
         postStatus: async (_commit, status) => {
           posted.push(`${status.context} ${status.state}`);
           return "posted";

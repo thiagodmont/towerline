@@ -29,6 +29,10 @@ export interface CodeHost {
   pullRequest(branch: string): Promise<PullRequest | undefined>;
   /** Posts a job's status on `commit`. */
   postStatus(commit: string, status: CommitStatus): Promise<Posted>;
+  /** Whether a Towerline posted a job's status on `commit` already, whosever it is; nothing when the host didn't say. */
+  hasStatus(commit: string): Promise<boolean | undefined>;
+  /** Whether the login it is asked with may push to the repository; nothing when the host didn't say. */
+  mayPush(): Promise<boolean | undefined>;
 }
 
 /** Runs a program and says how it ended: its exit code, and what it wrote to stdout. */
@@ -198,6 +202,21 @@ export class GitHub implements CodeHost {
     } catch {
       return "failed";
     }
+  }
+
+  async hasStatus(commit: string): Promise<boolean | undefined> {
+    // One for each name, the latest: a push has far fewer than a page of them.
+    const { statuses } = Object(await this.#api(`repos/${this.#slug}/commits/${commit}/status?per_page=100`)) as {
+      statuses?: unknown;
+    };
+    if (!Array.isArray(statuses)) return undefined;
+    return statuses.some((status) => String((status as { context?: unknown })?.context).startsWith("towerline/"));
+  }
+
+  async mayPush(): Promise<boolean | undefined> {
+    const found = (await this.#api(`repos/${this.#slug}`)) as { permissions?: { push?: unknown } } | undefined;
+    // Said to no one that isn't signed in.
+    return found === undefined ? undefined : found.permissions?.push === true;
   }
 
   /** What GitHub's API answers to a GET of `path`, through `gh`; nothing when it can't be asked or doesn't answer. */

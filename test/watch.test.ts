@@ -616,6 +616,8 @@ describe("the agent", () => {
       hostOf: () => ({
         pullUrl: (n) => `u/${n}`,
         pullRequest: async () => undefined,
+        hasStatus: async () => undefined,
+        mayPush: async () => undefined,
         postStatus: async (commit, status) => {
           posted.push(`${commit} ${status.context} ${status.state}`);
           return "posted";
