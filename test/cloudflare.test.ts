@@ -155,26 +155,47 @@ describe("what a container at Cloudflare starts from", () => {
     expect(cloud.did.length).toBe(3);
   });
 
-  it("is made again for another version, another provider, and before Cloudflare deletes it", async () => {
+  it("is made again for another version, another provider, and each week while its router is there", async () => {
     const made = async (version: string, its: Env) => {
       const before = cloud.snapshots.size;
       await hostOf(its).prepare(version);
       return cloud.snapshots.size - before;
     };
     expect([await made("0.32.0", env), await made("0.33.0", env), await made("0.33.0", all)]).toEqual([1, 1, 1]);
-    setSystemTime(START + 24 * DAY);
+    setSystemTime(START + 6 * DAY);
     expect(await made("0.33.0", all)).toBe(0);
-    setSystemTime(START + 25 * DAY);
-    expect(await made("0.33.0", all)).toBe(1);
-    // Starting from it is using it.
-    setSystemTime(START + 45 * DAY);
-    await hostOf(all).start("0.33.0");
-    await hostOf(all).stop();
-    setSystemTime(START + 69 * DAY);
-    expect(await made("0.33.0", all)).toBe(0);
-    setSystemTime(START + 70 * DAY);
+    setSystemTime(START + 7 * DAY);
     expect(await made("0.33.0", all)).toBe(1);
     expect(cloud.db.query("select count(*) as n from snapshot").get()).toEqual({ n: 1 });
+  });
+
+  it("is started from however old, by a standby that is needed, until Cloudflare is about to delete it", async () => {
+    const starts = async (day: number) => {
+      setSystemTime(START + day * DAY);
+      const before = cloud.snapshots.size;
+      await hostOf().start("0.32.0");
+      await hostOf().stop();
+      return cloud.snapshots.size - before;
+    };
+    await hostOf().prepare("0.32.0");
+    // Starting from it is using it, and only one that isn't used is deleted.
+    expect([await starts(24), await starts(48), await starts(73)]).toEqual([0, 0, 1]);
+  });
+
+  it("stays as it was when it can't be made again, while a standby can start from it", async () => {
+    await hostOf().prepare("0.32.0");
+    cloud.program = (command) => (command[0] === "sh" ? { code: 1, err: "npm is down\n" } : "");
+    setSystemTime(START + 8 * DAY);
+    await hostOf().prepare("0.32.0");
+    expect([cloud.running, cloud.snapshots.size]).toEqual([false, 1]);
+    await hostOf().start("0.32.0");
+    expect(cloud.started?.containerSnapshot).toEqual({ id: "towerline-0.32.0-0" });
+    setSystemTime(START + 33 * DAY);
+    expect(await whyOf(hostOf().prepare("0.32.0"))).toEndWith("in a container: npm is down");
+    // It is tried each time that it is asked for.
+    cloud.program = () => "";
+    await hostOf().prepare("0.32.0");
+    expect(cloud.snapshots.size).toBe(2);
   });
 
   it("leaves no container, also when one was cut short as it had made the snapshot", async () => {

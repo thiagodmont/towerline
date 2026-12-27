@@ -20,6 +20,7 @@ import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
 import { selfCommand } from "./client.ts";
+import { removeLeft } from "./cloudflare/wrangler.ts";
 import { type CodeHost, hostOf as codeHostOf, PullRequests } from "./codehost.ts";
 import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts";
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
@@ -521,6 +522,11 @@ export function startAgent({
     }
     keepWhere(store, inode, p.mark, say);
     reporter.sweep();
+    try {
+      removeLeft(p.dir);
+    } catch (error) {
+      console.error(`towerline agent: what setting up a standby left wasn't deleted: ${(error as Error).message}`);
+    }
     // The jobs that ended too long ago, now and once a day: a service's agent runs for weeks.
     const prune = () => {
       try {

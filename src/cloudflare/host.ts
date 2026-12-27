@@ -71,8 +71,11 @@ const READY_MS = 60_000;
 const INSTALL_MS = 5 * 60_000;
 const ASK_MS = 10_000;
 
-/** A snapshot is deleted 30 days after a container last started from it: one that comes near that is made again. */
+/** A snapshot is deleted 30 days after a container last started from it: none starts from one that comes near that. */
 const SNAPSHOT_MS = 25 * 24 * 3600_000;
+
+/** How old one gets while the router is there, before it is made again: with what was fixed since of all that is in it. */
+const RENEW_MS = 7 * 24 * 3600_000;
 
 /** How much of a text is in one row: Cloudflare takes 2 MB at most. */
 const PART = 1024 * 1024;
@@ -129,7 +132,9 @@ export class CloudflareHost implements Host {
       "create table if not exists texts (name text not null, part integer not null, bytes blob not null, primary key (name, part))",
     );
     // What a container starts from: the snapshot of one where this script was run.
-    sql.exec("create table if not exists snapshot (id text not null, script text not null, used integer not null)");
+    sql.exec(
+      "create table if not exists snapshot (id text not null, script text not null, made integer not null, used integer not null)",
+    );
     // Known only to the object before this one, which was put away.
     if (state.container?.running) void state.container.setInactivityTimeout(IDLE_MS).catch(() => {});
   }
@@ -193,7 +198,18 @@ export class CloudflareHost implements Host {
     const script = installScript(version, this.#env);
     // One that was cut short may have left its container, also once its snapshot was kept.
     await this.stop();
-    if (this.#snapshot(script) !== undefined) return;
+    const last = this.#snapshot(script);
+    if (last !== undefined && this.now() - last.made < RENEW_MS) return;
+    try {
+      await this.#install(version, script);
+    } catch (error) {
+      // A standby can start from the one there is all the same: tried again the next time that this is asked.
+      if (last === undefined) throw error;
+    }
+  }
+
+  /** Makes a snapshot of a container where this script was run: the one that is started from, from now on. */
+  async #install(version: string, script: string): Promise<void> {
     try {
       // With no key in it: what is installed is others' code, and a snapshot is kept.
       await this.#begin({ image: IMAGE }, INSTALL_SIZE, ["sleep", "infinity"], {});
@@ -201,7 +217,8 @@ export class CloudflareHost implements Host {
       const { id } = await this.#container.snapshotContainer({ name: `towerline-${version}` });
       this.#state.storage.transactionSync(() => {
         this.#forget();
-        this.#state.storage.sql.exec("insert into snapshot values (?, ?, ?)", id, script, this.now());
+        const now = this.now();
+        this.#state.storage.sql.exec("insert into snapshot values (?, ?, ?, ?)", id, script, now, now);
       });
     } catch (error) {
       throw new Error(`Towerline ${version} couldn't be installed in a container: ${(error as Error).message}`);
@@ -211,8 +228,11 @@ export class CloudflareHost implements Host {
   }
 
   async start(version: string): Promise<void> {
-    await this.prepare(version);
-    const id = this.#snapshot(installScript(version, this.#env)) as string;
+    const script = installScript(version, this.#env);
+    await this.stop();
+    // However old: a standby that is needed doesn't wait for a newer one.
+    if (this.#snapshot(script) === undefined) await this.#install(version, script);
+    const { id } = this.#snapshot(script) as { id: string };
     const keys = KEYS.flatMap((name) => (this.#env[name] === undefined ? [] : [[name, this.#env[name] as string]]));
     try {
       await this.#begin({ containerSnapshot: { id } }, SIZE, ENTRYPOINT, Object.fromEntries(keys));
@@ -233,10 +253,10 @@ export class CloudflareHost implements Host {
   }
 
   /** The snapshot of a container where this script was run, when there is one that lives for a while still. */
-  #snapshot(script: string): string | undefined {
-    const [last] = this.#state.storage.sql.exec("select id, script, used from snapshot").toArray();
+  #snapshot(script: string): { id: string; made: number } | undefined {
+    const [last] = this.#state.storage.sql.exec("select id, script, made, used from snapshot").toArray();
     const isGood = last?.script === script && this.now() - (last.used as number) < SNAPSHOT_MS;
-    return isGood ? (last.id as string) : undefined;
+    return isGood ? { id: last.id as string, made: last.made as number } : undefined;
   }
 
   #forget(): void {

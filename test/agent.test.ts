@@ -546,6 +546,37 @@ describe("the agent", () => {
     expect(there()).toEqual([false, false, true]);
   });
 
+  /** What setting up a standby left, as it was killed two hours ago. */
+  const leftBySetUp = () => {
+    const its = join(dir, "cloudflare-aB3xY9");
+    mkdirSync(its, { recursive: true });
+    writeFileSync(join(its, "secrets.json"), "{}");
+    utimesSync(its, new Date(), new Date(Date.now() - 2 * 3600_000));
+    return its;
+  };
+
+  it("deletes what setting up a standby left, which may have its keys", () => {
+    const its = leftBySetUp();
+    agent = startAgent({ dir });
+    expect(existsSync(its)).toBe(false);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("starts all the same when it can't delete that, and says so", async () => {
+    const kept = leftBySetUp();
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => void said.push(args.join(" "));
+    chmodSync(kept, 0o500);
+    try {
+      agent = startAgent({ dir });
+    } finally {
+      console.error = error;
+      chmodSync(kept, 0o700);
+    }
+    expect(said).toEqual([expect.stringContaining("towerline agent: what setting up a standby left wasn't deleted: ")]);
+    expect(await client.info()).toMatchObject({ running: 0, queued: 0 });
+  });
+
   it("starts all the same when it can't tell which logs are those of jobs that failed, and removes none", async () => {
     const p = paths(dir);
     mkdirSync(p.logs, { mode: 0o700 });

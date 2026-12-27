@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,7 +135,8 @@ describe("towerline router add cloudflare", () => {
     });
     for (const said of [
       `To be made in your Cloudflare account Acme:\n  the Worker \`${name}\``,
-      "nobody can read again: GH_TOKEN, CI_INSTABOX_KEY\nIt hears the pushes of acme/web\n",
+      "as its secrets: GH_TOKEN, CI_INSTABOX_KEY\nIt hears the pushes of acme/web\n",
+      "This machine believes how its jobs ended and what they gave",
       "($5 a month)",
       "✓ It is ready",
     ])
@@ -177,12 +179,63 @@ describe("towerline router add cloudflare", () => {
     expect(account.envs.map((its) => its.CLOUDFLARE_ACCOUNT_ID)).toEqual([undefined, undefined, ACCOUNT]);
   });
 
+  it("works in that account whatever a settings file of wrangler's in a folder above says", async () => {
+    const told: unknown[] = [];
+    account.before = (args, { cwd }) => {
+      if (args[0] !== "deploy") told.push(JSON.parse(readFileSync(join(cwd as string, "wrangler.json"), "utf8")));
+    };
+    await add();
+    await remove();
+    const [version, who, ...others] = told;
+    const its = { name: "towerline", account_id: ACCOUNT };
+    expect([version, who, others.slice(0, 2)]).toEqual([{ name: "towerline" }, { name: "towerline" }, [version, who]]);
+    expect(others.slice(2).length).toBeGreaterThan(1);
+    for (const one of others.slice(2)) expect(one).toEqual(its);
+  });
+
+  it("deletes the folder that one which was killed left, with the keys that it was sending", async () => {
+    const hour = 3600_000;
+    for (const [name, age] of [
+      ["cloudflare-aB3xY9", hour + 60_000],
+      ["cloudflare-now123", hour - 60_000],
+      ["cloudflare-its-own", 9 * hour],
+    ] as const) {
+      mkdirSync(join(dir, name));
+      writeFileSync(join(dir, name, "secrets.json"), "{}");
+      utimesSync(join(dir, name), new Date(), new Date(Date.now() - age));
+    }
+    await add();
+    expect(left().sort()).toEqual(["cloudflare-its-own", "cloudflare-now123"]);
+  });
+
+  it("goes on when its own folder was deleted as old, while a person thought or a standby's jobs ended", async () => {
+    typed = { secrets: [], lines: [] };
+    const gone = () => {
+      for (const name of left()) rmSync(join(dir, name), { recursive: true });
+    };
+    asked = async () => {
+      gone();
+      return "y";
+    };
+    expect((await asks("add", "cloudflare")).code).toBe(EXIT.ok);
+    expect([account.workers.size, left()]).toEqual([1, []]);
+    account.before = ([first]) => {
+      if (first === "whoami") gone();
+    };
+    expect((await remove()).code).toBe(EXIT.ok);
+    expect([account.workers.size, left()]).toEqual([0, []]);
+  });
+
   it("asks a person for the keys that aren't in the environment, and whether to go on", async () => {
     targets = ["local", "github", "instabox", "boat", "celesto"];
     env = { PATH: env.PATH as string, CI_BOAT_KEY: "boat-key" };
     typed = { secrets: [" typed-gh ", "typed-ibk", ""], lines: ["y"] };
     const { code, err } = await asks("add", "cloudflare");
     expect(code).toBe(EXIT.ok);
+    // Where they go is said first.
+    expect(err).toMatch(
+      /^The keys that the standby needs are kept as secrets [^\n]* can get them[^\n]*\nA GitHub token /,
+    );
     expect(theWorker().secrets).toMatchObject({
       ...{ GH_TOKEN: "typed-gh", CI_INSTABOX_KEY: "typed-ibk", CI_BOAT_KEY: "boat-key" },
     });

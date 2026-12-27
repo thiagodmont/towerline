@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { morePath } from "../exec.ts";
 import { isObject } from "../standby.ts";
@@ -23,6 +32,19 @@ const ITS_ENV = [
 ];
 
 const API = "https://api.cloudflare.com/client/v4";
+
+/** What `mkdtempSync` calls a folder of its own, and how old one is that whoever made it left: none works for that long. */
+const OWN = /^cloudflare-[A-Za-z0-9]{6}$/;
+const LEFT_MS = 3600_000;
+
+/** Deletes the folders that one which was killed left in `dir`: the keys that it was sending may be in them. */
+export function removeLeft(dir: string): void {
+  for (const name of readdirSync(dir).filter((one) => OWN.test(one))) {
+    const its = statSync(join(dir, name), { throwIfNoEntry: false });
+    if (its !== undefined && Date.now() - its.mtimeMs > LEFT_MS)
+      rmSync(join(dir, name), { recursive: true, force: true });
+  }
+}
 
 /** An account of its user's. */
 export interface Account {
@@ -50,6 +72,7 @@ export class Wrangler {
   constructor(options: WranglerOptions) {
     this.#o = options;
     this.#path = morePath(options.sys.env.PATH);
+    removeLeft(options.dir);
     this.#folder = mkdtempSync(join(options.dir, "cloudflare-"));
   }
 
@@ -162,6 +185,14 @@ export class Wrangler {
       throw new Error(
         "Cloudflare's command line isn't installed: `npm install --global wrangler`, then `wrangler login`",
       );
+    // It is there still, however long a person thought about an answer (`removeLeft`).
+    mkdirSync(this.#folder, { recursive: true, mode: 0o700 });
+    // Without a settings file here it takes one of a folder above, whose account goes before the one that it is told.
+    if (args[0] !== "deploy") {
+      const its = this.account === undefined ? {} : { account_id: this.account };
+      const text = JSON.stringify({ name: "towerline", ...its });
+      writeFileSync(join(this.#folder, "wrangler.json"), text, { mode: 0o600 });
+    }
     const file = join(this.#folder, "said.ndjson");
     rmSync(file, { force: true });
     const env = {

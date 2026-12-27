@@ -42,8 +42,12 @@ keeps.
   by its own installer; Celesto and GitHub need none). Then it takes the snapshot and ends the container. That takes a larger
   one (`standard-1`) for half a minute, while the router is there: on the smallest it didn't end in time.
 - **No key is given to that container**: what is installed is others' code, and the snapshot is kept for weeks.
-- **It is made again** for another version of the router's, for another set of providers, and once it wasn't used for 25 days:
-  Cloudflare deletes one after 30. One that a container doesn't start from is forgotten, and the next start makes it anew.
+- **It is made again** for another version of the router's, for another set of providers, and each week while the router is
+  there: Debian's packages and the providers' command lines are the newest then, with what was fixed in them. When that
+  fails, the last one stays, and a standby that is needed never waits for a newer one. Cloudflare deletes one 30 days after it
+  was used last, so none is started from after 25. One that a container doesn't start from is forgotten, and the next start makes it anew.
+- **Those before it stay there** until Cloudflare deletes them, five or so: nothing that runs there can delete one, only `remove`
+  from here. They cost nothing while Cloudflare's snapshots are in beta (2026-12-27).
 - **The standby starts from it with the keys in its environment**, on `basic`. Its first program is `tini`, as the runs that end
   after their parent must be buried, then a shell that waits for a file. The starter fills Towerline's folder (`towerline
   standby load`) and makes that file, and the shell becomes the agent, which has the keys. The commands that the starter runs
@@ -72,8 +76,11 @@ towerline router remove cloudflare
   the next beat that is answered says them: the command says so, and exits 1.
 - **All of it goes through Cloudflare's own command line** (`wrangler`, 4.177.0 or later, signed in by its user; `src/cloudflare/wrangler.ts`),
   as the other providers are used through theirs. It runs in a folder of its own, which is deleted at the end, its log too, and is
-  given of the environment only what it signs in with and finds its way by. The one thing it has no command for is a container's
-  snapshots: Cloudflare's API is asked with the token that it says (`wrangler auth token`).
+  given of the environment only what it signs in with and finds its way by. **In that folder is a small `wrangler.json` with the
+  account**: without one it takes a settings file of a folder above, whose account goes before the one that it is told. What an
+  `add` that was killed left there, with the keys, the next one deletes, or the agent as it starts, once it is an hour old.
+  The one thing it has no command for is a container's snapshots: Cloudflare's API is asked with the token that it says
+  (`wrangler auth token`).
 - **`add` sends the source that is in Towerline's program** (`src/cloudflare/sources.ts`), so the starter's version is this one's.
   The container gets the router's. `status` says when the starter is from another version, and `add` again sends this one's.
 - **What it looks at first**: that this machine is a router, that it watches a branch that a standby could hear, and that a cloud

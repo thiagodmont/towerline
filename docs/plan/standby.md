@@ -186,14 +186,17 @@ the logs, each once however often it is given, and finishes the runs:
 
 ### What protects the standby
 
-- **The keys** (GitHub's, the providers') are secrets of the user's own Cloudflare account, given to the container alone. `add`
-  says so before it asks. The guide says the least each needs: for GitHub, a fine-grained token for the chosen repositories,
-  with contents to read, commit statuses to write, and actions to write only if `github` is among the targets.
+- **The keys** (GitHub's, the providers') are secrets of the user's own Cloudflare account, given to the container alone.
+  Cloudflare shows them to nobody, but whoever may change Workers in that account can have one say them, and each program in the
+  container can read all of them, the providers' command lines too. `add` says so before it asks for one. The guide says the
+  least each needs: for GitHub, a fine-grained token for the chosen repositories, with contents to read, commit statuses to
+  write, and actions to write only if `github` is among the targets.
 - **The starter's address is public**, and takes one thing: what the router says, with a key made by `add`, of which the starter
   has only the hash. A wrong key gets the same answer as an address that isn't there. What it takes is checked and bounded.
 - **That key can't have another's code run.** The standby takes only a repository that its GitHub token may write to: any token
   can read a public one, and a stranger's would run its jobs on the user's clouds, for the user's money. Who has the key
-  could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` again makes a new key.
+  could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` alone keeps the key; `remove`, then
+  `add`, makes a new one.
 - **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept
   (`src/takeback.ts`). The copy is a file of SQLite's, which can have a program in it: only rows are read of it, into a state made
   here, and each job and run is checked there as one that any machine sends is. It is of a repository that this router told its
@@ -202,7 +205,7 @@ the logs, each once however often it is given, and finishes the runs:
   stranger's pull request by its id too. A push whose branch is gone meanwhile isn't finished, therefore.
 - **How a job ended there, and what it gave, is believed**, as it is of a job that a cloud ran: the jobs of the computer that
   need it go on with that, and its outputs are in their scripts. So whoever may change what runs in that Cloudflare account
-  could have such a job do what they want.
+  could have such a job do what they want. `add` says so before it is told to go on.
 - **What can't be used is left out**, and said: a copy that is refused would be each time, and those after it were never given.
 - **A starter can't keep the router from its pushes**: one that says for 15 minutes that they are its standby's is as one that
   doesn't answer. Its answers are read up to 16 MB, and what was given back up to 256 MB.
