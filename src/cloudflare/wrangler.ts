@@ -167,7 +167,7 @@ export class Wrangler {
     rmSync(file, { force: true });
     const env = {
       ...Object.fromEntries(ITS_ENV.flatMap((name) => (sys.env[name] === undefined ? [] : [[name, sys.env[name]]]))),
-      ...{ PATH: this.#path, CI: "1", NO_COLOR: "1", WRANGLER_SEND_METRICS: "false" },
+      ...{ PATH: this.#path, CI: "1", NO_COLOR: "1", WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true" },
       // What it logs may have what it was sent.
       ...{ WRANGLER_OUTPUT_FILE_PATH: file, WRANGLER_LOG_PATH: join(this.#folder, "logs") },
       ...(this.account === undefined ? {} : { CLOUDFLARE_ACCOUNT_ID: this.account }),

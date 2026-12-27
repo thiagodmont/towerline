@@ -98,6 +98,13 @@ describe("towerline router", () => {
     }).toEqual(sample);
   });
 
+  it("knows of one that was set up a moment ago", async () => {
+    starts();
+    expect((await router()).out).toContain("none is set up");
+    setUp();
+    expect((await router()).out).toContain(`starter: ${told.address}, which answered`);
+  });
+
   it("has it take over no more, and again, which its starter hears at once", async () => {
     setUp();
     starts();
@@ -139,10 +146,10 @@ describe("towerline router", () => {
   });
 
   it("says what it takes, and that an agent from before has to restart, or what it answers", async () => {
-    for (const args of [["add"], ["status", "more"], ["pause", "--json"], ["--all"]])
+    for (const args of [["more"], ["status", "more"], ["pause", "--json"], ["--all"]])
       expect(await router(...args)).toEqual({
         ...{ code: EXIT.usage, out: "" },
-        err: "towerline router: usage: towerline router [status] [--json] | router pause | router resume\n",
+        err: expect.stringMatching(/^towerline router: usage: towerline router \[status\] \[--json\] \| .*\n$/),
       });
     let answer = () => Response.json({ error: "no such endpoint" }, { status: 404 });
     old = Bun.serve({

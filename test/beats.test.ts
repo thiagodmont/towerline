@@ -133,27 +133,31 @@ const has = async (its: Beats) => (await its.elsewhere(HEAD, REPO, async () => t
 
 describe("the projects whose pushes a standby hears", () => {
   it("are those that watch a branch on a code host that is known, each repository once; the others say why not", () => {
-    const its = (project: string, repo: string | undefined): Watched => ({
-      ...{ project, root: `/${project}`, repo, watch: { main: "all" } },
+    const its = (project: string, repo: string | undefined, main: string | false = "all"): Watched => ({
+      ...{ project, root: `/${project}`, repo, watch: { main } },
     });
-    const host = "Towerline doesn't know its code host";
     const listed = {
-      now: [its("web", REPO), its("again", REPO), its("far", "https://git.example/a/b.git")],
-      before: [its("slow", OTHER), its("own", undefined)],
-      ...{ never: ["shut"], none: ["quiet"] },
+      now: [its("web", REPO), its("again", REPO), its("far", "https://git.example/a/b.git"), its("not", REPO, false)],
+      before: [its("slow", OTHER), its("own", undefined), its("bare", "github.com:acme/bare.git")],
+      // Another folder of one that is heard says nothing of it.
+      ...{ never: ["shut", "slow"], none: ["quiet", "web"] },
     };
+    const none = "its `towerline.yml` watches no branch (`watch:`)";
+    const host = "Towerline doesn't know its code host";
     expect(heardOf(listed)).toEqual({
       hears: [
         { project: "web", repo: REPO },
         { project: "slow", repo: OTHER },
       ],
       missing: [
-        { project: "quiet", why: "its `towerline.yml` watches no branch (`watch:`)" },
+        { project: "quiet", why: none },
         { project: "shut", why: "its settings can't be read now (the agent's log says why)" },
         ...[
           { project: "far", why: host },
+          { project: "not", why: none },
           { project: "own", why: host },
         ],
+        { project: "bare", why: "its `origin` isn't an https or ssh address" },
       ],
     });
   });
@@ -183,6 +187,11 @@ describe("a router's beats", () => {
     });
     void beats.start();
     return beats;
+  };
+  /** Waits for what a silence of the starter's brings, with the clock going on: a second for each thousandth of one. */
+  const inTime = async (what: string, ask: () => unknown) => {
+    const ticking = setInterval(() => void (now += 1000), 1);
+    await until(what, ask).finally(() => clearInterval(ticking));
   };
   const heard = (n: number) => until(`${n} beats`, () => told.beats.length >= n);
   beforeEach(async () => {
@@ -321,7 +330,7 @@ describe("a router's beats", () => {
     expect(said.at(-1)).toBe("the watched branches are this router's again");
   });
 
-  it("have it go on alone after four with no answer, whatever the reason, and say so once", async () => {
+  it("have it go on alone after a while with no answer, whatever the reason, and say so once", async () => {
     at();
     for (const [answer, why] of [
       [new Error("broken"), "it answers 500"],
@@ -335,7 +344,7 @@ describe("a router's beats", () => {
       told.answers = [answer];
       const its = starts();
       expect(its.takes).toBe(false);
-      await until("it to go on alone", () => its.takes);
+      await inTime("it to go on alone", () => its.takes);
       await heard(told.beats.length + 2);
       expect(said).toEqual([expect.stringContaining(why)]);
       its.stop();
@@ -344,18 +353,38 @@ describe("a router's beats", () => {
     // A key that it doesn't know, and a file that says none.
     at({ key: "x".repeat(43) });
     let its = starts();
-    await until("it to go on alone", () => its.takes);
+    await inTime("it to go on alone", () => its.takes);
     expect(said).toEqual([expect.stringContaining("a key it doesn't know")]);
     its.stop();
     writeFileSync(file(), "{");
     its = starts();
-    await until("it to go on alone", () => its.takes);
+    await inTime("it to go on alone", () => its.takes);
     expect([await has(its), said.at(-1)]).toEqual([true, expect.stringContaining("isn't JSON")]);
     // Put right, it is as any other.
     told.answers = [{}];
     at();
     await until("it to hold", () => holds > 0);
     expect(said.at(-1)).toBe("the starter of its standby answers again");
+  });
+
+  it("have it go on alone no sooner when it is asked for more beats meanwhile", async () => {
+    at();
+    told.answers = [new Error("broken")];
+    const its = starts({ pace: 1 });
+    for (let more = 0; more < 6; more++) await its.asks();
+    expect(its.takes).toBe(false);
+    now += 43_999;
+    await its.asks();
+    expect(its.takes).toBe(false);
+    now += 1;
+    await its.asks();
+    expect(its.takes).toBe(true);
+    // An answer in between is one: the silence begins anew.
+    told.answers = [{ yours: false }, new Error("broken")];
+    await its.asks();
+    now += 30_000;
+    await its.asks();
+    expect(its.takes).toBe(false);
   });
 
   it("have it go on alone no later when each keeps it waiting before it isn't answered", async () => {
@@ -382,7 +411,7 @@ describe("a router's beats", () => {
     expect([await asks("a", false), await asks("a", true)]).toEqual([false, true]);
     for (const answer of [{ shared: true }, new Error("broken")] as const) {
       told.answers = [answer];
-      await until("both to take them", async () => (await asks("a", false)) === "later");
+      await inTime("both to take them", async () => (await asks("a", false)) === "later");
       now += LET_LIE_MS - 1;
       expect([await asks("a", false), await asks("b")]).toEqual(["later", "later"]);
       now += 1;

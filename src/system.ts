@@ -304,7 +304,7 @@ export function realSystem(): System {
     terminal: (stream) => isatty(stream === "stdin" ? 0 : FD[stream]),
     input: inputOf,
     line: lineOf,
-    secret: () => secretOf(),
+    secret: secretOf,
     addresses: () => ownAddresses(),
     processes: () => readProcs(),
     cores: cpus().length,
