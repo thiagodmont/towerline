@@ -1,12 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSecret } from "./certificate.ts";
+import type { RunHow } from "./coming.ts";
 import { endOfLog, logOf, ownKept } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
-import type { Job } from "./model.ts";
+import type { Again, Job } from "./model.ts";
 import { inodeOf, type Paths } from "./paths.ts";
 import { cloneOf } from "./pushes.ts";
-import { type KeptIn, Store } from "./store.ts";
+import { SET_NAME } from "./routing.ts";
+import { type KeptIn, type OpenRun, Store } from "./store.ts";
 import { readSeen, writeSeen } from "./watch.ts";
 
 /*
@@ -110,8 +112,14 @@ export function putHeads(p: Paths, heads: Copy["heads"]): void {
   writeSeen(p.watched, Object.fromEntries(seen));
 }
 
+/** A commit's full id. */
+const FULL_SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /** A job's id, as Towerline makes them: its log is a file of that name. */
 const JOB_ID = /^[a-z0-9]{1,64}$/;
+
+/** A run's id: the lock of its process is a file of that name. */
+const RUN_ID = /^[a-z0-9-]{1,64}$/;
 
 /**
  * Puts a copy in a folder with no queue: what goes on from there is the one agent of those jobs, so it is no copy any
@@ -139,7 +147,10 @@ const logIn = (p: Paths) => (id: string) => {
 function moveIn(p: Paths): void {
   const store = new Store(p.state);
   try {
-    store.moveTo({ log: logIn(p), root: (repo) => cloneOf(p.pushed, repo) });
+    store.moveTo({
+      log: logIn(p),
+      how: ({ how, repo }) => (repo === undefined ? how : { ...how, root: cloneOf(p.pushed, repo) }),
+    });
     const inode = inodeOf(p.state);
     keepWhere(store, inode, p.mark, () => {});
     if (isCopy(store.keptIn(), inode, p.mark)) throw new Error(`couldn't keep that \`${p.state}\` goes on from here`);
@@ -155,24 +166,42 @@ export interface GivenBack {
 }
 
 export interface TakeBackOptions {
-  /** The folder here that the runs of a repository are gone on with from. */
-  root: (repo: string) => string;
+  /** The folder here of a repository that this machine watches: the runs of any other aren't gone on with. */
+  root: (repo: string) => string | undefined;
   /** Whether a job that ran on a cloud still is followed from here. */
   follows: (job: Job) => boolean;
+  /** Hears what couldn't be kept, though the rest was taken in. */
+  say: (line: string) => void;
   now?: number;
 }
 
 /**
+ * How a run that a standby began is gone on with here: as the set of a watched branch, made anew from its name. The copy
+ * was kept on another's machine, and its words would be a command on this one.
+ */
+function howHere({ how, repo, commit, branch }: OpenRun, root: string | undefined, back: number): RunHow | undefined {
+  const set = how.args[how.args.indexOf("--set") + 1] ?? "";
+  if (root === undefined || repo === undefined || branch === undefined) return undefined;
+  if (!how.args.includes("--set") || !SET_NAME.test(set) || !FULL_SHA.test(commit)) return undefined;
+  const report = how.args.includes("--report") ? ["--report"] : [];
+  return { args: [...report, "--on-remote", "--set", set, "--commit", commit, "--repo", repo], root, back };
+}
+
+/** A job of a standby is run again as the job of its project that it is, and nothing else that the copy says. */
+const againHere = (its: Again): Again | undefined =>
+  "job" in its ? { job: its.job, ...(its.entry === undefined ? {} : { entry: its.entry }) } : undefined;
+
+/**
  * Takes in what a standby did, beside what there is here: its jobs and their logs, its runs, and the computers it asked
  * for. What only waited there, or can't be followed, is over as if this agent had started again with it: its run goes on
- * with the rest (`Unfinished`). Twice is as good as once. Says which jobs and runs are new here. Throws, with nothing
- * taken in, when it can't be read or is of a newer Towerline.
+ * with the rest (`Unfinished`). Twice is as good as once. Says which jobs and runs are new here. Throws, with none of
+ * them taken in, when it can't be read or is of a newer Towerline.
  */
 export function takeBack(
   store: Store,
   p: Paths,
   { copy, logs }: GivenBack,
-  { root, follows, now = Date.now() }: TakeBackOptions,
+  { root, follows, say, now = Date.now() }: TakeBackOptions,
 ): { jobs: string[]; runs: string[] } {
   const file = aFile(p);
   const log = logIn(p);
@@ -180,19 +209,34 @@ export function takeBack(
     writeFileSync(file, unpacked(copy.state), { mode: 0o600, flag: "wx" });
     const given = new Store(file);
     try {
-      given.moveTo({ log, root, back: now });
+      for (const { id } of given.openRuns())
+        if (!RUN_ID.test(id)) throw new Error("the copy has a run whose id isn't one of Towerline's");
+      given.moveTo({
+        ...{ log, again: againHere },
+        how: (run) => howHere(run, run.repo === undefined ? undefined : root(run.repo), now),
+      });
       given.abandon(follows);
-      ownKept(p.logs);
-      for (const [id, text] of Object.entries(logs)) {
-        const path = log(id);
-        // By the jobs there are, and never over one that is here.
-        if (given.get(id) !== undefined && !existsSync(path)) writeFileSync(path, unpacked(text), { mode: 0o600 });
+      try {
+        ownKept(p.logs);
+        for (const [id, text] of Object.entries(logs)) {
+          const path = log(id);
+          // By the jobs there are, and never over one that is here.
+          if (given.get(id) !== undefined && !existsSync(path)) writeSecret(path, unpacked(text));
+        }
+      } catch (error) {
+        say(`couldn't keep the logs of what the standby did: ${(error as Error).message}`);
       }
     } finally {
       given.close();
     }
-    new Made(p.celesto).put(copy.asked);
-    return store.takeIn(file);
+    const taken = store.takeIn(file);
+    try {
+      // Once the jobs they are for are here: one that is for none is deleted.
+      new Made(p.celesto).put(copy.asked);
+    } catch (error) {
+      say(`couldn't write down the computers that the standby asked of Celesto: ${(error as Error).message}`);
+    }
+    return taken;
   } finally {
     removeState(file);
   }

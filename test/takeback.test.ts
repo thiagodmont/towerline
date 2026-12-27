@@ -110,6 +110,20 @@ describe("what a standby gave back, on the router", () => {
     await until("it to wait again", () => container.states()["ci/mine"] === "queued");
   });
 
+  it("isn't gone on with when its commit is on its branch no more: it may be anyone's", async () => {
+    const { commit, build } = await pushed();
+    place.cloud.end(build.id, passed({ word: "no" }));
+    await until("the other to wait", () => container.states()["ci/mine"] === "queued");
+    await until("that to be kept", async () => (await keeper.once({})).copy === undefined);
+    await keeper.stop();
+    await container.crash();
+    place.git("-C", join(place.root, "remote.git"), "update-ref", "refs/heads/main", `${commit}^`);
+    const { agent, states } = place.router({ main: commit });
+    await agent.takeBack(given());
+    await until("why to be said", () => place.said.some((line) => line.includes("isn't on its branch any more")));
+    expect(states.call({ jobs: () => agent.queue.list() } as Computer)["ci/mine"]).toBe("canceled");
+  });
+
   it("goes on where it runs, when its container was gone before it could give it", async () => {
     const { commit, build } = await pushed();
     await until("where it runs to be kept", () => container.agent.queue.get(build.id)?.remote !== undefined);
@@ -162,7 +176,25 @@ describe("taking in another queue's state", () => {
     ownFolder(p);
     return p;
   };
-  const options = { root: () => "/here", follows: () => false };
+  const said: string[] = [];
+  const options = { root: () => "/here", follows: () => false, say: (line: string) => void said.push(line) };
+  const packed = (text: string) => Buffer.from(Bun.gzipSync(text)).toString("base64");
+  beforeEach(() => void said.splice(0));
+
+  /** A standby's state, changed by SQL as whoever keeps it may. */
+  const changed = (from: Store, sql = "select 1") => {
+    const file = join(root, `${crypto.randomUUID()}.db`);
+    from.copyTo(file);
+    const db = new Database(file);
+    db.run(sql);
+    db.close();
+    return { state: Buffer.from(Bun.gzipSync(readFileSync(file))).toString("base64"), asked: [] };
+  };
+  const watched = {
+    ...{ id: "1b4e28ba-2fa1", project: "web", commit: "a".repeat(40), branch: "main", repo: REPO, planned: ["x"] },
+    ...{ left: ["x"], allowed: [], results: {} },
+    how: { args: ["--detach", "--report", "--set", "all", "--log", "/x"], root: "/there" },
+  };
 
   it("takes what is new, in its order, with the jobs that waited over, and nothing twice", () => {
     const [there, here] = [folder("there"), folder("here")];
@@ -172,13 +204,12 @@ describe("taking in another queue's state", () => {
     from.start(first.id, "local", join(there.logs, `${first.id}.log`));
     from.end(first.id, "passed", 0);
     from.runBegan({
-      ...{ id: "r1", project: "web", commit: "a".repeat(40), repo: REPO, planned: ["x", "waits"], left: ["waits"] },
-      ...{ allowed: [], results: {}, how: { args: ["--set", "all"], root: "/there" } },
+      ...{ ...watched, id: "r1", planned: ["x", "waits"], left: ["waits"] },
     });
     const asked = [{ key: `towerline-${crypto.randomUUID()}`, job: "j1", request: {}, box: "b1" }];
     const { heads: _, ...rest } = copyOf(from, there, []);
     const copy = { ...rest, asked };
-    const log = Buffer.from(Bun.gzipSync("passed\n")).toString("base64");
+    const log = packed("passed\n");
     const logs = { [first.id]: log, jnone: log };
     expect(takeBack(to, here, { copy, logs }, { ...options, now: 5 })).toEqual({
       jobs: [first.id, waits.id],
@@ -194,7 +225,7 @@ describe("taking in another queue's state", () => {
       readFileSync(join(here.logs, `${first.id}.log`), "utf8"),
       existsSync(join(here.logs, "jnone.log")),
     ]).toEqual(["passed\n", false]);
-    expect(to.openRuns()).toMatchObject([{ id: "r1", how: { args: ["--set", "all"], root: "/here", back: 5 } }]);
+    expect(to.openRuns()).toMatchObject([{ id: "r1", how: { root: "/here", back: 5 } }]);
     expect(new Made(here.celesto).all()).toEqual(asked);
     to.runEnded("r1");
     // One that went on here has more in its log than what was given.
@@ -210,20 +241,78 @@ describe("taking in another queue's state", () => {
     const [there, here] = [folder("there"), folder("here")];
     const [from, to] = [new Store(there.state), new Store(here.state)];
     from.add(request);
-    const changed = (sql: string) => {
-      const file = join(root, `${crypto.randomUUID()}.db`);
-      from.copyTo(file);
-      const db = new Database(file);
-      db.run(sql);
-      db.close();
-      return { state: Buffer.from(Bun.gzipSync(readFileSync(file))).toString("base64"), asked: [] };
-    };
+    from.runBegan(watched);
     for (const [sql, why] of [
       ["pragma user_version = 9999", "newer Towerline"],
-      ["update jobs set id = '../../x'", "isn't one of Towerline's"],
+      ["update jobs set id = '../../x'", "a job whose id isn't one of Towerline's"],
+      ["update runs set id = '../../x'", "a run whose id isn't one of Towerline's"],
     ] as const)
-      expect(() => takeBack(to, here, { copy: changed(sql), logs: {} }, options)).toThrow(why);
+      expect(() => takeBack(to, here, { copy: changed(from, sql), logs: {} }, options)).toThrow(why);
     expect([to.list(), readdirSync(here.runs)]).toEqual([[], []]);
+    from.close();
+    to.close();
+  });
+
+  it("goes on with a watched branch's set alone, made anew, and runs a job again as its project's alone", () => {
+    const [there, here] = [folder("there"), folder("here")];
+    const from = new Store(there.state);
+    const again = { job: "x", entry: "1", on: "local", container: "their/image" };
+    const [one, two] = [from.add({ ...request, again }), from.add({ ...request, again: { folder: "/there" } })];
+    from.runBegan(watched);
+    const its = (sql?: string, more = {}) => {
+      const to = new Store(":memory:");
+      takeBack(to, here, { copy: changed(from, sql), logs: {} }, { ...options, ...more, now: 5 });
+      return to;
+    };
+    const to = its();
+    expect([to.get(one.id)?.again, to.get(two.id)?.again]).toEqual([{ job: "x", entry: "1" }, undefined]);
+    const args = ["--report", "--on-remote", "--set", "all", "--commit", watched.commit, "--repo", REPO];
+    expect(to.openRuns().map(({ how }) => how)).toEqual([{ args, root: "/here", back: 5 }]);
+    // Not one of a repository that isn't watched here, nor one that says no set, or no commit, or no branch.
+    for (const [sql, more] of [
+      ["select 1", { root: () => undefined }],
+      [`update runs set how = '{"args":["--","sh"],"root":"/"}'`],
+      [`update runs set how = '{"args":["--set","--log"],"root":"/"}'`],
+      ["update runs set commit_sha = 'main'"],
+      ["update runs set branch = null"],
+      ["update runs set repo = null"],
+    ] as [string, object?][])
+      expect([sql, its(sql, more).openRuns()]).toEqual([sql, []]);
+    from.close();
+  });
+
+  it("takes in the rest when a log can't be kept, or what it asked of Celesto can't be written down", () => {
+    const [there, here] = [folder("there"), folder("here")];
+    const [from, to] = [new Store(there.state), new Store(here.state)];
+    const { id } = from.add(request);
+    // Neither is a folder here.
+    for (const path of [here.logs, here.celesto]) writeFileSync(path, "");
+    const asked = [{ key: `towerline-${crypto.randomUUID()}`, job: id, request: {} }];
+    const given = { copy: { ...changed(from), asked }, logs: { [id]: packed("said\n") } };
+    expect(takeBack(to, here, given, options)).toEqual({ jobs: [id], runs: [] });
+    expect(said).toEqual([
+      expect.stringContaining("couldn't keep the logs"),
+      expect.stringContaining("couldn't write down the computers"),
+    ]);
+    from.close();
+    to.close();
+  });
+
+  it("has the last job of a commit be the one that came to be last, not the one that came here last", () => {
+    let now = 10;
+    const clock = { now: () => now, id: () => `j${now}` };
+    const [there, here] = [folder("there"), folder("here")];
+    const [from, to] = [new Store(there.state, clock), new Store(here.state, clock)];
+    const its = { ...request, commit: "a".repeat(40), report: true };
+    const older = from.add(its);
+    from.runBegan({ ...watched, id: "older" });
+    now = 20;
+    const newer = to.add(its);
+    to.runBegan({ ...watched, id: "newer" });
+    takeBack(to, here, { copy: changed(from), logs: {} }, options);
+    expect([to.superseded(older.id), to.superseded(newer.id)]).toEqual([true, false]);
+    expect(to.jobsOf(its.commit).map(({ id }) => id)).toEqual([older.id, newer.id]);
+    expect(to.runsOf(its.commit).map(({ id }) => id)).toEqual(["older", "newer"]);
     from.close();
     to.close();
   });

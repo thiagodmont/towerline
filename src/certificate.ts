@@ -71,7 +71,7 @@ export function makeCertificate(now: number = Date.now()): Certificate {
 }
 
 /** Writes a file only its user can read, beside itself, then puts it in place: whole, or not at all. */
-export function writeSecret(path: string, text: string): void {
+export function writeSecret(path: string, text: string | Uint8Array): void {
   const temporary = `${path}.${crypto.randomUUID()}`;
   const fd = openSync(temporary, "wx", 0o600);
   try {

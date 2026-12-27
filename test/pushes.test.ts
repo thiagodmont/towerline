@@ -541,7 +541,11 @@ describe("a push from a runner", () => {
       /\n {2}running {2}web › ci\/one {2}\S+ {2}for .* on mac {2}main\n {2}to come {2}web › ci\/two {2}after ci\/one\n$/,
     );
     expect(out).not.toContain("own");
-    const text = (await laptop("ls", "--json")).out;
+    // Its first job is queued a moment before the push itself waits no more.
+    const text = await until("the push to wait no more", async () => {
+      const { out } = await laptop("ls", "--json");
+      return (JSON.parse(out) as LsView).pushed?.waiting.length === 0 && out;
+    });
     expect(text).not.toContain(home("mac"));
     const { running, pushed } = JSON.parse(text) as LsView;
     expect(running).toBe(0);

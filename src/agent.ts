@@ -51,7 +51,7 @@ import { CELESTO, LOCAL, MACHINE } from "./routing.ts";
 import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { machinesAway, readStandsFor } from "./standby.ts";
-import { MoveRefused, Store } from "./store.ts";
+import { MoveRefused, type OpenRun, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
 import { Unfinished } from "./unfinished.ts";
@@ -573,20 +573,27 @@ export function startAgent({
         const [its] = (store as Store).openRuns(id);
         if (its?.repo !== undefined) {
           const { root } = its.how;
-          // One of a push that no working tree here has: its clone is made again when it is gone. One that a standby gave
-          // back may be of a commit that this machine never saw.
-          if (root === cloneOf(p.pushed, its.repo)) await pushes.bring(its.repo, its.commit);
-          else if (its.how.back !== undefined) await hasCommit(root, its.commit);
+          // One that a standby gave back may be of a commit that this machine never saw. One of a push that no working
+          // tree here has: its clone is made again when it is gone.
+          if (its.how.back !== undefined) await bringBack(root, its);
+          else if (root === cloneOf(p.pushed, its.repo)) await pushes.bring(its.repo, its.commit);
         }
         return startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir });
       },
       say,
     });
-    const hasCommit = async (root: string, commit: string) => {
+    /**
+     * Has a commit that a standby ran be here, from its branch: a code host gives any commit by its id, a stranger's pull
+     * request's too, and which one it is comes from a copy kept elsewhere.
+     */
+    const bringBack = async (root: string, { commit, branch }: Pick<OpenRun, "commit" | "branch">) => {
       const git = gitWith(env);
-      if ((await git(["cat-file", "-e", `${commit}^{commit}`], root)).code === 0) return;
-      const { code, err } = await fetchCommit(root, commit, git);
-      if (code !== 0) throw new Error(`couldn't fetch ${commit.slice(0, 12)}: ${lastLine(err) || `exit ${code}`}`);
+      const [head = ""] = (await git(["ls-remote", "origin", `refs/heads/${branch}`], root)).out.split("\t");
+      if (head === "") throw new Error(`its branch isn't on its remote, or can't be asked for`);
+      const { code, err } = await fetchCommit(root, head, git);
+      if (code !== 0) throw new Error(`couldn't fetch ${head.slice(0, 12)}: ${lastLine(err) || `exit ${code}`}`);
+      if ((await git(["merge-base", "--is-ancestor", commit, head], root)).code !== 0)
+        throw new Error(`${commit.slice(0, 12)} isn't on its branch any more`);
     };
     let finishing: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
@@ -957,8 +964,9 @@ export function startAgent({
         const roots = await watcher?.roots();
         if (stopping) throw new Error("the agent is stopping");
         const { jobs, runs } = takeBack(opened, p, given, {
-          root: (repo) => roots?.get(repo) ?? cloneOf(p.pushed, repo),
+          root: (repo) => roots?.get(repo),
           follows: (job) => queue.follows(job),
+          say,
         });
         const jobsOf = `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`;
         say(`the standby gave back ${jobsOf} of ${runs.length} ${runs.length === 1 ? "push" : "pushes"}`);
