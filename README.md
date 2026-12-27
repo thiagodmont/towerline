@@ -33,7 +33,13 @@ job, wherever it runs. It is not a hosted CI service: a small agent on your mach
 brew install thiagodmont/tap/towerline
 ```
 
-Or download a binary for macOS or Linux (arm64, x64) from [Releases](https://github.com/thiagodmont/towerline/releases):
+Or with npm, on macOS and Linux (arm64 and x64; Linux with glibc, so not Alpine):
+
+```sh
+npm install -g towerline
+```
+
+Or download a binary for macOS or Linux (the same ones) from [Releases](https://github.com/thiagodmont/towerline/releases):
 it needs nothing else to run. The macOS ones are signed ad hoc, not notarized: one downloaded with a browser is
 quarantined, and macOS won't open it until you clear that (`xattr -d com.apple.quarantine towerline`, or Open Anyway in
 System Settings › Privacy & Security). Homebrew and `curl` don't quarantine it.

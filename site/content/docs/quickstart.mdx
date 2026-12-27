@@ -11,7 +11,7 @@ This page gets Towerline installed and a first command through its queue. It tak
 
 ### Install it
 
-<Tabs items={["Homebrew", "Release binary"]}>
+<Tabs items={["Homebrew", "npm", "Release binary"]}>
 
 <Tab value="Homebrew">
 
@@ -21,9 +21,19 @@ brew install thiagodmont/tap/towerline
 
 </Tab>
 
+<Tab value="npm">
+
+```sh
+npm install -g towerline
+```
+
+It installs the binary for your system, macOS or Linux (with glibc, so not Alpine) on arm64 or x64, from a package of its own (`@towerline/darwin-arm64`, for example). Installing with `--omit=optional` leaves that one out, and `towerline` then says so.
+
+</Tab>
+
 <Tab value="Release binary">
 
-Download the archive for your system from the [Releases](https://github.com/thiagodmont/towerline/releases): `darwin-arm64`, `darwin-x64`, `linux-arm64` or `linux-x64`. The binary needs nothing else to run. For example, on a Mac with Apple silicon:
+Download the archive for your system from the [Releases](https://github.com/thiagodmont/towerline/releases): `darwin-arm64`, `darwin-x64`, `linux-arm64` or `linux-x64`. The binary needs nothing else to run, but for glibc on Linux (Alpine has none). For example, on a Mac with Apple silicon:
 
 ```sh
 curl -fsSLO https://github.com/thiagodmont/towerline/releases/download/v0.31.0/towerline-0.31.0-darwin-arm64.tar.gz

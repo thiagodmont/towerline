@@ -31,7 +31,7 @@ A job never gets a provider's API key, and a cloud target runs only the jobs who
 
 <Accordion title="Which platforms does it run on?">
 
-The agent and the CLI run on macOS and Linux, on arm64 and x64. The menu bar helper runs on macOS 13 or later. The `instabox`, `boat` and `celesto` targets run jobs on Linux boxes.
+The agent and the CLI run on macOS and Linux, on arm64 and x64. A Linux needs glibc, as Debian and Ubuntu have: Alpine doesn't. The menu bar helper runs on macOS 13 or later. The `instabox`, `boat` and `celesto` targets run jobs on Linux boxes.
 
 </Accordion>
 
@@ -104,9 +104,15 @@ Upgrade the binary:
 brew upgrade towerline
 ```
 
+Or, when npm installed it:
+
+```sh
+npm install -g towerline
+```
+
 On a Mac with the agent as a service installed before 0.29.0, run `towerline agent install` again after this upgrade, once: macOS then stops asking about your Documents folder at each version (the next question says more).
 
-The agent notices the new version and restarts into it once nothing runs or waits. The menu bar gives way to the new version on its own. `towerline agent status` says when the agent is another version than the CLI. An agent that is never idle never gets that pause: `towerline agent restart` restarts it once its jobs end.
+The agent notices the new version and restarts into it once nothing runs or waits. One that isn't a service (`towerline agent install`) stops then, and your next command starts the new version: until it does, it watches no branch. The menu bar gives way to the new version on its own. `towerline agent status` says when the agent is another version than the CLI. An agent that is never idle never gets that pause: `towerline agent restart` restarts it once its jobs end.
 
 With several machines, upgrade each one: they need the same version. Since 0.30.0, a runner can [upgrade itself](/docs/targets/machine#let-a-runner-upgrade-itself) to its router's.
 
@@ -146,7 +152,7 @@ A copy leaves the jobs that hadn't ended when you made it alone (since 0.30.0): 
 1. Stop the menu bar: `towerline menu --stop`.
 2. Remove the agent's service, if you installed it: `towerline agent uninstall`.
 3. Stop an agent that is still running, once `towerline ls` shows nothing runs or waits (a stopped agent ends its running jobs as `lost`): `towerline agent status` shows its pid, then `kill <pid>`.
-4. Remove the binary: `brew uninstall towerline`, or delete the one you downloaded.
+4. Remove the binary: `brew uninstall towerline`, `npm uninstall -g towerline`, or delete the one you downloaded.
 5. Remove Towerline's folder: `~/Library/Application Support/towerline` on macOS, `$XDG_STATE_HOME/towerline` on Linux (`~/.local/state/towerline` when it is unset), or `TOWERLINE_HOME`.
 6. The checkouts of background jobs were git worktrees of your repositories: run `git worktree prune` in each.
 
