@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSecret } from "./certificate.ts";
-import { endOfLog, logOf } from "./logs.ts";
+import { endOfLog, logOf, ownKept } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
+import type { Job } from "./model.ts";
 import { inodeOf, type Paths } from "./paths.ts";
 import { cloneOf } from "./pushes.ts";
 import { type KeptIn, Store } from "./store.ts";
@@ -70,9 +71,21 @@ function headsIn(p: Paths, repositories: readonly { repo: string }[]): Copy["hea
   );
 }
 
+/** A file of its own for a moment, where an agent that starts removes what the one before left. */
+function aFile(p: Paths): string {
+  mkdirSync(p.runs, { recursive: true, mode: 0o700 });
+  return join(p.runs, `state-${crypto.randomUUID()}.db`);
+}
+
+const removeState = (file: string): void => {
+  for (const end of ["", "-wal", "-shm"]) rmSync(`${file}${end}`, { force: true });
+};
+
+const unpacked = (text: string): Uint8Array => Bun.gunzipSync(Buffer.from(text, "base64"));
+
 /** The copy of this folder as it is now, in one step: nothing changes as it is taken. */
 export function copyOf(store: Store, p: Paths, repositories: readonly { repo: string }[]): Copy {
-  const file = join(p.dir, `state-${crypto.randomUUID()}.db`);
+  const file = aFile(p);
   try {
     store.copyTo(file);
     const state = Buffer.from(Bun.gzipSync(readFileSync(file))).toString("base64");
@@ -106,30 +119,81 @@ const JOB_ID = /^[a-z0-9]{1,64}$/;
  * (`putHeads`). Throws when it can't be read, or is of a newer Towerline.
  */
 export function putBack(p: Paths, { state, asked }: Copy): void {
-  writeFileSync(p.state, Bun.gunzipSync(Buffer.from(state, "base64")), { mode: 0o600, flag: "wx" });
+  writeFileSync(p.state, unpacked(state), { mode: 0o600, flag: "wx" });
   try {
     moveIn(p);
     new Made(p.celesto).put(asked);
   } catch (error) {
     // The folder has no queue still: it can be filled again.
-    for (const file of [p.state, `${p.state}-wal`, `${p.state}-shm`]) rmSync(file, { force: true });
+    removeState(p.state);
     throw error;
   }
 }
+
+const logIn = (p: Paths) => (id: string) => {
+  if (!JOB_ID.test(id)) throw new Error("the copy has a job whose id isn't one of Towerline's");
+  return logOf(p.logs, id);
+};
 
 /** Has the state that was put in this folder be its own: its paths, and that it goes on from here. */
 function moveIn(p: Paths): void {
   const store = new Store(p.state);
   try {
-    const log = (id: string) => {
-      if (!JOB_ID.test(id)) throw new Error("the copy has a job whose id isn't one of Towerline's");
-      return logOf(p.logs, id);
-    };
-    store.moveTo({ log, root: (repo) => cloneOf(p.pushed, repo) });
+    store.moveTo({ log: logIn(p), root: (repo) => cloneOf(p.pushed, repo) });
     const inode = inodeOf(p.state);
     keepWhere(store, inode, p.mark, () => {});
     if (isCopy(store.keptIn(), inode, p.mark)) throw new Error(`couldn't keep that \`${p.state}\` goes on from here`);
   } finally {
     store.close();
+  }
+}
+
+/** What a standby gave back: its last copy, but its heads, and the ends of its jobs' logs, by their ids. */
+export interface GivenBack {
+  copy: Omit<Copy, "heads">;
+  logs: Readonly<Record<string, string>>;
+}
+
+export interface TakeBackOptions {
+  /** The folder here that the runs of a repository are gone on with from. */
+  root: (repo: string) => string;
+  /** Whether a job that ran on a cloud still is followed from here. */
+  follows: (job: Job) => boolean;
+  now?: number;
+}
+
+/**
+ * Takes in what a standby did, beside what there is here: its jobs and their logs, its runs, and the computers it asked
+ * for. What only waited there, or can't be followed, is over as if this agent had started again with it: its run goes on
+ * with the rest (`Unfinished`). Twice is as good as once. Says which jobs and runs are new here. Throws, with nothing
+ * taken in, when it can't be read or is of a newer Towerline.
+ */
+export function takeBack(
+  store: Store,
+  p: Paths,
+  { copy, logs }: GivenBack,
+  { root, follows, now = Date.now() }: TakeBackOptions,
+): { jobs: string[]; runs: string[] } {
+  const file = aFile(p);
+  const log = logIn(p);
+  try {
+    writeFileSync(file, unpacked(copy.state), { mode: 0o600, flag: "wx" });
+    const given = new Store(file);
+    try {
+      given.moveTo({ log, root, back: now });
+      given.abandon(follows);
+      ownKept(p.logs);
+      for (const [id, text] of Object.entries(logs)) {
+        const path = log(id);
+        // By the jobs there are, and never over one that is here.
+        if (given.get(id) !== undefined && !existsSync(path)) writeFileSync(path, unpacked(text), { mode: 0o600 });
+      }
+    } finally {
+      given.close();
+    }
+    new Made(p.celesto).put(copy.asked);
+    return store.takeIn(file);
+  } finally {
+    removeState(file);
   }
 }

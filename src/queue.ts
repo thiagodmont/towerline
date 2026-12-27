@@ -289,15 +289,31 @@ export class Queue {
     this.#serves = true;
     if (copy) return this.#store.abandon();
     const { ended, stopping } = this.#abandon(ms);
-    for (const job of this.#store.list("running")) {
-      const target = this.#targets.find((t) => t.name === job.target) as Target;
-      target.follow?.(job);
-      if (job.remote?.waits === true) this.#unproven.set(job.id, this.#refusals.starts(placeIn(target, job)));
-      this.#followedOn.add(job.id);
-    }
-    if (this.#followedOn.size > 0) this.#startFollowing();
+    for (const job of this.#store.list("running")) this.#followOn(job);
     void Promise.all(stopping).then(() => this.#tidy());
     return ended;
+  }
+
+  /** Whether a job that ran for another agent goes on from here: its target here can follow it. */
+  follows(job: Job): boolean {
+    return this.#goesOn(job);
+  }
+
+  /** Goes on with what was taken in from another agent's queue (`takeBack`), whose jobs still run on a cloud. */
+  tookIn(jobs: readonly string[]): void {
+    for (const id of jobs) {
+      const job = this.#store.get(id);
+      if (job?.state === "running") this.#followOn(job);
+    }
+    this.#schedule();
+  }
+
+  #followOn(job: Job): void {
+    const target = this.#targets.find((t) => t.name === job.target) as Target;
+    target.follow?.(job);
+    if (job.remote?.waits === true) this.#unproven.set(job.id, this.#refusals.starts(placeIn(target, job)));
+    this.#followedOn.add(job.id);
+    this.#startFollowing();
   }
 
   /**
