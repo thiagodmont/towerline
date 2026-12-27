@@ -98,11 +98,16 @@ export class Computer {
     while (this.#kill() > 0) await Bun.sleep(20);
   }
 
-  /** Ends the processes of this folder, found by what they were started with. How many there were. */
-  #kill(): number {
+  /** The processes of this folder, found by what they were started with: its agent is the test's own. */
+  programs(): number[] {
     const all = Bun.spawnSync(["ps", process.platform === "darwin" ? "-Exww" : "axeww", "-o", "pid=,command="]);
     const its = all.stdout.toString().split("\n");
-    const pids = its.filter((line) => `${line} `.includes(` TOWERLINE_HOME=${this.p.dir} `)).map(Number.parseFloat);
+    return its.filter((line) => `${line} `.includes(` TOWERLINE_HOME=${this.p.dir} `)).map(Number.parseFloat);
+  }
+
+  /** Ends them. How many there were. */
+  #kill(): number {
+    const pids = this.programs();
     for (const pid of pids) {
       try {
         process.kill(pid, "SIGKILL");

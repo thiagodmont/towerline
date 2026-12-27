@@ -23,7 +23,7 @@ import { paths } from "../src/paths.ts";
 import { againArgs, MIN_FREE_BYTES } from "../src/run.ts";
 import { Store } from "../src/store.ts";
 import { realSystem, type System } from "../src/system.ts";
-import { Before, holdOf, MOST_MS, runBefore, Unfinished } from "../src/unfinished.ts";
+import { Before, holdOf, MOST_MS, runBefore, Unfinished, type UnfinishedOptions } from "../src/unfinished.ts";
 import type { Ran } from "../src/watch.ts";
 import { LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
@@ -514,8 +514,9 @@ describe("the runs to finish", () => {
     answer = { code: 0, out: "", err: "" };
   });
   afterEach(() => store.close());
-  const unfinished = () =>
+  const unfinished = (more: Partial<UnfinishedOptions> = {}) =>
     new Unfinished({
+      ...more,
       store,
       coming: { has: (id) => connected.has(id) },
       folder: home,
@@ -578,6 +579,7 @@ describe("the runs to finish", () => {
 
   it("are tried again for ten minutes when they can't be gone on with, and then given up", async () => {
     began();
+    const waited = store.left(store.add(request).id);
     answer = { code: 2, out: "", err: "towerline run: no container engine runs\n" };
     const its = unfinished();
     for (let i = 0; i < 100 && !its.none; i++) {
@@ -593,6 +595,8 @@ describe("the runs to finish", () => {
       `${at}: couldn't go on with its run: towerline run: no container engine runs`,
     ]);
     expect(store.openRuns()).toEqual([]);
+    // On its commit for everyone to read: nothing of what a program said.
+    expect(store.get(waited.id)?.why).toBe("its run couldn't be gone on with");
   });
 
   it("are looked at again when that failed, as when the disk did", () => {
@@ -642,12 +646,73 @@ describe("the runs to finish", () => {
     }
   });
 
+  it("are left alone on a standby once they ended for now, until a newer push has their jobs", async () => {
+    const away = () => ["mac"];
+    began({ jobs: [{ name: "ci/b", targets: ["cloud"], after: [{ name: "ci/a", jobs: ["j1"] }] }], rests: true });
+    store.left(store.add(request).id);
+    const its = unfinished({ away });
+    its.look();
+    expect([asked, its.has("r"), lines]).toEqual([[], true, []]);
+    // Its router isn't one.
+    expect((unfinished().list(["cloud"])[0] as RunToCome).jobs[0]).toEqual({
+      ...{ name: "ci/a", targets: ["cloud"], after: [] },
+    });
+    expect((its.list(["cloud"])[0] as RunToCome).jobs).toEqual([
+      { name: "ci/a", targets: ["cloud"], after: [], away: ["mac"] },
+      { name: "ci/b", targets: ["cloud"], after: [], away: ["mac"] },
+    ]);
+    store.runBegan({ ...run, id: "newer", commit: "b".repeat(40), left: [], replaces: true });
+    its.look();
+    expect([asked, its.none, store.get("j1")?.why]).toEqual([[], true, "a newer run has its jobs"]);
+    // Its router goes on with it.
+    began({ id: "other", branch: "other", rests: true });
+    unfinished().look();
+    expect(asked).toEqual(["other"]);
+  });
+
+  it("may end for now as they are gone on with, on a standby: that is no failure", async () => {
+    began();
+    answer = { code: 143, out: "", err: "" };
+    const its = unfinished({ away: () => ["mac"] });
+    its.look();
+    store.runNow("r", { left: ["ci/a"], allowed: [], results: {}, rests: true });
+    its.add(["r"]);
+    await Bun.sleep(0);
+    its.look();
+    clock += 11 * 60_000;
+    its.look();
+    await Bun.sleep(0);
+    expect([asked, its.has("r"), lines.length]).toEqual([["r"], true, 1]);
+    store.runBegan({ ...run, id: "newer", commit: "b".repeat(40), left: [], replaces: true });
+    its.look();
+    expect(its.none).toBe(true);
+  });
+
+  it("are looked at again once the process that went on with one ended for now", async () => {
+    began();
+    const its = unfinished({ away: () => ["mac"] });
+    its.look();
+    // It says itself, from its first job to where it only waits.
+    connected.add("r");
+    await Bun.sleep(0);
+    expect([asked, its.none, its.taken({ id: "r" })]).toEqual([["r"], true, true]);
+    connected.delete("r");
+    store.runNow("r", { left: ["ci/a"], allowed: [], results: {}, rests: true });
+    its.add(["r"]);
+    its.look();
+    expect([asked, its.has("r")]).toEqual([["r"], true]);
+    store.runBegan({ ...run, id: "newer", commit: "b".repeat(40), left: [], replaces: true });
+    its.look();
+    expect([its.none, store.isOpen("r")]).toEqual([true, false]);
+  });
+
   it("say what is to come of them, on the targets there are", () => {
     began({ jobs: [{ name: "ci/b", targets: ["github", "cloud"], after: [{ name: "ci/a", jobs: ["j1"] }] }] });
     const a = store.add(request);
     store.start(a.id, "cloud");
     store.left(store.add({ ...request, name: "ci/c" }).id);
-    const its = unfinished();
+    // One that doesn't rest goes on in a moment, on a standby too: none of its jobs is said to wait for a machine.
+    const its = unfinished({ away: () => ["mac"] });
     const to = (its.list(["cloud"])[0] as RunToCome).jobs;
     expect(to).toEqual([
       { name: "ci/c", targets: ["cloud"], after: [] },

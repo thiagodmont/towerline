@@ -157,7 +157,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 22 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 23 });
     db.close();
   });
 
@@ -401,6 +401,17 @@ describe("a commit's jobs", () => {
     expect(store.hasCommit("abc", "other")).toBe(false);
     store.end(job.id, "canceled");
     expect(store.hasCommit("abc", "r")).toBe(false);
+    // One that only waited waits still, while its run is to go on.
+    const run = { project: "web", planned: ["a"], left: [], allowed: [], results: {} };
+    store.runBegan({ ...run, id: "r1", commit: "def", how: { args: [], root: "/web" } });
+    store.left(store.add({ ...request, commit: "def", repo: "r", run: "r1" }).id);
+    expect(store.hasCommit("def", "r")).toBe(true);
+    store.runEnded("r1", "a newer run has its jobs");
+    expect([store.hasCommit("def", "r"), store.jobsOfRun("r1")[0]?.why]).toEqual([false, "a newer run has its jobs"]);
+    // Nothing goes on with one that ran in a terminal.
+    store.runBegan({ ...run, id: "r2", commit: "ghi" });
+    store.left(store.add({ ...request, commit: "ghi", repo: "r", run: "r2" }).id);
+    expect(store.hasCommit("ghi", "r")).toBe(false);
     // A working tree's changes aren't the commit.
     store.add({ ...request, commit: "abc", repo: "r", dirty: true });
     expect([store.hasCommit("abc", "r"), store.jobsOf("abc").map((j) => j.id)]).toEqual([false, [job.id]]);
@@ -432,6 +443,11 @@ describe("a commit's jobs", () => {
     const { commit: _, ...kept } = run;
     const first = { ...kept, id: "r1", left: ["b"], allowed: ["j1"], results, beganAt: 1000, endedAt: 2000 };
     expect(store.runsOf("abc")).toEqual([first, { ...kept, id: "r2", beganAt: 1000, endedAt: null }]);
+    // It ended for now, and goes on after all.
+    const how = { args: ["--set", "all"], root: "/web" };
+    store.runBegan({ ...run, id: "r3", commit: "def", how, rests: true });
+    store.runBegan({ ...run, id: "r3", commit: "def", how });
+    expect(store.openRuns("r3")[0]?.rests).toBe(false);
     // There again, after an agent before this one: it goes on, in its place.
     store.runBegan({ ...run, id: "r1", left: ["b"] });
     expect(store.runsOf("abc")[0]).toEqual({ ...first, allowed: [], results: {}, endedAt: null });

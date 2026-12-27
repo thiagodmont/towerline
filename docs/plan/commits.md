@@ -100,7 +100,7 @@ they would have been. No second copy starts: the agent refuses a run's id from a
 **It isn't finished**, and the agent's log says why, when:
 
 - **a newer run has one of its jobs** (a newer push that replaces, or a `rerun`): the work moved on. A continuation never
-  replaces anything itself.
+  replaces anything itself. The statuses of the jobs that only waited say this reason, as they do any of these.
 - **it began over a day ago.**
 - **it can't be started for 10 minutes** (the folder is gone, the commit too, Docker isn't up): tried each 30 seconds.
 

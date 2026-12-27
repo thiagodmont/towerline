@@ -160,6 +160,8 @@ export interface LsToCome {
   pr: PullRequest | null;
   /** The jobs it waits for, by name, each with the ids of the jobs it is in the queue: none before it is queued. */
   after: { name: string; jobs: string[] }[];
+  /** The user's machines its run waits for, none of them there, when it does (on a standby). */
+  away?: readonly string[];
 }
 
 /** A target, with what runs on it and what waits for it. */
@@ -252,7 +254,7 @@ export function lsView(
     }
   }
   for (const { jobs: some, project, commit = null, branch = null, repo = null, pr } of extra.coming ?? []) {
-    for (const { name, targets, after } of some) {
+    for (const { name, targets, after, away } of some) {
       const needed = jobs.find((job) => after.some((one) => one.jobs.includes(job.id)));
       target(targets[0] ?? LOCAL).toCome.push({
         project,
@@ -264,6 +266,7 @@ export function lsView(
         // Found by the agent for a job of the run's, when the run said none.
         pr: pr ?? needed?.pr ?? null,
         after,
+        ...(away === undefined ? {} : { away }),
       });
     }
   }
@@ -453,8 +456,9 @@ export function lsText(view: LsView, now: number): string {
     }
     for (const j of toCome) {
       const what = madeFor(j);
+      const alone = j.away === undefined ? CUT_SHORT : `for ${awayText(j.away)}`;
       lines.push(
-        `  to come  ${title(j).padEnd(width)}  ${j.after.length === 0 ? CUT_SHORT : `after ${j.after.map((one) => afterText(one, view)).join(", ")}`}${what === "" ? "" : `  ${what}`}`,
+        `  to come  ${title(j).padEnd(width)}  ${j.after.length === 0 ? alone : `after ${j.after.map((one) => afterText(one, view)).join(", ")}`}${what === "" ? "" : `  ${what}`}`,
       );
     }
   }

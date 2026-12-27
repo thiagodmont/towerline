@@ -18,6 +18,8 @@ export interface JobToCome {
   targets: string[];
   /** The jobs it waits for that haven't ended, by name, each with the jobs of the queue it is so far (its entries). */
   after: { name: string; jobs: string[] }[];
+  /** The user's machines it waits for once none of those is left, none of them there: as the agent says it (a standby). */
+  away?: readonly string[];
 }
 
 /** What a run says of itself, with its jobs to come. */
@@ -50,6 +52,8 @@ export interface RunToCome {
   goesOn?: boolean;
   /** Whether it says its end itself: one whose connection only closes was cut short, as the computer shut down, say. */
   over?: boolean;
+  /** Whether all it has left waits for machines of the user's, on a standby, where none is ever there: it ends for now. */
+  rests?: boolean;
 }
 
 /** How a run is started again. */
@@ -75,6 +79,7 @@ export interface RunNow {
   allowed?: string[];
   results?: Record<string, Given>;
   over?: boolean;
+  rests?: boolean;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -138,7 +143,7 @@ export function parseRunToCome(body: unknown): RunToCome | string {
 
 /** What of a run is so now, as it says it, checked: or what is wrong with it. */
 export function parseRunNow(body: unknown): RunNow | string {
-  const { jobs: given, left, allowed, results, over } = Object(body) as Record<string, unknown>;
+  const { jobs: given, left, allowed, results, over, rests } = Object(body) as Record<string, unknown>;
   const jobs = parseJobsToCome(given);
   if (typeof jobs === "string") return jobs;
   if (left !== undefined && !areTexts(left)) return "`left` is a list of jobs' names";
@@ -152,6 +157,7 @@ export function parseRunNow(body: unknown): RunNow | string {
     ...(allowed === undefined ? {} : { allowed }),
     ...(results === undefined ? {} : { results }),
     ...(over === true ? { over } : {}),
+    ...(rests === true ? { rests } : {}),
   };
 }
 
@@ -199,6 +205,8 @@ export interface RunKept {
   results: Record<string, Given>;
   /** The jobs it was still to queue: shown until it is finished, when its process is gone. */
   jobs?: JobToCome[];
+  /** Whether it ended for now, as all it has left waits for machines of the user's (a standby's). */
+  rests?: boolean;
 }
 
 /** How long a run that was cut short is kept as one that goes on, in case the agent is stopped too (a shutdown). */
@@ -212,10 +220,13 @@ export class Coming {
   readonly #cutMs: number;
   /** Those cut short a moment ago, whose end isn't kept yet. */
   readonly #cut = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #onRest: ((id: string) => void) | undefined;
 
-  constructor(kept?: RunsKept, cutMs = CUT_MS) {
+  /** `onRest` hears of each run that ended for now, as it `rests`: on a standby, which is to leave it so. */
+  constructor(kept?: RunsKept, cutMs = CUT_MS, onRest?: (id: string) => void) {
     this.#kept = kept;
     this.#cutMs = cutMs;
+    this.#onRest = onRest;
   }
 
   /** The agent stops: a run cut short just before was by the same shutdown, and is the next agent's to finish. */
@@ -226,7 +237,8 @@ export class Coming {
 
   /** A run connected: the id it says its changes by, and what lets go of it once its connection closes. */
   add(run: RunToCome): { id: string; remove: () => void } {
-    const { id = crypto.randomUUID(), project, commit, dirty, planned, left, allowed = [], results = {}, jobs } = run;
+    const { id = crypto.randomUUID(), project, commit, dirty, planned, left, allowed = [], results = {} } = run;
+    const { jobs, rests = false } = run;
     const held = Symbol(id);
     // Only a commit's: jobs that ran changes of the working tree say nothing of the commit.
     const kept = commit !== undefined && dirty !== true && planned !== undefined && left !== undefined;
@@ -239,7 +251,7 @@ export class Coming {
       ...(how === undefined ? {} : { how }),
       ...(replaces === true ? { replaces } : {}),
     };
-    if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed, results, jobs, ...whose });
+    if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed, results, jobs, rests, ...whose });
     this.#runs.set(id, { run, held });
     clearTimeout(this.#cut.get(id));
     this.#cut.delete(id);
@@ -254,6 +266,7 @@ export class Coming {
         this.#kept?.runEnded(id);
       };
       if (how === undefined || its.run.over === true) end();
+      else if (its.run.rests === true && this.#onRest !== undefined) this.#onRest(id);
       else this.#later(id, end);
     };
     return { id, remove };
@@ -277,14 +290,15 @@ export class Coming {
     const its = this.#runs.get(id);
     if (its === undefined) return false;
     const before = its.run;
-    const run = { ...before, ...now };
-    const { left, allowed = [], results = {}, jobs } = run;
+    // It may go on after all.
+    const run = { ...before, rests: false, ...now };
+    const { left, allowed = [], results = {}, jobs, rests = false } = run;
     const same = Bun.deepEquals(
-      [left, allowed, results, jobs],
-      [before.left, before.allowed ?? [], before.results ?? {}, before.jobs],
+      [left, allowed, results, jobs, rests],
+      [before.left, before.allowed ?? [], before.results ?? {}, before.jobs, before.rests ?? false],
     );
     // Kept first: one that isn't is said again, and is still a change then.
-    if (left !== undefined && !same) this.#kept?.runNow(id, { left, allowed, results, jobs });
+    if (left !== undefined && !same) this.#kept?.runNow(id, { left, allowed, results, jobs, rests });
     its.run = run;
     return true;
   }
@@ -312,6 +326,7 @@ export class Coming {
         goesOn: _g,
         replaces: _c,
         over: _o,
+        rests: _s,
         ...shown
       } = run;
       return { ...shown, jobs: onTargets(run.jobs, here) };
@@ -423,6 +438,11 @@ export class Telling {
       await Bun.sleep(Math.min(this.#againMs, until - Date.now()));
     }
     this.close();
+  }
+
+  /** Whether an agent has what was said last. */
+  get heard(): boolean {
+    return !this.#over && this.#said !== "" && this.#saying === undefined;
   }
 
   /** Lets go of the agent. */

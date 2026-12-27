@@ -35,7 +35,12 @@ export function statusOf(job: Job, goesOn = false, away: readonly string[] = [])
         if (job.why !== undefined) return ["failure", `failed: ${job.why}`];
         return ["failure", `failed${on}${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}${took}`];
       case "canceled":
-        if (job.cut && goesOn) return ["pending", "waiting to be queued again, as its run was cut short"];
+        if (job.cut && goesOn)
+          return [
+            "pending",
+            away.length > 0 ? `waiting for ${awayText(away)}` : "waiting to be queued again, as its run was cut short",
+          ];
+        if (job.why !== undefined) return ["error", `canceled: ${job.why}`];
         return ["error", job.replacedBy === undefined ? "canceled" : "replaced by a newer run"];
       case "lost":
         return ["error", "lost: its run went away"];
