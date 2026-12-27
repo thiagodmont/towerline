@@ -12,7 +12,8 @@ import { paths } from "../src/paths.ts";
 import { statusOf } from "../src/report.ts";
 import { MIN_FREE_BYTES } from "../src/run.ts";
 import { type Machine, machinesAway, parseStandsFor, readStandsFor, type StandsFor } from "../src/standby.ts";
-import { realSystem, type System } from "../src/system.ts";
+import { realSystem, type StopSignal, type System } from "../src/system.ts";
+import { estimates } from "../src/views.ts";
 import { LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
 
@@ -84,6 +85,18 @@ describe("the router's machine on a standby", () => {
     expect(local.hasRoom({ weight: 0 }, [])).toBe(false);
     expect([local.awaits(job), local.awaits({ ...job, weight: 5 })]).toEqual([["mac"], []]);
     expect(new LocalTarget({ slots: 4 }).awaits(job)).toEqual([]);
+    // Its slots are its own to change.
+    local.resize(0);
+    expect(local.slots).toBe(4);
+  });
+
+  it("says no time for the jobs that wait for it", () => {
+    const queued = { ...job, name: "ci/a", project: "web", state: "queued", targets: ["local"], weight: 1 };
+    const starts = (away: object) => {
+      const info = { slots: 4, targets: [{ name: "local", ...away }] };
+      return estimates(info as never, [queued as never], new Map([["j", 1000]]), 5).get("j");
+    };
+    expect([starts({}), starts({ away: router })]).toEqual([5, undefined]);
   });
 
   it("is what a run plans its jobs by", () => {
@@ -107,6 +120,7 @@ describe("a run on a standby", () => {
   let agent: Agent | undefined;
   let cloud: LastingTarget;
   let posted: CommitStatus[];
+  const stops = new Set<(signal: StopSignal) => void>();
   const error = console.error;
 
   beforeEach(() => {
@@ -117,8 +131,7 @@ describe("a run on a standby", () => {
   });
   afterEach(async () => {
     console.error = error;
-    await agent?.stop();
-    agent = undefined;
+    // Its runs first: one that finds no agent starts another.
     const log = paths(home).detachedLog;
     const runs = existsSync(log) ? [...readFileSync(log, "utf8").matchAll(/^\S+ \[(\d+)\]/gm)] : [];
     for (const pid of new Set(runs.map((m) => Number(m[1])))) {
@@ -128,6 +141,8 @@ describe("a run on a standby", () => {
         // Over already.
       }
     }
+    await agent?.stop();
+    agent = undefined;
     rmSync(repo, { recursive: true, force: true });
   });
 
@@ -159,7 +174,10 @@ describe("a run on a standby", () => {
       cwd: repo,
       self: [process.execPath, main],
       freeBytes: () => MIN_FREE_BYTES * 10,
-      onSignal: () => () => {},
+      onSignal: (stop) => {
+        stops.add(stop);
+        return () => stops.delete(stop);
+      },
     };
     const out = { out: "", err: "" };
     const code = await cli(args, { out: (t) => (out.out += t), err: (t) => (out.err += t) }, sys);
@@ -207,6 +225,7 @@ jobs:
   build/there: { targets: [local], runs-on: [${THERE.system}, ${THERE.arch}], run: make }
   build/not: { targets: [local], runs-on: ${HERE.system}, run: make }
 sets:
+  two: [ci/mine, ci/either]
   all: [ci/box, ci/either, ci/mine, ci/labelled, ci/boxed, ci/each, build/all, build/there]
 `,
   };
@@ -235,6 +254,47 @@ sets:
     const said = () => posted.find(({ context }) => context === "towerline/ci/mine");
     await until("its status", said);
     expect(said()).toMatchObject({ state: "pending", description: "waiting for mac, which is away" });
+  });
+
+  it("lists the project's jobs as it runs them", async () => {
+    committed(CI);
+    start({ router, machines: [] });
+    const { jobs } = JSON.parse((await towerline("jobs", "--json")).out) as {
+      jobs: { key: string; runsHere: boolean; blockers: string[]; local?: unknown }[];
+    };
+    const of = (key: string) => jobs.find((job) => job.key === key);
+    expect(of("build/there")).toMatchObject({ runsHere: true, blockers: [] });
+    expect(of("build/there")).not.toHaveProperty("local");
+    expect(of("build/not")?.blockers).toEqual([expect.stringContaining(`${THERE.system} ${THERE.arch}`)]);
+  });
+
+  it("says that more jobs come when the router's system has more of a matrix, and only then", async () => {
+    const of = (system: string) => (system === "macos" ? "macos" : "ubuntu");
+    const matrix = (on: string[]) => job('"\${{ matrix.on }}"', `strategy: { matrix: { on: [${on.join(", ")}] } }, `);
+    committed({
+      ".towerline/workflows/ci.yml": `
+on: push
+jobs:
+  two: ${matrix([`${of(THERE.system)}-latest`, `${of(THERE.system)}-14`, `${of(HERE.system)}-latest`])}
+  one: ${matrix([`${of(THERE.system)}-latest`, `${of(HERE.system)}-14`, `${of(HERE.system)}-latest`])}
+`,
+    });
+    const { queue } = start();
+    const said = async (key: string) => (await towerline("run", "--detach", "--job", key)).err;
+    expect([await said("ci/two"), await said("ci/one")]).toEqual([
+      expect.stringContaining("the rest of"),
+      expect.not.stringContaining("the rest of"),
+    ]);
+    await until("all three", () => queue.list("queued").length === 3);
+  });
+
+  it("holds up no job for another that waits for the router, when someone runs a set there", async () => {
+    committed(CI);
+    start();
+    const going = towerline("run", "--set", "two");
+    await until("the second on the cloud", () => cloud.started.some((job) => job.name === "ci/either"));
+    for (const stop of stops) stop("SIGINT");
+    expect((await going).code).not.toBe(0);
   });
 
   it("refuses what the router would, by what that one is", async () => {

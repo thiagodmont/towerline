@@ -23,9 +23,11 @@ import { readConfig } from "./config.ts";
 import type { Value } from "./expressions.ts";
 import { keepIts } from "./files.ts";
 import {
+  agentTargets,
   githubContext,
   jobPlan,
   jobsOf,
+  localAs,
   misplacement,
   platformOf,
   queuesMore,
@@ -626,7 +628,7 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
           options.entries === undefined &&
           queuesMore(
             left,
-            platformOf(first.key, found.settings, options, sys),
+            platformOf(first.key, found.settings, options, localAs(sys, await agentTargets(options, dir, sys))),
             await githubContext(first.workflow, { ...options, ...made }, sys),
           ));
     }

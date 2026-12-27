@@ -321,7 +321,9 @@ export function estimates(
   now: number,
 ): Map<string, number> {
   if (info === undefined || usual.size === 0) return new Map();
-  const has = info.targets?.find((t) => t.name === LOCAL)?.labels ?? [];
+  const { labels: has = [], away } = info.targets?.find((t) => t.name === LOCAL) ?? {};
+  // It starts them once it is back, whenever that is.
+  if (away !== undefined) return new Map();
   return estimateStarts(jobs, [new LocalTarget({ slots: info.slots, labels: () => has })], usual, now);
 }
 

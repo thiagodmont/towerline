@@ -426,9 +426,13 @@ export class LocalTarget implements Target {
     return this.#slots;
   }
 
-  /** Gives it another number of slots. With fewer, what runs goes on: nothing more starts until there is room. */
+  /**
+   * Gives it another number of slots. With fewer, what runs goes on: nothing more starts until there is room. Those of a
+   * router that is away are its own to change.
+   */
   resize(slots: number): void {
-    this.#slots = slotCount(slots);
+    const count = slotCount(slots);
+    if (this.away === undefined) this.#slots = count;
   }
 
   /** The labels its user gave it (docs/plan/labels.md). */
