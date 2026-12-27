@@ -47,8 +47,9 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
   what they gave, and runs what is left of it (› A restart). Once it has them all, the container stops.
 - **The router never depends on the starter.** With no answer for a minute, it goes on alone.
 - **Before either starts a push it didn't see come**, it asks the code host whether the commit has a `towerline/…` status
-  already: the other started it, then. This is for the times when the two can't hear each other. Both may ask in the same
-  second, and a push then runs twice: that is accepted, and said in the docs.
+  already: the other started it, then. A push that is in its own queue is its own, whatever status it has. This is for the
+  times when the two can't hear each other. Both may ask in the same second, and a push then runs twice: that is accepted,
+  and said in the docs.
 - **What is run on the computer itself** (`towerline run`, a pre-push hook) is always its own: someone sits there.
 - A push whose jobs ran on the router as it fell asleep stays the router's. The standby takes none over in the middle.
 
@@ -82,11 +83,12 @@ The container's disk is lost whenever it stops. Of Towerline's folder:
 | `machines.json`, the certificate                  | none: a standby lets no machine connect                                    |
 
 - **It is saved as it changes.** The starter runs `towerline standby look`, which answers at the first change or after 20
-  seconds, and takes the copy then. So a container that disappears loses a second or two.
-- **What may be lost is said, not hidden.** A job is `running` in the queue before its cloud is asked for a machine, so one that
-  was starting is usually saved as that, with no place: it is `lost`, and its status says so. One saved a moment before is
-  found waiting, and starts again: on a box the first is deleted (its tag says the job), and on GitHub's machines it may run
-  twice.
+  seconds, takes the copy then, and says with its next look which one it has.
+- **Nothing leaves the container before it is saved.** A standby starts no job on a cloud, asks for no computer and posts no
+  status until the copy that says so was taken: a second or two each time. So whenever the container disappears, what
+  was done outside is in the copy, and what isn't in the copy was never done. Without it a job found waiting, that had
+  started since, would run twice (a deploy, say), and a push whose status is its own would look like the router's.
+- **What is lost is one job's start**: one that was asked for, and whose place wasn't saved yet, is `lost`, and its status says so.
 - **A restored queue isn't a copy.** An agent leaves alone the jobs of a queue that was copied (docs/plan/agent.md › The local
   agent), as the one it is from may run. Here there is none: the starter has one container, and makes sure it is gone before
   it starts another. Only `towerline standby load`, which the starter runs before the agent, says so. A folder copied by hand
@@ -106,8 +108,9 @@ computer either: one that crashed loses the jobs that went on well on a cloud. T
 2. **It finishes a run whose process is gone.** On a computer, the run's process outlives the agent and says itself again
    within 15 seconds. In a container it is gone too. The queue has what it planned, what is left, and what its jobs gave
    (`runs`), which is what `towerline rerun` works from: so once nothing of the run goes on, the agent starts a run of what is
-   left, taking what has passed (`--reuse`). It runs what was never started and what only waited: never what failed, was
-   canceled by its user or replaced, or is `lost`.
+   left. It isn't `--reuse` as it is: that runs again whatever a job needs and that didn't pass. Here every job that ended
+   has ended, however it did, and the jobs that need it get that: skipped after one that failed, was canceled or is `lost`,
+   as in the run they were in. So only what was never started, or only waited, runs.
 
 The same second step is how a push goes back: the router puts the push's jobs and its run in its own queue, and finishes it.
 
