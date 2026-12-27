@@ -1,0 +1,180 @@
+# A standby for a router that is away
+
+Part of [the plan](../PLAN.md). Read it before you change `towerline router`, what an agent does with the jobs from before it started, or `cloudflare/`.
+
+## The standby (TOW-28)
+
+A router is often a laptop. While it sleeps no push is heard, no job is given out and no status is posted, though the clouds
+are awake. So a second Towerline, the **standby**, takes over while it is away, and gives everything back once it returns.
+
+Decided with the owner on 2026-12-26:
+
+- **The same program.** The standby is the Towerline that is released, with no slot of its own (`slots: 0`), in a container.
+  A router written again for a host's own runtime would be a second one to keep: two schedulers, two sets of rules on
+  targets, locks and limits, and every provider made twice.
+- **The user's own computer stays the router.** The standby works only while that one is away, and is stopped otherwise.
+- **`targets` means what it always did.** `[local, instabox]` goes to a box while the computer is away. `[local]` waits for
+  it, and never runs on a cloud.
+- **Everyone hosts their own**, in their own account. There is no shared service.
+- **Cloudflare is the one host**, behind an interface, as the providers of boxes are. Another name is refused, saying so.
+
+None of it is built yet: › The standby, in order says what comes when.
+
+### Three parts
+
+- **The router**: the user's computer. It tells the starter that it is there, and what the standby would need.
+- **The starter**: a small program that is always there, on the host (on Cloudflare, a Worker with one Durable Object). It
+  hears from the router, starts and stops the container, and keeps what must outlive it. It knows nothing of targets, locks,
+  jobs or git: were a rule about those needed there, the design would be wrong.
+- **The container**: Towerline's agent as a standby. The starter speaks to it by running commands in it (`towerline standby
+  …`, JSON on stdin and stdout), so it has no open port.
+
+What decides when to start, stop, save and hand over is one module in `src/`, with no word of Cloudflare, that `bun test` runs
+against a host made of a folder and a process. What is Cloudflare's own is only how to start, stop, run and keep.
+
+### One holder at a time
+
+The unit is a **push**: a commit on a branch, with all the jobs of its set. A push is the router's or the standby's, never
+both's. Not a job: a set's jobs need each other's outputs, and two routers would each have half of them.
+
+- **The router says it is there every 30 seconds** (one request, over https), with: its version, its cloud targets, and of
+  each repository it watches the project, the address, its `watch:` and the last head it dealt with on each branch.
+- **Silent for 2 minutes, it is away.** The container starts, and deals with the heads that are newer than those.
+- **Back, it waits a minute** before it takes watched branches again: a sleeping laptop wakes for a moment now and then. From
+  the first word of it, the standby starts no new push. Silent again within the minute, the standby goes on.
+- **Then the pushes go back**, each once nothing of it runs on a cloud any more. The router keeps its jobs, their logs and
+  what they gave, and runs what is left of it (› A restart). Once it has them all, the container stops.
+- **The router never depends on the starter.** With no answer for a minute, it goes on alone.
+- **Before either starts a push it didn't see come**, it asks the code host whether the commit has a `towerline/…` status
+  already: the other started it, then. This is for the times when the two can't hear each other. Both may ask in the same
+  second, and a push then runs twice: that is accepted, and said in the docs.
+- **What is run on the computer itself** (`towerline run`, a pre-push hook) is always its own: someone sits there.
+- A push whose jobs ran on the router as it fell asleep stays the router's. The standby takes none over in the middle.
+
+### What it runs
+
+- **It hears pushes as `watch:` does**: `git ls-remote` every 30 seconds, by the address, since it has no working tree. A new
+  head is fetched into a clone of its own and run as a push from a runner is (docs/plan/machines.md › A push from a runner):
+  the commit's own settings, its set, its statuses. Only the repository's own branches, never a fork's pull request
+  (that is TOW-78).
+- **Without a hook on the computer that pushed**: a project that only has a pre-push hook, and no `watch:`, has nothing for a
+  standby to hear. `towerline router status` says which projects those are.
+- **A job for the user's own machines waits.** They count as machines that are away, not as ones that don't exist (as one with
+  the label a job needs does, docs/plan/labels.md › Where it goes), so it isn't refused as with `slots: 0`: its status is pending, and says that it waits for the computer. So do the jobs that need it.
+- **The user's other machines wait too.** They connect to the computer that is their router, and not to the standby.
+- GitHub is the one code host it can read, over https with a token. A repository elsewhere is said, and not watched.
+
+### What is kept, and where
+
+The container's disk is lost whenever it stops. Of Towerline's folder:
+
+| What                                                  | On the starter                                                            |
+| ----------------------------------------------------- | ------------------------------------------------------------------------- |
+| `state.db`: the jobs, the runs and what they gave     | kept (a copy made with `vacuum into`, as the agent runs)                    |
+| `watched.json`: the heads dealt with                  | kept. Without it, a push that came as the container restarted is never run |
+| `celesto/`: the computers asked for                   | kept: nothing else says whose they are                                    |
+| `logs/`                                               | kept once a job ended, the last 1 MB of each                              |
+| `config.json`                                         | made at each start, from what the router said                             |
+| `pushed/`, `mirrors/`, `checkouts/`, the sign-ins     | made again                                                                |
+| `files/`: what jobs kept (`towerline files`)          | not kept in the first version: `files` says so                            |
+| `machines.json`, the certificate                      | none: a standby lets no machine connect                                   |
+
+- **It is saved as it changes.** The starter runs `towerline standby look`, which answers at the first change or after 20
+  seconds, and takes the copy then. So a container that disappears loses a second or two.
+- **What may be lost is said, not hidden.** A job is `running` in the queue before its cloud is asked for a machine, so one that
+  was starting is usually saved as that, with no place: it is `lost`, and its status says so. One saved a moment before is
+  found waiting, and starts again: on a box the first is deleted (its tag says the job), and on GitHub's machines it may run
+  twice.
+- **A restored queue isn't a copy.** An agent leaves alone the jobs of a queue that was copied (docs/plan/agent.md › The local
+  agent), as the one it is from may run. Here there is none: the starter has one container, and makes sure it is gone before
+  it starts another. Only `towerline standby load`, which the starter runs before the agent, says so. A folder copied by hand
+  is a copy still.
+
+### A restart
+
+An agent that starts again ends every job from before: those that ran are `lost`, and stopped on their cloud, and those that
+waited are canceled. For a standby, whose host may restart it at any time, that would lose pushes. It isn't good on a
+computer either: one that crashed loses the jobs that went on well on a cloud. Two changes, for every agent:
+
+1. **It follows a cloud's job on.** Where a job runs there is in the queue (`remote`), and asking after it is all that
+   following is. The run that waited for it may be gone, so the agent itself keeps what the job gave, for the ones that need it.
+   A provider is told first that the job is followed (`Target.follow`), before it deletes what no one follows: today a box
+   whose agent restarted is deleted, and one that had ended is `lost`. GitHub's machines need nothing. A job whose place isn't
+   known is `lost`, as today: it may have run, and nothing that may have run is ever run again by itself.
+2. **It finishes a run whose process is gone.** On a computer, the run's process outlives the agent and says itself again
+   within 15 seconds. In a container it is gone too. The queue has what it planned, what is left, and what its jobs gave
+   (`runs`), which is what `towerline rerun` works from: so once nothing of the run goes on, the agent starts a run of what is
+   left, taking what has passed (`--reuse`). It runs what was never started and what only waited: never what failed, was
+   canceled by its user or replaced, or is `lost`.
+
+The same second step is how a push goes back: the router puts the push's jobs and its run in its own queue, and finishes it.
+
+### The standby on Cloudflare
+
+Tried on 2026-12-26 with Towerline 0.31.0 as released, in a container that was deleted afterwards:
+
+- From nothing to an agent that serves: about 1 second. It starts from a snapshot of Cloudflare's own Debian with git and
+  Towerline in it (191 MB), made in about 30 seconds. There is no image of ours to build, publish or keep, and setting it up
+  needs no Docker.
+- Idle, the agent takes 39 MB and 0.05% of a processor. The size for it is `basic` (a quarter of a processor, 1 GB).
+- The queue came back whole in an empty container after the first was destroyed in the middle of a job.
+- By Cloudflare's price list, with the computer away 12 hours a day: about $3.40 a month for memory and disk, over the $5
+  plan, and up to about $1.20 more if its processor were busy a quarter of the time.
+
+What follows from it:
+
+- **The starter holds the container, and ends it**: SIGTERM, which the agent ends on within a second, once all is saved. The
+  host's own idle timeout is only for a starter that fails. `monitor()` is not used: while it waits, it holds the container
+  for up to 15 minutes.
+- **Nothing is in the starter's memory**: it is put away between two looks, 20 seconds apart.
+- **A snapshot can go** (30 days without use, and it is a beta): the starter makes it again when there is none, or when the
+  router has another version. That takes a larger container for half a minute, while the router is there.
+- A new version of the starter leaves a running container alone.
+
+Not known yet, and to be shown as it is built: that it is held for hours (3 minutes were), a private repository with a token,
+and the providers' command lines on that Debian. How often Cloudflare restarts a container isn't said in its docs.
+
+### Setting it up
+
+```sh
+towerline router add cloudflare   # asks for the keys, says what it costs and where they are kept, then sets it up
+towerline router status           # which of the two routes now, since when, what waits for this computer
+towerline router pause | resume   # it takes over no more; it does again
+towerline router remove cloudflare
+```
+
+- Through Cloudflare's own command line (`wrangler`, signed in by its user), as the other providers are used through theirs.
+- The starter's code is in Towerline's program, so its version is this one's. The container gets the router's version.
+- `remove` deletes all that `add` made, in the order that leaves nothing behind, and says what it couldn't delete.
+- A router's own version that isn't released (a developer's) gets the last released one there, and `status` says so.
+
+### What protects the standby
+
+- **The keys** (GitHub's, the providers') are secrets of the user's own Cloudflare account, given to the container alone. `add`
+  says so before it asks. The guide says the least each needs: for GitHub, a fine-grained token for the chosen repositories,
+  with contents to read, commit statuses to write, and actions to write only if `github` is among the targets.
+- **The starter's address is public**, and takes one thing: what the router says, with a key made by `add`, of which the starter
+  has only the hash. A wrong key gets the same answer as an address that isn't there. What it takes is checked and bounded.
+- **That key can't have another's code run.** The standby takes only a repository that its GitHub token may write to: any token
+  can read a public one, and a stranger's would run its jobs on the user's clouds, for the user's money. Who has the key
+  could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` again makes a new key.
+- **No job's code runs in the container**: it has no slot. It reads settings and git objects of the user's own repositories.
+- **It can't be reached**: no port, and nothing of it is on the internet.
+- A security review of its own comes before the release.
+
+### The standby, in order
+
+Each is a card, in one or more pull requests. The first two are good for everyone, with no standby.
+
+1. An agent that starts again follows the jobs that run on a cloud.
+2. It finishes a run whose process is gone.
+3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process.
+4. The starter on Cloudflare, and `towerline router`.
+5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
+6. The guide, a setup from nothing as a new user would, and the security review.
+
+Done when, with the computer asleep, a push runs on a cloud and its status is on GitHub; a restart in the middle loses nothing;
+and the computer shows it all once it wakes.
+
+**Later, if the cost matters**: a container that starts in a second needn't stay up. It could look each minute, and stop when
+there is nothing.
