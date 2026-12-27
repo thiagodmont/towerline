@@ -374,10 +374,13 @@ jobs:
       expect(await failsAs()).toEqual(nothing);
       expect(refuses.mock.calls.length).toBeGreaterThan(1);
       refuses.mockRestore();
-      // Nor when it doesn't say what `local` is there, though it takes the run then.
+      // Nor when it doesn't say what `local` is there. It isn't told of the run then: that one would be over, for good.
+      const takes = spyOn(Coming.prototype, "add");
       const asks = spyOn(client, "ensureAgent").mockRejectedValue(new Error("it doesn't answer"));
       expect(await failsAs()).toEqual(nothing);
+      expect(takes).not.toHaveBeenCalled();
       asks.mockRestore();
+      takes.mockRestore();
     } finally {
       detached = "";
       limit.mockRestore();

@@ -1266,11 +1266,12 @@ export async function runList(
     const enough = AbortSignal.any([stopping.signal, AbortSignal.timeout(onStandby ? KNOWN_MS : TELL_MS)]);
     const waited = new Promise((resolve) => enough.addEventListener("abort", resolve, { once: true }));
     if (signal === undefined && telling !== undefined) {
-      const isKnown =
-        how === undefined
-          ? await Promise.race([tellToCome(), waited])
-          : await telling.known({ jobs: toCome(), ...now() }, enough);
-      if (onStandby && (known === undefined || isKnown === false) && !stops()) {
+      let isKnown = true;
+      // One that is given up is told to no one: its end would be said too, and the run it goes on with would be over.
+      if (onStandby && known === undefined) isKnown = false;
+      else if (how === undefined) await Promise.race([tellToCome(), waited]);
+      else isKnown = await telling.known({ jobs: toCome(), ...now() }, enough);
+      if (onStandby && !isKnown && !stops()) {
         say("the standby didn't take this run in time: nothing of it was queued");
         return RUN_EXIT.failed;
       }
