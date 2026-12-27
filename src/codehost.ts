@@ -17,8 +17,8 @@ export interface CommitStatus {
   url?: string;
 }
 
-/** How a post went: posted, the commit isn't at the code host (yet), or it failed. */
-export type Posted = "posted" | "no-commit" | "failed";
+/** How a post went: posted, the commit isn't at the code host (yet), or why it failed. */
+export type Posted = "posted" | "no-commit" | { failed: string };
 
 /**
  * A repository's code host, as Towerline uses it. Every host answers the same questions, so the core needn't know
@@ -78,16 +78,12 @@ const PER_PAGE = 100;
 /** How long GitHub may take to answer what a code host is asked. */
 const ANSWER_MS = 15_000;
 
-/** The way to it of this process, made once: `gh` is asked at first what it can do. */
-let usual: GitHubApi | undefined;
-const usualApi = () => (usual ??= githubApi(process.env, ANSWER_MS));
-
 /** A repository on GitHub, asked with the user's own login, or the token this process was given: Towerline keeps none. */
 export class GitHub implements CodeHost {
   readonly #slug: string;
   readonly #api: GitHubApi;
 
-  constructor(slug: string, api: GitHubApi = usualApi()) {
+  constructor(slug: string, api: GitHubApi = githubApi(process.env, ANSWER_MS)) {
     this.#slug = slug;
     this.#api = api;
   }
@@ -126,9 +122,10 @@ export class GitHub implements CodeHost {
       const { status: code, body } = await this.#api.request("POST", `repos/${this.#slug}/statuses/${commit}`, its);
       if (code >= 200 && code < 300) return "posted";
       // GitHub has no such commit (422): a push not there yet.
-      return /No commit found for SHA/i.test(body) ? "no-commit" : "failed";
-    } catch {
-      return "failed";
+      if (/No commit found for SHA/i.test(body)) return "no-commit";
+      return { failed: `GitHub answers ${code}${wordsOf(body)}` };
+    } catch (error) {
+      return { failed: (error as Error).message };
     }
   }
 
@@ -158,6 +155,16 @@ export class GitHub implements CodeHost {
     } catch {
       return undefined;
     }
+  }
+}
+
+/** What GitHub says of a request that it refused, after a colon: nothing when it isn't GitHub's API that answered. */
+function wordsOf(body: string): string {
+  try {
+    const { message } = JSON.parse(body) as { message?: unknown };
+    return typeof message === "string" ? `: ${message}` : "";
+  } catch {
+    return "";
   }
 }
 

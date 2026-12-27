@@ -14,7 +14,7 @@ describe("GitHub's API", () => {
       return { code: 1, out: 'HTTP/2.0 422 Unprocessable Entity\r\nX-A: b\r\n\r\n{"message":"no"}' };
     });
     expect(
-      await api.request("POST", "repos/a/b/x", { ref: "main", flag: true, inputs: { a: "1", spec: "@x" } }),
+      await api.request("POST", "repos/a/b/logs", { ref: "main", flag: true, inputs: { a: "1", spec: "@x" } }),
     ).toEqual({ status: 422, body: '{"message":"no"}' });
     // Strings as they are (`-f`, never `@file`), booleans as booleans, inputs one level down; a log's colors allowed.
     expect(calls[0]).toEqual(["gh", "api", "--help"]);
@@ -25,7 +25,7 @@ describe("GitHub's API", () => {
       "--allow-escape-sequences",
       "--method",
       "POST",
-      "repos/a/b/x",
+      "repos/a/b/logs",
       "-f",
       "ref=main",
       "-F",
@@ -36,15 +36,17 @@ describe("GitHub's API", () => {
       "inputs[spec]=@x",
     ]);
     expect(await api.ready()).toBeUndefined();
-    // Asked once; a `gh` that doesn't know the flag isn't given it.
+    // Asked once, and for a log alone; a `gh` that doesn't know the flag isn't given it.
+    await api.request("GET", "x/logs");
     await api.request("GET", "x");
+    expect(calls.at(-1)).toEqual(["gh", "api", "--include", "--method", "GET", "x"]);
     expect(calls.filter((c) => c[2] === "--help")).toHaveLength(1);
     const older: string[][] = [];
     await ghApi(async (command) => {
       older.push([...command]);
       return { code: 0, out: command[2] === "--help" ? "Flags:\n  --cache duration" : "HTTP/2.0 200 OK\r\n\r\n{}" };
-    }).request("GET", "x");
-    expect(older[1]).toEqual(["gh", "api", "--include", "--method", "GET", "x"]);
+    }).request("GET", "x/logs");
+    expect(older[1]).toEqual(["gh", "api", "--include", "--method", "GET", "x/logs"]);
     // A `gh` that didn't answer (its time ran out) is asked again.
     const probes: number[] = [];
     const slow = ghApi(async (command) => {
@@ -54,9 +56,9 @@ describe("GitHub's API", () => {
       }
       return { code: 0, out: "HTTP/2.0 200 OK\r\n\r\n{}" };
     });
-    await slow.request("GET", "x");
-    await slow.request("GET", "x");
-    await slow.request("GET", "x");
+    await slow.request("GET", "x/logs");
+    await slow.request("GET", "x/logs");
+    await slow.request("GET", "x/logs");
     expect(probes).toHaveLength(2);
   });
 

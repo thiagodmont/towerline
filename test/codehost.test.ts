@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import {
   type CodeHost,
   type CommitStatus,
@@ -173,11 +173,37 @@ describe("a commit status on GitHub", () => {
     const saying = async (code: number, message: string) =>
       (await posting({}, { status: code, body: JSON.stringify({ message }) })).said;
     expect(await saying(422, "No commit found for SHA: abc")).toBe("no-commit");
-    expect(await saying(401, "Bad credentials")).toBe("failed");
+    expect(await saying(401, "Bad credentials")).toEqual({ failed: "GitHub answers 401: Bad credentials" });
+    // A proxy's page, and an answer with no words.
+    for (const body of ["<html>", "{}"])
+      expect((await posting({}, { status: 502, body })).said).toEqual({ failed: "GitHub answers 502" });
     const throwing = apiOf(async () => {
-      throw new Error("no");
+      throw new Error("`gh` isn't installed");
     });
-    expect(await new GitHub("acme/web", throwing).postStatus("abc", status)).toBe("failed");
+    expect(await new GitHub("acme/web", throwing).postStatus("abc", status)).toEqual({
+      failed: "`gh` isn't installed",
+    });
+  });
+
+  it("is posted with the token of this process, when it has one, and waited for no longer than 15 s", async () => {
+    const { GH_TOKEN } = process.env;
+    process.env.GH_TOKEN = "t0ken";
+    const limit = spyOn(AbortSignal, "timeout");
+    const asked: unknown[] = [];
+    const web = spyOn(globalThis, "fetch").mockImplementation((async (url: string, { headers }: RequestInit) => {
+      asked.push([url, (headers as Record<string, string>).Authorization]);
+      return new Response("{}", { status: 201 });
+    }) as unknown as typeof fetch);
+    try {
+      expect(await hostOf("https://github.com/acme/web.git")?.postStatus("abc", status)).toBe("posted");
+      expect(asked).toEqual([["https://api.github.com/repos/acme/web/statuses/abc", "Bearer t0ken"]]);
+      expect(limit.mock.calls).toEqual([[15_000]]);
+    } finally {
+      web.mockRestore();
+      limit.mockRestore();
+      if (GH_TOKEN === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = GH_TOKEN;
+    }
   });
 });
 

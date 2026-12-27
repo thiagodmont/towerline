@@ -23,8 +23,8 @@ const REQUEST_MS = 60_000;
 
 /** The API through `gh api`, its answer read whole (`--include`: the status line first, whatever the status). */
 export function ghApi(exec: Exec = execWith(undefined, REQUEST_MS)): GitHubApi {
-  // A job's log has terminal escape sequences (its colors), which a newer `gh` prints only when told it may; an older
-  // one prints them anyway and doesn't know the flag. Asked until `gh` answers once.
+  // A job's log has terminal escape sequences (its colors), which JSON never has: a newer `gh` prints them only when told it
+  // may; an older one prints them anyway and doesn't know the flag. Asked until `gh` answers once.
   let escapes: string[] | undefined;
   const allowEscapes = async () => {
     if (escapes !== undefined) return escapes;
@@ -35,11 +35,12 @@ export function ghApi(exec: Exec = execWith(undefined, REQUEST_MS)): GitHubApi {
   };
   return {
     async request(method, path, body = {}) {
-      const flags = ["--include", ...(await allowEscapes()), "--method", method];
+      const flags = ["--include", ...(path.endsWith("/logs") ? await allowEscapes() : []), "--method", method];
       const { code, out } = await exec(["gh", "api", ...flags, path, ...fieldArgs(body)]);
       if (code === 127) throw new Error("`gh` isn't installed");
       const answer = parseAnswer(out);
-      if (answer === undefined) throw new Error(`\`gh api\` said nothing (exit ${code})`);
+      if (answer === undefined)
+        throw new Error(`\`gh api\` said nothing (exit ${code}): \`gh auth status\` may say why`);
       return answer;
     },
     async ready() {
