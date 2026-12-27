@@ -55,13 +55,13 @@ afterEach(async () => {
 
 const home = (name: string) => join(root, name);
 /** An agent of a machine called `name`, which asks and tries again quickly. */
-function machine(name: string, addresses: () => Promise<string[]> = async () => []): Agent {
+function machine(name: string, addresses: () => Promise<string[]> = async () => [], holdMs = 100): Agent {
   // With no cloud target, as its environment says: its settings never ask for a restart over them.
   const targets = { targets: [], targetsFrom: "TOWERLINE_TARGETS" };
   const agent = startAgent({
     dir: home(name),
     ...targets,
-    network: { name, addresses, holdMs: 100, retryMs: 10, listenAgainMs: 20 },
+    network: { name, addresses, holdMs, retryMs: 10, listenAgainMs: 20 },
   });
   agents.push(agent);
   return agent;
@@ -84,8 +84,8 @@ const list = async (name: string) => JSON.parse((await towerline(name, "machines
 const joinWith = (code: string, its = about, name = "phone", ms?: number) =>
   joinRouter(parseCode(code) as Code, its, name, ms);
 /** A router called `mac`, and the code it gives a machine called `phone`. */
-async function router(): Promise<{ address: string; line: string }> {
-  machine("mac");
+async function router(holdMs?: number): Promise<{ address: string; line: string }> {
+  machine("mac", undefined, holdMs);
   const address = `127.0.0.1:${await freePort()}`;
   expect((await towerline("mac", "config", "set", "listen", address)).code).toBe(0);
   return { address, line: await added("phone") };
@@ -1038,6 +1038,34 @@ describe("a runner that leaves its router", () => {
   });
 });
 
+describe("a runner's asks", () => {
+  it("say which labels it heard last, also ones that it doesn't take: its router says them until it does", async () => {
+    const says: unknown[] = [[], ["gpu"], ["macos"]];
+    const heard: unknown[] = [];
+    const held = Promise.withResolvers<void>();
+    const { cert, key } = makeCertificate();
+    const mac = Bun.serve({
+      ...{ hostname: "127.0.0.1", port: 0, tls: { cert, key } },
+      fetch: async (req) => {
+        heard.push(((await req.json()) as { labels?: unknown }).labels ?? "none");
+        if (says.length === 0) await held.promise;
+        return Response.json({ name: "phone", router: { name: "mac", about }, mayPush: false, labels: says.shift() });
+      },
+    });
+    const its: RouterFile = { address: `https://127.0.0.1:${mac.port}`, name: "phone", cert, key: "c".repeat(64) };
+    const work = { ask: () => ({ free: 1, jobs: [] }), take: () => {} };
+    const link = new Link({ router: its, about: () => about, say: () => {}, work, retryMs: 10 });
+    try {
+      await until("it to have heard them all", () => heard.length === 4);
+      expect([heard, its.labels]).toEqual([["none", [], ["gpu"], ["macos"]], ["gpu"]]);
+    } finally {
+      await link.stop();
+      held.resolve();
+      await mac.stop(true);
+    }
+  });
+});
+
 describe("a router whose address changed", () => {
   it("is found again by its runner on its networks, trusted by its certificate alone, and kept", async () => {
     const { address, line } = await router();
@@ -1256,6 +1284,30 @@ describe("a router's address", () => {
     await Bun.sleep(20);
     await towerline("mac", "machines", "remove", "phone");
     expect((await waiting).status).toBe(401);
+  });
+
+  it("tells a machine its labels again and again until it says that it heard them, and holds its ask then", async () => {
+    const { address, line } = await router(60_000);
+    const { key, cert } = await joinWith(line);
+    const asks = async (labels?: unknown) => {
+      const over = new AbortController();
+      const said = fetch(`https://${address}/runner/v1/next`, {
+        ...{ method: "POST", headers: { authorization: `Bearer ${key}` }, signal: over.signal },
+        body: JSON.stringify({ about, free: 1, jobs: [], ...(labels === undefined ? {} : { labels }) }),
+        tls: { ca: cert, checkServerIdentity: () => undefined },
+      }).then(async (res) => ((await res.json()) as { labels: string[] }).labels);
+      const first = await Promise.race([said, Bun.sleep(300).then(() => "held")]);
+      over.abort();
+      await said.catch(() => {});
+      return first;
+    };
+    expect(await asks([])).toBe("held");
+    expect((await towerline("mac", "machines", "label", "phone", "gpu", "chrome")).code).toBe(0);
+    // The first answer may have been lost.
+    for (const heard of [[], [], ["gpu"], "chrome,gpu", null]) expect(await asks(heard)).toEqual(["chrome", "gpu"]);
+    expect(await asks(["chrome", "gpu"])).toBe("held");
+    // One from before labels says nothing of them.
+    expect(await asks()).toBe("held");
   });
 
   it("hears nothing of a machine removed while what it says comes", async () => {

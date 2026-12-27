@@ -33,7 +33,8 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
   machine can't be wrong about them.
 - **It is the user's word**: Towerline doesn't look whether Chrome is there.
 - **A runner hears its own** with each answer, and keeps them with its name: it checks them for the runs of its own queue,
-  as a push of its own when the router is out of reach.
+  as a push of its own when the router is out of reach. It says with each ask which it heard last, and one that says others
+  is answered at once: an answer may be lost, as a runner ends the ask it holds whenever what it says of itself changes.
 - **They go with the machine**: one removed and added again has none, and gets no job that needs one until it is said.
   A file whose labels can't be read is an error, as with a limit: never "none".
 - **Shown** in `towerline machines`, in a column once a machine has some, and in `--json` (`labels`; null where it isn't

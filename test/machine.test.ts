@@ -167,27 +167,12 @@ describe("the router's side", () => {
     expect(of.hasRoom(two("4"), [two("1"), two("2"), two("3")])).toBe(false);
   });
 
-  it("tells a machine that its labels changed at once: with the ask it holds, or else with its next", async () => {
+  it("tells a machine that its labels changed at once, with the ask it holds", async () => {
     const of = target();
     const held = asks(of, "phone", 1);
     of.labelled("phone");
     expect(await held.given).toBeUndefined();
-    // It holds none now: the next isn't held, under the name it has by then, and the one after it is.
     of.labelled("phone");
-    of.renamed("phone", "pixel");
-    machines = [known("pixel")];
-    expect(await asks(of, "pixel", 1).given).toBeUndefined();
-    const next = asks(of, "pixel", 1);
-    const first = await Promise.race([next.given.then(() => "answered"), Bun.sleep(20).then(() => "held")]);
-    expect(first).toBe("held");
-    next.end();
-    // One that was removed has none to hear.
-    of.labelled("pixel");
-    of.removed("pixel");
-    const again = asks(of, "pixel", 1);
-    const other = await Promise.race([again.given.then(() => "answered"), Bun.sleep(20).then(() => "held")]);
-    expect(other).toBe("held");
-    again.end();
   });
 
   it("holds a machine for the job that waits for it, and leaves the others to those after", () => {
