@@ -40,10 +40,13 @@ export function parseLoad(value: unknown): Load | string {
   return typeof copy === "string" ? copy : { standsFor, copy };
 }
 
-/** Git reads and writes over https there, signed in as `gh` is: it has no key for ssh, whatever a project's address says. */
+/**
+ * Git reads over https there, signed in with the token of the agent's environment: it has no key for ssh, whatever a
+ * project's address says.
+ */
 const GITCONFIG = `[credential "https://github.com"]
 	helper =
-	helper = !gh auth git-credential
+	helper = "!f() { echo username=x-access-token; echo \\"password=$GH_TOKEN\\"; }; f"
 [url "https://github.com/"]
 	insteadOf = git@github.com:
 	insteadOf = ssh://git@github.com/

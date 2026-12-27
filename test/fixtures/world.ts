@@ -228,6 +228,16 @@ class WorldHost implements Host {
     this.container = undefined;
   }
 
+  /** The versions it was prepared for, in order: it takes a minute. */
+  readonly prepared: string[] = [];
+
+  async prepare(version: string): Promise<void> {
+    if (this.container !== undefined) throw new Error("prepared beside a container");
+    await this.#world.time.sleep(60_000);
+    this.#world.fails("prepare");
+    this.prepared.push(version);
+  }
+
   async start(version: string): Promise<void> {
     if (this.container !== undefined) throw new Error("two containers");
     const mine = ++this.#starts;
@@ -270,6 +280,7 @@ class Router {
   jobs: Jobs = {};
   readonly holding = new Holding();
   stand = true;
+  version = "1.0.0";
   took: string | undefined;
   last: Answer | undefined;
   /** When the last beat that the starter heard was said. */
@@ -308,7 +319,7 @@ class Router {
       const took = this.took;
       const standsFor = { repositories: [{ project: "web", repo: REPO, watch: {}, heads: { ...this.heads } }] };
       const beat = {
-        ...{ schema: 1, version: "1.0.0", standsFor, stand: this.stand },
+        ...{ schema: 1, version: this.version, standsFor, stand: this.stand },
         ...(round === undefined ? {} : { holds: round }),
         ...(took === undefined ? {} : { took }),
       } as unknown as Beat;
@@ -490,6 +501,7 @@ export class World {
   }
 
   fails(what: string): void {
-    if (this.random() < (this.failing[what] ?? 0)) throw new Error(`${what} failed`);
+    const { [what]: likely = 0 } = this.failing;
+    if (likely > 0 && this.random() < likely) throw new Error(`${what} failed`);
   }
 }

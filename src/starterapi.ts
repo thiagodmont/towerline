@@ -37,7 +37,13 @@ async function bodyOf(request: Request, most: number): Promise<string | undefine
   return said + text.decode();
 }
 
-/** What answers the requests to a starter, of the router whose key has this hash (`hashOf`). */
+/** Whether a request comes from the router whose key has this hash (`hashOf`). */
+export async function isFor(request: Request, hash: string): Promise<boolean> {
+  const given = /^Bearer ([\w-]{1,200})$/.exec(request.headers.get("authorization") ?? "")?.[1];
+  return given !== undefined && same(await hashOf(given), hash);
+}
+
+/** What answers the requests to a starter, of the router whose key has this hash. */
 export function starterApi(
   starter: Pick<Starter, "hear" | "parcel" | "log">,
   hash: string,
@@ -47,8 +53,7 @@ export function starterApi(
   const text = (said: string | undefined) =>
     said === undefined ? new Response("gone\n", { status: GONE }) : new Response(said);
   return async (request) => {
-    const given = /^Bearer ([\w-]{1,200})$/.exec(request.headers.get("authorization") ?? "")?.[1];
-    if (given === undefined || !same(await hashOf(given), hash)) return nothing();
+    if (!(await isFor(request, hash))) return nothing();
     const path = new URL(request.url).pathname;
     if (request.method === "POST" && path === "/beat") {
       const said = await bodyOf(request, MOST_BEAT);

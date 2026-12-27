@@ -1,6 +1,6 @@
 # A standby for a router that is away
 
-Part of [the plan](../PLAN.md). Read it before you change `towerline router`, what an agent does with the jobs from before it started, or `cloudflare/`.
+Part of [the plan](../PLAN.md). Read it before you change `towerline router`, or what an agent does with the jobs from before it started. What Cloudflare runs is docs/plan/cloudflare.md.
 
 ## The standby (TOW-28)
 
@@ -96,6 +96,10 @@ own in it. The router is the one who asks, always:
   and the runs that come back are tried for ten minutes, until it opens.
 - **The answer is dealt with beside the beats**: a copy that takes a minute to come mustn't make the router seem away.
 - A starter that knows the key and has a parcel no more says so (410), and the router asks for it no longer.
+- **What a container starts from is made while the router is there** (`Host.prepare`): one that is needed can't wait for it. At
+  once for another version of Towerline, then once a day, as a host may lose it. One that fails is tried again after a minute,
+  then ever less often, once an hour at least. The answer to a beat says for which version it was made last and, when it
+  wasn't, why (`prepared`): without that no one would know before the computer is away.
 
 ### What it runs
 
@@ -180,45 +184,6 @@ the logs, each once however often it is given, and finishes the runs:
 - A push of the same branch that the router ran meanwhile is newer, though what comes back came later: it has the jobs.
 - A run counts as old (a day) from when it came back. On a standby none is: it waits as long as the computer is away.
 
-### The standby on Cloudflare
-
-Tried on 2026-12-26 with Towerline 0.31.0 as released, in a container that was deleted afterwards:
-
-- From nothing to an agent that serves: about 1 second. It starts from a snapshot of Cloudflare's own Debian with git and
-  Towerline in it (191 MB), made in about 30 seconds. There is no image of ours to build, publish or keep, and setting it up
-  needs no Docker.
-- Idle, the agent takes 39 MB and 0.05% of a processor. The size for it is `basic` (a quarter of a processor, 1 GB).
-- The queue came back whole in an empty container after the first was destroyed in the middle of a job.
-- By Cloudflare's price list, with the computer away 12 hours a day: about $3.40 a month for memory and disk, over the $5
-  plan, and up to about $1.20 more if its processor were busy a quarter of the time.
-
-What follows from it:
-
-- **The starter holds the container, and ends it**: SIGTERM, which the agent ends on within a second, once all is saved. The
-  host's own idle timeout is only for a starter that fails. `monitor()` is not used: while it waits, it holds the container
-  for up to 15 minutes.
-- **Nothing is in the starter's memory**: it is put away between two looks, 20 seconds apart.
-- **A snapshot can go** (30 days without use, and it is a beta): the starter makes it again when there is none, or when the
-  router has another version. That takes a larger container for half a minute, while the router is there.
-- A new version of the starter leaves a running container alone.
-
-Not known yet, and to be shown as it is built: that it is held for hours (3 minutes were), a private repository with a token,
-and the providers' command lines on that Debian. How often Cloudflare restarts a container isn't said in its docs.
-
-### Setting it up
-
-```sh
-towerline router add cloudflare   # asks for the keys, says what it costs and where they are kept, then sets it up
-towerline router status           # which of the two routes now, since when, what waits for this computer
-towerline router pause | resume   # it takes over no more; it does again
-towerline router remove cloudflare
-```
-
-- Through Cloudflare's own command line (`wrangler`, signed in by its user), as the other providers are used through theirs.
-- The starter's code is in Towerline's program, so its version is this one's. The container gets the router's version.
-- `remove` deletes all that `add` made, in the order that leaves nothing behind, and says what it couldn't delete.
-- A router's own version that isn't released (a developer's) gets the last released one there, and `status` says so.
-
 ### What protects the standby
 
 - **The keys** (GitHub's, the providers') are secrets of the user's own Cloudflare account, given to the container alone. `add`
@@ -247,7 +212,7 @@ Each is a card, in one or more pull requests. The first two are good for everyon
    waits until it is saved (done), the jobs that wait for the user's own machines (done), how the standby hears pushes and
    gives its copy (done), the rules of who holds the pushes (done), how the router takes in what it gave back (done), and
    what the router and the starter say to each other (done).
-4. The starter on Cloudflare, and `towerline router`.
+4. The starter on Cloudflare: what runs there (done), then `towerline router`, which sets it up.
 5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
 6. The guide, a setup from nothing as a new user would, and the security review.
 

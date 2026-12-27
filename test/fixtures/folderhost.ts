@@ -89,6 +89,9 @@ export class FolderHost implements Host {
     await container?.end();
   }
 
+  /** What it makes takes no time. */
+  async prepare(): Promise<void> {}
+
   async start(version: string): Promise<void> {
     this.container = await this.#o.make(version);
   }
