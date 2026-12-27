@@ -199,7 +199,7 @@ export function lineOf(aheadMs = 0, input: NodeJS.ReadableStream = process.stdin
 }
 
 /** A terminal's input, as far as `secretOf` uses it. */
-type Typed = Pick<NodeJS.ReadStream, "on" | "off" | "resume" | "pause"> & { setRawMode(raw: boolean): unknown };
+type Typed = NodeJS.ReadableStream & { setRawMode(raw: boolean): unknown };
 
 /** What is typed until Enter, shown nowhere: the terminal says each key as it is, so those that edit a line are read here. */
 export function secretOf(input: Typed = process.stdin): Promise<string | undefined> {
