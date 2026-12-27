@@ -2,8 +2,8 @@
 # Before a push: the set pre-push of .towerline/towerline.yml, the typecheck, the lint and the tests with coverage
 # (package.json's `check`), and on a Mac, the menu bar helper's build and check (menubar/build.sh --check: it draws the
 # CLI's samples as its tests say). Push first, check after: they are queued for the commit pushed (`--detach`) and the
-# push goes at once; each runs later, when it has a slot, in a checkout of that commit Towerline keeps, taking turns
-# with other projects' heavy jobs, and posts its status on the commit and its pull request (`--report`). A newer push
+# push goes at once; each runs later, on GitHub's machines (or here when they have no room, in a checkout of that commit
+# Towerline keeps), and posts its status on the commit and its pull request (`--report`). A newer push
 # of the branch replaces an older one's jobs still waiting (`--replace`). `towerline ls` shows what waits and runs,
 # `towerline logs JOB` what one printed.
 # `TOWERLINE_WAIT=1 git push`: the set runs here first, on HEAD, and the push goes only if it passed. Without
