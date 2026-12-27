@@ -948,10 +948,11 @@ export async function runList(
     for (const job of its) if (!planned.has(job.key)) planned.set(job.key, job);
     asked.push(its.map((job) => job.key));
   }
-  // What passed for this commit isn't run again, nor what only that needed.
-  const given = new Map(await reusedOf(options, dir, { ...sys, cwd: root }));
-  // A run that goes on with another has its jobs, and what those gave: the others that ended, each as it is come to.
   const before = options.finish === undefined ? undefined : await Before.of(dir, options.finish);
+  // What passed for this commit isn't run again, nor what only that needed. A run that goes on with another has its jobs,
+  // however they ended (each as it is come to), and what those gave: not those that a later run made pass.
+  const reused = await reusedOf(options, dir, { ...sys, cwd: root });
+  const given = new Map([...reused].filter(([key]) => before?.isOver(key) !== true));
   for (const [name, its] of Object.entries(before?.results ?? {})) given.set(name, its);
   const done = (key: string) => before !== undefined && Object.hasOwn(before.results, key);
   const run = new Set(stillRun(keys, [...planned.values()], given).flatMap(({ key }) => (done(key) ? [] : [key])));
@@ -1039,7 +1040,6 @@ export async function runList(
         args: options.args as string[],
         // A folder that has a working tree: git's own, which a bare repository's worktrees have, runs none of its jobs.
         root: background?.from?.repo ?? root,
-        replaces: options.replace !== undefined,
       }
     : undefined;
   const saysItself = async () => {
@@ -1052,6 +1052,7 @@ export async function runList(
       ...(dirty ? { dirty } : {}),
       planned: [...planned.keys()].flatMap(namesOf),
       ...(how === undefined ? {} : { how }),
+      ...(options.replace === undefined ? {} : { replaces: true }),
       ...(options.finish === undefined ? {} : { goesOn: true }),
     };
   };

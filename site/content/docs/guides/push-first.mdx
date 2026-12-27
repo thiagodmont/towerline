@@ -48,11 +48,11 @@ Since 0.32.0, a computer that restarts or crashes in the middle of a push's jobs
 
 - **What hadn't started yet runs**, with what the jobs before it gave.
 - **What runs on a cloud goes on there**, and its result counts.
-- **What ended isn't run again**, however it ended. A job that was running on that computer is `lost`, and isn't run again by itself either: it may have done half of its work. The jobs that need it are skipped. `towerline rerun --failed` runs them all.
+- **What ended isn't run again**, however it ended. A job that was running on that computer is `lost`, and isn't run again by itself either: it may have done half of its work. The jobs that need it are skipped. Once the others have ended, `towerline rerun --failed --commit <sha>` runs them all.
 
-This is for the background runs of a project's jobs: those a hook, a [watched branch](/docs/guides/watched-branches) or a push from another machine starts, and your own `towerline run --detach` of a set, a job or a workflow. A command of its own (`towerline run --detach -- pnpm test`) isn't started again.
+This is for the background runs of a project's jobs: those a hook, a [watched branch](/docs/guides/watched-branches) or a push from another machine starts, and your own `towerline run --detach` of a set, a job or a workflow. A command of its own (`towerline run --detach -- pnpm test`) isn't started again. It is for a computer or an agent that stops, too: when only the background run is killed, and its agent goes on, the agent stops its job on a cloud 30 seconds later, and nothing more of the push runs.
 
-`towerline ls` shows the jobs meanwhile, `towerline wait` waits for them, and `agent.log` says what is gone on with. A push isn't finished once a newer run has its jobs, or a day after it began. The agent comes back by itself when it is [a service](/docs/concepts#the-local-agent), and with the next `towerline run` otherwise.
+`towerline ls` shows the jobs meanwhile, `towerline wait --commit <sha>` waits for them, and `agent.log` says what is gone on with. A push isn't finished once a newer run has its jobs, a day after it began, or when it can't be started for 10 minutes (its folder is gone, say). The agent comes back by itself when it is [a service](/docs/concepts#the-local-agent), and with the next `towerline run` otherwise.
 
 ### `--report`
 

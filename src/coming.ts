@@ -44,6 +44,8 @@ export interface RunToCome {
   results?: Record<string, Given>;
   /** How it is started again, for a run in the background: once its process is gone, the agent finishes it (`Unfinished`). */
   how?: RunHow;
+  /** Whether its jobs replace those of older runs of its branch (`--replace`). */
+  replaces?: boolean;
   /** Whether it goes on with the run of that id, whose process is gone. */
   goesOn?: boolean;
   /** Whether it says its end itself: one whose connection only closes was cut short, as the computer shut down, say. */
@@ -54,10 +56,8 @@ export interface RunToCome {
 export interface RunHow {
   /** What `towerline run` was given, but for what says where it runs (`--detach`) and what it replaces. */
   args: string[];
-  /** A folder of its repository that stays: its main working tree, or git's own folder. */
+  /** A folder of its repository: its main working tree, or the one it was started in when there is none. */
   root: string;
-  /** Whether the jobs of a newer run replace its own (`--replace`): then a newer one of its branch does so whole. */
-  replaces: boolean;
 }
 
 /** What a job that needn't run again gave: its result, and its outputs for the jobs that need it. */
@@ -101,7 +101,7 @@ export function parseJobsToCome(jobs: unknown): JobToCome[] | string {
 /** What a run says as it connects, checked: or what is wrong with it. */
 export function parseRunToCome(body: unknown): RunToCome | string {
   if (!isObject(body)) return "a run is a JSON object";
-  const { project, commit, branch, repo, pr, id, dirty, planned, pushedBy, how, goesOn } = body;
+  const { project, commit, branch, repo, pr, id, dirty, planned, pushedBy, how, goesOn, replaces } = body;
   if (!isText(project)) return "`project` is a string";
   for (const [name, value] of Object.entries({ commit, branch, repo, id, pushedBy })) {
     if (value !== undefined && !isText(value)) return `\`${name}\` is a string, not a blank one`;
@@ -111,9 +111,9 @@ export function parseRunToCome(body: unknown): RunToCome | string {
   }
   if (dirty !== undefined && typeof dirty !== "boolean") return "`dirty` is true or false";
   if (planned !== undefined && !areTexts(planned)) return "`planned` is a list of jobs' names";
-  if (how !== undefined && !isHow(how))
-    return "`how` is `{args, root, replaces}`: a list of strings, a folder, and true or false";
+  if (how !== undefined && !isHow(how)) return "`how` is `{args, root}`: a list of strings, and a folder";
   if (goesOn !== undefined && typeof goesOn !== "boolean") return "`goesOn` is true or false";
+  if (replaces !== undefined && typeof replaces !== "boolean") return "`replaces` is true or false";
   const now = parseRunNow(body);
   if (typeof now === "string") return now;
   return {
@@ -127,7 +127,8 @@ export function parseRunToCome(body: unknown): RunToCome | string {
     ...(isText(pushedBy) ? { pushedBy } : {}),
     ...(dirty === true ? { dirty } : {}),
     ...(areTexts(planned) ? { planned } : {}),
-    ...(isHow(how) ? { how: { args: how.args, root: how.root, replaces: how.replaces } } : {}),
+    ...(isHow(how) ? { how: { args: how.args, root: how.root } } : {}),
+    ...(replaces === true ? { replaces } : {}),
     ...(goesOn === true ? { goesOn } : {}),
     ...now,
   };
@@ -156,8 +157,7 @@ const isHow = (value: unknown): value is RunHow =>
   isObject(value) &&
   Array.isArray(value.args) &&
   value.args.every((arg) => typeof arg === "string") &&
-  isText(value.root) &&
-  typeof value.replaces === "boolean";
+  isText(value.root);
 
 const areGiven = (value: unknown): value is Record<string, Given> =>
   isObject(value) &&
@@ -180,6 +180,7 @@ export interface RunBegan {
   pushedBy?: string;
   branch?: string;
   how?: RunHow;
+  replaces?: boolean;
 }
 
 /** Where the runs of commits are kept (`Store`): what they had left, once they are over or the agent started again. */
@@ -228,12 +229,13 @@ export class Coming {
     // Only a commit's: jobs that ran changes of the working tree say nothing of the commit.
     const kept = commit !== undefined && dirty !== true && planned !== undefined && left !== undefined;
     // Kept first: were it to fail after, no connection would let go of the run.
-    const { repo, pushedBy, branch, how } = run;
+    const { repo, pushedBy, branch, how, replaces } = run;
     const whose = {
       ...(repo === undefined ? {} : { repo }),
       ...(pushedBy === undefined ? {} : { pushedBy }),
       ...(branch === undefined ? {} : { branch }),
       ...(how === undefined ? {} : { how }),
+      ...(replaces === true ? { replaces } : {}),
     };
     if (kept) this.#kept?.runBegan({ id, project, commit, planned, left, allowed, results, jobs, ...whose });
     this.#runs.set(id, { run, held });
@@ -306,6 +308,7 @@ export class Coming {
         results: _r,
         how: _h,
         goesOn: _g,
+        replaces: _c,
         over: _o,
         ...shown
       } = run;

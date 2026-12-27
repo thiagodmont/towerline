@@ -155,12 +155,13 @@ const MIGRATIONS: readonly string[] = [
   `alter table jobs add column token text;
    alter table jobs add column gave text;`,
   // What finishes a run whose process is gone (docs/plan/commits.md › A run whose process is gone): its jobs, and which
-  // of them only waited; how it was started (JSON: `RunHow`, nothing for one that is never finished), its branch, and
-  // the jobs it was still to queue (JSON).
+  // of them only waited; how it was started (JSON: `RunHow`, nothing for one that is never finished), whether it
+  // replaces the older ones of its branch, that branch, and the jobs it was still to queue (JSON).
   `alter table jobs add column run text;
    alter table jobs add column cut integer not null default 0;
    create index jobs_by_run on jobs (run);
    alter table runs add column how text;
+   alter table runs add column replaces integer not null default 0;
    alter table runs add column branch text;
    alter table runs add column to_come text;`,
 ];
@@ -646,7 +647,7 @@ export class Store {
         `select newer.planned from runs newer, runs this
          where this.id = $id and newer.seq > this.seq and newer.project = this.project and newer.repo is this.repo
            and (newer.commit_sha = this.commit_sha
-                or (newer.branch = this.branch and json_extract(newer.how, '$.replaces') = 1))`,
+                or (newer.branch = this.branch and newer.replaces = 1))`,
       )
       .all({ id }) as { planned: string }[];
     return rows.flatMap((row) => JSON.parse(row.planned) as string[]);
@@ -664,8 +665,9 @@ export class Store {
     this.#db
       .query(
         `insert into runs (id, project, commit_sha, planned, unsettled, allowed, results, began_at, pushed_by, repo,
-                           branch, how, to_come)
-         values ($id, $project, $commit, $planned, $left, $allowed, $results, $now, $by, $repo, $branch, $how, $jobs)
+                           branch, how, replaces, to_come)
+         values ($id, $project, $commit, $planned, $left, $allowed, $results, $now, $by, $repo, $branch, $how, $replaces,
+                 $jobs)
          on conflict (id) do update set unsettled = excluded.unsettled, allowed = excluded.allowed,
                                         results = excluded.results, to_come = excluded.to_come, ended_at = null`,
       )
@@ -681,6 +683,7 @@ export class Store {
         repo: run.repo ?? null,
         branch: run.branch ?? null,
         how: run.how === undefined ? null : JSON.stringify(run.how),
+        replaces: run.replaces === true ? 1 : 0,
         jobs: JSON.stringify(run.jobs ?? []),
         now: this.#clock.now(),
       });

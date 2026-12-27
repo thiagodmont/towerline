@@ -464,6 +464,23 @@ describe("a job on a cloud whose agent goes away", () => {
     await q.close();
   });
 
+  it("has its whole moment again after its run came back and left once more", async () => {
+    const target = new LastingTarget();
+    const { q } = queue(target, undefined, undefined, 60);
+    const r = run();
+    const { id } = q.submit({ ...request, background: true }, r.listen);
+    await until(() => q.get(id)?.remote !== undefined);
+    q.leave(id);
+    await Bun.sleep(40);
+    q.take(id, tokenOf(r), () => {});
+    q.leave(id);
+    // Past the first one's end, not the second's.
+    await Bun.sleep(35);
+    expect(target.canceled).toEqual([]);
+    await until(() => q.get(id)?.state === "canceled");
+    await q.close();
+  });
+
   it("stays a terminal's that took it back in time", async () => {
     const { q, target, id, token } = await restarted({ background: false });
     q.take(id, token, () => {});

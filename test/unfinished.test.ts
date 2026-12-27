@@ -147,7 +147,8 @@ jobs:
     runs-on: ubuntu-latest
     steps: [{ run: "true" }]
 `,
-    ".towerline/towerline.yml": "defaults: { targets: [cloud] }\nsets:\n  all: [ci/a, ci/b, ci/c]\n",
+    ".towerline/towerline.yml":
+      "defaults: { targets: [cloud] }\nsets:\n  all: [ci/a, ci/b, ci/c]\n  some: [ci/b, ci/c]\n",
   };
 
   /** The processes of the background runs, as their log has them. */
@@ -173,7 +174,8 @@ jobs:
   const started = () => cloud.started.map((job) => job.name);
   /** The set in the background, its first job on the cloud and another waiting for room there. */
   async function begun(...flags: string[]) {
-    const { code, err } = await towerline("run", "--detach", "--report", "--set", "all", ...flags);
+    const set = flags.includes("--set") ? [] : ["--set", "all"];
+    const { code, err } = await towerline("run", "--detach", "--report", ...set, ...flags);
     expect([code, err]).toEqual([0, expect.stringContaining("queued ")]);
     const [first] = await until("a job there, and one that waits", () => {
       const all = (agent as Agent).queue.list();
@@ -346,6 +348,34 @@ jobs:
     }
   });
 
+  it("goes by how its own jobs ended, though a newer run made one of them pass and it reuses what passed", async () => {
+    const commit = committed(CI);
+    start();
+    const { first, pid } = await begun("--reuse", "--set", "some");
+    process.kill(pid, "SIGSTOP");
+    await agent?.stop();
+    await kill(pid, "SIGKILL");
+    const store = new Store(paths(home).state);
+    const { id: _, ...its } = first;
+    const again = store.add({ ...(its as JobRequest), run: "newer" });
+    store.start(again.id, "cloud");
+    store.end(again.id, "passed", 0);
+    store.runBegan({
+      ...{ id: "newer", project: first.project, commit, planned: ["ci/a"], left: [], allowed: [] },
+      ...(first.repo === undefined ? {} : { repo: first.repo }),
+      results: { "ci/a": { result: "success", outputs: { word: "yes" } } },
+    });
+    store.runEnded("newer");
+    store.close();
+    start();
+    cloud.end(first.id, failed);
+    const other = await nth(2);
+    expect(other.name).toBe("ci/c");
+    cloud.end(other.id, passed());
+    await until("its run to end", async () => (await goes(commit)).every((going) => !going));
+    expect(started()).toEqual(["ci/a", "ci/c"]);
+  });
+
   it("isn't finished once a newer push of its branch has its jobs: those that waited are canceled then", async () => {
     committed(CI);
     start();
@@ -449,7 +479,7 @@ jobs:
 
 describe("the runs to finish", () => {
   const COMMIT = "a".repeat(40);
-  const how = { args: ["--set", "all"], root: "/web", replaces: true };
+  const how = { args: ["--set", "all"], root: "/web" };
   const run = {
     id: "r",
     project: "web",
@@ -586,10 +616,12 @@ describe("the runs to finish", () => {
     const newer = { ...run, left: [], how: undefined };
     for (const [other, finished] of [
       [{ ...newer, commit: COMMIT }, false],
-      [{ ...newer, commit: "b".repeat(40), how }, false],
+      // In the background or in a terminal: what it replaces is gone all the same.
+      [{ ...newer, commit: "b".repeat(40), replaces: true, how }, false],
+      [{ ...newer, commit: "b".repeat(40), replaces: true }, false],
       // Another branch, one that replaces nothing, or none of its jobs.
-      [{ ...newer, commit: "b".repeat(40), how, branch: "other" }, true],
-      [{ ...newer, commit: "b".repeat(40), how: { ...how, replaces: false } }, true],
+      [{ ...newer, commit: "b".repeat(40), replaces: true, how, branch: "other" }, true],
+      [{ ...newer, commit: "b".repeat(40), how }, true],
       [{ ...newer, commit: COMMIT, planned: ["site/check"] }, true],
       [{ ...newer, commit: COMMIT, planned: ["ci/a (1)"] }, false],
     ] as const) {
@@ -639,7 +671,7 @@ describe("what the run that goes on knows of the one before", () => {
     },
     jobs: [],
     beganAt: 1,
-    how: { args: ["--set", "all"], root: "/web", replaces: false },
+    how: { args: ["--set", "all"], root: "/web" },
   };
   const before = {
     run,

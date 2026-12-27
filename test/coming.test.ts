@@ -35,7 +35,7 @@ describe("the jobs a run is still to queue", () => {
     expect(parseRunToCome({ project: "web", jobs: [] })).toEqual({ project: "web", jobs: [] });
     const said = { id: "r1", dirty: true, planned: ["a", "b"], left: ["b"], allowed: ["j1"] };
     expect(parseRunToCome({ project: "web", jobs: [], ...said })).toEqual({ project: "web", jobs: [], ...said });
-    const again = { how: { args: ["--set", "all"], root: "/web", replaces: false }, goesOn: true, over: true };
+    const again = { how: { args: ["--set", "all"], root: "/web" }, replaces: true, goesOn: true, over: true };
     expect(parseRunToCome({ project: "web", jobs: [], ...again })).toEqual({ project: "web", jobs: [], ...again });
   });
 
@@ -52,11 +52,9 @@ describe("the jobs a run is still to queue", () => {
       [{ ...ok, planned: "b" }, "`planned` is a list of jobs' names"],
       [{ ...ok, left: [1] }, "`left` is a list of jobs' names"],
       [{ ...ok, allowed: [""] }, "`allowed` is a list of jobs' ids"],
-      [
-        { ...ok, how: { args: "--set all", root: "/web", replaces: false } },
-        "`how` is `{args, root, replaces}`: a list of strings, a folder, and true or false",
-      ],
+      [{ ...ok, how: { args: "--set all", root: "/web" } }, "`how` is `{args, root}`: a list of strings, and a folder"],
       [{ ...ok, goesOn: 1 }, "`goesOn` is true or false"],
+      [{ ...ok, replaces: "running" }, "`replaces` is true or false"],
       [{ ...ok, jobs: undefined }, list],
       [{ ...ok, jobs: [{ ...job("b"), targets: [] }] }, list],
       [{ ...ok, jobs: [{ ...job("b"), after: "a" }] }, list],
@@ -98,7 +96,7 @@ describe("the jobs a run is still to queue", () => {
       if (++tries < 3) throw new Error("no space left on the disk");
     };
     const coming = new Coming({ runBegan: () => {}, runNow: () => {}, runEnded }, 1);
-    const how = { args: ["--set", "all"], root: "/web", replaces: false };
+    const how = { args: ["--set", "all"], root: "/web" };
     coming.add({ project: "web", commit: "abc", planned: ["a"], left: ["a"], jobs: [], how }).remove();
     expect(tries).toBe(0);
     await until(() => tries === 3);

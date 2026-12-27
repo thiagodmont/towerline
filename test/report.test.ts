@@ -295,7 +295,7 @@ describe("the reporter", () => {
     const { store, reporter } = reporting(fake);
     store.runBegan({
       ...{ id: "r", project: "web", commit: sha, planned: ["check"], left: ["check"], allowed: [], results: {} },
-      how: { args: ["--set", "all"], root: "/web", replaces: false },
+      how: { args: ["--set", "all"], root: "/web" },
     });
     const job = store.add({ ...request, run: "r" });
     store.left(job.id);

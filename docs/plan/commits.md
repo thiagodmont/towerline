@@ -79,8 +79,7 @@ ended, however it did, and nothing that may have run is run again by itself.
 
 **Only a background run of the project's jobs**: `towerline run --detach` of a set, a job or a workflow, so what a hook, a
 watched branch and a push from a runner start. Such a run is made of a commit, not of a folder somebody works in. It says how
-it was started (`how`: its arguments, the project's folder, whether it replaces older ones), and the agent keeps that
-beside what it planned (`runs.how`). A run that says no `how` is over as it always was: one in a terminal, a command given
+it was started (`how`: its arguments, the project's folder), and the agent keeps that beside what it planned (`runs.how`). A run that says no `how` is over as it always was: one in a terminal, a command given
 to `run`, a tree with changes, and the runs of an older Towerline.
 
 **When its process is gone.** Two things say that it is there: its connection, and a lock on a file of its own (the folder

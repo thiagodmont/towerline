@@ -299,6 +299,8 @@ export class Queue {
 
   /** The jobs that go on with no run there: from an agent before this one, until theirs comes; and those it left (`leave`). */
   readonly #followedOn = new Set<string>();
+  /** When each of those that a run left is stopped (`leave`). */
+  readonly #leaving = new Map<string, ReturnType<typeof setTimeout>>();
 
   /**
    * Lets go of the jobs followed on that a run in a terminal waited for, and that no run came to take back: as when that
@@ -518,6 +520,8 @@ export class Queue {
       return job;
     }
     this.#followedOn.delete(id);
+    clearTimeout(this.#leaving.get(id));
+    this.#leaving.delete(id);
     this.#listeners.set(id, listen);
     this.#tokens.set(id, token);
     if (keepLog) this.#keepLog.add(id);
@@ -638,9 +642,12 @@ export class Queue {
       this.#listeners.delete(id);
       this.#tokens.delete(id);
       this.#followedOn.add(id);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        this.#leaving.delete(id);
         if (!this.#closed && this.#followedOn.delete(id)) this.#leaveNow(id);
-      }, this.#leaveMs).unref?.();
+      }, this.#leaveMs);
+      timer.unref?.();
+      this.#leaving.set(id, timer);
       return;
     }
     this.#leaveNow(id);
@@ -1211,6 +1218,8 @@ export class Queue {
       this.#told.delete(job.id);
       this.#overtaken.delete(job.id);
       this.#followedOn.delete(job.id);
+      clearTimeout(this.#leaving.get(job.id));
+      this.#leaving.delete(job.id);
       if (job.remote !== undefined) this.#refusals.left(placeIn(target, job));
       target.kept?.(job);
       this.#listeners.get(job.id)?.({
