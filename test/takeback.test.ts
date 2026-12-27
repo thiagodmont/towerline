@@ -81,7 +81,7 @@ describe("what a standby gave back, on the router", () => {
     const listed = async (what: string) =>
       (await (await new AgentClient(p.socket).request("GET", `/v1/jobs${what}`)).json()) as LsExtra;
     const { ended, jobs: named } = (await listed("?back=1")).back as LsBack;
-    expect([ended, named.map(({ name }) => name).sort()]).toEqual([3, ["ci/build", "ci/mine", "ci/test"]]);
+    expect([ended, named.map(({ name }) => name).sort()]).toEqual([2, ["ci/build", "ci/test"]]);
     expect(await listed("")).not.toHaveProperty("back");
     // Each says how it ended by itself.
     await until("the rest to run", () => Object.values(place.last(commit)).join() === "success,success,success");

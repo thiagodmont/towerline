@@ -33,6 +33,8 @@ let agent: ReturnType<typeof Bun.serve>;
 let view: RouterView;
 let targets: string[];
 /** What the starter answers the agent, one after the other, once there is one: the last again and again. */
+/** Whether there was a standby, each time that the agent was told to look now. */
+let looks: boolean[];
 let standbys: (Omit<Partial<StandbyView>, "prepared"> & { prepared?: { why: string | null; sent?: string } })[];
 let env: Record<string, string>;
 /** What a person types, when one is there: the hidden lines, then the others. */
@@ -49,6 +51,7 @@ beforeEach(() => {
   view = { schema: 1, takes: true, standby: null, hears: [{ project: "web", repo: REPO }], missing: [] };
   targets = ["local", "instabox"];
   standbys = [{ prepared: { why: null } }];
+  looks = [];
   env = {
     PATH: join(dir, "bin"),
     CI_GITHUB_KEY: "gh-key",
@@ -63,6 +66,7 @@ beforeEach(() => {
       if (new URL(request.url).pathname !== "/v1/router")
         return Response.json({ schema: 1, pid: 1, version: VERSION, targets: targets.map((name) => ({ name })) });
       const at = existsSync(paths(dir).starter) ? JSON.parse(readFileSync(paths(dir).starter, "utf8")) : undefined;
+      if (request.method === "POST") looks.push(at !== undefined);
       const its = standbys.length > 1 && at !== undefined ? standbys.shift() : standbys[0];
       const quiet = { heard: 1, wrong: null, stands: null, owes: false, prepared: null };
       // As the Worker that is there does, unless the test says of which it is.
@@ -687,6 +691,8 @@ describe("towerline router remove cloudflare", () => {
       ...[false, false, false, false],
       [],
     ]);
+    // The agent looked once more then, so that nothing speaks of it still.
+    expect(looks.slice(-2)).toEqual([true, false]);
     expect((await remove()).err).toBe("towerline router: this machine has set up no standby on Cloudflare\n");
   });
 

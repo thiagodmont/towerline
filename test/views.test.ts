@@ -168,6 +168,10 @@ describe("ls", () => {
     const late = { ...passed, name: "late", endedAt: lsAt };
     const its = backOf({ ...back, jobs: [late, ...back.jobs] });
     expect(its?.jobs.slice(0, 3).map(({ name }) => name)).toEqual(["ci/e2e", "ci/deploy", "late"]);
+    // One that only waited there, as for this machine, is none of them: it runs here now.
+    const waited = { ...passed, state: "canceled" as const, cut: true as const, startedAt: null };
+    expect(backOf({ ...back, jobs: [waited, ...back.jobs] })).toEqual(came);
+    expect(backOf({ ...back, jobs: [waited] })).toBeUndefined();
     // One that goes on still is among what runs; with none that ended there is nothing to say.
     const going = back.jobs.map((job) => ({ ...job, state: "running" as const, endedAt: null }));
     expect(backOf({ ...back, jobs: going })).toBeUndefined();

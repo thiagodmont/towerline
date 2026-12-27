@@ -15,6 +15,24 @@ Tried on 2026-12-26 with Towerline 0.31.0 as released, in a container that was d
 - By Cloudflare's price list, with the computer away 12 hours a day: about $3.40 a month for memory and disk, over the $5
   plan, and up to about $1.20 more if its processor were busy a quarter of the time.
 
+The whole of it was tried there on 2026-12-27, from a Mac whose agent was stopped for three and a half hours, with a private
+repository, its fine-grained token, and Instabox:
+
+- `add` was done in 58 seconds, the snapshot included.
+- A push 22 seconds after the Mac was last there had its first status 2 minutes 9 seconds later: the two minutes of silence, and
+  the start. The snapshot had been deleted on purpose, and was made anew meanwhile. The next push had one after 9 seconds.
+- Four jobs of up to 50 minutes, each of which needs the one before, ran one after the other with no question from outside: the
+  starter's own looks held a container for 1 h 14 min, and the next for 2 h 14 min.
+- Between the two, the first was destroyed on purpose in the middle of a look, as a job ran. The next one answered 10 seconds
+  later, followed that job to its end, and began the next.
+- Back, the Mac had its pushes after 62 seconds, and ran one while the standby still followed its last job. Nine seconds after
+  that job's end the Mac had all of it, 10 jobs with their logs, and ran the one that had waited for it.
+- `remove` took 10 seconds, and the account was as before: its Workers, containers, snapshots and objects. Cloudflare's list has a
+  snapshot for a few seconds more.
+
+Not tried there: Boat's command line and Celesto. How often Cloudflare restarts a container by itself isn't said in its docs, and
+none was seen in that time.
+
 ### What runs there
 
 A Worker and one Durable Object, which has the container, a database and an alarm (`src/cloudflare/worker.ts`). The rules are
@@ -57,9 +75,6 @@ keeps.
   token may push, and for the statuses (`src/githubapi.ts`): `gh` isn't there.
 - A router that runs from its source (a developer's) has the version that was released last, as `package.json` says it, and its
   standby gets that one from npm: not the same code, then.
-
-Not known yet, and to be shown on Cloudflare: that a container is held for hours (3 minutes were), and a private repository with
-a token. How often Cloudflare restarts a container isn't said in its docs.
 
 ### Setting it up
 

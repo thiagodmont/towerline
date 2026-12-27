@@ -296,10 +296,14 @@ function recentJob(job: Job & { endedAt: number }): RecentJob {
 
 const hasEnded = (job: Job): job is Job & { endedAt: number } => job.endedAt !== null;
 
-/** The jobs that came back and ended, in the order that they are shown in: what didn't pass is what to look at. */
+/**
+ * The jobs that came back and ended, in the order that they are shown in: what didn't pass is what to look at. One that only
+ * waited there did nothing, as for this machine: its run goes on with it here, or a newer one has it.
+ */
 export const backInOrder = (jobs: readonly Job[]): (Job & { endedAt: number })[] =>
   jobs
     .filter(hasEnded)
+    .filter((job) => job.cut !== true)
     .toSorted((a, b) => Number(a.state === "passed") - Number(b.state === "passed") || b.endedAt - a.endedAt);
 
 /** What came back, as `ls` lists it, and the agent tells it: nothing when none of it ended. */
