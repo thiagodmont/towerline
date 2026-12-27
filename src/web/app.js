@@ -194,7 +194,9 @@ async function show(force = false) {
       say(body);
       return;
     }
-    if (body !== shown && put(body, !force)) shown = body;
+    // Put in part, as something is being typed: what is there is neither this answer nor the one before.
+    if (body !== shown) shown = put(body, !force) ? body : "";
+    if (body === shown) placed = asked;
     // A run's page has its log beside its details.
     main.classList.toggle("run", run !== null);
     const title = view.querySelector("h1");
@@ -242,6 +244,8 @@ function unanswered() {
 const scrolls = new Map();
 let linked = false;
 let from;
+/** The route whose page is in place, whichever way it came there. */
+let placed;
 history.scrollRestoration = "manual";
 
 /** A route's page is in place, asked for by a link, a filter or the browser's back and forward. */
@@ -615,7 +619,7 @@ async function pauseStandby(button) {
   button.setAttribute("aria-disabled", "false");
   // What was asked for meanwhile was dropped: a refresh, or the page that the reader went to. The one that is in place stays as
   // it is, with what is being typed there.
-  await show(location.hash !== from);
+  await show(location.hash !== placed);
 }
 
 view.addEventListener("click", (event) => {

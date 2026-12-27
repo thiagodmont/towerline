@@ -470,7 +470,12 @@ for (const hand of ["pointer", "keyboard"] as const) {
             return res;
           };
           window.release = () => {
-            window.fetch = real;
+            window.after = 0;
+            window.fetch = async (path, options) => {
+              const res = await real(path, options);
+              after++;
+              return res;
+            };
             held.resolve();
           };
         })()`);
@@ -478,10 +483,33 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.use("a[href='#/machines?label=mac']");
         await page.fill("input[name='labels']", "docker");
         await page.js("release()");
-        await until("the answer", async () => (await page.text(button)) === "Pause");
-        expect(await page.value("input[name='labels']")).toBe("docker");
+        // It asks for the page again then, and that is dealt with a moment after.
+        await until("the answer", async () => ((await page.js("after")) as number) > 0);
+        await Bun.sleep(200);
+        expect([await page.text(button), await page.value("input[name='labels']")]).toEqual(["Pause", "docker"]);
         await page.sees(deaf, ".standby");
         expect(starter.beats.at(-1)?.stand).toBe(true);
+        // Nor on a page that a refresh put there, as its tab wasn't seen when it was gone to.
+        await page.use("a[href='#/machines']");
+        await until(
+          "no form",
+          async () => (await page.js("document.querySelector(\"input[name='labels']\")")) === null,
+        );
+        const seen = (is: string) =>
+          page.js(`(() => {
+            Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "${is}" });
+            document.dispatchEvent(new Event("visibilitychange"));
+          })()`);
+        await seen("hidden");
+        await page.js("(() => { location.hash = '#/machines?label=mac'; })()");
+        await Bun.sleep(100);
+        await seen("visible");
+        await page.fill("input[name='labels']", "gpu");
+        await page.use(button);
+        await page.sees("Paused. Pushes wait for this machine", ".standby");
+        expect(await page.value("input[name='labels']")).toBe("gpu");
+        await page.use(button);
+        await until("it to take over again", async () => (await page.text(button)) === "Pause");
         // One that can't be says why, through a refresh.
         rmSync(file);
         await page.use(button);
