@@ -6,6 +6,9 @@ import { REPO, World } from "./fixtures/world.ts";
 
 const MINUTE = 60_000;
 
+/** What a starter says of what a container starts from, once that is there. */
+const PREPARED = { prepared: { version: "1.0.0" } };
+
 /** A world whose router has been there for a while, having seen one push. */
 async function world(seed?: number): Promise<World> {
   const its = new World(seed);
@@ -22,7 +25,7 @@ describe("whose a push is", () => {
     const commit = its.push();
     await its.time.pass(5 * MINUTE);
     expect([its.taken, its.host.started]).toEqual([[["router", commit]], 0]);
-    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 0 });
+    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 0, ...PREPARED });
   });
 
   it("is the standby's once the router is silent for two minutes, from the head that one dealt with", async () => {
@@ -65,7 +68,7 @@ describe("whose a push is", () => {
     expect(its.router.logs).toEqual({ [there]: `log of ${there}` });
     // All of it is over there: the container, and what was kept of it.
     expect([its.host.container, [...its.host.texts.keys()].sort()]).toEqual([undefined, ["router", "state"]]);
-    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 1 });
+    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 1, ...PREPARED });
   });
 
   it("stays the standby's when the router wakes for less than a minute", async () => {
@@ -134,7 +137,10 @@ describe("whose a push is", () => {
     // It is stopped as soon as it can be.
     its.failing.stop = 0;
     await its.time.pass(6 * MINUTE);
-    expect([its.host.container, its.router.last]).toEqual([undefined, { schema: 1, yours: true, round: 1 }]);
+    expect([its.host.container, its.router.last]).toEqual([
+      undefined,
+      { schema: 1, yours: true, round: 1, ...PREPARED },
+    ]);
   });
 
   it("is a standby's again after that, as those of a round that the router doesn't have", async () => {
@@ -181,6 +187,65 @@ describe("whose a push is", () => {
     its.router.wakes();
     await its.time.pass(MINUTE);
     expect(its.taken).toEqual([["router", commit]]);
+  });
+});
+
+describe("what a container starts from", () => {
+  it("is seen to while the router is there: at once for each version, and once a day", async () => {
+    const its = await world();
+    const { prepared } = its.host;
+    expect([prepared, its.host.started]).toEqual([["1.0.0"], 0]);
+    await its.time.pass(20 * 60 * MINUTE);
+    expect(prepared).toHaveLength(1);
+    await its.time.pass(5 * 60 * MINUTE);
+    expect(prepared).toHaveLength(2);
+    its.router.version = "1.1.0";
+    await its.time.pass(3 * MINUTE);
+    expect([prepared.slice(2), its.router.last?.prepared]).toEqual([["1.1.0"], { version: "1.1.0" }]);
+    // Never beside a container, however long that one stands.
+    its.router.sleeps();
+    await its.time.pass(3 * 24 * 60 * MINUTE);
+    expect([prepared.length, its.host.started]).toEqual([3, 1]);
+  });
+
+  it("isn't needed for a standby that starts, and is tried ever less often while it can't be, saying why", async () => {
+    const its = new World();
+    let tries = 0;
+    const { prepare } = its.host;
+    its.host.prepare = (version) => {
+      tries++;
+      return prepare.call(its.host, version);
+    };
+    its.failing.prepare = 1;
+    its.begin();
+    await its.time.pass(3 * MINUTE);
+    expect(its.router.last).toMatchObject({ yours: true, prepared: { version: "1.0.0", why: "prepare failed" } });
+    await its.time.pass(24 * 60 * MINUTE);
+    expect(tries).toBeGreaterThan(20);
+    expect(tries).toBeLessThan(35);
+    its.router.sleeps();
+    await its.time.pass(10 * MINUTE);
+    expect(its.host.started).toBe(1);
+    its.router.wakes();
+    its.failing.prepare = 0;
+    await its.time.pass(2 * 60 * MINUTE);
+    expect(its.router.last?.prepared).toEqual({ version: "1.0.0" });
+    // Of another version, how often the one before failed says nothing.
+    its.failing.prepare = 1;
+    its.router.version = "1.1.0";
+    await its.time.pass(10 * 60 * MINUTE);
+    tries = 0;
+    its.router.version = "1.2.0";
+    await its.time.pass(5 * MINUTE);
+    expect(tries).toBe(2);
+  });
+
+  it("isn't made for a router that wants no standby", async () => {
+    const its = new World();
+    its.router.stand = false;
+    its.begin();
+    await its.time.pass(60 * MINUTE);
+    expect([its.host.prepared, its.router.last]).toEqual([[], { schema: 1, yours: true, round: 0 }]);
   });
 });
 
@@ -423,7 +488,7 @@ describe("whatever happens", () => {
       const its = await world(seed);
       const { random, time, router, host } = its;
       Object.assign(its.failing, { start: 0.1, stop: 0.1, run: 0.05, answer: 0.05, beat: 0.1 });
-      Object.assign(its.failing, { "beat answered": 0.1, parcel: 0.2, away: 0.01 });
+      Object.assign(its.failing, { "beat answered": 0.1, parcel: 0.2, prepare: 0.3, away: 0.01 });
       for (let hour = 0; hour < 60; hour++) {
         const what = random();
         if (what < 0.25) router.sleeps();
@@ -452,7 +517,7 @@ describe("whatever happens", () => {
       expect([at, host.container, router.last]).toEqual([
         at,
         undefined,
-        { schema: 1, yours: true, round: expect.any(Number) },
+        { schema: 1, yours: true, round: expect.any(Number), ...PREPARED },
       ]);
       expect([at, [...host.texts.keys()].sort()]).toEqual([at, ["router", "state"]]);
       aways += its.aways;

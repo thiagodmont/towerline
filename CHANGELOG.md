@@ -24,6 +24,8 @@ Each release's notes are its section here; the release workflow publishes them.
   agent's `GH_TOKEN` or `GITHUB_TOKEN`, as jobs on GitHub's machines were started already.
 - **Two agents that start at the same moment** no longer both leave: one of them serves. The runs that had asked for one failed,
   saying that the agent didn't start in time.
+- **An agent you stop stays stopped.** One that was just looking at a new commit of a watched branch still queued it, and that
+  started an agent again. The next agent queues it now.
 - **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux (with glibc, so not Alpine), on
   arm64 and x64. Each package says which commit and workflow made it.
 

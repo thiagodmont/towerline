@@ -78,6 +78,27 @@ describe("a standby's folder", () => {
     expect(JSON.parse(readFileSync(p.standby, "utf8"))).toEqual(standsFor);
   });
 
+  it("has git sign in at GitHub with the agent's token, and nowhere else", () => {
+    const p = paths(join(root, "home"));
+    load(p, { standsFor });
+    const git = (action: string, host: string, more = "") => {
+      const { stdout, exitCode } = Bun.spawnSync(["git", "credential", action], {
+        cwd: root,
+        stdin: Buffer.from(`protocol=https\nhost=${host}\n${more}\n`),
+        env: {
+          ...{ PATH: process.env.PATH, HOME: root, GIT_CONFIG_GLOBAL: p.gitconfig, GIT_CONFIG_NOSYSTEM: "1" },
+          ...{ GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", GH_TOKEN: "t0ken" },
+        },
+      });
+      return exitCode === 0 ? stdout.toString().split("\n").filter(Boolean) : [];
+    };
+    expect(git("fill", "github.com")).toEqual(
+      expect.arrayContaining(["host=github.com", "username=x-access-token", "password=t0ken"]),
+    );
+    expect([git("fill", "example.com"), git("approve", "github.com", "username=x\npassword=y\n")]).toEqual([[], []]);
+    expect(readFileSync(p.gitconfig, "utf8")).not.toContain("t0ken");
+  });
+
   it("goes on from a copy: the same jobs, runs, heads and computers, with its own paths", () => {
     const { copy, id, box } = kept();
     const p = paths(join(root, "after"));

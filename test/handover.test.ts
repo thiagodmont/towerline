@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gitWith } from "../src/checkout.ts";
 import { AgentClient } from "../src/client.ts";
 import { Coming } from "../src/coming.ts";
 import type { Ended } from "../src/model.ts";
@@ -352,4 +353,46 @@ watch: { "*": all }
     const started = place.cloud.started.map(({ commit, name }) => `${commit} ${name}`);
     expect(started).toEqual([...new Set(started)]);
   }, 120_000);
+});
+
+describe("an agent that stops", () => {
+  it("leaves a push that it was looking at to the next one", async () => {
+    const seen = place.push();
+    let fetches = () => {};
+    let goOn = () => {};
+    const looking = new Promise<void>((resolve) => {
+      fetches = resolve;
+    });
+    const stopped = new Promise<void>((resolve) => {
+      goOn = resolve;
+    });
+    const ran: (readonly string[])[] = [];
+    const git = gitWith({ ...process.env, GIT_CONFIG_GLOBAL: place.gitconfig });
+    const its = place.router(
+      { main: seen },
+      {},
+      {
+        git: async (args, cwd) => {
+          const done = await git(args, cwd);
+          if (args[0] === "fetch") {
+            fetches();
+            await stopped;
+          }
+          return done;
+        },
+        start: async (command) => {
+          ran.push(command);
+          return { code: 0, out: "", err: "" };
+        },
+      },
+    );
+    const commit = place.push();
+    await looking;
+    const over = its.agent.stop();
+    goOn();
+    await over;
+    await Bun.sleep(300);
+    // Its run would have found no agent, and started one. The head isn't kept as dealt with.
+    expect([ran, readFileSync(its.p.watched, "utf8").includes(commit)]).toEqual([[], false]);
+  });
 });
