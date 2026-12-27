@@ -422,6 +422,23 @@ export class Telling {
   }
 
   /**
+   * As `say`, again and again until an agent has it, or `enough`: one that goes away before it does has the run's jobs, and
+   * nothing that says what is left of it. Whether one has it.
+   */
+  async known(now: RunNow, enough: AbortSignal): Promise<boolean> {
+    const over = new Promise<void>((resolve) => {
+      if (enough.aborted) resolve();
+      else enough.addEventListener("abort", () => resolve(), { once: true });
+    });
+    while (!enough.aborted && !this.#over) {
+      await Promise.race([this.say(now), over]);
+      if (this.heard) return true;
+      await Promise.race([Bun.sleep(this.#againMs), over]);
+    }
+    return this.heard;
+  }
+
+  /**
    * The run is over, with these left: jobs that should have run, and never will. An agent that just left is given a moment
    * to be there again: it leaves as the queue empties, which a run's last job may do. One that was `cut` short, by a signal,
    * doesn't say that it is over.

@@ -748,6 +748,12 @@ const RESULTS_MOST = 1024 * 1024;
 /** How long nothing of a run on a standby goes on before it ends for now: something of it may be about to. */
 const REST_MS = 1000;
 
+/**
+ * How long a standby has to take a run, before that gives up with nothing queued: its push is tried again. Less than who
+ * started it waits for its word (`DETACH_WAIT_MS`), which says why then.
+ */
+const KNOWN_MS = 20_000;
+
 /** The job that a name in the queue is of: its own, or the one whose matrix has that entry (`ci/test (1)`). */
 export const keyOf = (name: string): string => name.replace(/ \(.*$/s, "");
 
@@ -1252,11 +1258,21 @@ export async function runList(
     if (unlabelled.length > 0 && !(await hasChanges(at))) {
       for (const job of unlabelled) Object.assign(job, { inTurn: false, away: true });
     }
-    // The agent knows of the run before it queues its first job: between two of them it isn't over.
-    // It is given a moment for it, git's included, and no more.
-    const enough = AbortSignal.any([stopping.signal, AbortSignal.timeout(TELL_MS)]);
+    // The agent knows of the run before it queues its first job: between two of them it isn't over, and once that agent is
+    // gone the next one goes on with it. It is given a moment for it, git's included, and no more; but on a standby, which
+    // may be gone at any time, nothing is queued of one that it doesn't know: the rest of its push would never run.
+    const enough = AbortSignal.any([stopping.signal, AbortSignal.timeout(stands ? KNOWN_MS : TELL_MS)]);
     const waited = new Promise((resolve) => enough.addEventListener("abort", resolve, { once: true }));
-    if (signal === undefined) await Promise.race([tellToCome(), waited]);
+    if (signal === undefined && telling !== undefined) {
+      const isKnown =
+        how === undefined
+          ? await Promise.race([tellToCome(), waited])
+          : await telling.known({ jobs: toCome(), ...now() }, enough);
+      if (stands && isKnown === false && !stops()) {
+        say("the standby didn't take this run in time: nothing of it was queued");
+        return RUN_EXIT.failed;
+      }
+    }
     const live = new Set<Promise<void>>();
     for (;;) {
       for (const job of left) {

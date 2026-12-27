@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,12 +7,13 @@ import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import type { CodeHost, CommitStatus } from "../src/codehost.ts";
+import { Coming } from "../src/coming.ts";
 import { localAs } from "../src/jobs.ts";
 import type { Looked } from "../src/look.ts";
 import { LocalTarget, systemsOf } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { statusOf } from "../src/report.ts";
-import { MIN_FREE_BYTES } from "../src/run.ts";
+import { MIN_FREE_BYTES, RUN_EXIT } from "../src/run.ts";
 import { type Machine, machinesAway, parseStandsFor, readStandsFor, type StandsFor } from "../src/standby.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { estimates } from "../src/views.ts";
@@ -158,6 +159,8 @@ describe("a run on a standby", () => {
   let cloud: LastingTarget;
   let posted: CommitStatus[];
   const stops = new Set<(signal: StopSignal) => void>();
+  /** Where a run in the background says how its first job is: none is, without it. */
+  let detached = "";
   const error = console.error;
 
   beforeEach(() => {
@@ -172,6 +175,8 @@ describe("a run on a standby", () => {
     const log = paths(home).detachedLog;
     const runs = existsSync(log) ? [...readFileSync(log, "utf8").matchAll(/^\S+ \[(\d+)\]/gm)] : [];
     for (const pid of new Set(runs.map((m) => Number(m[1])))) {
+      // One in the background of the test itself.
+      if (pid === process.pid) continue;
       try {
         process.kill(pid, "SIGKILL");
       } catch {
@@ -215,9 +220,13 @@ describe("a run on a standby", () => {
   async function towerline(...args: string[]) {
     const sys: System = {
       ...realSystem(),
-      env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
+      env: {
+        ...process.env,
+        ...{ TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0", TOWERLINE_DETACHED: detached },
+      },
       cwd: repo,
       self: [process.execPath, main],
+      enter: () => {},
       freeBytes: () => MIN_FREE_BYTES * 10,
       onSignal: (stop) => {
         stops.add(stop);
@@ -342,6 +351,30 @@ jobs:
       `ci/two (${of(THERE.system)}-14)`,
       `ci/two (${of(THERE.system)}-latest)`,
     ]);
+  });
+
+  it("queues nothing of a run that the standby doesn't take, and says so", async () => {
+    committed(CI);
+    const { queue } = start();
+    const refuses = spyOn(Coming.prototype, "add").mockImplementation(() => {
+      throw new Error("no space left on the disk");
+    });
+    const { timeout } = AbortSignal;
+    const limit = spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout.call(AbortSignal, ms / 20));
+    const ready = join(home, "ready.json");
+    detached = ready;
+    try {
+      const sha = Bun.spawnSync(["git", "-C", repo, "rev-parse", "HEAD"], { env: withoutGitEnv(process.env) });
+      const { code } = await towerline("run", "--job", "ci/box", "--commit", sha.stdout.toString().trim());
+      expect(refuses.mock.calls.length).toBeGreaterThan(1);
+      const error = "the standby didn't take this run in time: nothing of it was queued";
+      expect([code, JSON.parse(readFileSync(ready, "utf8"))]).toMatchObject([RUN_EXIT.failed, { error }]);
+      expect(queue.list()).toEqual([]);
+    } finally {
+      detached = "";
+      limit.mockRestore();
+      refuses.mockRestore();
+    }
   });
 
   it("holds up no job for another that waits for the router, when someone runs a set there", async () => {

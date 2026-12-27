@@ -284,6 +284,53 @@ describe("a run telling the agent of them", () => {
     await odd.stop(true);
   });
 
+  it("waits until an agent knows it, for as long as it is given", async () => {
+    let status = 500;
+    let asked = 0;
+    const odd = Bun.serve({
+      unix: paths(home).socket,
+      // 0: it never answers.
+      fetch: () => {
+        asked++;
+        return status === 0 ? new Promise<Response>(() => {}) : Response.json({ error: "no" }, { status });
+      },
+    });
+    const its = () => new Telling(paths(home).socket, async () => ({ project: "web" }), { againMs: 1, endMs: 10 });
+    const telling = its();
+    const enough = new AbortController();
+    const known = telling.known({ jobs: [] }, enough.signal);
+    await until(() => asked > 3);
+    enough.abort();
+    expect(await known).toBe(false);
+    const before = asked;
+    expect(await its().known({ jobs: [] }, enough.signal)).toBe(false);
+    telling.close();
+    expect(asked - before).toBeLessThan(3);
+    // One that never answers is waited for no longer either.
+    status = 0;
+    const slow = its();
+    const begun = performance.now();
+    expect(await slow.known({ jobs: [] }, AbortSignal.timeout(50))).toBe(false);
+    expect(performance.now() - begun).toBeLessThan(3000);
+    slow.close();
+    // One that refuses it never has it: it isn't waited for.
+    status = 400;
+    expect(await its().known({ jobs: [] }, new AbortController().signal)).toBe(false);
+    const late = its();
+    const taken = late.known({ jobs: [job("b")] }, new AbortController().signal);
+    await odd.stop(true);
+    late.close();
+    expect(await taken).toBe(false);
+
+    const next = its();
+    const has = next.known({ jobs: [job("c")] }, new AbortController().signal);
+    await Bun.sleep(20);
+    agent = startAgent({ dir: home });
+    expect(await has).toBe(true);
+    await keeps([["c"]]);
+    next.close();
+  });
+
   it("is told when another process goes on with its run, and asks no more", async () => {
     let asked = 0;
     const other = Bun.serve({

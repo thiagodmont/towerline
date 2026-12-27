@@ -266,6 +266,34 @@ watch: { "*": all }
     }
   });
 
+  it("lose nothing of a push that the standby had just begun when it was ended", async () => {
+    await watching();
+    await sleeps();
+    const its = await standby();
+    // It can't take a run's word for now.
+    const { add } = Coming.prototype;
+    let tries = 0;
+    Coming.prototype.add = () => {
+      tries++;
+      throw new Error("no space left on the disk");
+    };
+    let commit = "";
+    try {
+      commit = place.push();
+      await until("it to be asked again and again", () => tries > 3);
+      // Were a job of it in the queue, the next one would take the push for run, and know nothing of the rest.
+      expect([its.jobs(), place.last(commit)]).toEqual([[], {}]);
+      await its.crash();
+    } finally {
+      Object.assign(Coming.prototype, { add });
+    }
+    const build = await place.started("ci/build");
+    place.cloud.end(build.id, passed({ word: "yes" }));
+    place.cloud.end((await place.started("ci/test")).id, passed());
+    await until("all of it", () => place.last(commit).test === "success");
+    expect(standbys).toHaveLength(2);
+  });
+
   it("know at once whose the pushes are, and which head was dealt with", async () => {
     const head = place.push();
     writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
