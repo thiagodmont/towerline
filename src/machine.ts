@@ -470,6 +470,11 @@ export class MachineTarget implements Target, RunnersWork {
     return goOn;
   }
 
+  /** A machine has other labels: its ask is answered now, as it hears them with that. */
+  labelled(name: string): void {
+    this.#asking.get(name)?.answer?.(undefined);
+  }
+
   /** A machine has another name: what it runs, or was offered, is its still. */
   renamed(from: string, to: string): void {
     const asking = this.#asking.get(from);

@@ -15,6 +15,7 @@ import { codeText, MOST_ADDRESSES } from "./code.ts";
 import { DEFAULT_PORT } from "./config.ts";
 import { answerFinds, answerRunners } from "./find.ts";
 import { gatewayOf, readHome, systemAsks, writeHome } from "./home.ts";
+import { labelsText } from "./labels.ts";
 import {
   askPushed,
   Link,
@@ -54,6 +55,7 @@ export interface NetworkConfig {
   listen?: string;
   router?: string;
   name?: string;
+  labels?: string[];
 }
 
 /** What hears of a change to the machines, for the jobs they have. `limited` says which go on all the same. */
@@ -61,6 +63,7 @@ interface MachinesHeard {
   removed(name: string): void;
   renamed(from: string, to: string): void;
   limited(name: string): Pick<Job, "project" | "name">[];
+  labelled(name: string): void;
 }
 
 /** Where each name this machine is joined by works, in words: one line where both are the same. */
@@ -258,12 +261,13 @@ export class Network {
   }
 
   /** Follows these settings from now. `again`: the router's file changed, though its address may not have. */
-  async follow({ listen, router, name }: NetworkConfig, again = false): Promise<void> {
+  async follow({ listen, router, name, labels }: NetworkConfig, again = false): Promise<void> {
     const before = this.#config;
     this.#config = {
       ...(listen === undefined ? {} : { listen }),
       ...(router === undefined ? {} : { router }),
       ...(name === undefined ? {} : { name }),
+      ...(labels === undefined ? {} : { labels }),
     };
     // Chosen (`config set listen`): not where it started, nor followed.
     const chosen = this.#began && !this.#following;
@@ -294,7 +298,7 @@ export class Network {
       about: () => this.#about(),
       say: this.#say,
       work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
-      kept: ({ name, addresses, mayPush }) => {
+      kept: ({ name, addresses, mayPush, labels }) => {
         try {
           const kept = readRouter(this.#p.router);
           if (kept?.key === router.key)
@@ -305,6 +309,7 @@ export class Network {
                 name,
                 ...(addresses === undefined ? {} : { addresses }),
                 ...(mayPush === undefined ? {} : { mayPush }),
+                ...(labels === undefined ? {} : { labels }),
               }),
             );
         } catch (error) {
@@ -667,12 +672,15 @@ export class Network {
   view(): MachinesView {
     const { router } = this.#config;
     const about = this.#about();
+    const kept = router === undefined ? undefined : readRouter(this.#p.router);
     const here = viewOf(
-      this.#config.router === undefined ? this.name : (readRouter(this.#p.router)?.name ?? this.name),
+      kept?.name ?? this.name,
       roleOf(about.slots, router),
       { here: true, connected: true, seenAt: null },
       about,
       router === undefined ? null : (this.#link?.link.state.mayPush ?? null),
+      null,
+      router === undefined ? (this.#config.labels ?? []) : (kept?.labels ?? null),
     );
     if (router === undefined) {
       // Those it knows are listed even while it listens nowhere.
@@ -836,6 +844,20 @@ export class Network {
     this.#work.renamed(before, to);
     this.#say(`${before} is called ${to} now`);
     return true;
+  }
+
+  /**
+   * Gives a machine these labels from now, in place of those it had: its name as it is, those, and whether it is this one,
+   * whose labels are a setting of its own, not changed here. Throws, saying why, when it can't.
+   */
+  label(name: string, labels: string[]): { name: string; before: string[]; own: boolean } {
+    this.#isRouter("says what it has", "label");
+    if (name.toLowerCase() === this.name.toLowerCase())
+      return { name: this.name, before: this.#config.labels ?? [], own: true };
+    const its = this.#known().label(name, labels);
+    this.#work.labelled(its.name);
+    this.#say(`${its.name} has ${labelsText(labels)} now`);
+    return { ...its, own: false };
   }
 
   /** Throws on a runner: what is asked is its router's to do. */

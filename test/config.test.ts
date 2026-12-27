@@ -83,6 +83,8 @@ describe("the configuration", () => {
       ['{"targets": ["github", "github"]}', "`targets` is a list of target names, each once"],
       ['{"targets": ["Git Hub"]}', "`targets` is a list of target names"],
       ['{"targets": [1]}', "`targets` is a list of target names"],
+      ['{"labels": "chrome"}', "`labels` is a list of labels"],
+      ['{"labels": ["a b"]}', "not `a b`"],
     ];
     for (const [text, why] of cases) {
       write(text);

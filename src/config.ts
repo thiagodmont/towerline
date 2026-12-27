@@ -1,5 +1,6 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { addressesOf, isAddress } from "./address.ts";
+import { labelList, labelsProblem } from "./labels.ts";
 import { ownFolder, type Paths } from "./paths.ts";
 import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE, MACHINE_NAME } from "./routing.ts";
 
@@ -30,6 +31,8 @@ export interface Config {
   upgrade?: typeof TO_ROUTER;
   /** This machine's name among the user's others; when the file doesn't say, one made from its host's (`machineName`). */
   name?: string;
+  /** What this machine has, for the jobs that need it (`src/labels.ts`); a runner's are its router's to say. */
+  labels?: string[];
 }
 
 /** What `upgrade` may be. */
@@ -67,7 +70,7 @@ function checked(value: unknown, p: Paths): Config {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`\`${p.config}\` is a JSON object, such as {"slots": 2}`);
   }
-  const { slots, targets, keys, listen, router, name, upgrade, ...rest } = value as Record<string, unknown>;
+  const { slots, targets, keys, listen, router, name, labels, upgrade, ...rest } = value as Record<string, unknown>;
   const unknown = Object.keys(rest)[0];
   if (unknown !== undefined) throw new Error(`\`${p.config}\` has a setting Towerline doesn't know: \`${unknown}\``);
   if (
@@ -87,6 +90,8 @@ function checked(value: unknown, p: Paths): Config {
   if (name !== undefined && (typeof name !== "string" || !MACHINE_NAME.test(name))) {
     throw new Error(`\`${p.config}\`: \`name\` is 1 to 32 letters, digits and \`-\``);
   }
+  const unlabelled = labels === undefined ? undefined : labelsProblem(labels);
+  if (unlabelled !== undefined) throw new Error(`\`${p.config}\`: ${unlabelled}`);
   if (upgrade !== undefined && upgrade !== TO_ROUTER) {
     throw new Error(
       `\`${p.config}\`: \`upgrade\` is \`${TO_ROUTER}\` (to its router's version, by itself), or not there`,
@@ -94,6 +99,7 @@ function checked(value: unknown, p: Paths): Config {
   }
   const named = {
     ...(name === undefined ? {} : { name }),
+    ...(labels === undefined ? {} : { labels: labelList(labels as string[]) }),
     ...(listen === undefined ? {} : { listen: listen as string }),
     ...(router === undefined ? {} : { router: router as string }),
     ...(upgrade === undefined ? {} : { upgrade: TO_ROUTER as typeof TO_ROUTER }),
@@ -159,6 +165,8 @@ export interface ConfigChange {
   upgrade?: string | null;
   /** This machine's name (`machines rename`, which says first when another has it). */
   name?: string;
+  /** This machine's labels, all of them (`machines label`). */
+  labels?: string[] | null;
 }
 
 /** Refuses a name that is no cloud target of Towerline's, so none this machine can turn on or off. */

@@ -48,6 +48,10 @@ description: The machine's own Towerline settings in config.json, slots, cloud t
       type: "string",
       description: "This machine's name among your others, and on the commits' statuses: 1 to 32 letters, digits and -. towerline machines rename writes it. Not used on a machine with a router, which names it. By default, a short one from the computer's own name. Since 0.22.0.",
     },
+    labels: {
+      type: "string[]",
+      description: "What this machine has that not every one of yours does (chrome), for the jobs that need it, 16 at most. towerline machines label writes it. Not used on a machine with a router, which says its labels. None by default. Since 0.32.0.",
+    },
     upgrade: {
       type: "string",
       description: "router: this machine goes to its router's version by itself, when that is a newer release. Not there by default: you upgrade it. Since 0.30.0.",
@@ -96,12 +100,13 @@ The agent doesn't start on a configuration it can't follow. It says why, and `to
 
 - it can't be read, or isn't JSON;
 - it isn't a JSON object;
-- it has a key other than `slots`, `targets`, `keys`, `listen`, `router`, `name` and `upgrade` (a typo);
+- it has a key other than `slots`, `targets`, `keys`, `listen`, `router`, `name`, `labels` and `upgrade` (a typo);
 - `slots` isn't a whole number, 0 or more;
 - `targets` isn't a list of names (lowercase letters, digits and `-`), each once;
 - `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name;
 - `listen` isn't a host and a port, or several with commas, each once, `router` isn't an `https://` address with a port, both are set, or `router` is set with 0 slots;
 - `name` isn't 1 to 32 letters, digits and `-`;
+- `labels` isn't a list of [labels](/docs/reference/cli#machines);
 - `upgrade` isn't `router`.
 
 ## What's in Towerline's folder
@@ -156,7 +161,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `boat/` | The homes `boat` runs in when the agent has its key, one per agent process, apart from your own sign-in. |
 | `celesto/` | The computers asked of Celesto that aren't gone yet, a file each: what the agent deletes them by. Don't remove it before `celesto computer list` shows that they are gone. Since 0.31.0. |
 | `certificate.pem` | On a router (`listen`): its certificate and private key. Your runners trust this one only: without it they all join again. `towerline machines remove --all` makes a new one. |
-| `machines.json` | On a router: the machines that may connect, each key only as a hash, and the projects each may run when it has a limit. |
+| `machines.json` | On a router: the machines that may connect, each key only as a hash, the projects each may run when it has a limit, and its labels. |
 | `router.json` | On a runner (`router`): its router's addresses and certificate, and this machine's key there. |
 | `menubar.json` | The menu bar helper that runs: its pid and version (`towerline menu`). |
 | `menubar.log` | What the menu bar helper says. |

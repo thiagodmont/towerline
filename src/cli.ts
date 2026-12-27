@@ -122,6 +122,8 @@ Usage:
   towerline machines limit <name> <project>... | --off  the projects a machine may run, from now: it is sent
                                                         no other's code (a project by its name, owner/repo,
                                                         its address, or . for this folder's); --off: any
+  towerline machines label <name> <label>... | --off    what a machine has (\`chrome\`), this one too: all its
+                                                        labels, in place of those it had; --off: none
   towerline machines rename <name> <new name>           call one otherwise, this one too, even while it runs jobs
   towerline machines remove <name> | --all              that machine may connect no more; or none may, and this
                                                         one gets a new certificate

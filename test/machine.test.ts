@@ -1441,6 +1441,52 @@ jobs:
     expect(mac.queue.get(first.id)?.remote).toMatchObject({ id: "phone" });
   });
 
+  it("have the labels their router's user gave them, each told its own at once, and none they say themselves", async () => {
+    const mac = await router();
+    const phone = await runner();
+    await connected(mac);
+    const said = async (args: string[], on = "mac") => {
+      const out = { out: "", err: "" };
+      const env = { ...process.env, TOWERLINE_HOME: home(on), TOWERLINE_JOB: "", TOWERLINE_TARGETS: "" };
+      const sys = { ...realSystem(), env, self: [process.execPath, MAIN], terminal: () => false };
+      const code = await cli(["machines", ...args], { out: (t) => (out.out += t), err: (t) => (out.err += t) }, sys);
+      return { code, ...out };
+    };
+    const has = async (agent: Agent, name: string) => (await its(agent, name)).labels;
+    expect((await said([])).out).not.toContain("LABELS");
+    expect([await has(mac, "mac"), await has(mac, "phone")]).toEqual([[], []]);
+    expect(await said(["label", "PHONE", "gpu", "chrome", "gpu"])).toEqual({
+      code: 0,
+      out: "",
+      err: "✓ phone has chrome, gpu now (before: no label)\n",
+    });
+    // It hears them with the ask it holds, and knows them while its router is away: of the router's, nothing.
+    await until("the runner to hear its labels", async () => (await has(phone, "phone"))?.length === 2);
+    expect(await has(phone, "mac")).toBeNull();
+    expect(JSON.parse(readFileSync(paths(home("phone")).router, "utf8")).labels).toEqual(["chrome", "gpu"]);
+    // This one's are a setting of its own.
+    expect((await said(["label", "mac", "cloudflare"])).err).toBe("✓ mac has cloudflare now (before: no label)\n");
+    expect(JSON.parse(readFileSync(paths(home("mac")).config, "utf8")).labels).toEqual(["cloudflare"]);
+    expect((await said([])).out).toMatch(
+      /^NAME +STATUS +SLOTS +LABELS +NOW\nmac \(here\) +router +\S.* +cloudflare +idle\nphone +connected .* chrome, gpu +idle\n$/,
+    );
+    expect((await said(["label", "mac", "cloudflare"])).err).toBe("✓ mac has cloudflare now (as before)\n");
+    expect((await said(["label", "mac", "--off"])).err).toBe("✓ mac has no label now (before: cloudflare)\n");
+    expect(JSON.parse(readFileSync(paths(home("mac")).config, "utf8")).labels).toBeUndefined();
+    expect((await said(["label", "phone", "--off"])).code).toBe(0);
+    await until("the runner to hear it has none", async () => (await has(phone, "phone"))?.length === 0);
+    for (const [args, why, on] of [
+      [["phone", "macos"], "`macos` isn't a label", "mac"],
+      [["nobody", "chrome"], "no machine is called `nobody`", "mac"],
+      [["phone", "chrome"], "which says what it has: run `towerline machines label` there", "phone"],
+    ] as const) {
+      expect(await said(["label", ...args], on)).toMatchObject({ code: 1, err: expect.stringContaining(why) });
+    }
+    await expect(post("mac", "/v1/machines/phone/label", {})).rejects.toThrow("`labels` is a list of labels");
+    const get = await new AgentClient(paths(home("mac")).socket).request("GET", "/v1/machines/phone/label");
+    expect(get.status).toBe(405);
+  });
+
   it("keep a project from a machine that may not run it, its name too, and what it had goes on", async () => {
     const go = join(root, "go");
     const of = repository(`echo started; until [ -e '${go}' ]; do sleep 0.02; done; echo the end`);
