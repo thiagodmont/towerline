@@ -402,6 +402,9 @@ describe("the Boat target", () => {
     asked.length = 0;
     now += 60_000;
     expect(await target.status(job)).toEqual({ state: "failed", exitCode: null });
+    // Once its queue noted how it ended.
+    expect(asked).toEqual([]);
+    await target.clear(job);
     expect(asked).toEqual(["remove bx_1"]);
     expect(await target.logs(job)).toBe(
       "towerline: it ran still 155 minutes after it began, past its limit: its box is deleted\n",

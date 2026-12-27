@@ -32,7 +32,7 @@ import {
   JOB_SCRIPT,
   STATUS_SCRIPT,
 } from "../src/instabox.ts";
-import { type Job, type JobRequest, StartCanceled, StartRefused } from "../src/model.ts";
+import { type Job, type JobRequest, StartCanceled, StartRefused, type Status } from "../src/model.ts";
 import { madeFor } from "../src/run.ts";
 import { realSystem } from "../src/system.ts";
 import { until } from "./until.ts";
@@ -63,6 +63,13 @@ const job = (more: Partial<Job> = {}): Job => ({
 });
 
 const line = (said: Record<string, unknown>) => `towerline-result: ${JSON.stringify({ v: 1, ...said })}\n`;
+
+/** Asks how a job is doing and, once it ended, has its box taken away, as the queue does once it noted its end. */
+async function statusOf(target: InstaboxTarget, job: Job): Promise<Status> {
+  const how = await target.status(job);
+  if (how.state !== "running") await target.clear(job);
+  return how;
+}
 
 describe("the instabox CLI", () => {
   /** A CLI that answers by its command's first words, and keeps what it was asked. */
@@ -735,11 +742,11 @@ describe("the Instabox target", () => {
     const { instabox, boxes, asked } = target();
     const started = job({ remote: { id: "m_1" } });
     await instabox.start(started);
-    expect(await instabox.status(started)).toEqual({ state: "running" });
+    expect(await statusOf(instabox, started)).toEqual({ state: "running" });
     const box = boxes.get("m_1") as { state: string; log?: string };
     box.state = "done";
     box.log = `setup\n${line({ exitCode: 0, result: "success", outputs: { a: "1" } })}`;
-    expect(await instabox.status(started)).toEqual({
+    expect(await statusOf(instabox, started)).toEqual({
       state: "passed",
       exitCode: 0,
       result: { result: "success", outputs: { a: "1" } },
@@ -757,7 +764,7 @@ describe("the Instabox target", () => {
       const box = boxes.get("m_1") as { state: string; log?: string };
       box.state = "done";
       if (log !== undefined) box.log = log;
-      return instabox.status(started);
+      return statusOf(instabox, started);
     };
     expect(await ends(line({ exitCode: 1, result: "failure", outputs: {} }))).toMatchObject({
       state: "failed",
@@ -778,16 +785,16 @@ describe("the Instabox target", () => {
     const box = boxes.get("m_1") as { state: string; log?: string };
     box.state = "gone";
     box.log = "half a log";
-    expect(await instabox.status(started)).toEqual({ state: "lost", exitCode: null });
+    expect(await statusOf(instabox, started)).toEqual({ state: "lost", exitCode: null });
     expect(await instabox.logs(started)).toBe("half a log");
-    expect(await instabox.status(started)).toEqual({ state: "lost", exitCode: null });
+    expect(await statusOf(instabox, started)).toEqual({ state: "lost", exitCode: null });
     // A box that can't be asked now.
     await instabox.start(started);
     fail.run = new Error("host unavailable");
-    await expect(instabox.status(job({ remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
+    await expect(statusOf(instabox, job({ remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
     delete fail.run;
     (boxes.get("m_2") as { state: string }).state = "something else";
-    await expect(instabox.status(job({ remote: { id: "m_2" } }))).rejects.toThrow("its box didn't say how it is");
+    await expect(statusOf(instabox, job({ remote: { id: "m_2" } }))).rejects.toThrow("its box didn't say how it is");
   });
 
   it("keeps an ended job's log while its box can't be deleted, and never deletes a box of another job", async () => {
@@ -798,9 +805,9 @@ describe("the Instabox target", () => {
     box.state = "done";
     box.log = line({ exitCode: 0, result: "success", outputs: {} });
     fail.remove = new Error("try later");
-    await expect(instabox.status(started)).rejects.toThrow("try later");
+    await expect(statusOf(instabox, started)).rejects.toThrow("try later");
     delete fail.remove;
-    expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+    expect(await statusOf(instabox, started)).toMatchObject({ state: "passed" });
     // The log was read once.
     expect(asked.filter((a) => a.startsWith("pull"))).toHaveLength(1);
     // A box tagged with another job (or none) is left as it is.
@@ -808,7 +815,7 @@ describe("the Instabox target", () => {
     const other = boxes.get("m_2") as { state: string; job?: string };
     other.state = "done";
     other.job = "someone-else";
-    await expect(instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow(
+    await expect(statusOf(instabox, job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow(
       "box m_2 isn't job j2's: left as it is",
     );
     expect(boxes.has("m_2")).toBe(true);
@@ -852,7 +859,7 @@ describe("the Instabox target", () => {
       });
       expect(spec.files).toBe(`${BOX_DIR}/files.pack`);
       expect(instabox.files(started)).toBeUndefined();
-      expect(await instabox.status(started)).toMatchObject({ state: "failed", exitCode: 1 });
+      expect(await statusOf(instabox, started)).toMatchObject({ state: "failed", exitCode: 1 });
       expect(asked).toEqual([
         "run m_1 status",
         `pull m_1 ${BOX_DIR}/log`,
@@ -872,12 +879,12 @@ describe("the Instabox target", () => {
       const kept: string[] = [];
       const { instabox, api, boxes, asked, started } = await ended(() => come.promise);
       api.keep = async (box) => void kept.push(box);
-      expect(await instabox.status(started)).toEqual({ state: "running" });
-      expect(await instabox.status(started)).toEqual({ state: "running" });
+      expect(await statusOf(instabox, started)).toEqual({ state: "running" });
+      expect(await statusOf(instabox, started)).toEqual({ state: "running" });
       expect(boxes.size).toBe(1);
       expect(kept).toEqual(["m_1"]);
       come.resolve(true);
-      expect(await instabox.status(started)).toMatchObject({ state: "failed" });
+      expect(await statusOf(instabox, started)).toMatchObject({ state: "failed" });
       expect(boxes.size).toBe(0);
       expect(packs(asked)).toHaveLength(1);
     });
@@ -886,22 +893,22 @@ describe("the Instabox target", () => {
       const { instabox, boxes, started } = await ended(async () => {
         throw new Error("`instabox pull` failed: cut");
       }, "success");
-      expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+      expect(await statusOf(instabox, started)).toMatchObject({ state: "passed" });
       expect(instabox.files(started)).toEqual({ why: "`instabox pull` failed: cut" });
       expect(boxes.size).toBe(0);
       // Nor when they take too long.
       const slow = await ended(() => new Promise(() => {}), "success", { copyMs: 20, copyWaitMs: 1 });
-      while ((await slow.instabox.status(slow.started)).state === "running") await Bun.sleep(1);
+      while ((await statusOf(slow.instabox, slow.started)).state === "running") await Bun.sleep(1);
       expect(slow.instabox.files(slow.started)).toEqual({ why: expect.stringContaining("to come from its box") });
       expect(slow.boxes.size).toBe(0);
     });
 
     it("aren't asked for when it was canceled, nor without a folder for them", async () => {
       const canceled = await ended(async () => true, "cancelled");
-      expect(await canceled.instabox.status(canceled.started)).toMatchObject({ state: "canceled" });
+      expect(await statusOf(canceled.instabox, canceled.started)).toMatchObject({ state: "canceled" });
       const nowhere = await ended(async () => true, "failure", {}, {});
       expect(nowhere.spec.files).toBeUndefined();
-      expect(await nowhere.instabox.status(nowhere.started)).toMatchObject({ state: "failed" });
+      expect(await statusOf(nowhere.instabox, nowhere.started)).toMatchObject({ state: "failed" });
       for (const { instabox, asked, started } of [canceled, nowhere]) {
         expect(packs(asked)).toEqual([]);
         expect(instabox.files(started)).toBeUndefined();
@@ -914,7 +921,7 @@ describe("the Instabox target", () => {
       await instabox.cancel(started);
       // Its script had ended: a cancel changes nothing of what it says.
       box.state = "done files";
-      expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+      expect(await statusOf(instabox, started)).toMatchObject({ state: "passed" });
       expect([packs(asked), instabox.files(started), boxes.size]).toEqual([[], undefined, 0]);
     });
 
@@ -928,8 +935,8 @@ describe("the Instabox target", () => {
         if (++asks === 1) await slow.promise;
         return said;
       };
-      const first = instabox.status(started);
-      expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+      const first = statusOf(instabox, started);
+      expect(await statusOf(instabox, started)).toMatchObject({ state: "passed" });
       instabox.kept(started);
       slow.resolve();
       await first;
@@ -946,12 +953,12 @@ describe("the Instabox target", () => {
         return new Promise<boolean>(() => {});
       };
       const canceled = await ended(pull);
-      expect(await canceled.instabox.status(canceled.started)).toEqual({ state: "running" });
+      expect(await statusOf(canceled.instabox, canceled.started)).toEqual({ state: "running" });
       await canceled.instabox.cancel(canceled.started);
-      expect(await canceled.instabox.status(canceled.started)).toMatchObject({ state: "failed" });
+      expect(await statusOf(canceled.instabox, canceled.started)).toMatchObject({ state: "failed" });
       expect(canceled.instabox.files(canceled.started)).toEqual({ why: "it was canceled" });
       const left = await ended(pull);
-      expect(await left.instabox.status(left.started)).toEqual({ state: "running" });
+      expect(await statusOf(left.instabox, left.started)).toEqual({ state: "running" });
       await left.instabox.abandon(left.started);
       expect(left.boxes.size).toBe(0);
       expect(signals.map((s) => s.aborted)).toEqual([true, true]);
@@ -986,7 +993,7 @@ describe("the Instabox target", () => {
     /** Asks after a job until it ended. */
     const end = async (instabox: InstaboxTarget, started: Job) => {
       for (;;) {
-        const status = await instabox.status(started);
+        const status = await statusOf(instabox, started);
         if (status.state !== "running") return status;
         await Bun.sleep(1);
       }
@@ -996,7 +1003,7 @@ describe("the Instabox target", () => {
       const { instabox, box, started, left } = await running();
       box.state = "done";
       box.log = `the start\n${"x".repeat(1_500)}\nthe end\n${passed}`;
-      expect(await instabox.status(started)).toMatchObject({ state: "passed", exitCode: 0 });
+      expect(await statusOf(instabox, started)).toMatchObject({ state: "passed", exitCode: 0 });
       const log = (await instabox.logs(started)) as string;
       expect(log).toStartWith("towerline: the start of the log is cut: its last 0 MB are kept\nxxx");
       expect(log).toEndWith(`x\nthe end\n${passed}`);
@@ -1033,7 +1040,7 @@ describe("the Instabox target", () => {
         return true;
       });
       folder.box.state = "done";
-      expect(await folder.instabox.status(folder.started)).toEqual({ state: "failed", exitCode: null });
+      expect(await statusOf(folder.instabox, folder.started)).toEqual({ state: "failed", exitCode: null });
       expect(await folder.instabox.logs(folder.started)).toContain("it isn't a file");
     });
 
@@ -1047,12 +1054,12 @@ describe("the Instabox target", () => {
       const kept: string[] = [];
       api.keep = async (id) => void kept.push(id);
       box.state = "done";
-      const both = [instabox.status(started), instabox.status(started)];
+      const both = [statusOf(instabox, started), statusOf(instabox, started)];
       expect(await Promise.all(both)).toEqual([{ state: "running" }, { state: "running" }]);
-      expect(await instabox.status(started)).toEqual({ state: "running" });
+      expect(await statusOf(instabox, started)).toEqual({ state: "running" });
       expect(kept.length).toBeGreaterThan(0);
       come.resolve();
-      expect(await Promise.all([instabox.status(started), instabox.status(started)])).toContainEqual({
+      expect(await Promise.all([statusOf(instabox, started), statusOf(instabox, started)])).toContainEqual({
         state: "passed",
         exitCode: 0,
         result: { result: "success", outputs: {} },
@@ -1061,7 +1068,7 @@ describe("the Instabox target", () => {
       // One no one follows any more is let go of.
       const left = await running(() => new Promise(() => {}));
       left.box.state = "done";
-      expect(await left.instabox.status(left.started)).toEqual({ state: "running" });
+      expect(await statusOf(left.instabox, left.started)).toEqual({ state: "running" });
       await left.instabox.abandon(left.started);
       expect([left.boxes.size, left.left()]).toEqual([0, []]);
     });
@@ -1071,10 +1078,10 @@ describe("the Instabox target", () => {
       box.state = "done";
       box.log = passed;
       fail.pull = new Error("`instabox pull` failed: cut");
-      await expect(instabox.status(started)).rejects.toThrow("failed: cut");
+      await expect(statusOf(instabox, started)).rejects.toThrow("failed: cut");
       expect(boxes.size).toBe(1);
       delete fail.pull;
-      expect(await instabox.status(started)).toMatchObject({ state: "passed" });
+      expect(await statusOf(instabox, started)).toMatchObject({ state: "passed" });
       const never = await running();
       never.box.state = "done";
       never.fail.pull = new Error("`instabox pull` failed: cut");
@@ -1082,11 +1089,11 @@ describe("the Instabox target", () => {
       never.later(155 * 60_000);
       for (const minutes of [0, 4]) {
         never.later(minutes * 60_000);
-        await expect(never.instabox.status(never.started)).rejects.toThrow("`instabox pull` failed: cut");
+        await expect(statusOf(never.instabox, never.started)).rejects.toThrow("`instabox pull` failed: cut");
       }
       expect(never.boxes.size).toBe(1);
       never.later(60_000);
-      expect(await never.instabox.status(never.started)).toEqual({ state: "failed", exitCode: null });
+      expect(await statusOf(never.instabox, never.started)).toEqual({ state: "failed", exitCode: null });
       expect(await never.instabox.logs(never.started)).toContain("couldn't be brought from its box: `instabox pull`");
       expect(never.boxes.size).toBe(0);
     });
@@ -1096,9 +1103,9 @@ describe("the Instabox target", () => {
       box.log = `so far\n${passed}so on`;
       // Its 120 minutes, after all that may come before them.
       later(154 * 60_000);
-      expect(await instabox.status(started)).toEqual({ state: "running" });
+      expect(await statusOf(instabox, started)).toEqual({ state: "running" });
       later(60_000);
-      expect(await instabox.status(started)).toEqual({ state: "failed", exitCode: null });
+      expect(await statusOf(instabox, started)).toEqual({ state: "failed", exitCode: null });
       expect(asked.slice(-4)).toEqual(["run m_1 status", "run m_1 cut", `pull m_1 ${BOX_DIR}/log`, "remove m_1"]);
       expect(await instabox.logs(started)).toBe(
         `${box.log}\ntowerline: it ran still 155 minutes after it began, past its limit: its box is deleted\n`,
@@ -1109,7 +1116,7 @@ describe("the Instabox target", () => {
       full.box.state = "done";
       full.box.log = passed;
       full.later(200 * 60_000);
-      expect(await full.instabox.status(full.started)).toMatchObject({ state: "passed" });
+      expect(await statusOf(full.instabox, full.started)).toMatchObject({ state: "passed" });
     });
 
     it("deletes a box that goes on five minutes after a cancel, and its job is canceled", async () => {
@@ -1117,12 +1124,12 @@ describe("the Instabox target", () => {
       await instabox.cancel(started);
       box.state = "running";
       later(4 * 60_000);
-      expect(await instabox.status(started)).toEqual({ state: "running" });
+      expect(await statusOf(instabox, started)).toEqual({ state: "running" });
       // Asked to again: its time began with the first.
       await instabox.cancel(started);
       box.state = "running";
       later(60_000);
-      expect(await instabox.status(started)).toEqual({ state: "canceled", exitCode: null });
+      expect(await statusOf(instabox, started)).toEqual({ state: "canceled", exitCode: null });
       expect(await instabox.logs(started)).toBe(
         "towerline: it ran still 5 minutes after it was canceled: its box is deleted\n",
       );
@@ -1139,9 +1146,9 @@ describe("the Instabox target", () => {
     later(6 * 60_000);
     fail.run = new Error("host unavailable");
     fail.info = new Error("no network");
-    await expect(instabox.status(started)).rejects.toThrow("host unavailable");
+    await expect(statusOf(instabox, started)).rejects.toThrow("host unavailable");
     delete fail.info;
-    expect(await instabox.status(started)).toEqual({ state: "canceled", exitCode: null });
+    expect(await statusOf(instabox, started)).toEqual({ state: "canceled", exitCode: null });
     expect(boxes.size).toBe(0);
     expect(await instabox.logs(started)).toContain("5 minutes after it was canceled: its box is deleted");
     // Nor one that answers something else, past its limit; before it, it is asked again.
@@ -1149,9 +1156,9 @@ describe("the Instabox target", () => {
     await odd.instabox.start(started);
     (odd.boxes.get("m_1") as { state: string }).state = "something else";
     odd.later(154 * 60_000);
-    await expect(odd.instabox.status(started)).rejects.toThrow("its box didn't say how it is");
+    await expect(statusOf(odd.instabox, started)).rejects.toThrow("its box didn't say how it is");
     odd.later(60_000);
-    expect(await odd.instabox.status(started)).toEqual({ state: "failed", exitCode: null });
+    expect(await statusOf(odd.instabox, started)).toEqual({ state: "failed", exitCode: null });
     expect(odd.boxes.size).toBe(0);
   });
 
@@ -1170,10 +1177,10 @@ describe("the Instabox target", () => {
       if (++asks === 1) await late.promise;
       return said;
     };
-    const first = instabox.status(started);
+    const first = statusOf(instabox, started);
     // The other ask has the end, and its box can't be deleted yet.
     fail.remove = new Error("try later");
-    await expect(instabox.status(started)).rejects.toThrow("try later");
+    await expect(statusOf(instabox, started)).rejects.toThrow("try later");
     delete fail.remove;
     late.resolve();
     expect(await first).toMatchObject({ state: "passed" });
@@ -1232,22 +1239,22 @@ describe("the Instabox target", () => {
     };
     const started = job({ remote: { id: "m_1" } });
     await instabox.start(started);
-    expect(await instabox.status(started)).toEqual({ state: "running" });
+    expect(await statusOf(instabox, started)).toEqual({ state: "running" });
     now = 30_000;
-    await instabox.status(started);
+    await statusOf(instabox, started);
     expect(kept).toEqual(["m_1 10m"]);
     // One that can't be kept is still running, and kept at the next ask.
     now = 60_000;
     refuse = true;
-    expect(await instabox.status(started)).toEqual({ state: "running" });
+    expect(await statusOf(instabox, started)).toEqual({ state: "running" });
     refuse = false;
     now = 61_000;
-    await instabox.status(started);
+    await statusOf(instabox, started);
     expect(kept).toEqual(["m_1 10m", "m_1 10m"]);
     // Once it ended, it isn't kept: its box goes.
     (boxes.get("m_1") as { state: string }).state = "done";
     now = 200_000;
-    await instabox.status(started);
+    await statusOf(instabox, started);
     expect(kept).toHaveLength(2);
     expect(boxes.size).toBe(0);
   });
@@ -1258,22 +1265,25 @@ describe("the Instabox target", () => {
     await instabox.start(started);
     const box = boxes.get("m_1") as { box?: string };
     box.box = "stopped";
-    expect(await instabox.status(started)).toEqual({ state: "lost", exitCode: null });
+    expect(await statusOf(instabox, started)).toEqual({ state: "lost", exitCode: null });
     expect(boxes.size).toBe(0);
     expect(await instabox.logs(started)).toBeNull();
     // A box that can't be asked, running still: asked again.
     await instabox.start(job({ id: "j2" }));
     (boxes.get("m_2") as { box?: string }).box = "running";
     fail.run = new Error("host unavailable");
-    await expect(instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
+    await expect(statusOf(instabox, job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
     // Nor when its state can't be asked either.
     fail.info = new Error("no network");
-    await expect(instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
+    await expect(statusOf(instabox, job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow("host unavailable");
     // Gone between the two asks: lost.
     delete fail.info;
     boxes.delete("m_2");
     fail.run = new Error("host unavailable");
-    expect(await instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).toEqual({ state: "lost", exitCode: null });
+    expect(await statusOf(instabox, job({ id: "j2", remote: { id: "m_2" } }))).toEqual({
+      state: "lost",
+      exitCode: null,
+    });
   });
 
   it("follows on a job that an agent before it started: its end and its log are there", async () => {
@@ -1283,11 +1293,11 @@ describe("the Instabox target", () => {
     const commits = { bundle: async () => true };
     const next = new InstaboxTarget({ boxes: first.api, commits, version: "1", now: () => 0 });
     next.follow(started);
-    expect(await next.status(started)).toEqual({ state: "running" });
+    expect(await statusOf(next, started)).toEqual({ state: "running" });
     const box = first.boxes.get("m_1") as { state: string; log?: string };
     box.state = "done";
     box.log = 'hi\ntowerline-result: {"v":1,"exitCode":0,"result":"success","outputs":{"n":"2"}}\n';
-    expect(await next.status(started)).toEqual({
+    expect(await statusOf(next, started)).toEqual({
       state: "passed",
       exitCode: 0,
       result: { result: "success", outputs: { n: "2" } },

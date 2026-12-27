@@ -170,6 +170,8 @@ export interface CelestoOptions extends CourierOptions {
   signIn: SignIn;
   key: ProviderKey;
   made: Made;
+  /** Waits until what is written down is saved elsewhere too (`Saving`), for a standby. */
+  saved?: () => Promise<void>;
   dir?: string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -179,7 +181,7 @@ export interface CelestoOptions extends CourierOptions {
  * Celesto's computers, through its API: its CLI can't make one with a key of ours, which is all that finds it again. It
  * names them itself and keeps no word of ours with one, so whose each is is written here (`Made`), before it is asked for.
  */
-export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...more }: CelestoOptions): Boxes {
+export function celestoBoxes({ api, signIn, key, made, saved, dir = CELESTO_DIR, ...more }: CelestoOptions): Boxes {
   const { now = Date.now, sleep = Bun.sleep } = more;
   const failure = (what: string, answer: Answer) => {
     if (answer.status !== 401) return new Error(`Celesto couldn't ${what}: ${why(answer).words}`);
@@ -297,6 +299,8 @@ export function celestoBoxes({ api, signIn, key, made, dir = CELESTO_DIR, ...mor
     },
     async create(_name, job) {
       let asked = made.ask(job, COMPUTER, by());
+      // Nothing else says whose it is: written down for good first.
+      await saved?.();
       const answer = await askFor(asked);
       if (answer.status !== 201 && answer.status !== 200) {
         const refused = refusal(answer);

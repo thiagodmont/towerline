@@ -57,6 +57,8 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
     stops. One it couldn't stop is said, and ends at its target's own limit.
   - **A target says that it can** (`follow`), and is told of each before it is asked anything: a provider of boxes deletes
     what it doesn't follow. A box waits 10 minutes for an agent, and stops its job then.
+  - **One that ended as the agent stopped** ends as it did there, though its box was deleted: how it ended is noted first
+    (docs/plan/boxes.md › Instabox's boxes).
 - **Each matrix entry goes where its system is run**: a target says the systems it runs (`systems` in `GET
   /v1/agent`'s targets: `linux`, `macos`; none said, any), and an entry goes to those of its job's targets that run
   the system its `runs-on` names (labels that name none: any). This machine takes the entries it always did (those for

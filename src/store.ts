@@ -5,6 +5,7 @@ import { labelList } from "./labels.ts";
 import {
   type Again,
   type EndState,
+  type EndThere,
   type Job,
   type JobRequest,
   type JobState,
@@ -164,6 +165,8 @@ const MIGRATIONS: readonly string[] = [
    alter table runs add column replaces integer not null default 0;
    alter table runs add column branch text;
    alter table runs add column to_come text;`,
+  // How a job that a target ran itself ended (JSON: `EndThere`), while what it has there is taken away (`Target.clear`).
+  `alter table jobs add column ends text;`,
 ];
 
 interface Row {
@@ -772,6 +775,22 @@ export class Store {
   setGave(id: string, gave: unknown): void {
     const text = JSON.stringify(gave);
     if (text.length <= GAVE_MAX) this.#db.query("update jobs set gave = $text where id = $id").run({ id, text });
+  }
+
+  /** Writes all of it, as it is now, to a file that isn't there yet: another agent can start from that one. */
+  copyTo(path: string): void {
+    this.#db.query("vacuum into $path").run({ path });
+  }
+
+  /** Keeps how a job ended there, before what it has there is taken away: its end, once that is done. */
+  setEnds(id: string, ends: EndThere): void {
+    this.#db.query("update jobs set ends = $text where id = $id").run({ id, text: JSON.stringify(ends) });
+  }
+
+  /** How a job that still counts as running ended there, when it is known (`setEnds`). */
+  ends(id: string): EndThere | undefined {
+    const row = this.#db.query("select ends from jobs where id = $id").get({ id }) as { ends: string | null } | null;
+    return row === null || row.ends === null ? undefined : (JSON.parse(row.ends) as EndThere);
   }
 
   /** What a job a target ran gave, or nothing. */
