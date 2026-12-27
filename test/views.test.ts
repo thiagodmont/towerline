@@ -155,6 +155,12 @@ describe("ls", () => {
       "instabox: 0 of 1 in use\n  to come  web › ci/browser  after e2e (running), unit (1st in line here)  fix/login #12\n",
     );
     expect(view).toMatchObject({ running: 1, queued: 2 });
+    // What only waits for the user's machines, on a standby: no job of its run is in the queue.
+    const alone = { name: "ci/mine", targets: ["instabox"], after: [] };
+    const waits = (job: object) =>
+      lsText(lsView(cloudInfo, [], { coming: [{ project: "web", jobs: [{ ...alone, ...job }] }] }), lsAt);
+    expect(waits({ away: ["mac"] })).toContain("  to come  web › ci/mine  for mac, which is away\n");
+    expect(waits({})).toContain("  to come  web › ci/mine  as its run was cut short: it goes on in a moment\n");
     expect(lsText(lsView(cloudInfo, []), lsAt)).toBe(
       "local: 0 of 2 slots in use\n  nothing runs or waits\ninstabox: 0 of 1 in use\n",
     );

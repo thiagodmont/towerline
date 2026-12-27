@@ -1415,13 +1415,16 @@ export class Queue {
     }
   }
 
-  /** Of these jobs, those that only machines of the user's could run, none of which is there now: their names, by its id. */
+  /**
+   * Of these jobs, those that only machines of the user's could run, none of which is there now: their names, by its id.
+   * One that waited as its run ended waits still, for that run to go on.
+   */
   away(jobs: readonly Job[] = this.#store.list("queued")): Map<string, string[]> {
     const on = this.#on();
     const able = ableAmong(on);
     return new Map(
       jobs.flatMap((job) => {
-        if (job.state !== "queued") return [];
+        if (job.state !== "queued" && job.cut !== true) return [];
         const could = able(job);
         const names = could.map((name) => on.find((t) => t.name === name)?.awaits?.(job) ?? []);
         return names.length === 0 || names.some((its) => its.length === 0) ? [] : [[job.id, names.flat()] as const];

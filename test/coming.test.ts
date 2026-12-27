@@ -5,7 +5,16 @@ import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import type { CommitHere } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
-import { Coming, type JobToCome, parseRunToCome, type RunToCome, Telling } from "../src/coming.ts";
+import {
+  Coming,
+  type JobToCome,
+  parseRunNow,
+  parseRunToCome,
+  type RunNow,
+  type RunsKept,
+  type RunToCome,
+  Telling,
+} from "../src/coming.ts";
 import { paths } from "../src/paths.ts";
 import { until } from "./until.ts";
 
@@ -84,8 +93,8 @@ describe("the jobs a run is still to queue", () => {
     expect(coming.set("r1", { jobs: [], left: [] })).toBe(true);
     remove();
     expect(said).toEqual([
-      ["began", { ...run, allowed: [], results: {} }],
-      ["now", "r1", { left: [], allowed: [], results: {}, jobs: [] }],
+      ["began", { ...run, allowed: [], results: {}, rests: false }],
+      ["now", "r1", { left: [], allowed: [], results: {}, jobs: [], rests: false }],
       ["ended", "r1"],
     ]);
   });
@@ -102,6 +111,43 @@ describe("the jobs a run is still to queue", () => {
     await until(() => tries === 3);
     await Bun.sleep(10);
     expect(tries).toBe(3);
+  });
+
+  it("are left as they are once their run ended for now, where someone hears of it: anywhere else it was cut short", async () => {
+    const said: unknown[] = [];
+    const kept: RunsKept = {
+      runBegan: ({ rests }) => said.push(["began", rests]),
+      runNow: (_, { rests }) => said.push(["now", rests]),
+      runEnded: (id) => said.push(["ended", id]),
+    };
+    const run = { id: "r1", project: "web", commit: "abc", planned: ["a"], left: ["a"], jobs: [] };
+    const how = { args: ["--set", "all"], root: "/web" };
+    const rests = parseRunNow({ jobs: [], left: ["a"], rests: true }) as RunNow;
+    const coming = new Coming(kept, 1, (id) => said.push(["rests", id]));
+    const { remove } = coming.add({ ...run, how });
+    // It may go on after all.
+    for (const now of [rests, { jobs: [], left: ["a"] }, rests]) coming.set("r1", now);
+    remove();
+    expect(coming.has("r1")).toBe(false);
+    expect(said.splice(0)).toEqual([
+      ["began", false],
+      ["now", true],
+      ["now", false],
+      ["now", true],
+      ["rests", "r1"],
+    ]);
+    // It said that it is over.
+    const over = coming.add({ ...run, how });
+    coming.set("r1", { ...rests, over: true });
+    over.remove();
+    expect(said.splice(0).at(-1)).toEqual(["ended", "r1"]);
+    // An agent that is no standby.
+    new Coming(kept, 1).add({ ...run, how, rests: true }).remove();
+    await until(() => said.length === 2);
+    expect(said).toEqual([
+      ["began", true],
+      ["ended", "r1"],
+    ]);
   });
 
   it("go to the targets there are, or are said as they came when there is none", () => {

@@ -157,7 +157,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 22 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 23 });
     db.close();
   });
 
@@ -401,6 +401,13 @@ describe("a commit's jobs", () => {
     expect(store.hasCommit("abc", "other")).toBe(false);
     store.end(job.id, "canceled");
     expect(store.hasCommit("abc", "r")).toBe(false);
+    // One that only waited waits still, while its run is to go on.
+    const run = { project: "web", planned: ["a"], left: [], allowed: [], results: {} };
+    store.runBegan({ ...run, id: "r1", commit: "def" });
+    store.left(store.add({ ...request, commit: "def", repo: "r", run: "r1" }).id);
+    expect(store.hasCommit("def", "r")).toBe(true);
+    store.runEnded("r1", "a newer run has its jobs");
+    expect([store.hasCommit("def", "r"), store.jobsOfRun("r1")[0]?.why]).toEqual([false, "a newer run has its jobs"]);
     // A working tree's changes aren't the commit.
     store.add({ ...request, commit: "abc", repo: "r", dirty: true });
     expect([store.hasCommit("abc", "r"), store.jobsOf("abc").map((j) => j.id)]).toEqual([false, [job.id]]);

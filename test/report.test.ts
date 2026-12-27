@@ -313,6 +313,19 @@ describe("the reporter", () => {
     expect(posted).toEqual(before);
   });
 
+  it("says of a job that only waited what it did, and why it never ran once its run isn't finished", () => {
+    const store = new Store(":memory:");
+    const job = store.add(request);
+    const waited = statusOf(job, true, ["mac"]).description;
+    store.left(job.id);
+    const cut = store.get(job.id) as Job;
+    expect(statusOf(cut, true, ["mac"])).toMatchObject({ state: "pending", description: waited });
+    expect(statusOf({ ...cut, why: "a newer run has its jobs" })).toMatchObject({
+      ...{ state: "error", description: "canceled: a newer run has its jobs" },
+    });
+    store.close();
+  });
+
   it("knows the code hosts Towerline knows, and says what it can't do in the agent's log, by default", async () => {
     const s = new Store(":memory:");
     store = s;

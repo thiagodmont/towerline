@@ -108,6 +108,12 @@ own in it. The router is the one who asks, always:
 - **A job for the user's own machines waits.** They count as machines that are away, so it isn't refused as with `slots: 0`: its
   status is pending, and says that it waits for the computer. So do the jobs that need it. One whose label none of the
   machines has fails as it does on the router (docs/plan/labels.md › Where it goes).
+- **A push that only waits for the computer keeps no program there.** A run is a program for as long as it goes on: 36 to
+  80 MB each, which would fill the container with ten to twenty branches. Once all that is left of it waits for the
+  user's machines, for a second, it says so to the agent (`rests`) and ends, as if it had been cut short. The agent leaves
+  it as it is (docs/plan/commits.md › A run whose process is gone), also after the container was started again, and its
+  router finishes it. Meanwhile its statuses say what they did, `towerline wait` keeps waiting, and `ls` has its jobs among
+  those to come, for that machine. A newer push that has its jobs ends it.
 - **The user's other machines wait too.** They connect to the computer that is their router, and not to the standby.
 - **`local` is the router's machine there**, and `machine` the others of the router: known by what the router said of each
   (its system, processor, slots, labels, whether it makes containers), and never there. So each job is placed as the router

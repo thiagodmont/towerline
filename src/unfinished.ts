@@ -54,6 +54,11 @@ export interface UnfinishedOptions {
   now?: () => number;
   /** How old a run may be and still be finished (`MOST_MS`): on a standby any is, as its jobs wait for its router. */
   mostMs?: number;
+  /**
+   * The user's machines that a job waits for, none of them there: on a standby alone. It leaves the runs that rest (`RunNow`)
+   * as they are, for its router.
+   */
+  away?: (job: Job) => readonly string[] | undefined;
 }
 
 /** The runs that an agent before this one had, and that aren't over: finished by this one once no process of theirs is there. */
@@ -70,7 +75,7 @@ export class Unfinished {
     this.#runs = new Map(options.store.openRuns().map((run) => [run.id, run]));
   }
 
-  /** Runs that came from another agent (`takeBack`), whose processes are there. */
+  /** Runs that came from another agent (`takeBack`), whose processes are there; and those that ended for now (`rests`). */
   add(ids: readonly string[]): void {
     for (const id of ids) for (const run of this.#o.store.openRuns(id)) this.#runs.set(id, run);
   }
@@ -97,10 +102,10 @@ export class Unfinished {
       if (this.#o.coming.has(run.id) || !this.#o.store.isOpen(run.id)) return [];
       const its = this.#o.store.jobsOfRun(run.id);
       const goes = new Set(its.filter((job) => !FINAL.has(job.state)).map((job) => job.id));
+      const cut = lastOf(its).filter((job) => job.cut);
+      const away = run.rests ? [...new Set(cut.flatMap((job) => this.#o.away?.(job) ?? []))] : [];
       const jobs: JobToCome[] = [
-        ...lastOf(its)
-          .filter((job) => job.cut)
-          .map(({ name, targets }) => ({ name, targets: [...targets], after: [] })),
+        ...cut.map(({ name, targets }) => ({ name, targets: [...targets], after: [] })),
         ...run.jobs,
       ].map(({ name, targets, after }) => ({
         name,
@@ -109,6 +114,7 @@ export class Unfinished {
           const jobs = one.jobs.filter((id) => goes.has(id));
           return jobs.length === 0 ? [] : [{ name: one.name, jobs }];
         }),
+        ...(away.length === 0 ? {} : { away }),
       }));
       if (jobs.length === 0) return [];
       const { project, commit, branch, repo, pushedBy } = run;
@@ -153,13 +159,15 @@ export class Unfinished {
     const over = (why?: string) => {
       this.#forget(id);
       letGo(folder, id);
-      store.runEnded(id);
+      store.runEnded(id, why);
       if (why !== undefined) say(`${at(run)}: its run was cut short, and isn't finished: ${why}`);
     };
     if (left.length === 0) return over();
     if (left.some((name) => newer.some((other) => isOf(other, name) || isOf(name, other)))) {
       return over("a newer run has its jobs");
     }
+    // It has nothing to do here, and says so: were it started again, it would only end again.
+    if (run.rests && this.#o.away !== undefined) return;
     const { mostMs = MOST_MS } = this.#o;
     if (now - (run.how.back ?? run.beganAt) > mostMs) return over("it began more than a day ago");
     this.#started.add(id);
@@ -172,6 +180,12 @@ export class Unfinished {
       .then(({ code, err }) => {
         // It says its own end, once an agent heard of it: not over, and not there, it never began.
         if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
+        // It went on, and ended for now: it is looked at as such from here on (`add`).
+        if (this.#o.away !== undefined && store.openRuns(id)[0]?.rests) {
+          this.#failed.delete(id);
+          this.#started.delete(id);
+          return;
+        }
         const why = lastLine(err) || `it ended with ${code}`;
         const since = failed?.since ?? now;
         const next = (this.#o.now ?? Date.now)() + AGAIN_MS;
@@ -181,7 +195,7 @@ export class Unfinished {
         if (failed === undefined && tries) say(`${at(run)}: couldn't go on with its run yet: ${why}`);
         if (tries) return;
         this.#forget(id);
-        store.runEnded(id);
+        store.runEnded(id, why);
         say(`${at(run)}: couldn't go on with its run: ${why}`);
       })
       // The agent stopped meanwhile: the next one looks at it again.

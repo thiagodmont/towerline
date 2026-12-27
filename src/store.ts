@@ -167,6 +167,8 @@ const MIGRATIONS: readonly string[] = [
    alter table runs add column to_come text;`,
   // How a job that a target ran itself ended (JSON: `EndThere`), while what it has there is taken away (`Target.clear`).
   `alter table jobs add column ends text;`,
+  // Whether a run ended for now, as all it has left waits for machines of the user's that a standby never sees.
+  `alter table runs add column rests integer not null default 0;`,
 ];
 
 interface Row {
@@ -295,6 +297,7 @@ export interface OpenRun extends Omit<KeptRun, "endedAt"> {
   how: RunHow;
   /** The jobs it was still to queue. */
   jobs: JobToCome[];
+  rests: boolean;
 }
 
 /** What a state that came from another folder has instead of what it had there (`Store.moveTo`). */
@@ -472,11 +475,15 @@ export class Store {
       .all() as { project: string; repo: string }[];
   }
 
-  /** Whether a job of this repository ran (or runs, or waits) for this commit: a canceled one doesn't count. */
+  /**
+   * Whether a job of this repository ran (or runs, or waits) for this commit: a canceled one doesn't count, but for one that
+   * waits for its run to go on.
+   */
   hasCommit(commit: string, repo: string): boolean {
     const row = this.#db
       .query(
-        "select 1 from jobs where commit_sha = $commit and repo = $repo and state != 'canceled' and dirty = 0 limit 1",
+        `select 1 from jobs where commit_sha = $commit and repo = $repo and dirty = 0
+           and (state != 'canceled' or (cut = 1 and run in (select id from runs where ended_at is null))) limit 1`,
       )
       .get({ commit, repo });
     return row !== null;
@@ -620,14 +627,16 @@ export class Store {
   openRuns(id?: string): OpenRun[] {
     const rows = this.#db
       .query(
-        `select id, project, commit_sha, branch, repo, pushed_by, planned, unsettled, allowed, results, how, to_come, began_at
+        `select id, project, commit_sha, branch, repo, pushed_by, planned, unsettled, allowed, results, how, to_come, rests,
+                began_at
          from runs where ended_at is null and how is not null and id = coalesce($id, id) order by seq`,
       )
       .all({ id: id ?? null }) as (Record<
       "id" | "project" | "commit_sha" | "planned" | "unsettled" | "allowed" | "results" | "how",
       string
     > &
-      Record<"branch" | "repo" | "pushed_by" | "to_come", string | null> & { began_at: number })[];
+      Record<"branch" | "repo" | "pushed_by" | "to_come", string | null> &
+      Record<"rests" | "began_at", number>)[];
     return rows.map((row) => ({
       id: row.id,
       project: row.project,
@@ -638,6 +647,7 @@ export class Store {
       results: JSON.parse(row.results) as Record<string, Given>,
       how: JSON.parse(row.how) as RunHow,
       jobs: JSON.parse(row.to_come ?? "[]") as JobToCome[],
+      rests: row.rests === 1,
       beganAt: row.began_at,
       ...(row.branch === null ? {} : { branch: row.branch }),
       ...(row.repo === null ? {} : { repo: row.repo }),
@@ -681,11 +691,12 @@ export class Store {
     this.#db
       .query(
         `insert into runs (id, project, commit_sha, planned, unsettled, allowed, results, began_at, pushed_by, repo,
-                           branch, how, replaces, to_come)
+                           branch, how, replaces, to_come, rests)
          values ($id, $project, $commit, $planned, $left, $allowed, $results, $now, $by, $repo, $branch, $how, $replaces,
-                 $jobs)
+                 $jobs, $rests)
          on conflict (id) do update set unsettled = excluded.unsettled, allowed = excluded.allowed,
-                                        results = excluded.results, to_come = excluded.to_come, ended_at = null`,
+                                        results = excluded.results, to_come = excluded.to_come, rests = excluded.rests,
+                                        ended_at = null`,
       )
       .run({
         id: run.id,
@@ -701,6 +712,7 @@ export class Store {
         how: run.how === undefined ? null : JSON.stringify(run.how),
         replaces: run.replaces === true ? 1 : 0,
         jobs: JSON.stringify(run.jobs ?? []),
+        rests: run.rests === true ? 1 : 0,
         now: this.#clock.now(),
       });
   }
@@ -721,10 +733,11 @@ export class Store {
   }
 
   /** Keeps how a run is now. */
-  runNow(id: string, { left, allowed, results, jobs = [] }: RunKept): void {
+  runNow(id: string, { left, allowed, results, jobs = [], rests = false }: RunKept): void {
     this.#db
       .query(
-        "update runs set unsettled = $left, allowed = $allowed, results = $results, to_come = $jobs where id = $id",
+        `update runs set unsettled = $left, allowed = $allowed, results = $results, to_come = $jobs, rests = $rests
+         where id = $id`,
       )
       .run({
         id,
@@ -732,11 +745,16 @@ export class Store {
         allowed: JSON.stringify(allowed),
         results: JSON.stringify(results),
         jobs: JSON.stringify(jobs),
+        rests: rests ? 1 : 0,
       });
   }
 
-  /** A run is over: what it has left never ran. So those of its jobs that only waited are canceled, which is news. */
-  runEnded(id: string): void {
+  /**
+   * A run is over: what it has left never ran, for the reason `why` when it isn't finished. So those of its jobs that only
+   * waited are canceled, which is news.
+   */
+  runEnded(id: string, why?: string): void {
+    if (why !== undefined) this.#db.query("update jobs set why = $why where run = $id and cut = 1").run({ id, why });
     this.#db.query("update runs set ended_at = $now where id = $id").run({ id, now: this.#clock.now() });
     for (const job of this.jobsOfRun(id)) if (job.cut) this.#heard(job);
   }

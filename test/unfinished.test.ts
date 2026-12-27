@@ -23,7 +23,7 @@ import { paths } from "../src/paths.ts";
 import { againArgs, MIN_FREE_BYTES } from "../src/run.ts";
 import { Store } from "../src/store.ts";
 import { realSystem, type System } from "../src/system.ts";
-import { Before, holdOf, MOST_MS, runBefore, Unfinished } from "../src/unfinished.ts";
+import { Before, holdOf, MOST_MS, runBefore, Unfinished, type UnfinishedOptions } from "../src/unfinished.ts";
 import type { Ran } from "../src/watch.ts";
 import { LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
@@ -514,8 +514,9 @@ describe("the runs to finish", () => {
     answer = { code: 0, out: "", err: "" };
   });
   afterEach(() => store.close());
-  const unfinished = () =>
+  const unfinished = (more: Partial<UnfinishedOptions> = {}) =>
     new Unfinished({
+      ...more,
       store,
       coming: { has: (id) => connected.has(id) },
       folder: home,
@@ -640,6 +641,45 @@ describe("the runs to finish", () => {
       expect(asked).toEqual(finished ? [id] : []);
       store.prune(clock + 1);
     }
+  });
+
+  it("are left alone on a standby once they ended for now, until a newer push has their jobs", async () => {
+    const away = () => ["mac"];
+    began({ jobs: [{ name: "ci/b", targets: ["cloud"], after: [{ name: "ci/a", jobs: ["j1"] }] }], rests: true });
+    store.left(store.add(request).id);
+    const its = unfinished({ away });
+    its.look();
+    expect([asked, its.has("r"), lines]).toEqual([[], true, []]);
+    // Its router isn't one.
+    expect((unfinished().list(["cloud"])[0] as RunToCome).jobs[0]).toEqual({
+      ...{ name: "ci/a", targets: ["cloud"], after: [] },
+    });
+    expect((its.list(["cloud"])[0] as RunToCome).jobs).toEqual([
+      { name: "ci/a", targets: ["cloud"], after: [], away: ["mac"] },
+      { name: "ci/b", targets: ["cloud"], after: [], away: ["mac"] },
+    ]);
+    store.runBegan({ ...run, id: "newer", commit: "b".repeat(40), left: [], replaces: true });
+    its.look();
+    expect([asked, its.none, store.get("j1")?.why]).toEqual([[], true, "a newer run has its jobs"]);
+    // Its router goes on with it.
+    began({ id: "other", branch: "other", rests: true });
+    unfinished().look();
+    expect(asked).toEqual(["other"]);
+  });
+
+  it("may end for now as they are gone on with, on a standby: that is no failure", async () => {
+    began();
+    answer = { code: 143, out: "", err: "" };
+    const its = unfinished({ away: () => ["mac"] });
+    its.look();
+    store.runNow("r", { left: ["ci/a"], allowed: [], results: {}, rests: true });
+    its.add(["r"]);
+    await Bun.sleep(0);
+    its.look();
+    clock += 11 * 60_000;
+    its.look();
+    await Bun.sleep(0);
+    expect([asked, its.has("r"), lines.length]).toEqual([["r"], true, 1]);
   });
 
   it("say what is to come of them, on the targets there are", () => {

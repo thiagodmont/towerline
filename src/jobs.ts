@@ -745,6 +745,9 @@ const GIVEN_MOST = 64 * 1024;
 /** What the jobs of one run may give in all, as JSON: the first that end. */
 const RESULTS_MOST = 1024 * 1024;
 
+/** How long nothing of a run on a standby goes on before it ends for now: something of it may be about to. */
+const REST_MS = 1000;
+
 /** The job that a name in the queue is of: its own, or the one whose matrix has that entry (`ci/test (1)`). */
 export const keyOf = (name: string): string => name.replace(/ \(.*$/s, "");
 
@@ -870,6 +873,11 @@ interface Run {
   allowed(id: string): void;
   /** Told the names of a job's matrix entries, once they are known: those it has in the queue. */
   entries(key: string, names: string[]): void;
+  /**
+   * Told as something of it goes on (`1`), or not (`-1`): a job of its, but while that waits for its entries, and an entry,
+   * but while that waits for machines of the user's alone, none of which is there.
+   */
+  goes(by: 1 | -1): void;
   /** Told what an entry of a job's matrix gave, by name, once it passed: here, or before (`given`). */
   gave(name: string, given: Given): void;
   /** What passed already for its commit (`reusedOf`). */
@@ -1015,7 +1023,17 @@ export async function runList(
   }
   let signal: StopSignal | undefined;
   const stopping = new AbortController();
-  const off = sys.onSignal((heard) => {
+  /** Who hears of a stop signal: this process's, or the one that it gives itself (`rest`). */
+  const hearing = new Set<(heard: StopSignal) => void>();
+  const onSignal: System["onSignal"] = (handler) => {
+    hearing.add(handler);
+    const off = sys.onSignal(handler);
+    return () => {
+      hearing.delete(handler);
+      off();
+    };
+  };
+  const off = onSignal((heard) => {
     signal ??= heard;
     stopping.abort();
   });
@@ -1026,7 +1044,7 @@ export async function runList(
     for (const log of held.splice(0)) log();
   };
   // A background run's jobs may run once its folder is gone.
-  const at = { ...sys, cwd: background?.from?.at ?? root };
+  const at = { ...sys, onSignal, cwd: background?.from?.at ?? root };
   const contexts = new Map<string, Promise<WorkflowContext>>();
   const temp = mkdtempSync(join(tmpdir(), "towerline-run-"));
   const ended = new Map<string, JobEnded>(
@@ -1034,6 +1052,9 @@ export async function runList(
   );
   let replaced = false;
   let broken: { error: unknown } | undefined;
+  /** Whether it runs on a standby, and may be gone on with elsewhere; and whether it ends for now (`rest`). */
+  let stands = false;
+  let rests = false;
   const left = new Set(planned.values());
   /** The jobs of the queue each of its jobs is. */
   const queuedAs = new Map<string, string[]>();
@@ -1111,6 +1132,7 @@ export async function runList(
     left: [...unsettled].flatMap((key) => entriesOf.get(key) ?? namesOf(key)),
     allowed: [...allowed],
     results: { ...results },
+    ...(rests ? { rests } : {}),
   });
   /** Whether it queues no other job. One that is cut short has some left, for the agent to go on with. */
   const stops = () => signal !== undefined || replaced || taken || broken !== undefined;
@@ -1128,6 +1150,30 @@ export async function runList(
       };
     });
   const tellToCome = () => telling?.say({ jobs: toCome(), ...now() });
+  /** How much of it goes on (`Run.goes`). */
+  let going = 0;
+  let resting: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * On a standby, once all that is left of it waits for machines of the user's: it ends, as if it had been cut short, and
+   * the router goes on with it. Only when the agent has heard so: it would start it again otherwise, or take it for over.
+   */
+  const rest = async () => {
+    rests = true;
+    await tellToCome();
+    if (going === 0 && telling?.heard === true) {
+      say("what is left of it waits for machines that are away: their router goes on with it");
+      for (const hears of [...hearing]) hears("SIGTERM");
+      return;
+    }
+    rests = false;
+    await tellToCome();
+    goes(0);
+  };
+  const goes = (by: number) => {
+    going += by;
+    clearTimeout(resting);
+    if (going === 0 && stands && signal === undefined) resting = setTimeout(rest, REST_MS);
+  };
   try {
     const known = await agentTargets(options, dir, sys, stopping.signal);
     const shared: Run = {
@@ -1141,6 +1187,7 @@ export async function runList(
         void tellToCome();
       },
       entries: (key, names) => void entriesOf.set(key, names),
+      goes,
       gave(name, its) {
         if (changed.has(keyOf(name))) return;
         keep(name, its);
@@ -1189,6 +1236,7 @@ export async function runList(
     };
     // None of them is to run here on a standby, where `local` is another machine: none holds up another.
     if (shared.local !== at) for (const job of planned.values()) job.inTurn = false;
+    stands = shared.local !== at && how !== undefined;
     // One that this machine doesn't have the labels for takes no turn with those that run here. With changes in the
     // working tree it runs nowhere, as no other machine takes it either: the queue says so.
     const inTree = background === undefined && !sys.env.TOWERLINE_JOB;
@@ -1232,6 +1280,7 @@ export async function runList(
       await Promise.race(live);
     }
   } finally {
+    clearTimeout(resting);
     await telling?.end({ jobs: toCome(), ...now() }, cut());
     holds?.();
     off();
@@ -1303,6 +1352,7 @@ async function runPlanned(
     },
   };
   let newer = false;
+  run.goes(1);
   try {
     const { job } = planned;
     const how =
@@ -1313,6 +1363,7 @@ async function runPlanned(
           });
     return { ...how, replaced: newer || stopped.replaced === true };
   } finally {
+    run.goes(-1);
     turn.done();
   }
 }
@@ -1328,6 +1379,7 @@ async function queueJob(
   stopped: Stopped,
 ): Promise<{ code: number; as?: BackgroundJob }> {
   const as = run.background?.job();
+  let away = false;
   await turn.ready;
   const code = await runHere(
     {
@@ -1339,6 +1391,10 @@ async function queueJob(
       onQueued: (job) => {
         run.queued(key, job);
         (turn.queued ?? turn.done)(job);
+      },
+      onAway: (now) => {
+        if (now !== away) run.goes(now ? -1 : 1);
+        away = now;
       },
     },
     run.io(options.name),
@@ -1765,6 +1821,7 @@ async function runEntries(
         turn.done();
         cancel();
       };
+      run.goes(1);
       const going = entry
         .start({ ...turn, queued }, stopped)
         .then((how) => {
@@ -1795,6 +1852,7 @@ async function runEntries(
           broken ??= { error };
         })
         .finally(() => {
+          run.goes(-1);
           turn.done();
           live.delete(entry);
         });
@@ -1808,7 +1866,9 @@ async function runEntries(
       });
     }
     if (live.size === 0) break;
+    run.goes(-1);
     await Promise.race([...live.values()].map(({ going }) => going));
+    run.goes(1);
   }
   if (broken !== undefined) throw broken.error;
   if (failedFirst !== undefined) {

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AgentClient } from "../src/client.ts";
+import { Coming } from "../src/coming.ts";
 import type { Ended } from "../src/model.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { FolderHost } from "./fixtures/folderhost.ts";
@@ -63,6 +65,20 @@ afterEach(async () => {
   await place.close();
 });
 
+/** Its only job runs on the user's own computer alone. */
+const ONLY_HERE = {
+  ".towerline/workflows/ci.yml": `
+on: push
+jobs:
+  mine: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+`,
+  ".towerline/towerline.yml": `
+sets:
+  all: [ci/mine]
+watch: { main: all }
+`,
+};
+
 /** The computer is on, as it was left. */
 function wakes(): Computer {
   writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
@@ -70,8 +86,8 @@ function wakes(): Computer {
   return router;
 }
 /** One that has watched its branches for a while, and whose starter knows the head it dealt with. */
-async function watching(): Promise<Computer> {
-  const head = place.push();
+async function watching(files?: Record<string, string>): Promise<Computer> {
+  const head = place.push(files);
   const its = wakes();
   await until("the starter to know its head", async () => (await host.read("router"))?.includes(head));
   return its;
@@ -115,6 +131,121 @@ describe("a router and its standby", () => {
     await until("it to run here", () => back.jobs().some((job) => job.commit === next));
     expect(place.cloud.started.filter((job) => job.commit === next)).toHaveLength(1);
     expect(standbys).toHaveLength(1);
+  });
+
+  it("keep no program for a push that only waits for the computer, and run them all once it is back", async () => {
+    // Of each push two jobs wait for the computer, one with an entry that waits for the other, and one for those; and one
+    // never runs, as what it needs failed.
+    const files = {
+      ".towerline/workflows/ci.yml": `
+on: push
+jobs:
+  build: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  test: { needs: build, runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  mine: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  after: { needs: mine, runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  each:
+    strategy: { max-parallel: 1, matrix: { on: [a, b] } }
+    runs-on: ubuntu-latest
+    steps: [{ run: "true" }]
+`,
+      ".towerline/towerline.yml": `
+defaults: { targets: [instabox] }
+jobs:
+  ci/mine: { targets: [local] }
+  ci/each: { targets: [local] }
+sets:
+  all: [ci/build, ci/test, ci/mine, ci/after, ci/each]
+watch: { "*": all }
+`,
+    };
+    await watching(files);
+    await sleeps();
+    await standby();
+    const done = new Set<string>();
+    const endAll = () => {
+      for (const { id, name } of place.cloud.started) {
+        if (done.has(id)) continue;
+        done.add(id);
+        place.cloud.end(id, name === "ci/build" ? { state: "failed", exitCode: 1 } : passed());
+      }
+    };
+    const waits = { build: "failure", mine: "pending", "each (a)": "pending" };
+    const rest = (commits: string[]) =>
+      until("each to wait with no program", () => {
+        endAll();
+        const said = commits.every((commit) => Bun.deepEquals(place.last(commit), waits));
+        return said && standbys.at(-1)?.programs().length === 0;
+      });
+    const branches = ["one", "two", "three"];
+    const older = branches.map((branch) => place.push({ [branch]: "1" }, branch));
+    await rest(older);
+    expect(place.statuses.get(older[0] as string)?.get("mine")?.description).toBe("waiting for mac, which is away");
+    // They go on, for whoever asks: `towerline wait`, and a push of another branch at the same commit.
+    const its = await new AgentClient((standbys[0] as Computer).p.socket).request("GET", `/v1/commits/${older[0]}`);
+    expect(((await its.json()) as { runs: { going: boolean }[] }).runs.map(({ going }) => going)).toEqual([true]);
+
+    // Nor does one start again as another container takes the place of this one.
+    await standbys.at(-1)?.crash();
+    await until("another in its place", () => standbys.length === 2);
+    const newer = place.push({ [branches[0] as string]: "2" }, branches[0]);
+    await rest([newer]);
+    expect(place.said.filter((line) => line.includes("goes on with what is left"))).toEqual([]);
+    // The newer push of a branch has the jobs of the one before it.
+    const replaced = () => place.statuses.get(older[0] as string)?.get("mine")?.description;
+    await until("the older to be replaced", () => replaced() === "canceled: a newer run has its jobs");
+
+    wakes();
+    await until("all of them to run here", () => {
+      endAll();
+      return [newer, ...older.slice(1)].every((commit) => {
+        const { build: _, ...rest } = place.last(commit);
+        return Bun.deepEquals(rest, {
+          mine: "success",
+          after: "success",
+          "each (a)": "success",
+          "each (b)": "success",
+        });
+      });
+    });
+    expect(place.last(older[0] as string)).toEqual({ build: "failure", mine: "error", "each (a)": "error" });
+    const started = place.cloud.started.map(({ commit, name }) => `${commit} ${name}`);
+    expect(started).toEqual([...new Set(started)]);
+    expect(place.cloud.started.map(({ name }) => name)).not.toContain("ci/test");
+  }, 120_000);
+
+  it("lose no push whose run couldn't say that it only waits", async () => {
+    await watching(ONLY_HERE);
+    await sleeps();
+    const its = await standby();
+    // The disk is full, say.
+    let full = true;
+    let tries = 0;
+    const { add, set } = Coming.prototype;
+    const refuses = (rests: boolean | undefined) => {
+      if (rests !== true) return;
+      tries++;
+      if (full) throw new Error("no space left on the disk");
+    };
+    Coming.prototype.add = function (run) {
+      refuses(run.rests);
+      return add.call(this, run);
+    };
+    Coming.prototype.set = function (id, now) {
+      refuses(now.rests);
+      return set.call(this, id, now);
+    };
+    try {
+      const commit = place.push({ "x.txt": "1" });
+      await until("it to say so twice", () => tries > 2);
+      expect([its.programs().length, place.last(commit)]).toEqual([1, { mine: "pending" }]);
+      full = false;
+      await until("no program", () => its.programs().length === 0);
+      wakes();
+      await until("it to run here", () => place.last(commit).mine === "success");
+    } finally {
+      Object.assign(Coming.prototype, { add, set });
+    }
   });
 
   it("know at once whose the pushes are, and which head was dealt with", async () => {

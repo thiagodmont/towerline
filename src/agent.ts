@@ -337,6 +337,7 @@ export function startAgent({
     const say = (line: string) => console.error(`towerline agent: ${line}`);
     // The other machines that run its jobs: there while this one listens for them (`network`, below).
     const theirs = standsFor === undefined ? undefined : machinesAway(standsFor, VERSION);
+    const awayFor = standsFor === undefined ? {} : { away: (job: Job) => queue.away([job]).get(job.id) };
     const others: MachineTarget = new MachineTarget({
       machines: () => theirs ?? network.machines(),
       listening: () => (theirs === undefined ? network.listening() : { on: theirs.length > 0 }),
@@ -382,7 +383,7 @@ export function startAgent({
         queue.cancel(id).catch((error: unknown) => {
           console.error(`towerline agent: couldn't cancel job \`${id}\`: ${String(error)}`);
         }),
-      ...(standsFor === undefined ? {} : { away: (job: Job) => queue.away([job]).get(job.id) }),
+      ...awayFor,
       ...saved,
     });
     let lookAtBranches = () => {};
@@ -564,7 +565,14 @@ export function startAgent({
     };
     let { slotsFrom } = config;
     const streams = new Set<() => void>();
-    const coming = new Coming(store, leaveMs);
+    // On a standby, one that ended for now is looked at from then on: it is over once a newer run has its jobs.
+    const onRest = (run: string) => {
+      unfinished.add([run]);
+      clearTimeout(finishing);
+      finishing = setTimeout(finish, runsMs / 3);
+      finishing.unref?.();
+    };
+    const coming = new Coming(store, leaveMs, standsFor === undefined ? undefined : onRest);
     // The runs an agent before this one had, and whose process may be gone: in a copy, they are the other agent's.
     if (copy) for (const { id } of store.openRuns()) store.runEnded(id);
     const unfinished = new Unfinished({
@@ -573,6 +581,7 @@ export function startAgent({
       folder: p.going,
       // On a standby they wait for its router, however long that is away.
       ...(standsFor === undefined ? {} : { mostMs: Number.POSITIVE_INFINITY }),
+      ...awayFor,
       start: async (id) => {
         const [its] = (store as Store).openRuns(id);
         if (its?.repo !== undefined) {

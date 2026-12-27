@@ -187,6 +187,8 @@ export interface Options {
   siblings?: Set<string>;
   /** Told once its job is in the queue: the run's next job may be queued then, after it. */
   onQueued?: (job: Job) => void;
+  /** Told whether its job waits for machines of the user's alone, none of which is there. */
+  onAway?: (away: boolean) => void;
   /**
    * A workflow job's: its recipe, for a target that runs it itself (`JobRequest.steps`); the file its result goes to
    * when one did (what its step runner writes here); and the one its step runner here packs the files it keeps in.
@@ -874,10 +876,10 @@ export async function runHere(
   };
   // The agent may go away while the run waits (restarted, or stopped): ask the next one once. A job that a cloud has goes
   // on there however many go away: it is asked for as long as there is a next one, as one that runs is (`followThere`).
-  let held = await hold(dir, request, io, sys, queued, options.siblings);
+  let held = await hold(dir, request, io, sys, { ...options, queued });
   for (let first = true; held.kind === "lost" && (first || held.asked === true); first = false) {
     io.err(`towerline run: the agent went away (${held.why}): asking again\n`);
-    held = await hold(dir, request, io, sys, queued, options.siblings, held.had);
+    held = await hold(dir, request, io, sys, { ...options, queued }, held.had);
   }
   switch (held.kind) {
     case "refused":
@@ -1091,8 +1093,7 @@ async function hold(
   request: JobRequest,
   io: Io,
   sys: System,
-  queued: (job: Job) => void,
-  siblings: ReadonlySet<string> = new Set(),
+  { queued, siblings = new Set(), onAway }: Pick<Options, "siblings" | "onAway"> & { queued: (job: Job) => void },
   /** The job it had in the queue of an agent that went away: a cloud may run it by now, and it isn't queued twice. */
   before?: Had,
 ): Promise<Held> {
@@ -1134,6 +1135,7 @@ async function hold(
     const turn = request.weight === 0 ? "its turn" : "a slot";
     for (let next = await stream.next(); !next.done; next = await stream.next()) {
       const event = next.value;
+      if (event.event !== "heartbeat") onAway?.(event.event === "waiting" && event.away !== undefined);
       if (event.event === "queued") {
         token = event.token;
         // An agent from before locks drops them: leave (its job is canceled as the stream closes), rather than run
@@ -1223,6 +1225,7 @@ async function hold(
     if (left !== undefined) return { kind: "left", signal: left };
     return lost((error as Error).message);
   } finally {
+    onAway?.(false);
     off();
   }
 }
