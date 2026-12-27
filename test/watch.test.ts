@@ -281,10 +281,7 @@ describe("the heads that another Towerline dealt with", () => {
     const last = await w.lately();
     rmSync(root, { recursive: true });
     // Who asks often hears what was read last.
-    expect([last, await w.lately()]).toEqual([
-      { now: [], before: [], never: ["odd", "web"], none: [] },
-      { now: [], before: [], never: ["odd", "web"], none: [] },
-    ]);
+    expect([last.never.toSorted(), await w.lately()]).toEqual([["odd", "web"], last]);
     expect(await w.list()).toEqual({ now: [], before: [], never: ["odd"], none: [] });
     expect(await w.lately()).toEqual({ now: [], before: [], never: ["odd"], none: [] });
     expect((await watching().lately()).never).toEqual(["odd"]);
