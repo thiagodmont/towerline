@@ -68,8 +68,10 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
   pushes though the standby can neither be asked nor stopped.
 - **Before either starts a push it didn't see come**, it asks the code host whether the commit has a `towerline/…` status
   already: the other started it, then. A push that is in its own queue is its own, whatever status it has. This is for when
-  the two can't hear each other, and for a push that the router took in the seconds before it slept. Both may ask in the same
-  second, and a push then runs twice: that is accepted, and said in the docs.
+  the two can't hear each other, and for a push that the router took in the seconds before it slept.
+- **While both may take a push, the router lets it lie for 45 seconds first**, and runs it only if it still has no status: the
+  two look every 30 seconds, and in the trial they looked half a second apart, so both ran it. The standby starts at once. A
+  push still runs twice when its first status takes longer than that to be there: that is accepted, and said in the docs.
 - **Locks and limits are each one's own**: while the last jobs of a standby run, the router may start one with the same lock.
 - **What is run on the computer itself** (`towerline run`, a pre-push hook) is always its own: someone sits there.
 - A push whose jobs ran on the router as it fell asleep stays the router's. The standby takes none over in the middle.
@@ -88,8 +90,10 @@ own in it. The router is the one who asks, always:
 - **`starter.json`** in Towerline's folder says where the starter is, and the key (`towerline router add` writes it). It is read
   at each beat, so it counts from the next one on. With none, nothing of all this happens.
 - **A beat is said early** when a head was dealt with, or a copy taken in: what the starter doesn't know can run twice.
-- **What the router says of itself is left out where a standby couldn't read it** (a repository with no address, a machine that
-  never connected), with a line in the agent's log, so that the rest still has a standby.
+- **What the router says of itself is left out where a standby couldn't read it**, so that the rest still has a standby: a
+  repository with no address, with a line in the agent's log, and a machine that never connected, with none. A project whose
+  folder doesn't open for a moment is said as it was last. The heads that a standby dealt with are kept for it by its address,
+  and the runs that come back are tried for ten minutes, until it opens.
 - **The answer is dealt with beside the beats**: a copy that takes a minute to come mustn't make the router seem away.
 - A starter that knows the key and has a parcel no more says so (410), and the router asks for it no longer.
 

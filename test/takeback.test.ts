@@ -10,7 +10,7 @@ import { ownFolder, paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
 import { MOST_MS, Unfinished } from "../src/unfinished.ts";
 import { Keeper } from "./fixtures/keeper.ts";
-import { type Computer, Place, REPO } from "./fixtures/place.ts";
+import { CI, type Computer, Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
 
 const passed = (outputs: Record<string, string> = {}): Ended => ({
@@ -124,6 +124,29 @@ describe("what a standby gave back, on the router", () => {
     expect(states.call({ jobs: () => agent.queue.list() } as Computer)["ci/mine"]).toBe("canceled");
   });
 
+  it("waits for the project's folder when that can't be read as it comes, and goes on once it can", async () => {
+    const { commit, build } = await pushed();
+    place.cloud.end(build.id, passed({ word: "yes" }));
+    const test = await place.started("ci/test");
+    place.cloud.end(test.id, passed());
+    await until("the other to wait", () => container.states()["ci/mine"] === "queued");
+    await until("the statuses", () => place.last(commit).test === "success");
+    await until("that to be kept", async () => (await keeper.once({})).copy === undefined);
+    await keeper.stop();
+    await container.crash();
+    // Its settings don't watch a branch as they are now: no run of any repository but a watched one is gone on with.
+    const settings = join(place.root, "web", ".towerline", "towerline.yml");
+    writeFileSync(settings, "watch: main\n");
+    const first = place.router({ main: commit });
+    await first.agent.takeBack(given());
+    await until("why to be said", () => place.said.some((line) => line.includes("isn't watched here, or its folder")));
+    expect([first.jobs().length, first.states()["ci/mine"]]).toEqual([3, "canceled"]);
+    await first.crash();
+    writeFileSync(settings, CI[".towerline/towerline.yml"]);
+    place.router();
+    await until("the rest to run", () => place.last(commit).mine === "success");
+  });
+
   it("goes on where it runs, when its container was gone before it could give it", async () => {
     const { commit, build } = await pushed();
     await until("where it runs to be kept", () => container.agent.queue.get(build.id)?.remote !== undefined);
@@ -177,7 +200,7 @@ describe("taking in another queue's state", () => {
     return p;
   };
   const said: string[] = [];
-  const options = { root: () => "/here", follows: () => false, say: (line: string) => void said.push(line) };
+  const options = { follows: () => false, say: (line: string) => void said.push(line) };
   const packed = (text: string) => Buffer.from(Bun.gzipSync(text)).toString("base64");
   beforeEach(() => void said.splice(0));
 
@@ -225,7 +248,7 @@ describe("taking in another queue's state", () => {
       readFileSync(join(here.logs, `${first.id}.log`), "utf8"),
       existsSync(join(here.logs, "jnone.log")),
     ]).toEqual(["passed\n", false]);
-    expect(to.openRuns()).toMatchObject([{ id: "r1", how: { root: "/here", back: 5 } }]);
+    expect(to.openRuns()).toMatchObject([{ id: "r1", how: { root: "", back: 5 } }]);
     expect(new Made(here.celesto).all()).toEqual(asked);
     to.runEnded("r1");
     // One that went on here has more in its log than what was given.
@@ -259,25 +282,25 @@ describe("taking in another queue's state", () => {
     const again = { job: "x", entry: "1", on: "local", container: "their/image" };
     const [one, two] = [from.add({ ...request, again }), from.add({ ...request, again: { folder: "/there" } })];
     from.runBegan(watched);
-    const its = (sql?: string, more = {}) => {
+    const its = (sql?: string) => {
       const to = new Store(":memory:");
-      takeBack(to, here, { copy: changed(from, sql), logs: {} }, { ...options, ...more, now: 5 });
+      takeBack(to, here, { copy: changed(from, sql), logs: {} }, { ...options, now: 5 });
       return to;
     };
     const to = its();
     expect([to.get(one.id)?.again, to.get(two.id)?.again]).toEqual([{ job: "x", entry: "1" }, undefined]);
     const args = ["--report", "--on-remote", "--set", "all", "--commit", watched.commit, "--repo", REPO];
-    expect(to.openRuns().map(({ how }) => how)).toEqual([{ args, root: "/here", back: 5 }]);
-    // Not one of a repository that isn't watched here, nor one that says no set, or no commit, or no branch.
-    for (const [sql, more] of [
-      ["select 1", { root: () => undefined }],
-      [`update runs set how = '{"args":["--","sh"],"root":"/"}'`],
-      [`update runs set how = '{"args":["--set","--log"],"root":"/"}'`],
-      ["update runs set commit_sha = 'main'"],
-      ["update runs set branch = null"],
-      ["update runs set repo = null"],
-    ] as [string, object?][])
-      expect([sql, its(sql, more).openRuns()]).toEqual([sql, []]);
+    // From which folder is this machine's to say, once it is gone on with.
+    expect(to.openRuns().map(({ how }) => how)).toEqual([{ args, root: "", back: 5 }]);
+    // Not one that says no set, or no commit, or no branch.
+    for (const sql of [
+      `update runs set how = '{"args":["--","sh"],"root":"/"}'`,
+      `update runs set how = '{"args":["--set","--log"],"root":"/"}'`,
+      "update runs set commit_sha = 'main'",
+      "update runs set branch = null",
+      "update runs set repo = null",
+    ])
+      expect([sql, its(sql).openRuns()]).toEqual([sql, []]);
     from.close();
   });
 

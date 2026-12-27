@@ -130,7 +130,7 @@ describe("whose a push is", () => {
     await its.time.pass(ANYWAY_MS - MINUTE);
     expect(its.router.last).toMatchObject({ yours: false, standby: { why: "stop failed" } });
     await its.time.pass(2 * MINUTE);
-    expect(its.router.last).toMatchObject({ yours: true });
+    expect(its.router.last).toMatchObject({ yours: true, shared: true });
     // It is stopped as soon as it can be.
     its.failing.stop = 0;
     await its.time.pass(6 * MINUTE);
@@ -485,11 +485,18 @@ describe("the times", () => {
     holding.asks(BEAT_MS);
     expect(holding.answered(BEAT_MS, { yours: true, round: 3 })).toBe(false);
     expect(holding.holds(SILENT_MS)).toBe(true);
-    // Its clock was set back: how long ago it asked isn't known any more.
+    // Its clock was set back: how long ago it asked isn't known any more, also not once it asks again.
     expect(holding.holds(0)).toBe(false);
+    holding.asks(0);
+    expect(holding.holds(1)).toBe(false);
+    expect(holding.answered(0, { yours: true, round: 3 })).toBe(true);
+    holding.took(0, { round: 3 });
+    expect([holding.holds(1), holding.shared(1)]).toEqual([true, false]);
+    holding.answered(BEAT_MS, { yours: true, round: 3, shared: true });
+    expect(holding.shared(BEAT_MS)).toBe(true);
     holding.asks(2 * BEAT_MS);
     expect(holding.answered(2 * BEAT_MS, { yours: false, round: 4 })).toBe(false);
-    expect([holding.holds(2 * BEAT_MS), holding.round]).toEqual([false, undefined]);
+    expect([holding.holds(2 * BEAT_MS), holding.shared(2 * BEAT_MS), holding.round]).toEqual([false, false, undefined]);
   });
 });
 

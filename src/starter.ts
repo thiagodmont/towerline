@@ -76,6 +76,8 @@ export interface Answer {
   schema: 1;
   /** Whether the router takes new pushes: for `SILENT_MS` from when it asked, as it is away for the starter after that. */
   yours: boolean;
+  /** A standby may take the same: it can't be asked nor stopped (`ANYWAY_MS`). */
+  shared?: true;
   /** How many times a standby has begun to take pushes. */
   round: number;
   /** The heads the standby dealt with, by repository, until the router says that it has them. */
@@ -210,6 +212,7 @@ export class Starter {
       const [parcel] = kept.parcels;
       return {
         ...{ schema: 1 as const, yours, round: kept.round },
+        ...(yours && standing?.takes === true ? { shared: true as const } : {}),
         ...(yours && kept.heads !== undefined ? { heads: await this.#heads(kept) } : {}),
         ...(yours && parcel !== undefined ? { parcel: { id: parcel.id, logs: parcel.logs } } : {}),
         ...(standing === undefined

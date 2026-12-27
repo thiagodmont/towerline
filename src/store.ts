@@ -823,6 +823,11 @@ export class Store {
     })();
   }
 
+  /** Has a run be gone on with from this folder. */
+  goesFrom(id: string, root: string): void {
+    this.#db.query("update runs set how = json_set(how, '$.root', $root) where id = $id").run({ id, root });
+  }
+
   /**
    * Takes in the jobs and the runs of another state, but for those it has already: all of them, or none. The file is one
    * that a `Store` opened, so it has this one's tables. Says the ids of both, in the order they came.

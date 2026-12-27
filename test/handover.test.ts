@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gitWith } from "../src/checkout.ts";
 import type { Ended } from "../src/model.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { FolderHost } from "./fixtures/folderhost.ts";
@@ -30,10 +29,13 @@ let standbys: Computer[];
 let router: Computer | undefined;
 const began = performance.now();
 const now = () => 1_000_000 + (performance.now() - began) * PACE;
+/** The time on the router's clock, when that stands still. */
+let stands: number | undefined;
 
 beforeEach(() => {
   place = new Place();
   standbys = [];
+  stands = undefined;
   host = new FolderHost({
     ...{ folder: join(place.root, "kept"), hash: HASH, now, pace: PACE },
     make: async () => {
@@ -62,15 +64,15 @@ afterEach(async () => {
 });
 
 /** The computer is on, as it was left. */
-function wakes(watch?: Parameters<Place["router"]>[2]): Computer {
+function wakes(): Computer {
   writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
-  router = place.router(undefined, { starterTimes: { now, pace: PACE } }, watch);
+  router = place.router(undefined, { starterTimes: { now: () => stands ?? now(), pace: PACE } });
   return router;
 }
 /** One that has watched its branches for a while, and whose starter knows the head it dealt with. */
-async function watching(watch?: Parameters<typeof wakes>[0]): Promise<Computer> {
+async function watching(): Promise<Computer> {
   const head = place.push();
-  const its = wakes(watch);
+  const its = wakes();
   await until("the starter to know its head", async () => (await host.read("router"))?.includes(head));
   return its;
 }
@@ -137,21 +139,19 @@ describe("a router and its standby", () => {
   });
 
   it("run a push once when they can't hear each other, by its status", async () => {
-    // Both would run it if they saw it in the same second: nothing would tell them that the other has it.
-    let looks: Promise<void> | undefined;
-    const git = gitWith({ ...process.env, GIT_CONFIG_GLOBAL: place.gitconfig });
-    const its = await watching({ git: async (...asked) => (await looks, git(...asked)) });
-    const later = Promise.withResolvers<void>();
+    const its = await watching();
     host.hears = false;
     await said("doesn't answer");
     await standby();
-    looks = later.promise;
+    // Both look 25 times a second. The router's clock stands still: a status takes a while to be there, and how long this
+    // computer needs for it, with all that it does at a time, isn't what is asked here.
+    stands = now();
     const commit = place.push();
-    await until("it to be said", () => place.last(commit).build !== undefined);
-    later.resolve();
     // The router sees it at its next look, and leaves it to the other.
     await until("it to be seen", () => readFileSync(its.p.watched, "utf8").includes(commit));
     expect([its.jobs(), place.cloud.started.length]).toEqual([[], 1]);
+    await said("not run: another Towerline has its jobs already");
+    stands = undefined;
     // Heard again, each goes on with its own.
     host.hears = true;
     await said("the starter of its standby answers again");

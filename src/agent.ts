@@ -579,7 +579,7 @@ export function startAgent({
           const { root } = its.how;
           // One that a standby gave back may be of a commit that this machine never saw. One of a push that no working
           // tree here has: its clone is made again when it is gone.
-          if (its.how.back !== undefined) await bringBack(root, its);
+          if (its.how.back !== undefined) await bringBack(id, its.repo, its);
           else if (root === cloneOf(p.pushed, its.repo)) await pushes.bring(its.repo, its.commit);
         }
         return startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir });
@@ -590,7 +590,9 @@ export function startAgent({
      * Has a commit that a standby ran be here, from its branch: a code host gives any commit by its id, a stranger's pull
      * request's too, and which one it is comes from a copy kept elsewhere.
      */
-    const bringBack = async (root: string, { commit, branch }: Pick<OpenRun, "commit" | "branch">) => {
+    const bringBack = async (id: string, repo: string, { commit, branch }: Pick<OpenRun, "commit" | "branch">) => {
+      const root = await watcher?.rootOf(repo);
+      if (root === undefined) throw new Error("its repository isn't watched here, or its folder can't be read now");
       const git = gitWith(env);
       const [head = ""] = (await git(["ls-remote", "origin", `refs/heads/${branch}`], root)).out.split("\t");
       if (head === "") throw new Error(`its branch isn't on its remote, or can't be asked for`);
@@ -598,6 +600,7 @@ export function startAgent({
       if (code !== 0) throw new Error(`couldn't fetch ${head.slice(0, 12)}: ${lastLine(err) || `exit ${code}`}`);
       if ((await git(["merge-base", "--is-ancestor", commit, head], root)).code !== 0)
         throw new Error(`${commit.slice(0, 12)} isn't on its branch any more`);
+      (store as Store).goesFrom(id, root);
     };
     let finishing: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
@@ -927,10 +930,8 @@ export function startAgent({
     /** What was said that a standby can't stand in for. */
     const unsaid = new Set<string>();
     const takeBack = async (given: GivenBack) => {
-      const roots = await watcher?.roots();
       if (stopping) throw new Error("the agent is stopping");
       const { jobs, runs } = takeIn(opened, p, given, {
-        root: (repo) => roots?.get(repo),
         follows: (job) => queue.follows(job),
         say,
       });
@@ -964,7 +965,7 @@ export function startAgent({
           ? {
               // Its standby may have it, when the two couldn't hear each other. No answer keeps no router waiting.
               elsewhere: async (head: string, repo: string) =>
-                beats?.has === true && (await (hostOf ?? codeHostOf)(repo)?.hasStatus(head)) === true,
+                beats?.elsewhere(head, async () => (hostOf ?? codeHostOf)(repo)?.hasStatus(head)) ?? false,
               takes,
               onKept: () => beats?.soon(),
             }

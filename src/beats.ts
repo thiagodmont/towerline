@@ -5,7 +5,7 @@ import type { MachineView } from "./machines.ts";
 import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./standby.ts";
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
-import type { Watched } from "./watch.ts";
+import { headsKept, type Listed, WATCH_MS } from "./watch.ts";
 
 /*
  * A router's side of having a standby (docs/plan/standby.md › What the two say): it says that it is there, with all that a
@@ -24,6 +24,12 @@ export interface StarterAt {
 /** How long an answer may take, and a log or a copy that is given back. */
 const ANSWER_MS = 10_000;
 const PARCEL_MS = 60_000;
+
+/**
+ * How long a new head lies here while a standby may take it too: that one looks as often as this router does, and its
+ * status takes a moment to be there.
+ */
+export const LET_LIE_MS = WATCH_MS + 15_000;
 
 /** How long whether this machine makes containers is known for. */
 const CONTAINERS_MS = 10 * 60_000;
@@ -67,7 +73,7 @@ export interface AboutRouter {
   containers: boolean;
   /** Its cloud targets. */
   targets: readonly string[];
-  watched: readonly Watched[];
+  watched: Listed;
   /** The heads it dealt with, as the watcher keeps them. */
   seen: Readonly<Record<string, string>>;
   /** Hears what no standby can stand in for, and why. */
@@ -86,13 +92,10 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
   }));
   if (router === undefined || typeof router.machine === "string") throw new Error(router?.machine as string);
   const repositories: StandsFor["repositories"] = [];
-  for (const { project, root, repo, watch } of watched) {
+  for (const project of watched.never) left(`\`${project}\`: its settings can't be read now`);
+  for (const { project, root, repo, watch } of [...watched.now, ...watched.before]) {
     if (repositories.some((its) => its.repo === repo)) continue;
-    const at = `${root}\n`;
-    const heads = Object.entries(seen).flatMap(([key, head]) =>
-      key.startsWith(at) ? [[key.slice(at.length), head] as const] : [],
-    );
-    const heard = parseHeard({ project, repo, watch, heads: Object.fromEntries(heads) });
+    const heard = parseHeard({ project, repo, watch, heads: headsKept(seen, { root, repo }) });
     if (typeof heard === "string") left(heard);
     else repositories.push(heard);
   }
@@ -158,6 +161,8 @@ export class Beats {
   #last: Answer | undefined;
   /** What was taken in last: said with each beat, as any may be lost. */
   #took: string | undefined;
+  /** Since when each new head lies here (`LET_LIE_MS`). */
+  readonly #lie = new Map<string, number>();
   #adopting = false;
   #taking = false;
   #containers: { is: boolean; at: number } | undefined;
@@ -181,9 +186,20 @@ export class Beats {
     return this.#holding?.holds(this.#now()) !== false;
   }
 
-  /** Whether it has a standby, which may have a push already. */
-  get has(): boolean {
-    return this.#holding !== undefined;
+  /**
+   * Whether its standby has a new head, as its status on the code host says (`hasStatus`). Both may take the same one
+   * while they can't hear each other: the standby runs it as it sees it, and this router once it has lain for a while
+   * with no status (`later` before that). No answer from the code host keeps no router waiting.
+   */
+  async elsewhere(head: string, hasStatus: () => Promise<boolean | undefined>): Promise<boolean | "later"> {
+    if (this.#holding === undefined) return false;
+    const has = (await hasStatus()) === true;
+    const now = this.#now();
+    if (!this.#holding.shared(now)) this.#lie.clear();
+    if (has || !this.#holding.shared(now)) return has;
+    const since = this.#lie.get(head) ?? now;
+    this.#lie.set(head, since);
+    return now - since < LET_LIE_MS ? "later" : false;
   }
 
   /** Says that it is there, again and again. */
@@ -264,7 +280,10 @@ export class Beats {
       const wait = holding.unanswered();
       const why = (error as Error).message;
       if (holding.alone(this.#now()) && !this.#stopped)
-        this.#once("starter", `the starter of its standby doesn't answer (${why}): it goes on without`);
+        this.#once(
+          "starter",
+          `the starter of its standby doesn't answer (${why}): it goes on without, and runs what is pushed a minute later, unless the standby has it`,
+        );
       return wait;
     }
   }
@@ -312,6 +331,8 @@ export class Beats {
         }
         await this.#o.takeBack({ copy: JSON.parse(copy) as GivenBack["copy"], logs: all });
       }
+      // Another starter's have the same names.
+      if (this.#at?.address !== at.address || this.#at.key !== at.key) return;
       this.#said.delete("parcel");
       this.#took = id;
       this.soon();

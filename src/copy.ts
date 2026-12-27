@@ -166,8 +166,6 @@ export interface GivenBack {
 }
 
 export interface TakeBackOptions {
-  /** The folder here of a repository that this machine watches: the runs of any other aren't gone on with. */
-  root: (repo: string) => string | undefined;
   /** Whether a job that ran on a cloud still is followed from here. */
   follows: (job: Job) => boolean;
   /** Hears what couldn't be kept, though the rest was taken in. */
@@ -177,14 +175,15 @@ export interface TakeBackOptions {
 
 /**
  * How a run that a standby began is gone on with here: as the set of a watched branch, made anew from its name. The copy
- * was kept on another's machine, and its words would be a command on this one.
+ * was kept on another's machine, and its words would be a command on this one. From which folder is seen as it is, by its
+ * repository's address (`Watcher.rootOf`): that one may not open now.
  */
-function howHere({ how, repo, commit, branch }: OpenRun, root: string | undefined, back: number): RunHow | undefined {
+function howHere({ how, repo, commit, branch }: OpenRun, back: number): RunHow | undefined {
   const set = how.args[how.args.indexOf("--set") + 1] ?? "";
-  if (root === undefined || repo === undefined || branch === undefined) return undefined;
+  if (repo === undefined || branch === undefined) return undefined;
   if (!how.args.includes("--set") || !SET_NAME.test(set) || !FULL_SHA.test(commit)) return undefined;
   const report = how.args.includes("--report") ? ["--report"] : [];
-  return { args: [...report, "--on-remote", "--set", set, "--commit", commit, "--repo", repo], root, back };
+  return { args: [...report, "--on-remote", "--set", set, "--commit", commit, "--repo", repo], root: "", back };
 }
 
 /** A job of a standby is run again as the job of its project that it is, and nothing else that the copy says. */
@@ -201,7 +200,7 @@ export function takeBack(
   store: Store,
   p: Paths,
   { copy, logs }: GivenBack,
-  { root, follows, say, now = Date.now() }: TakeBackOptions,
+  { follows, say, now = Date.now() }: TakeBackOptions,
 ): { jobs: string[]; runs: string[] } {
   const file = aFile(p);
   const log = logIn(p);
@@ -213,7 +212,7 @@ export function takeBack(
         if (!RUN_ID.test(id)) throw new Error("the copy has a run whose id isn't one of Towerline's");
       given.moveTo({
         ...{ log, again: againHere },
-        how: (run) => howHere(run, run.repo === undefined ? undefined : root(run.repo), now),
+        how: (run) => howHere(run, now),
       });
       given.abandon(follows);
       try {

@@ -20,6 +20,8 @@ export class Holding {
   /** Until when the last answer lets it take pushes. */
   #until = Number.NEGATIVE_INFINITY;
   #alone = false;
+  /** Whether a standby may take them too, as its starter said. */
+  #shared = false;
   #unanswered = 0;
   #asked = Number.NEGATIVE_INFINITY;
   /** The round whose pushes it holds, once it has the heads that came with it. */
@@ -32,7 +34,6 @@ export class Holding {
 
   /** Whether it takes new pushes now. */
   holds(now: number): boolean {
-    // Not by a clock that was set back since: it would hold them for longer than the starter waits.
     return (now >= this.#asked && now < this.#until) || this.alone(now);
   }
 
@@ -41,8 +42,15 @@ export class Holding {
     return this.#alone && now - this.#asked <= SLEPT_MS;
   }
 
+  /** Whether a standby may take the same pushes as it does now. */
+  shared(now: number): boolean {
+    return this.#shared || this.alone(now);
+  }
+
   /** A beat is about to be said. */
   asks(now: number): void {
+    // By a clock that was set back, what the last answer gave would be good for longer than the starter waits.
+    if (now < this.#asked) this.#until = Number.NEGATIVE_INFINITY;
     if (now - this.#asked > SLEPT_MS) {
       this.#alone = false;
       this.#unanswered = 0;
@@ -54,10 +62,11 @@ export class Holding {
    * The beat said at `asked` was answered. Whether the heads that came with it are to be taken on before anything else
    * (`took`, once they are): not while it holds the pushes already, as its own are newer.
    */
-  answered(asked: number, { yours, round }: Pick<Answer, "yours" | "round">): boolean {
+  answered(asked: number, { yours, round, shared }: Pick<Answer, "yours" | "round" | "shared">): boolean {
     const held = this.#round !== undefined && this.#round === round && this.holds(asked);
     this.#unanswered = 0;
     this.#alone = false;
+    this.#shared = shared === true;
     if (!yours) {
       this.#until = Number.NEGATIVE_INFINITY;
       this.#round = undefined;

@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AboutRouter, Beats, type BeatsOptions, readStarter, standsForOf } from "../src/beats.ts";
+import { type AboutRouter, Beats, type BeatsOptions, LET_LIE_MS, readStarter, standsForOf } from "../src/beats.ts";
 import type { GivenBack } from "../src/copy.ts";
 import type { MachineView } from "../src/machines.ts";
 import { parseStandsFor, type StandsFor } from "../src/standby.ts";
 import { type Answer, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
 import { hashOf, starterApi } from "../src/starterapi.ts";
-import { WATCHED } from "../src/watch.ts";
+import { type Listed, WATCHED, type Watched } from "../src/watch.ts";
 import { until } from "./until.ts";
 
 const KEY = "k".repeat(43);
@@ -59,15 +59,16 @@ describe("what a standby would need", () => {
       ...{ name: "mac", system: "darwin", arch: "arm64", slots: 2, containers: null, labels: ["chrome"], here: true },
       ...{ projects: null, ...change },
     }) as MachineView;
+  const listed = (now: Watched[], more: Partial<Listed> = {}): Listed => ({ now, before: [], never: [], ...more });
   const about = (change: Partial<AboutRouter> = {}): AboutRouter => ({
-    ...{ machines: [machine()], containers: true, targets: ["instabox"], seen: {}, watched: [], ...change },
+    ...{ machines: [machine()], containers: true, targets: ["instabox"], seen: {}, watched: listed([]), ...change },
   });
 
   it("is this machine, the others, and each repository once, with the heads it dealt with", () => {
-    const watched = [
+    const watched = listed([
       { project: "web", root: "/web", repo: REPO, watch: { main: "all", "*": "ci" } },
       { project: "again", root: "/web2", repo: REPO, watch: {} },
-    ];
+    ]);
     const others = [
       machine({ name: "mini", here: false, containers: true, labels: null, projects: [REPO] }),
       machine({ name: "new", here: false, system: null }),
@@ -93,20 +94,26 @@ describe("what a standby would need", () => {
 
   it("leaves out what no standby could watch, saying so, and is nothing without this machine", () => {
     const left: string[] = [];
-    const watched = [
-      { project: "here", root: "/here", repo: undefined, watch: {} },
-      { project: "web", root: "/web", repo: REPO, watch: {} },
-    ];
+    const watched = listed(
+      [
+        { project: "here", root: "/here", repo: undefined, watch: {} },
+        { project: "web", root: "/web", repo: REPO, watch: {} },
+      ],
+      { never: ["slow"] },
+    );
     const its = standsForOf(about({ watched, left: (what) => void left.push(what) }));
     expect([its.repositories.map(({ project }) => project), left]).toEqual([
       ["web"],
-      [expect.stringContaining("`here`")],
+      ["`slow`: its settings can't be read now", expect.stringContaining("`here`")],
     ]);
     expect(standsForOf(about({ watched })).repositories).toHaveLength(1);
     expect(() => standsForOf(about({ machines: [machine({ slots: null })] }))).toThrow("`slots`");
     expect(() => standsForOf(about({ machines: [] }))).toThrow();
   });
 });
+
+/** Whether it has a standby: one that has any head, then. */
+const has = async (its: Beats) => (await its.elsewhere(HEAD, async () => true)) === true;
 
 /** What a starter answers a router, one after the other: the last again and again. */
 class Told {
@@ -182,13 +189,13 @@ describe("a router's beats", () => {
   it("are none without a starter, and it takes all that is pushed", async () => {
     const its = starts();
     await Bun.sleep(50);
-    expect([its.takes, its.has, told.beats]).toEqual([true, false, []]);
+    expect([its.takes, await has(its), told.beats]).toEqual([true, false, []]);
     // It has one from the next on, and none again once that is gone.
     at();
     await until("it to hold", () => holds === 1);
-    expect([its.takes, its.has]).toEqual([true, true]);
+    expect([its.takes, await has(its)]).toEqual([true, true]);
     rmSync(file());
-    await until("it to have none", () => !its.has);
+    await until("it to have none", async () => !(await has(its)));
     const { length } = told.beats;
     await Bun.sleep(50);
     expect([its.takes, told.beats.length]).toEqual([true, length]);
@@ -207,7 +214,7 @@ describe("a router's beats", () => {
         });
       },
     });
-    expect([its.takes, its.has]).toEqual([false, true]);
+    expect([its.takes, await has(its)]).toEqual([false, true]);
     await heard(3);
     // Not before it has taken them on, and once however often they are said.
     expect([its.takes, adopted]).toEqual([false, [heads]]);
@@ -278,12 +285,33 @@ describe("a router's beats", () => {
     writeFileSync(file(), "{");
     its = starts();
     await until("it to go on alone", () => its.takes);
-    expect([its.has, said.at(-1)]).toEqual([true, expect.stringContaining("isn't JSON")]);
+    expect([await has(its), said.at(-1)]).toEqual([true, expect.stringContaining("isn't JSON")]);
     // Put right, it is as any other.
     told.answers = [{}];
     at();
     await until("it to hold", () => holds > 0);
     expect(said.at(-1)).toBe("the starter of its standby answers again");
+  });
+
+  it("let a new head lie while a standby may take it too, and leave it to that one once it has a status", async () => {
+    at();
+    const its = starts();
+    const asks = (head: string, status?: boolean) => its.elsewhere(head, async () => status);
+    await until("it to hold", () => holds === 1);
+    // The pushes are this router's alone.
+    expect([await asks("a", false), await asks("a", true)]).toEqual([false, true]);
+    for (const answer of [{ shared: true }, new Error("broken")] as const) {
+      told.answers = [answer];
+      await until("both to take them", async () => (await asks("a", false)) === "later");
+      now += LET_LIE_MS - 1;
+      expect([await asks("a", false), await asks("b")]).toEqual(["later", "later"]);
+      now += 1;
+      // It had none, or it isn't known: this router's then. The other one began to lie later.
+      expect([await asks("a", false), await asks("a"), await asks("b")]).toEqual([false, false, "later"]);
+      expect(await asks("b", true)).toBe(true);
+      told.answers = [{}];
+      await until("them to be its own again", async () => (await asks("c", false)) === false);
+    }
   });
 
   it("say at once what changed, and not that this machine makes containers when it can't be known", async () => {
@@ -359,6 +387,38 @@ describe("a router's beats", () => {
     writeFileSync(file(), JSON.stringify({ address: other.address, key: KEY }));
     await until("the other to be heard", () => other.beats.length > 0);
     expect(Object.keys(other.beats[0] as Beat).sort()).toEqual(["schema", "stand", "standsFor", "version"]);
+    its.stop();
+    await other.server.stop(true);
+  });
+
+  it("don't say to another starter that they have what the one before gave", async () => {
+    at();
+    told.parcels = { w1: "{}" };
+    told.answers = [{ parcel: { id: "w1", logs: [] } }];
+    let done = () => {};
+    const its = starts({
+      takeBack: (one) => {
+        given.push(one);
+        return new Promise((resolve) => {
+          done = resolve;
+        });
+      },
+    });
+    await until("it to be brought", () => given.length === 1);
+    // The other's first has the same name.
+    const other = new Told(await hashOf(KEY));
+    other.parcels = { w1: '{"asked":[]}' };
+    other.answers = [{ parcel: { id: "w1", logs: [] } }];
+    writeFileSync(file(), JSON.stringify({ address: other.address, key: KEY }));
+    await until("the other to be heard", () => other.beats.length > 0);
+    done();
+    await until("the other's to be brought", () => given.length === 2);
+    expect([given[1]?.copy, other.beats.some((beat) => beat.took !== undefined)]).toEqual([
+      { asked: [] },
+      false,
+    ] as never);
+    done();
+    await until("that to be said", () => other.beats.at(-1)?.took === "w1");
     its.stop();
     await other.server.stop(true);
   });
