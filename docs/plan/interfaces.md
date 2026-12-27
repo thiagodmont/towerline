@@ -197,8 +197,8 @@ is there only on a machine that has one set up. Who has none is shown nothing ab
 - **What it did while this machine was away has a list of its own** for an hour, or until it stands in again (`back.json`, by the
   jobs' ids): nobody saw it run. Those that didn't pass come first. The menu names three of `ls --json`'s five, the
   dashboard three and up to 100 more behind a button. They aren't among those that ended lately meanwhile, and the queue has them as
-  any other job. One that only waited there, for this machine, did nothing: it isn't in this list but in that one, as after a
-  restart. `ls --json` alone asks for it (`/v1/jobs?back=1`), so nothing else reads the file.
+  any other job. One that only waited there, for this machine or until a newer run replaced it, did nothing: it isn't in this list
+  but in that one. `ls --json` alone asks for it (`/v1/jobs?back=1`), so nothing else reads the file.
 - **On the Runs page** a strip says that the standby has the pushes still, for the minute that it takes to give them back.
 - **On the Machines page** its part says whose pushes it hears, and why not the others', when its starter answered, and where that
   is. Pause does what the command does: the starter has heard of it by the time the page says so. The page changes nothing else of
