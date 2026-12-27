@@ -105,7 +105,12 @@ async function asks(...args: string[]) {
     },
   };
   const io = { out: (text: string) => (out += text), err: (text: string) => (err += text) };
-  const code = await router(args, io, sys, Date.now, { fetcher: account.fetch, pollMs: 1, waitMs: 300 });
+  const code = await router(args, io, sys, Date.now, {
+    fetcher: account.fetch,
+    path: join(dir, "bin"),
+    pollMs: 1,
+    waitMs: 300,
+  });
   return { code, out, err };
 }
 const add = (...args: string[]) => asks("add", "cloudflare", "--yes", ...args);
@@ -299,11 +304,50 @@ describe("towerline router add cloudflare", () => {
     for (const said of [
       "https://github.com/settings/personal-access-tokens/new?name=Towerline+standby&target_name=acme&expires_in=366&contents=read&statuses=write&actions=write\n",
       `for "Only select repositories": acme/web. It has Contents (read), Commit statuses (read and write), Actions (read and write), and lives for 366 days.\n`,
-      "An API key of instabox's.\nIt isn't shown as you type it; only Enter leaves it out: ",
+      "It isn't shown as you type it: \nGot it\n✓ GitHub takes it, for acme/web\n",
+      "An API key of instabox's.\nIt isn't shown as you type it; only Enter leaves it out: \nGot it\n",
+      "boat's API key: the one that `CI_BOAT_KEY` has here\n",
       "No `CI_CELESTO_KEY`: a push with a job that runs only there waits for this machine\n",
       "Go on? [y/N] ",
     ])
       expect(err).toContain(said);
+  });
+
+  it("tries a typed GitHub token at once, and asks again for one that is good for nothing", async () => {
+    delete env.CI_GITHUB_KEY;
+    const its: string[] = [];
+    // The first is refused, and the second doesn't have the repository.
+    account.answers = (_, url) => {
+      const nth = its.length;
+      if (url.endsWith("/rate_limit") && its.push(url) === 1) return new Response("", { status: 401 });
+      return nth === 2 && url.includes("/repos/") ? Response.json({}, { status: 404 }) : undefined;
+    };
+    typed = { secrets: ["cut-sho", "another's", "good"], lines: ["y"] };
+    const { code, err } = await asks("add", "cloudflare");
+    expect([code, its.length, theWorker().secrets.GH_TOKEN]).toEqual([EXIT.ok, 3, "good"]);
+    const again = "\nPaste another, or press Ctrl-C to stop. It isn't shown as you type it: \nGot it\n";
+    expect(err).toContain(
+      [
+        "It isn't shown as you type it: \nGot it\n",
+        `that GitHub token can't be used. GitHub refuses it: it is mistyped, revoked or expired${again}`,
+        "the GitHub token isn't enough for what the standby would hear\n",
+        `  acme/web: it doesn't have it, or its user may not push to it${again}`,
+        "✓ GitHub takes it, for acme/web\ninstabox's API key: the one that `CI_INSTABOX_KEY` has here\n",
+      ].join(""),
+    );
+    // One that nobody typed ends it, and so does no other.
+    await remove();
+    account.answers = (_, url) => (url.endsWith("/rate_limit") ? new Response("", { status: 401 }) : undefined);
+    env.CI_GITHUB_KEY = "old";
+    expect((await asks("add", "cloudflare")).code).toBe(EXIT.error);
+    delete env.CI_GITHUB_KEY;
+    typed = { secrets: ["cut-sho", ""], lines: ["y"] };
+    expect((await asks("add", "cloudflare")).err).toEndWith("needs a GitHub token of its own (`CI_GITHUB_KEY`)\n");
+    // GitHub not answering says nothing of a token.
+    account.answers = (_, url) => (url.endsWith("/rate_limit") ? new Response("", { status: 502 }) : undefined);
+    typed = { secrets: ["good", "good"], lines: ["y"] };
+    expect((await asks("add", "cloudflare")).err).toEndWith("GitHub answers 502 to what the token may do\n");
+    expect(account.workers.size).toBe(0);
   });
 
   it("makes nothing when a person says no, or types no key, or when nobody is there to say yes", async () => {

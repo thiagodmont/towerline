@@ -57,6 +57,8 @@ export function readMade(file: string): Made | undefined {
 
 export interface SetUpOptions {
   fetcher?: typeof fetch;
+  /** Where Cloudflare's command line is looked for (`WranglerOptions.path`). */
+  path?: string;
   /** How long between two questions to the agent, and how long a container may take to be made. */
   pollMs?: number;
   waitMs?: number;
@@ -69,13 +71,14 @@ const WAIT_MS = 8 * 60_000;
 async function withWrangler<T>(
   sys: System,
   dir: string,
-  { fetcher }: SetUpOptions,
+  { fetcher, path }: SetUpOptions,
   work: (wrangler: Wrangler, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const stopping = new AbortController();
   const unheard = sys.onSignal(() => stopping.abort(new Error("stopped")));
   const { signal } = stopping;
-  const wrangler = new Wrangler({ sys, dir, signal, ...(fetcher === undefined ? {} : { fetcher }) });
+  const where = { ...(fetcher === undefined ? {} : { fetcher }), ...(path === undefined ? {} : { path }) };
+  const wrangler = new Wrangler({ sys, dir, signal, ...where });
   try {
     return await work(wrangler, signal);
   } finally {
@@ -102,10 +105,11 @@ const TOKEN_VAR = "CI_GITHUB_KEY";
 
 const CELESTO_KEY = KEY_VARS[CELESTO] as string;
 
-/** A key that the standby is to have: the secret it is there, where it is looked for here, and how it is asked for. */
+/** A key that the standby is to have: the secret it is there, where it is looked for here, what it is, and how it is asked for. */
 interface Key {
   name: string;
   variable: string;
+  is: string;
   what: string;
 }
 
@@ -153,16 +157,18 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     const there = made === undefined ? [] : await wrangler.secrets(worker);
     const variables = keyVarsOf(p);
     const keys: Key[] = [
-      { name: "GH_TOKEN", variable: TOKEN_VAR, what: tokenText(all.hears, clouds) },
+      { name: "GH_TOKEN", variable: TOKEN_VAR, is: "The GitHub token", what: tokenText(all.hears, clouds) },
       ...Object.entries(KEY_VARS)
         .filter(([cloud]) => clouds.includes(cloud))
-        .map(([cloud, name]) => ({ name, variable: variables[cloud] ?? name, what: `An API key of ${cloud}'s` })),
+        .map(([cloud, name]) => ({
+          ...{ name, variable: variables[cloud] ?? name },
+          ...{ is: `${cloud}'s API key`, what: `An API key of ${cloud}'s` },
+        })),
     ];
     say(KEPT);
-    const given = await ask(keys, there, io, sys, signal);
-    const token = given.GH_TOKEN;
     const starts = clouds.includes(GITHUB);
-    const view = token === undefined ? now : await heardWith(token, all, starts, options.fetcher);
+    const tries = (token: string) => heardWith(token, all, starts, options.fetcher);
+    const { given, heard: view = now } = await ask(keys, there, tries, io, sys, signal);
     const names = keys.map(({ name }) => name).filter((name) => name in given || there.includes(name));
     // GitHub's machines are a cloud too, and its token is their key.
     if (names.length < 2 && !starts)
@@ -400,34 +406,63 @@ function tokenText(hears: RouterView["hears"], clouds: readonly string[]): strin
   ].join("\n");
 }
 
-/** The keys that are given now, by the name they have there: from the environment, or typed. */
+/** A GitHub token that is good for nothing of what the standby would hear. */
+class TokenError extends Error {}
+
+/**
+ * The keys that are given now, by the name they have there: from the environment, or typed. A GitHub token is tried at once
+ * (`tries`), as its page is still open then: what the standby hears with it. One that was typed and is good for nothing is
+ * asked for again.
+ */
 async function ask(
   keys: readonly Key[],
   there: readonly string[],
+  tries: (token: string) => Promise<Heard>,
   io: Io,
   sys: System,
   signal: AbortSignal,
-): Promise<Record<string, string>> {
+): Promise<{ given: Record<string, string>; heard?: Heard }> {
   const given: Record<string, string> = {};
+  let heard: Heard | undefined;
+  const say = (text: string) => io.err(`${text}\n`);
+  const takes = async (name: string, value: string) => {
+    if (name === "GH_TOKEN") {
+      heard = await unlessStopped(tries(value), signal);
+      say(`✓ GitHub takes it, for ${heard.hears.map(({ repo }) => slugOf(repo)).join(", ")}`);
+    }
+    given[name] = value;
+  };
   const person = (["stdin", "stderr"] as const).every((stream) => sys.terminal(stream));
-  for (const { name, variable, what } of keys) {
+  for (const { name, variable, is, what } of keys) {
     const has = there.includes(name);
-    let { value } = providerKey(variable, sys.env);
-    if (value === undefined && person) {
-      const none = has ? "only Enter keeps the one that it has" : name === "GH_TOKEN" ? "" : "only Enter leaves it out";
-      io.err(`${what}.\nIt isn't shown as you type it${none === "" ? "" : `; ${none}`}: `);
+    const { value } = providerKey(variable, sys.env);
+    if (value !== undefined) {
+      say(`${is}: the one that \`${variable}\` has here`);
+      await takes(name, value);
+    }
+    const none = has ? "only Enter keeps the one that it has" : name === "GH_TOKEN" ? "" : "only Enter leaves it out";
+    const how = `It isn't shown as you type it${none === "" ? "" : `; ${none}`}: `;
+    if (value === undefined && person) io.err(`${what}.\n${how}`);
+    while (given[name] === undefined && person) {
       const typed = await sys.secret(signal);
-      io.err("\n");
+      say("");
       signal.throwIfAborted();
       if (typed === undefined) throw new Error("nothing was made");
-      value = typed.trim() || undefined;
+      const key = typed.trim();
+      if (key === "") break;
+      say("Got it");
+      try {
+        await takes(name, key);
+      } catch (error) {
+        if (!(error instanceof TokenError)) throw error;
+        io.err(`${error.message}\nPaste another, or press Ctrl-C to stop. ${how}`);
+      }
     }
-    if (value !== undefined) given[name] = value;
-    else if (has) continue;
-    else if (name === "GH_TOKEN") throw new Error(`the standby needs a GitHub token of its own (\`${variable}\`)`);
-    else io.err(`No \`${variable}\`: a push with a job that runs only there waits for this machine\n`);
+    if (given[name] !== undefined || has) continue;
+    if (name === "GH_TOKEN") throw new Error(`the standby needs a GitHub token of its own (\`${variable}\`)`);
+    say(`No \`${variable}\`: a push with a job that runs only there waits for this machine`);
   }
-  return given;
+  return { given, ...(heard === undefined ? {} : { heard }) };
 }
 
 /** What a standby with this token hears of what the last one hears or would. Throws when it is good for none of it. */
@@ -438,12 +473,12 @@ async function heardWith(token: string, view: Heard, starts: boolean, fetcher?: 
     starts,
   );
   const whys = Object.values(lacks);
-  if (whys.includes(REFUSED)) throw new Error(`that GitHub token can't be used. ${REFUSED}`);
+  if (whys.includes(REFUSED)) throw new TokenError(`that GitHub token can't be used. ${REFUSED}`);
   const isEnough = ({ repo }: { repo: string }) => lacks[repo] === undefined;
   const hears = view.hears.filter(isEnough);
   const left = view.hears.filter((one) => !isEnough(one));
   if (hears.length === 0)
-    throw new Error(
+    throw new TokenError(
       `the GitHub token isn't enough for what the standby would hear\n${left.map(({ repo }) => `  ${slugOf(repo)}: ${lacks[repo]}`).join("\n")}`,
     );
   const short = left.map(({ project, repo }) => ({

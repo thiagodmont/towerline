@@ -2,6 +2,12 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **`towerline router add cloudflare` says that a key arrived**, and tries the GitHub token as soon as it is typed: one that is good
+  for nothing is asked for again. Before, it was only tried after all of the questions, and the command ended there. A key
+  that the terminal has set already is named as it is taken.
+
 ## 0.32.0
 
 Pushes run on your clouds while your computer is asleep, a job says which of your machines can run it, and a cloud's jobs go on
