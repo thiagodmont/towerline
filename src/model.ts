@@ -120,6 +120,8 @@ export type Again = ({ job: string; entry?: string } | { folder: string }) & {
   container?: string;
   weight?: number;
   locks?: string[];
+  /** A standby gave it back: it is run again only while its commit is its branch's head, as it is all that a copy said. */
+  back?: true;
 };
 
 /** A workflow job as a target other than this machine runs it (`JobRequest.steps`). */

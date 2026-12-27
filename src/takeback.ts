@@ -4,13 +4,14 @@ import { parseRequest } from "./api.ts";
 import { writeSecret } from "./certificate.ts";
 import { parseRunToCome, type RunHow } from "./coming.ts";
 import { aFile, type Copy, LOG_MOST, logIn, removeState, STATE_MOST, unpacked } from "./copy.ts";
+import { jobNamed } from "./jobs.ts";
 import { ownKept } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
-import type { Again, Job } from "./model.ts";
+import { type Again, FINAL, type Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { SET_NAME } from "./routing.ts";
-import { type KeptRun, type OpenRun, Store } from "./store.ts";
+import { type KeptRun, type OpenRun, Store, tablesOf } from "./store.ts";
 
 /*
  * What a standby gave back, as its router takes it in (docs/plan/standby.md › What protects the standby). It was made and kept
@@ -48,6 +49,8 @@ export interface TakeBackOptions {
   /** Hears what couldn't be kept, though the rest was taken in. */
   say: (line: string) => void;
   now?: number;
+  /** The most that is here of what standbys did, for tests. */
+  most?: Partial<typeof MOST_HERE>;
 }
 
 /** A commit's full id. */
@@ -63,6 +66,27 @@ const areNumbers = (...values: unknown[]) => values.every((value) => value == nu
 const areTexts = (...values: unknown[]) => values.every((value) => value == null || typeof value === "string");
 const isWeb = (url: unknown) =>
   url == null || (typeof url === "string" && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol));
+/** A pull request's address: a job run again has it in its scripts, so it has nothing that a shell takes for a command. */
+const isPull = (url: unknown) =>
+  url == null || (typeof url === "string" && /^https?:\/\/[\w.:-]+\/[\w./~-]+$/.test(url));
+
+/** How deep what a job or a run says goes, at most: one that is nested on and on can be read, and not be written again. */
+const DEEPEST = 64;
+const isShallow = (value: unknown, left = DEEPEST): boolean =>
+  typeof value !== "object" ||
+  value === null ||
+  (left > 0 && Object.values(value).every((one) => isShallow(one, left - 1)));
+
+/** The most jobs and runs that a copy has, and the most jobs of one commit: all of them are looked at in one go. */
+const MOST = { jobs: 20_000, runs: 5_000, ofCommit: 1_000 };
+/**
+ * The most that is here of what standbys did, with what came before: jobs, and bytes of this machine's whole state. Of one
+ * copy, the most bytes of logs that are kept; and the most computers asked for that are written down.
+ */
+const MOST_HERE = { jobs: 50_000, bytes: 512 * 1024 ** 2, logs: 256 * 1024 ** 2, asked: 1_000 };
+/** The most that a job says: in a line of its own, and in all that is listed of it (not its steps, nor what it gave). */
+const LINE_MOST = 4 * 1024;
+const WORDS_MOST = 256 * 1024;
 
 /** The repositories that this machine's standby was told of so far, by their address, each with its project's name. */
 export function readTold(file: string): Map<string, string> {
@@ -85,14 +109,15 @@ export function keepTold(file: string, repositories: readonly { project: string;
   writeSecret(file, JSON.stringify(Object.fromEntries(told)));
 }
 
-/** Throws unless the file of a state has rows alone: a trigger's words would be done as the rows are changed. */
+/** Throws unless the file of a state has the rows of Towerline's own tables, and nothing else (`tablesOf`). */
 function onlyRows(file: string): void {
   const db = new Database(file, { readonly: true, strict: true });
   try {
     db.run("pragma trusted_schema = off");
-    // Those that are no table of rows have no page of their own.
-    const other = db.query("select 1 from sqlite_schema where type not in ('table', 'index') or rootpage < 1").get();
-    if (other !== null) throw new Error("the copy has more in it than rows");
+    // Before anything is read of a table: what a check of the file does with one is up to that one's words.
+    const whose = tablesOf(db);
+    if (whose === "others") throw new Error("the copy has other tables than Towerline's");
+    if (whose === "newer") return;
     const { quick_check: found } = db.query("pragma quick_check(1)").get() as { quick_check: string };
     if (found !== "ok") throw new Error(`the copy is broken: ${found}`);
   } finally {
@@ -109,7 +134,13 @@ function wrongJob(job: Job, ends: unknown): string | undefined {
   const { createdAt, startedAt, endedAt, exitCode, cpuP95, cpuAvg, peakRss, waitLoad, target, replacedBy, why } = job;
   if (!areNumbers(createdAt, startedAt, endedAt, exitCode, cpuP95, cpuAvg, peakRss, waitLoad))
     return "whose times and numbers aren't numbers";
-  if (!areTexts(target, replacedBy, why) || !isWeb(job.pr?.url)) return "which says what no job does";
+  if (!areTexts(target, replacedBy, why) || !isPull(job.pr?.url)) return "which says what no job does";
+  if (job.dirty) return "that ran changes of a working tree";
+  const lines = [job.name, job.branch, target, replacedBy];
+  if (lines.some((line) => (line?.length ?? 0) > LINE_MOST)) return "with a line too long";
+  if (JSON.stringify({ ...job, steps: undefined }).length > WORDS_MOST) return "that says too much";
+  if ((FINAL.has(job.state) && endedAt === null) || (job.state === "running" && startedAt === null))
+    return `that is ${job.state}, and doesn't say since when`;
   if (job.remote !== undefined) {
     const { id, url } = Object(job.remote) as Record<string, unknown>;
     if (typeof id !== "string" || !REMOTE_ID.test(id) || !isWeb(url)) return "which runs nowhere that a provider names";
@@ -132,14 +163,20 @@ function wrongRun({ how, ...run }: KeptRun & Pick<OpenRun, "commit" | "jobs"> & 
 
 /** Throws unless each job and run of a state that came from elsewhere is one that Towerline makes. */
 function check(given: Store): void {
+  const { jobs, runs, ofCommit } = given.counts();
+  if (jobs > MOST.jobs || runs > MOST.runs || ofCommit > MOST.ofCommit)
+    throw new Error(
+      `the copy has more in it than a standby does: ${jobs} jobs, ${ofCommit} of one commit, ${runs} runs`,
+    );
+  const deep = "whose words are nested too deep";
   for (const job of given.list()) {
     // Read, though only a run that asks for it looks at what it says: it isn't text of another kind.
-    given.gave(job.id);
-    const wrong = wrongJob(job, given.ends(job.id));
+    const [gave, ends] = [given.gave(job.id), given.ends(job.id)];
+    const wrong = isShallow([job, gave, ends]) ? wrongJob(job, ends) : deep;
     if (wrong !== undefined) throw new Error(`the copy has a job ${wrong}`);
   }
   for (const run of given.runs()) {
-    const wrong = wrongRun(run);
+    const wrong = isShallow(run) ? wrongRun(run) : deep;
     if (wrong !== undefined) throw new Error(`the copy has a run ${wrong}`);
   }
 }
@@ -160,9 +197,14 @@ function howHere({ how, repo, commit, branch }: OpenRun, back: number): RunHow |
   return { args: [...report, "--on-remote", "--set", set, "--commit", commit, "--repo", repo], root: "", back };
 }
 
-/** A job of a standby is run again as the job of its project that it is, and nothing else that the copy says. */
-const againHere = (its: Again): Again | undefined =>
-  "job" in its ? { job: its.job, ...(its.entry === undefined ? {} : { entry: its.entry }) } : undefined;
+/**
+ * A job of a standby is run again as the job of its project that it is, for its branch's head alone (`back`), and nothing else
+ * that the copy says. Each has it, by its name when the copy says no job: its branch is never one of this machine's own.
+ */
+function againHere(its: Again | undefined, name: string): Again {
+  const { job, entry } = its !== undefined && "job" in its ? its : jobNamed(name);
+  return { job, ...(entry === undefined ? {} : { entry }), back: true };
+}
 
 const isAsked = (asked: unknown): asked is Asked => {
   const { key, job, box, by } = Object(asked) as Record<string, unknown>;
@@ -180,8 +222,9 @@ export function takeBack(
   store: Store,
   p: Paths,
   { copy, logs }: GivenBack,
-  { repositories, follows, say, now = Date.now() }: TakeBackOptions,
+  { repositories, follows, say, now = Date.now(), most = {} }: TakeBackOptions,
 ): { jobs: string[]; runs: string[] } {
+  const here = { ...MOST_HERE, ...most };
   const [theirs, ours] = [aFile(p), aFile(p)];
   const log = logIn(p);
   try {
@@ -196,8 +239,10 @@ export function takeBack(
     try {
       const others = reads(() => {
         given.takeIn(theirs);
+        given.cutWhys(LINE_MOST);
         check(given);
         const left = given.keepOnly(repositories);
+        given.notAfter(now);
         given.moveTo({
           ...{ log, again: againHere },
           how: (run) => howHere(run, now),
@@ -216,12 +261,22 @@ export function takeBack(
           return false;
         }
       };
+      const wouldBe = store.countsWith(ours);
+      if (wouldBe.ofCommit > MOST.ofCommit || wouldBe.back > here.jobs || wouldBe.bytes > here.bytes)
+        throw new Refused(
+          `with what is here, it is more than standbys do: ${wouldBe.back} jobs, ${wouldBe.ofCommit} of one commit, ${Math.ceil(wouldBe.bytes / 1024 ** 2)} MB`,
+        );
       if (keeps(() => ownKept(p.logs))) {
+        let left = here.logs;
         for (const [id, text] of Object.entries(logs))
           keeps(() => {
             const path = log(id);
             // By the jobs there are, and never over one that is here.
-            if (given.get(id) !== undefined && !existsSync(path)) writeSecret(path, unpacked(text, LOG_MOST));
+            if (given.get(id) === undefined || existsSync(path)) return;
+            const its = left > 0 ? unpacked(text, LOG_MOST) : undefined;
+            left -= its?.length ?? 0;
+            if (its === undefined || left < 0) throw new Error("together they are too long");
+            writeSecret(path, its);
           });
       }
       if (lost.length > 0) say(`couldn't keep all logs of what the standby did: ${printable(lost[0] as string)}`);
@@ -231,7 +286,11 @@ export function takeBack(
     const taken = store.takeIn(ours);
     try {
       // Once the jobs they are for are here: one that is for none is deleted.
-      new Made(p.celesto).put(copy.asked.filter(isAsked));
+      const made = new Made(p.celesto);
+      const asked = copy.asked.filter(isAsked);
+      const room = Math.max(0, here.asked - made.all().length);
+      made.put(asked.slice(0, room));
+      if (asked.length > room) say(`left out ${asked.length - room} computers that the standby asked of Celesto`);
     } catch (error) {
       say(
         `couldn't write down the computers that the standby asked of Celesto: ${printable((error as Error).message)}`,

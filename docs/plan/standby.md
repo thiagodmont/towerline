@@ -182,30 +182,39 @@ the logs, each once however often it is given, and finishes the runs:
   others gave. Its commit is fetched first: this computer may never have seen it.
 - A job that runs on a cloud still, as its container went before it could give its work back, is followed from here.
 - A push of the same branch that the router ran meanwhile is newer, though what comes back came later: it has the jobs.
+- **Only the run of a branch's head goes on**, as the router's own look would run that commit alone, and once. What an older push
+  has left is over, and its statuses say so. The same goes for a job that is run again (`rerun`).
 - A run counts as old (a day) from when it came back. On a standby none is: it waits as long as the computer is away.
 
 ### What protects the standby
 
-- **The keys** (GitHub's, the providers') are secrets of the user's own Cloudflare account, given to the container alone. `add`
-  says so before it asks. The guide says the least each needs: for GitHub, a fine-grained token for the chosen repositories,
-  with contents to read, commit statuses to write, and actions to write only if `github` is among the targets.
+- **The keys** (GitHub's, the providers') are secrets of the user's own Cloudflare account, given to the container alone.
+  Cloudflare shows them to nobody, but whoever may change Workers in that account can have one say them, and each program in the
+  container can read all of them, the providers' command lines too. `add` says so before it asks for one. The guide says the
+  least each needs: for GitHub, a fine-grained token for the chosen repositories, with contents to read, commit statuses to
+  write, and actions to write only if `github` is among the targets.
 - **The starter's address is public**, and takes one thing: what the router says, with a key made by `add`, of which the starter
   has only the hash. A wrong key gets the same answer as an address that isn't there. What it takes is checked and bounded.
 - **That key can't have another's code run.** The standby takes only a repository that its GitHub token may write to: any token
   can read a public one, and a stranger's would run its jobs on the user's clouds, for the user's money. Who has the key
-  could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` again makes a new key.
+  could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` alone keeps the key; `remove`, then
+  `add`, makes a new one.
 - **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept
-  (`src/takeback.ts`). The copy is a file of SQLite's, which can have a program in it: only rows are read of it, into a state made
-  here, and each job and run is checked there as one that any machine sends is. It is of a repository that this router told its
-  standby of (`told.json`), or left out: no status is posted for another. Of a run the router makes the command itself: with the
-  set that the commit's own settings name for its branch, and a commit that is on that branch, as a code host gives a
-  stranger's pull request by its id too. A push whose branch is gone meanwhile isn't finished, therefore.
+  (`src/takeback.ts`). The copy is a file of SQLite's, whose tables can have a program in them: they must be Towerline's own, word
+  for word (`tablesOf`), before a row is read. The rows go into a state made here, and each job and run is checked there as one
+  that any machine sends is, and none of a time to come. It is of a repository that this router told its standby of
+  (`told.json`), or left out: no status is posted for another. There are bounds, by what is here already: 1,000 jobs of a commit,
+  50,000 in all, 512 MB (`MOST_HERE`). Copies come one after the other, so bounds on each alone would hold nothing.
+- **A run given back is one that this router's own watcher would have begun**, or it is left. The router makes its command itself.
+  The branch is one that the folder's own settings watch, as anyone who may push a branch writes that one's settings. The commit is
+  its head, asked of the remote by its name: the middle of a merged pull request is on the branch too, and nobody looked at that
+  one alone. The set is the one that the commit's settings name. `rerun` asks for the head too: each job given back is marked.
 - **How a job ended there, and what it gave, is believed**, as it is of a job that a cloud ran: the jobs of the computer that
   need it go on with that, and its outputs are in their scripts. So whoever may change what runs in that Cloudflare account
-  could have such a job do what they want.
+  could have such a job do what they want. `add` says so before it is told to go on.
 - **What can't be used is left out**, and said: a copy that is refused would be each time, and those after it were never given.
-- **A starter can't keep the router from its pushes**: one that says for 15 minutes that they are its standby's is as one that
-  doesn't answer. Its answers are read up to 16 MB, and what was given back up to 256 MB.
+- **A starter that keeps the pushes** is as one that doesn't answer, after 15 minutes. Its answers are read up to 16 MB, and what
+  was given back up to 256 MB. Whoever has the standby's token can still have a push not run, by a status of Towerline's on it.
 - **No job's code runs in the container**: it has no slot. It reads settings and git objects of the user's own repositories.
 - **It can't be reached**: no port, and nothing of it is on the internet.
 - A security review of its own comes before the release.

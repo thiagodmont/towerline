@@ -25,6 +25,10 @@ describe("a click on a job that ended", () => {
     expect(why({ ...failed, given: "studio" })).toContain("run it again there");
     expect(why({ ...bare, again: { job: "e2e" } })).toBe("it was run for no commit");
     expect(why({ ...failed, dirty: true })).toContain("`towerline run --job e2e`");
+    // A job may have any name, and what is to be typed is one command.
+    expect(why({ ...failed, dirty: true, again: { job: "e2e; $(x)" } })).toContain("`towerline run --job 'e2e; $(x)'`");
+    const steps = { command: ["towerline", "steps", "f"], name: "e2e; $(x)" };
+    expect(why({ ...bare, commit: "c", ...steps })).toContain("`towerline run --job 'e2e; $(x)'`");
   });
 });
 

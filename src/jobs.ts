@@ -751,6 +751,12 @@ const REST_MS = 1000;
 /** The job that a name in the queue is of: its own, or the one whose matrix has that entry (`ci/test (1)`). */
 export const keyOf = (name: string): string => name.replace(/ \(.*$/s, "");
 
+/** Which job of its project one of this name is, and which entry of its matrix. */
+export function jobNamed(name: string): { job: string; entry?: string } {
+  const job = keyOf(name);
+  return job === name ? { job } : { job, entry: name };
+}
+
 /** The entries of a job's matrix that a run was asked for alone (`--entry`), by name. */
 const onlyOf = (options: Options, key: string): string[] =>
   options.entries?.filter((name) => name.startsWith(`${key} (`)) ?? [];

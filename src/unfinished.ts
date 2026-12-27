@@ -6,6 +6,7 @@ import { AgentClient } from "./client.ts";
 import { type Coming, type JobToCome, onTargets, type RunToCome } from "./coming.ts";
 import { FINAL, type Job } from "./model.ts";
 import { paths } from "./paths.ts";
+import { printable } from "./printable.ts";
 import { isStepsResult } from "./remote.ts";
 import type { JobResult } from "./steps.ts";
 import type { OpenRun, Store } from "./store.ts";
@@ -60,6 +61,9 @@ export interface UnfinishedOptions {
    */
   away?: (job: Job) => readonly string[] | undefined;
 }
+
+/** Why a run is over, though it has jobs left: said on its commit too, for everyone to read. */
+export class NoMore extends Error {}
 
 /** The runs that an agent before this one had, and that aren't over: finished by this one once no process of theirs is there. */
 export class Unfinished {
@@ -178,11 +182,14 @@ export class Unfinished {
     this.#started.add(id);
     letGo(folder, id);
     if (failed === undefined)
-      say(`${at(run)}: its run was cut short: goes on with what is left of it (${left.join(", ")})`);
+      say(`${at(run)}: its run was cut short: goes on with what is left of it (${printable(left.join(", "))})`);
     void this.#o
       .start(id)
-      .catch((error: Error): Ran => ({ code: 1, out: "", err: error.message }))
-      .then(({ code, err }) => {
+      .catch((error: Error): Ran & { isOver?: boolean } => {
+        return { code: 1, out: "", err: error.message, isOver: error instanceof NoMore };
+      })
+      .then(({ code, err, isOver = false }: Ran & { isOver?: boolean }) => {
+        if (isOver) return over(err);
         // It says its own end, once an agent heard of it: not over, and not there, it never began.
         if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
         // It went on, and ended for now: it is looked at as such from here on (`add`).

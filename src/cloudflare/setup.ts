@@ -146,6 +146,7 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
         .filter(([cloud]) => clouds.includes(cloud))
         .map(([cloud, name]) => ({ name, variable: variables[cloud] ?? name, what: `An API key of ${cloud}'s` })),
     ];
+    say(KEPT);
     const given = await ask(keys, there, io, sys, signal);
     const token = given.GH_TOKEN;
     if (token !== undefined) await checkToken(httpApi(token, options.fetcher), view, clouds.includes(GITHUB));
@@ -317,6 +318,13 @@ function nothingToRun({ missing }: RouterView): string {
 /** The repositories that a standby hears, as GitHub names them. */
 const slugs = ({ hears }: RouterView): string[] => hears.map(({ repo }) => githubRepo(repo) ?? printable(repo));
 
+/** Where the keys go, said before any is asked for. */
+const KEPT =
+  "The keys that the standby needs are kept as secrets of a Worker in your Cloudflare account. Cloudflare shows them to nobody, " +
+  "but whoever may change Workers there can get them, and so can the programs that it installs in its container: Towerline " +
+  "and your providers' command lines. So give it keys of its own, which you can revoke. This machine believes how the standby's " +
+  "jobs ended and what they gave: whoever may change what runs in that account can change that too";
+
 function tokenText(view: RouterView, clouds: readonly string[]): string {
   const actions = clouds.includes(GITHUB) ? ", Actions (read and write)" : "";
   return (
@@ -403,7 +411,7 @@ function plan({ account, worker, isNew, view, names }: Plan): string {
   return [
     `${isNew ? "To be made" : "To be sent anew"} in your Cloudflare account ${printable(account)}:`,
     `  the Worker \`${worker}\`, with one container, which is there while this machine is away`,
-    `  as its secrets, which nobody can read again: ${names.join(", ")}`,
+    `  as its secrets: ${names.join(", ")}`,
     `It hears the pushes of ${slugs(view).join(", ")}`,
     ...view.missing.map(({ project, why }) => `  not those of ${printable(project)}: ${why}`),
     "It needs Cloudflare's Workers Paid plan ($5 a month). Away 12 hours a day, it costs about $4 a month more, by their price list",

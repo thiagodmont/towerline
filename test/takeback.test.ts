@@ -12,12 +12,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { copyOf, LOG_MOST, unpacked } from "../src/copy.ts";
 import { Made } from "../src/made.ts";
 import type { Ended, Job, JobRequest } from "../src/model.ts";
 import { ownFolder, paths } from "../src/paths.ts";
 import { Store } from "../src/store.ts";
+import { realSystem } from "../src/system.ts";
 import { keepTold, Refused, readTold, takeBack } from "../src/takeback.ts";
 import { MOST_MS, Unfinished } from "../src/unfinished.ts";
 import { Keeper } from "./fixtures/keeper.ts";
@@ -155,8 +157,97 @@ describe("what a standby gave back, on the router", () => {
     const state = Buffer.from(Bun.gzipSync(readFileSync(file))).toString("base64");
     const { agent } = place.router({ main: commit });
     await agent.takeBack({ copy: { ...copy, state }, logs });
-    const why = "the set release isn't what its settings run for main";
+    const why = "its set isn't the one that its settings run for its branch";
     await until("why to be said", () => place.said.some((line) => line.includes(why)));
+  });
+
+  /** A copy as whoever keeps it may write one. */
+  function says(work: (store: Store) => void) {
+    const file = join(place.root, `${crypto.randomUUID()}.db`);
+    const store = new Store(file);
+    work(store);
+    store.copyTo(`${file}.copy`);
+    store.close();
+    const state = Buffer.from(Bun.gzipSync(readFileSync(`${file}.copy`))).toString("base64");
+    return { copy: { state, asked: [] }, logs: {} };
+  }
+  /** A run of the watched branch's set, of which nothing began. */
+  const run = (id: string, commit: string, branch = "main") => ({
+    ...{ id, project: "web", commit, branch, repo: REPO, planned: ["ci/mine"], left: ["ci/mine"], allowed: [] },
+    ...{ results: {}, how: { args: ["--report", "--set", "all"], root: "/there" } },
+  });
+
+  it("is gone on with for the head of its branch alone, by its name, and once: as the router would have run it", async () => {
+    // The commit in the middle was never the branch's head for anyone to look at, as one of a merged pull request.
+    const [middle, head] = [place.push(), place.push()];
+    const { agent } = place.router({ main: head });
+    const jobs = () => agent.queue.list();
+    // What git takes for a pattern is a command in a script, too.
+    const names = ["[m]ain", "mai?", "[m$(touch x)]ain"];
+    await agent.takeBack(says((store) => store.runBegan(run("r0", middle))));
+    const isSaid = (why: string) => place.said.filter((line) => line.endsWith(`isn't finished: ${why}`)).length;
+    await until("the first to be left", () => isSaid("a newer commit is on its branch") === 1);
+    // A branch that this machine doesn't watch, though its own settings do: anyone who may push one writes those.
+    const yml = CI[".towerline/towerline.yml"] as string;
+    const its = { ...CI, ".towerline/towerline.yml": yml.replace("main: all", "main: all, feature: all") };
+    const other = place.push(its, "feature");
+    await agent.takeBack(says((store) => store.runBegan(run("f0", other, "feature"))));
+    await until("it to be left", () => isSaid("its branch isn't watched here") === 1);
+    writeFileSync(join(place.root, "web", ".towerline/towerline.yml"), yml.replace("main: all", '"*": all'));
+    for (const [i, name] of names.entries()) {
+      await agent.takeBack(says((store) => store.runBegan(run(`p${i}`, head, name))));
+      await until("it to be left", () => isSaid("its branch is gone") === i + 1);
+    }
+    expect([jobs().length, place.cloud.started.length]).toEqual([0, 0]);
+    await agent.takeBack(says((store) => store.runBegan(run("r1", head))));
+    const build = await place.started("ci/build");
+    expect([build.commit, build.branch]).toEqual([head, "main"]);
+    place.cloud.end(build.id, passed({ word: "no" }));
+    await until("the run to be over", () => ["success", "failure"].includes(place.last(head).mine ?? ""));
+    // Said again as another run: a deploy would be done as often as it is.
+    await agent.takeBack(says((store) => store.runBegan(run("r2", head))));
+    await until("it to be left", () => isSaid("this machine has a run of its own for it") === 1);
+    expect(place.cloud.started).toHaveLength(1);
+  });
+
+  it("is run again by its user only while its commit is its branch's head, by that one's name", async () => {
+    const [before, head] = [place.push(), place.push()];
+    place.git("-C", join(place.root, "web"), "fetch", "-q", join(place.root, "remote.git"), "main");
+    const { agent, p } = place.router({ main: head });
+    const jobs = () => agent.queue.list();
+    const failed = (store: Store, commit: string, branch: string) => {
+      const its = { project: "web", name: "ci/mine", command: ["x"], weight: 1, targets: ["local"], repo: REPO };
+      const { id } = store.add({ ...its, commit, branch, background: true, again: { job: "ci/mine" } });
+      store.start(id, "local");
+      store.end(id, "failed", 1);
+      return id;
+    };
+    let ids: string[] = [];
+    await agent.takeBack(
+      says((store) => {
+        ids = [failed(store, before, "main"), failed(store, head, "main$(touch x)"), failed(store, head, "main")];
+      }),
+    );
+    const env = { ...process.env, TOWERLINE_HOME: p.dir, GIT_CONFIG_GLOBAL: place.gitconfig, TOWERLINE_NOTIFY: "0" };
+    const self = [process.execPath, join(import.meta.dir, "..", "src", "main.ts")];
+    const again = async (id: string) => {
+      let err = "";
+      const io = { out: () => {}, err: (text: string) => void (err += text) };
+      return [await cli(["rerun", id], io, { ...realSystem(), env, cwd: place.root, self }), err] as const;
+    };
+    // Its remote may have any name, and another be `origin`: a fork, where the branch is behind.
+    const web = ["-C", join(place.root, "web"), "remote"];
+    place.git("clone", "-q", "--bare", join(place.root, "remote.git"), join(place.root, "fork.git"));
+    place.git("-C", join(place.root, "fork.git"), "update-ref", "refs/heads/main", before);
+    place.git(...web, "rename", "origin", "upstream");
+    place.git(...web, "add", "origin", join(place.root, "fork.git"));
+    const [old, other, last] = ids as [string, string, string];
+    const why = "again: this machine's standby ran it, and";
+    expect(await again(old)).toEqual([1, expect.stringContaining(`${why} a newer commit is on its branch`)]);
+    expect(await again(other)).toEqual([1, expect.stringContaining(`${why} its branch is gone`)]);
+    expect(jobs()).toHaveLength(3);
+    expect((await again(last))[0]).toBe(0);
+    await until("it to be there again", () => jobs().length > 3);
   });
 
   it("isn't gone on with when its commit is on its branch no more: it may be anyone's", async () => {
@@ -169,7 +260,7 @@ describe("what a standby gave back, on the router", () => {
     place.git("-C", join(place.root, "remote.git"), "update-ref", "refs/heads/main", `${commit}^`);
     const { agent, states } = place.router({ main: commit });
     await agent.takeBack(given());
-    await until("why to be said", () => place.said.some((line) => line.includes("isn't on its branch any more")));
+    await until("why to be said", () => place.said.some((line) => line.includes("a newer commit is on its branch")));
     expect(states.call({ jobs: () => agent.queue.list() } as Computer)["ci/mine"]).toBe("canceled");
   });
 
@@ -254,7 +345,7 @@ describe("taking in another queue's state", () => {
     follows: () => false,
     say: (line: string) => void said.push(line),
   };
-  const packed = (text: string) => Buffer.from(Bun.gzipSync(text)).toString("base64");
+  const packed = (text: string) => Buffer.from(Bun.gzipSync(Buffer.from(text, "latin1"))).toString("base64");
   beforeEach(() => void said.splice(0));
 
   /** A standby's state, changed by SQL as whoever keeps it may. */
@@ -338,7 +429,10 @@ describe("taking in another queue's state", () => {
     const [there, here] = [folder("there"), folder("here")];
     const from = new Store(there.state);
     const again = { job: "x", entry: "1", on: "local", container: "their/image" };
+    // One that a command was given for, and one that says nothing of it, are the project's jobs of their names.
+    const name = "ci/test (18, linux)";
     const [one, two] = [from.add({ ...request, again }), from.add({ ...request, again: { folder: "/there" } })];
+    const three = from.add({ ...request, name });
     from.runBegan(watched);
     const its = (sql?: string) => {
       const to = new Store(":memory:");
@@ -346,7 +440,11 @@ describe("taking in another queue's state", () => {
       return to;
     };
     const to = its();
-    expect([to.get(one.id)?.again, to.get(two.id)?.again]).toEqual([{ job: "x", entry: "1" }, undefined]);
+    expect([one, two, three].map(({ id }) => to.get(id)?.again)).toEqual([
+      { job: "x", entry: "1", back: true },
+      { job: "x", back: true },
+      { job: "ci/test", entry: name, back: true },
+    ]);
     const args = ["--report", "--on-remote", "--set", "all", "--commit", watched.commit, "--repo", REPO];
     // From which folder is this machine's to say, once it is gone on with.
     expect(to.openRuns().map(({ how }) => how)).toEqual([{ args, root: "", back: 5 }]);
@@ -360,7 +458,7 @@ describe("taking in another queue's state", () => {
     from.close();
   });
 
-  it("reads rows alone of what is given, and changes nothing in its tables", () => {
+  it("reads the rows of Towerline's own tables alone, and changes nothing in those that are given", () => {
     const [there, here] = [folder("there"), folder("here")];
     const [from, to] = [new Store(there.state), new Store(here.state)];
     from.add(request);
@@ -371,23 +469,42 @@ describe("taking in another queue's state", () => {
       `create trigger t after update of how on runs begin update runs set how = ${evil} where id = new.id; end`,
       "create view v as select 1",
       "create virtual table v using fts5(x)",
+      "create index i on jobs (name)",
+      "alter table jobs add column more text",
+      "drop index jobs_by_run",
+      "pragma user_version = 3",
     ])
-      expect(() => takeBack(to, here, { copy: changed(from, sql), logs: {} }, options)).toThrow("more in it than rows");
-    // So would a table that keeps what it had when it is given what another row has: here the file that a log is in.
-    const [one, two] = [from.add(request), from.add(request)];
-    const mine = join(here.logs, `${one.id}.log`);
-    const copy = changed(from, "select 1", (db) => {
-      const { sql } = db.query("select sql from sqlite_schema where name = 'jobs'").get() as { sql: string };
-      db.run("alter table jobs rename to before");
-      db.run(sql.replace(/\blog( +)text/, "log$1text unique on conflict ignore"));
-      db.run("insert into jobs select * from before");
-      db.run("drop table before");
-      db.query("update jobs set log = ? where id = ?").run("/etc/passwd", one.id);
-      db.query("update jobs set log = ? where id = ?").run(mine, two.id);
-    });
-    takeBack(to, here, { copy, logs: {} }, options);
-    expect([one, two].map(({ id }) => to.get(id)?.log)).toEqual([mine, join(here.logs, `${two.id}.log`)]);
-    expect(readdirSync(here.runs)).toEqual([]);
+      expect(() => takeBack(to, here, { copy: changed(from, sql), logs: {} }, options)).toThrow("other tables than");
+    // So would a table whose own words are more than what its columns are called: SQLite does them as it reads or keeps a
+    // row. None is done, whatever version it says it is of: one that is would end in an error of its own.
+    const fine = "abs(-9223372036854775807 - 0)";
+    for (const [column, more] of [
+      ["gave", `gave text generated always as (${fine})`],
+      ["log", "log text unique on conflict ignore"],
+      ["log", `log text check (${fine})`],
+      ["log", `log text default (${fine})`],
+    ] as const) {
+      const words = (db: Database) => {
+        const { sql } = db.query("select sql from sqlite_schema where name = 'jobs'").get() as { sql: string };
+        const names = (db.query("pragma table_info(jobs)").all() as { name: string }[]).map(({ name }) => name);
+        const others = names.filter((name) => name !== column).join(", ");
+        db.run("alter table jobs rename to before");
+        db.run(sql.replace(new RegExp(`\\b${column} +text`), more));
+        db.run(`insert into jobs (${others}) select ${others} from before`);
+        db.run("drop table before");
+      };
+      for (const [sql, why] of [
+        ["select 1", "other tables than"],
+        ["pragma user_version = 9999", "newer Towerline"],
+      ] as const) {
+        const { state, asked } = changed(from, sql, words);
+        // Its words are changed in the file itself, where no row is asked: abs has no answer for this number.
+        const file = Buffer.from(Bun.gunzipSync(Buffer.from(state, "base64"))).toString("latin1");
+        const copy = { asked, state: packed(file.replaceAll(fine, fine.replace("- 0", "- 1"))) };
+        expect(() => takeBack(to, here, { copy, logs: {} }, options)).toThrow(why);
+      }
+    }
+    expect([to.list(), to.runs(), readdirSync(here.runs)]).toEqual([[], [], []]);
     from.close();
     to.close();
   });
@@ -399,6 +516,8 @@ describe("taking in another queue's state", () => {
     const { id } = from.add({ ...request, ...its });
     from.start(id, "cloud", null);
     from.runBegan(watched);
+    // It can be read, and couldn't be said again.
+    const deep = `${'{"a":'.repeat(100)}1${"}".repeat(100)}`;
     for (const [change, why] of [
       ["jobs set commit_sha = '../actions/runs/1/approve'", "a job whose commit isn't a full id"],
       ["jobs set run = '../x'", "a job whose run's id isn't one of Towerline's"],
@@ -406,7 +525,16 @@ describe("taking in another queue's state", () => {
       ["jobs set created_at = 'soon'", "a job whose times and numbers aren't numbers"],
       ["jobs set exit_code = 'x'", "a job whose times and numbers aren't numbers"],
       ["jobs set why = x'00'", "a job which says what no job does"],
+      ["jobs set dirty = 1", "a job that ran changes of a working tree"],
+      ["jobs set name = printf('%.*c', 5000, 'x')", "a job with a line too long"],
+      [`jobs set command = json_array(printf('%.*c', 300000, 'x'))`, "a job that says too much"],
       ["jobs set pr_url = 'javascript:alert(1)'", "a job which says what no job does"],
+      ["jobs set pr_url = 'https://its.example/$(sh)/1'", "a job which says what no job does"],
+      ["jobs set started_at = null", "a job that is running, and doesn't say since when"],
+      ["jobs set state = 'passed'", "a job that is passed, and doesn't say since when"],
+      [`jobs set steps = '{"runsOn":[],"spec":${deep}}'`, "a job whose words are nested too deep"],
+      [`jobs set gave = '${deep}'`, "a job whose words are nested too deep"],
+      [`runs set results = '{"x":${deep}}'`, "a run whose words are nested too deep"],
       [`jobs set remote = '{"id":"--all"}'`, "a job which runs nowhere"],
       [`jobs set remote = '{"id":"1/../2"}'`, "a job which runs nowhere"],
       [`jobs set remote = '{"url":"https://its.example"}'`, "a job which runs nowhere"],
@@ -476,6 +604,98 @@ describe("taking in another queue's state", () => {
     ]);
     expect([run?.project, run?.pushedBy]).toEqual(["web", undefined]);
     from.close();
+    to.close();
+  });
+
+  it("has nothing of a time to come, and takes no more jobs and runs than it looks at in a moment", () => {
+    const [there, here] = [folder("there"), folder("here")];
+    const [from, to] = [new Store(there.state), new Store(here.state)];
+    const { id } = from.add({ ...request, commit: "a".repeat(40) });
+    from.start(id, "local");
+    from.end(id, "passed", 0);
+    from.runBegan(watched);
+    const [now, later] = [Date.now(), 8e15];
+    const ahead = changed(
+      from,
+      `update jobs set created_at = ${later}, started_at = ${later}, ended_at = ${later}`,
+      (db) => db.run(`update runs set began_at = ${later}`),
+    );
+    takeBack(to, here, { copy: ahead, logs: {} }, { ...options, now });
+    expect(to.get(id)).toMatchObject({ createdAt: now, startedAt: now, endedAt: now });
+    expect(to.runs()[0]?.beganAt).toBe(now);
+    // Nor of one before there were any.
+    const other = new Store(":memory:");
+    takeBack(other, here, { copy: changed(from, "update jobs set started_at = -9e15"), logs: {} }, options);
+    expect(other.get(id)?.startedAt).toBe(0);
+    const columns = (table: string, db: Database) =>
+      (db.query(`pragma table_info(${table})`).all() as { name: string }[]).map(({ name }) => name);
+    /** So many of them, each of so many commits. */
+    const many = (table: string, count: number, of: string) =>
+      changed(from, "select 1", (db) => {
+        const rest = columns(table, db).filter((name) => !["seq", "id", "commit_sha"].includes(name));
+        db.run(`with recursive n(i) as (select 1 union all select i + 1 from n where i < ${count})
+                insert into ${table} (id, commit_sha, ${rest.join()}) select 'x' || i, ${of}, ${rest.join()}
+                from n, (select * from ${table} limit 1)`);
+      });
+    const each = "substr('0000000000000000000000000000000000000000' || (i / 500), -40)";
+    for (const [copy, why] of [
+      [many("jobs", 20_000, each), "20001 jobs"],
+      [many("jobs", 1_000, "commit_sha"), "1001 of one commit"],
+      [many("runs", 5_000, each), "5001 runs"],
+    ] as const)
+      expect(() => takeBack(to, here, { copy, logs: {} }, options)).toThrow(why);
+    expect(to.list()).toHaveLength(1);
+    from.close();
+    to.close();
+  });
+
+  it("takes in no more than there may be with what came before, however many copies there are", () => {
+    const [there, here] = [folder("there"), folder("here")];
+    const to = new Store(here.state);
+    /** Another copy, of so many jobs that ended, all of one commit. */
+    const another = (count: number, commit: string, logs: Record<string, string> = {}) => {
+      const from = new Store(join(there.dir, `${crypto.randomUUID()}.db`));
+      const ids = Array.from({ length: count }, () => {
+        const { id } = from.add({ ...request, commit: commit.repeat(40) });
+        from.start(id, "local");
+        from.end(id, "failed", 1);
+        return id;
+      });
+      const copy = changed(from, "update jobs set why = printf('%.*c', 9000, 'x')");
+      from.close();
+      return { copy, logs: Object.fromEntries(ids.map((id) => [id, logs.each ?? ""])) };
+    };
+    const first = another(600, "a");
+    const takes = (given: ReturnType<typeof another>, most = {}) =>
+      takeBack(to, here, given, { ...options, most }).jobs.length;
+    // The same once more is no more than it was.
+    expect([takes(first), takes(first)]).toEqual([600, 0]);
+    expect(to.list()[0]?.why).toHaveLength(4096);
+    expect(() => takes(another(500, "a"))).toThrow("with what is here, it is more than standbys do: 1100 jobs");
+    expect(() => takes(another(500, "b"), { jobs: 1_000 })).toThrow(Refused);
+    expect(() => takes(another(1, "b"), { bytes: 1024 ** 2 })).toThrow(/ of one commit, \d+ MB$/);
+    expect(to.list()).toHaveLength(600);
+    expect(takes(another(500, "b"))).toBe(500);
+    // Its logs and the computers it asked for have their own.
+    said.splice(0);
+    const kept = readdirSync(here.logs).length;
+    expect(takes(another(5, "c", { each: packed("x".repeat(1_000)) }), { logs: 3_500 })).toBe(5);
+    expect([readdirSync(here.logs).length - kept, said]).toEqual([
+      3,
+      [expect.stringMatching(/couldn't keep all .*: together they are too long$/)],
+    ]);
+    const asked = () => ({ key: `towerline-${crypto.randomUUID()}`, job: "j", request: {} });
+    for (const left of [1, 3]) {
+      const { copy } = another(1, "d");
+      takeBack(
+        to,
+        here,
+        { copy: { ...copy, asked: [asked(), asked(), asked()] }, logs: {} },
+        { ...options, most: { asked: 2 } },
+      );
+      expect(said.at(-1)).toBe(`left out ${left} computers that the standby asked of Celesto`);
+    }
+    expect(readdirSync(here.celesto)).toHaveLength(2);
     to.close();
   });
 

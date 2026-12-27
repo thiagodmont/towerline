@@ -39,7 +39,8 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
   minute to say how a job is doing; one that doesn't is asked again later.
 - **The agent follows it**: it asks the target how its jobs are doing every 10 seconds while there are some, and
   when one ended keeps its log (`towerline logs`), then its end, and tells its run, which shows the log and hands its
-  outputs on to the jobs that need it. A target that can't answer is said once, and asked again.
+  outputs on to the jobs that need it. A target that can't answer is said once, and asked again: for a day's worth of asks, or
+  ten minutes' once the job was canceled, and then the job is lost. So is one whose place can't be taken away.
 - **Canceling it stops it there** (`towerline cancel`, `--replace`), and it ends `canceled` once the target says it
   stopped. **A run that leaves** (Ctrl-C) does the same: the job holds its room and locks until the target says so.
 - **An agent that stops, or crashes, leaves such jobs running** (TOW-102), and the next one follows them on: where a job runs

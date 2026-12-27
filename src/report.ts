@@ -60,6 +60,9 @@ export const GAVE_UP = "gave up";
 /** The longest wait before a post is tried again. */
 const MAX_RETRY_MS = 60_000;
 
+/** The most posts that go out at once: each may be a program of its own (`gh`), and a sweep has a job for every status. */
+const AT_ONCE = 8;
+
 /** Kept as a job's `reported` once a later job of the same repository, commit and name reports instead. */
 export const SUPERSEDED = "superseded";
 
@@ -113,6 +116,9 @@ export class Reporter {
   readonly #waiting = new Map<string, () => void>();
   /** What was said once already, not to say it at each post. */
   readonly #said = new Set<string>();
+  /** How many posts go out now, and those that wait for one of them to be over. */
+  #out = 0;
+  readonly #turns: (() => void)[] = [];
   #closed = false;
   readonly #wake = new Set<() => void>();
 
@@ -201,6 +207,20 @@ export class Reporter {
     for (const wake of this.#wake) wake();
   }
 
+  /** Does a post once fewer than `AT_ONCE` go out, in the order they were asked. */
+  async #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    if (this.#out >= AT_ONCE) await new Promise<void>((go) => this.#turns.push(go));
+    else this.#out++;
+    try {
+      return await work();
+    } finally {
+      // Its place is the next one's at once.
+      const next = this.#turns.shift();
+      if (next === undefined) this.#out--;
+      else next();
+    }
+  }
+
   async #post(id: string): Promise<void> {
     for (let failed = 0, missing = 0; !this.#closed; ) {
       const job = this.#store.get(id);
@@ -232,7 +252,15 @@ export class Reporter {
         // It changed meanwhile: that is saved first.
         if (now === undefined || key(this.#statusOf(now)) !== key(status)) continue;
       }
-      const posted = await host.postStatus(job.commit, status);
+      const { commit } = job;
+      const posted = await this.#inTurn(async () => {
+        // It may have changed, or stopped, while it waited.
+        const now = this.#closed ? undefined : this.#store.get(id);
+        return now === undefined || key(this.#statusOf(now)) !== key(status)
+          ? "changed"
+          : await host.postStatus(commit, status);
+      });
+      if (posted === "changed") continue;
       if (this.#closed) return;
       if (posted === "posted") {
         this.#store.setReported(id, key(status));

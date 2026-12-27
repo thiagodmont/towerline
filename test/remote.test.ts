@@ -71,6 +71,67 @@ class HoldingTarget extends LastingTarget {
 describe("a target that has something of a job that ended (a box)", () => {
   const passed = { state: "passed" as const, exitCode: 0, result: { result: "success", outputs: { v: "1" } } };
 
+  it("holds up its job for a day's worth of asks at most, and for a few minutes once it was canceled", async () => {
+    const target = new HoldingTarget();
+    target.clearError = new Error("not its box");
+    const store = new Store(":memory:");
+    const said = (error: unknown) => void errors.push((error as Error).message);
+    // By asks: 150 of them, and 5 once canceled.
+    const silent = { ms: 300, canceledMs: 10 };
+    const q = new Queue(store, { targets: [target], followMs: 2, silent, logs: dir, onError: said });
+    const [one, two] = [run(), run()];
+    const ends = q.submit(request, one.listen).id;
+    await until("it to start", () => target.started.length === 1);
+    target.end(ends, passed);
+    await until("that to be said", () => errors.length === 1);
+    const asked = q.submit({ ...request, name: "ci/other" }, two.listen).id;
+    await until("the other to start", () => target.started.length === 2);
+    target.statusError = new Error("invalid id");
+    await until("that to be said", () => errors.length === 2);
+    await q.cancel(asked);
+    await until("it to end", () => store.get(asked)?.state === "canceled");
+    // The first is still asked about, as it wasn't.
+    expect(store.get(ends)?.state).toBe("running");
+    await until("the first to end as it did", () => store.get(ends)?.state === "passed");
+    // Each once, however often it was asked.
+    expect(errors).toEqual([
+      `couldn't take away what job \`${ends}\` has on \`cloud\`: not its box`,
+      `couldn't ask \`cloud\` how job \`${asked}\` is doing: invalid id`,
+    ]);
+    const last = q.submit(request, () => {}).id;
+    await until("the last to be lost", () => store.get(last)?.state === "lost");
+    expect(store.get(last)?.why).toBe(`couldn't ask \`cloud\` how job \`${last}\` is doing, for too long`);
+    q.close();
+  });
+
+  it("gives a job that is canceled its minutes from then, however long nobody said how it is", async () => {
+    const target = new FakeTarget();
+    let asks = 0;
+    const { status } = target;
+    target.status = (job) => (asks++, status.call(target, job));
+    const store = new Store(":memory:");
+    // 40 asks once canceled.
+    const silent = { ms: 60_000, canceledMs: 80 };
+    const said = (error: unknown) => void errors.push((error as Error).message);
+    const q = new Queue(store, { targets: [target], followMs: 2, silent, logs: dir, onError: said });
+    for (const stop of [(id: string) => q.cancel(id).catch(() => {}), (id: string) => q.leave(id)]) {
+      const { id } = q.submit(request, () => {});
+      await until("it to start", () => store.get(id)?.remote !== undefined);
+      target.statusError = target.cancelError = new Error("no network");
+      const from = asks;
+      await until("it to be silent for longer than that", () => asks - from > 60);
+      const canceled = asks;
+      const tries = target.canceled.length;
+      await stop(id);
+      await until("it to end", () => store.get(id)?.state === "canceled");
+      expect(asks - canceled).toBeWithin(38, 43);
+      // It was asked to stop again and again meanwhile.
+      expect(target.canceled.length - tries).toBeGreaterThan(30);
+      target.statusError = target.cancelError = undefined;
+    }
+    await q.close();
+  });
+
   it("has it taken away before the job ends, asked again until it could be", async () => {
     const target = new HoldingTarget();
     target.clearError = new Error("no network");

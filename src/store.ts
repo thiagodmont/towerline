@@ -331,7 +331,7 @@ export interface OpenRun extends Omit<KeptRun, "endedAt"> {
 export interface Moved {
   log: (id: string) => string;
   how: (run: OpenRun) => RunHow | undefined;
-  again?: (its: Again) => Again | undefined;
+  again?: (its: Again | undefined, name: string) => Again | undefined;
 }
 
 /** How the store tells the time and makes ids: real ones by default, fixed ones in tests. */
@@ -352,6 +352,31 @@ export interface KeptIn {
   inode: string;
   /** What its agent wrote beside it too (`Paths.mark`), new at each start and stop. */
   mark: string;
+}
+
+/** Every table and index of a state, with the words that made it, each as any SQLite writes them. */
+function tablesIn(db: Database): string {
+  const made = db.query("select type, name, tbl_name as of, sql from sqlite_schema order by type, name").all() as {
+    sql: string | null;
+  }[];
+  return JSON.stringify(made.map((its) => ({ ...its, sql: its.sql?.replace(/["\s]+/g, " ") ?? null })));
+}
+
+/**
+ * Whether a file has the tables that this Towerline, or one before it, makes, and nothing else ("own"). SQLite takes far
+ * more for a table than rows: a column with an expression, a check, a trigger, each done as the rows are read or changed.
+ * One that says it is a newer Towerline's may have any: nothing of it is read, and a `Store` says so.
+ */
+export function tablesOf(db: Database): "own" | "newer" | "others" {
+  const { user_version: version } = db.query("pragma user_version").get() as { user_version: number };
+  if (version > MIGRATIONS.length) return "newer";
+  const own = new Database(":memory:");
+  try {
+    for (const step of MIGRATIONS.slice(0, Math.max(0, version))) own.run(step);
+    return tablesIn(db) === tablesIn(own) ? "own" : "others";
+  } finally {
+    own.close();
+  }
 }
 
 /** The queue's state: its jobs, in a SQLite file (or in memory, with `:memory:`). */
@@ -693,6 +718,18 @@ export class Store {
     return rows.flatMap((row) => JSON.parse(row.planned) as string[]);
   }
 
+  /** How each run was started that came here before this one, for the same commit of the same branch. */
+  runsLike(id: string): RunHow[] {
+    const rows = this.#db
+      .query(
+        `select other.how from runs other, runs this
+         where this.id = $id and other.seq < this.seq and other.commit_sha = this.commit_sha
+           and other.repo is this.repo and other.branch is this.branch and other.how is not null`,
+      )
+      .all({ id }) as { how: string }[];
+    return rows.map(({ how }) => JSON.parse(how) as RunHow);
+  }
+
   /** Whether a run may be finished still: how it was started is known, and it isn't over. */
   isOpen(id: string): boolean {
     return (
@@ -838,11 +875,14 @@ export class Store {
    */
   moveTo({ log, how, again = (its) => its }: Moved): void {
     this.#db.transaction(() => {
-      const jobs = this.#db.query("select id, again from jobs").all() as { id: string; again: string | null }[];
+      const jobs = this.#db.query("select id, name, again from jobs").all() as Record<
+        "id" | "name" | "again",
+        string
+      >[];
       // Asked of every job: one with no log yet has it by its id once it runs.
-      for (const { id, again: its } of jobs) {
+      for (const { id, name, again: its } of jobs) {
         this.#db.query("update jobs set log = $log where id = $id and log is not null").run({ id, log: log(id) });
-        const said = its === null ? undefined : again(JSON.parse(its) as Again);
+        const said = again(its === null ? undefined : (JSON.parse(its) as Again), name);
         this.#db
           .query("update jobs set again = $again where id = $id")
           .run({ id, again: said === undefined ? null : JSON.stringify(said) });
@@ -877,6 +917,65 @@ export class Store {
       this.#db.run("update jobs set given = null, token = null");
       return left;
     })();
+  }
+
+  /** Has nothing in it be of a time to come, nor of one that no clock says: where it was made, one may say what it likes. */
+  notAfter(now: number): void {
+    const until = (table: string, ...times: string[]) =>
+      this.#db
+        .query(`update ${table} set ${times.map((at) => `${at} = max(0, min(${at}, $now))`).join(", ")}`)
+        .run({ now });
+    this.#db.transaction(() => {
+      until("jobs", "created_at", "started_at", "ended_at");
+      until("runs", "began_at", "ended_at");
+    })();
+  }
+
+  /** Cuts why its jobs ended as they did, which may be all that a provider's program said, to so many characters. */
+  cutWhys(most: number): void {
+    this.#db.transaction(() => {
+      this.#db.query("update jobs set why = substr(why, 1, $most) where length(why) > $most").run({ most });
+      this.#db
+        .query(
+          `update jobs set ends = json_set(ends, '$.why', substr(ends ->> 'why', 1, $most)) where length(ends ->> 'why') > $most`,
+        )
+        .run({ most });
+    })();
+  }
+
+  /** The most jobs that a repository's commit has here, how many there are in all, and how many runs. */
+  counts(): { jobs: number; ofCommit: number; runs: number } {
+    return this.#db
+      .query(
+        `select (select count(*) from jobs) as jobs, (select count(*) from runs) as runs,
+                coalesce((select max(n) from (select count(*) as n from jobs group by repo, commit_sha)), 0) as ofCommit`,
+      )
+      .get() as { jobs: number; ofCommit: number; runs: number };
+  }
+
+  /**
+   * What there would be here with another state taken in (`takeIn`): the most jobs of a commit that it has jobs of, the jobs
+   * that a standby gave back, and the bytes of both.
+   */
+  countsWith(file: string): { ofCommit: number; back: number; bytes: number } {
+    this.#db.query("attach database $file as other").run({ file });
+    try {
+      const both = (what: string, of = "") =>
+        `(select id, ${what} from main.jobs ${of} union select id, ${what} from other.jobs)`;
+      const of = "where commit_sha in (select commit_sha from other.jobs)";
+      const pages = (db: string) =>
+        `(select page_count * page_size from pragma_page_count('${db}'), pragma_page_size('${db}'))`;
+      return this.#db
+        .query(
+          `select coalesce((select max(n) from (select count(*) as n from ${both("repo, commit_sha", of)}
+                                                group by repo, commit_sha)), 0) as ofCommit,
+                  (select count(*) from ${both("1", "where json_extract(again, '$.back')")}) as back,
+                  ${pages("main")} + ${pages("other")} as bytes`,
+        )
+        .get() as { ofCommit: number; back: number; bytes: number };
+    } finally {
+      this.#db.run("detach database other");
+    }
   }
 
   /**

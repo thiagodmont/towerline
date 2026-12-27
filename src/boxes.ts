@@ -651,7 +651,10 @@ export class BoxTarget implements Target {
 
   /** Its log and its files are here: the box goes. One that can't be deleted now is asked again (its delete time is the last word). */
   async clear(job: Job): Promise<void> {
-    await this.#remove((job.remote as Remote).id, job.id);
+    await this.#remove((job.remote as Remote).id, job.id).catch((error) => {
+      // Another's: this job has nothing there.
+      if (!(error instanceof NotItsBox)) throw error;
+    });
   }
 
   /**
@@ -814,7 +817,7 @@ export class BoxTarget implements Target {
     this.#kept.delete(job);
     const info = await this.#boxes.info(box);
     if (info === null) return;
-    if (info.job !== job) throw new Error(`box ${box} isn't job ${job}'s: left as it is`);
+    if (info.job !== job) throw new NotItsBox(`box ${box} isn't job ${job}'s: left as it is`);
     await this.#boxes.remove(box);
   }
 
@@ -823,6 +826,9 @@ export class BoxTarget implements Target {
     for (const box of await this.#boxes.tagged(job)) await this.#remove(box, job);
   }
 }
+
+/** A box that isn't a job's, though that one says so. */
+class NotItsBox extends Error {}
 
 /** A log with lines of Towerline's own after it; null when there is neither. */
 function withNotes(text: string | null, notes: readonly string[]): string | null {
