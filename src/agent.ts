@@ -1035,8 +1035,12 @@ export function startAgent({
         // Without the providers' keys it started with: a run leaves out those config.json names when it runs, and the
         // file may name other variables by then.
         env: withoutKeys(dir, rest.env ?? process.env),
-        ranCommit: (commit, repo) =>
-          !closed && (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined),
+        ranCommit: (commit, repo) => {
+          if (closed) return false;
+          if (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined) return true;
+          // The agent before this one was gone before it had kept the head, say: its run is finished here.
+          return opened.isBegun(commit, repo) && "later";
+        },
         say: (line) => console.error(`towerline agent: ${line}`),
         takes: takesNow,
         ...(heard === undefined

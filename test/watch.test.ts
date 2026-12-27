@@ -415,6 +415,35 @@ describe("the watched branches", () => {
     expect(readSeen(paths(home).watched)[`${root}\nmain`]).toBe(again);
   });
 
+  it("leaves a head whose run has no job yet for the next look: it has one then, or runs", async () => {
+    known();
+    const starts: string[] = [];
+    const answers: (boolean | "later")[] = [];
+    const w = new Watcher({
+      ...{ dir: home, self: ["towerline"], ranCommit: () => answers.shift() ?? false, env: process.env, git },
+      say: () => {},
+      start: async (command) => {
+        starts.push(command[command.indexOf("--commit") + 1] as string);
+        return { code: 0, out: "j1\n", err: "" };
+      },
+    });
+    const seen = () => readSeen(paths(home).watched)[`${root}\nmain`];
+    await w.pass();
+    const first = seen();
+    const its = await push(elsewhere, { "a.txt": "a" });
+    answers.push("later", true);
+    await w.pass();
+    expect(seen()).toBe(first);
+    await w.pass();
+    expect([seen(), starts]).toEqual([its, []]);
+    const next = await push(elsewhere, { "a.txt": "b" });
+    answers.push("later", false);
+    await w.pass();
+    expect([seen(), starts]).toEqual([its, []]);
+    await w.pass();
+    expect([seen(), starts]).toEqual([next, [next]]);
+  });
+
   it("runs what the new head's own settings say: nothing when they don't watch the branch", async () => {
     known();
     let starts = 0;
