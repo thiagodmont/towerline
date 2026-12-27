@@ -332,6 +332,8 @@ export interface Moved {
   log: (id: string) => string;
   how: (run: OpenRun) => RunHow | undefined;
   again?: (its: Again | undefined, name: string) => Again | undefined;
+  /** Whether where a job ran has a page of this address: one that isn't is shown nowhere. */
+  isPage?: (url: string) => boolean;
 }
 
 /** How the store tells the time and makes ids: real ones by default, fixed ones in tests. */
@@ -883,15 +885,16 @@ export class Store {
    * Has it be this folder's, as its state came from another one: where each job's log is (`log`, by its id), and how each
    * run is gone on with here (`how`), which is over when it can't be. `again`: how a job of it is run again here.
    */
-  moveTo({ log, how, again = (its) => its }: Moved): void {
+  moveTo({ log, how, again = (its) => its, isPage = () => true }: Moved): void {
     this.#db.transaction(() => {
-      const jobs = this.#db.query("select id, name, again from jobs").all() as Record<
-        "id" | "name" | "again",
-        string
-      >[];
+      const jobs = this.#db
+        .query("select id, name, again, json_extract(remote, '$.url') as page from jobs")
+        .all() as Record<"id" | "name" | "again" | "page", string>[];
       // Asked of every job: one with no log yet has it by its id once it runs.
-      for (const { id, name, again: its } of jobs) {
+      for (const { id, name, again: its, page } of jobs) {
         this.#db.query("update jobs set log = $log where id = $id and log is not null").run({ id, log: log(id) });
+        if (page !== null && !isPage(page))
+          this.#db.query("update jobs set remote = json_remove(remote, '$.url') where id = $id").run({ id });
         const said = again(its === null ? undefined : (JSON.parse(its) as Again), name);
         this.#db
           .query("update jobs set again = $again where id = $id")
@@ -965,9 +968,9 @@ export class Store {
 
   /**
    * What there would be here with another state taken in (`takeIn`): the most jobs of a commit that it has jobs of, the jobs
-   * that a standby gave back, and the bytes of both.
+   * that a standby gave back, those of them that run, and the bytes of both.
    */
-  countsWith(file: string): { ofCommit: number; back: number; bytes: number } {
+  countsWith(file: string): { ofCommit: number; back: number; running: number; bytes: number } {
     this.#db.query("attach database $file as other").run({ file });
     try {
       const both = (what: string, of = "") =>
@@ -980,9 +983,10 @@ export class Store {
           `select coalesce((select max(n) from (select count(*) as n from ${both("repo, commit_sha", of)}
                                                 group by repo, commit_sha)), 0) as ofCommit,
                   (select count(*) from ${both("1", "where json_extract(again, '$.back')")}) as back,
+                  (select count(*) from ${both("state", "where json_extract(again, '$.back')")} where state = 'running') as running,
                   ${pages("main")} + ${pages("other")} as bytes`,
         )
-        .get() as { ofCommit: number; back: number; bytes: number };
+        .get() as { ofCommit: number; back: number; running: number; bytes: number };
     } finally {
       this.#db.run("detach database other");
     }

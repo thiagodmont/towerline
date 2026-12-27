@@ -14,11 +14,12 @@ import { type Again, FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { MACHINE } from "./routing.ts";
 import { printable, run } from "./run.ts";
+import { commitFiles, readSettings, watchedBy } from "./settings.ts";
 import type { System } from "./system.ts";
 import { runBefore } from "./unfinished.ts";
 import { commitNow, commitOf, fine, isToCome, plans } from "./wait.ts";
 import { headOf } from "./watch.ts";
-import { repoRoot } from "./workflows.ts";
+import { plan, readWorkflows, repoRoot } from "./workflows.ts";
 
 /*
  * `towerline rerun` (docs/plan/commits.md › Running a job again): the same job, for the same commit, as a background
@@ -257,6 +258,33 @@ async function rerunFailed({ commit: asked, on }: Options, client: AgentClient, 
   return code;
 }
 
+/**
+ * Why jobs that a standby ran aren't what the watched branches run here, or nothing when they are: the folder's settings watch
+ * the branch, and the set that the commit's own settings name for it has the jobs, or some that need them. What ran there is what
+ * its copy says, and another's branch, or a job that only a person starts, isn't to be run by a click.
+ */
+async function otherThanWatched(
+  root: string,
+  { commit, branch = "" }: Pick<Job, "commit" | "branch">,
+  jobs: readonly { job: string }[],
+  sys: System,
+): Promise<string | undefined> {
+  const here = readSettings(root);
+  if (typeof here === "string") return here;
+  if (!watchedBy(here.watch ?? {}, branch)?.set) return `\`${root}\` doesn't watch its branch`;
+  const files = await commitFiles(root, commit as string, sys.env);
+  const own = typeof files === "string" ? files : readSettings(root, files);
+  if (typeof files === "string" || typeof own === "string") return own as string;
+  const set = watchedBy(own.watch ?? {}, branch)?.set;
+  const workflows = readWorkflows(root, own, files);
+  const its = (set ? (own.routing.sets[set] ?? []) : []).flatMap((key) => {
+    const planned = plan(workflows, key);
+    return [key, ...(typeof planned === "string" ? [] : planned.map((job) => job.key))];
+  });
+  const other = jobs.find(({ job }) => !its.includes(job));
+  return other === undefined ? undefined : `its commit's settings don't run \`${other.job}\` for its branch`;
+}
+
 /** Starts one background run of these jobs, with those that `never` ran, by name. */
 async function start(
   jobs: readonly Job[],
@@ -277,12 +305,24 @@ async function start(
     return EXIT.error;
   }
   const { root, remote } = found;
+  // A job that never ran has its name, or an entry of its matrix has: then only that entry is run, as one that failed.
+  const wanted = [
+    ...jobs.flatMap(({ again }) => (again !== undefined && "job" in again ? [again] : [])),
+    ...never.map(jobNamed),
+  ];
   // Its commit and its branch are what a standby's copy said: as true as the remote has them now.
   if ([...jobs, like].some((job) => job.again?.back === true)) {
     const head = await headOf(root, like.branch ?? "", gitWith(sys.env), remote);
     if (head !== like.commit) {
       say(
         `can't run ${title(jobs[0] ?? { project: like.project, name: never[0] as string })} again: this machine's standby ran it, and ${head === undefined ? "its branch is gone" : "a newer commit is on its branch"}. In a terminal there, \`towerline run --job\` runs a job of any commit that is checked out`,
+      );
+      return EXIT.error;
+    }
+    const other = await otherThanWatched(root, like, wanted, sys);
+    if (other !== undefined) {
+      say(
+        `can't run ${title(jobs[0] ?? { project: like.project, name: never[0] as string })} again: this machine's standby ran it, and ${printable(other)}. In a terminal there, \`towerline run --job\` runs a job of any commit that is checked out`,
       );
       return EXIT.error;
     }
@@ -320,8 +360,6 @@ async function start(
     ];
     return run([...made, ...words], io, { ...sys, cwd });
   }
-  // A job that never ran has its name, or an entry of its matrix has: then only that entry is run, as one that failed.
-  const wanted = [...jobs.map(({ again }) => again as { job: string; entry?: string }), ...never.map(jobNamed)];
   const keys = [...new Set(wanted.map(({ job }) => job))];
   const words = keys.flatMap((key) => {
     const its = wanted.filter(({ job }) => job === key);

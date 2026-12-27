@@ -44,7 +44,7 @@ describe("where a starter is", () => {
     expect(written(JSON.stringify({ address: "https://its.example/", key: KEY }))).toEqual({
       ...{ address: "https://its.example", key: KEY, paused: false },
     });
-    const here = { address: "http://127.0.0.1:8787", key: KEY, paused: true };
+    const here = { address: "http://127.0.0.1:8787", key: KEY, paused: true, celesto: "0123456789ab" };
     expect(written(JSON.stringify(here))).toEqual(here);
   });
 
@@ -57,6 +57,7 @@ describe("where a starter is", () => {
       [{ key: "short" }, "`key`"],
       [{ key: `${KEY}\n` }, "`key`"],
       [{ paused: "yes" }, "`paused`"],
+      [{ celesto: 5 }, "`celesto`"],
     ] as const)
       expect(() => written(JSON.stringify({ ...its, ...change }))).toThrow(why);
     expect(() => written("{")).toThrow("isn't JSON");
@@ -413,6 +414,15 @@ describe("a router's beats", () => {
       [{ standby: {} }, "isn't a starter"],
       [{ prepared: { sent: "s1" } }, "isn't a starter"],
       [{ prepared: { version: "1.2.3" } }, "isn't a starter"],
+      // Its reasons are words, or nothing would be said of it any more.
+      ...[5, null, { a: 1 }].flatMap((why) => [
+        [{ yours: true, standby: { since: 1, why } }, "isn't a starter"],
+        [{ prepared: { version: "1.2.3", sent: "s1", why } }, "isn't a starter"],
+      ]),
+      [{ prepared: { version: "1".repeat(1001), sent: "s1" } }, "isn't a starter"],
+      [{ prepared: { version: "1.2.3", sent: "1".repeat(1001) } }, "isn't a starter"],
+      [{ parcel: { id: "w".repeat(1001), logs: [] } }, "isn't a starter"],
+      [{ parcel: { id: "w0", logs: ["j".repeat(1001)] } }, "isn't a starter"],
       ...[{}, { lacks: { a: 1 } }, { lacks: {}, ends: "soon" }, { lacks: [] }, null].map((keys) => [
         { prepared: { version: "1.2.3", sent: "s1", keys } },
         "isn't a starter",
@@ -559,14 +569,40 @@ describe("a router's beats", () => {
         given.push(one);
       },
     });
-    for (const id of ["w1", "w2", "w3", "w4"]) {
+    // Each is asked for later than the one before it was: whoever gives those only would keep this machine at them.
+    for (const [id, wait] of [
+      ["w1", 0],
+      ["w2", 60_000],
+      ["w3", 120_000],
+      ["w4", 240_000],
+    ] as const) {
       told.answers = [parcel(id)];
-      its.soon();
+      if (wait > 0) {
+        now += wait - 1;
+        await heard(told.beats.length + 4);
+        expect(told.asked).not.toContain(`/parcels/${id}`);
+        now += 1;
+      }
       await until(`${id} to be done with`, () => told.beats.at(-1)?.took === id);
     }
     const left = "what its standby did last is left out, as it can't be used: ";
     expect(said).toEqual([`${left}it has??[31mno rows`, `${left}it isn't JSON`, `${left}it is over 256 MB`]);
     expect(given.map(({ copy }) => copy.state)).toEqual(["good"]);
+    // One that was good, or another starter, begins anew.
+    for (const [id, wait] of [
+      ["w1", 0],
+      ["w2", 60_000],
+    ] as const) {
+      told.answers = [parcel(id)];
+      now += wait;
+      await until(`${id} to be done with`, () => told.beats.at(-1)?.took === id);
+    }
+    const other = new Told(await hashOf(KEY));
+    [other.parcels, other.answers] = [{ v1: "{}" }, [parcel("v1")]];
+    writeFileSync(file(), JSON.stringify({ address: other.address, key: KEY }));
+    await until("the other's to be done with", () => other.beats.at(-1)?.took === "v1");
+    its.stop();
+    await other.server.stop(true);
   });
 
   it("read no more of a starter than it may say, and say its words as text", async () => {
@@ -576,6 +612,22 @@ describe("a router's beats", () => {
     const its = starts();
     await until("the first to be said", () => said.length > 0);
     expect(said).toEqual(["its standby doesn't work: ?[31mno room?all is well"]);
+    const long = "y".repeat(5000);
+    told.answers = [
+      {
+        standby: { since: 5, why: long },
+        prepared: { version: "1", sent: "s", why: long, keys: { lacks: { r: long } } },
+      },
+      ...told.answers,
+    ];
+    let [lacks, prepared]: [string?, string?] = [];
+    await until("the long one to be said", () => {
+      [lacks, prepared] = [its.lacks.r ?? lacks, its.view()?.prepared?.why ?? prepared];
+      return lacks !== undefined && prepared !== undefined && said.some((line) => line.includes("yyy"));
+    });
+    const [cut] = said.filter((line) => line.includes("yyy"));
+    expect(cut).toBe(`its standby doesn't work: ${"y".repeat(1000)}`);
+    expect(`${lacks} ${prepared}`).toBe(`${"y".repeat(1000)} ${"y".repeat(1000)}`);
     await until("the second to be too much", () => its.view()?.wrong === "it says more than a starter does");
     its.stop();
     // Of what was given back, the logs that are too much alone are left out.
@@ -610,6 +662,23 @@ describe("a router's beats", () => {
     // Its next beat by itself is half a minute away.
     await heard(3);
     expect(told.beats[2]?.took).toBe("w1");
+    // One that has more each time hears so with the beats, at their own pace.
+    told.parcels = { w2: "{}" };
+    told.answers = [{ parcel: { id: "w2", logs: [] } }];
+    now += 29_999;
+    its.soon();
+    await until("the next to be brought", () => given.length === 2);
+    done();
+    await Bun.sleep(50);
+    expect(told.beats).toHaveLength(4);
+    now += 1;
+    told.parcels = { w3: "{}" };
+    told.answers = [{ parcel: { id: "w3", logs: [] } }];
+    its.soon();
+    await until("the last to be brought", () => given.length === 3);
+    done();
+    await heard(6);
+    expect(told.beats.slice(3).map(({ took }) => took)).toEqual(["w1", "w2", "w3"]);
   });
 
   it("say since when one stood in as what it did began to come, whatever starter is there by its end", async () => {

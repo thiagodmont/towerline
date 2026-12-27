@@ -22,9 +22,11 @@ import {
   celestoBoxes,
   celestoSignIn,
   celestoTarget,
+  hashOfKey,
+  isAskedWith,
 } from "../src/celesto.ts";
 import type { ProviderKey } from "../src/keys.ts";
-import { Made } from "../src/made.ts";
+import { type Asked, Made } from "../src/made.ts";
 import { type Job, StartRefused } from "../src/model.ts";
 import { Unsaved } from "../src/saving.ts";
 
@@ -217,7 +219,9 @@ describe("Celesto's computers", () => {
     });
     expect(await spying.boxes.create("tl-j1", "j1", "130m")).toBe("cmp_9");
     const [first] = spying.asked as [Ask];
-    expect(before).toEqual([{ key: first.key as string, job: "j1", request: first.body, by: expect.any(String) }]);
+    expect(before).toEqual([{ key: first.key as string, job: "j1", request: first.body, by: hashOfKey("k3y") }]);
+    // Another Towerline that has the same key asked for it the same way.
+    expect(isAskedWith(hashOfKey("k3y"), (before as Asked[])[0] as Asked)).toBe(true);
     // Of the key it was asked for with, nothing.
     expect(JSON.stringify(before)).not.toContain("k3y");
     expect(spying.left()).toMatchObject([{ job: "j1", box: "cmp_9" }]);

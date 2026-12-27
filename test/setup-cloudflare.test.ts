@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { RouterView, StandbyView } from "../src/beats.ts";
+import { hashOfKey } from "../src/celesto.ts";
 import { EXIT } from "../src/cli.ts";
 import { paths } from "../src/paths.ts";
 import { router } from "../src/router.ts";
@@ -144,12 +145,38 @@ describe("towerline router add cloudflare", () => {
     expect(left()).toEqual([]);
   });
 
+  it("keeps which key of Celesto's it has, as only what is asked for with that one is the standby's", async () => {
+    await add();
+    expect(read(p().starter)).not.toHaveProperty("celesto");
+    targets.push("celesto");
+    env.CI_CELESTO_KEY = "its-own";
+    await add();
+    expect(read(p().starter).celesto).toBe(hashOfKey("its-own"));
+    // It keeps the key that it has, and that one is known still, through a pause too.
+    delete env.CI_CELESTO_KEY;
+    await add();
+    await asks("pause");
+    expect(read(p().starter)).toMatchObject({ celesto: hashOfKey("its-own"), paused: true });
+    env.CI_CELESTO_KEY = "another";
+    await add();
+    expect(read(p().starter).celesto).toBe(hashOfKey("another"));
+    targets.pop();
+    await add();
+    expect(read(p().starter)).not.toHaveProperty("celesto");
+    expect(JSON.stringify(read(p().starter))).not.toContain("its-own");
+  });
+
   it("says before it asks which projects it wouldn't hear, and why", async () => {
     view.missing = [{ project: "docs", why: "its `towerline.yml` watches no branch (`watch:`)" }];
     typed = { secrets: [], lines: ["n"] };
     expect((await asks("add", "cloudflare")).err).toContain(
       "It hears the pushes of acme/web\n  not those of docs: its `towerline.yml` watches no branch (`watch:`)\n",
     );
+    // A reason may be a starter's words: they don't write to the terminal.
+    view.missing = [{ project: "docs", why: "no\u001b[2Jroom\nIt is all well" }];
+    expect((await asks("add", "cloudflare")).err).toContain("  not those of docs: no?[2Jroom?It is all well\n");
+    view.hears = [];
+    expect((await asks("add", "cloudflare")).err).toContain("nothing to run: docs: no?[2Jroom?It is all well\n");
   });
 
   it("sends files that make one, with nothing else beside them", async () => {

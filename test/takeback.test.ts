@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COMPUTER } from "../src/celesto.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { copyOf, LOG_MOST, unpacked } from "../src/copy.ts";
@@ -22,7 +23,7 @@ import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import { keepTold, Refused, readTold, takeBack } from "../src/takeback.ts";
 import { MOST_MS, Unfinished } from "../src/unfinished.ts";
-import type { LsExtra } from "../src/views.ts";
+import type { LsBack, LsExtra } from "../src/views.ts";
 import { Keeper } from "./fixtures/keeper.ts";
 import { CI, type Computer, Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
@@ -77,7 +78,8 @@ describe("what a standby gave back, on the router", () => {
     // Those that show it have what ended there apart, for a while.
     const listed = async (what: string) =>
       (await (await new AgentClient(p.socket).request("GET", `/v1/jobs${what}`)).json()) as LsExtra;
-    expect((await listed("?back=1")).back?.jobs.map(({ name }) => name)).toEqual(["ci/build", "ci/test", "ci/mine"]);
+    const { ended, jobs: named } = (await listed("?back=1")).back as LsBack;
+    expect([ended, named.map(({ name }) => name).sort()]).toEqual([3, ["ci/build", "ci/mine", "ci/test"]]);
     expect(await listed("")).not.toHaveProperty("back");
     // Each says how it ended by itself.
     await until("the rest to run", () => Object.values(place.last(commit)).join() === "success,success,success");
@@ -98,6 +100,24 @@ describe("what a standby gave back, on the router", () => {
     expect(place.said).toContain("towerline agent: the standby gave back 3 jobs of 1 push");
     // What it was taken in through is gone.
     expect(readdirSync(p.runs)).toEqual([]);
+    // Of the computers that it says it asked for, those with the key that this machine gave its standby.
+    const computer = (by: string) => ({
+      key: `towerline-${crypto.randomUUID()}`,
+      job: build.id,
+      request: COMPUTER,
+      by,
+    });
+    const { copy: its, logs } = given();
+    const [theirs, other] = [computer("its key"), computer("another")];
+    const takes = () => agent.takeBack({ copy: { ...its, asked: [theirs, other] }, logs });
+    await takes();
+    expect(new Made(p.celesto).all()).toEqual([]);
+    writeFileSync(
+      p.starter,
+      JSON.stringify({ address: "http://127.0.0.1:1", key: "k".repeat(43), celesto: "its key" }),
+    );
+    await takes();
+    expect(new Made(p.celesto).all()).toEqual([theirs]);
     // Away again since, with nothing pushed: what the time before had is shown no more.
     const empty = new Store(join(place.root, "empty.db"));
     const { heads: _, ...copy } = copyOf(empty, p, []);
@@ -226,14 +246,17 @@ describe("what a standby gave back, on the router", () => {
     expect(place.cloud.started).toHaveLength(1);
   });
 
-  it("is run again by its user only while its commit is its branch's head, by that one's name", async () => {
-    const [before, head] = [place.push(), place.push()];
+  it("is run again by its user only while its commit is its branch's head, as what is run for that one here", async () => {
+    // A set has its jobs, and what those need.
+    const yml = (CI[".towerline/towerline.yml"] as string).replace("ci/build, ci/test, ci/mine", "ci/test, ci/mine");
+    const [before, head] = [place.push(), place.push({ ...CI, ".towerline/towerline.yml": yml })];
     place.git("-C", join(place.root, "web"), "fetch", "-q", join(place.root, "remote.git"), "main");
     const { agent, p } = place.router({ main: head });
-    const jobs = () => agent.queue.list();
-    const failed = (store: Store, commit: string, branch: string) => {
-      const its = { project: "web", name: "ci/mine", command: ["x"], weight: 1, targets: ["local"], repo: REPO };
-      const { id } = store.add({ ...its, commit, branch, background: true, again: { job: "ci/mine" } });
+    // Its `origin` is a fork below, whose head is another, and new.
+    const jobs = () => agent.queue.list().filter((job) => job.commit === head);
+    const failed = (store: Store, commit: string, branch: string, name = "ci/mine") => {
+      const its = { project: "web", name, command: ["x"], weight: 1, targets: ["local"], repo: REPO };
+      const { id } = store.add({ ...its, commit, branch, background: true, again: { job: name } });
       store.start(id, "local");
       store.end(id, "failed", 1);
       return id;
@@ -242,6 +265,7 @@ describe("what a standby gave back, on the router", () => {
     await agent.takeBack(
       says((store) => {
         ids = [failed(store, before, "main"), failed(store, head, "main$(touch x)"), failed(store, head, "main")];
+        ids.push(failed(store, head, "main", "ci/deploy"), failed(store, head, "main", "ci/build"));
       }),
     );
     const env = { ...process.env, TOWERLINE_HOME: p.dir, GIT_CONFIG_GLOBAL: place.gitconfig, TOWERLINE_NOTIFY: "0" };
@@ -257,13 +281,32 @@ describe("what a standby gave back, on the router", () => {
     place.git("-C", join(place.root, "fork.git"), "update-ref", "refs/heads/main", before);
     place.git(...web, "rename", "origin", "upstream");
     place.git(...web, "add", "origin", join(place.root, "fork.git"));
-    const [old, other, last] = ids as [string, string, string];
+    const [old, other, last, strange, needed] = ids as [string, string, string, string, string];
     const why = "again: this machine's standby ran it, and";
     expect(await again(old)).toEqual([1, expect.stringContaining(`${why} a newer commit is on its branch`)]);
     expect(await again(other)).toEqual([1, expect.stringContaining(`${why} its branch is gone`)]);
-    expect(jobs()).toHaveLength(3);
+    expect(jobs()).toHaveLength(4);
+    // Nor is one that the branches watched here don't run: as its folder's settings say, and then as the commit's own do.
+    const settings = join(place.root, "web", ".towerline", "towerline.yml");
+    const well = readFileSync(settings, "utf8");
+    writeFileSync(settings, well.replace("{ main: all }", "{ other: all }"));
+    expect(await again(last)).toEqual([1, expect.stringMatching(/ran it, and `\S+` doesn't watch its branch\. /)]);
+    writeFileSync(settings, "watch: main\n");
+    expect(await again(last)).toEqual([1, expect.stringContaining("`watch:`")]);
+    writeFileSync(settings, well);
+    expect(await again(strange)).toEqual([
+      1,
+      expect.stringContaining(
+        `${why} its commit's settings don't run \`ci/deploy\` for its branch. In a terminal there, `,
+      ),
+    ]);
+    expect(jobs()).toHaveLength(4);
+    expect((await again(needed))[0]).toBe(0);
+    const build = await until("it on the cloud", () => place.cloud.started.find((job) => job.commit === head));
+    place.cloud.end(build.id, passed({ word: "yes" }));
+    await until("it to have ended", () => jobs().at(-1)?.state === "passed");
     expect((await again(last))[0]).toBe(0);
-    await until("it to be there again", () => jobs().length > 3);
+    await until("it to be there again", () => jobs().at(-1)?.name === "ci/mine");
   });
 
   it("isn't gone on with when its commit is on its branch no more: it may be anyone's", async () => {
@@ -390,19 +433,28 @@ describe("taking in another queue's state", () => {
     from.runBegan({
       ...{ ...watched, id: "r1", planned: ["x", "waits"], left: ["waits"] },
     });
-    const asked = [{ key: `towerline-${crypto.randomUUID()}`, job: "j1", request: {}, box: "b1" }];
+    const computer = () => ({
+      key: `towerline-${crypto.randomUUID()}`,
+      job: first.id,
+      request: COMPUTER,
+      by: "its key",
+    });
+    const asked = [computer(), { ...computer(), box: "b1" }];
     const { heads: _, ...rest } = copyOf(from, there, []);
-    // Those that are no one's are left out: a machine's id is a part of an address.
-    const wrong = [{ box: "../b2" }, { job: 1 }, { by: {} }].map((its) => ({
-      ...{ key: `towerline-${crypto.randomUUID()}`, job: "j1", request: {}, box: "b1", ...its },
-    }));
+    // This machine makes and deletes them with its own sign-in. So those alone that its standby asked for: with the key that
+    // it was given, for a job that it had, and as Towerline asks. And a machine's id is a part of an address.
+    const wrong = [
+      ...[{ box: "../b2" }, { job: 1 }, { by: {} }, { by: undefined }, { by: "another key" }, { job: "jnone" }],
+      ...[{ job: mine.id }, { request: { ...COMPUTER, size_id: "largest" } }, { request: undefined }],
+    ].map((its) => ({ ...computer(), box: "b2", ...its }));
     const copy = { ...rest, asked: [...asked, ...wrong, null] as typeof asked };
     const log = packed("passed\n");
     const logs = { [first.id]: log, jnone: log };
-    expect(takeBack(to, here, { copy, logs }, { ...options, now: 5 })).toEqual({
+    expect(takeBack(to, here, { copy, logs }, { ...options, celesto: "its key", now: 5 })).toEqual({
       jobs: [first.id, waits.id],
       runs: ["r1"],
     });
+    expect(said.at(-1)).toStartWith("left out 10 of the computers that the standby says it asked of Celesto");
     expect(to.list().map(({ id, state }) => [id, state])).toEqual([
       [mine.id, "queued"],
       [first.id, "passed"],
@@ -414,7 +466,9 @@ describe("taking in another queue's state", () => {
       existsSync(join(here.logs, "jnone.log")),
     ]).toEqual(["passed\n", false]);
     expect(to.openRuns()).toMatchObject([{ id: "r1", how: { root: "", back: 5 } }]);
-    expect(new Made(here.celesto).all()).toEqual(asked);
+    const made = () => new Made(here.celesto).all().sort((a, b) => Number(a.box ?? 0) - Number(b.box ?? 0));
+    expect(made()).toEqual(expect.arrayContaining(asked));
+    expect(made()).toHaveLength(2);
     to.runEnded("r1");
     // One that went on here has more in its log than what was given.
     writeFileSync(join(here.logs, `${first.id}.log`), "passed\nand more\n");
@@ -569,8 +623,20 @@ describe("taking in another queue's state", () => {
     expect([to.list(), to.runs()]).toEqual([[], []]);
     // One that a provider runs, or that ended there, is.
     const ends = `ends = '{"state":"passed","exitCode":0}'`;
-    const well = changed(from, `update jobs set ${ends}, remote = '{"id":"b_1.x:2","url":"https://its.example/1"}'`);
+    const page = "https://github.com/acme/web/actions/runs/1";
+    const well = changed(from, `update jobs set ${ends}, remote = '{"id":"b_1.x:2","url":"${page}"}'`);
     expect(takeBack(to, here, { copy: well, logs: {} }, { ...options, follows: () => true }).jobs).toEqual([id]);
+    expect(to.get(id)?.remote).toEqual({ id: "b_1.x:2", url: page });
+    // Its status leads there: to nowhere but its provider's.
+    for (const url of ["https://github.com.its.example/1", "https://its.example/github.com/1", "http://github.com/a"]) {
+      const from = new Store(folder(url.replace(/\W/g, "")).state);
+      const { id } = from.add({ ...request, targets: ["instabox"] });
+      from.start(id, "instabox");
+      const copy = changed(from, `update jobs set remote = '{"id":"b1","waits":true,"url":"${url}"}'`);
+      takeBack(to, here, { copy, logs: {} }, { ...options, follows: () => true });
+      expect(to.get(id)?.remote).toEqual({ id: "b1", waits: true });
+      from.close();
+    }
     from.close();
     to.close();
   });
@@ -700,18 +766,32 @@ describe("taking in another queue's state", () => {
       3,
       [expect.stringMatching(/couldn't keep all .*: together they are too long$/)],
     ]);
-    const asked = () => ({ key: `towerline-${crypto.randomUUID()}`, job: "j", request: {} });
     for (const left of [1, 3]) {
-      const { copy } = another(1, "d");
-      takeBack(
-        to,
-        here,
-        { copy: { ...copy, asked: [asked(), asked(), asked()] }, logs: {} },
-        { ...options, most: { asked: 2 } },
-      );
-      expect(said.at(-1)).toBe(`left out ${left} computers that the standby asked of Celesto`);
+      const { copy, logs } = another(1, "d");
+      const [job = ""] = Object.keys(logs);
+      const asked = () => ({ key: `towerline-${crypto.randomUUID()}`, job, request: COMPUTER, by: "k" });
+      const all = { copy: { ...copy, asked: [asked(), asked(), asked()] }, logs: {} };
+      takeBack(to, here, all, { ...options, celesto: "k", most: { asked: 2 } });
+      expect(said.at(-1)).toStartWith(`left out ${left} of the computers that the standby says`);
     }
     expect(readdirSync(here.celesto)).toHaveLength(2);
+    // Those that run on a cloud still are asked after again and again: they are fewer.
+    const running = (count: number) => {
+      const from = new Store(join(there.dir, `${crypto.randomUUID()}.db`));
+      for (let i = 0; i < count; i++) {
+        const { id } = from.add({ ...request, commit: "e".repeat(40), targets: ["instabox"] });
+        from.start(id, "instabox");
+        from.setRemote(id, { id: "b1" });
+      }
+      const copy = changed(from);
+      from.close();
+      return () => takeBack(to, here, { copy, logs: {} }, { ...options, follows: () => true, most: { running: 5 } });
+    };
+    const [three, others] = [running(3), running(3)];
+    three();
+    expect(three().jobs).toEqual([]);
+    expect(others).toThrow("jobs, 6 of them running, ");
+    running(2)();
     to.close();
   });
 

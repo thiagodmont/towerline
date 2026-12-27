@@ -16,7 +16,7 @@ import {
   type ServiceName,
 } from "./api.ts";
 import { keepBack, readBack } from "./back.ts";
-import { Beats, type BeatsOptions, heardOf, pauses, type RouterView, standsForOf } from "./beats.ts";
+import { Beats, type BeatsOptions, heardOf, pauses, type RouterView, readStarter, standsForOf } from "./beats.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
@@ -63,7 +63,16 @@ import { TIDY_MS, Tidier } from "./tidy.ts";
 import { NoMore, Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
-import { type BackJobs, type LsStandby, lsStandby, lsView, type SaidWait, sayWaits } from "./views.ts";
+import {
+  type BackJobs,
+  backOf,
+  type LsBack,
+  type LsStandby,
+  lsStandby,
+  lsView,
+  type SaidWait,
+  sayWaits,
+} from "./views.ts";
 import {
   fetchCommit,
   headOf,
@@ -1003,6 +1012,7 @@ export function startAgent({
       const { jobs, runs } = takeIn(opened, p, given, {
         repositories: readTold(p.told),
         follows: (job) => queue.follows(job),
+        celesto: readStarter(p.starter)?.celesto,
         say,
       });
       const jobsOf = `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`;
@@ -1520,7 +1530,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
         waits?: Record<string, SaidWait>;
         full?: Record<string, FullAt[]>;
         away?: Record<string, string[]>;
-        back?: BackJobs;
+        back?: LsBack;
       } = {};
       // `waits=1`: the queued jobs that wait for a lock, and which; those whose targets refuse to start them; and those
       // that only machines that are away could run.
@@ -1534,20 +1544,19 @@ async function route(req: Request, ctx: Context): Promise<Response> {
         extra.coming = ctx.toCome();
       }
       // `back=1`: what its standby did while this machine was away, for a while.
-      if (url.searchParams.get("back") === "1") {
-        const back = ctx.back();
-        if (back !== undefined) extra.back = back;
-      }
+      const came = url.searchParams.get("back") === "1" ? ctx.back() : undefined;
+      const back = came === undefined ? undefined : backOf(came);
+      if (back !== undefined) extra.back = back;
       if (url.searchParams.get("usual") === "1") extra.usual = usualOf(ctx.queue, jobs, Date.now());
       const recent = url.searchParams.get("recent");
       if (recent !== null) {
         const n = Number(recent);
         if (!/^[0-9]+$/.test(recent) || n > 100) return json(400, { error: "`recent` is a whole number, 100 at most" });
         // Those that came back from a standby are said apart, and take no one's place here.
-        const back = new Set(extra.back?.jobs.map(({ id }) => id));
+        const apart = new Set(came?.jobs.map(({ id }) => id));
         extra.recent = ctx.queue
-          .recent(n + back.size)
-          .filter(({ id }) => !back.has(id))
+          .recent(n + apart.size)
+          .filter(({ id }) => !apart.has(id))
           .slice(0, n);
       }
       return json(200, { jobs, ...extra });

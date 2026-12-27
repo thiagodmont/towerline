@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseRequest } from "./api.ts";
+import { isAskedWith } from "./celesto.ts";
 import { writeSecret } from "./certificate.ts";
 import { parseRunToCome, type RunHow } from "./coming.ts";
 import { aFile, type Copy, LOG_MOST, logIn, removeState, STATE_MOST, unpacked } from "./copy.ts";
@@ -14,7 +15,7 @@ import { SET_NAME } from "./routing.ts";
 import { type KeptRun, type OpenRun, Store, tablesOf } from "./store.ts";
 
 /*
- * What a standby gave back, as its router takes it in (docs/plan/standby.md › What protects the standby). It was made and kept
+ * What a standby gave back, as its router takes it in (docs/plan/protection.md › What comes back). It was made and kept
  * elsewhere, and whoever changed it there mustn't have anything run here, nor a file, a job or a status be another's. So only
  * rows are read of it, into a state made here, and each is checked there as what any other machine says is.
  */
@@ -46,6 +47,8 @@ export interface TakeBackOptions {
   repositories: ReadonlyMap<string, string>;
   /** Whether a job that ran on a cloud still is followed from here. */
   follows: (job: Job) => boolean;
+  /** Which key of Celesto's this machine gave the standby (`StarterAt.celesto`): none of its computers is taken without. */
+  celesto?: string | undefined;
   /** Hears what couldn't be kept, though the rest was taken in. */
   say: (line: string) => void;
   now?: number;
@@ -66,6 +69,8 @@ const areNumbers = (...values: unknown[]) => values.every((value) => value == nu
 const areTexts = (...values: unknown[]) => values.every((value) => value == null || typeof value === "string");
 const isWeb = (url: unknown) =>
   url == null || (typeof url === "string" && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol));
+/** A job's page on GitHub, the only provider that has some: its status on the commit leads there, from here on. */
+const isPage = (url: string) => /^https:\/\/github\.com\/[\w.-]+(\/[\w.-]+)*$/.test(url);
 /** A pull request's address: a job run again has it in its scripts, so it has nothing that a shell takes for a command. */
 const isPull = (url: unknown) =>
   url == null || (typeof url === "string" && /^https?:\/\/[\w.:-]+\/[\w./~-]+$/.test(url));
@@ -80,10 +85,11 @@ const isShallow = (value: unknown, left = DEEPEST): boolean =>
 /** The most jobs and runs that a copy has, and the most jobs of one commit: all of them are looked at in one go. */
 const MOST = { jobs: 20_000, runs: 5_000, ofCommit: 1_000 };
 /**
- * The most that is here of what standbys did, with what came before: jobs, and bytes of this machine's whole state. Of one
- * copy, the most bytes of logs that are kept; and the most computers asked for that are written down.
+ * The most that is here of what standbys did, with what came before: jobs, those of them that run on a cloud still, and bytes
+ * of this machine's whole state. Of one copy, the most bytes of logs that are kept; and the most computers asked for that are
+ * written down.
  */
-const MOST_HERE = { jobs: 50_000, bytes: 512 * 1024 ** 2, logs: 256 * 1024 ** 2, asked: 1_000 };
+const MOST_HERE = { jobs: 50_000, running: 500, bytes: 512 * 1024 ** 2, logs: 256 * 1024 ** 2, asked: 1_000 };
 /** The most that a job says: in a line of its own, and in all that is listed of it (not its steps, nor what it gave). */
 const LINE_MOST = 4 * 1024;
 const WORDS_MOST = 256 * 1024;
@@ -222,11 +228,12 @@ export function takeBack(
   store: Store,
   p: Paths,
   { copy, logs }: GivenBack,
-  { repositories, follows, say, now = Date.now(), most = {} }: TakeBackOptions,
+  { repositories, follows, celesto, say, now = Date.now(), most = {} }: TakeBackOptions,
 ): { jobs: string[]; runs: string[] } {
   const here = { ...MOST_HERE, ...most };
   const [theirs, ours] = [aFile(p), aFile(p)];
   const log = logIn(p);
+  let its: ReadonlySet<string>;
   try {
     reads(() => {
       writeFileSync(theirs, unpacked(copy.state, STATE_MOST), { mode: 0o600, flag: "wx" });
@@ -244,7 +251,7 @@ export function takeBack(
         const left = given.keepOnly(repositories);
         given.notAfter(now);
         given.moveTo({
-          ...{ log, again: againHere },
+          ...{ log, again: againHere, isPage },
           how: (run) => howHere(run, now),
         });
         return left;
@@ -261,11 +268,12 @@ export function takeBack(
           return false;
         }
       };
-      const wouldBe = store.countsWith(ours);
-      if (wouldBe.ofCommit > MOST.ofCommit || wouldBe.back > here.jobs || wouldBe.bytes > here.bytes)
+      const { back, running, ofCommit, bytes } = store.countsWith(ours);
+      if (ofCommit > MOST.ofCommit || back > here.jobs || running > here.running || bytes > here.bytes)
         throw new Refused(
-          `with what is here, it is more than standbys do: ${wouldBe.back} jobs, ${wouldBe.ofCommit} of one commit, ${Math.ceil(wouldBe.bytes / 1024 ** 2)} MB`,
+          `with what is here, it is more than standbys do: ${back} jobs, ${running} of them running, ${ofCommit} of one commit, ${Math.ceil(bytes / 1024 ** 2)} MB`,
         );
+      its = new Set(given.list().map((job) => job.id));
       if (keeps(() => ownKept(p.logs))) {
         let left = here.logs;
         for (const [id, text] of Object.entries(logs))
@@ -287,10 +295,15 @@ export function takeBack(
     try {
       // Once the jobs they are for are here: one that is for none is deleted.
       const made = new Made(p.celesto);
-      const asked = copy.asked.filter(isAsked);
-      const room = Math.max(0, here.asked - made.all().length);
-      made.put(asked.slice(0, room));
-      if (asked.length > room) say(`left out ${asked.length - room} computers that the standby asked of Celesto`);
+      // This machine deletes them, with its own sign-in: only those that its standby asked for, for the jobs that it had.
+      const asked = copy.asked.filter((one) => isAsked(one) && isAskedWith(celesto, one) && its.has(one.job));
+      const kept = asked.slice(0, Math.max(0, here.asked - made.all().length));
+      made.put(kept);
+      const left = copy.asked.length - kept.length;
+      if (left > 0)
+        say(
+          `left out ${left} of the computers that the standby says it asked of Celesto, as this machine's standby would not: were they its own, they may run still, and its key's account lists them`,
+        );
     } catch (error) {
       say(
         `couldn't write down the computers that the standby asked of Celesto: ${printable((error as Error).message)}`,
