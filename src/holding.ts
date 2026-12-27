@@ -9,7 +9,10 @@ import { type Answer, BEAT_MS, SILENT_MS } from "./starter.ts";
 /** How long before the starter would call it away it stops: a push that is being started is started by then. */
 const MARGIN_MS = 15_000;
 
-/** How long after a beat that is not answered the next is said, from when it asked, and how many go unanswered before it goes on alone. */
+/**
+ * How long after a beat that isn't answered the next is said, from when it was, and how many go unanswered before it goes
+ * on alone.
+ */
 const RETRY_MS = 15_000;
 const MOST_UNANSWERED = 4;
 

@@ -273,6 +273,29 @@ describe("the heads that another Towerline dealt with", () => {
     writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
     expect((await w.list()).before).toEqual([]);
   });
+
+  it("are taken on for each folder of a repository, also the one that can't be read now", async () => {
+    const other = join(dir, "again");
+    await run(dir, "clone", "-q", origin, other);
+    known();
+    known("again", other);
+    const starts: string[] = [];
+    const { w } = watcher(async (command) => {
+      starts.push(command.join(" "));
+      return { code: 0, out: "j1\n", err: "" };
+    });
+    await w.pass();
+    writeFileSync(join(other, SETTINGS_FILE), "watch: main\n");
+    const head = await push(elsewhere, { "a.txt": "a" });
+    await w.adopt({ [origin]: { main: head } });
+    await w.pass();
+    writeFileSync(join(other, SETTINGS_FILE), SETTINGS);
+    await w.pass();
+    expect([starts, readSeen(paths(home).watched)]).toEqual([
+      [],
+      { [`${root}\nmain`]: head, [`${other}\nmain`]: head },
+    ]);
+  });
 });
 
 describe("the watched branches", () => {
