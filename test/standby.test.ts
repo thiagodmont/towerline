@@ -387,6 +387,41 @@ jobs:
     }
   });
 
+  it("isn't over when its program is ended: its cloud's job goes on, and the standby goes on with it", async () => {
+    committed({
+      ".towerline/workflows/ci.yml": `
+on: push
+jobs:
+  one: ${job("ubuntu-latest")}
+  two: ${job("ubuntu-latest", "needs: one, ")}
+`,
+      ".towerline/towerline.yml": "defaults: { targets: [instabox] }\n",
+    });
+    start();
+    const said: string[] = [];
+    console.error = (line: string) => said.push(line);
+    expect(await towerline("run", "--detach", "--job", "ci/one", "--job", "ci/two")).toMatchObject({ code: 0 });
+    const one = await until("the first on the cloud", () => cloud.started[0]);
+    const pid = Number(readFileSync(paths(home).detachedLog, "utf8").match(/^\S+ \[(\d+)\]/)?.[1]);
+    process.kill(pid, "SIGKILL");
+    await until("it to be said", () => said.some((line) => line.includes("it is gone on with in 30 s")));
+    // The half a minute until then is over at once.
+    const { now } = Date;
+    const clock = spyOn(Date, "now").mockImplementation(() => now.call(Date) + 60_000);
+    try {
+      expect(cloud.canceled).toEqual([]);
+      cloud.end(one.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } });
+      const two = await until("the second there", () => cloud.started[1]);
+      expect([two.name, two.run, cloud.started.length]).toEqual(["ci/two", one.run, 2]);
+    } finally {
+      clock.mockRestore();
+    }
+    // As the standby itself stops, its runs are the next one's.
+    await agent?.stop();
+    await Bun.sleep(20);
+    expect(said.filter((line) => line.includes("it is gone on with in 30 s"))).toHaveLength(1);
+  });
+
   it("holds up no job for another that waits for the router, when someone runs a set there", async () => {
     committed(CI);
     start();

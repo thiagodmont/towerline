@@ -706,6 +706,32 @@ describe("the runs to finish", () => {
     expect([its.none, store.isOpen("r")]).toEqual([true, false]);
   });
 
+  it("are gone on with in a while when their process went away, on a standby, however often it does", async () => {
+    began();
+    const its = unfinished({ away: () => undefined });
+    its.look();
+    for (const round of [1, 2, 3]) {
+      connected.add("r");
+      await Bun.sleep(0);
+      connected.delete("r");
+      its.add(["r"], true);
+      its.look();
+      clock += 29_000;
+      its.look();
+      expect([asked.length, its.has("r")]).toEqual([round, true]);
+      clock += 1000;
+      its.look();
+      expect(asked.length).toBe(round + 1);
+      // Far more than it is tried again for when it can't be started.
+      clock += 11 * 60_000;
+    }
+    const at = `web at ${COMMIT.slice(0, 12)}`;
+    expect(lines).toEqual([
+      `${at}: its run was cut short: goes on with what is left of it (ci/a, ci/b)`,
+      ...Array.from({ length: 3 }, () => `${at}: its run ended before it was over: it is gone on with in 30 s`),
+    ]);
+  });
+
   it("say what is to come of them, on the targets there are", () => {
     began({ jobs: [{ name: "ci/b", targets: ["github", "cloud"], after: [{ name: "ci/a", jobs: ["j1"] }] }] });
     const a = store.add(request);

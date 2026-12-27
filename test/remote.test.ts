@@ -7,6 +7,7 @@ import { type Job, type JobRequest, StartRefused, systemsOf } from "../src/model
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { resultIn } from "../src/remote.ts";
 import { Saving, Unsaved } from "../src/saving.ts";
+import type { StandsFor } from "../src/standby.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget, LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
@@ -44,8 +45,15 @@ function run() {
   };
 }
 
-function queue(target = new FakeTarget(), store = new Store(":memory:"), askMs = 60_000, leaveMs = 30_000) {
+function queue(
+  target = new FakeTarget(),
+  store = new Store(":memory:"),
+  askMs = 60_000,
+  leaveMs = 30_000,
+  away?: StandsFor["router"],
+) {
   const q = new Queue(store, {
+    ...(away === undefined ? {} : { away }),
     targets: [target],
     followMs: 2,
     askMs,
@@ -702,6 +710,20 @@ describe("a job on a cloud whose agent goes away", () => {
     expect(target.canceled).toEqual([]);
     await until(() => q.get(id)?.state === "canceled");
     expect(target.canceled).toEqual([id]);
+    await q.close();
+  });
+
+  it("goes on to its end on a standby, where nobody stops a run by hand", async () => {
+    const target = new LastingTarget();
+    const router = { name: "mac", system: "macos", arch: "arm64", slots: 2, containers: false, labels: [] };
+    const { q } = queue(target, undefined, undefined, 5, router);
+    const { id } = q.submit({ ...request, background: true }, run().listen);
+    await until(() => q.get(id)?.remote !== undefined);
+    q.leave(id);
+    await Bun.sleep(40);
+    expect([q.get(id)?.state, target.canceled]).toEqual(["running", []]);
+    target.end(id, { state: "passed", exitCode: 0 });
+    await until(() => q.get(id)?.state === "passed");
     await q.close();
   });
 

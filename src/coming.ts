@@ -220,13 +220,16 @@ export class Coming {
   readonly #cutMs: number;
   /** Those cut short a moment ago, whose end isn't kept yet. */
   readonly #cut = new Map<string, ReturnType<typeof setTimeout>>();
-  readonly #onRest: ((id: string) => void) | undefined;
+  readonly #onCut: ((id: string, rests: boolean) => void) | undefined;
 
-  /** `onRest` hears of each run that ended for now, as it `rests`: on a standby, which is to leave it so. */
-  constructor(kept?: RunsKept, cutMs = CUT_MS, onRest?: (id: string) => void) {
+  /**
+   * `onCut` hears of each run that ended and isn't over, whose end isn't kept then: on a standby, where nobody stops one by
+   * hand. `rests`: it ended for now, by itself.
+   */
+  constructor(kept?: RunsKept, cutMs = CUT_MS, onCut?: (id: string, rests: boolean) => void) {
     this.#kept = kept;
     this.#cutMs = cutMs;
-    this.#onRest = onRest;
+    this.#onCut = onCut;
   }
 
   /** The agent stops: a run cut short just before was by the same shutdown, and is the next agent's to finish. */
@@ -266,7 +269,7 @@ export class Coming {
         this.#kept?.runEnded(id);
       };
       if (how === undefined || its.run.over === true) end();
-      else if (its.run.rests === true && this.#onRest !== undefined) this.#onRest(id);
+      else if (this.#onCut !== undefined) this.#onCut(id, its.run.rests === true);
       else this.#later(id, end);
     };
     return { id, remove };

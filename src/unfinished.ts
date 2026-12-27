@@ -79,12 +79,21 @@ export class Unfinished {
     this.#runs = new Map(options.store.openRuns().map((run) => [run.id, run]));
   }
 
-  /** Runs that came from another agent (`takeBack`), whose processes are there; and those that ended for now (`rests`). */
-  add(ids: readonly string[]): void {
+  /**
+   * Runs that came from another agent (`takeBack`), whose processes are there; those that ended for now (`rests`); and,
+   * `later`, those whose process went away while this agent goes on: in a while, as what ended it may be there still.
+   */
+  add(ids: readonly string[], later = false): void {
     for (const id of ids) {
       // The process this agent started for it ended too, or isn't its own any more: it is looked at again.
       this.#started.delete(id);
-      for (const run of this.#o.store.openRuns(id)) this.#runs.set(id, run);
+      for (const run of this.#o.store.openRuns(id)) {
+        this.#runs.set(id, run);
+        if (!later) continue;
+        const since = (this.#o.now ?? Date.now)();
+        this.#failed.set(id, { since, next: since + AGAIN_MS });
+        this.#o.say(`${at(run)}: its run ended before it was over: it is gone on with in ${AGAIN_MS / 1000} s`);
+      }
     }
   }
 

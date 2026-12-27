@@ -709,7 +709,8 @@ export class Queue {
   /**
    * A run's connection closed. A job it was waiting for is canceled; one it ran without saying how it ended, lost. One of
    * a background run, on a cloud, goes on for a moment more: its run may have been stopped as this agent is about to be (the
-   * computer shuts down), and then the next one follows it.
+   * computer shuts down), and then the next one follows it. On a standby, where nobody stops a run by hand, it goes on to its
+   * end, and what is left of its run then is gone on with (`Unfinished`).
    */
   leave(id: string): void {
     const job = this.#closed ? undefined : this.#store.get(id);
@@ -717,6 +718,7 @@ export class Queue {
       this.#listeners.delete(id);
       this.#tokens.delete(id);
       this.#followedOn.add(id);
+      if (this.local.away !== undefined) return;
       const timer = setTimeout(() => {
         this.#leaving.delete(id);
         if (!this.#closed && this.#followedOn.delete(id)) this.#leaveNow(id);

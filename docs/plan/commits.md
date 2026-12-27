@@ -109,6 +109,8 @@ begun and before the branch's head was kept as dealt with, so a head whose run h
 **An agent that lives sees it too**: a background run that was killed. Its job that ran here is `lost` at once, though its
 command may run still. Its connection's end is taken for its own only after 30 seconds, in which a cloud's job of it goes on: a computer that
 shuts down stops its programs in any order, and the run may go first. After that nobody comes back for it, so it is over.
+On a standby nobody stops a run by hand, and its small container may: there a cloud's job of it goes on to its end, and the run
+is gone on with 30 seconds later, each time (TOW-117).
 
 **What is said meanwhile**: `towerline ls` has its jobs among those to come ("as its run was cut short: it goes on in a moment"),
 `towerline wait` keeps waiting, and a job that only waited is `pending` on the code host, not an error.

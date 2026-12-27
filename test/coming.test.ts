@@ -113,7 +113,7 @@ describe("the jobs a run is still to queue", () => {
     expect(tries).toBe(3);
   });
 
-  it("are left as they are once their run ended for now, where someone hears of it: anywhere else it was cut short", async () => {
+  it("are left as they are once their run ended and isn't over, where someone hears of it: anywhere else it is", async () => {
     const said: unknown[] = [];
     const kept: RunsKept = {
       runBegan: ({ rests }) => said.push(["began", rests]),
@@ -123,7 +123,7 @@ describe("the jobs a run is still to queue", () => {
     const run = { id: "r1", project: "web", commit: "abc", planned: ["a"], left: ["a"], jobs: [] };
     const how = { args: ["--set", "all"], root: "/web" };
     const rests = parseRunNow({ jobs: [], left: ["a"], rests: true }) as RunNow;
-    const coming = new Coming(kept, 1, (id) => said.push(["rests", id]));
+    const coming = new Coming(kept, 1, (id, rests) => said.push([rests ? "rests" : "cut", id]));
     const { remove } = coming.add({ ...run, how });
     // It may go on after all.
     for (const now of [rests, { jobs: [], left: ["a"] }, rests]) coming.set("r1", now);
@@ -135,6 +135,13 @@ describe("the jobs a run is still to queue", () => {
       ["now", false],
       ["now", true],
       ["rests", "r1"],
+    ]);
+    // Its process was ended by something else.
+    coming.add({ ...run, how }).remove();
+    await Bun.sleep(10);
+    expect(said.splice(0)).toEqual([
+      ["began", false],
+      ["cut", "r1"],
     ]);
     // It said that it is over.
     const over = coming.add({ ...run, how });

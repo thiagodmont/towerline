@@ -601,14 +601,16 @@ export function startAgent({
     };
     let { slotsFrom } = config;
     const streams = new Set<() => void>();
-    // On a standby, one that ended for now is looked at from then on: it is over once a newer run has its jobs.
-    const onRest = (run: string) => {
-      unfinished.add([run]);
+    // On a standby, one that ended and isn't over is looked at from then on: one that rests is over once a newer run has its
+    // jobs, and any other is gone on with. As it stops, that is the next one's to do.
+    const onCut = (run: string, rests: boolean) => {
+      if (stopping) return;
+      unfinished.add([run], !rests);
       clearTimeout(finishing);
       finishing = setTimeout(finish, runsMs / 3);
       finishing.unref?.();
     };
-    const coming = new Coming(store, leaveMs, standsFor === undefined ? undefined : onRest);
+    const coming = new Coming(store, leaveMs, standsFor === undefined ? undefined : onCut);
     // The runs an agent before this one had, and whose process may be gone: in a copy, they are the other agent's.
     if (copy) for (const { id } of store.openRuns()) store.runEnded(id);
     const unfinished = new Unfinished({
