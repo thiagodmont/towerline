@@ -178,7 +178,7 @@ describe("a standby", () => {
   /** The container is gone, its processes with it: nothing of it is heard any more, and its folder is lost. */
   async function crash(): Promise<void> {
     await keeper.stop();
-    await look({ take: false, hand: false }).catch(() => {});
+    await look({ hand: false }).catch(() => {});
     await Promise.all(starting);
     kill();
     await agent?.stop();
@@ -228,7 +228,7 @@ describe("a standby", () => {
     await until("its job", () => jobs().some((job) => job.state === "running"));
     // What is given and never said to be kept lets nothing go.
     const { has } = keeper;
-    for (let i = 0; i < 3; i++) await look({ has, take: true });
+    for (let i = 0; i < 3; i++) await look({ has, take: 1, hand: false });
     expect([cloud.started, last(commit)]).toEqual([[], {}]);
     keeper.start();
     await start("ci/build");
@@ -244,7 +244,7 @@ describe("a standby", () => {
       const commit = push();
       await until("its job", () => jobs().some((job) => job.state === "running"));
       // A copy that says it starts: lost on its way, or kept, and the answer lost.
-      await (isKept ? keeper.once() : look({ has: keeper.has, take: true }));
+      await (isKept ? keeper.once() : look({ has: keeper.has, take: 1, hand: false }));
       await crash();
       expect([cloud.started, last(commit)]).toEqual([[], {}]);
       await boot(standsFor({ main: work("rev-parse", "HEAD~1") }));
@@ -296,7 +296,8 @@ describe("a standby", () => {
       const looked = await keeper.once({ take: false, hand: true });
       return !looked.takes && looked;
     });
-    expect([busy.quiet, busy.handed]).toEqual([false, undefined]);
+    // Its heads are newer than its router's still, as it took pushes last in that round.
+    expect([busy.quiet, busy.handed, busy.took]).toEqual([false, undefined, 1]);
     cloud.end(build.id, { state: "failed", exitCode: 1, result: { result: "failure", outputs: {} } }, "no\n");
     const handed = await until("it to be given", async () => {
       const looked = await keeper.once({ take: false, hand: true });
@@ -305,7 +306,7 @@ describe("a standby", () => {
     expect(handed).toMatchObject({ quiet: true, handed: true });
     expect(keeper.copy?.heads).toEqual({ [REPO]: { main: commit } });
     // Asked again, as when the answer was lost.
-    const again = await look({ take: false, hand: true });
+    const again = await look({ hand: true });
     expect(again).toMatchObject({ handed: true, copy: { heads: keeper.copy?.heads } });
     // How its last job ended was said first: no one else knows it yet.
     expect(last(commit).build).toBe("failure");
@@ -328,7 +329,7 @@ describe("a standby", () => {
     expect(cleared).toEqual([["ci/build", true]]);
     // Not given once more with its end.
     await keeper.stop();
-    const { logs } = await look({ take: false });
+    const { logs } = await look({ hand: false });
     expect(logs).toEqual({});
   });
 
@@ -356,7 +357,8 @@ describe("a standby", () => {
   it("starts nothing that it queued once it gave its work back", async () => {
     await boot(standsFor({ main: push() }));
     await keeper.once();
-    expect((await keeper.once({ take: false, hand: true })).handed).toBe(true);
+    // Not while it looks at the branches, as it does at first: asked again.
+    await until("it to be given", async () => (await keeper.once({ take: false, hand: true })).handed === true);
     const { id } = (agent as Agent).queue.submit(
       { project: "web", name: "x", command: ["x"], weight: 1, targets: ["instabox"], steps: { spec: {}, runsOn: [] } },
       () => {},
@@ -395,18 +397,18 @@ describe("a standby", () => {
     await agent?.stop();
     rmSync(at().standby);
     agent = startAgent({ dir: home as string });
-    await expect(look({ take: true })).rejects.toThrow();
+    await expect(look({ hand: false })).rejects.toThrow();
   });
 });
 
 describe("what a look asks", () => {
   it("is read whole, or refused", () => {
-    expect(parseLook({ take: true })).toEqual({ take: true, hand: false });
-    expect(parseLook({ take: false, hand: true, has: { boot: "a", at: 3, more: 1 } })).toEqual({
-      ...{ take: false, hand: true },
+    expect(parseLook({ hand: false })).toEqual({ hand: false });
+    expect(parseLook({ take: 2, hand: true, has: { boot: "a", at: 3, more: 1 } })).toEqual({
+      ...{ take: 2, hand: true },
       has: { boot: "a", at: 3 },
     });
-    for (const wrong of [null, [], {}, { take: 1 }, { take: true, hand: 1 }, { take: true, has: {} }]) {
+    for (const wrong of [null, [], {}, { take: true, hand: false }, { hand: 1 }, { hand: true, has: {} }]) {
       expect(parseLook(wrong)).toBeString();
     }
   });

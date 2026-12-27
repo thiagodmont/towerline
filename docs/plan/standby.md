@@ -29,8 +29,10 @@ There is no standby yet: › The standby, in order says what comes when, and wha
 - **The container**: Towerline's agent as a standby. The starter speaks to it by running commands in it (`towerline standby
   …`, JSON on stdin and stdout), so it has no open port.
 
-What decides when to start, stop, save and hand over is one module in `src/`, with no word of Cloudflare, that `bun test` runs
-against a host made of a folder and a process. What is Cloudflare's own is only how to start, stop, run and keep.
+What decides when to start, stop, save and hand over is one module (`src/starter.ts`), with no word of Cloudflare, and the
+router's half of it another (`src/holding.ts`). What is a host's own is only how to start, stop, run and keep (`Host`). `bun
+test` runs both against a world with its own clock, where at random the computer sleeps and wakes, containers go, answers are
+lost and the starter is put away: no push runs twice, none is lost, and the two never hold them at once.
 
 ### One holder at a time
 
@@ -41,18 +43,31 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
   each repository it watches the project, the address, its `watch:` and the last head it dealt with on each branch. The
   labels of its machines too.
 - **Silent for 2 minutes, it is away.** The container starts, and deals with the heads that are newer than those.
-- **Back, it waits a minute** before it takes watched branches again: a sleeping laptop wakes for a moment now and then. From
-  the first word of it, the standby starts no new push. Silent again within the minute, the standby goes on.
-- **Then the pushes go back, all at once**, as soon as no job of the standby runs on a cloud. The router keeps their jobs, the
-  logs and what they gave, and runs what is left of each (› A restart). Once it has them, the container stops. Not push by
-  push: what goes back is the standby's whole state, in one last copy after which it does nothing, so no push can be in two
-  places. From when it is asked, it starts no job, also none that waits: the wait is that of the jobs that run, and of how
-  they ended being said on the code host.
-- **The router never depends on the starter.** With no answer for a minute, it goes on alone.
+- **What the starter answers is good for less than that**: 105 seconds from when the router asked, by the clock that goes on
+  as a computer sleeps. So the router stops taking pushes before the starter calls it away, and one that slept finds that its
+  time ran out before it does anything.
+- **Back, it waits a minute** before it takes new pushes again: a sleeping laptop wakes for a moment now and then. From the
+  first word of it, the standby takes none. Silent again within the minute, the standby goes on.
+- **After that minute new pushes are the router's**, once the standby said that it takes no more. With that answer come the
+  heads the standby dealt with, which the router takes on before it looks at any branch. Each time a standby begins to take
+  pushes is a **round**, with a number: the router says which one it has the heads of, so that a word of it from before it
+  slept, come late, changes nothing.
+- **What the standby did goes back at once, whole**, as soon as no job of it runs on a cloud. The router keeps the jobs, the logs
+  and what they gave, and runs what is left of each push (› A restart). Not push by push: what goes back is the standby's
+  state, in one last copy after which it does nothing, so no push can be in two places. From when it is asked, it starts no
+  job, also none that waits: the wait is that of the jobs that run, and of how they ended being said on the code host. The
+  container stops then.
+- **The starter keeps it until the router says that it has it.** From when the router asked for it, it is that one's: it may
+  have it, though it never says so. Before that, a router that leaves again finds the next standby going on from it.
+- **A container that is gone is started again** from the last copy, unless the router is back: then that one goes on from it.
+  A look that fails is tried twice more first, and what can't be started is tried ever less often, every 5 minutes at most.
+- **The router never depends on the starter.** With no answer for a minute, it goes on alone. And after 10 minutes it takes
+  pushes though the standby can neither be asked nor stopped.
 - **Before either starts a push it didn't see come**, it asks the code host whether the commit has a `towerline/…` status
-  already: the other started it, then. A push that is in its own queue is its own, whatever status it has. This is for the
-  times when the two can't hear each other. Both may ask in the same second, and a push then runs twice: that is accepted,
-  and said in the docs.
+  already: the other started it, then. A push that is in its own queue is its own, whatever status it has. This is for when
+  the two can't hear each other, and for a push that the router took in the seconds before it slept. Both may ask in the same
+  second, and a push then runs twice: that is accepted, and said in the docs.
+- **Locks and limits are each one's own**: while the last jobs of a standby run, the router may start one with the same lock.
 - **What is run on the computer itself** (`towerline run`, a pre-push hook) is always its own: someone sits there.
 - A push whose jobs ran on the router as it fell asleep stays the router's. The standby takes none over in the middle.
 
@@ -94,9 +109,9 @@ The container's disk is lost whenever it stops. Of Towerline's folder:
   the folder. It takes no path from them, and refuses a folder that has a queue, and a job whose id isn't one that Towerline
   makes. The logs of jobs that ended stay on the starter: nothing in the container reads them.
 - **It is saved as it changes.** The starter runs `towerline standby look`, which answers at the first change or after 20
-  seconds, takes the copy then, and says with its next look which one it has (`has`). The same look says whether the standby
-  takes new pushes (`take`) and whether it gives its work back (`hand`), and hears whether it takes one still (`takes`) and
-  whether something runs on a cloud (`quiet`).
+  seconds, takes the copy then, and says with its next look which one it has (`has`). The same look says in which round the
+  standby takes new pushes (`take`), if at all, and whether it gives its work back (`hand`), and hears whether it takes one
+  still (`takes`), in which round it last did (`took`) and whether something runs on a cloud (`quiet`).
   So the starter needs to know nothing else of it, and a standby that nobody looks at does nothing outside.
 - **Nothing leaves the container before it is saved.** A standby starts no job on a cloud, asks for no computer and posts no
   status until the copy that says so was taken: a second or two each time. So whenever the container disappears, what
@@ -186,8 +201,8 @@ Each is a card, in one or more pull requests. The first two are good for everyon
 1. An agent that starts again follows the jobs that run on a cloud (done).
 2. It finishes a run whose process is gone (done).
 3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process. First what
-   waits until it is saved (done), the jobs that wait for the user's own machines (done), and how the standby hears pushes and
-   gives its copy (done). Then the rules of who holds the pushes, and the router's side.
+   waits until it is saved (done), the jobs that wait for the user's own machines (done), how the standby hears pushes and
+   gives its copy (done), and the rules of who holds the pushes (done). Then the router's side.
 4. The starter on Cloudflare, and `towerline router`.
 5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
 6. The guide, a setup from nothing as a new user would, and the security review.

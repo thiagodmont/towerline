@@ -1,0 +1,420 @@
+import type { Copy } from "./copy.ts";
+import type { Look, Looked } from "./look.ts";
+import type { StandsFor } from "./standby.ts";
+
+/*
+ * What decides when a standby stands in for its router (docs/plan/standby.md › One holder at a time). The starter hears
+ * from the router, has a host start and stop the container, and keeps what must outlive it. It knows no host by name, and
+ * nothing of jobs or git: what the router and the standby say goes through it as it is. Only types are imported, as it
+ * runs where neither Bun nor a file system may be.
+ */
+
+/** How often a router says that it is there. */
+export const BEAT_MS = 30_000;
+
+/** How long a router is silent before it is away. */
+export const SILENT_MS = 120_000;
+
+/** How long it is back, heard all the while, before it takes new pushes again: a laptop asleep wakes for a moment. */
+export const BACK_MS = 60_000;
+
+/**
+ * How long it is back before it takes them whatever the standby does: one that can't be asked nor stopped keeps no router
+ * waiting. Each asks the code host first whether the other has a push already.
+ */
+export const ANYWAY_MS = 10 * 60_000;
+
+/** How long a look, or filling a folder, may take: a look waits for something new up to `WAIT_MS` (`look.ts`). */
+const LOOK_MS = 60_000;
+const LOAD_MS = 120_000;
+
+/** How many looks may fail in a row before the container is given up, and what each failure waits for. */
+const MOST_FAILED = 3;
+const AGAIN_MS = 1_000;
+const MOST_AGAIN_MS = 5 * 60_000;
+
+/** Where a standby's container runs, and where what must outlive it is kept. */
+export interface Host {
+  /** The time, as the host has it: what the others say of theirs is never used. */
+  now(): number;
+  /** Has `tick` called at a time (at once, when it is past), instead of at the one asked before. Never two at once. */
+  wake(at: number): Promise<void>;
+  /** Texts by name, that outlive everything here: each is written whole, or not at all. */
+  read(name: string): Promise<string | undefined>;
+  write(name: string, text: string): Promise<void>;
+  remove(name: string): Promise<void>;
+  /** Stops the container, when there is one: it is gone for sure once this ends. */
+  stop(): Promise<void>;
+  /** Starts an empty container with this version of Towerline. */
+  start(version: string): Promise<void>;
+  /** Runs `towerline` with these arguments in it, `input` on its stdin: what it wrote. Throws when it fails, saying why. */
+  run(args: readonly string[], input: string, ms: number): Promise<string>;
+  /** Starts its agent, which goes on by itself. */
+  serve(): Promise<void>;
+}
+
+/** What a router says every `BEAT_MS`. */
+export interface Beat {
+  schema: 1;
+  /** Its version of Towerline, which its standby gets. */
+  version: string;
+  standsFor: StandsFor;
+  /** Whether a standby is to stand in for it at all. */
+  stand: boolean;
+  /** The round it holds the pushes since, once it has the heads that were said with it (`Answer.heads`). */
+  holds?: number;
+  /** What it was given back and has now (`Answer.parcel`). */
+  took?: string;
+}
+
+/** What the starter answers. */
+export interface Answer {
+  schema: 1;
+  /** Whether the router takes new pushes: for `SILENT_MS` from when it asked, as it is away for the starter after that. */
+  yours: boolean;
+  /** How many times a standby has begun to take pushes. */
+  round: number;
+  /** The heads the standby dealt with, by repository, until the router says that it has them. */
+  heads?: Copy["heads"];
+  /** What a standby gave back: to be asked for (`Starter.parcel`), then its logs, by its jobs' ids. */
+  parcel?: { id: string; logs: string[] };
+  /** The standby there is: since when, and why it doesn't work, when it doesn't. */
+  standby?: { since: number; why?: string };
+}
+
+/** What a standby did, as it was kept last. */
+interface Work {
+  id: string;
+  /** The text that has its copy, once there is one. */
+  copy?: string;
+  /** The jobs whose logs are kept. */
+  logs: string[];
+}
+
+interface Standing extends Work {
+  since: number;
+  /** Whether its container is filled and its agent runs, as far as is known. */
+  up: boolean;
+  /** The copy that is kept, as it is told. */
+  has?: { boot: string; at: number };
+  /** Whether it may take a push: until it says that it doesn't. */
+  takes: boolean;
+  /** How many times in a row it failed, and why the last. */
+  failed: number;
+  why?: string;
+}
+
+/** What the starter keeps of its own: all else is in texts that this names. */
+interface Kept {
+  /** When the router was heard last, and since when it is, with no silence of `SILENT_MS`. */
+  heard: number;
+  since: number;
+  version: string;
+  stand: boolean;
+  round: number;
+  /** The last round whose heads the router has: from then on its own are newer. */
+  had?: number;
+  /** The text that has a standby's heads, until the router has them: always those of the copy kept with it. */
+  heads?: string;
+  standing?: Standing;
+  /** What standbys gave back, the oldest first, until the router has it. `given`: it may have it already. */
+  parcels: (Work & { given: boolean })[];
+  /** Whether a container may be there that is needed no more. */
+  leftover: boolean;
+  /** How many names were given. */
+  names: number;
+}
+
+/** A copy as it is kept: its heads are apart, as the router needs them first. */
+export type KeptCopy = Omit<Copy, "heads">;
+
+const STATE = "state";
+const ROUTER = "router";
+const logName = (work: string, job: string) => `log-${work}-${job}`;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** What a router says, checked as far as it is used here, or what is wrong with it. A standby checks the rest (`load`). */
+export function parseBeat(value: unknown): Beat | string {
+  if (!isObject(value) || value.schema !== 1) return "it isn't what a router says";
+  const { version, standsFor, stand, holds, took } = value;
+  if (typeof version !== "string" || !/^[0-9A-Za-z.+-]{1,64}$/.test(version)) return "`version` is Towerline's";
+  if (!isObject(standsFor) || !Array.isArray(standsFor.repositories) || !standsFor.repositories.every(isObject))
+    return "`standsFor` says the router's machine and repositories";
+  if (typeof stand !== "boolean") return "`stand` is true or false";
+  if (holds !== undefined && !Number.isSafeInteger(holds)) return "`holds` is a round's number";
+  if (took !== undefined && typeof took !== "string") return "`took` is what was given";
+  return {
+    ...{ schema: 1, version, standsFor: standsFor as unknown as StandsFor, stand },
+    ...(holds === undefined ? {} : { holds: holds as number }),
+    ...(took === undefined ? {} : { took }),
+  };
+}
+
+/** What a standby said to a look; throws when it isn't that. */
+function lookedOf(text: string): Looked {
+  const value = JSON.parse(text) as unknown;
+  if (!isObject(value) || value.schema !== 1 || typeof value.boot !== "string" || !Number.isSafeInteger(value.at))
+    throw new Error("the standby didn't answer a look");
+  if (!isObject(value.logs) || Object.keys(value.logs).some((id) => !/^[a-z0-9]{1,64}$/.test(id)))
+    throw new Error("the standby's logs aren't of its jobs");
+  return value as unknown as Looked;
+}
+
+export class Starter {
+  readonly #host: Host;
+  /** What is done with the state, one at a time: a router is heard while a look goes on. */
+  #doing: Promise<unknown> = Promise.resolve();
+
+  constructor(host: Host) {
+    this.#host = host;
+  }
+
+  /** The router says that it is there. */
+  hear(beat: Beat): Promise<Answer> {
+    return this.#one(async () => {
+      const now = this.#host.now();
+      const before = await this.#kept();
+      const kept: Kept = before ?? {
+        ...{ heard: now, since: now, round: 0, parcels: [], leftover: false, names: 0 },
+        ...{ version: beat.version, stand: beat.stand },
+      };
+      if (now - kept.heard >= SILENT_MS) kept.since = now;
+      Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand });
+      const said = JSON.stringify(beat.standsFor);
+      if ((await this.#host.read(ROUTER)) !== said) await this.#host.write(ROUTER, said);
+      const { standing } = kept;
+      const back = now - kept.since;
+      const yours =
+        standing === undefined || (!standing.takes && (back >= BACK_MS || !kept.stand)) || back >= ANYWAY_MS;
+      const over: string[] = [];
+      // Not one from before it was silent, that comes late: the round is another by then.
+      if (yours && beat.holds === kept.round) {
+        kept.had = kept.round;
+        if (kept.heads !== undefined) over.push(kept.heads);
+        delete kept.heads;
+      }
+      const taken = kept.parcels.find(({ id }) => id === beat.took);
+      if (taken !== undefined) {
+        kept.parcels = kept.parcels.filter((one) => one !== taken);
+        over.push(...textsOf(taken));
+      }
+      await this.#keep(kept, over);
+      // Heard in time, there is nothing to do; and with a standby, or one to be taken away, that is what comes next.
+      if (standing === undefined && !kept.leftover) await this.#host.wake(now + SILENT_MS);
+      const [parcel] = kept.parcels;
+      return {
+        ...{ schema: 1 as const, yours, round: kept.round },
+        ...(yours && kept.heads !== undefined ? { heads: await this.#heads(kept) } : {}),
+        ...(yours && parcel !== undefined ? { parcel: { id: parcel.id, logs: parcel.logs } } : {}),
+        ...(standing === undefined
+          ? {}
+          : { standby: { since: standing.since, ...(standing.why === undefined ? {} : { why: standing.why }) } }),
+      };
+    });
+  }
+
+  /** What was given back, for the router: from then on it is that one's, which may have it though it never says so. */
+  parcel(id: string): Promise<string | undefined> {
+    return this.#one(async () => {
+      const kept = await this.#kept();
+      const parcel = kept?.parcels.find((one) => one.id === id);
+      if (kept === undefined || parcel?.copy === undefined) return undefined;
+      if (!parcel.given) {
+        parcel.given = true;
+        await this.#keep(kept);
+      }
+      return this.#host.read(parcel.copy);
+    });
+  }
+
+  /** The log of one of its jobs, as the standby gave it. */
+  log(parcel: string, job: string): Promise<string | undefined> {
+    return this.#host.read(logName(parcel, job));
+  }
+
+  /** What there is to do now, one step of it, and when the next is. The host calls it (`Host.wake`). */
+  async tick(): Promise<void> {
+    const kept = await this.#one(() => this.#due());
+    const standing = kept?.standing;
+    if (kept === undefined) return;
+    try {
+      if (standing === undefined) await this.#takeAway();
+      else if (!standing.up) await this.#start(kept, standing);
+      else await this.#look(kept, standing);
+      await this.#host.wake(this.#host.now());
+    } catch (error) {
+      await this.#failed(error as Error);
+    }
+  }
+
+  /** Whether there is something to do, and the state it is done from: what is about to be is kept first. */
+  async #due(): Promise<Kept | undefined> {
+    const now = this.#host.now();
+    const kept = await this.#kept();
+    if (kept === undefined) return undefined;
+    const away = now - kept.heard >= SILENT_MS;
+    const { standing } = kept;
+    if (standing === undefined) {
+      if (kept.leftover) return kept;
+      if (!away) await this.#host.wake(kept.heard + SILENT_MS);
+      if (!away || !kept.stand) return undefined;
+      // What the last one gave back, and the router never asked for, is gone on with.
+      const last = kept.parcels.at(-1);
+      const again = last?.given === false ? last : undefined;
+      if (again !== undefined) kept.parcels.pop();
+      const { id, copy, logs } = again ?? { id: `w${kept.names++}`, copy: undefined, logs: [] };
+      kept.standing = {
+        ...{ id, logs, ...(copy === undefined ? {} : { copy }) },
+        ...{ since: now, up: false, takes: true, failed: 0 },
+      };
+      kept.round++;
+    } else if (away && kept.stand && !standing.takes) {
+      // It is told so in a moment, and may take one from then on.
+      standing.takes = true;
+      kept.round++;
+    } else return kept;
+    await this.#keep(kept);
+    return kept;
+  }
+
+  /** A container that isn't needed any more. */
+  async #takeAway(): Promise<void> {
+    await this.#host.stop();
+    await this.#change((kept) => {
+      kept.leftover = false;
+    });
+  }
+
+  /** Has a new container go on from what is kept. With its router there, that one goes on from it instead. */
+  async #start(kept: Kept, { copy }: Standing): Promise<void> {
+    const host = this.#host;
+    // Never two: what the one before did last may not be known here.
+    await host.stop();
+    const isBack = await this.#change((now, standing) => {
+      if (host.now() - now.heard >= SILENT_MS && now.stand) return false;
+      this.#giveBack(now, standing);
+      now.leftover = false;
+      return true;
+    });
+    if (isBack) return;
+    const standsFor = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
+    const theirs = await this.#heads(kept);
+    const repositories = standsFor.repositories.map((one) => ({
+      ...one,
+      heads: { ...one.heads, ...theirs[one.repo] },
+    }));
+    const from = copy === undefined ? undefined : (JSON.parse((await host.read(copy)) as string) as KeptCopy);
+    await host.start(kept.version);
+    const load = {
+      standsFor: { ...standsFor, repositories },
+      ...(from === undefined ? {} : { copy: { ...from, heads: {} } }),
+    };
+    await host.run(["standby", "load"], JSON.stringify(load), LOAD_MS);
+    await host.serve();
+    await this.#change((_, standing) => {
+      standing.up = true;
+      delete standing.has;
+    });
+  }
+
+  /** Asks the standby for what is new, and keeps it. */
+  async #look(kept: Kept, { has }: Standing): Promise<void> {
+    const host = this.#host;
+    const away = host.now() - kept.heard >= SILENT_MS;
+    const ask: Look = {
+      ...(has === undefined ? {} : { has }),
+      ...(away && kept.stand ? { take: kept.round } : {}),
+      // Heard for a minute, which isn't that it was heard a minute ago.
+      hand: !kept.stand || (!away && kept.heard - kept.since >= BACK_MS),
+    };
+    const looked = lookedOf(await host.run(["standby", "look"], JSON.stringify(ask), LOOK_MS));
+    const { copy, logs, handed } = looked;
+    // The texts first, then what names them: whatever stops this, what is named is there.
+    const number = await this.#change((state) => state.names++);
+    const names = { copy: `copy-${number}`, heads: `heads-${number}` };
+    if (copy !== undefined) {
+      const { heads, ...rest } = copy;
+      await host.write(names.copy, JSON.stringify(rest satisfies KeptCopy));
+      await host.write(names.heads, JSON.stringify(heads));
+    }
+    const { id } = kept.standing as Standing;
+    for (const [job, log] of Object.entries(logs)) await host.write(logName(id, job), log);
+    await this.#change((state, standing, over) => {
+      if (copy !== undefined) {
+        if (standing.copy !== undefined) over.push(standing.copy);
+        standing.copy = names.copy;
+        // Newer than the router's only when it took pushes since that one held them last.
+        if (looked.took === state.round && state.had !== state.round) {
+          if (state.heads !== undefined) over.push(state.heads);
+          state.heads = names.heads;
+        } else over.push(names.heads);
+      }
+      standing.logs = [...new Set([...standing.logs, ...Object.keys(logs)])];
+      standing.has = { boot: looked.boot, at: looked.at };
+      standing.takes = looked.takes;
+      standing.failed = 0;
+      delete standing.why;
+      if (handed === true) this.#giveBack(state, standing);
+    });
+  }
+
+  /** What a standby did is the router's from now on, once it asks for it. */
+  #giveBack(kept: Kept, { id, copy, logs }: Standing): void {
+    // One that never gave a copy did nothing.
+    if (copy !== undefined) kept.parcels.push({ id, copy, logs, given: false });
+    delete kept.standing;
+    kept.leftover = true;
+  }
+
+  async #failed(error: Error): Promise<void> {
+    const host = this.#host;
+    const wait = await this.#change((kept) => {
+      const { standing } = kept;
+      if (standing === undefined) return BEAT_MS;
+      standing.failed++;
+      standing.why = error.message;
+      if (standing.failed >= MOST_FAILED) standing.up = false;
+      return Math.min(AGAIN_MS * 2 ** (standing.failed - 1), MOST_AGAIN_MS);
+    });
+    await host.wake(host.now() + wait);
+  }
+
+  async #heads({ heads }: Kept): Promise<Copy["heads"]> {
+    return heads === undefined ? {} : (JSON.parse((await this.#host.read(heads)) ?? "{}") as Copy["heads"]);
+  }
+
+  async #kept(): Promise<Kept | undefined> {
+    const text = await this.#host.read(STATE);
+    return text === undefined ? undefined : (JSON.parse(text) as Kept);
+  }
+
+  /** Keeps the state, then removes the texts that it names no more. */
+  async #keep(kept: Kept, over: readonly string[] = []): Promise<void> {
+    await this.#host.write(STATE, JSON.stringify(kept));
+    for (const name of over) await this.#host.remove(name);
+  }
+
+  /** Changes the state as it is now, not as it was when the step began. */
+  #change<T>(change: (kept: Kept, standing: Standing, over: string[]) => T): Promise<T> {
+    return this.#one(async () => {
+      const kept = (await this.#kept()) as Kept;
+      const over: string[] = [];
+      const said = change(kept, kept.standing as Standing, over);
+      await this.#keep(kept, over);
+      return said;
+    });
+  }
+
+  #one<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.#doing.catch(() => {}).then(work);
+    this.#doing = mine;
+    return mine;
+  }
+}
+
+const textsOf = ({ id, copy, logs }: Work): string[] => [
+  ...(copy === undefined ? [] : [copy]),
+  ...logs.map((job) => logName(id, job)),
+];

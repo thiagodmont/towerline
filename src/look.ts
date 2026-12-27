@@ -15,8 +15,8 @@ import type { Store } from "./store.ts";
 export interface Look {
   /** The last copy kept, by the agent that gave it (`boot`): what waited for it goes on. */
   has?: { boot: string; at: number };
-  /** Whether it takes new pushes: not once its router is back. */
-  take: boolean;
+  /** The round in which it takes new pushes (`Answer.round`); none once its router is back. */
+  take?: number;
   /** Whether it gives its work back: it starts no job from then on, and gives all of it once none runs. */
   hand: boolean;
 }
@@ -29,6 +29,8 @@ export interface Looked {
   at: number;
   /** Whether it takes new pushes, or is still starting one from before it was told not to. */
   takes: boolean;
+  /** The last round in which it took any: the heads of its copy are newer than its router's from before that. */
+  took?: number;
   /** Whether none of its jobs runs on a cloud, and nothing that says how they ended is still to be done outside. */
   quiet: boolean;
   /** It gave its work back: this is its last copy, and it does nothing outside any more. */
@@ -42,16 +44,18 @@ export interface Looked {
 /** What a look asks, checked, or what is wrong with it. */
 export function parseLook(value: unknown): Look | string {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return "a look is a JSON object";
-  const { has, take, hand = false } = value as Record<string, unknown>;
-  if (typeof take !== "boolean" || typeof hand !== "boolean") return "`take` and `hand` are true or false";
-  if (has === undefined) return { take, hand };
+  const { has, take, hand } = value as Record<string, unknown>;
+  if (take !== undefined && !Number.isSafeInteger(take)) return "`take` is a round's number";
+  if (typeof hand !== "boolean") return "`hand` is true or false";
+  const asked = { ...(take === undefined ? {} : { take: take as number }), hand };
+  if (has === undefined) return asked;
   const { boot, at } = Object(has) as Record<string, unknown>;
   if (typeof boot !== "string" || !Number.isSafeInteger(at)) return "`has` says a copy's `boot` and `at`";
-  return { has: { boot, at: at as number }, take, hand };
+  return { has: { boot, at: at as number }, ...asked };
 }
 
 /** How long a look waits for something new. */
-const WAIT_MS = 20_000;
+export const WAIT_MS = 20_000;
 
 /** How often it is seen whether the queue's state changed, while a look waits. */
 const NOTICE_MS = 200;
@@ -77,6 +81,7 @@ export class Standing {
   /** This agent: another that starts in its place counts its copies anew. */
   readonly #boot = crypto.randomUUID();
   #takes = false;
+  #took: number | undefined;
   #handed = false;
   /** How many changes of the store were noticed (`Store.changes`). */
   #noticed = -1;
@@ -104,9 +109,10 @@ export class Standing {
     const { saving, queue, store, paths, standsFor, busy, starting, waitMs = WAIT_MS } = this.#o;
     const known = has?.boot === this.#boot;
     if (has !== undefined && known) this.#kept(has.at);
-    const began = take && !this.#takes;
-    this.#takes = take;
-    if (began && this.takes) this.#o.onTakes?.();
+    const took = this.takes;
+    this.#takes = take !== undefined;
+    if (this.takes) this.#took = take;
+    if (this.takes && !took) this.#o.onTakes?.();
     if (!this.#handed) queue.hold(hand);
     const isQuiet = () =>
       queue.list("running").length === 0 && !saving.waits && busy?.() !== true && starting?.() !== true;
@@ -124,6 +130,7 @@ export class Standing {
       boot: this.#boot,
       at,
       takes: this.takes || starting?.() === true,
+      ...(this.#took === undefined ? {} : { took: this.#took }),
       quiet,
       ...(this.#handed ? { handed: true as const } : {}),
     };

@@ -1,0 +1,387 @@
+import { describe, expect, it } from "bun:test";
+import { Holding } from "../src/holding.ts";
+import { WAIT_MS } from "../src/look.ts";
+import { ANYWAY_MS, BACK_MS, BEAT_MS, type Beat, parseBeat, SILENT_MS } from "../src/starter.ts";
+import { REPO, World } from "./fixtures/world.ts";
+
+const MINUTE = 60_000;
+
+/** A world whose router has been there for a while, having seen one push. */
+async function world(seed?: number): Promise<World> {
+  const its = new World(seed);
+  its.outside.heads.main = "first";
+  its.router.heads.main = "first";
+  its.begin();
+  await its.time.pass(5 * MINUTE);
+  return its;
+}
+
+describe("whose a push is", () => {
+  it("is the router's while it is there, with no container", async () => {
+    const its = await world();
+    const commit = its.push();
+    await its.time.pass(5 * MINUTE);
+    expect([its.taken, its.host.started]).toEqual([[["router", commit]], 0]);
+    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 0 });
+  });
+
+  it("is the standby's once the router is silent for two minutes, from the head that one dealt with", async () => {
+    const its = await world();
+    const before = its.push();
+    await its.time.pass(MINUTE);
+    its.router.sleeps();
+    const commit = its.push();
+    await its.time.pass(SILENT_MS - BEAT_MS - 5000);
+    expect(its.host.started).toBe(0);
+    await its.time.pass(MINUTE);
+    expect(its.taken).toEqual([
+      ["router", before],
+      ["standby", commit],
+    ]);
+    expect([its.host.started, its.host.versions]).toEqual([1, ["1.0.0"]]);
+    await its.time.pass(60 * MINUTE);
+    expect(its.outside.started.get(commit)).toEqual(["standby"]);
+  });
+
+  it("is the router's again after a minute, once the standby takes no more, with what that one did", async () => {
+    const its = await world();
+    its.router.sleeps();
+    const there = its.push();
+    await its.time.pass(60 * MINUTE);
+    its.router.wakes();
+    await its.time.pass(1000);
+    expect(its.router.last).toMatchObject({ yours: false, standby: { since: expect.any(Number) } });
+    const here = its.push();
+    await its.time.pass(BACK_MS - 10_000);
+    expect(its.taken).toEqual([["standby", there]]);
+    await its.time.pass(2 * MINUTE);
+    expect(its.taken).toEqual([
+      ["standby", there],
+      ["router", here],
+    ]);
+    expect(its.router.jobs).toMatchObject({ [there]: "passed" });
+    expect(its.router.logs).toEqual({ [there]: `log of ${there}` });
+    // All of it is over there: the container, and what was kept of it.
+    expect([its.host.container, [...its.host.texts.keys()].sort()]).toEqual([undefined, ["router", "state"]]);
+    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 1 });
+  });
+
+  it("stays the standby's when the router wakes for less than a minute", async () => {
+    const its = await world();
+    its.router.sleeps();
+    await its.time.pass(10 * MINUTE);
+    its.router.wakes();
+    await its.time.pass(40_000);
+    its.router.sleeps();
+    const commit = its.push();
+    await its.time.pass(5 * MINUTE);
+    expect([its.taken, its.host.started]).toEqual([[["standby", commit]], 1]);
+  });
+
+  it("is the router's at once when a standby still has work, and that comes once none of it runs", async () => {
+    const its = await world();
+    its.router.sleeps();
+    const there = its.push();
+    await its.time.pass(3 * MINUTE);
+    // It runs for long.
+    its.outside.start(there, "standby", 30 * MINUTE);
+    its.router.wakes();
+    await its.time.pass(3 * MINUTE);
+    const here = its.push();
+    await its.time.pass(3 * MINUTE);
+    expect(its.taken.at(-1)).toEqual(["router", here]);
+    expect([its.router.jobs[there], its.host.container === undefined]).toEqual([undefined, false]);
+    await its.time.pass(30 * MINUTE);
+    expect([its.router.jobs[there], its.host.container]).toEqual(["passed", undefined]);
+  });
+
+  it("is the router's when no starter answers, after a minute of it, also when it just woke", async () => {
+    const its = await world();
+    its.router.connected = false;
+    const commit = its.push();
+    await its.time.pass(MINUTE);
+    expect(its.taken).toEqual([["router", commit]]);
+    // The lease of the last answer ran out long ago: there was no moment without anyone.
+    await its.time.pass(10 * MINUTE);
+    expect(its.router.holding.holds(its.time.now)).toBe(true);
+    // The starter doesn't hear it either, so there is a standby too: a push is the one's who sees it first.
+    const next = its.push();
+    await its.time.pass(MINUTE);
+    expect(its.outside.started.get(next)).toHaveLength(1);
+    its.router.sleeps();
+    await its.time.pass(60 * MINUTE);
+    // Not from what was so before it slept.
+    its.router.wakes();
+    await its.time.pass(30_000);
+    expect(its.router.holding.holds(its.time.now)).toBe(false);
+    await its.time.pass(MINUTE);
+    expect(its.router.holding.holds(its.time.now)).toBe(true);
+  });
+
+  it("is the router's after ten minutes, whatever the standby does", async () => {
+    const its = await world();
+    its.router.sleeps();
+    await its.time.pass(10 * MINUTE);
+    its.failing.run = 1;
+    its.failing.stop = 1;
+    its.router.wakes();
+    await its.time.pass(ANYWAY_MS - MINUTE);
+    expect(its.router.last).toMatchObject({ yours: false, standby: { why: "stop failed" } });
+    await its.time.pass(2 * MINUTE);
+    expect(its.router.last).toMatchObject({ yours: true });
+    // It is stopped as soon as it can be.
+    its.failing.stop = 0;
+    await its.time.pass(6 * MINUTE);
+    expect([its.host.container, its.router.last]).toEqual([undefined, { schema: 1, yours: true, round: 1 }]);
+  });
+
+  it("is no standby's when there is to be none", async () => {
+    const its = await world();
+    its.router.stand = false;
+    await its.time.pass(MINUTE);
+    its.router.sleeps();
+    const commit = its.push();
+    await its.time.pass(60 * MINUTE);
+    expect([its.taken, its.host.started]).toEqual([[], 0]);
+    its.router.wakes();
+    await its.time.pass(MINUTE);
+    expect(its.taken).toEqual([["router", commit]]);
+  });
+});
+
+describe("what the router says that it holds", () => {
+  it("counts for that round alone: the heads of a later one are said until it has those", async () => {
+    const its = await world();
+    its.router.sleeps();
+    const commit = its.push();
+    await its.time.pass(3 * MINUTE);
+    its.outside.start(commit, "standby", 60 * MINUTE);
+    const beat = { schema: 1, version: "1.0.0", standsFor: { repositories: [] }, stand: true } as unknown as Beat;
+    const hear = async (more: Partial<Beat>) => {
+      const answer = its.starter().hear({ ...beat, ...more });
+      await its.time.pass(BEAT_MS);
+      return answer;
+    };
+    for (let i = 0; i < 4; i++) await hear({});
+    const heads = { [REPO]: { main: commit } };
+    expect(await hear({ holds: 0 })).toMatchObject({ yours: true, round: 1, heads });
+    expect(await hear({ holds: 1 })).not.toHaveProperty("heads");
+    expect(await hear({})).not.toHaveProperty("heads");
+  });
+
+  it("is nothing while a standby may take pushes that isn't heard any more", async () => {
+    const its = await world();
+    its.router.sleeps();
+    await its.time.pass(10 * MINUTE);
+    its.router.wakes();
+    await its.time.pass(40_000);
+    its.router.sleeps();
+    // It takes no more, then does again, which no one hears; and then it can't be asked nor stopped.
+    await its.time.pass(SILENT_MS - 15_000);
+    its.failing.answer = 1;
+    while (its.host.container?.takes !== true) await its.time.pass(1000);
+    Object.assign(its.failing, { run: 1, stop: 1 });
+    its.router.wakes();
+    await its.time.pass(5 * MINUTE);
+    expect([its.host.started, its.host.container?.takes, its.router.last?.yours, its.both]).toEqual([
+      ...[1, true, false],
+      [],
+    ]);
+  });
+});
+
+describe("a standby whose container is gone", () => {
+  it("goes on from the last copy, and starts nothing twice", async () => {
+    const its = await world();
+    its.router.sleeps();
+    const commit = its.push();
+    await its.time.pass(3 * MINUTE);
+    its.outside.start(commit, "standby", 30 * MINUTE);
+    const { length } = its.outside.started.get(commit) as string[];
+    its.host.crash();
+    await its.time.pass(MINUTE);
+    expect([its.host.started, its.host.container?.jobs]).toEqual([2, { [commit]: "running" }]);
+    await its.time.pass(30 * MINUTE);
+    expect(its.host.container?.jobs).toEqual({ [commit]: "passed" });
+    expect(its.outside.started.get(commit)).toHaveLength(length);
+  });
+
+  it("isn't started again for a router that is there: that one goes on from the copy", async () => {
+    const its = await world();
+    its.router.sleeps();
+    const commit = its.push();
+    await its.time.pass(3 * MINUTE);
+    its.outside.start(commit, "standby", 30 * MINUTE);
+    its.host.crash();
+    its.router.wakes();
+    await its.time.pass(MINUTE);
+    expect([its.host.started, its.router.jobs]).toEqual([1, { [commit]: "running" }]);
+  });
+
+  it("is tried again ever less often while it can't be started", async () => {
+    const its = await world();
+    its.failing.start = 1;
+    its.router.sleeps();
+    let tries = 0;
+    const stop = its.host.stop.bind(its.host);
+    its.host.stop = () => {
+      tries++;
+      return stop();
+    };
+    await its.time.pass(60 * MINUTE);
+    expect(tries).toBeGreaterThan(10);
+    expect(tries).toBeLessThan(30);
+    its.failing.start = 0;
+    const commit = its.push();
+    await its.time.pass(6 * MINUTE);
+    expect(its.outside.started.get(commit)).toEqual(["standby"]);
+  });
+});
+
+describe("what was given back", () => {
+  it("is gone on with by the next standby when the router never asked for it, and never once it did", async () => {
+    for (const asked of [false, true]) {
+      const its = await world();
+      its.router.sleeps();
+      const commit = its.push();
+      await its.time.pass(30 * MINUTE);
+      // Given back, and the router leaves before it says that it has it.
+      const starter = its.starter();
+      const parcel = starter.parcel.bind(starter);
+      its.starter().parcel = async (id) => {
+        if (asked) await parcel(id);
+        its.router.sleeps();
+        return "{}";
+      };
+      its.router.wakes();
+      await its.time.pass(3 * MINUTE);
+      starter.parcel = parcel;
+      expect(its.router.jobs).toEqual({});
+      await its.time.pass(10 * MINUTE);
+      expect(its.host.container?.jobs).toEqual(asked ? {} : { [commit]: "passed" });
+      its.router.wakes();
+      await its.time.pass(5 * MINUTE);
+      expect(its.router.jobs).toEqual({ [commit]: "passed" });
+      expect([...its.host.texts.keys()].sort()).toEqual(["router", "state"]);
+    }
+  });
+});
+
+describe("a standby that gave its work back, the answer lost as its router left", () => {
+  it("leaves the pushes that this one took meanwhile alone", async () => {
+    const its = await world();
+    its.router.sleeps();
+    const there = its.push();
+    await its.time.pass(3 * MINUTE);
+    its.outside.start(there, "standby", 10 * MINUTE);
+    its.router.wakes();
+    await its.time.pass(3 * MINUTE);
+    const here = its.push();
+    await its.time.pass(MINUTE);
+    expect(its.taken.at(-1)).toEqual(["router", here]);
+    // It is heard once more with that head, and leaves as the last job ends.
+    its.router.sleeps();
+    its.outside.start(there, "standby", MINUTE);
+    its.failing.answer = 1;
+    await its.time.pass(SILENT_MS - 30_000);
+    its.failing.answer = 0;
+    await its.time.pass(10 * MINUTE);
+    expect(its.host.container?.heads).toEqual({ main: here });
+    expect(its.taken).toEqual([
+      ["standby", there],
+      ["router", here],
+    ]);
+  });
+});
+
+describe("whatever happens", () => {
+  it("each push runs once, no two hold them, and all ends with the router", async () => {
+    let lost = 0;
+    let there = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const its = await world(seed);
+      const { random, time, router, host } = its;
+      Object.assign(its.failing, { start: 0.1, stop: 0.1, run: 0.05, answer: 0.05, beat: 0.1 });
+      Object.assign(its.failing, { "beat answered": 0.1, parcel: 0.2 });
+      for (let hour = 0; hour < 60; hour++) {
+        const what = random();
+        if (what < 0.25) router.sleeps();
+        else if (what < 0.5) router.wakes();
+        else if (what < 0.6) host.crash();
+        else if (what < 0.7) its.putAway();
+        else its.push(["main", "next", "fix"][Math.floor(random() * 3)]);
+        await time.pass(random() * (random() < 0.5 ? 2 : 15) * MINUTE);
+      }
+      for (const what of Object.keys(its.failing)) its.failing[what] = 0;
+      router.wakes();
+      await time.pass(60 * MINUTE);
+      const at = `seed ${seed}`;
+      const twice = [...its.outside.started].filter(([, by]) => by.length > 1);
+      expect([at, twice, its.both]).toEqual([at, [], []]);
+      // The last push of each branch, which no newer one took the place of, was run, or is said to be lost.
+      for (const [branch, head] of Object.entries(its.outside.heads))
+        expect([at, branch, head === "first" || ["passed", "lost"].includes(router.jobs[head] ?? "none")]).toEqual([
+          ...[at, branch],
+          true,
+        ]);
+      // All that ran anywhere is known here, and nothing is left there. One is `lost` when its container was gone before
+      // it could say where it runs.
+      for (const [commit] of its.outside.started)
+        expect([at, commit, router.jobs[commit]]).toEqual([at, commit, expect.stringMatching(/^(passed|lost)$/)]);
+      expect([at, host.container, router.last]).toEqual([
+        at,
+        undefined,
+        { schema: 1, yours: true, round: expect.any(Number) },
+      ]);
+      lost += Object.values(router.jobs).filter((state) => state === "lost").length;
+      there += its.taken.filter(([by]) => by === "standby").length;
+    }
+    // Only those whose container was gone as they were being started.
+    expect([there > 100, lost < there / 5]).toEqual([true, true]);
+  }, 60_000);
+});
+
+describe("the times", () => {
+  it("fit into each other", () => {
+    // A look that says to take no more is answered before the router takes any.
+    expect(WAIT_MS).toBeLessThan(BACK_MS);
+    // One beat that is lost makes no router away.
+    expect(2 * BEAT_MS).toBeLessThan(SILENT_MS);
+  });
+
+  it("end a router's hold before the starter calls it away, and when it slept", () => {
+    const holding = new Holding();
+    expect(holding.holds(0)).toBe(false);
+    holding.asks(0);
+    expect(holding.answered(0, { yours: true, round: 3 })).toBe(true);
+    // Not before it has the heads.
+    expect([holding.holds(1), holding.round]).toEqual([false, undefined]);
+    holding.took(0, { round: 3 });
+    expect([holding.holds(1), holding.round]).toEqual([true, 3]);
+    expect([holding.holds(SILENT_MS - 20_000), holding.holds(SILENT_MS - 1)]).toEqual([true, false]);
+    holding.asks(BEAT_MS);
+    expect(holding.answered(BEAT_MS, { yours: true, round: 3 })).toBe(false);
+    expect(holding.holds(SILENT_MS)).toBe(true);
+    holding.asks(2 * BEAT_MS);
+    expect(holding.answered(2 * BEAT_MS, { yours: false, round: 4 })).toBe(false);
+    expect([holding.holds(2 * BEAT_MS), holding.round]).toEqual([false, undefined]);
+  });
+});
+
+describe("what a router says", () => {
+  it("is checked as far as it is used", () => {
+    const beat = { schema: 1, version: "0.32.0", standsFor: { repositories: [{}] }, stand: true };
+    expect(parseBeat({ ...beat, holds: 2, took: "w1", more: 1 })).toEqual({ ...beat, holds: 2, took: "w1" } as never);
+    expect(parseBeat(beat)).toEqual(beat as never);
+    for (const [its, why] of [
+      [{ schema: 2 }, "isn't what a router says"],
+      [{ version: "$(id)" }, "`version`"],
+      [{ standsFor: { repositories: [1] } }, "`standsFor`"],
+      [{ stand: 1 }, "`stand`"],
+      [{ holds: "1" }, "`holds`"],
+      [{ took: 1 }, "`took`"],
+    ] as const) {
+      expect(parseBeat({ ...beat, ...its })).toContain(why);
+    }
+  });
+});

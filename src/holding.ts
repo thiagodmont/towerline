@@ -1,0 +1,80 @@
+import { type Answer, BEAT_MS, SILENT_MS } from "./starter.ts";
+
+/*
+ * Whether a router that has a standby takes new pushes (docs/plan/standby.md › One holder at a time), by its own clock:
+ * what the starter answered is good for as long as that one doesn't call it away, and no longer. A computer that slept
+ * finds it over as it wakes. It takes them too when no starter answers: it never depends on one.
+ */
+
+/** How long before the starter would call it away it stops: a push that is being started is started by then. */
+const MARGIN_MS = 15_000;
+
+/** How long after a beat that wasn't answered the next is said, and how many go unanswered before it goes on alone. */
+export const RETRY_MS = 15_000;
+const MOST_UNANSWERED = 4;
+
+/** Longer than this between two beats, and the computer slept: what was so before says nothing any more. */
+const SLEPT_MS = BEAT_MS + 60_000;
+
+export class Holding {
+  /** Until when the last answer lets it take pushes. */
+  #until = Number.NEGATIVE_INFINITY;
+  #alone = false;
+  #unanswered = 0;
+  #asked = Number.NEGATIVE_INFINITY;
+  /** The round whose pushes it holds, once it has the heads that came with it. */
+  #round: number | undefined;
+
+  /** The round to say with a beat (`Beat.holds`). */
+  get round(): number | undefined {
+    return this.#round;
+  }
+
+  /** Whether it takes new pushes now. */
+  holds(now: number): boolean {
+    return now < this.#until || this.alone(now);
+  }
+
+  /** Whether no starter answers it: a standby may take the same pushes, and only their statuses say so. */
+  alone(now: number): boolean {
+    return this.#alone && now - this.#asked <= SLEPT_MS;
+  }
+
+  /** A beat is about to be said. */
+  asks(now: number): void {
+    if (now - this.#asked > SLEPT_MS) {
+      this.#alone = false;
+      this.#unanswered = 0;
+    }
+    this.#asked = now;
+  }
+
+  /**
+   * The beat said at `asked` was answered. Whether the heads that came with it are to be taken on before anything else
+   * (`took`, once they are): not while it holds the pushes already, as its own are newer.
+   */
+  answered(asked: number, { yours, round }: Pick<Answer, "yours" | "round">): boolean {
+    const held = this.#round !== undefined && this.#round === round && this.holds(asked);
+    this.#unanswered = 0;
+    this.#alone = false;
+    if (!yours) {
+      this.#until = Number.NEGATIVE_INFINITY;
+      this.#round = undefined;
+      return false;
+    }
+    if (held) this.#until = asked + SILENT_MS - MARGIN_MS;
+    return !held;
+  }
+
+  /** The heads of this round are taken on: from here on, new pushes are this router's. */
+  took(asked: number, { round }: Pick<Answer, "round">): void {
+    this.#round = round;
+    this.#until = asked + SILENT_MS - MARGIN_MS;
+  }
+
+  /** No answer came. How long until the next beat. */
+  unanswered(): number {
+    if (++this.#unanswered >= MOST_UNANSWERED) this.#alone = true;
+    return RETRY_MS;
+  }
+}

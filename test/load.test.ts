@@ -187,8 +187,11 @@ describe("towerline standby", () => {
 
   it("fills a folder, and asks its agent for its copies", async () => {
     expect(await towerline(JSON.stringify({ standsFor }), "load")).toEqual({ code: 0, out: "", err: "" });
+    // Asked right as its agent is started, as whoever keeps it does.
+    const looks = towerline(JSON.stringify({ hand: false }), "look");
+    await Bun.sleep(100);
     agent = startAgent({ dir: join(root, "home"), lookMs: 10 });
-    const { code, out } = await towerline(JSON.stringify({ take: false }), "look");
+    const { code, out } = await looks;
     expect([code, JSON.parse(out)]).toMatchObject([0, { schema: 1, quiet: true, copy: { asked: [] } }]);
     expect(await towerline("[]", "look")).toMatchObject({ code: 1, err: expect.stringContaining("a look is") });
   });
@@ -208,7 +211,7 @@ describe("towerline standby", () => {
       expect(await towerline("", ...args)).toMatchObject({ code: 2, err: expect.stringContaining("usage") });
     }
     agent = startAgent({ dir: join(root, "home") });
-    expect(await towerline(JSON.stringify({ take: true }), "look")).toMatchObject({
+    expect(await towerline(JSON.stringify({ hand: false }), "look")).toMatchObject({
       code: 1,
       err: "towerline standby look: the agent here is no standby\n",
     });
