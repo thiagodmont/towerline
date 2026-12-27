@@ -9,7 +9,7 @@ import { repoUrl } from "./codehost.ts";
 import { findJob } from "./commands.ts";
 import { readConfig } from "./config.ts";
 import { title } from "./history.ts";
-import { keyOf } from "./jobs.ts";
+import { jobNamed } from "./jobs.ts";
 import { type Again, FINAL, type Job } from "./model.ts";
 import { folder, paths } from "./paths.ts";
 import { MACHINE } from "./routing.ts";
@@ -61,7 +61,7 @@ function parse(args: readonly string[]): Options | Finish | string {
 
 /**
  * The top folder of a repository that has the commit of a job: one its project's background runs start from, as their
- * checkouts say, else this one. By its remote and commit, not by the project's name, which two may share.
+ * checkouts say, else this one. By its remote, which is said too, and its commit: two projects may share a name.
  */
 async function folderOf(
   { project, repo, commit }: Pick<Job, "project" | "repo"> & { commit: string },
@@ -69,7 +69,7 @@ async function folderOf(
   dir: string,
   /** Where it was run from, when that is known. */
   before?: string,
-): Promise<string | undefined> {
+): Promise<{ root: string; remote: string } | undefined> {
   const git = gitWith(sys.env);
   const known = repositories(paths(dir).checkouts);
   const here = repoRoot(sys.cwd);
@@ -81,7 +81,7 @@ async function folderOf(
   ];
   for (const root of new Set(roots)) {
     if (!existsSync(root) || (await git(["cat-file", "-e", `${commit}^{commit}`], root)).code !== 0) continue;
-    if (repo === undefined) return root;
+    if (repo === undefined) return { root, remote: "origin" };
     const remotes = (await git(["remote"], root)).out.split("\n").filter((name) => name !== "");
     for (const name of remotes) {
       // What git makes of it, and what the settings have: a watched branch's job has that, whatever `insteadOf` says.
@@ -91,7 +91,7 @@ async function folderOf(
       ];
       for (const { out } of await Promise.all(asked.map((args) => git(args, root)))) {
         // As it is written too: a job from before Towerline 0.30.0 has the relative path.
-        if (repoUrl(out) === repo || (await remoteAddress(out, root, git)) === repo) return root;
+        if (repoUrl(out) === repo || (await remoteAddress(out, root, git)) === repo) return { root, remote: name };
       }
     }
   }
@@ -156,8 +156,8 @@ export async function rerun(args: readonly string[], io: Io, sys: System): Promi
 async function finish(id: string, client: AgentClient, io: Io, sys: System, dir: string): Promise<number> {
   const { run: its } = await runBefore(client, id);
   const { how, commit, repo } = its;
-  const root = await folderOf(its, sys, dir, how.root);
-  if (root === undefined) {
+  const found = await folderOf(its, sys, dir, how.root);
+  if (found === undefined) {
     io.err(
       `towerline rerun: no repository known here has ${commit.slice(0, 12)}${repo === undefined ? "" : ` of ${printable(repo)}`}: its folder is gone, or the commit is\n`,
     );
@@ -165,7 +165,7 @@ async function finish(id: string, client: AgentClient, io: Io, sys: System, dir:
   }
   // As it was: its worktree may have had another name, and its folder may be on another branch by now.
   const as = ["--project", its.project, "--branch", its.branch ?? "HEAD"];
-  return run(["--detach", "--finish", id, ...as, ...how.args], io, { ...sys, cwd: root });
+  return run(["--detach", "--finish", id, ...as, ...how.args], io, { ...sys, cwd: found.root });
 }
 
 async function rerunOne({ job: ref, on }: Options, client: AgentClient, io: Io, sys: System, dir: string) {
@@ -269,16 +269,17 @@ async function start(
     Partial<Pick<Job, "targets">> = jobs[0] as Job,
 ): Promise<number> {
   const say = (line: string) => io.err(`towerline rerun: ${line}\n`);
-  const root = await folderOf({ ...like, commit: like.commit as string }, sys, dir);
-  if (root === undefined) {
+  const found = await folderOf({ ...like, commit: like.commit as string }, sys, dir);
+  if (found === undefined) {
     say(
       `can't run ${jobs[0] === undefined ? printable(never[0] as string) : title(jobs[0])} again: no repository known here has ${like.commit?.slice(0, 12)}${like.repo === undefined ? "" : ` of ${printable(like.repo)}`} (its folder is gone, or the commit is): run this in one that has it`,
     );
     return EXIT.error;
   }
+  const { root, remote } = found;
   // Its commit and its branch are what a standby's copy said: as true as the remote has them now.
   if ([...jobs, like].some((job) => job.again?.back === true)) {
-    const head = await headOf(root, like.branch ?? "", gitWith(sys.env));
+    const head = await headOf(root, like.branch ?? "", gitWith(sys.env), remote);
     if (head !== like.commit) {
       say(
         `can't run ${title(jobs[0] ?? { project: like.project, name: never[0] as string })} again: this machine's standby ran it, and ${head === undefined ? "its branch is gone" : "a newer commit is on its branch"}. In a terminal there, \`towerline run --job\` runs a job of any commit that is checked out`,
@@ -320,13 +321,7 @@ async function start(
     return run([...made, ...words], io, { ...sys, cwd });
   }
   // A job that never ran has its name, or an entry of its matrix has: then only that entry is run, as one that failed.
-  const wanted = [
-    ...jobs.map(({ again }) => again as { job: string; entry?: string }),
-    ...never.map((name) => {
-      const job = keyOf(name);
-      return job === name ? { job } : { job, entry: name };
-    }),
-  ];
+  const wanted = [...jobs.map(({ again }) => again as { job: string; entry?: string }), ...never.map(jobNamed)];
   const keys = [...new Set(wanted.map(({ job }) => job))];
   const words = keys.flatMap((key) => {
     const its = wanted.filter(({ job }) => job === key);

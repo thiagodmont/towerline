@@ -743,7 +743,7 @@ export class Queue {
     if (job?.state === "queued") this.#store.left(id);
     else if (job?.state === "running" && target?.runsJobs === true) {
       if (this.#canceling.has(id)) return;
-      this.#canceling.add(id);
+      this.#toStop(id);
       void this.#stopThere(target, job);
     } else if (job?.state === "running") {
       this.local.ended(job, { state: "lost", exitCode: null });
@@ -776,7 +776,7 @@ export class Queue {
     const target = this.#targets.find((t) => t.name === job.target);
     // One that waits for a machine is followed from here by its run, which hears of the cancel and of its end.
     if (target !== undefined) this.#prove(target, job, false);
-    this.#canceling.add(id);
+    this.#toStop(id);
     if (replacedBy !== undefined) this.#replacing.set(id, replacedBy);
     if (target?.runsJobs === true) {
       // Its run says so, and waits for its end as before: the target stops it.
@@ -784,6 +784,12 @@ export class Queue {
       await this.#stopThere(target, job, true);
     } else await target?.cancel(job);
     return job;
+  }
+
+  /** Notes that a running job is to stop. Its target has from now on to answer, however long it said nothing before. */
+  #toStop(id: string): void {
+    if (!this.#canceling.has(id) && this.#unanswered.has(id)) this.#unanswered.set(id, 0);
+    this.#canceling.add(id);
   }
 
   /**
@@ -1260,7 +1266,8 @@ export class Queue {
       const what = `couldn't ask \`${target.name}\` how job \`${job.id}\` is doing`;
       if (!this.#unanswered.has(job.id)) this.#onError(new Error(`${what}: ${message(error)}`));
       if (!this.#givenUp(job.id)) return;
-      return this.#goOn(this.#finish(target, job, { state: "lost", exitCode: null }, `${what}, for too long`));
+      const proved = this.#prove(target, job, false);
+      return this.#goOn(this.#finish(target, proved, { state: "lost", exitCode: null }, `${what}, for too long`));
     }
     this.#unanswered.delete(job.id);
     if (status.state === "refused") await this.#turnedDown(target, job, status.why);
@@ -1323,7 +1330,7 @@ export class Queue {
 
   /**
    * Whether a target was asked about a job for so long, with no answer, that it is given up: a day's worth of asks, or ten
-   * minutes' once it was canceled. By asks, not by the clock: a computer that slept has asked nothing.
+   * minutes' from its cancel on. By asks, not by the clock: a computer that slept has asked nothing.
    */
   #givenUp(id: string): boolean {
     const asks = (this.#unanswered.get(id) ?? 0) + 1;

@@ -322,7 +322,8 @@ const slugs = ({ hears }: RouterView): string[] => hears.map(({ repo }) => githu
 const KEPT =
   "The keys that the standby needs are kept as secrets of a Worker in your Cloudflare account. Cloudflare shows them to nobody, " +
   "but whoever may change Workers there can get them, and so can the programs that it installs in its container: Towerline " +
-  "and your providers' command lines. So give it keys of its own, which you can revoke";
+  "and your providers' command lines. So give it keys of its own, which you can revoke. This machine believes how the standby's " +
+  "jobs ended and what they gave: whoever may change what runs in that account can change that too";
 
 function tokenText(view: RouterView, clouds: readonly string[]): string {
   const actions = clouds.includes(GITHUB) ? ", Actions (read and write)" : "";
@@ -413,7 +414,6 @@ function plan({ account, worker, isNew, view, names }: Plan): string {
     `  as its secrets: ${names.join(", ")}`,
     `It hears the pushes of ${slugs(view).join(", ")}`,
     ...view.missing.map(({ project, why }) => `  not those of ${printable(project)}: ${why}`),
-    "This machine believes how its jobs ended and what they gave: whoever may change what runs in that account can change that",
     "It needs Cloudflare's Workers Paid plan ($5 a month). Away 12 hours a day, it costs about $4 a month more, by their price list",
   ].join("\n");
 }

@@ -104,6 +104,34 @@ describe("a target that has something of a job that ended (a box)", () => {
     q.close();
   });
 
+  it("gives a job that is canceled its minutes from then, however long nobody said how it is", async () => {
+    const target = new FakeTarget();
+    let asks = 0;
+    const { status } = target;
+    target.status = (job) => (asks++, status.call(target, job));
+    const store = new Store(":memory:");
+    // 40 asks once canceled.
+    const silent = { ms: 60_000, canceledMs: 80 };
+    const said = (error: unknown) => void errors.push((error as Error).message);
+    const q = new Queue(store, { targets: [target], followMs: 2, silent, logs: dir, onError: said });
+    for (const stop of [(id: string) => q.cancel(id).catch(() => {}), (id: string) => q.leave(id)]) {
+      const { id } = q.submit(request, () => {});
+      await until("it to start", () => store.get(id)?.remote !== undefined);
+      target.statusError = target.cancelError = new Error("no network");
+      const from = asks;
+      await until("it to be silent for longer than that", () => asks - from > 60);
+      const canceled = asks;
+      const tries = target.canceled.length;
+      await stop(id);
+      await until("it to end", () => store.get(id)?.state === "canceled");
+      expect(asks - canceled).toBeWithin(38, 43);
+      // It was asked to stop again and again meanwhile.
+      expect(target.canceled.length - tries).toBeGreaterThan(30);
+      target.statusError = target.cancelError = undefined;
+    }
+    await q.close();
+  });
+
   it("has it taken away before the job ends, asked again until it could be", async () => {
     const target = new HoldingTarget();
     target.clearError = new Error("no network");

@@ -166,7 +166,7 @@ describe("what a container at Cloudflare starts from", () => {
     expect(await made("0.33.0", all)).toBe(0);
     setSystemTime(START + 7 * DAY);
     expect(await made("0.33.0", all)).toBe(1);
-    expect(cloud.db.query("select count(*) as n from snapshot").get()).toEqual({ n: 1 });
+    expect(cloud.db.query("select count(*) as n from snapshots").get()).toEqual({ n: 1 });
   });
 
   it("is started from however old, by a standby that is needed, until Cloudflare is about to delete it", async () => {

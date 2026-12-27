@@ -1283,6 +1283,23 @@ describe("a job whose provider has no machine for it yet", () => {
     await q.close();
   });
 
+  it("stands for the others no more once it is given up, as one whose run left and that nobody says the end of", async () => {
+    const silent = { ms: 60_000, canceledMs: 20 };
+    const all = unproven({ silent, refusals: { waits: [40], most: 40, giveUp: 60_000 } });
+    const { cloud, store, q } = all;
+    const { id } = await waiting(all);
+    cloud.refuse(id, new StartRefused("no machine left"));
+    await until("it to be asked for again", () => cloud.started.length === 2);
+    cloud.statusError = new Error("no network");
+    q.leave(id);
+    await until("it to be given up", () => store.get(id)?.state === "canceled");
+    cloud.statusError = undefined;
+    const second = q.submit({ ...there, name: "unit" }, run().listen);
+    await until("the second to be asked for", () => cloud.started.length === 3);
+    expect(cloud.started[2]?.id).toBe(second.id);
+    await q.close();
+  });
+
   it("holds up only the jobs of its repository, when a refusal is of that one's", async () => {
     const all = unproven();
     const { cloud, q, its } = all;

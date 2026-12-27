@@ -131,9 +131,10 @@ export class CloudflareHost implements Host {
     sql.exec(
       "create table if not exists texts (name text not null, part integer not null, bytes blob not null, primary key (name, part))",
     );
-    // What a container starts from: the snapshot of one where this script was run.
+    // What a container starts from: the snapshot of one where this script was run. A starter from before `made` was kept
+    // has a table `snapshot`: with none here, another is made.
     sql.exec(
-      "create table if not exists snapshot (id text not null, script text not null, made integer not null, used integer not null)",
+      "create table if not exists snapshots (id text not null, script text not null, made integer not null, used integer not null)",
     );
     // Known only to the object before this one, which was put away.
     if (state.container?.running) void state.container.setInactivityTimeout(IDLE_MS).catch(() => {});
@@ -218,7 +219,7 @@ export class CloudflareHost implements Host {
       this.#state.storage.transactionSync(() => {
         this.#forget();
         const now = this.now();
-        this.#state.storage.sql.exec("insert into snapshot values (?, ?, ?, ?)", id, script, now, now);
+        this.#state.storage.sql.exec("insert into snapshots values (?, ?, ?, ?)", id, script, now, now);
       });
     } catch (error) {
       throw new Error(`Towerline ${version} couldn't be installed in a container: ${(error as Error).message}`);
@@ -241,7 +242,7 @@ export class CloudflareHost implements Host {
       this.#forget();
       throw error;
     }
-    this.#state.storage.sql.exec("update snapshot set used = ?", this.now());
+    this.#state.storage.sql.exec("update snapshots set used = ?", this.now());
   }
 
   async run(args: readonly string[], input: string, ms: number): Promise<string> {
@@ -254,13 +255,13 @@ export class CloudflareHost implements Host {
 
   /** The snapshot of a container where this script was run, when there is one that lives for a while still. */
   #snapshot(script: string): { id: string; made: number } | undefined {
-    const [last] = this.#state.storage.sql.exec("select id, script, made, used from snapshot").toArray();
+    const [last] = this.#state.storage.sql.exec("select id, script, made, used from snapshots").toArray();
     const isGood = last?.script === script && this.now() - (last.used as number) < SNAPSHOT_MS;
     return isGood ? { id: last.id as string, made: last.made as number } : undefined;
   }
 
   #forget(): void {
-    this.#state.storage.sql.exec("delete from snapshot");
+    this.#state.storage.sql.exec("delete from snapshots");
   }
 
   /** Starts a container, and waits until it takes a command. */

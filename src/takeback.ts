@@ -4,6 +4,7 @@ import { parseRequest } from "./api.ts";
 import { writeSecret } from "./certificate.ts";
 import { parseRunToCome, type RunHow } from "./coming.ts";
 import { aFile, type Copy, LOG_MOST, logIn, removeState, STATE_MOST, unpacked } from "./copy.ts";
+import { jobNamed } from "./jobs.ts";
 import { ownKept } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
 import { type Again, FINAL, type Job } from "./model.ts";
@@ -184,10 +185,12 @@ function howHere({ how, repo, commit, branch }: OpenRun, back: number): RunHow |
 
 /**
  * A job of a standby is run again as the job of its project that it is, for its branch's head alone (`back`), and nothing else
- * that the copy says.
+ * that the copy says. Each has it, by its name when the copy says no job: its branch is never one of this machine's own.
  */
-const againHere = (its: Again): Again | undefined =>
-  "job" in its ? { job: its.job, ...(its.entry === undefined ? {} : { entry: its.entry }), back: true } : undefined;
+function againHere(its: Again | undefined, name: string): Again {
+  const { job, entry } = its !== undefined && "job" in its ? its : jobNamed(name);
+  return { job, ...(entry === undefined ? {} : { entry }), back: true };
+}
 
 const isAsked = (asked: unknown): asked is Asked => {
   const { key, job, box, by } = Object(asked) as Record<string, unknown>;

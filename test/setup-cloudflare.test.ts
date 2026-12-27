@@ -136,7 +136,7 @@ describe("towerline router add cloudflare", () => {
     for (const said of [
       `To be made in your Cloudflare account Acme:\n  the Worker \`${name}\``,
       "as its secrets: GH_TOKEN, CI_INSTABOX_KEY\nIt hears the pushes of acme/web\n",
-      "This machine believes how its jobs ended and what they gave",
+      "This machine believes how the standby's jobs ended and what they gave",
       "($5 a month)",
       "✓ It is ready",
     ])
@@ -232,9 +232,9 @@ describe("towerline router add cloudflare", () => {
     typed = { secrets: [" typed-gh ", "typed-ibk", ""], lines: ["y"] };
     const { code, err } = await asks("add", "cloudflare");
     expect(code).toBe(EXIT.ok);
-    // Where they go is said first.
+    // Where they go, and what this machine believes of what comes back, is said first.
     expect(err).toMatch(
-      /^The keys that the standby needs are kept as secrets [^\n]* can get them[^\n]*\nA GitHub token /,
+      /^The keys that the standby needs are kept as secrets [^\n]* can get them[^\n]* believes how the standby's jobs ended [^\n]*\nA GitHub token /,
     );
     expect(theWorker().secrets).toMatchObject({
       ...{ GH_TOKEN: "typed-gh", CI_INSTABOX_KEY: "typed-ibk", CI_BOAT_KEY: "boat-key" },

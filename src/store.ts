@@ -331,7 +331,7 @@ export interface OpenRun extends Omit<KeptRun, "endedAt"> {
 export interface Moved {
   log: (id: string) => string;
   how: (run: OpenRun) => RunHow | undefined;
-  again?: (its: Again) => Again | undefined;
+  again?: (its: Again | undefined, name: string) => Again | undefined;
 }
 
 /** How the store tells the time and makes ids: real ones by default, fixed ones in tests. */
@@ -875,11 +875,14 @@ export class Store {
    */
   moveTo({ log, how, again = (its) => its }: Moved): void {
     this.#db.transaction(() => {
-      const jobs = this.#db.query("select id, again from jobs").all() as { id: string; again: string | null }[];
+      const jobs = this.#db.query("select id, name, again from jobs").all() as Record<
+        "id" | "name" | "again",
+        string
+      >[];
       // Asked of every job: one with no log yet has it by its id once it runs.
-      for (const { id, again: its } of jobs) {
+      for (const { id, name, again: its } of jobs) {
         this.#db.query("update jobs set log = $log where id = $id and log is not null").run({ id, log: log(id) });
-        const said = its === null ? undefined : again(JSON.parse(its) as Again);
+        const said = again(its === null ? undefined : (JSON.parse(its) as Again), name);
         this.#db
           .query("update jobs set again = $again where id = $id")
           .run({ id, again: said === undefined ? null : JSON.stringify(said) });

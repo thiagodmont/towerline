@@ -228,6 +228,12 @@ describe("what a standby gave back, on the router", () => {
       const io = { out: () => {}, err: (text: string) => void (err += text) };
       return [await cli(["rerun", id], io, { ...realSystem(), env, cwd: place.root, self }), err] as const;
     };
+    // Its remote may have any name, and another be `origin`: a fork, where the branch is behind.
+    const web = ["-C", join(place.root, "web"), "remote"];
+    place.git("clone", "-q", "--bare", join(place.root, "remote.git"), join(place.root, "fork.git"));
+    place.git("-C", join(place.root, "fork.git"), "update-ref", "refs/heads/main", before);
+    place.git(...web, "rename", "origin", "upstream");
+    place.git(...web, "add", "origin", join(place.root, "fork.git"));
     const [old, other, last] = ids as [string, string, string];
     const why = "again: this machine's standby ran it, and";
     expect(await again(old)).toEqual([1, expect.stringContaining(`${why} a newer commit is on its branch`)]);
@@ -416,7 +422,10 @@ describe("taking in another queue's state", () => {
     const [there, here] = [folder("there"), folder("here")];
     const from = new Store(there.state);
     const again = { job: "x", entry: "1", on: "local", container: "their/image" };
+    // One that a command was given for, and one that says nothing of it, are the project's jobs of their names.
+    const name = "ci/test (18, linux)";
     const [one, two] = [from.add({ ...request, again }), from.add({ ...request, again: { folder: "/there" } })];
+    const three = from.add({ ...request, name });
     from.runBegan(watched);
     const its = (sql?: string) => {
       const to = new Store(":memory:");
@@ -424,7 +433,11 @@ describe("taking in another queue's state", () => {
       return to;
     };
     const to = its();
-    expect([to.get(one.id)?.again, to.get(two.id)?.again]).toEqual([{ job: "x", entry: "1", back: true }, undefined]);
+    expect([one, two, three].map(({ id }) => to.get(id)?.again)).toEqual([
+      { job: "x", entry: "1", back: true },
+      { job: "x", back: true },
+      { job: "ci/test", entry: name, back: true },
+    ]);
     const args = ["--report", "--on-remote", "--set", "all", "--commit", watched.commit, "--repo", REPO];
     // From which folder is this machine's to say, once it is gone on with.
     expect(to.openRuns().map(({ how }) => how)).toEqual([{ args, root: "", back: 5 }]);
