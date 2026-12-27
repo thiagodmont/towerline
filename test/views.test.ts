@@ -4,8 +4,22 @@ import { join } from "node:path";
 import type { Job } from "../src/model.ts";
 import type { PushedThere } from "../src/network.ts";
 import type { PushedJob } from "../src/pushed.ts";
-import { lsText, lsView, statusText, statusView } from "../src/views.ts";
-import { closedInfo, cloudInfo, coming, info, jobs, lsAt, lsExtra, passed, pushed, running } from "./fixtures/jobs.ts";
+import { lsStandby, lsText, lsView, statusText, statusView } from "../src/views.ts";
+import {
+  back,
+  closedInfo,
+  cloudInfo,
+  coming,
+  info,
+  jobs,
+  lsAt,
+  lsExtra,
+  passed,
+  pushed,
+  routed,
+  running,
+  standbyInfo,
+} from "./fixtures/jobs.ts";
 
 const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", name), "utf8"));
@@ -99,11 +113,65 @@ describe("ls", () => {
       ["ls-folders.json", lsView(closedInfo, [], { towerline: "0.1.0" }, lsAt)],
       ["ls-unanswered.json", lsView(undefined, [], { unanswered: true, towerline: "0.1.0" }, lsAt)],
       ["ls-pushed.json", lsView(idle, [], { pushed, towerline: "0.1.0" }, lsAt)],
+      ["ls-standby.json", lsView(standbyInfo, [], { back, towerline: "0.1.0" }, lsAt)],
     ] as const) {
       expect(JSON.parse(JSON.stringify(view))).toEqual(sample(name) as object);
     }
     // A Towerline from before it said its version.
     expect(lsView(undefined, [])).not.toHaveProperty("towerline");
+  });
+
+  it("says how the standby is in a word, and why when it isn't well", () => {
+    const { standby } = routed;
+    type Its = NonNullable<typeof standby>;
+    const is = (more: Partial<Its>, takes = true) => {
+      const { on, is, since, why, paused } = lsStandby({ ...(standby as Its), ...more }, takes, 0);
+      return [on, is, since, why, paused];
+    };
+    const prepared = { version: "0.32.0", sent: "x", why: "npm has none" };
+    expect([
+      is({}),
+      is({ paused: true }),
+      is({ prepared: null }),
+      is({ prepared }),
+      is({ stands: { since: 5, why: null } }, false),
+      is({ stands: { since: 5, why: "no room" }, paused: true }),
+      // That it can't be asked is all that is known.
+      is({ wrong: "no network", stands: { since: 5, why: null }, prepared }),
+      is({ address: "https://its.example" }),
+      is({ address: null }),
+    ]).toEqual([
+      ["Cloudflare", "ready", null, null, false],
+      ["Cloudflare", "paused", null, null, true],
+      ["Cloudflare", "preparing", null, null, false],
+      ["Cloudflare", "broken", null, "npm has none", false],
+      ["Cloudflare", "there", 5, null, false],
+      ["Cloudflare", "there", 5, "no room", true],
+      ["Cloudflare", "silent", 5, "no network", false],
+      [null, "ready", null, null, false],
+      [null, "ready", null, null, false],
+    ]);
+    // With none set up, nothing is said of one.
+    expect(Object.keys(lsView(info, [], {}, lsAt))).not.toContain("standby");
+    expect(Object.keys(lsView(info, [], {}, lsAt))).not.toContain("back");
+  });
+
+  it("lists what a standby did apart from what ended here: those that didn't pass, then the last", () => {
+    const mine = { ...passed, id: "mine" };
+    const recent = [mine, ...back.jobs.slice(0, 4)];
+    const view = lsView(standbyInfo, [], { back, recent }, lsAt);
+    expect(view.recent.map(({ id }) => id)).toEqual(["mine"]);
+    expect(view.back?.jobs.map(({ name }) => name)).toEqual([
+      ...["ci/e2e", "ci/deploy", "ci/test", "ci/types", "ci/build"],
+    ]);
+    expect(view.back?.ended).toBe(7);
+    // What didn't pass is first, also when others ended since.
+    const late = { ...passed, name: "late", endedAt: lsAt };
+    const { back: its } = lsView(standbyInfo, [], { back: { ...back, jobs: [late, ...back.jobs] } }, lsAt);
+    expect(its?.jobs.slice(0, 3).map(({ name }) => name)).toEqual(["ci/e2e", "ci/deploy", "late"]);
+    // One that goes on still is among what runs; with none that ended there is nothing to say.
+    const going = back.jobs.map((job) => ({ ...job, state: "running" as const, endedAt: null }));
+    expect(lsView(standbyInfo, [], { back: { ...back, jobs: going } }, lsAt).back).toBeUndefined();
   });
 
   it("says of a job of weight 0 that it takes no slot, and gives it no place in the line", () => {

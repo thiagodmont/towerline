@@ -15,7 +15,8 @@ import {
   type RunBefore,
   type ServiceName,
 } from "./api.ts";
-import { Beats, type BeatsOptions, heardOf, type RouterView, standsForOf } from "./beats.ts";
+import { keepBack, readBack } from "./back.ts";
+import { Beats, type BeatsOptions, heardOf, pauses, type RouterView, standsForOf } from "./beats.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
@@ -62,7 +63,7 @@ import { TIDY_MS, Tidier } from "./tidy.ts";
 import { NoMore, Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
-import { lsView, type SaidWait, sayWaits } from "./views.ts";
+import { type BackJobs, type LsStandby, lsStandby, lsView, type SaidWait, sayWaits } from "./views.ts";
 import {
   fetchCommit,
   headOf,
@@ -209,7 +210,7 @@ export interface Agent {
    */
   left: Promise<Left>;
   /** Takes in what its standby did while it was away, and goes on with what is left of it. Fails with nothing taken. */
-  takeBack(given: GivenBack): Promise<void>;
+  takeBack(given: GivenBack, since?: number): Promise<void>;
   /** Stops serving, ends the runs still connected, and lets go of the folder. */
   stop(): Promise<void>;
 }
@@ -697,9 +698,12 @@ export function startAgent({
     const tidier = new Tidier(p.checkouts, gitWith(env), say);
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
     let watcher: Watcher | undefined;
+    /** How its standby is now; nothing without one. */
+    let standbyNow = (): LsStandby | undefined => undefined;
     const info = (repo?: string): AgentInfo => {
       const checkouts = tidier.size();
       const folders = watcher?.unopened() ?? [];
+      const standby = standbyNow();
       // Only those that run and wait: not every job kept (60 days of them).
       const jobs = queue.list("queued", "running");
       return {
@@ -712,6 +716,7 @@ export function startAgent({
         ...(routed === undefined || containers === undefined ? {} : { containers }),
         ...(checkouts === undefined ? {} : { checkouts }),
         ...(folders.length === 0 ? {} : { folders }),
+        ...(standby === undefined ? {} : { standby }),
         slots: queue.local.slots,
         slotsFrom,
         ...(targetsFrom === undefined ? {} : { targetsFrom }),
@@ -783,9 +788,16 @@ export function startAgent({
         .finally(() => looking.delete(lookup));
       looking.add(lookup);
     };
+    /** What its standby did while this machine was away, for as long as that is shown. */
+    const backNow = (now: number): BackJobs | undefined => {
+      const back = readBack(p.back, now);
+      if (back === undefined) return undefined;
+      const jobs = back.jobs.flatMap((id) => (store as Store).get(id) ?? []);
+      return jobs.length === 0 ? undefined : { ...back, jobs };
+    };
     // The dashboard, started when first asked for: an agent nobody opens it for listens on no port.
     let dashboard: Dashboard | undefined;
-    const openDashboard = (): { url: string; open: string } => {
+    const openDashboard = (page?: string): { url: string; open: string } => {
       dashboard ??= startDashboard(
         {
           queue,
@@ -796,6 +808,8 @@ export function startAgent({
             const away = Object.fromEntries(queue.away(live));
             return lsView(info(), live, { usual: usualOf(queue, live, now), waits, away, coming: toCome() }, now);
           },
+          router: () => routerView(false),
+          back: backNow,
           pushed: () => network.pushedLately(),
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
           commit: (commit) => commitHere(commit, false),
@@ -811,6 +825,11 @@ export function startAgent({
             repositories: () => eachOnce((store as Store).repositories().map(({ repo }) => repo)),
             limit: limitMachine,
             label: labelMachine,
+            // Its page is asked for next: the starter has heard of it by then, or didn't answer.
+            pauseStandby: async (paused) => {
+              pauses(p.starter, paused);
+              await beats?.asks();
+            },
             needing: (name) =>
               queue.onlyOn(name).map((job) => ({ project: job.project, name: job.name, labels: job.labels ?? [] })),
             limitAdding: (id, only) => {
@@ -822,7 +841,7 @@ export function startAgent({
         },
         { port: dashboardPort },
       );
-      return { url: dashboard.url(), open: dashboard.open() };
+      return { url: dashboard.url(page), open: dashboard.open(page) };
     };
     /** The repositories a user means, by their addresses, or by what those whose jobs ran here are called. */
     const repositoriesHere = (asked: string[]) => repositoriesOf(asked, (store as Store).repositories());
@@ -873,6 +892,7 @@ export function startAgent({
           heartbeatMs,
           coming,
           toCome,
+          back: () => backNow(Date.now()),
           taken: (run) => unfinished.taken(run),
           run: (id) => runBefore(store as Store, id),
           streams,
@@ -973,7 +993,7 @@ export function startAgent({
     const takes = () => (standing === undefined ? beats?.takes !== false : standing.takes);
     /** What was said that a standby can't stand in for. */
     const unsaid = new Set<string>();
-    const takeBack = async (given: GivenBack) => {
+    const takeBack = async (given: GivenBack, since?: number) => {
       if (stopping) throw new Error("the agent is stopping");
       const { jobs, runs } = takeIn(opened, p, given, {
         repositories: readTold(p.told),
@@ -984,6 +1004,12 @@ export function startAgent({
       say(`the standby gave back ${jobsOf} of ${runs.length} ${runs.length === 1 ? "push" : "pushes"}`);
       queue.tookIn(jobs);
       queue.pruneLogs();
+      const first = jobs.map((id) => opened.get(id)?.createdAt ?? Number.POSITIVE_INFINITY);
+      try {
+        if (jobs.length > 0) keepBack(p.back, { since: since ?? Math.min(...first), at: Date.now(), jobs });
+      } catch (error) {
+        say(`couldn't keep which jobs the standby ran: ${(error as Error).message}`);
+      }
       reporter.sweep();
       unfinished.add(runs);
       clearTimeout(finishing);
@@ -1050,6 +1076,10 @@ export function startAgent({
           onHolds: () => lookAtBranches(),
         });
         beats = said;
+        standbyNow = () => {
+          const view = said.view();
+          return view === null ? undefined : lsStandby(view, said.takes, Object.keys(said.lacks).length);
+        };
         routerView = async (ask) => {
           if (ask) await said.asks();
           return { schema: 1, takes: said.takes, standby: said.view(), ...heardOf(await its.list(), said.lacks) };
@@ -1207,6 +1237,8 @@ interface Context {
   coming: Coming;
   /** The jobs that the runs are still to queue: those connected now, and those to be finished. */
   toCome: () => RunToCome[];
+  /** What its standby did while this machine was away, for as long as that is shown. */
+  back: () => BackJobs | undefined;
   /** Whether another process was started to finish this run (`Unfinished.taken`). */
   taken: (run: RunToCome) => boolean;
   /** A run that isn't over, for the one that finishes it. */
@@ -1226,7 +1258,7 @@ interface Context {
   /** Looks for the pull request of a job just queued, when its run didn't say one. */
   findPullRequest: (job: Job) => void;
   /** The dashboard's address, with its key, and one with a new ticket to open it at: started on the first call. */
-  dashboard: () => { url: string; open: string };
+  dashboard: (page?: string) => { url: string; open: string };
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
   configure: (change: unknown) => Promise<ConfigView>;
   /** Whose what is pushed is, and how its standby is (`/v1/router`): once its starter was asked now, with `ask`. */
@@ -1423,7 +1455,8 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/dashboard") {
     if (method !== "POST") return notAllowed("POST");
     try {
-      return json(200, ctx.dashboard());
+      const { page } = Object(await body(req)) as Record<string, unknown>;
+      return json(200, ctx.dashboard(typeof page === "string" ? page : undefined));
     } catch (error) {
       return json(500, { error: `couldn't start the dashboard: ${(error as Error).message}` });
     }
@@ -1473,6 +1506,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
         waits?: Record<string, SaidWait>;
         full?: Record<string, FullAt[]>;
         away?: Record<string, string[]>;
+        back?: BackJobs;
       } = {};
       // `waits=1`: the queued jobs that wait for a lock, and which; those whose targets refuse to start them; and those
       // that only machines that are away could run.
@@ -1484,6 +1518,11 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       // `coming=1`: the jobs the runs connected now are still to queue.
       if (url.searchParams.get("coming") === "1") {
         extra.coming = ctx.toCome();
+      }
+      // `back=1`: what its standby did while this machine was away, for a while.
+      if (url.searchParams.get("back") === "1") {
+        const back = ctx.back();
+        if (back !== undefined) extra.back = back;
       }
       if (url.searchParams.get("usual") === "1") extra.usual = usualOf(ctx.queue, jobs, Date.now());
       const recent = url.searchParams.get("recent");

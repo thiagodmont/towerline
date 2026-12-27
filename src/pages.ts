@@ -1,3 +1,4 @@
+import type { RouterView } from "./beats.ts";
 import { RIGHT } from "./byname.ts";
 import { isRelativePath } from "./codehost.ts";
 import { DEFAULT_PORT } from "./config.ts";
@@ -25,7 +26,7 @@ import { type Joining, type NetworkStatus, namesToJoin, networkText } from "./ne
 import type { PushedJob, PushWaiting } from "./pushed.ts";
 import { eachOnce, repositoryNames, sameRepository, shownRepository } from "./repositories.ts";
 import { roleText } from "./role.ts";
-import { CLOUD_NAMES, KEY_VARS, type KnownTarget, LOCAL, MACHINE, takesNoSlot } from "./routing.ts";
+import { CLOUD_NAMES, KEY_VARS, type KnownTarget, LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { awayText, duration } from "./run.ts";
 import {
   loadText,
@@ -38,7 +39,22 @@ import {
   time as signalTime,
 } from "./signals.ts";
 import { bytes } from "./size.ts";
-import { type LsJob, type LsTarget, type LsToCome, type LsView, locksText, ordinal, type StatusJob } from "./views.ts";
+import { SILENT_MS } from "./starter.ts";
+import {
+  type BackJobs,
+  backInOrder,
+  type LsJob,
+  type LsStandby,
+  type LsTarget,
+  type LsToCome,
+  type LsView,
+  locksText,
+  lsStandby,
+  ordinal,
+  type StatusJob,
+  TOKEN_SOON_MS,
+  tokenText,
+} from "./views.ts";
 
 /*
  * The dashboard's pages, as HTML fragments the page puts in its main part (docs/plan/interfaces.md › The dashboard).
@@ -300,6 +316,8 @@ export interface RunsView {
   on?: Readonly<Record<string, number>>;
   /** What was pushed from this machine to its router, of the same. */
   pushed?: PushedView;
+  /** What this machine's standby did while it was away, of the same. */
+  back?: BackJobs;
   /** Every machine that shares this queue, with its slots. */
   machines: readonly MachineView[];
   /** The jobs that ended, of the runs and states asked for: the newest, every one of each push shown (but of one with more than it lists). */
@@ -380,6 +398,8 @@ ${asked ? clear : ""}`;
     fields,
     html`<h1 class="sr" tabindex="-1">Runs</h1>
 ${nowPart(view, asked, filter.since, now)}
+${view.ls.standby === undefined ? "" : holdsPart(view.ls.standby, now)}
+${view.back === undefined ? "" : backPart(view.back, filter.since, now)}
 ${view.pushed === undefined ? "" : pushedPart(view.pushed, filter.since, now)}
 <section>
 <div class="bar"><h2>Ended</h2>${tabs("State", states)}${sinceTabs("/", filter, SINCE_CHOICES)}</div>
@@ -533,6 +553,38 @@ function pushedPart({ router, why, waiting, jobs, toCome }: PushedView, since: s
           job.startedAt === null ? "" : `, ran ${span((job.endedAt as number) - job.startedAt)}`
         }</span></p>`,
     )}</div></div></section>`;
+}
+
+/** That the standby has the pushes now: for the minute that this machine is back, and what it did isn't here yet. */
+function holdsPart({ on, takes, is, since }: LsStandby, now: number): Html | string {
+  if (takes || is !== "there" || since === null) return "";
+  return html`<section class="standby strip"><h2>The standby has your pushes</h2><p>${
+    on === null ? "" : `On ${on} `
+  }${on === null ? "For" : "for"} ${span(now - since)}. This machine takes them back in a minute, with all that it did.</p></section>`;
+}
+
+/** What the standby did while this machine was away: what didn't pass first, and past the first few behind a button. */
+function backPart({ since, at, jobs }: BackJobs, stretch: string, now: number): Html | string {
+  const ended = backInOrder(jobs);
+  if (ended.length === 0) return "";
+  const item = (job: (typeof ended)[number]) => {
+    const on = job.target === null ? "" : html`on ${placeName(job.target, machineOf(job))}, `;
+    const { project, branch, pr, commit } = job;
+    const made = madeFor({ project, branch: branch ?? null, pr: pr ?? null, commit: commit ?? null }, stretch);
+    return html`<li>${badge(job)}<span>${jobLink(job)} <span class="sub">${on}${made}</span></span><span class="time">${ago(now - job.endedAt)} ago${
+      job.startedAt === null ? "" : `, ran ${span(job.endedAt - job.startedAt)}`
+    }</span></li>`;
+  };
+  const more = ended.slice(NAMED);
+  const bad = more.filter((job) => job.state !== "passed").length;
+  const words = bad === 0 ? "all passed" : `${bad} of them didn't pass`;
+  return html`<section class="standby away"><h2>While this machine was away <span>${span(at - since)}, ${plural(ended.length, "job")}</span></h2><ul>${ended
+    .slice(0, NAMED)
+    .map(item)}</ul>${
+    more.length === 0
+      ? ""
+      : html`<button type="button" class="more" data-push="while away" aria-expanded="false" aria-controls="away-more">${more.length} more, ${words}</button><ul id="away-more" hidden>${more.map(item)}</ul>`
+  }</section>`;
 }
 
 /** A target's slots in words, `on` it so many jobs. */
@@ -1253,6 +1305,9 @@ export type NeedsLabels = Pick<Job, "project" | "name"> & { labels: readonly str
  * labelled.
  */
 export interface MachinesAsked {
+  /** Whose what is pushed is, and how this machine's standby is; and whether this page may pause that one. */
+  router?: RouterView;
+  pauses?: boolean;
   join?: { id: string; joining: Joining };
   limit?: string;
   repositories?: readonly string[];
@@ -1357,7 +1412,52 @@ ${list}
     changes
       ? html`In a terminal: <code>towerline machines add</code>, and <code>--may-push</code> for one you will push from. Where this machine listens for them is in <a href="${route("/settings")}">Settings</a>.`
       : "A runner knows its router and itself. The router's own page shows every machine, and changes them."
-  }</p>`;
+  }</p>
+${asked.router === undefined ? "" : standbyPart(asked.router, asked.pauses === true, now)}`;
+}
+
+/** This router's standby: how it is, whose pushes it hears and whose it doesn't, and its pause. */
+function standbyPart(router: RouterView, pauses: boolean, now: number): Html | string {
+  const { standby, hears, missing } = router;
+  if (standby === null) return "";
+  const { address, heard, paused, tokenEnds } = standby;
+  const its = lsStandby(standby, router.takes, 0);
+  const at = address === null ? "" : `, at ${new URL(address).host}`;
+  const rows: [string, Part[]][] = [
+    ["Hears the pushes of", hears.length === 0 ? [] : [hears.map(({ project }) => project).join(", ")]],
+    ["Not those of", missing.map(({ project, why }) => html`${project}: ${quoted(why)}`)],
+    ["Its starter answered", heard === null ? [] : [`${ago(now - heard)} ago${at}`]],
+    [
+      "Its GitHub token",
+      tokenEnds === null || tokenEnds - now >= TOKEN_SOON_MS ? [] : [quoted(tokenText(tokenEnds - now))],
+    ],
+  ];
+  const button = html`<button type="button" class="b" data-machines="standby" data-paused="${String(!paused)}">${paused ? "Resume" : "Pause"}</button>`;
+  return html`<section class="standby"><div data-part="standby"><div class="head"><h2>Standby${
+    its.on === null ? "" : html` <span>on ${its.on}</span>`
+  }</h2>${pauses ? button : ""}</div><p class="is">${standbyWords(its, now)}</p><dl>${rows
+    .filter(([, values]) => values.length > 0)
+    .map(
+      ([name, values]) => html`<dt>${name}</dt>${values.map((value) => html`<dd>${value}</dd>`)}`,
+    )}</dl></div><p class="said" role="status"></p></section>`;
+}
+
+/** How a standby is, as its part of the page says it. */
+function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number): Part {
+  const because = quoted(why === null ? "" : `${why}.`);
+  const rests = paused ? " It is paused, and takes over no more." : "";
+  if (is === "silent") return html`<b class="bad">Its starter doesn't answer:</b> ${because}${rests}`;
+  if (is === "there") {
+    const there = span(now - (since ?? now));
+    if (why !== null) return html`<b class="bad">It is there for ${there}, and doesn't work:</b> ${because}${rests}`;
+    return takes
+      ? html`<b>It ends what it began.</b> It is there for ${there}. New pushes are this machine's.${rests}`
+      : html`<b>It has your pushes</b>, for ${there}. This machine takes them back in a minute, with all that it did.${rests}`;
+  }
+  if (is === "paused") return html`<b>Paused.</b> Pushes wait for this machine while it is away.`;
+  if (is === "preparing") return html`<b>Not ready yet.</b> Its starter prepares it.`;
+  if (is === "broken") return html`<b class="bad">It can't start.</b> ${because}`;
+  return html`<b>Ready.</b> It takes your pushes once this machine is away for ${plural(SILENT_MS / 60_000, "minute")}.`;
 }
 
 /** What a machine may run, as the page says it. */

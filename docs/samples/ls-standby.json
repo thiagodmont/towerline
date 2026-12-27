@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.1.0",
+    "api": 1
+  },
+  "running": 0,
+  "queued": 0,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 2,
+      "used": 0,
+      "room": null,
+      "running": [],
+      "queued": [],
+      "toCome": []
+    }
+  ],
+  "recent": [],
+  "towerline": {
+    "version": "0.1.0"
+  },
+  "standby": {
+    "on": "Cloudflare",
+    "takes": true,
+    "paused": false,
+    "is": "ready",
+    "since": null,
+    "why": null,
+    "short": 0,
+    "tokenEnds": 1817280180000
+  },
+  "back": {
+    "since": 1799981400000,
+    "at": 1800000120000,
+    "ended": 7,
+    "jobs": [
+      {
+        "id": "jmxm8b500000000000",
+        "project": "web",
+        "name": "ci/e2e",
+        "state": "failed",
+        "exitCode": 1,
+        "replacedBy": null,
+        "endedAt": 1799989020000,
+        "ranMs": 179000,
+        "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8b500000000000.log",
+        "again": ["instabox"]
+      },
+      {
+        "id": "jmxm8b600000000000",
+        "project": "web",
+        "name": "ci/deploy",
+        "state": "canceled",
+        "exitCode": null,
+        "replacedBy": null,
+        "endedAt": 1799989020000,
+        "ranMs": null,
+        "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8b600000000000.log",
+        "again": ["instabox"]
+      },
+      {
+        "id": "jmxm8b400000000000",
+        "project": "web",
+        "name": "ci/test",
+        "state": "passed",
+        "exitCode": 0,
+        "replacedBy": null,
+        "endedAt": 1799988660000,
+        "ranMs": 130000,
+        "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8b400000000000.log",
+        "again": null
+      },
+      {
+        "id": "jmxm8b300000000000",
+        "project": "web",
+        "name": "ci/types",
+        "state": "passed",
+        "exitCode": 0,
+        "replacedBy": null,
+        "endedAt": 1799987940000,
+        "ranMs": 41000,
+        "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8b300000000000.log",
+        "again": null
+      },
+      {
+        "id": "jmxm8b200000000000",
+        "project": "web",
+        "name": "ci/build",
+        "state": "passed",
+        "exitCode": 0,
+        "replacedBy": null,
+        "endedAt": 1799987580000,
+        "ranMs": 75000,
+        "log": "/Users/me/Library/Application Support/towerline/logs/jmxm8b200000000000.log",
+        "again": null
+      }
+    ]
+  }
+}

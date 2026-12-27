@@ -100,8 +100,9 @@ Usage:
   towerline signals [--project P] [--since 7d] [--json] the patterns that cost time: waiting for a slot or a
                                                         lock, flaky runs, the same commit passed again, runs
                                                         canceled (or replaced) after half their usual time
-  towerline dashboard [--no-open] [--no-start]          the dashboard in the browser: runs, a run's log and
-                                                        timeline (its address, with its key, on stdout)
+  towerline dashboard [<page>] [--no-open] [--no-start] the dashboard in the browser: runs, a run's log and
+                                                        timeline (its address, with its key, on stdout), at a
+                                                        page of it (runs, queue, machines…)
   towerline config [--json]                             this machine's settings (config.json): its slots, its
                                                         cloud targets, and the variables its providers' keys
                                                         are in

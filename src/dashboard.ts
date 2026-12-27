@@ -4,6 +4,7 @@ import { resolve, sep } from "node:path";
 import { byClick } from "./again.ts";
 import type { Labelled, Limited } from "./agent.ts";
 import type { CommitHere } from "./api.ts";
+import type { RouterView } from "./beats.ts";
 import { changeStatus } from "./config.ts";
 import type { ConfigView } from "./configure.ts";
 import { asks, choicesOf, type Made, pushOf, withPulls } from "./filter.ts";
@@ -50,7 +51,7 @@ import { asJob, type PushedJob } from "./pushed.ts";
 import type { Queue } from "./queue.ts";
 import { type KnownTarget, LOCAL } from "./routing.ts";
 import { signalsView } from "./signals.ts";
-import { LOG_GONE, type LsView, NO_LOG, pushedShown, statusView } from "./views.ts";
+import { type BackJobs, LOG_GONE, type LsView, NO_LOG, pushedShown, statusView } from "./views.ts";
 import { isToCome } from "./wait.ts";
 import app from "./web/app.js" with { type: "text" };
 import archivo from "./web/fonts/archivo.woff2" with { type: "file" };
@@ -65,7 +66,7 @@ import style from "./web/style.css" with { type: "text" };
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
  * opens it for listens on no port. It only reads, but for this machine's settings (`POST /api/settings`), the machines
  * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, limit, label, rename,
- * remove), and
+ * remove), its standby there, which it pauses, and
  * a job that didn't pass, which it runs again (`POST /api/runs/<id>/again`): each with its key and from its own page.
  * With the key, one can do what `towerline machines` does, but give a machine the permission to push; and start again
  * what ran here already, for the same commit, never a command of one's own.
@@ -80,6 +81,10 @@ export interface DashboardSource {
   settings(): { config: ConfigView; targets: readonly KnownTarget[]; network?: NetworkStatus };
   /** Every machine that shares this queue. */
   machines(): MachinesView;
+  /** Whose what is pushed is, and how this machine's standby is (`towerline router`). */
+  router?(): Promise<RouterView>;
+  /** What that one did while this machine was away, for as long as it is shown. */
+  back?(now: number): BackJobs | undefined;
   /** Changes the machines, or throws why it can't (`towerline machines`); none on a dashboard that only shows them. */
   changeMachines?: MachineChanges;
   /** What was pushed from this machine to its router, as that one said it lately; none on one that may not push. */
@@ -117,20 +122,22 @@ export interface MachineChanges {
   limitAdding(id: string, only: string[] | null): void;
   /** Gives a machine, this one too, these labels in place of those it had. */
   label(name: string, labels: string[]): Promise<Labelled>;
+  /** Has its standby take over no more, or again (`towerline router pause`). */
+  pauseStandby(paused: boolean): Promise<void>;
   /** The waiting jobs that only the other machine called `name` could run, or only this one with none, for their labels. */
   needing(name?: string): NeedsLabels[];
 }
 
 export interface Dashboard {
   port: number;
-  /** Its address, with its key after `#`: the browser keeps the key, and never sends it in an address. */
-  url(): string;
+  /** Its address, at a page of it, with its key after `#`: the browser keeps the key, and never sends it in an address. */
+  url(page?: string): string;
   /**
    * An address to open it at, with a ticket after `#` instead of the key: good once, for `TICKET_MS`, for the page to
    * get the key with (`GET /api/key`). The browser is started with it: the command line of a process can be read by
    * the machine's other users while it runs, and a ticket read there is soon used or old.
    */
-  open(): string;
+  open(page?: string): string;
   stop(): Promise<void>;
 }
 
@@ -195,6 +202,10 @@ export class Access {
  */
 const ANSWER_S = 90;
 
+/** The pages that it can be opened at. */
+export const PAGES = ["runs", "queue", "performance", "signals", "machines", "settings"];
+const pageOf = (page: string | undefined) => (page !== undefined && PAGES.includes(page) ? `&page=${page}` : "");
+
 /** Starts the dashboard on 127.0.0.1, on `port` (any free one by default). */
 export function startDashboard(source: DashboardSource, { port = 0, access = new Access() } = {}): Dashboard {
   // The port it got, once listening: a request comes only then.
@@ -209,8 +220,8 @@ export function startDashboard(source: DashboardSource, { port = 0, access = new
   at = server.port as number;
   return {
     port: at,
-    url: () => `http://127.0.0.1:${at}/#key=${access.key}`,
-    open: () => `http://127.0.0.1:${at}/#ticket=${access.ticket()}`,
+    url: (page) => `http://127.0.0.1:${at}/#key=${access.key}${pageOf(page)}`,
+    open: (page) => `http://127.0.0.1:${at}/#ticket=${access.ticket()}${pageOf(page)}`,
     stop: () => server.stop(true),
   };
 }
@@ -248,7 +259,7 @@ const FONTS: Record<string, string> = {
 };
 
 const RUN = /^\/api\/runs\/([^/]+)$/;
-const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|label|rename|remove|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
+const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|label|rename|remove|standby|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
 const AGAIN = /^\/api\/runs\/([^/]+)\/again$/;
 const PUSHED = /^\/api\/pushed\/([A-Za-z0-9-]{1,64})(?:\/(log))?$/;
@@ -296,7 +307,7 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now, await source.pushed?.()));
   if (url.pathname === "/api/queue") return page(queue(url.searchParams, source, now));
   if (url.pathname === "/api/performance") return page(performance(url.searchParams, source, now));
-  if (url.pathname === "/api/machines") return page(machinesOf(url.searchParams, source, now));
+  if (url.pathname === "/api/machines") return page(machinesOf(url.searchParams, source, now, await source.router?.()));
   if (url.pathname === "/api/signals") return page(signals(url.searchParams, source, now));
   const log = LOG.exec(url.pathname);
   if (log !== null) return logPart(source, decoded(log[1] as string), url.searchParams.get("from"));
@@ -406,6 +417,7 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number, ther
   // Those to choose from: what runs and waits, and what ended in the stretch.
   const recent = jobs.filter((job) => job.endedAt === null || job.endedAt >= now - ms);
   const ls = source.ls(now);
+  const back = source.back?.(now);
   // With the jobs to come, and those pushed from here: a name that only they have is a name too.
   const among = [...recent, ...ls.targets.flatMap((t) => t.toCome), ...madeThere(there)];
   const only = asks(filter, among);
@@ -434,6 +446,7 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number, ther
       },
       on: Object.fromEntries(ls.targets.map((t) => [t.name, t.running.length])),
       ...(there === undefined ? {} : { pushed: pushedOf(there, only, now) }),
+      ...(back === undefined ? {} : { back: { ...back, jobs: withPulls(back.jobs, jobs).filter(only) } }),
       machines: source.machines().machines,
       history: {
         // Their times, over every run asked for; then the runs listed.
@@ -550,7 +563,7 @@ function settingsOf(source: DashboardSource, now: number): string {
 }
 
 /** The Machines page, with what its query asks for: the machine being added, one limited, labelled, renamed or removed. */
-function machinesOf(query: URLSearchParams, source: DashboardSource, now: number): string {
+function machinesOf(query: URLSearchParams, source: DashboardSource, now: number, router?: RouterView): string {
   const [id, limit, label, rename, remove] = ["join", "limit", "label", "rename", "remove"].map(
     (name) => query.get(name) ?? undefined,
   );
@@ -560,6 +573,7 @@ function machinesOf(query: URLSearchParams, source: DashboardSource, now: number
   // Asked for again and again while the page waits: the wait by name stays open while it is.
   const joining = changes !== undefined && id !== undefined && UUID.test(id) ? changes.joining(id) : undefined;
   return machinesPage(view, now, {
+    ...(router === undefined ? {} : { router, pauses: changes !== undefined }),
     ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
     ...(changes === undefined || limit === undefined ? {} : { limit }),
     ...(changes === undefined || (joining === undefined && limit === undefined)
@@ -613,6 +627,11 @@ async function changeMachines(path: string, body: string, source: DashboardSourc
       if (typeof name !== "string") return text(400, "`name` is a machine's");
       if (only?.length === 0) return text(400, "tick one project at least, or choose all of them");
       return said(changes.limit(name, only));
+    }
+    if (what === "standby") {
+      if (typeof asked.paused !== "boolean") return text(400, "`paused` is true or false");
+      await changes.pauseStandby(asked.paused);
+      return said({});
     }
     if (what === "label") {
       const { name, labels } = asked;

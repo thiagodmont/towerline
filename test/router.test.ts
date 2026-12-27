@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
+import type { AgentInfo } from "../src/api.ts";
 import type { RouterView, StandbyView } from "../src/beats.ts";
 import { checkoutsOf, REPOSITORY_FILE } from "../src/checkout.ts";
 import { cli, EXIT } from "../src/cli.ts";
@@ -73,6 +74,40 @@ describe("towerline router", () => {
     expect((await router("status")).out).toBe(
       `pushes: this machine's\nstandby: ready, with Towerline 9.9.9, but it hears no push\nstarter: ${told.address}, which answered 0 s ago\n`,
     );
+  });
+
+  it("is said by the agent in a line for those that show it, and pauses for the dashboard", async () => {
+    setUp();
+    told.answers = [{ prepared: { version: "9.9.9", sent: "4be01c77d2f9" } }];
+    starts();
+    const client = new AgentClient(paths(dir).socket);
+    const says = async () => ((await (await client.request("GET", "/v1/agent")).json()) as AgentInfo).standby;
+    const ready = { on: null, takes: true, paused: false, is: "ready" as const };
+    const rest = { since: null, why: null, short: 0, tokenEnds: null };
+    await until("the pushes to be its", async () => (await says())?.takes === true);
+    expect(await says()).toEqual({ ...ready, ...rest });
+    const { url } = (await (await client.request("POST", "/v1/dashboard")).json()) as { url: string };
+    const { origin, hash } = new URL(url);
+    const authorization = `Bearer ${hash.slice("#key=".length)}`;
+    const pause = async (paused: boolean) => {
+      const headers = { authorization, origin };
+      const res = await fetch(`${origin}/api/machines/standby`, {
+        method: "POST",
+        body: JSON.stringify({ paused }),
+        headers,
+      });
+      return [res.status, await res.text()];
+    };
+    // Its starter has heard of it by the time it is answered.
+    expect(await pause(true)).toEqual([200, "{}"]);
+    expect(await says()).toEqual({ ...ready, ...rest, paused: true, is: "paused" });
+    expect(told.beats.at(-1)?.stand).toBe(false);
+    const page = await (await fetch(`${origin}/api/machines`, { headers: { authorization } })).text();
+    expect(page).toContain("<b>Paused.</b>");
+    expect(await pause(false)).toEqual([200, "{}"]);
+    expect((await says())?.is).toBe("ready");
+    rmSync(file());
+    expect(await pause(true)).toEqual([409, "no standby is set up from this machine"]);
   });
 
   it("keeps the heads that its standby dealt with, of the repositories that it was told of alone", async () => {

@@ -88,6 +88,8 @@ export interface Paths {
   starter: string;
   /** On a router: the repositories that its standby was told of (`readTold`). */
   told: string;
+  /** On a router: which jobs its standby ran the last time that this machine was away (`readBack`). */
+  back: string;
   /** On a router: what of its standby is on Cloudflare (`readMade`). */
   cloudflare: string;
   /** Git's settings on a standby, in place of a user's: how it signs in to the repositories' host. */
@@ -129,6 +131,7 @@ export function paths(dir: string): Paths {
     standby: join(dir, "standby.json"),
     starter: join(dir, "starter.json"),
     told: join(dir, "told.json"),
+    back: join(dir, "back.json"),
     cloudflare: join(dir, "cloudflare.json"),
     gitconfig: join(dir, "gitconfig"),
   };

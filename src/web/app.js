@@ -2,8 +2,8 @@
 // in place, again every few seconds; a run's log it follows on its own. The key comes once in the address, after
 // `#` (or a ticket for it, good once: what `towerline dashboard` opens), and is kept by the browser for this address
 // only: it goes in a header, never in an address. It only reads, but for the settings, which it sends when one is saved,
-// the machines: it adds one, sends the number typed for one that asks by name, renames and removes them; and a job that
-// didn't pass, which it asks to run again. The code that adds a machine is only in this page's memory: never kept, nor in
+// the machines: it adds one, sends the number typed for one that asks by name, renames and removes them; their router's
+// standby, which it pauses; and a job that didn't pass, which it asks to run again. The code that adds a machine is only in this page's memory: never kept, nor in
 // an address.
 "use strict";
 
@@ -604,8 +604,25 @@ async function changeMachines(form, submitter) {
   }
 }
 
+/** Pauses this machine's standby, or has it take over again: the page says then how it is. */
+async function pauseStandby(button) {
+  if (button.getAttribute("aria-disabled") === "true") return;
+  button.setAttribute("aria-disabled", "true");
+  const said = button.closest(".standby").querySelector(".said");
+  said.replaceChildren();
+  said.classList.remove("refused");
+  const { hash } = location;
+  const done = await change("standby", { paused: button.dataset.paused === "true" }, said);
+  button.setAttribute("aria-disabled", "false");
+  if (location.hash !== hash) return;
+  if (done !== undefined) await show(true);
+  view.querySelector("[data-machines='standby']")?.focus({ preventScroll: true });
+}
+
 view.addEventListener("click", (event) => {
   if (event.target.closest("[data-machines='add']") !== null) addMachine();
+  const standby = event.target.closest("[data-machines='standby']");
+  if (standby !== null) pauseStandby(standby);
   const copy = event.target.closest("[data-copy]");
   if (copy === null || joinCode === undefined) return;
   navigator.clipboard.writeText(`towerline join ${joinCode.code}`).then(
@@ -727,15 +744,16 @@ function follow(id) {
 
 /** The key the address carries, or the one a ticket there gets: kept, and gone from the address. */
 async function arrive() {
-  const key = /^#key=([0-9a-f]+)$/.exec(location.hash);
-  const ticket = /^#ticket=([0-9a-f]+)$/.exec(location.hash);
-  if (key === null && ticket === null) return true;
-  history.replaceState(null, "", "/#/");
-  if (key !== null) {
-    localStorage.setItem(KEY, key[1]);
+  const [, key, ticket, at] = /^#(?:key=([0-9a-f]+)|ticket=([0-9a-f]+))(?:&page=([a-z]+))?$/.exec(location.hash) ?? [];
+  if (key === undefined && ticket === undefined) return true;
+  // At the page that it was opened for, when it says one.
+  const page = Object.keys(PAGES).find((path) => PAGES[path] === at) ?? "/";
+  history.replaceState(null, "", `/#${page}`);
+  if (key !== undefined) {
+    localStorage.setItem(KEY, key);
     return true;
   }
-  const res = await fetch("/api/key", { headers: { authorization: `Ticket ${ticket[1]}` }, cache: "no-store" });
+  const res = await fetch("/api/key", { headers: { authorization: `Ticket ${ticket}` }, cache: "no-store" });
   const body = await res.text();
   if (!res.ok) {
     say(body);

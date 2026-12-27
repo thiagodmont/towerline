@@ -9,6 +9,8 @@ Each release's notes are its section here; the release workflow publishes them.
   posts their statuses, and gives all of it back when the machine returns. It needs Cloudflare's $5 plan and costs about $4 a month
   more at 12 hours a day away. `towerline router` says how it is, and when its GitHub token ends or isn't enough, `pause` and
   `resume` stop it for a while, and `router remove cloudflare` deletes all of it. [What each does](https://towerline.dev/docs/reference/cli#router).
+- **The menu bar and the dashboard show the standby**: whose your pushes are now, how it is, a button to pause it, and what it ran
+  while the machine was away, for an hour after. `towerline dashboard machines` opens the dashboard at a page of it.
 - **A job on a cloud goes on when the agent restarts**, after a crash too. The next agent follows it to its end and posts its
   status, and the jobs that need it run then. Before, the agent stopped it there, and it was `lost`.
 - **A computer that restarts in the middle of a push's jobs finishes them.** What hadn't started yet runs once the agent is back,

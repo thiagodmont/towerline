@@ -515,10 +515,13 @@ describe("a router's beats", () => {
     at();
     const copy = { state: "its state", asked: [] };
     told.parcels = { w1: JSON.stringify(copy), "w1/j1": "one" };
-    told.answers = [{ parcel: { id: "w1", logs: ["j1", "j2"] } }];
+    // It stood in since then: by the time its work comes, it is there no more.
+    told.answers = [{ standby: { since: 5 } }, { parcel: { id: "w1", logs: ["j1", "j2"] } }];
     let fail = true;
+    const sinces = new Set<number | undefined>();
     starts({
-      takeBack: async (its) => {
+      takeBack: async (its, since) => {
+        sinces.add(since);
         given.push(its);
         if (fail) throw new Error("the disk is full");
       },
@@ -529,6 +532,7 @@ describe("a router's beats", () => {
     fail = false;
     await until("it to be said", () => told.beats.some((beat) => beat.took === "w1"));
     expect(given.at(-1)).toEqual({ copy, logs: { j1: "one" } });
+    expect([...sinces]).toEqual([5]);
     // Once is enough, however often it is given, and however long it takes.
     const { length } = given;
     await heard(told.beats.length + 2);

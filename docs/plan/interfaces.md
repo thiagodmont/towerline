@@ -182,3 +182,23 @@ job, its log and a cancel. What it shows and what its items do are the CLI's.
   universal (Apple silicon and Intel), signed ad hoc as the CLI is, in both macOS archives. Its test: it draws
   `docs/samples/ls*.json` and its own samples as `menubar/test/describe.txt` says (`menubar/build.sh --check`: CI on
   macOS, the pre-push hook on a Mac, the release on each archive).
+
+## The standby
+
+This machine's standby ([standby](standby.md)) in the menu bar and on the dashboard (TOW-106; the owner said yes to a mockup). It
+is there only on a machine that has one set up. Who has none is shown nothing about it.
+
+- **Whose the pushes are is one line** of the menu, above the targets: "Your pushes: this Mac" or "the standby", and under it how
+  the standby is (`agent.standby`, which `ls --json` has as `standby`). Its items pause it or have it take over again (`towerline
+  router pause`, `resume`), and open the dashboard at its part of the Machines page. The icon stays as it is: the numbers are of
+  jobs, and a standby that is in trouble keeps nothing here from running. Such words are red on the dashboard.
+- **What is said of it is the first that holds**: its starter doesn't answer; it is there, or there and not working; it is paused;
+  not ready; it can't start; ready. When its GitHub token isn't enough, or ends within 14 days, that is said too.
+- **What it did while this machine was away has a list of its own** for an hour, or until it stands in again (`back.json`, by the
+  jobs' ids): nobody saw it run. Those that didn't pass come first. The menu has five of `ls --json`'s, the dashboard all. They
+  aren't among those that ended lately meanwhile, and the queue has them as any other job. `ls --json` alone asks for it
+  (`/v1/jobs?back=1`), so nothing else reads the file.
+- **On the Runs page** a strip says that the standby has the pushes still, for the minute that it takes to give them back.
+- **On the Machines page** its part says whose pushes it hears, and why not the others', when its starter answered, and where that
+  is. Pause does what the command does: the starter has heard of it by the time the page says so. The page changes nothing else of
+  it: setting one up needs a terminal, with keys to type.

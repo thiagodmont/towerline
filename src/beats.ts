@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { writeSecret } from "./certificate.ts";
 import { hostOf } from "./codehost.ts";
 import type { Copy } from "./copy.ts";
 import { Holding } from "./holding.ts";
@@ -53,6 +54,13 @@ export function readStarter(file: string): StarterAt | undefined {
   const said = parseStarter(text);
   if (typeof said === "string") throw new Error(`\`${file}\`: ${said}`);
   return said;
+}
+
+/** Keeps in `file` whether its standby is to take over: said to the starter with the next beat. */
+export function pauses(file: string, paused: boolean): void {
+  const at = readStarter(file);
+  if (at === undefined) throw new Error("no standby is set up from this machine");
+  writeSecret(file, `${JSON.stringify({ ...at, paused })}\n`);
 }
 
 function parseStarter(text: string): StarterAt | string {
@@ -254,7 +262,8 @@ export interface BeatsOptions {
   containers: () => Promise<boolean>;
   /** Takes on the heads that a standby dealt with. */
   adopt: (heads: Copy["heads"]) => Promise<void>;
-  takeBack: (given: GivenBack) => Promise<void>;
+  /** Takes in what a standby did. `since`: from when on it stood in for this router, when that is known. */
+  takeBack: (given: GivenBack, since?: number) => Promise<void>;
   /** Hears that new pushes are this router's from now on. */
   onHolds: () => void;
   say: (line: string) => void;
@@ -276,6 +285,8 @@ export class Beats {
   /** When that was, and why the last beat wasn't answered, when it wasn't. */
   #heard: number | undefined;
   #wrong: string | undefined;
+  /** Since when a standby stands in for it, or did last. */
+  #stood: number | undefined;
   /** Those who wait for the next beat that begins to be over. */
   #waiting: (() => void)[] = [];
   /** What was taken in last: said with each beat, as any may be lost. */
@@ -403,6 +414,7 @@ export class Beats {
       this.#holding = at === undefined ? undefined : new Holding();
       this.#took = undefined;
       this.#last = undefined;
+      this.#stood = undefined;
       this.#heard = undefined;
       this.#wrong = undefined;
     }
@@ -435,6 +447,7 @@ export class Beats {
       const answer = parseAnswer(await this.#ask(at, "beat", asks, JSON.stringify(beat)));
       if (this.#stopped) return 0;
       this.#last = answer;
+      this.#stood = answer.standby?.since ?? this.#stood;
       // By the computer's own clock: it is for a person to read.
       this.#heard = Date.now();
       this.#wrong = undefined;
@@ -521,7 +534,7 @@ export class Beats {
           if (log !== undefined) all[job] = log;
         }
         if (tooMuch > 0) this.#o.say(`what its standby gave back has more logs than are kept: ${tooMuch} are left out`);
-        await this.#o.takeBack({ copy: copyIn(copy), logs: all });
+        await this.#o.takeBack({ copy: copyIn(copy), logs: all }, this.#stood);
       }
       this.#isHere(at, id);
     } catch (error) {

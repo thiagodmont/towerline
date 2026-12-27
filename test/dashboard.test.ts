@@ -23,7 +23,7 @@ import { type NeedsLabels, ticks } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import type { PushedJob } from "../src/pushed.ts";
 import { LOG_GONE, lsView } from "../src/views.ts";
-import { cloudInfo, coming, history, historyAt, info, lsAt, passed, pushed } from "./fixtures/jobs.ts";
+import { back, cloudInfo, coming, history, historyAt, info, lsAt, passed, pushed, routed } from "./fixtures/jobs.ts";
 
 const KEY = "ab".repeat(32);
 const PORT = 4321;
@@ -90,11 +90,25 @@ describe("the dashboard's server", () => {
     expect(await at("/api/queue?since=1h")).toContain('<span class="sub">phone, 3 lanes</span>');
   });
 
+  it("shows what the standby did on the runs' page, of the runs asked for", async () => {
+    const jobs = [...back.jobs, ...history];
+    const of = { ...source(jobs), back: () => back };
+    const at = async (query: string) => (await serve(ask(`/api/runs?${query}`), of, ACCESS, PORT)).text();
+    expect(await at("")).toContain("While this machine was away <span>5 h 12 min, 7 jobs</span>");
+    expect(await at("project=api")).toContain("While this machine was away <span>5 h 12 min, 1 job</span>");
+    expect(await at("project=nope")).not.toContain("While this machine was away");
+    expect(await (await serve(ask("/api/runs"), source(jobs), ACCESS, PORT)).text()).not.toContain("was away");
+  });
+
   it("listens on 127.0.0.1 only, and gives its address with its key after #", async () => {
     const dashboard = startDashboard(source(), { access: ACCESS });
     try {
       expect(dashboard.url()).toBe(`http://127.0.0.1:${dashboard.port}/#key=${KEY}`);
       expect(dashboard.open()).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${dashboard.port}/#ticket=[0-9a-f]{64}$`));
+      // At one of its pages, and never with anything else that is asked for.
+      expect(dashboard.url("machines")).toEndWith(`/#key=${KEY}&page=machines`);
+      expect(dashboard.open("machines")).toMatch(/#ticket=[0-9a-f]{64}&page=machines$/);
+      expect(dashboard.url("x&key=1")).toEndWith(`/#key=${KEY}`);
       const res = await fetch(`http://127.0.0.1:${dashboard.port}/api/runs`, {
         headers: { authorization: `Bearer ${KEY}` },
       });
@@ -280,6 +294,10 @@ describe("the dashboard's server", () => {
         calls.push(["needing", name]);
         return needing;
       },
+      pauseStandby: async (paused) => {
+        calls.push(["pauseStandby", paused]);
+        if (!paused) throw new Error("no standby is set up from this machine");
+      },
     });
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "machines.json"), "utf8"));
     const of = (): DashboardSource => ({ ...source(), machines: () => sample, changeMachines: changes() });
@@ -303,7 +321,7 @@ describe("the dashboard's server", () => {
         JSON.stringify({ code: "tl_x", until: 1, id: ID, projects: null }),
       ]);
       expect(calls).toEqual([["add"]]);
-      for (const path of ["add", "limit", "label", "rename", "remove", `joins/${ID}`, `joins/${ID}/limit`]) {
+      for (const path of ["add", "limit", "label", "rename", "remove", "standby", `joins/${ID}`, `joins/${ID}/limit`]) {
         expect((await post(path, "{}", { key: null })).status).toBe(401);
         for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"]) {
           expect((await post(path, "{}", { headers: { origin } })).status).toBe(403);
@@ -338,6 +356,24 @@ describe("the dashboard's server", () => {
         ["rename", "phone", "pixel"],
         ["rename", "phone", "mac"],
       ]);
+    });
+
+    it("have a standby, which is paused or goes on, and is shown only when one is set up", async () => {
+      expect(await said(await post("standby", '{"paused": true}'))).toEqual([200, "{}"]);
+      expect(await said(await post("standby", '{"paused": false}'))).toEqual([
+        409,
+        "no standby is set up from this machine",
+      ]);
+      expect(await said(await post("standby", '{"paused": "no"}'))).toEqual([400, "`paused` is true or false"]);
+      expect(calls).toEqual([
+        ["pauseStandby", true],
+        ["pauseStandby", false],
+      ]);
+      const page = async (more: Partial<DashboardSource>) =>
+        (await serve(ask("/api/machines"), { ...of(), ...more }, ACCESS, PORT)).text();
+      expect(await page({})).not.toContain("Standby");
+      expect(await page({ router: async () => ({ ...routed, standby: null }) })).not.toContain("Standby");
+      expect(await page({ router: async () => routed })).toContain('data-machines="standby" data-paused="true">Pause<');
     });
 
     it("are limited to the projects given, or to none with null, and never by what is left out", async () => {

@@ -629,6 +629,12 @@ describe("towerline dashboard", () => {
     // Only printed; and the same address while the agent runs.
     expect(await towerline("dashboard", "--no-open", "--no-start")).toEqual({ code: 0, out: first.out, err: "" });
     expect(opened).toHaveLength(1);
+    // At one of its pages.
+    const at = await towerline("dashboard", "machines", "--no-start");
+    expect([at.out, opened.pop()?.[1]]).toEqual([
+      `${first.out.trim()}&page=machines\n`,
+      expect.stringMatching(/#ticket=[0-9a-f]{64}&page=machines$/),
+    ]);
     // Elsewhere with xdg-open, and it says when that fails.
     sys = { ...sys, platform: "linux" };
     code = 3;
@@ -647,10 +653,16 @@ describe("towerline dashboard", () => {
   });
 
   it("refuses an option it doesn't know, and says an older agent must restart", async () => {
-    expect(await towerline("dashboard", "--port", "1")).toMatchObject({
-      code: 2,
-      err: "towerline dashboard: unknown option `--port`; usage: towerline dashboard [--no-open] [--no-start]\n",
-    });
+    const usage = "towerline dashboard [runs|queue|performance|signals|machines|settings] [--no-open] [--no-start]\n";
+    for (const [args, unknown] of [
+      [["--port", "1"], "option `--port`"],
+      [["nope"], "page `nope`"],
+      [["machines", "queue"], "page `queue`"],
+    ] as const)
+      expect(await towerline("dashboard", ...args)).toMatchObject({
+        code: 2,
+        err: `towerline dashboard: unknown ${unknown}; usage: ${usage}`,
+      });
     // The menu bar's: no agent, none started.
     expect(await towerline("dashboard", "--no-start")).toEqual({
       code: 1,
