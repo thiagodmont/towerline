@@ -1,0 +1,53 @@
+# The checks a push queues, on GitHub's machines first (.towerline/towerline.yml says where each may run). As ci.yml,
+# GitHub never starts them: the pusher's agent does, and a pull request from a fork.
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  # The typecheck, the lint and the tests with coverage, on a Mac: ci.yml has them on Linux.
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -s check
+  # What is macOS only: the menu bar helper builds, and draws the CLI's samples as its tests say; and launchd's launcher
+  # builds, and does what its tests say (the packages are for those). On a contributor's Linux machine there is nothing
+  # to check.
+  menubar:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: runner.os == 'macOS'
+        run: menubar/build.sh --check
+      - if: runner.os == 'macOS'
+        run: pnpm install --frozen-lockfile
+      - if: runner.os == 'macOS'
+        run: launcher/build.sh --check
+  # The dashboard's own code, in the Chrome that GitHub's machines have. A machine without Chrome fails it, saying that
+  # it didn't run.
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -s check:dashboard

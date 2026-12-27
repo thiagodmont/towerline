@@ -1,6 +1,6 @@
 # Towerline's CI on Linux, on GitHub's machines. GitHub never starts it: a push queues it on the pusher's agent (the
 # set pre-push of .towerline/towerline.yml, targets [github]), which starts it through .github/workflows/towerline.yml
-# and keeps it in its history; a pull request from a fork starts it there. The Mac's checks are .towerline/towerline.yml's.
+# and keeps it in its history; a pull request from a fork starts it there. The checks on a Mac are checks.yml's.
 name: CI
 on:
   pull_request:

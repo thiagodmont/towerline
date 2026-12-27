@@ -16,14 +16,15 @@
   to version, as macOS asks them again about each new file: change it only when it must be, and then its `--check` answer
   too (`KNOWN`), or no copy is replaced. `launcher/build.sh --check` builds and tests it.
 - The CLI: results to stdout, messages to stderr, exit codes in `EXIT` (`src/cli.ts`), `--json` stable once released.
-- A push of a branch queues `pnpm check` (typecheck, lint, tests with coverage) and, on a Mac, `menubar/build.sh
-  --check` and `launcher/build.sh --check` through Towerline (the set `pre-push` of `.towerline/towerline.yml`; `.githooks/pre-push` says how): they
-  run after the push and post `towerline/checks/check` and `towerline/checks/menubar` on the commit, with the website's
-  typecheck, lint and build (`site/`) as `towerline/site/check`, and the dashboard's own code (`src/web/app.js`) tested in
-  Chrome (`pnpm check:dashboard`, which `pnpm check` leaves out) as `towerline/checks/dashboard`. The same set has CI on Linux
-  (`.towerline/workflows/ci.yml`), which the agent starts on GitHub's machines, posting `towerline/ci/check`. A pull
-  request from a branch here is ready when all five pass; one from a fork or a bot, which no hook sees, gets
-  only the dispatcher's `pull request (…)` checks on GitHub's machines. Without Towerline 0.20.0 or later, or when it
+- A push of a branch queues the set `pre-push` of `.towerline/towerline.yml` through Towerline (`.githooks/pre-push` says
+  how). Its five jobs run after the push, on GitHub's machines, started by the pusher's agent, and each posts its status on
+  the commit: `pnpm check` (typecheck, lint, tests with coverage) on a Mac as `towerline/checks/check` and on Linux as
+  `towerline/ci/check`; `menubar/build.sh --check` and `launcher/build.sh --check` as `towerline/checks/menubar`; the
+  dashboard's own code (`src/web/app.js`) tested in Chrome (`pnpm check:dashboard`, which `pnpm check` leaves out) as
+  `towerline/checks/dashboard`; and the website's typecheck, lint and build (`site/`) as `towerline/site/check`. All but
+  `ci/check` run on the pusher's own machine when GitHub has no room or won't take them. GitHub runs only a workflow's
+  jobs (`.towerline/workflows`), never a `run:` one of `towerline.yml`. A pull request from a branch here is
+  ready when all five pass; one from a fork or a bot, which no hook sees, gets the same jobs as the dispatcher's `pull request (…)` checks. Without Towerline 0.20.0 or later, or when it
   can't queue the set, the hook runs `pnpm check` (and on a Mac the menu bar's check) before the push, and posts
   nothing: the pull request isn't ready until a later push is queued. A tag or a deleted branch has nothing to check.
   Work on a branch and open a pull request.
@@ -35,9 +36,8 @@
 - Dependabot opens its pull requests weekly (`.github/dependabot.yml`), and once a week an agent handles all that are
   open: nothing starts it by itself, so whoever works here in a week without it does it. Read each update first (its
   release notes, what it now does by default, and what uses it here), then merge it once all its checks are green: the
-  `pull request (…)` ones and, when it changes `package.json` or `release.yml`, Release's dry run. None of them builds
-  the website: for an update in `site/`, run `pnpm check` there on its branch first. One that fails, or that needs more
-  than a version, gets a branch of its own with the fix, and Dependabot closes its own. `@types/bun` has Bun's version.
+  `pull request (…)` ones, which build the website too, and, when it changes `package.json` or `release.yml`, Release's dry
+  run. One that fails, or that needs more than a version, gets a branch of its own with the fix, and Dependabot closes its own. `@types/bun` has Bun's version.
   Dependabot doesn't read `.towerline/workflows`: give its actions the same versions by hand. The dispatcher
   (`.github/workflows/towerline.yml`) runs pull requests from forks: its setup actions keep their caches off. Nor does it
   see mise's version in `src/tools.ts`: look at its advisories then too (`docs/plan/boxes.md` › The tools of a box).

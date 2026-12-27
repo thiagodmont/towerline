@@ -1,34 +1,27 @@
 # How Towerline runs its own checks: the pre-push hook (.githooks/pre-push) runs the set pre-push for the commit
-# pushed, each job through the queue, and posts their statuses on the commit (its pull request shows them). The Mac's
-# checks run here, taking turns with other projects' heavy jobs; CI on Linux (.towerline/workflows/ci.yml) runs on
-# GitHub's machines, started by this machine's agent through .github/workflows/towerline.yml, so it is in its history
-# too.
-# A pull request from a fork, which no hook sees, runs it there through that file's `pull_request` (pull_requests:
-# forks, the default).
-
-defaults:
-  # The user's machines. A job with no `runs-on` stays on the one the push was made on (docs/plan/machines.md › Your
-  # machines).
-  targets: [local]
+# pushed, each job through the queue, and posts their statuses on the commit (its pull request shows them). They run on
+# GitHub's machines, which cost a public repository nothing, and leave this one's slots to other projects' jobs: this
+# machine's agent starts them through .github/workflows/towerline.yml, so they are in its history. When GitHub has no
+# room, or won't take one, it runs on the user's own.
+# Only a workflow's job runs there, never a `run:` one: the checks are in .towerline/workflows.
+# A pull request from a fork or a bot, which no hook sees, runs all that have `github` in their targets, through that
+# file's `pull_request` (pull_requests: forks, the default).
 
 jobs:
-  # The typecheck, the lint and the tests with coverage, in a checkout of the commit: it installs first. When this
-  # machine is full, on another one its user connected.
-  checks/check: { runs-on: [macos, linux], run: pnpm install --frozen-lockfile --silent && pnpm -s check }
-  # What is macOS only: the menu bar helper builds, and draws the CLI's samples as its tests say; and launchd's launcher
-  # builds, and does what its tests say (the packages are for those).
-  checks/menubar:
-    run: '[ "$(uname -s)" != Darwin ] || { menubar/build.sh --check && pnpm install --frozen-lockfile --silent && launcher/build.sh --check; }'
-  # The dashboard's own code, in Chrome: half a minute. A machine without Chrome fails it, saying that it didn't run.
-  checks/dashboard: { run: pnpm install --frozen-lockfile --silent && pnpm -s check:dashboard }
-  # The website (site/, towerline.dev): its typecheck, lint and static build. Here only: it waits a few seconds for a
-  # slot, and a slower machine would take minutes.
-  site/check: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s check }
-  # The same checks on Linux, on GitHub's machines.
+  # The typecheck, the lint and the tests with coverage, on a Mac: GitHub's, else one of the user's.
+  checks/check: { targets: [github, local] }
+  # The menu bar helper and launchd's launcher, which are macOS only.
+  checks/menubar: { targets: [github, local] }
+  # The dashboard's own code, in Chrome. `here`, not `local`: the user's other machines may have no Chrome.
+  checks/dashboard: { targets: [github, here] }
+  # The website (site/, towerline.dev): its typecheck, lint and static build. `here`: a slower machine would take minutes.
+  site/check: { targets: [github, here] }
+  # `pnpm check` on Linux. GitHub's machines only: on a Mac it would pass without having run on Linux.
   ci/check: { targets: [github] }
   # Publishes the website to Cloudflare (site/scripts/deploy.sh): its own checks and build first, then wrangler, with
-  # this machine's sign-in. A machine not signed in to the site's Cloudflare account publishes nothing, and passes.
-  site/deploy: { run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s run site:deploy }
+  # this machine's sign-in. A machine not signed in to the site's Cloudflare account publishes nothing, and passes: so
+  # never on GitHub's, which aren't.
+  site/deploy: { targets: [here], run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s run site:deploy }
 
 sets:
   pre-push: [checks/check, checks/menubar, checks/dashboard, site/check, ci/check]
