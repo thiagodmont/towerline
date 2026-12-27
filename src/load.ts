@@ -63,6 +63,9 @@ export function load(p: Paths, { standsFor, copy }: Load): void {
   writeSecret(p.standby, `${JSON.stringify(standsFor)}\n`);
 }
 
+/** How long a look waits for the agent, which may be starting still. */
+const STARTS_MS = 10_000;
+
 const USAGE = "usage: towerline standby load | look, with JSON on its input\n";
 
 export async function standby(args: readonly string[], io: Io, sys: System): Promise<number> {
@@ -80,7 +83,10 @@ export async function standby(args: readonly string[], io: Io, sys: System): Pro
       load(p, asked);
       return 0;
     }
-    const res = await new AgentClient(p.socket).request("POST", "/v1/standby/look", said);
+    const agent = new AgentClient(p.socket);
+    const until = performance.now() + STARTS_MS;
+    while ((await agent.probe()) === "absent" && performance.now() < until) await Bun.sleep(50);
+    const res = await agent.request("POST", "/v1/standby/look", said);
     const text = await res.text();
     if (!res.ok) throw new Error(res.status === 404 ? "the agent here is no standby" : text);
     io.out(`${text}\n`);

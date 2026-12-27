@@ -19,7 +19,8 @@ export class Keeper {
   /** One look, and what came of it is kept. */
   async once(ask: { take?: boolean; hand?: boolean } = {}): Promise<Looked> {
     const { take = true, hand = false } = ask;
-    const said = await this.#look({ ...(this.has === undefined ? {} : { has: this.has }), take, hand });
+    const has = this.has === undefined ? {} : { has: this.has };
+    const said = await this.#look({ ...has, ...(take ? { take: 1 } : {}), hand });
     if (said.copy !== undefined) this.copy = said.copy;
     Object.assign(this.logs, said.logs);
     this.has = { boot: said.boot, at: said.at };
