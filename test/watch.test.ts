@@ -228,11 +228,13 @@ describe("the heads that another Towerline dealt with", () => {
     const heads = () => headsKept(readSeen(paths(home).watched), { root, repo: origin });
     expect(heads()).toEqual({ main: there, other: here });
     await w.pass();
-    expect([starts, heads()]).toEqual([[here], { main: there, other: here }]);
-    // Its own from there on, and what is of no repository here stays apart.
+    expect([starts, heads()]).toEqual([[here], { main: there }]);
+    // Said again, they are those there are: they never add up. What is of no repository here stays apart.
+    await w.adopt({ "https://github.com/acme/none.git": { next: here } });
+    // Its own from there on, for the branch that it watches.
     expect(readSeen(paths(home).watched)).toEqual({
-      ...{ [`${root}\nmain`]: there, [`${root}\nother`]: here },
-      ["> https://github.com/acme/none.git\nmain"]: here,
+      [`${root}\nmain`]: there,
+      ["> https://github.com/acme/none.git\nnext"]: here,
     });
   });
 
@@ -252,14 +254,14 @@ describe("the heads that another Towerline dealt with", () => {
     await w.pass();
     const web = { project: "web", root, repo: origin, watch: { main: "pre-push" } };
     expect(await w.list()).toEqual({ now: [web], before: [], never: ["odd"], none: [] });
-    expect([await w.rootOf(origin), await w.rootOf("none")]).toEqual([root, undefined]);
+    expect([(await w.of(origin))?.root, await w.of("none")]).toEqual([root, undefined]);
     // Its settings are being written as the heads come.
     writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
     const head = await push(elsewhere, { "a.txt": "a" });
     await w.adopt({ [origin]: { main: head } });
     await w.pass();
     expect(await w.list()).toEqual({ now: [], before: [web], never: ["odd"], none: [] });
-    expect(await w.rootOf(origin)).toBeUndefined();
+    expect(await w.of(origin)).toBeUndefined();
     expect(headsKept(readSeen(paths(home).watched), web)).toEqual({ main: head });
     // An agent that starts now knows it not at all.
     const { never, ...others } = await watching().list();

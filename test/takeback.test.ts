@@ -187,6 +187,13 @@ describe("what a standby gave back, on the router", () => {
     await agent.takeBack(says((store) => store.runBegan(run("r0", middle))));
     const isSaid = (why: string) => place.said.filter((line) => line.endsWith(`isn't finished: ${why}`)).length;
     await until("the first to be left", () => isSaid("a newer commit is on its branch") === 1);
+    // A branch that this machine doesn't watch, though its own settings do: anyone who may push one writes those.
+    const yml = CI[".towerline/towerline.yml"] as string;
+    const its = { ...CI, ".towerline/towerline.yml": yml.replace("main: all", "main: all, feature: all") };
+    const other = place.push(its, "feature");
+    await agent.takeBack(says((store) => store.runBegan(run("f0", other, "feature"))));
+    await until("it to be left", () => isSaid("its branch isn't watched here") === 1);
+    writeFileSync(join(place.root, "web", ".towerline/towerline.yml"), yml.replace("main: all", '"*": all'));
     for (const [i, name] of names.entries()) {
       await agent.takeBack(says((store) => store.runBegan(run(`p${i}`, head, name))));
       await until("it to be left", () => isSaid("its branch is gone") === i + 1);
@@ -518,6 +525,9 @@ describe("taking in another queue's state", () => {
       ["jobs set created_at = 'soon'", "a job whose times and numbers aren't numbers"],
       ["jobs set exit_code = 'x'", "a job whose times and numbers aren't numbers"],
       ["jobs set why = x'00'", "a job which says what no job does"],
+      ["jobs set dirty = 1", "a job that ran changes of a working tree"],
+      ["jobs set name = printf('%.*c', 5000, 'x')", "a job with a line too long"],
+      [`jobs set command = json_array(printf('%.*c', 300000, 'x'))`, "a job that says too much"],
       ["jobs set pr_url = 'javascript:alert(1)'", "a job which says what no job does"],
       ["jobs set pr_url = 'https://its.example/$(sh)/1'", "a job which says what no job does"],
       ["jobs set started_at = null", "a job that is running, and doesn't say since when"],
@@ -613,6 +623,10 @@ describe("taking in another queue's state", () => {
     takeBack(to, here, { copy: ahead, logs: {} }, { ...options, now });
     expect(to.get(id)).toMatchObject({ createdAt: now, startedAt: now, endedAt: now });
     expect(to.runs()[0]?.beganAt).toBe(now);
+    // Nor of one before there were any.
+    const other = new Store(":memory:");
+    takeBack(other, here, { copy: changed(from, "update jobs set started_at = -9e15"), logs: {} }, options);
+    expect(other.get(id)?.startedAt).toBe(0);
     const columns = (table: string, db: Database) =>
       (db.query(`pragma table_info(${table})`).all() as { name: string }[]).map(({ name }) => name);
     /** So many of them, each of so many commits. */
@@ -632,6 +646,53 @@ describe("taking in another queue's state", () => {
       expect(() => takeBack(to, here, { copy, logs: {} }, options)).toThrow(why);
     expect(to.list()).toHaveLength(1);
     from.close();
+    to.close();
+  });
+
+  it("takes in no more than there may be with what came before, however many copies there are", () => {
+    const [there, here] = [folder("there"), folder("here")];
+    const to = new Store(here.state);
+    /** Another copy, of so many jobs that ended, all of one commit. */
+    const another = (count: number, commit: string, logs: Record<string, string> = {}) => {
+      const from = new Store(join(there.dir, `${crypto.randomUUID()}.db`));
+      const ids = Array.from({ length: count }, () => {
+        const { id } = from.add({ ...request, commit: commit.repeat(40) });
+        from.start(id, "local");
+        from.end(id, "failed", 1);
+        return id;
+      });
+      const copy = changed(from, "update jobs set why = printf('%.*c', 9000, 'x')");
+      from.close();
+      return { copy, logs: Object.fromEntries(ids.map((id) => [id, logs.each ?? ""])) };
+    };
+    const first = another(600, "a");
+    const takes = (given: ReturnType<typeof another>, most = {}) =>
+      takeBack(to, here, given, { ...options, most }).jobs.length;
+    // The same once more is no more than it was.
+    expect([takes(first), takes(first)]).toEqual([600, 0]);
+    expect(to.list()[0]?.why).toHaveLength(4096);
+    expect(() => takes(another(500, "a"))).toThrow("with what is here, it is more than standbys do: 1100 jobs");
+    expect(() => takes(another(500, "b"), { jobs: 1_000 })).toThrow(Refused);
+    expect(() => takes(another(1, "b"), { bytes: 1024 ** 2 })).toThrow(/ of one commit, \d+ MB$/);
+    expect(to.list()).toHaveLength(600);
+    expect(takes(another(500, "b"))).toBe(500);
+    // Its logs and the computers it asked for have their own.
+    said.splice(0);
+    const kept = readdirSync(here.logs).length;
+    expect(takes(another(5, "c", { each: packed("x".repeat(1_000)) }), { logs: 3_500 })).toBe(5);
+    expect([readdirSync(here.logs).length - kept, said]).toEqual([3, [expect.stringContaining("couldn't keep all")]]);
+    const asked = () => ({ key: `towerline-${crypto.randomUUID()}`, job: "j", request: {} });
+    for (const left of [1, 3]) {
+      const { copy } = another(1, "d");
+      takeBack(
+        to,
+        here,
+        { copy: { ...copy, asked: [asked(), asked(), asked()] }, logs: {} },
+        { ...options, most: { asked: 2 } },
+      );
+      expect(said.at(-1)).toBe(`left out ${left} computers that the standby asked of Celesto`);
+    }
+    expect(readdirSync(here.celesto)).toHaveLength(2);
     to.close();
   });
 

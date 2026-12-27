@@ -20,7 +20,7 @@ export function cannot(job: Job): string | undefined {
     // A command in a terminal, or what a Towerline from before this ran: neither kept what it takes. A workflow's job
     // ran `towerline steps`, with a file that went with its run.
     if (["steps", "contain"].includes(job.command.at(-2) ?? "")) {
-      return `it was run by a Towerline from before \`rerun\`, which kept too little of it: run it with \`towerline run --job ${printable(keyOf(job.name))}\``;
+      return `it was run by a Towerline from before \`rerun\`, which kept too little of it: run it with \`towerline run --job ${printable(shell([keyOf(job.name)]))}\``;
     }
     return job.background
       ? "it was run by a Towerline from before `rerun`, which kept too little of it: push again, or run it with `towerline run --detach`"
@@ -28,7 +28,7 @@ export function cannot(job: Job): string | undefined {
   }
   if (job.commit === undefined) return "it was run for no commit";
   if (job.dirty) {
-    return `it ran changes of a working tree, which aren't kept: run it there, with \`towerline run ${"job" in again ? `--job ${printable(again.job)}` : printable(shell([...name, "--", ...job.command]))}\``;
+    return `it ran changes of a working tree, which aren't kept: run it there, with \`towerline run ${"job" in again ? `--job ${printable(shell([again.job]))}` : printable(shell([...name, "--", ...job.command]))}\``;
   }
   return undefined;
 }

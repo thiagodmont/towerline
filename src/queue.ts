@@ -248,15 +248,21 @@ export class Queue {
     this.pruneFiles([job.id]);
     if (this.#logs === undefined || !keep) return null;
     const path = logOf(this.#logs, job.id);
+    this.pruneLogs(path);
+    return path;
+  }
+
+  /** Removes the logs that are too old or too many, never one that a running job writes, nor `also`. */
+  pruneLogs(...also: string[]): void {
+    if (this.#logs === undefined) return;
     try {
       const inUse = this.#store.list("running").flatMap((j) => (j.log === null ? [] : [j.log]));
-      pruneLogs(this.#logs, new Set([...inUse, path]), () => this.#store.failures());
+      pruneLogs(this.#logs, new Set([...inUse, ...also]), () => this.#store.failures());
     } catch (error) {
       console.error(
         `towerline agent: old logs weren't pruned: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    return path;
   }
 
   /**

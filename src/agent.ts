@@ -619,13 +619,15 @@ export function startAgent({
     });
     /**
      * Has the commit of a run that a standby gave back be here, once that run is one that this machine's own watcher would have
-     * begun: of its branch's head as it is now, with the set that this commit's settings name for the branch, and once. Which
-     * run it is comes from a copy kept elsewhere: any other commit of the branch may be one that nobody approved (the middle of a
+     * begun: of a branch that its folder's settings watch, of its head as it is now, with the set that this commit's own
+     * settings name for it, and once. Which run it is comes from a copy kept elsewhere: any other commit of the branch may be one that nobody approved (the middle of a
      * merged pull request), or a deploy that a newer one took the place of.
      */
     const bringBack = async ({ id, repo = "", commit, branch = "" }: OpenRun, set?: string) => {
-      const root = await watcher?.rootOf(repo);
-      if (root === undefined) throw new Error("its repository isn't watched here, or its folder can't be read now");
+      const its = await watcher?.of(repo);
+      if (its === undefined) throw new Error("its repository isn't watched here, or its folder can't be read now");
+      const { root } = its;
+      if (!watchedBy(its.watch, branch)?.set) throw new NoMore("its branch isn't watched here");
       const git = gitWith(env);
       const head = await headOf(root, branch, git);
       if (head === undefined) throw new NoMore("its branch is gone");
@@ -981,6 +983,7 @@ export function startAgent({
       const jobsOf = `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`;
       say(`the standby gave back ${jobsOf} of ${runs.length} ${runs.length === 1 ? "push" : "pushes"}`);
       queue.tookIn(jobs);
+      queue.pruneLogs();
       reporter.sweep();
       unfinished.add(runs);
       clearTimeout(finishing);

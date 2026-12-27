@@ -127,9 +127,9 @@ export class Watcher {
     this.#onKept = options.onKept ?? (() => {});
   }
 
-  /** The folder that a repository's branches are watched from, by its address, when it can be read now. */
-  async rootOf(repo: string): Promise<string | undefined> {
-    return (await this.list()).now.find((its) => its.repo === repo)?.root;
+  /** A repository whose branches are watched, by its address, when its folder can be read now. */
+  async of(repo: string): Promise<Watched | undefined> {
+    return (await this.list()).now.find((its) => its.repo === repo);
   }
 
   /** The watched repositories, read once for all who ask meanwhile: a folder that is being read opens for no other. */
@@ -158,13 +158,17 @@ export class Watcher {
 
   /**
    * Takes on the heads that another Towerline dealt with (`Copy.heads`), once no look goes on, which would keep its own
-   * over them: they run nothing here. By the repositories' addresses: a folder may be one that doesn't open now.
+   * over them: they run nothing here. By the repositories' addresses: a folder may be one that doesn't open now. Until it
+   * does, those said last are all there are of it: they are every branch's, however often they are said.
    */
   adopt(heads: Readonly<Record<string, Readonly<Record<string, string>>>>): Promise<void> {
     return this.#alone(async () => {
       const seen = readSeen(this.#file);
-      for (const [repo, its] of Object.entries(heads))
-        for (const [branch, head] of Object.entries(its)) seen[`${dealtWith(repo)}\n${branch}`] = head;
+      for (const [repo, its] of Object.entries(heads)) {
+        const at = `${dealtWith(repo)}\n`;
+        for (const key of Object.keys(seen)) if (key.startsWith(at)) delete seen[key];
+        for (const [branch, head] of Object.entries(its)) seen[`${at}${branch}`] = head;
+      }
       writeSeen(this.#file, seen);
     });
   }
@@ -444,7 +448,7 @@ export function headsKept(
   return Object.fromEntries([...under(root), ...(repo === undefined ? [] : under(dealtWith(repo)))]);
 }
 
-/** Has what another dealt with be these folders' own. Whether there was any. */
+/** Has what another dealt with be these folders' own, for the branches that each watches. Whether there was any. */
 function own(seen: Record<string, string>, all: readonly Watched[]): boolean {
   let some = false;
   for (const { repo } of all) {
@@ -452,8 +456,11 @@ function own(seen: Record<string, string>, all: readonly Watched[]): boolean {
     const at = `${dealtWith(repo)}\n`;
     for (const key of Object.keys(seen)) {
       if (!key.startsWith(at)) continue;
-      for (const { root } of all.filter((its) => its.repo === repo))
-        seen[`${root}\n${key.slice(at.length)}`] = seen[key] as string;
+      const branch = key.slice(at.length);
+      // With a pattern, those that aren't on the remote are forgotten by the next look (`#begin`).
+      for (const { root, watch } of all.filter((its) => its.repo === repo))
+        if (Object.hasOwn(watch, branch) || Object.keys(watch).some(isPattern))
+          seen[`${root}\n${branch}`] = seen[key] as string;
       delete seen[key];
       some = true;
     }

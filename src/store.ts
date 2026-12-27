@@ -919,13 +919,27 @@ export class Store {
     })();
   }
 
-  /** Has nothing in it be of a time to come: where it was made, a clock was ahead, or says what it likes. */
+  /** Has nothing in it be of a time to come, nor of one that no clock says: where it was made, one may say what it likes. */
   notAfter(now: number): void {
     const until = (table: string, ...times: string[]) =>
-      this.#db.query(`update ${table} set ${times.map((at) => `${at} = min(${at}, $now)`).join(", ")}`).run({ now });
+      this.#db
+        .query(`update ${table} set ${times.map((at) => `${at} = max(0, min(${at}, $now))`).join(", ")}`)
+        .run({ now });
     this.#db.transaction(() => {
       until("jobs", "created_at", "started_at", "ended_at");
       until("runs", "began_at", "ended_at");
+    })();
+  }
+
+  /** Cuts why its jobs ended as they did, which may be all that a provider's program said, to so many characters. */
+  cutWhys(most: number): void {
+    this.#db.transaction(() => {
+      this.#db.query("update jobs set why = substr(why, 1, $most) where length(why) > $most").run({ most });
+      this.#db
+        .query(
+          `update jobs set ends = json_set(ends, '$.why', substr(ends ->> 'why', 1, $most)) where length(ends ->> 'why') > $most`,
+        )
+        .run({ most });
     })();
   }
 
@@ -937,6 +951,31 @@ export class Store {
                 coalesce((select max(n) from (select count(*) as n from jobs group by repo, commit_sha)), 0) as ofCommit`,
       )
       .get() as { jobs: number; ofCommit: number; runs: number };
+  }
+
+  /**
+   * What there would be here with another state taken in (`takeIn`): the most jobs of a commit that it has jobs of, the jobs
+   * that a standby gave back, and the bytes of both.
+   */
+  countsWith(file: string): { ofCommit: number; back: number; bytes: number } {
+    this.#db.query("attach database $file as other").run({ file });
+    try {
+      const both = (what: string, of = "") =>
+        `(select id, ${what} from main.jobs ${of} union select id, ${what} from other.jobs)`;
+      const of = "where commit_sha in (select commit_sha from other.jobs)";
+      const pages = (db: string) =>
+        `(select page_count * page_size from pragma_page_count('${db}'), pragma_page_size('${db}'))`;
+      return this.#db
+        .query(
+          `select coalesce((select max(n) from (select count(*) as n from ${both("repo, commit_sha", of)}
+                                                group by repo, commit_sha)), 0) as ofCommit,
+                  (select count(*) from ${both("1", "where json_extract(again, '$.back')")}) as back,
+                  ${pages("main")} + ${pages("other")} as bytes`,
+        )
+        .get() as { ofCommit: number; back: number; bytes: number };
+    } finally {
+      this.#db.run("detach database other");
+    }
   }
 
   /**

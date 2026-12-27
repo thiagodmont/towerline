@@ -49,6 +49,8 @@ export interface TakeBackOptions {
   /** Hears what couldn't be kept, though the rest was taken in. */
   say: (line: string) => void;
   now?: number;
+  /** The most that is here of what standbys did, for tests. */
+  most?: Partial<typeof MOST_HERE>;
 }
 
 /** A commit's full id. */
@@ -77,6 +79,14 @@ const isShallow = (value: unknown, left = DEEPEST): boolean =>
 
 /** The most jobs and runs that a copy has, and the most jobs of one commit: all of them are looked at in one go. */
 const MOST = { jobs: 20_000, runs: 5_000, ofCommit: 1_000 };
+/**
+ * The most that is here of what standbys did, with what came before: jobs, and bytes of this machine's whole state. Of one
+ * copy, the most bytes of logs that are kept; and the most computers asked for that are written down.
+ */
+const MOST_HERE = { jobs: 50_000, bytes: 512 * 1024 ** 2, logs: 256 * 1024 ** 2, asked: 1_000 };
+/** The most that a job says: in a line of its own, and in all that is listed of it (not its steps, nor what it gave). */
+const LINE_MOST = 4 * 1024;
+const WORDS_MOST = 256 * 1024;
 
 /** The repositories that this machine's standby was told of so far, by their address, each with its project's name. */
 export function readTold(file: string): Map<string, string> {
@@ -125,6 +135,10 @@ function wrongJob(job: Job, ends: unknown): string | undefined {
   if (!areNumbers(createdAt, startedAt, endedAt, exitCode, cpuP95, cpuAvg, peakRss, waitLoad))
     return "whose times and numbers aren't numbers";
   if (!areTexts(target, replacedBy, why) || !isPull(job.pr?.url)) return "which says what no job does";
+  if (job.dirty) return "that ran changes of a working tree";
+  const lines = [job.name, job.branch, target, replacedBy];
+  if (lines.some((line) => (line?.length ?? 0) > LINE_MOST)) return "with a line too long";
+  if (JSON.stringify({ ...job, steps: undefined }).length > WORDS_MOST) return "that says too much";
   if ((FINAL.has(job.state) && endedAt === null) || (job.state === "running" && startedAt === null))
     return `that is ${job.state}, and doesn't say since when`;
   if (job.remote !== undefined) {
@@ -208,8 +222,9 @@ export function takeBack(
   store: Store,
   p: Paths,
   { copy, logs }: GivenBack,
-  { repositories, follows, say, now = Date.now() }: TakeBackOptions,
+  { repositories, follows, say, now = Date.now(), most = {} }: TakeBackOptions,
 ): { jobs: string[]; runs: string[] } {
+  const here = { ...MOST_HERE, ...most };
   const [theirs, ours] = [aFile(p), aFile(p)];
   const log = logIn(p);
   try {
@@ -224,6 +239,7 @@ export function takeBack(
     try {
       const others = reads(() => {
         given.takeIn(theirs);
+        given.cutWhys(LINE_MOST);
         check(given);
         const left = given.keepOnly(repositories);
         given.notAfter(now);
@@ -245,12 +261,21 @@ export function takeBack(
           return false;
         }
       };
+      const wouldBe = store.countsWith(ours);
+      if (wouldBe.ofCommit > MOST.ofCommit || wouldBe.back > here.jobs || wouldBe.bytes > here.bytes)
+        throw new Refused(
+          `with what is here, it is more than standbys do: ${wouldBe.back} jobs, ${wouldBe.ofCommit} of one commit, ${Math.ceil(wouldBe.bytes / 1024 ** 2)} MB`,
+        );
       if (keeps(() => ownKept(p.logs))) {
+        let left = here.logs;
         for (const [id, text] of Object.entries(logs))
           keeps(() => {
             const path = log(id);
             // By the jobs there are, and never over one that is here.
-            if (given.get(id) !== undefined && !existsSync(path)) writeSecret(path, unpacked(text, LOG_MOST));
+            if (given.get(id) === undefined || existsSync(path)) return;
+            const its = unpacked(text, Math.min(LOG_MOST, left));
+            left -= its.length;
+            writeSecret(path, its);
           });
       }
       if (lost.length > 0) say(`couldn't keep all logs of what the standby did: ${printable(lost[0] as string)}`);
@@ -260,7 +285,11 @@ export function takeBack(
     const taken = store.takeIn(ours);
     try {
       // Once the jobs they are for are here: one that is for none is deleted.
-      new Made(p.celesto).put(copy.asked.filter(isAsked));
+      const made = new Made(p.celesto);
+      const asked = copy.asked.filter(isAsked);
+      const room = Math.max(0, here.asked - made.all().length);
+      made.put(asked.slice(0, room));
+      if (asked.length > room) say(`left out ${asked.length - room} computers that the standby asked of Celesto`);
     } catch (error) {
       say(
         `couldn't write down the computers that the standby asked of Celesto: ${printable((error as Error).message)}`,
