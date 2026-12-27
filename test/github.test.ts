@@ -4,17 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event } from "../src/api.ts";
 import { cloudTargets } from "../src/cli.ts";
-import {
-  type Answer,
-  GITHUB_SYSTEMS,
-  type GitHubApi,
-  GitHubTarget,
-  ghApi,
-  githubApi,
-  httpApi,
-  parseAnswer,
-  readable,
-} from "../src/github.ts";
+import { GITHUB_SYSTEMS, GitHubTarget, readable } from "../src/github.ts";
+import type { Answer, GitHubApi } from "../src/githubapi.ts";
 import { type Job, type JobRequest, StartRefused, type Status, type Target } from "../src/model.ts";
 import { Queue } from "../src/queue.ts";
 import { Store } from "../src/store.ts";
@@ -91,95 +82,6 @@ const job = (more: Partial<Job> = {}): Job => ({
   exitCode: null,
   log: null,
   ...more,
-});
-
-describe("GitHub's API", () => {
-  it("is asked through `gh api`, its answer read whole, whatever its status", async () => {
-    const calls: string[][] = [];
-    const api = ghApi(async (command) => {
-      calls.push([...command]);
-      if (command[1] === "auth") return { code: 0, out: "" };
-      if (command[2] === "--help") return { code: 0, out: "Flags:\n  --allow-escape-sequences   Allow printing" };
-      return { code: 1, out: 'HTTP/2.0 422 Unprocessable Entity\r\nX-A: b\r\n\r\n{"message":"no"}' };
-    });
-    expect(
-      await api.request("POST", "repos/a/b/x", { ref: "main", flag: true, inputs: { a: "1", spec: "@x" } }),
-    ).toEqual({ status: 422, body: '{"message":"no"}' });
-    // Strings as they are (`-f`, never `@file`), booleans as booleans, inputs one level down; a log's colors allowed.
-    expect(calls[0]).toEqual(["gh", "api", "--help"]);
-    expect(calls[1]).toEqual([
-      "gh",
-      "api",
-      "--include",
-      "--allow-escape-sequences",
-      "--method",
-      "POST",
-      "repos/a/b/x",
-      "-f",
-      "ref=main",
-      "-F",
-      "flag=true",
-      "-f",
-      "inputs[a]=1",
-      "-f",
-      "inputs[spec]=@x",
-    ]);
-    expect(await api.ready()).toBeUndefined();
-    // Asked once; a `gh` that doesn't know the flag isn't given it.
-    await api.request("GET", "x");
-    expect(calls.filter((c) => c[2] === "--help")).toHaveLength(1);
-    const older: string[][] = [];
-    await ghApi(async (command) => {
-      older.push([...command]);
-      return { code: 0, out: command[2] === "--help" ? "Flags:\n  --cache duration" : "HTTP/2.0 200 OK\r\n\r\n{}" };
-    }).request("GET", "x");
-    expect(older[1]).toEqual(["gh", "api", "--include", "--method", "GET", "x"]);
-    // A `gh` that didn't answer (its time ran out) is asked again.
-    const probes: number[] = [];
-    const slow = ghApi(async (command) => {
-      if (command[2] === "--help") {
-        probes.push(probes.length);
-        return probes.length === 1 ? { code: 1, out: "" } : { code: 0, out: "--allow-escape-sequences" };
-      }
-      return { code: 0, out: "HTTP/2.0 200 OK\r\n\r\n{}" };
-    });
-    await slow.request("GET", "x");
-    await slow.request("GET", "x");
-    await slow.request("GET", "x");
-    expect(probes).toHaveLength(2);
-  });
-
-  it("says when `gh` isn't there, isn't logged in, or said nothing", async () => {
-    const missing = ghApi(async () => ({ code: 127, out: "" }));
-    await expect(missing.request("GET", "x")).rejects.toThrow("`gh` isn't installed");
-    expect(await missing.ready()).toBe("`gh` isn't installed (or give the agent a token: `GH_TOKEN`)");
-    const out = ghApi(async () => ({ code: 1, out: "" }));
-    await expect(out.request("GET", "x")).rejects.toThrow("`gh api` said nothing (exit 1)");
-    expect(await out.ready()).toBe("`gh` isn't logged in (`gh auth login`, or `GH_TOKEN` in the agent's environment)");
-    expect(parseAnswer("HTTP/1.1 204 No Content")).toEqual({ status: 204, body: "" });
-    expect(parseAnswer("not http")).toBeUndefined();
-  });
-
-  it("is asked over HTTPS with a token when the environment has one", async () => {
-    const seen: { url: string; init: RequestInit }[] = [];
-    const fetcher = (async (url: string, init: RequestInit) => {
-      seen.push({ url, init });
-      return new Response(url.endsWith("rate_limit") ? "{}" : '{"ok":1}', {
-        status: url.endsWith("rate_limit") && seen.length > 2 ? 401 : 200,
-      });
-    }) as unknown as typeof fetch;
-    const api = httpApi("t0ken", fetcher);
-    expect(await api.request("POST", "repos/a/b/x", { ref: "main" })).toEqual({ status: 200, body: '{"ok":1}' });
-    expect(seen[0]?.url).toBe("https://api.github.com/repos/a/b/x");
-    expect(seen[0]?.init.body).toBe('{"ref":"main"}');
-    expect((seen[0]?.init.headers as Record<string, string>).Authorization).toBe("Bearer t0ken");
-    expect((seen[0]?.init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
-    expect(await api.ready()).toBeUndefined();
-    expect(await api.ready()).toBe("GitHub refused the token in `GH_TOKEN` (401)");
-    // With a token in the environment, over HTTPS; without, through `gh` (neither asked here).
-    expect(Object.keys(githubApi({ GH_TOKEN: "x" }))).toEqual(["request", "ready"]);
-    expect(Object.keys(githubApi({ PATH: "" }))).toEqual(["request", "ready"]);
-  });
 });
 
 describe("the GitHub target", () => {

@@ -20,6 +20,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - **A script with a `${{ … }}` in it runs as GitHub runs it.** From its second `'` on, each quote was doubled, and in a `run: |`
   of several lines each kept its indentation from the file: `echo '${{ github.sha }}' 'done'` said something else, and a
   heredoc never ended.
+- **A machine with a GitHub token needs no `gh`**: commit statuses are posted, and pull requests found, with the token in the
+  agent's `GH_TOKEN` or `GITHUB_TOKEN`, as jobs on GitHub's machines were started already.
 - **Two agents that start at the same moment** no longer both leave: one of them serves. The runs that had asked for one failed,
   saying that the agent didn't start in time.
 - **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux (with glibc, so not Alpine), on

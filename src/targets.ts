@@ -1,6 +1,7 @@
 import { BOAT_SYSTEMS, boatTarget, signInHome } from "./boat.ts";
 import { CELESTO_SYSTEMS, celestoTarget } from "./celesto.ts";
-import { GITHUB_SYSTEMS, GitHubTarget, githubApi } from "./github.ts";
+import { GITHUB_SYSTEMS, GitHubTarget } from "./github.ts";
+import { githubApi } from "./githubapi.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
 import { providerKey } from "./keys.ts";
 import type { Target } from "./model.ts";

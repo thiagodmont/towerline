@@ -75,10 +75,10 @@ The details of `towerline run`:
   URL may carry. `--commit`, `--branch`, `--repo`
   and `--pr` (a number, or the pull request's page) say them instead: a pre-push hook knows the commit and branch
   being pushed from its input, which may not be what is checked out. When the run says no pull request, the agent
-  looks for the open one of its branch after queueing it, through the code host (GitHub through `gh`, with the user's
-  own login: Towerline holds no token; into the repository, or for a fork into the one it was forked from), once a
+  looks for the open one of its branch after queueing it, through the code host (GitHub with the token of the agent's
+  environment, or through `gh` with the user's own login: Towerline keeps no token; into the repository, or for a fork into the one it was forked from), once a
   minute at most for a branch, and never holding the job up. No code
-  host it knows, no `gh`, or no pull request, and the job has none.
+  host it knows, no way to ask it, or no pull request, and the job has none.
 - **Nesting.** The command gets `TOWERLINE_JOB` (its job's id) in its environment. A `towerline run` inside it runs its
   command at once, in the slot already held, instead of waiting for one behind itself: when the agent says that job
   runs still. A leftover `TOWERLINE_JOB` (its job has ended) waits its turn like any other run. When the agent can't
