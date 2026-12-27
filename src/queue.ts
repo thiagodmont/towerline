@@ -456,6 +456,22 @@ export class Queue {
       .filter((job) => !targets.some((t) => job.targets.includes(t.name) && takes(t, job) && t.fits(job)));
   }
 
+  /**
+   * Those waiting that name labels, and that one machine of the user's alone could run: this one, or the other called
+   * `name`. Without one of those labels there, they could run nowhere.
+   */
+  onlyOn(name?: string): Job[] {
+    const on = this.#on();
+    const able = ableAmong(on);
+    return this.#store.list("queued").filter((job) => {
+      const [first, ...others] = (job.labels ?? []).length === 0 ? [] : able(job);
+      if (first === undefined || others.length > 0) return false;
+      if (first === this.local.name) return name === undefined;
+      const its = on.find((t) => t.name === first)?.able?.(job) ?? [];
+      return its.length === 1 && its[0] === name;
+    });
+  }
+
   /** Gives this machine another number of slots, now: the jobs that wait for one start if there is room. */
   resize(slots: number): void {
     this.local.resize(slots);

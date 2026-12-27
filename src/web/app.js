@@ -554,7 +554,10 @@ async function limitAdding(form) {
   }
 }
 
-/** Sends what a form of the Machines page asks: the number typed, or refused; a limit; a new name; a machine removed. */
+/** The labels typed in this form, with a space between them, or a comma as the list shows them. */
+const typedLabels = (form) => form.elements.labels.value.split(/[\s,]+/).filter((label) => label !== "");
+
+/** Sends what a form of the Machines page asks: a number typed, or refused; a limit; labels; a name; a machine removed. */
 async function changeMachines(form, submitter) {
   if (form.dataset.saving === "1") return;
   form.dataset.saving = "1";
@@ -586,7 +589,9 @@ async function changeMachines(form, submitter) {
         ? await change("rename", { from: form.dataset.from, to: form.elements.name.value }, said)
         : what === "limit"
           ? await change("limit", { name: form.dataset.from, only: chosenIn(form) }, said)
-          : await change("remove", { name: form.dataset.name }, said);
+          : what === "label"
+            ? await change("label", { name: form.dataset.from, labels: typedLabels(form) }, said)
+            : await change("remove", { name: form.dataset.name }, said);
     if (done === undefined) return;
     toSay = (done.waiting ?? [])
       .map((job) => `${job.project} › ${job.name} waits, and can run nowhere now: \`towerline cancel ${job.id}\`. `)

@@ -115,7 +115,7 @@ Nothing changes in your projects when you add a machine. A job goes there when i
 Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here, or fails when this machine doesn't have its labels. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
 
 - **To keep a job on this machine**: `targets: [here]`.
-- **When it needs what only some of them have**, such as Chrome or a sign-in: give the job [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have), and say which machines have them with `towerline machines label` (since 0.32.0).
+- **When it needs what only some of them have**, such as Chrome or a sign-in: give the job [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have), and say which machines have them with `towerline machines label`, or on the dashboard's Machines page (since 0.32.0).
 - **When the processor matters**: a job may ask for one, `runs-on: [linux, x64]`. Without it, a job for Linux may go to an ARM machine. On GitHub, `ubuntu-latest` is x64.
 - **A job isn't moved once it starts.** A slow machine with a free slot gets a job that this one would have run sooner after a short wait. Leave heavy jobs `[here]`, or give the slow machine no more than one slot.
 

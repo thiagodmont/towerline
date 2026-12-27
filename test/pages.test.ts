@@ -351,6 +351,7 @@ describe("a run's page", () => {
       ...passed,
       dirty: true,
       weight: 2,
+      labels: ["chrome", "db"],
       pr: { number: 12, url: "https://github.com/a/b/pull/12" },
     }).job;
     const meanwhile = [{ id: "jo", project: "api", name: "unit", state: "passed" as const }];
@@ -363,6 +364,7 @@ describe("a run's page", () => {
     expect(page).toContain('<a href="#/?project=web&amp;name=e2e">All runs of this job</a>');
     expect(page).toContain("<dt>Weight</dt><dd>2</dd>");
     expect(page).toContain("<dt>Locks</dt><dd><code>port:8787</code></dd>");
+    expect(page).toContain("<dt>Labels</dt><dd><code>chrome, db</code></dd>");
     expect(page).toContain("usually 2 min 10 s");
     expect(page).toContain("<dt>CPU</dt><dd>p95 62%, average 41% of the machine</dd>");
     expect(page).toContain("<dt>Memory</dt><dd>peak 1.2 GB</dd>");
@@ -385,6 +387,7 @@ describe("a run's page", () => {
     const page = runPage(statusView(bare).job, [], historyAt, clock).text;
     expect(page).not.toContain("<dt>Commit</dt>");
     expect(page).not.toContain("<dt>CPU</dt>");
+    expect(page).not.toContain("<dt>Labels</dt>");
     expect(page).not.toContain("javascript:");
     expect(page).toContain(">Runs of #3</a>");
     expect(page).not.toContain("Open #3");
@@ -486,6 +489,9 @@ describe("a run's page", () => {
     expect(waiting).toContain('<b>Still waiting</b><span class="quiet">waits for a slot on Local</span>');
     expect(waiting).not.toContain("ran ");
     expect(trip({ ...waits, targets: [] }, 2000, clock).text).toContain("waits for a target");
+    const away = (...names: string[]) => trip({ ...waits, away: names }, 2000, clock).text;
+    expect(away("mini<")).toContain('<span class="quiet">waits for mini&lt;, which is away</span>');
+    expect(away("mini", "nas")).toContain("waits for mini or nas, which are away</span>");
     const canceled = trip({ ...waits, state: "canceled", endedAt: 3000 }, 9000, clock).text;
     expect(canceled).toContain("waited 3 s</b>");
     expect(canceled).toContain('<li class="end"><b>Canceled</b>');

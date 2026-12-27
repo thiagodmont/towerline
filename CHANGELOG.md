@@ -15,13 +15,13 @@ Each release's notes are its section here; the release workflow publishes them.
   with what the jobs before it gave; whatever ended isn't run again. Before, those jobs never ran.
   [What it finishes, and what it doesn't](https://towerline.dev/docs/guides/push-first#when-the-computer-restarts).
 - **A job says what it needs of your machines** (Chrome, a sign-in, a database), and you say which of them have it:
-  `labels: [chrome]` in `towerline.yml`, and `towerline machines label mac-mini chrome` on your router. The job runs on the first
-  that has all of its labels, or on a cloud among its targets, which needs none. With no cloud, it waits for a machine that is
-  asleep, and when none has them it fails at once, alone, saying which is missing. A one-command job with labels of its own
-  leaves this machine with no `runs-on`.
+  `labels: [chrome]` in `towerline.yml`, and `towerline machines label mac-mini chrome` on your router, or the dashboard's
+  Machines page. The job runs on the first that has all of its labels, or on a cloud among its targets, which needs none. With no
+  cloud, it waits for a machine that is asleep, and when none has them it fails at once, alone, saying which is missing. A
+  one-command job with labels of its own leaves this machine with no `runs-on`.
   [How to use them](https://towerline.dev/docs/reference/towerline-yml#what-a-machine-must-have). An older Towerline refuses a
   `towerline.yml` that has them: upgrade all that read it first.
-- `towerline ls` and `status` say when a job waits for a machine that is away (`away` in `--json`).
+- `towerline ls`, `status` (`away` in `--json`) and the dashboard say when a job waits for a machine that is away.
 - **A script with a `${{ … }}` in it runs as GitHub runs it.** From its second `'` on, each quote was doubled, and in a `run: |`
   of several lines each kept its indentation from the file: `echo '${{ github.sha }}' 'done'` said something else, and a
   heredoc never ended.

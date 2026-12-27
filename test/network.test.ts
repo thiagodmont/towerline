@@ -478,7 +478,7 @@ describe("the list of machines", () => {
       '<b>mac</b> <span class="sub">this machine</span></td><td><span aria-hidden="true" class="mark on"></span>Router</td><td>macOS arm64',
     );
     expect(text).toContain(
-      '<b>Needs upgrade</b></td><td>Linux arm64</td><td>0 of 1</td><td class="may"><a class="act" href="#/machines?limit=phone" aria-label="What phone may run: web">web</a></td><td>Gets no job: upgrade it to 0.18.0',
+      '<b>Needs upgrade</b></td><td>Linux arm64</td><td>0 of 1</td><td class="may"><a class="act" href="#/machines?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/machines?label=phone" aria-label="Labels of phone: none">None</a></td><td>Gets no job: upgrade it to 0.18.0',
     );
     expect(text).toContain("Offline for 3 h, may push");
     expect(text).toContain("<b>web › e2e</b>");
@@ -512,7 +512,7 @@ describe("the list of machines", () => {
       used: null,
     } as never;
     expect(machinesPage({ schema: 1, machines: [unknown] }, now).text).toContain(
-      'Never connected</td><td>-</td><td>-</td><td class="may"><a class="act" href="#/machines?limit=phone" aria-label="What phone may run: web">web</a></td><td>-</td>',
+      'Never connected</td><td>-</td><td>-</td><td class="may"><a class="act" href="#/machines?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/machines?label=phone" aria-label="Labels of phone: none">None</a></td><td>-</td>',
     );
   });
 });

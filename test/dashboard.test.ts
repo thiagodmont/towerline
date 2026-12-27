@@ -19,7 +19,7 @@ import {
 import { type MachineView, viewOf } from "../src/machines.ts";
 import type { Job, JobState } from "../src/model.ts";
 import type { Joining, PushedThere } from "../src/network.ts";
-import { ticks } from "../src/pages.ts";
+import { type NeedsLabels, ticks } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import type { PushedJob } from "../src/pushed.ts";
 import { LOG_GONE, lsView } from "../src/views.ts";
@@ -240,6 +240,7 @@ describe("the dashboard's server", () => {
     const ID = "0b0c4e2a-8d3c-4c1e-9d7a-2f1e3d4c5b6a";
     let calls: unknown[][];
     let joining: Joining;
+    let needing: NeedsLabels[];
     const changes = (): MachineChanges => ({
       add: async (...args: unknown[]) => {
         calls.push(["add", ...args]);
@@ -270,6 +271,15 @@ describe("the dashboard's server", () => {
       limitAdding: (id, only) => {
         calls.push(["limitAdding", id, only]);
       },
+      label: async (name, labels) => {
+        calls.push(["label", name, labels]);
+        if (name === "nas") throw new Error(`no machine is called \`${name}\``);
+        return { name, labels, before: [], waiting: [] };
+      },
+      needing: (name) => {
+        calls.push(["needing", name]);
+        return needing;
+      },
     });
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "machines.json"), "utf8"));
     const of = (): DashboardSource => ({ ...source(), machines: () => sample, changeMachines: changes() });
@@ -283,6 +293,7 @@ describe("the dashboard's server", () => {
     const said = async (res: Response) => [res.status, await res.text()] as const;
     beforeEach(() => {
       calls = [];
+      needing = [];
       joining = { name: null, open: true, until: historyAt + 600_000, byName: "mac" };
     });
 
@@ -292,7 +303,7 @@ describe("the dashboard's server", () => {
         JSON.stringify({ code: "tl_x", until: 1, id: ID, projects: null }),
       ]);
       expect(calls).toEqual([["add"]]);
-      for (const path of ["add", "limit", "rename", "remove", `joins/${ID}`, `joins/${ID}/limit`]) {
+      for (const path of ["add", "limit", "label", "rename", "remove", `joins/${ID}`, `joins/${ID}/limit`]) {
         expect((await post(path, "{}", { key: null })).status).toBe(401);
         for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"]) {
           expect((await post(path, "{}", { headers: { origin } })).status).toBe(403);
@@ -356,6 +367,73 @@ describe("the dashboard's server", () => {
         expect((await limit(wrong, `joins/${ID}/limit`))[0]).toBe(400);
       }
       expect(calls).toHaveLength(4);
+    });
+
+    it("are given labels, all of them each time, or say why not", async () => {
+      const label = (body: unknown) => post("label", JSON.stringify(body)).then(said);
+      expect(await label({ name: "phone", labels: ["chrome", "db"] })).toEqual([
+        200,
+        '{"name":"phone","labels":["chrome","db"],"before":[],"waiting":[]}',
+      ]);
+      expect((await label({ name: "mac", labels: [] }))[0]).toBe(200);
+      expect(await label({ name: "nas", labels: [] })).toEqual([409, "no machine is called `nas`"]);
+      expect(calls).toEqual([
+        ["label", "phone", ["chrome", "db"]],
+        ["label", "mac", []],
+        ["label", "nas", []],
+      ]);
+      expect(await label({ labels: [] })).toEqual([400, "`name` is a machine's"]);
+      for (const labels of [undefined, null, "chrome", [1]]) {
+        expect(await label({ name: "phone", labels })).toEqual([400, "`labels` is a list of labels (`chrome`)"]);
+      }
+      expect((await label({ name: "phone", labels: ["Chrome"] }))[1]).toEndWith("not `Chrome`");
+      expect(calls).toHaveLength(3);
+    });
+
+    it("show the labels of each, written in its row, and which waiting jobs need them", async () => {
+      const page = async (query = "", machines = sample, changeMachines: MachineChanges | undefined = changes()) => {
+        const its = { ...source(), machines: () => machines, ...(changeMachines && { changeMachines }) };
+        return (await serve(ask(`/api/machines?${query}`), its, ACCESS, PORT)).text();
+      };
+      const list = await page();
+      expect(list).toContain('aria-label="Labels of mac: chrome, cloudflare">chrome, cloudflare</a></td>');
+      expect(list).toContain(
+        '<a class="act none" href="#/machines?label=phone" aria-label="Labels of phone: none">None',
+      );
+      expect(calls).toEqual([]);
+      // This machine too: it is asked about as no other's name.
+      needing = [
+        { project: "web", name: "site/deploy", labels: ["cloudflare"] },
+        { project: "web", name: "<ui>", labels: ["chrome", "cloudflare"] },
+        { project: "web", name: "site/deploy", labels: ["cloudflare"] },
+        { project: "api", name: "docs", labels: ["cloudflare"] },
+      ];
+      const mac = await page("label=mac");
+      expect(mac).toContain('<form data-part="list" data-machines="label" data-from="mac">');
+      expect(mac).toContain("<legend>What does mac have?</legend>");
+      expect(mac).toContain('value="chrome cloudflare" autocomplete="off"');
+      expect([...mac.matchAll(/<p class="stays">(.*?)<\/p>/g)].map(([, line]) => line)).toEqual([
+        "Without <b>cloudflare</b>, <b>web › site/deploy</b>, <b>api › docs</b>, which wait, could run nowhere.",
+        "Without <b>chrome</b> or <b>cloudflare</b>, <b>web › &lt;ui&gt;</b>, which waits, could run nowhere.",
+      ]);
+      needing = [];
+      const phone = await page("label=phone");
+      expect(phone).toContain('<tr class="ask choose" data-key="phone label"><td colspan="8">');
+      expect(phone).toContain('value="" autocomplete="off"');
+      expect(phone).not.toContain('class="stays"');
+      expect(calls).toEqual([
+        ["needing", undefined],
+        ["needing", "phone"],
+      ]);
+      expect(await page("label=nas")).not.toContain("<form");
+      // A runner's page changes nothing, and knows only its own.
+      const [first, , last] = sample.machines;
+      const router = { ...first, here: false, labels: null };
+      const runner = { schema: 1, machines: [router, { ...last, here: true, labels: ["chrome"] }] };
+      const there = await page("label=phone", runner);
+      expect(there).not.toContain("<form");
+      expect(there).toContain('<td class="labels none">-</td>');
+      expect(there).toContain('<td class="labels">chrome</td>');
     });
 
     it("offer no repository by the path from its folder that its old jobs have", async () => {
@@ -648,6 +726,12 @@ describe("the dashboard's server", () => {
     const said = { ...source(), ls: (now: number) => lsView(info, history.filter(live), { waits: {} }, now) };
     const other = await (await serve(ask("/api/runs/jmxm8fd1a2b3c4d5e"), said, ACCESS, PORT)).text();
     expect(other).not.toContain("waits for the lock");
+    // One that only a machine that is away could run.
+    const away = { jmxm8fd1a2b3c4d5e: ["macbook-pro"] };
+    const waits = { ...source(), ls: (now: number) => lsView(info, history.filter(live), { waits: {}, away }, now) };
+    expect(await (await serve(ask("/api/runs/jmxm8fd1a2b3c4d5e"), waits, ACCESS, PORT)).text()).toContain(
+      '<b>Still waiting</b><span class="quiet">waits for macbook-pro, which is away',
+    );
     const missing = await serve(ask("/api/runs/jnothere"), source(), ACCESS, PORT);
     expect(await missing.text()).toContain("No such run");
     // An escape that isn't one names no run.

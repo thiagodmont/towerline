@@ -286,6 +286,10 @@ export class MachineTarget implements Target, RunnersWork {
     return able.some((m) => m.connected) ? [] : able.map((m) => m.name);
   }
 
+  able(job: Placed): readonly string[] {
+    return this.#options.machines().flatMap((m) => (could(m, job) ? [m.name] : []));
+  }
+
   fits(job: Pick<Job, "weight" | "steps" | "repo" | "labels">): boolean {
     return this.#options.machines().some((m) => could(m, job));
   }

@@ -38,7 +38,9 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
 - **They go with the machine**: one removed and added again has none, and gets no job that needs one until it is said.
   A file whose labels can't be read is an error, as with a limit: never "none".
 - **Shown** in `towerline machines`, in a column once a machine has some, and in `--json` (`labels`; null where it isn't
-  known, as of the others on a runner).
+  known, as of the others on a runner). On the dashboard's Machines page the column is always there: on a router, a click on
+  a machine's labels is where they are first written. Its row then says, before anything is saved, which waiting jobs could
+  run nowhere without them: those that name labels and that this machine alone could run.
 
 ### A job's labels
 
@@ -67,7 +69,8 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
   Else a deploy only the maintainer's machine can make would keep a contributor's agent, watching `main`, from checking it
   at all. `towerline jobs` says it too.
 - **The one that has them is away** (asleep, offline): the job waits for it, as one for Linux does for the only Linux machine
-  (decided 2026-12-26), and a cloud among its targets takes it meanwhile. `towerline ls` says what it waits for.
+  (decided 2026-12-26), and a cloud among its targets takes it meanwhile. `towerline ls`, `status` and the dashboard say what
+  it waits for.
 - **From a run in the working tree**, whose jobs take turns there, a job that this machine doesn't have the labels for takes
   none, and goes to its other targets alone: given the label while it waits, this machine never starts it beside another.
 - **As a machine loses a label**, what runs there goes on. A waiting job that no machine can take now waits until one can
@@ -93,5 +96,5 @@ Each is a pull request, and there is no release before the third: a label that n
 1. This part of the plan.
 2. A machine's labels: the command, the list, and what a runner hears.
 3. A job's labels, with all that is said above of where it goes, and Towerline's docs.
-4. The dashboard, once its user said yes to a mockup: the labels on its Machines page, and what a job that waits for a machine
-   with them waits for, which it words by the job's first target until then.
+4. The dashboard, as in the mockup its user said yes to (2026-12-27): the labels on its Machines page, and what a job that
+   waits for a machine with them waits for.

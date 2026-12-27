@@ -357,6 +357,9 @@ describe("the router's side", () => {
     expect(of.awaits(needs("db"))).toEqual(["nas"]);
     expect(of.awaits(needs("chrome"))).toEqual([]);
     expect(of.awaits(needs("gpu"))).toEqual([]);
+    // Those that could run it, there now or not.
+    expect(["db", "chrome", "gpu"].map((label) => of.able(needs(label)).length)).toEqual([1, 2, 0]);
+    expect(of.able(needs("db"))).toEqual(["nas"]);
     // One that it wouldn't take for what it is (a tree with changes) waits for none of them.
     const q = new Queue(new Store(":memory:"), { labels: () => [], targets: [of] });
     const dirty = { ...needs("db"), targets: ["machine", "local"], state: "queued" as const };
@@ -1733,6 +1736,17 @@ sets:
       /\nwaits +for phone, which is away\n(.*\n)*labels +chrome, db\n/,
     );
     expect(JSON.parse((await towerline(["status", id, "--json"])).out).job).toMatchObject({ away: ["phone"] });
+    // The dashboard says so too, and what taking a label from that machine would do, before it is done.
+    const { url } = (await post("mac", "/v1/dashboard", {})) as { url: string };
+    const { origin, hash } = new URL(url);
+    const page = async (path: string) =>
+      (await fetch(`${origin}/api/${path}`, { headers: { authorization: `Bearer ${hash.slice(5)}` } })).text();
+    expect(await page("runs")).toContain("Waits for phone, which is away");
+    expect(await page(`runs/${id}`)).toContain("waits for phone, which is away</span>");
+    expect(await page("machines?label=phone")).toMatch(
+      /<p class="stays">Without <b>chrome<\/b> or <b>db<\/b>, <b>.* › checks\/ui<\/b>, which waits, could run nowhere\.<\/p>/,
+    );
+    expect(await page("machines?label=mac")).not.toContain("could run nowhere");
     // It has them no more: no one does, and the job still waits.
     const off = await towerline(["machines", "label", "phone", "--off"]);
     expect(off.err).toMatch(

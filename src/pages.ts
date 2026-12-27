@@ -26,7 +26,7 @@ import type { PushedJob, PushWaiting } from "./pushed.ts";
 import { eachOnce, repositoryNames, sameRepository, shownRepository } from "./repositories.ts";
 import { roleText } from "./role.ts";
 import { CLOUD_NAMES, KEY_VARS, type KnownTarget, LOCAL, MACHINE, takesNoSlot } from "./routing.ts";
-import { duration } from "./run.ts";
+import { awayText, duration } from "./run.ts";
 import {
   loadText,
   type Signal,
@@ -80,7 +80,19 @@ export function html(strings: TemplateStringsArray, ...values: Part[]): Html {
 }
 
 /** What a page's query may say, in the order a link says it. */
-const QUERY = ["project", "branch", "pr", "name", "state", "since", "join", "limit", "rename", "remove"] as const;
+const QUERY = [
+  "project",
+  "branch",
+  "pr",
+  "name",
+  "state",
+  "since",
+  "join",
+  "limit",
+  "label",
+  "rename",
+  "remove",
+] as const;
 type Query = { [K in (typeof QUERY)[number]]?: string | undefined };
 
 /** A link to a page of the dashboard: its route (after `#`), with a query of the values given. */
@@ -532,17 +544,19 @@ function slotsText(t: LsTarget, on = t.running.length): string {
 
 /** What a waiting job waits for, and about when it starts. */
 function waitText(
-  job: Pick<LsJob, "waitsFor" | "startsAt" | "weight"> & { targets: readonly string[] },
+  job: Pick<LsJob, "waitsFor" | "away" | "startsAt" | "weight"> & { targets: readonly string[] },
   now: number,
 ): string {
   const what =
     job.waitsFor !== null
       ? lockText(job.waitsFor)
-      : takesNoSlot(job, job.targets[0])
-        ? "for its turn beside the slots"
-        : job.targets[0] === "local"
-          ? "for a slot on Local"
-          : `for ${targetName(job.targets[0] ?? "a target")}`;
+      : job.away.length > 0
+        ? `for ${awayText(job.away)}`
+        : takesNoSlot(job, job.targets[0])
+          ? "for its turn beside the slots"
+          : job.targets[0] === "local"
+            ? "for a slot on Local"
+            : `for ${targetName(job.targets[0] ?? "a target")}`;
   return `waits ${what}${job.startsAt === null ? "" : `, starts in about ${span(Math.max(0, job.startsAt - now))}`}`;
 }
 
@@ -746,6 +760,7 @@ export function runPage(
     ],
     ["Repository", job.repo === null ? null : html`<code>${job.repo}</code>`],
     ["Locks", locksText(job) === "" ? null : html`<code>${locksText(job)}</code>`],
+    ["Labels", job.labels.length === 0 ? null : html`<code>${job.labels.join(", ")}</code>`],
     ["Weight", job.weight === 1 ? null : String(job.weight)],
     // Said on its trip once it started.
     ["Usual time", job.startedAt !== null || usualMs === null ? null : span(usualMs)],
@@ -801,7 +816,7 @@ export function trip(
     StatusJob,
     "createdAt" | "startedAt" | "endedAt" | "state" | "exitCode" | "replacedBy" | "target" | "machine"
   > &
-    Pick<StatusJob, "waitsFor" | "targets" | "startsAt" | "endsAt" | "usualMs" | "weight">,
+    Pick<StatusJob, "waitsFor" | "away" | "targets" | "startsAt" | "endsAt" | "usualMs" | "weight">,
   now: number,
   clock: Clock,
   usualMs: number | null = job.usualMs,
@@ -1229,22 +1244,27 @@ ${
 <p class="quiet in-terminal">In a terminal: <code>towerline config set slots 3</code></p>`;
 }
 
-/** Every machine that shares this queue: the router first, each with its role and what it does now. */
+/** A waiting job that one machine alone could run, for the labels it names. */
+export type NeedsLabels = Pick<Job, "project" | "name"> & { labels: readonly string[] };
+
 /**
- * What the Machines page shows beside the list: the machine being added (`join`, its `machines add`), one limited, renamed
- * or removed; and the repositories to choose from.
+ * What the Machines page shows beside the list: the machine being added (`join`, its `machines add`), one limited,
+ * labelled, renamed or removed; the repositories to choose from; and the waiting jobs that need the labels of the one
+ * labelled.
  */
 export interface MachinesAsked {
   join?: { id: string; joining: Joining };
   limit?: string;
   repositories?: readonly string[];
+  label?: string;
+  needing?: readonly NeedsLabels[];
   rename?: string;
   remove?: string;
 }
 
 /**
- * The machines that share this queue. On a router it adds, approves, limits, renames and removes them; its parts (`data-part`)
- * are each put in place alone, so one being typed in stays. The code that joins is never in it: only the page that
+ * The machines that share this queue. On a router it adds, approves, limits, labels, renames and removes them; its parts
+ * (`data-part`) are each put in place alone, so one being typed in stays. The code that joins is never in it: only the page that
  * asked for it has it (`app.js`).
  */
 export function machinesPage(view: MachinesView, now: number, asked: MachinesAsked = {}): Html {
@@ -1252,11 +1272,12 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
   const here = view.machines.find((m) => m.here);
   // A runner's machines are its router's to change.
   const changes = here?.role.router !== false;
-  const { join, limit, rename, remove, repositories = [] } = asked;
+  const { join, limit, label, rename, remove, repositories = [], needing = [] } = asked;
   const named = (name: string | undefined) => view.machines.find((m) => name !== undefined && m.name === name);
   const [renamed, removed] = [named(rename), named(remove)];
   const its = named(limit);
   const limited = its?.here === true || !changes ? undefined : its;
+  const labelled = changes ? named(label) : undefined;
   const edit = (m: MachineView) =>
     !changes
       ? ""
@@ -1271,6 +1292,11 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
     m.here
       ? html`<td class="may none">-</td>`
       : html`<td class="may"><a class="act" href="${route("/machines", { limit: m.name })}" aria-label="What ${m.name} may run: ${mayRunWords(m)}">${mayRunWords(m)}</a></td>`;
+  const labels = (m: MachineView) => {
+    const words = (m.labels ?? []).join(", ");
+    if (!changes) return html`<td class="labels${words === "" ? " none" : ""}">${words || "-"}</td>`;
+    return html`<td class="labels"><a class="act${words === "" ? " none" : ""}" href="${route("/machines", { label: m.name })}" aria-label="Labels of ${m.name}: ${words || "none"}">${words || "None"}</a></td>`;
+  };
   const row = (m: MachineView) => {
     const [status, does] = machineStatus(m, router, now);
     const upgrade = status.startsWith("needs upgrade");
@@ -1287,7 +1313,7 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
         : ""
     }</td><td><span aria-hidden="true" class="mark${
       m.connected ? " on" : ""
-    }"></span>${upgrade ? html`<b>${capital(status)}</b>` : capital(status)}</td><td>${system}</td><td>${slots}</td>${changes ? may(m) : ""}<td>${
+    }"></span>${upgrade ? html`<b>${capital(status)}</b>` : capital(status)}</td><td>${system}</td><td>${slots}</td>${changes ? may(m) : ""}${labels(m)}<td>${
       upgrade
         ? `Gets no job: upgrade ${does.startsWith("to ") ? `it ${does}` : does}`
         : m.running.length === 0
@@ -1295,15 +1321,17 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
           : html`<b>${does}</b>`
     }</td>${changes ? html`<td class="acts">${edit(m)}</td>` : ""}</tr>${
       m === removed && !m.here
-        ? html`<tr class="ask" data-key="${m.name} remove"><td colspan="7"><div><p><b>Remove ${m.name}?</b> It can't connect again until you add it. A job it runs now would be lost.</p><span><button class="b solid small" name="remove">Remove it</button> <a class="b small" href="${route("/machines")}">Keep it</a></span></div></td></tr>`
+        ? html`<tr class="ask" data-key="${m.name} remove"><td colspan="8"><div><p><b>Remove ${m.name}?</b> It can't connect again until you add it. A job it runs now would be lost.</p><span><button class="b solid small" name="remove">Remove it</button> <a class="b small" href="${route("/machines")}">Keep it</a></span></div></td></tr>`
         : m === limited
           ? limitRow(m, repositories)
-          : ""
+          : m === labelled
+            ? labelRow(m, needing)
+            : ""
     }`;
   };
   const table = html`<div class="scroll"><table class="rows machines"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">System</th><th scope="col">Slots</th>${
     changes ? html`<th scope="col">May run</th>` : ""
-  }<th scope="col">Now</th>${
+  }<th scope="col">Labels</th><th scope="col">Now</th>${
     changes ? html`<th scope="col"><span class="sr">Change</span></th>` : ""
   }</tr></thead><tbody>${view.machines.map(row)}</tbody></table></div>`;
   // Renaming, the list is a form whose field stays while it is typed in; removing, one that asks first.
@@ -1314,7 +1342,9 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
         ? html`<form data-part="list" data-machines="remove" data-name="${removed.name}">${table}<p class="said" role="status"></p></form>`
         : limited !== undefined
           ? html`<form data-part="list" data-machines="limit" data-from="${limited.name}">${table}</form>`
-          : html`<div data-part="list">${table}</div>`;
+          : labelled !== undefined
+            ? html`<form data-part="list" data-machines="label" data-from="${labelled.name}">${table}</form>`
+            : html`<div data-part="list">${table}</div>`;
   const top =
     join === undefined
       ? html`<button type="button" class="b solid" data-machines="add">Add a machine</button>`
@@ -1364,7 +1394,7 @@ ${
 /** Under a machine's row: what it may run, to be chosen. */
 function limitRow(m: MachineView, repositories: readonly string[]): Html {
   const runs = m.running.map((job, i) => html`${i === 0 ? "" : ", "}<b>${title(job)}</b>`);
-  return html`<tr class="ask choose" data-key="${m.name} limit"><td colspan="7"><fieldset><legend>What may ${m.name} run?</legend>${choosing(
+  return html`<tr class="ask choose" data-key="${m.name} limit"><td colspan="8"><fieldset><legend>What may ${m.name} run?</legend>${choosing(
     m.projects,
     repositories,
   )}
@@ -1381,6 +1411,27 @@ ${
 }
 <p class="said" role="status"></p>
 <p class="do"><button class="b solid small" name="save">Save</button> <a class="b small" href="${route("/machines")}">Cancel</a></p></fieldset></td></tr>`;
+}
+
+/** Under a machine's row: the labels it has, to be written. */
+function labelRow(m: MachineView, needing: readonly NeedsLabels[]): Html {
+  return html`<tr class="ask choose" data-key="${m.name} label"><td colspan="8"><fieldset><legend>What does ${m.name} have?</legend>
+<p class="do"><input name="labels" class="name wide" aria-label="Labels of ${m.name}" aria-describedby="labels-what labels-said" value="${(m.labels ?? []).join(" ")}" autocomplete="off" autocapitalize="off" spellcheck="false"></p>
+<p class="quiet" id="labels-what">Words of yours, with a space between them, for what some of your jobs need: Chrome, a sign-in, a database. A job that says <code>labels: [chrome]</code> in its towerline.yml runs only on a machine that has it.</p>
+${without(needing)}
+<p class="said" id="labels-said" role="status"></p>
+<p class="do"><button class="b solid small" name="save">Save</button> <a class="b small" href="${route("/machines")}">Cancel</a></p></fieldset></td></tr>`;
+}
+
+/** The waiting jobs that could run nowhere without labels of the machine being labelled: a line for each set of them. */
+function without(needing: readonly NeedsLabels[]): Html[] {
+  const bySet = Map.groupBy(needing, ({ labels }) => labels.join(" "));
+  return [...bySet.values()].map((jobs) => {
+    const labels = (jobs[0] as NeedsLabels).labels.map((label, i) => html`${i === 0 ? "" : " or "}<b>${label}</b>`);
+    // One job of several commits waits once for each: it is named once.
+    const names = [...new Set(jobs.map(title))].map((name, i) => html`${i === 0 ? "" : ", "}<b>${name}</b>`);
+    return html`<p class="stays">Without ${labels}, ${names}, which ${names.length === 1 ? "waits" : "wait"}, could run nowhere.</p>`;
+  });
 }
 
 /** The machine being added: the code to run there, the one that asks by name, or the one that joined. */

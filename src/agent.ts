@@ -782,6 +782,9 @@ export function startAgent({
             remove: (name) => network.remove(name),
             repositories: () => eachOnce((store as Store).repositories().map(({ repo }) => repo)),
             limit: limitMachine,
+            label: labelMachine,
+            needing: (name) =>
+              queue.onlyOn(name).map((job) => ({ project: job.project, name: job.name, labels: job.labels ?? [] })),
             limitAdding: (id, only) => {
               // None ticked so far: nothing, never everything.
               network.limitAdding(id, only === null || only.length === 0 ? only : repositoriesHere(only));

@@ -133,7 +133,8 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   asks: what it calls itself, its system and address, and a field for the number it shows. The page never has that
   number before it is typed: the agent says it once it was right, with the ✓, so the yes on the new machine can be
   checked against it. Never a machine that may push: that takes a terminal. It renames and removes them in their row,
-  removing once asked again. A runner's page changes nothing.
+  removing once asked again, and has what each may run and its labels chosen under it (`docs/plan/labels.md`). A runner's page
+  changes nothing.
 - **Settings**: `towerline config` as a page: this machine's role, the slots, the cloud targets with how each is, and
   the variable each provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its
   own, and says under it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard
