@@ -16,21 +16,23 @@ import {
   type ServiceName,
 } from "./api.ts";
 import { mirrorCommits } from "./boxes.ts";
-import { writeSecret } from "./certificate.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
 import { selfCommand } from "./client.ts";
-import { type CodeHost, PullRequests } from "./codehost.ts";
+import { type CodeHost, hostOf as codeHostOf, PullRequests } from "./codehost.ts";
 import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts";
 import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
 import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
 import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
+import { isCopy, keepWhere } from "./copy.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
+import { HeardRepositories } from "./heard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
 import { labelList, labelsProblem } from "./labels.ts";
 import { saidIn } from "./link.ts";
 import { ownKept, pruneLogs } from "./logs.ts";
+import { parseLook, Standing } from "./look.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachinesView, machineName } from "./machines.ts";
 import { Made } from "./made.ts";
@@ -39,16 +41,17 @@ import { type Adding, Network } from "./network.ts";
 import { inodeOf, ownFolder, paths, socketTooLong } from "./paths.ts";
 import { identity } from "./program.ts";
 import { PushedJobs, readPushed } from "./pushed.ts";
-import { type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
+import { cloneOf, type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import type { RefusalTimes } from "./refusals.ts";
 import { Reporter } from "./report.ts";
 import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { CELESTO, LOCAL, MACHINE } from "./routing.ts";
+import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { machinesAway, readStandsFor } from "./standby.ts";
-import { type KeptIn, MoveRefused, Store } from "./store.ts";
+import { MoveRefused, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
 import { Unfinished } from "./unfinished.ts";
@@ -104,6 +107,10 @@ export interface AgentOptions {
   targets?: readonly Target[];
   /** Where those targets' names came from (`AgentInfo.targetsFrom`). */
   targetsFrom?: string;
+  /** What waits for a copy to be kept elsewhere (`Saving`), when its targets wait for it too: only a standby has one. */
+  saving?: Saving | undefined;
+  /** How long a standby's look waits for something new, in milliseconds. */
+  lookMs?: number;
   /** How often the jobs those targets run are asked after, in milliseconds. */
   followMs?: number;
   /** How often those targets are asked whether they can run jobs, in milliseconds. */
@@ -172,38 +179,6 @@ export interface Left {
   restart: boolean;
   /** Its folder isn't there any more: no one asked it to leave, and none could. */
   gone?: true;
-}
-
-/**
- * Whether the state is a copy of the one its agent kept last. A whole folder copied (another machine's, a backup put
- * back as new files) has files with other numbers. The state alone put back from a backup may have its old number, but
- * an older mark than the one beside it. The same files keep both through a crash, a restart and a move.
- */
-function isCopy(kept: KeptIn | undefined, inode: string, path: string): boolean {
-  if (kept === undefined) return false;
-  if (kept.inode !== inode) return true;
-  try {
-    return !readFileSync(path, "utf8").split("\n").includes(kept.mark);
-  } catch {
-    return true;
-  }
-}
-
-/**
- * Keeps which file the state is in, with a new mark, as the agent starts and as it stops: a backup made before has an
- * older one. The file beside it has both marks until the state has the new one, so that wherever this ends (a crash, a
- * full disk) the two agree. It never keeps the agent from starting, nor from stopping.
- */
-function keepWhere(store: Store, inode: string, path: string, say: (line: string) => void): void {
-  const mark = crypto.randomUUID();
-  try {
-    const before = store.keptIn()?.mark;
-    writeSecret(path, before === undefined ? mark : `${mark}\n${before}`);
-    store.keepIn({ inode, mark });
-    if (before !== undefined) writeSecret(path, mark);
-  } catch (error) {
-    say(`couldn't keep which file the queue's state is in: ${(error as Error).message}`);
-  }
 }
 
 /** A running agent. */
@@ -285,6 +260,8 @@ export function startAgent({
   dashboardPort = 0,
   targets,
   targetsFrom,
+  saving: given,
+  lookMs,
   followMs,
   checkTargetsMs,
   refusals,
@@ -346,6 +323,9 @@ export function startAgent({
     if (copy) computers.forgetAll();
     // The router it stands in for, on a standby: that one's machines are its own then, all of them away.
     const standsFor = readStandsFor(p.standby);
+    // It does nothing outside before that is saved elsewhere: its folder may be lost at any time.
+    const saving = standsFor === undefined ? undefined : (given ?? new Saving());
+    const saved = saving === undefined ? {} : { saved: () => saving.saved() };
     // How busy the machine is, kept for the jobs that wait: read from here, on a timer once the start can't fail.
     const load = new MachineLoad();
     const say = (line: string) => console.error(`towerline agent: ${line}`);
@@ -377,6 +357,7 @@ export function startAgent({
     const queue: Queue = new Queue(store, {
       slots: config.slots,
       away: standsFor?.router,
+      ...saved,
       load: (from, to) => load.mean(from, to),
       labels: () => network.labels,
       ...(logs === undefined ? {} : { logs }),
@@ -396,9 +377,20 @@ export function startAgent({
           console.error(`towerline agent: couldn't cancel job \`${id}\`: ${String(error)}`);
         }),
       ...(standsFor === undefined ? {} : { away: (job: Job) => queue.away([job]).get(job.id) }),
+      ...saved,
     });
+    let lookAtBranches = () => {};
+    const standing =
+      standsFor === undefined || saving === undefined
+        ? undefined
+        : new Standing({
+            ...{ standsFor, saving, store, queue, paths: p, onTakes: () => lookAtBranches() },
+            ...{ busy: () => reporter.busy, starting: () => watcher?.passing === true },
+            ...(lookMs === undefined ? {} : { waitMs: lookMs }),
+          });
     store.onChange = (job) => {
       reporter.changed(job);
+      standing?.changed(job);
       // Its router hears what it runs, and how many slots are free, as that changes: once this change is over.
       queueMicrotask(() => network.changed());
     };
@@ -573,8 +565,13 @@ export function startAgent({
       store,
       coming,
       folder: p.going,
-      start: (id) =>
-        startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir }),
+      start: async (id) => {
+        const [its] = (store as Store).openRuns(id);
+        // One of a push that no working tree here has: its clone is made again when it is gone.
+        if (its?.repo !== undefined && its.how.root === cloneOf(p.pushed, its.repo))
+          await pushes.bring(its.repo, its.commit);
+        return startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir });
+      },
       say,
     });
     let finishing: ReturnType<typeof setTimeout> | undefined;
@@ -821,6 +818,7 @@ export function startAgent({
           logs,
           pushed: (push, router) => opened.pushed(push, router),
           commit: commitHere,
+          standing,
         }),
       error: (error) => json(500, { error: error.message }),
     });
@@ -900,6 +898,13 @@ export function startAgent({
     let branchLooks: ReturnType<typeof setInterval> | undefined;
     if (branches !== undefined) {
       const { everyMs = WATCH_MS, ...rest } = branches;
+      const heard =
+        standsFor === undefined
+          ? undefined
+          : new HeardRepositories({
+              ...{ repositories: standsFor.repositories, folder: p.pushed, git: rest.git ?? gitWith(env), say },
+              hostOf: hostOf ?? codeHostOf,
+            });
       const its = new Watcher({
         dir,
         ...rest,
@@ -909,12 +914,22 @@ export function startAgent({
         ranCommit: (commit, repo) =>
           !closed && (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined),
         say: (line) => console.error(`towerline agent: ${line}`),
+        ...(heard === undefined
+          ? {}
+          : {
+              watched: () => heard.watched(),
+              elsewhere: (head: string, repo: string) => heard.elsewhere(head, repo),
+              takes: () => standing?.takes !== false,
+              onKept: () => saving?.changed(),
+            }),
       });
       watcher = its;
       const look = () => {
-        if (stopping || leaving !== undefined) return;
-        void its.pass();
+        if (stopping || leaving !== undefined || standing?.takes === false) return;
+        // Told to take no more meanwhile, that it stopped is news.
+        void its.pass().then(() => standing?.takes === false && saving?.changed());
       };
+      lookAtBranches = look;
       look();
       branchLooks = setInterval(look, everyMs);
       branchLooks.unref?.();
@@ -926,6 +941,12 @@ export function startAgent({
       left,
       async stop() {
         stopping = true;
+        // Nothing more is saved from here: what waited for that isn't done, and is the next one's to do.
+        if (saving !== undefined) {
+          queue.hold();
+          saving.close();
+          await Bun.sleep(0);
+        }
         clearInterval(check);
         clearInterval(folderLooks);
         clearTimeout(unheld);
@@ -1057,6 +1078,8 @@ interface Context {
   run: (id: string) => RunBefore | undefined;
   /** Keeps that a router took a push of this machine's. */
   pushed: (push: Push, router: string) => void;
+  /** On a standby, what its looks are asked of (`POST /v1/standby/look`). */
+  standing: Standing | undefined;
   /** What there is of a commit here (`GET /v1/commits/{sha}`), with what its jobs gave when `results`. */
   commit: (commit: string, results: boolean) => CommitHere;
   /** How to end each open stream, for `stop`. */
@@ -1179,6 +1202,11 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }
+  }
+  if (path === "/v1/standby/look" && ctx.standing !== undefined) {
+    if (method !== "POST") return notAllowed("POST");
+    const look = parseLook(await body(req));
+    return typeof look === "string" ? json(400, { error: look }) : json(200, await ctx.standing.look(look));
   }
   if (path === "/v1/push") {
     if (method !== "POST") return notAllowed("POST");

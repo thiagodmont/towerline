@@ -20,7 +20,7 @@ import type { MachinesView } from "../src/machines.ts";
 import type { Job } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import type { PushedJob } from "../src/pushed.ts";
-import { isRemote, type Push, Pushes, type PushesOptions, parsePush } from "../src/pushes.ts";
+import { cloneOf, isRemote, type Push, Pushes, type PushesOptions, parsePush } from "../src/pushes.ts";
 import { realSystem } from "../src/system.ts";
 import type { LsPushed, LsView } from "../src/views.ts";
 import { wait as waitFor } from "../src/wait.ts";
@@ -222,6 +222,22 @@ describe("a push the router took", () => {
     await until("it to be refused", () => !refused.busy);
     expect(said.pop()).toEndWith("not run: towerline run: no set `all`");
     expect(started).toEqual([]);
+  });
+
+  it("has its commit again for a run from there, whose clone is gone", async () => {
+    const own = gitWith(process.env);
+    const NO_NETWORK = { code: 128, out: "", err: "fatal: no network" };
+    const made = project();
+    arrive(made);
+    const router = pushes();
+    await router.bring(made.remote, made.commit);
+    const clone = cloneOf(join(root, "pushed"), made.remote);
+    expect(git(clone, "cat-file", "-t", made.commit)).toBe("commit");
+    // There already: a remote that doesn't answer keeps no run from being gone on with.
+    const away = pushes({ git: async (args, cwd) => (args[0] === "fetch" ? NO_NETWORK : own(args, cwd)) });
+    await away.bring(made.remote, made.commit);
+    await expect(away.bring(made.remote, "a".repeat(40))).rejects.toThrow("no network");
+    await expect(router.bring(made.remote, "a".repeat(40))).rejects.toThrow("aaaaaaaaaaaa isn't on");
   });
 });
 

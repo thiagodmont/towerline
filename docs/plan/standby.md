@@ -43,8 +43,11 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
 - **Silent for 2 minutes, it is away.** The container starts, and deals with the heads that are newer than those.
 - **Back, it waits a minute** before it takes watched branches again: a sleeping laptop wakes for a moment now and then. From
   the first word of it, the standby starts no new push. Silent again within the minute, the standby goes on.
-- **Then the pushes go back**, each once nothing of it runs on a cloud any more. The router keeps its jobs, their logs and
-  what they gave, and runs what is left of it (› A restart). Once it has them all, the container stops.
+- **Then the pushes go back, all at once**, as soon as no job of the standby runs on a cloud. The router keeps their jobs, the
+  logs and what they gave, and runs what is left of each (› A restart). Once it has them, the container stops. Not push by
+  push: what goes back is the standby's whole state, in one last copy after which it does nothing, so no push can be in two
+  places. From when it is asked, it starts no job, also none that waits: the wait is that of the jobs that run, and of how
+  they ended being said on the code host.
 - **The router never depends on the starter.** With no answer for a minute, it goes on alone.
 - **Before either starts a push it didn't see come**, it asks the code host whether the commit has a `towerline/…` status
   already: the other started it, then. A push that is in its own queue is its own, whatever status it has. This is for the
@@ -69,7 +72,8 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
   (its system, processor, slots, labels, whether it makes containers), and never there. So each job is placed as the router
   would place it, whatever the container is, and the router finds the same targets on a job that it gets back. What makes
   an agent a standby is `standby.json` in its folder, which says whom it stands in for.
-- GitHub is the one code host it can read, over https with a token. A repository elsewhere is said, and not watched.
+- GitHub is the one code host it can read, over https with a token. A repository elsewhere is said, and not watched, and so is
+  one that its login may not push to (› What protects the standby).
 
 ### What is kept, and where
 
@@ -86,8 +90,14 @@ The container's disk is lost whenever it stops. Of Towerline's folder:
 | `files/`: what jobs kept (`towerline files`)      | not kept in the first version: `files` says so                             |
 | `machines.json`, the certificate                  | none: a standby lets no machine connect                                    |
 
+- **It is filled before its agent starts**: `towerline standby load` takes whom it stands in for and the last copy, and makes
+  the folder. It takes no path from them, and refuses a folder that has a queue, and a job whose id isn't one that Towerline
+  makes. The logs of jobs that ended stay on the starter: nothing in the container reads them.
 - **It is saved as it changes.** The starter runs `towerline standby look`, which answers at the first change or after 20
-  seconds, takes the copy then, and says with its next look which one it has.
+  seconds, takes the copy then, and says with its next look which one it has (`has`). The same look says whether the standby
+  takes new pushes (`take`) and whether it gives its work back (`hand`), and hears whether it takes one still (`takes`) and
+  whether something runs on a cloud (`quiet`).
+  So the starter needs to know nothing else of it, and a standby that nobody looks at does nothing outside.
 - **Nothing leaves the container before it is saved.** A standby starts no job on a cloud, asks for no computer and posts no
   status until the copy that says so was taken: a second or two each time. So whenever the container disappears, what
   was done outside is in the copy, and what isn't in the copy was never done. Without it a job found waiting, that had
@@ -176,8 +186,8 @@ Each is a card, in one or more pull requests. The first two are good for everyon
 1. An agent that starts again follows the jobs that run on a cloud (done).
 2. It finishes a run whose process is gone (done).
 3. The standby and the handover, tried on one computer: two folders, two agents, and a host made of a process. First what
-   waits until it is saved (done), and the jobs that wait for the user's own machines (done). Then how the standby hears
-   pushes and gives its copy, the rules of who holds the pushes, and the router's side.
+   waits until it is saved (done), the jobs that wait for the user's own machines (done), and how the standby hears pushes and
+   gives its copy (done). Then the rules of who holds the pushes, and the router's side.
 4. The starter on Cloudflare, and `towerline router`.
 5. The menu bar and the dashboard: which of the two routes, and what ran meanwhile. A mockup first, for the owner's yes.
 6. The guide, a setup from nothing as a new user would, and the security review.

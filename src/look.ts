@@ -1,0 +1,174 @@
+import { type Copy, copyOf, logEnd } from "./copy.ts";
+import { FINAL, type Job } from "./model.ts";
+import type { Paths } from "./paths.ts";
+import type { Queue } from "./queue.ts";
+import type { Saving } from "./saving.ts";
+import type { StandsFor } from "./standby.ts";
+import type { Store } from "./store.ts";
+
+/*
+ * How a standby is spoken to (docs/plan/standby.md › Three parts): whoever keeps what must outlive it asks it to look
+ * again and again, each time saying which copy it has kept, and gets the next once there is something new.
+ */
+
+/** What is asked of a standby with a look. */
+export interface Look {
+  /** The last copy kept, by the agent that gave it (`boot`): what waited for it goes on. */
+  has?: { boot: string; at: number };
+  /** Whether it takes new pushes: not once its router is back. */
+  take: boolean;
+  /** Whether it gives its work back: it starts no job from then on, and gives all of it once none runs. */
+  hand: boolean;
+}
+
+/** What a standby says to a look. */
+export interface Looked {
+  schema: 1;
+  /** This agent, and which copy of its this is: what to say with the next look, once it is kept. */
+  boot: string;
+  at: number;
+  /** Whether it takes new pushes, or is still starting one from before it was told not to. */
+  takes: boolean;
+  /** Whether none of its jobs runs on a cloud, and nothing that says how they ended is still to be done outside. */
+  quiet: boolean;
+  /** It gave its work back: this is its last copy, and it does nothing outside any more. */
+  handed?: true;
+  /** The copy to keep in place of the one before; none when nothing changed since. */
+  copy?: Copy;
+  /** The end of the logs of the jobs that ended, by their ids, that no copy that is kept came with. */
+  logs: Record<string, string>;
+}
+
+/** What a look asks, checked, or what is wrong with it. */
+export function parseLook(value: unknown): Look | string {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return "a look is a JSON object";
+  const { has, take, hand = false } = value as Record<string, unknown>;
+  if (typeof take !== "boolean" || typeof hand !== "boolean") return "`take` and `hand` are true or false";
+  if (has === undefined) return { take, hand };
+  const { boot, at } = Object(has) as Record<string, unknown>;
+  if (typeof boot !== "string" || !Number.isSafeInteger(at)) return "`has` says a copy's `boot` and `at`";
+  return { has: { boot, at: at as number }, take, hand };
+}
+
+/** How long a look waits for something new. */
+const WAIT_MS = 20_000;
+
+/** How often it is seen whether the queue's state changed, while a look waits. */
+const NOTICE_MS = 200;
+
+export interface StandingOptions {
+  standsFor: StandsFor;
+  saving: Saving;
+  store: Store;
+  queue: Pick<Queue, "list" | "hold">;
+  paths: Paths;
+  /** Whether something is being done outside now that says how a job ended (its status). */
+  busy?: () => boolean;
+  /** Whether a push may be being started now. */
+  starting?: () => boolean;
+  /** Hears that it takes new pushes from now on. */
+  onTakes?: () => void;
+  waitMs?: number;
+}
+
+/** A standby's side of the looks: which copies are kept elsewhere, and whether it takes new pushes. */
+export class Standing {
+  readonly #o: StandingOptions;
+  /** This agent: another that starts in its place counts its copies anew. */
+  readonly #boot = crypto.randomUUID();
+  #takes = false;
+  #handed = false;
+  /** How many changes of the store were noticed (`Store.changes`). */
+  #noticed = -1;
+  /** The jobs that ended, and the first copy that came with each one's log. */
+  readonly #logs = new Map<string, number | undefined>();
+  /** Those whose log is kept already, before their end is: what they have on a cloud goes in between. */
+  readonly #before = new Set<string>();
+
+  constructor(options: StandingOptions) {
+    this.#o = options;
+  }
+
+  /** Whether it takes new pushes now. */
+  get takes(): boolean {
+    return this.#takes && !this.#handed;
+  }
+
+  /** A job changed: once it ended, its log is kept too. */
+  changed(job: Job): void {
+    if (FINAL.has(job.state) && job.log !== null && !this.#before.delete(job.id)) this.#logs.set(job.id, undefined);
+  }
+
+  /** Says how it is, and gives a copy once there is something that the one kept doesn't have. */
+  async look({ has, take, hand }: Look): Promise<Looked> {
+    const { saving, queue, store, paths, standsFor, busy, starting, waitMs = WAIT_MS } = this.#o;
+    const known = has?.boot === this.#boot;
+    if (has !== undefined && known) this.#kept(has.at);
+    const began = take && !this.#takes;
+    this.#takes = take;
+    if (began && this.takes) this.#o.onTakes?.();
+    if (!this.#handed) queue.hold(hand);
+    const isQuiet = () =>
+      queue.list("running").length === 0 && !saving.waits && busy?.() !== true && starting?.() !== true;
+    if (known && !(hand && isQuiet())) await this.#change(waitMs);
+    else this.#notice();
+    // All in one step from here: nothing starts between what is said and what is copied.
+    const quiet = isQuiet();
+    if (hand && quiet) {
+      this.#handed = true;
+      saving.close();
+    }
+    const at = saving.taking();
+    const says = {
+      schema: 1 as const,
+      boot: this.#boot,
+      at,
+      takes: this.takes || starting?.() === true,
+      quiet,
+      ...(this.#handed ? { handed: true as const } : {}),
+    };
+    if (known && !saving.due) return { ...says, logs: {} };
+    // The copy that says how a job ended lets its box go, and its log with it.
+    for (const { id, log } of queue.list("running"))
+      if (log !== null && !this.#before.has(id) && !this.#logs.has(id) && store.ends(id) !== undefined)
+        this.#logs.set(id, undefined);
+    const logs: Looked["logs"] = {};
+    for (const [id, since] of this.#logs) {
+      const path = store.get(id)?.log;
+      const log = path == null ? undefined : logEnd(path);
+      if (log === undefined) this.#logs.delete(id);
+      else {
+        logs[id] = log;
+        if (since === undefined) this.#logs.set(id, at);
+      }
+    }
+    return { ...says, copy: copyOf(store, paths, standsFor.repositories), logs };
+  }
+
+  /** The copy `at` is kept, with the logs that came with it. */
+  #kept(at: number): void {
+    this.#o.saving.took(at);
+    for (const [id, since] of this.#logs) {
+      if (since === undefined || since > at) continue;
+      this.#logs.delete(id);
+      if (!FINAL.has(this.#o.store.get(id)?.state ?? "lost")) this.#before.add(id);
+    }
+  }
+
+  /** Whatever was written in the queue's state is a change, wherever it was written from. */
+  #notice(): void {
+    const changes = this.#o.store.changes();
+    if (changes !== this.#noticed) this.#o.saving.changed();
+    this.#noticed = changes;
+  }
+
+  async #change(ms: number): Promise<void> {
+    const until = performance.now() + ms;
+    for (;;) {
+      this.#notice();
+      const left = until - performance.now();
+      if (this.#o.saving.due || left <= 0) return;
+      await this.#o.saving.change(Math.min(left, NOTICE_MS));
+    }
+  }
+}

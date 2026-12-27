@@ -171,7 +171,7 @@ export interface CelestoOptions extends CourierOptions {
   key: ProviderKey;
   made: Made;
   /** Waits until what is written down is saved elsewhere too (`Saving`), for a standby. */
-  saved?: () => Promise<void>;
+  saved?: (() => Promise<void>) | undefined;
   dir?: string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -385,6 +385,7 @@ export function celestoTarget({
   files,
   folder,
   key,
+  saved,
 }: {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
@@ -393,9 +394,10 @@ export function celestoTarget({
   files: string;
   folder: string;
   key: ProviderKey;
+  saved?: (() => Promise<void>) | undefined;
 }): CelestoTarget {
   const signIn = celestoSignIn(key, env.HOME);
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
-  const boxes = celestoBoxes({ api: celestoApi(signIn), signIn, key, made: new Made(folder) });
+  const boxes = celestoBoxes({ api: celestoApi(signIn), signIn, key, made: new Made(folder), saved });
   return new CelestoTarget({ boxes, commits: mirrorCommits(mirrors, git), version, files, key, dir: CELESTO_DIR });
 }

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { forgetSignIns, signInHome } from "./boat.ts";
@@ -11,6 +12,7 @@ import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { joinRouter } from "./join.ts";
 import { keyVars } from "./keys.ts";
+import { standby } from "./load.ts";
 import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
 import { networkText } from "./network.ts";
@@ -20,6 +22,7 @@ import { rerun } from "./rerun.ts";
 import { roleOf, roleText } from "./role.ts";
 import { CLOUD_NAMES, cloudTargetNames, fullText, keysHere, LOCAL } from "./routing.ts";
 import { printable, run } from "./run.ts";
+import { Saving } from "./saving.ts";
 import {
   asksAgain,
   asksAgainText,
@@ -161,6 +164,8 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "steps") return steps(args.slice(1), io, sys);
   // Those steps in a container of their own: not for people to run.
   if (first === "contain") return contain(args.slice(1), io, sys);
+  // What whoever keeps a standby fills its folder with, and asks its agent: not for people to run.
+  if (first === "standby") return standby(args.slice(1), io, sys);
   // A pull request's jobs, in the dispatcher's run GitHub starts for it: not for people to run either.
   if (first === "pull-request") return pullRequest(args.slice(1), io, sys);
   if (first === "ls" || first === "status" || first === "logs" || first === "files" || first === "cancel") {
@@ -226,6 +231,7 @@ export async function cloudTargets(
   io: Io,
   dir: string,
   kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
+  saving?: Saving,
 ): Promise<Target[]> {
   const targets: Target[] = [];
   const config = readConfig(paths(dir));
@@ -237,7 +243,8 @@ export async function cloudTargets(
       );
       continue;
     }
-    targets.push(kind.make({ env, version: VERSION, dir, keys: keyVars(config.keys) }));
+    const saved = saving === undefined ? {} : { saved: () => saving.saved() };
+    targets.push(kind.make({ env, version: VERSION, dir, keys: keyVars(config.keys), ...saved }));
   }
   await Promise.race([Promise.all(targets.map((target) => target.check?.())), Bun.sleep(CHECK_MS)]);
   for (const target of targets) {
@@ -263,16 +270,21 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
   // Towerline's folder is by its whole path: one given from the caller's folder would lead elsewhere now.
   ownFolder(paths(dir));
   caller.enter(dir);
-  const sys: System = { ...caller, cwd: dir, env: { ...caller.env, TOWERLINE_HOME: dir } };
+  // A standby's git has settings of its own (`load`), and what it does outside waits until it is saved elsewhere.
+  const stands = existsSync(paths(dir).standby);
+  const its = stands ? { GIT_CONFIG_GLOBAL: paths(dir).gitconfig, GIT_TERMINAL_PROMPT: "0" } : {};
+  const saving = stands ? new Saving() : undefined;
+  const sys: System = { ...caller, cwd: dir, env: { ...caller.env, TOWERLINE_HOME: dir, ...its } };
   let running: Agent;
   // Boat's sign-in with a key, this process's alone: kept while it serves, deleted when it leaves.
   const signIn = signInHome(paths(dir).boat);
   try {
-    const targets = await cloudTargets(sys.env, io, dir);
+    const targets = await cloudTargets(sys.env, io, dir, CLOUD_TARGETS, saving);
     running = startAgent({
       dir,
       targets,
       targetsFrom: targetsFrom(sys.env, dir),
+      saving,
       self: sys.self,
       env: sys.env,
       service: startedBy(sys.env),

@@ -46,6 +46,11 @@ export class Saving {
     });
   }
 
+  /** Whether someone waits for a copy to be kept, to do something outside. */
+  get waits(): boolean {
+    return this.#waiting.length > 0;
+  }
+
   /** Whether there is something that no copy that is kept has. */
   get due(): boolean {
     return this.#now > this.#kept;

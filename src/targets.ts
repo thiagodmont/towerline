@@ -14,6 +14,8 @@ export interface ForAgent {
   dir: string;
   /** The variable each provider's key is in (`keyVars`). */
   keys: KeyVars;
+  /** Waits until what is written down here is saved elsewhere too (`Saving`), for a standby. */
+  saved?: (() => Promise<void>) | undefined;
 }
 
 /** A kind of cloud target an agent may have (`TOWERLINE_TARGETS` names it): what it is, before one is made. */
@@ -50,10 +52,10 @@ export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.f
   },
   [CELESTO]: {
     systems: CELESTO_SYSTEMS,
-    make: ({ env, version, dir, keys }) => {
+    make: ({ env, version, dir, keys, saved }) => {
       const { mirrors, files, celesto } = paths(dir);
       const key = providerKey(keys[CELESTO] as string, env);
-      return celestoTarget({ env, version, mirrors, files, folder: celesto, key });
+      return celestoTarget({ env, version, mirrors, files, folder: celesto, key, saved });
     },
   },
 });

@@ -29,6 +29,10 @@ export interface CodeHost {
   pullRequest(branch: string): Promise<PullRequest | undefined>;
   /** Posts a job's status on `commit`. */
   postStatus(commit: string, status: CommitStatus): Promise<Posted>;
+  /** Whether a Towerline posted a job's status on `commit` already, whosever it is; nothing when the host didn't say. */
+  hasStatus(commit: string): Promise<boolean | undefined>;
+  /** Whether the login it is asked with may push to the repository; nothing when the host didn't say. */
+  mayPush(): Promise<boolean | undefined>;
 }
 
 /** Runs a program and says how it ended: its exit code, and what it wrote to stdout. */
@@ -139,6 +143,9 @@ export function githubRepo(repo: string): string | undefined {
 }
 
 /** A repository on GitHub, asked through the GitHub CLI (`gh`) with the user's own login: Towerline holds no token. */
+/** How many statuses GitHub says at a time, at most. */
+const PER_PAGE = 100;
+
 export class GitHub implements CodeHost {
   readonly #slug: string;
   readonly #exec: Exec;
@@ -198,6 +205,24 @@ export class GitHub implements CodeHost {
     } catch {
       return "failed";
     }
+  }
+
+  async hasStatus(commit: string): Promise<boolean | undefined> {
+    // One for each name, the latest.
+    for (let page = 1; ; page++) {
+      const path = `repos/${this.#slug}/commits/${commit}/status?per_page=${PER_PAGE}&page=${page}`;
+      const { statuses } = Object(await this.#api(path)) as { statuses?: unknown };
+      if (!Array.isArray(statuses)) return undefined;
+      if (statuses.some((status) => String((status as { context?: unknown })?.context).startsWith("towerline/")))
+        return true;
+      if (statuses.length < PER_PAGE) return false;
+    }
+  }
+
+  async mayPush(): Promise<boolean | undefined> {
+    const found = (await this.#api(`repos/${this.#slug}`)) as { permissions?: { push?: unknown } } | undefined;
+    // Said to no one that isn't signed in.
+    return found === undefined ? undefined : found.permissions?.push === true;
   }
 
   /** What GitHub's API answers to a GET of `path`, through `gh`; nothing when it can't be asked or doesn't answer. */

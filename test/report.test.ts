@@ -23,6 +23,8 @@ function host(answer: (status: CommitStatus) => Posted | Promise<Posted> = () =>
   const fake: CodeHost = {
     pullUrl: (n) => `u/${n}`,
     pullRequest: async () => undefined,
+    hasStatus: async () => undefined,
+    mayPush: async () => undefined,
     postStatus: async (commit, status) => {
       const said = await answer(status);
       posted.push(`${commit.slice(0, 7)} ${status.context} ${status.state}: ${status.description} → ${said}`);

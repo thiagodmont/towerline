@@ -782,6 +782,29 @@ export class Store {
     this.#db.query("vacuum into $path").run({ path });
   }
 
+  /** How many rows it changed since it was opened: more, and there is something a copy from before doesn't have. */
+  changes(): number {
+    return (this.#db.query("select total_changes() as n").get() as { n: number }).n;
+  }
+
+  /**
+   * Has its paths be this folder's, as its state came from another one: where each job's log is (`log`, by its id), and
+   * the clone that each run is gone on with from (`root`, by its repository).
+   */
+  moveTo({ log, root }: { log: (id: string) => string; root: (repo: string) => string }): void {
+    this.#db.transaction(() => {
+      // Asked of every job: one with no log yet has it by its id once it runs.
+      for (const { id } of this.#db.query("select id from jobs").all() as { id: string }[])
+        this.#db.query("update jobs set log = $log where id = $id and log is not null").run({ id, log: log(id) });
+      for (const { id, repo, how } of this.openRuns()) {
+        if (repo === undefined) continue;
+        this.#db
+          .query("update runs set how = $how where id = $id")
+          .run({ id, how: JSON.stringify({ ...how, root: root(repo) }) });
+      }
+    })();
+  }
+
   /** Keeps how a job ended there, before what it has there is taken away: its end, once that is done. */
   setEnds(id: string, ends: EndThere): void {
     this.#db.query("update jobs set ends = $text where id = $id").run({ id, text: JSON.stringify(ends) });

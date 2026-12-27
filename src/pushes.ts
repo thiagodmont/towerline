@@ -68,6 +68,23 @@ export function parsePush(body: Record<string, unknown>): Push | string {
   };
 }
 
+/** Where the clone of a repository is, among those of `folder` (`Paths.pushed`). */
+export const cloneOf = (folder: string, repo: string): string =>
+  join(folder, createHash("sha256").update(repo).digest("hex").slice(0, 16));
+
+/** Makes the clone of a repository, with nothing in it yet, when it isn't there: git finds its remote as `origin`. */
+export async function makeClone(clone: string, repo: string, git: Git): Promise<void> {
+  mkdirSync(clone, { recursive: true, mode: 0o700 });
+  if (!existsSync(join(clone, ".git", "config"))) {
+    const said = await git(["init", "-q"], clone);
+    if (said.code !== 0) throw new Error(`\`git init\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
+  }
+  // Only when it isn't: it is asked for at each look, and two that write the settings at once fail.
+  if ((await git(["config", "--get", "remote.origin.url"], clone)).out === repo) return;
+  const said = await git(["config", "remote.origin.url", repo], clone);
+  if (said.code !== 0) throw new Error(`\`git config\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
+}
+
 /** How long a push's commit is waited for on its remote, and how often it is looked for. */
 const ARRIVES_MS = 10 * 60_000;
 const LOOK_MS = 5_000;
@@ -146,7 +163,7 @@ export class Pushes {
   async #run(push: Push, by: string, say: (line: string) => void): Promise<string> {
     const { folder, self, start, arrivesMs, lookMs } = this.#o;
     const { signal } = this.#left;
-    const clone = join(folder, createHash("sha256").update(push.repo).digest("hex").slice(0, 16));
+    const clone = cloneOf(folder, push.repo);
     const until = Date.now() + arrivesMs;
     // Why it couldn't look, the last time: no network for a moment, say. The machine that pushed left it to this one.
     let failed: string | undefined;
@@ -208,6 +225,14 @@ export class Pushes {
     return `queued (${ran.out.trim()})`;
   }
 
+  /** Has a commit in the clone of its repository, made again when it is gone, for a run from there that is gone on with. */
+  async bring(repo: string, commit: string): Promise<void> {
+    const clone = cloneOf(this.#o.folder, repo);
+    // Its remote is asked only when the commit isn't there: it may not answer just as the agent starts.
+    const has = async () => (await this.#has(clone, commit)) || (await this.#fetched(clone, { repo, commit }));
+    if (!(await this.#alone(clone, has))) throw new Error(`${commit.slice(0, 12)} isn't on ${repo} any more`);
+  }
+
   async #alone<T>(clone: string, work: () => Promise<T>): Promise<T> {
     const mine = (this.#busy.get(clone) ?? Promise.resolve()).catch(() => {}).then(work);
     this.#busy.set(clone, mine);
@@ -222,20 +247,21 @@ export class Pushes {
    * Fetches the repository, made with no file checked out when it isn't there. Whether it has the commit. A fetch is
    * stopped with the agent: its remote may take long, or never answer.
    */
-  async #fetched(clone: string, { repo, commit }: Push): Promise<boolean> {
+  async #fetched(clone: string, { repo, commit }: Pick<Push, "repo" | "commit">): Promise<boolean> {
     const { signal } = this.#left;
     const git = async (args: readonly string[], until?: AbortSignal) => {
       const said = await this.#o.git(args, clone, until);
       if (said.code !== 0) throw new Error(`\`git ${args[0]}\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
     };
-    mkdirSync(clone, { recursive: true, mode: 0o700 });
-    if (!existsSync(join(clone, ".git", "config"))) await git(["init", "-q"]);
-    await this.#o.git(["config", "remote.origin.url", repo], clone);
+    await makeClone(clone, repo, this.#o.git);
     const fetch = ["fetch", "-q", "--no-write-fetch-head", "--prune", "origin"];
     await git([...fetch, "+refs/heads/*:refs/remotes/origin/*"], signal);
-    const has = async () => (await this.#o.git(["cat-file", "-e", `${commit}^{commit}`], clone)).code === 0;
     // A commit on no branch any more (another push came right after) is asked for by its id: a remote may refuse.
-    if (!(await has())) await this.#o.git([...fetch, commit], clone, signal);
-    return has();
+    if (!(await this.#has(clone, commit))) await this.#o.git([...fetch, commit], clone, signal);
+    return this.#has(clone, commit);
+  }
+
+  async #has(clone: string, commit: string): Promise<boolean> {
+    return (await this.#o.git(["cat-file", "-e", `${commit}^{commit}`], clone)).code === 0;
   }
 }
