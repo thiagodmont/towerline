@@ -239,6 +239,12 @@ jobs:
       await Bun.sleep(150);
       expect(started()).toEqual(["ci/a"]);
       expect(await goes(commit)).toEqual([true]);
+      // The one that only waited isn't one that ended: neither for who waits for the commit, nor to be run again.
+      const waited = towerline("wait", "--commit", commit);
+      const cut = (agent as Agent | undefined)?.queue.list("canceled")[0] as Job;
+      expect((await towerline("rerun", cut.id)).err).toContain(
+        "is there again already: a run that goes on is to queue it",
+      );
 
       cloud.end(first.id, passed({ word: "yes" }));
       for (const n of [2, 3]) {
@@ -261,7 +267,8 @@ jobs:
       // Never an error meanwhile: its commit's page said that it was to come.
       await until(() => ["a", "b", "c"].every((name) => posted.includes(`${name} success`)));
       expect(posted.filter((status) => !/ (pending|success)$/.test(status))).toEqual([]);
-      expect((await towerline("wait", "--commit", commit)).code).toBe(0);
+      const { code, out } = await waited;
+      expect([code, out.match(/^\w+(?= )/gm)]).toEqual([0, ["passed", "passed", "passed", commit.slice(0, 12)]]);
       expect(readdirSync(paths(home).going)).toEqual([]);
     });
   }

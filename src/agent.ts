@@ -541,14 +541,17 @@ export function startAgent({
       // A router that gave it one of them knows more: the rest of the commit's jobs, and how these end there.
       const given = jobs.findLast((job) => job.given !== undefined)?.given;
       const took = its.routerOf(commit);
+      const runs = its.runsOf(commit).map(({ endedAt, results: gave, ...run }) => ({
+        ...run,
+        ...(results ? { results: gave } : {}),
+        going: coming.has(run.id) || (endedAt === null && (early || unfinished.has(run.id))),
+      }));
+      const going = new Set(runs.filter((run) => run.going).map((run) => run.id));
       return {
         startedAt,
-        jobs: jobs.filter((job) => job.given === undefined),
-        runs: its.runsOf(commit).map(({ endedAt, results: gave, ...run }) => ({
-          ...run,
-          ...(results ? { results: gave } : {}),
-          going: coming.has(run.id) || (endedAt === null && (early || unfinished.has(run.id))),
-        })),
+        // One that only waited as its run was cut short didn't end: that run is to queue it again.
+        jobs: jobs.filter((job) => job.given === undefined && !(job.cut === true && going.has(job.run ?? ""))),
+        runs,
         fetching: pushes.has(commit),
         router: took ?? given ?? null,
         pushed: took !== undefined,

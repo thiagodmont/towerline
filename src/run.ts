@@ -18,6 +18,7 @@ import { gitWith, lease, rememberSource, remoteAddress, type Source, sourceOf, w
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent, events, Unanswering } from "./client.ts";
 import { hostOf, type PullRequest, parsePullRequest, repoUrl } from "./codehost.ts";
+import { CUT_MS } from "./coming.ts";
 import { readConfig } from "./config.ts";
 import type { Value } from "./expressions.ts";
 import { keepIts } from "./files.ts";
@@ -1291,7 +1292,9 @@ async function followThere(
   }
   if (left !== undefined) {
     if (options.stopped) options.stopped.yes = true;
-    io.err(`towerline run: stopped (${left}): the agent stops it on ${on}\n`);
+    // As a computer shuts down, the agent stops too: the next one follows it (`Queue.leave`).
+    const then = job.background === true ? `, in ${CUT_MS / 1000} s, unless it stops too` : "";
+    io.err(`towerline run: stopped (${left}): the agent stops it on ${on}${then}\n`);
     return 128 + signo(left);
   }
   if (ended === undefined) {
